@@ -274,7 +274,6 @@ function MachineStage({ machine, canSet, onChanged }: { machine: Project; canSet
         <Pill label={machine.lifecycle_stage_label || LIFECYCLE_LABELS[stage] || stage} hex={LIFECYCLE_HEX[stage] || '#64748b'} />
       )}
       {linked && <span style={{ fontSize: 12, color: '#78716c' }}>Follows its project — change the stage on the project.</span>}
-      {machine.serviceable === false && <span style={{ fontSize: 12, color: '#B45309' }}>Service requests open once the stage reaches Dispatched.</span>}
       {error && <span style={{ fontSize: 12, color: '#b91c1c' }}>{error}</span>}
       <PromptDialog
         open={!!backTo}
