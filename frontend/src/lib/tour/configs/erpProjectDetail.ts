@@ -8,7 +8,7 @@ const config: TourConfig = {
     {
       target: 'erp-proj-status-badge',
       title: 'Machine status',
-      purpose: 'Current operational status of this machine (green when Active, red otherwise). Change it with Edit Project.',
+      purpose: 'Until the machine is Delivered this badge shows its stage (Manufacturing, Assembly, Commissioning … or Cancelled). Once it is Delivered or Closed it shows the operational status below (green when Active). Change the status with Edit Project; the stage is set under the name.',
       options: MACHINE_STATUS_OPTIONS,
     },
     {

@@ -8,7 +8,7 @@ const config: TourConfig = {
     {
       target: 'pm-proj-badges',
       title: 'Stage and status',
-      purpose: 'The project code, its lifecycle stage (Planned, Design, Manufacturing ... Closed / Delivered) and, only when paused or cancelled, an On hold / Cancelled badge. Customer, project manager and closing date are in the Overview summary.',
+      purpose: 'The project code, its lifecycle stage (Planned, Design, Manufacturing ... Delivered, Closed, or Cancelled) and, only when paused or cancelled, an On hold / Cancelled badge. Customer, project manager and closing date are in the Overview summary.',
       options: PROJECT_STATUS_OPTIONS,
     },
     {

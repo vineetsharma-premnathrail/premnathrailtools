@@ -516,13 +516,18 @@ async def move_project_stage(
     db: Session = Depends(get_db),
     user: User = Depends(require_tab_action("projects", "overview", "edit")),
 ):
-    """Moves the project's lifecycle stage (Planned to Closed / Delivered). Forward by any number of
-    steps: the project manager or management. Backwards: admin or Partner, with a reason."""
+    """Moves the project's lifecycle stage (Planned to Delivered / Closed, or Cancelled). Forward by any number of
+    steps: the project manager or management. Backwards: admin or Partner, with a reason. Cancelled:
+    management, with a reason."""
     project = _get_or_404(db, project_id, user)
     wf.require_manage(project, user, "move the project stage")
     if project.status in ("closed", "cancelled"):
         raise HTTPException(status_code=409, detail=f"Project {project.project_code} is {wf.PROJECT_STATUS_LABELS[project.status]} — its stage can't change. Reopen it first if work continues.")
-    if (lifecycle.stage_index(lifecycle.validate_stage(payload.stage)) >= lifecycle.stage_index("dispatched")
+    if lifecycle.validate_stage(payload.stage) == "cancelled":
+        if not wf.is_management(user):
+            raise HTTPException(status_code=403, detail=f"Only management can mark {project.project_code} Cancelled. "
+                                                        "Ask your department head or a Partner.")
+    elif (lifecycle.stage_index(payload.stage) >= lifecycle.stage_index("dispatched")
             and not wf.is_management(user)):
         from app.modules.projects.models.element import PmProjectElement
         waiting = [el.element_no for el in db.query(PmProjectElement).filter(

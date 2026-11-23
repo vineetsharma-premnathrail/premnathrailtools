@@ -19,10 +19,13 @@ export default function StageControl({ project, canMove, onChanged }: { project:
   const mayMoveBack = user?.role === 'admin' || !!user?.is_partner
   const current = (project.lifecycle_stage || 'planned') as typeof LIFECYCLE_ORDER[number]
   const idx = LIFECYCLE_ORDER.indexOf(current)
-  const next = idx >= 0 && idx < LIFECYCLE_ORDER.length - 1 ? LIFECYCLE_ORDER[idx + 1] : null
+  // "Move to next stage" never offers Cancelled — that is picked in the list, with a reason.
+  const after = idx >= 0 && idx < LIFECYCLE_ORDER.length - 1 ? LIFECYCLE_ORDER[idx + 1] : null
+  const next = after === 'cancelled' ? null : after
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | string[]>('')
   const [backTo, setBackTo] = useState<string | null>(null)
+  const [cancelAsk, setCancelAsk] = useState(false)
 
   const move = async (stage: string, reason?: string) => {
     setBackTo(null)
@@ -41,6 +44,7 @@ export default function StageControl({ project, canMove, onChanged }: { project:
   const pick = (stage: string) => {
     if (!stage || stage === current) return
     if (LIFECYCLE_ORDER.indexOf(stage as typeof LIFECYCLE_ORDER[number]) < idx) setBackTo(stage)
+    else if (stage === 'cancelled') setCancelAsk(true)
     else move(stage)
   }
 
@@ -68,6 +72,16 @@ export default function StageControl({ project, canMove, onChanged }: { project:
         requireValue
         onConfirm={(v) => backTo && move(backTo, v)}
         onCancel={() => setBackTo(null)}
+      />
+      <PromptDialog
+        open={cancelAsk}
+        title={`Mark ${project.project_code} Cancelled?`}
+        message="Only management can cancel a project's stage. Say why — the reason is saved in its history and the machines linked to it follow."
+        placeholder="Why is it cancelled?"
+        confirmLabel="Mark Cancelled"
+        requireValue
+        onConfirm={(v) => { setCancelAsk(false); move('cancelled', v) }}
+        onCancel={() => setCancelAsk(false)}
       />
     </div>
   )

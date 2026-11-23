@@ -520,7 +520,7 @@ def register_machine(db: Session, background_tasks: BackgroundTasks, values: dic
         if pm is not None:
             project.lifecycle_stage = pm.lifecycle_stage or "planned"  # a machine follows its project's stage
     elif not values.get("lifecycle_stage"):
-        project.lifecycle_stage = "closed"  # past machine, already delivered; the owner can re-set it (Past Projects)
+        project.lifecycle_stage = "delivered"  # past machine, already delivered; the owner can re-set it (Past Projects)
     _write_audit(db, project.id, "created", user, summary=f"Machine {project.serial_number} registered by {user.name or user.email}."
                  + (" Sent for approval." if needs_approval else ""))
     if needs_approval:
@@ -762,6 +762,9 @@ async def set_machine_lifecycle_stage(
                                                     f"(Project Management > All Projects).")
     old = machine.lifecycle_stage
     reason = (payload.reason or "").strip()
+    if old != stage and stage == "cancelled" and not reason:
+        raise HTTPException(status_code=422, detail=f"Give a reason for marking machine {machine.serial_number} Cancelled "
+                                                    f"- it is written in the machine's history.")
     if old != stage and lifecycle.stage_index(stage) < lifecycle.stage_index(old):
         from app.modules.projects import workflow as pm_wf
         if not (pm_wf.is_admin(user) or bool(getattr(user, "is_partner", False))):

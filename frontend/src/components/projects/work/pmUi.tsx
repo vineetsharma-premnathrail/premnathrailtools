@@ -49,15 +49,20 @@ export const PROJECT_LABELS: Record<string, string> = {
 export const PROJECT_HEX: Record<string, string> = {
   planning: '#64748b', active: '#16a34a', on_hold: '#f59e0b', technically_complete: '#0d9488', closed: '#334155', cancelled: '#78716c',
 }
-/** Lifecycle stages in order (backend projects/lifecycle.py LIFECYCLE_STAGES). Service works only from Dispatched on. */
-export const LIFECYCLE_ORDER = ['planned', 'design', 'manufacturing', 'assembly', 'testing', 'ready_for_dispatch', 'dispatched', 'commissioning', 'handover', 'closed'] as const
+/** Lifecycle stages in order (backend projects/lifecycle.py LIFECYCLE_STAGES). Service works only from Dispatched on.
+ * Owner 2026-11-23: the old "Closed / Delivered" is now Delivered, then Closed; Cancelled is the last option. */
+export const LIFECYCLE_ORDER = ['planned', 'design', 'manufacturing', 'assembly', 'testing', 'ready_for_dispatch', 'dispatched', 'commissioning', 'handover', 'delivered', 'closed', 'cancelled'] as const
+/** Not open any more — the "Active" count leaves these out. */
+export const LIFECYCLE_FINISHED: readonly string[] = ['delivered', 'closed', 'cancelled']
+/** With the customer — a machine's badge then shows its Operational Status (Active / Under Service …) instead of the stage. */
+export const LIFECYCLE_IN_SERVICE: readonly string[] = ['delivered', 'closed']
 export const LIFECYCLE_LABELS: Record<string, string> = {
   planned: 'Planned', design: 'Design', manufacturing: 'Manufacturing', assembly: 'Assembly', testing: 'Testing',
-  ready_for_dispatch: 'Ready for Dispatch', dispatched: 'Dispatched', commissioning: 'Commissioning', handover: 'Handover', closed: 'Closed / Delivered',
+  ready_for_dispatch: 'Ready for Dispatch', dispatched: 'Dispatched', commissioning: 'Commissioning', handover: 'Handover', delivered: 'Delivered', closed: 'Closed', cancelled: 'Cancelled',
 }
 export const LIFECYCLE_HEX: Record<string, string> = {
   planned: '#64748b', design: '#7c3aed', manufacturing: '#2563eb', assembly: '#0891b2', testing: '#f59e0b',
-  ready_for_dispatch: '#ea580c', dispatched: '#0d9488', commissioning: '#16a34a', handover: '#15803d', closed: '#334155',
+  ready_for_dispatch: '#ea580c', dispatched: '#0d9488', commissioning: '#16a34a', handover: '#15803d', delivered: '#166534', closed: '#334155', cancelled: '#78716c',
 }
 /** Stage pill, plus an extra pill when the workflow status is On hold / Cancelled. */
 export function StagePills({ stage, label, status }: { stage?: string | null; label?: string | null; status?: string | null }) {
@@ -65,7 +70,7 @@ export function StagePills({ stage, label, status }: { stage?: string | null; la
   return (
     <span style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
       <span style={pillStyle(LIFECYCLE_HEX[key] || '#64748b')}>{label || LIFECYCLE_LABELS[key] || key}</span>
-      {(status === 'on_hold' || status === 'cancelled') && <span style={pillStyle(PROJECT_HEX[status])}>{PROJECT_LABELS[status]}</span>}
+      {(status === 'on_hold' || (status === 'cancelled' && key !== 'cancelled')) && <span style={pillStyle(PROJECT_HEX[status])}>{PROJECT_LABELS[status]}</span>}
     </span>
   )
 }

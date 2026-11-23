@@ -774,8 +774,8 @@ def _add_months(start: date, months: int) -> date:
 
 def register_rrv_machine(db: Session, build: ProductionRrvBuild) -> Project:
     """RRV Completion: create the ERP machine for the vehicle if the build
-    doesn't have one, else fill in its identity. Status stays
-    manufacturing_under_progress until handover."""
+    doesn't have one, else fill in its identity. Until handover the machine's
+    stage says it is being built (status stays Active, owner 2026-11-23)."""
     from fastapi import HTTPException
 
     machine = db.query(Project).filter(Project.id == build.erp_project_id, Project.is_deleted == False).first() if build.erp_project_id else None  # noqa: E712
@@ -788,7 +788,7 @@ def register_rrv_machine(db: Session, build: ProductionRrvBuild) -> Project:
                 detail=f"A machine with serial {serial} is already in the registry ({project_label(clash)}). "
                        "Link that machine to this build instead, or correct the serial number.",
             )
-        machine = Project(serial_number=serial, machine_type="RRV", status="manufacturing_under_progress")
+        machine = Project(serial_number=serial, machine_type="RRV", status="active", lifecycle_stage="manufacturing")
         db.add(machine)
         db.flush()
         build.erp_project_id = machine.id
@@ -803,8 +803,10 @@ def register_rrv_machine(db: Session, build: ProductionRrvBuild) -> Project:
     machine.year_of_manufacture = build.year_of_manufacture or machine.year_of_manufacture or str(date.today().year)
     machine.po_number = machine.po_number or build.customer_po_number
     machine.po_date = machine.po_date or build.customer_po_date
-    if machine.status in (None, "", "active") and not machine.handover_date:
-        machine.status = "manufacturing_under_progress"
+    if not machine.handover_date and not machine.pm_project_id:
+        from app.modules.projects.lifecycle import stage_index
+        if stage_index(machine.lifecycle_stage) < stage_index("manufacturing"):
+            machine.lifecycle_stage = "manufacturing"
     return machine
 
 
@@ -813,6 +815,10 @@ def apply_rrv_handover(db: Session, build: ProductionRrvBuild) -> Project:
     registry Service works from."""
     machine = register_rrv_machine(db, build)
     machine.status = "active"
+    if not machine.pm_project_id:  # a machine with a PM project follows the project's stage
+        from app.modules.projects.lifecycle import stage_index
+        if stage_index(machine.lifecycle_stage) < stage_index("delivered"):
+            machine.lifecycle_stage = "delivered"
     machine.delivery_date = build.handover_date
     machine.handover_date = build.handover_date
     machine.commissioning_date = build.commissioning_date or machine.commissioning_date

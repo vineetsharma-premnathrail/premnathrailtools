@@ -1,4 +1,9 @@
-"""Project lifecycle stage (Planned -> ... -> Closed / Delivered).
+"""Project lifecycle stage (Planned -> ... -> Delivered -> Closed, or Cancelled).
+
+Owner, 2026-11-23: the old last stage "Closed / Delivered" (key 'closed') was split:
+'delivered' = with the customer, 'closed' = the project is fully closed, and
+'cancelled' = the order was cancelled (migration d4e8b2f6a1c9 moved old 'closed'
+rows to 'delivered').
 
 One definition for the whole app. The stage is separate from the PM workflow
 `status` (planning / active / on_hold / ... which still drives hold, cancel,
@@ -16,14 +21,20 @@ from app.modules.projects.models.project import PmProject
 
 LIFECYCLE_STAGES = (
     "planned", "design", "manufacturing", "assembly", "testing",
-    "ready_for_dispatch", "dispatched", "commissioning", "handover", "closed",
+    "ready_for_dispatch", "dispatched", "commissioning", "handover", "delivered", "closed", "cancelled",
 )
 STAGE_LABELS = {
     "planned": "Planned", "design": "Design", "manufacturing": "Manufacturing", "assembly": "Assembly",
     "testing": "Testing", "ready_for_dispatch": "Ready for Dispatch", "dispatched": "Dispatched",
-    "commissioning": "Commissioning", "handover": "Handover", "closed": "Closed / Delivered",
+    "commissioning": "Commissioning", "handover": "Handover", "delivered": "Delivered",
+    "closed": "Closed", "cancelled": "Cancelled",
 }
-SERVICEABLE_STAGES = ("dispatched", "commissioning", "handover", "closed")
+SERVICEABLE_STAGES = ("dispatched", "commissioning", "handover", "delivered", "closed")
+# Stages after which the machine is with the customer: its badge shows the
+# Operational Status (Active / Under Service / ...) instead of the stage.
+IN_SERVICE_STAGES = ("delivered", "closed")
+# Not open any more ("Active" count chip = every other stage).
+FINISHED_STAGES = ("delivered", "closed", "cancelled")
 _UNIT_DISPATCHED = ("dispatched", "delivered")
 
 
@@ -81,6 +92,11 @@ def set_stage(db: Session, project: PmProject, stage: str, user: User, reason: s
         return False
     backwards = stage_index(stage) < stage_index(old)
     reason = (reason or "").strip() or None
+    if stage == "cancelled" and not reason:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Give a reason for marking {project.project_code} Cancelled - it is written in the project's history.",
+        )
     if backwards:
         if auto:
             return False  # never backwards automatically

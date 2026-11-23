@@ -6,8 +6,6 @@ import { TourStep } from '../types'
 export const MACHINE_STATUS_OPTIONS: { value: string; meaning: string }[] = [
   { value: 'Active', meaning: 'Delivered and working normally at the customer site.' },
   { value: 'Under Service', meaning: 'Currently being repaired or serviced — usually has an open service request.' },
-  { value: 'Manufacturing Under Progress', meaning: 'Still being built in our plant; not yet dispatched.' },
-  { value: 'Work in Progress', meaning: 'At site, with installation/commissioning work still going on.' },
   { value: 'Standby', meaning: 'In good condition but not being used right now.' },
   { value: 'Inactive', meaning: 'Not operating (laid up, not deployed or awaiting a decision).' },
   { value: 'Decommissioned', meaning: 'Permanently retired from service — kept only for history.' },

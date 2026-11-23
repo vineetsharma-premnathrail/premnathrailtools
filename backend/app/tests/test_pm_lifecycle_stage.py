@@ -45,7 +45,7 @@ def partner(db):
 
 
 def test_constants():
-    assert lifecycle.LIFECYCLE_STAGES[0] == "planned" and lifecycle.LIFECYCLE_STAGES[-1] == "closed"
+    assert lifecycle.LIFECYCLE_STAGES[0] == "planned" and lifecycle.LIFECYCLE_STAGES[-1] == "cancelled"
     assert lifecycle.is_serviceable("dispatched") and not lifecycle.is_serviceable("testing")
     assert lifecycle.stage_index("design") == 1 and lifecycle.stage_index("nope") == -1
 

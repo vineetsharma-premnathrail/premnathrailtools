@@ -615,8 +615,7 @@ class _MachineDetails extends StatelessWidget {
   final Json project;
 
   static const _statusLabels = {
-    'active': 'Active', 'under_service': 'Under Service', 'manufacturing_under_progress': 'Manufacturing Under Progress',
-    'work_in_progress': 'Work in Progress', 'standby': 'Standby', 'inactive': 'Inactive', 'decommissioned': 'Decommissioned',
+    'active': 'Active', 'under_service': 'Under Service', 'standby': 'Standby', 'inactive': 'Inactive', 'decommissioned': 'Decommissioned',
     'cancel': 'Cancel',
   };
 
@@ -685,7 +684,7 @@ class _MachineDetails extends StatelessWidget {
       FieldRow('Model', m['model_name']),
       FieldRow('Classification', m['machine_type']),
       FieldRow('Application', m['application_type']),
-      FieldRow('Status', _statusLabels[s(m['status'])] ?? m['status']),
+      FieldRow('Status', _statusLabels[s(m['status'])] ?? humanize(m['status'])),
       FieldRow('Engine / chassis', [s(m['engine_number']), s(m['chassis_number'])].whereType<String>().join(' / ')),
       FieldRow('Year of manufacture', m['year_of_manufacture']),
       FieldRow('Notes', m['notes']),

@@ -256,7 +256,7 @@ def test_full_build_to_handover(client, db, plant, sp):
     assert d["status"] == "completed" and d["erp_project_id"]
     machine = db.get(Project, d["erp_project_id"])
     assert machine.serial_number == "PR-RRV-2026-014" and machine.chassis_number == "CHS-9981"
-    assert machine.status == "manufacturing_under_progress" and machine.client_company == "Northern Railway"
+    assert machine.status == "active" and machine.lifecycle_stage == "manufacturing" and machine.client_company == "Northern Railway"
     locked = client.patch(f"{API}/rrv-builds/{bid}", json={"chassis_number": "X"}, headers=h)
     assert locked.status_code == 409 and "handover details" in locked.json()["detail"]
 

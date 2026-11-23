@@ -19,8 +19,6 @@ const applicationTypes = ['OHE', 'FBW', 'CMC - Shunting', 'Track Laying', 'Other
 const machineStatusOptions = [
   ('active', 'Active'),
   ('under_service', 'Under Service'),
-  ('manufacturing_under_progress', 'Manufacturing Under Progress'),
-  ('work_in_progress', 'Work in Progress'),
   ('standby', 'Standby'),
   ('inactive', 'Inactive'),
   ('decommissioned', 'Decommissioned'),
@@ -78,6 +76,11 @@ Future<Json?> _openMachineForm(BuildContext context, {required Json? initial, re
   final statusChoices = machineStatusOptions
       .where((o) => allowedStatuses.contains(o) || (edit && o.$1 == s(initial['status'])))
       .toList();
+  // An old record may still carry a removed status: keep it shown (as its raw label) so the form does not blank it.
+  final oldStatus = edit ? s(initial['status']) : null;
+  if (oldStatus != null && oldStatus.isNotEmpty && !machineStatusOptions.any((o) => o.$1 == oldStatus)) {
+    statusChoices.add((oldStatus, humanize(oldStatus)));
+  }
   if (!edit) f['status'] = allowedStatuses.any((o) => o.$1 == 'active') ? 'active' : allowedStatuses.first.$1;
   if (f['site_country']!.isEmpty) f['site_country'] = 'India';
   var machineTypeCustom = '';

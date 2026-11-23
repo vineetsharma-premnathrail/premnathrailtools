@@ -4,17 +4,17 @@ from pydantic import BaseModel, field_validator, model_validator
 from app.core.validators import validate_email_format, validate_gst_format, validate_financial_year_format
 
 
-# Machine lifecycle statuses — fixed in code (no admin customization). Must
-# match STATUS_OPTIONS in frontend/src/components/erp/ProjectForm.tsx; Production
-# writes 'manufacturing_under_progress' / 'active' (production/service.py).
+# Machine operational statuses — fixed in code (no admin customization). Must
+# match STATUS_OPTIONS in frontend/src/components/erp/ProjectForm.tsx.
+# Owner, 2026-11-23: "Manufacturing Under Progress" and "Work in Progress" were
+# removed — where the machine is in its build / site work is the lifecycle STAGE
+# (projects/lifecycle.py); this status is the machine's condition once delivered.
 PROJECT_STATUSES = (
-    "active", "under_service", "manufacturing_under_progress", "work_in_progress",
-    "standby", "inactive", "decommissioned", "cancel",
+    "active", "under_service", "standby", "inactive", "decommissioned", "cancel",
 )
 # Labels as the machine form's Operational Status dropdown shows them.
 PROJECT_STATUS_LABELS = {
-    "active": "Active", "under_service": "Under Service", "manufacturing_under_progress": "Manufacturing Under Progress",
-    "work_in_progress": "Work in Progress", "standby": "Standby", "inactive": "Inactive",
+    "active": "Active", "under_service": "Under Service", "standby": "Standby", "inactive": "Inactive",
     "decommissioned": "Decommissioned", "cancel": "Cancel",
 }
 assert tuple(PROJECT_STATUS_LABELS) == PROJECT_STATUSES

@@ -24,14 +24,20 @@ import InvalidRecordLink from '@/components/erp/InvalidRecordLink'
 import RecordLink, { CUSTOMER_PAGE } from '@/components/projects/RecordLink'
 import ContractChip from '@/components/erp/ContractChip'
 import Select from '@/components/shared/Select'
-import { LIFECYCLE_HEX, LIFECYCLE_LABELS, LIFECYCLE_ORDER, inputStyle } from '@/components/projects/work/pmUi'
+import { LIFECYCLE_HEX, LIFECYCLE_IN_SERVICE, LIFECYCLE_LABELS, LIFECYCLE_ORDER, inputStyle } from '@/components/projects/work/pmUi'
 import PromptDialog from '@/components/erp/PromptDialog'
 import { PurchasesHistory, StoreIssuesHistory, TaskHistory, projectHistoryApi } from '@/components/projects/ProjectHistoryTables'
 
-// Machine status pill: in service = green, service / build stages = amber / blue, parked or retired = grey.
+// Machine status pill: in service = green, under service = amber, parked or retired = grey.
 const MACHINE_STATUS_HEX: Record<string, string> = {
-  active: '#047857', under_service: '#B45309', manufacturing_under_progress: '#2563EB', work_in_progress: '#2563EB',
-  standby: '#78716c', inactive: '#64748b', decommissioned: '#78716c', cancel: '#78716c',
+  active: '#047857', under_service: '#B45309', standby: '#78716c', inactive: '#64748b', decommissioned: '#78716c', cancel: '#78716c',
+}
+/** Badge next to the serial (owner, 2026-11-23): before the machine is Delivered it shows the stage
+ * (Assembly, Commissioning … or Cancelled); once Delivered / Closed it shows the Operational Status. */
+function machineBadge(p: Project): { label: string; hex: string } {
+  const stage = p.lifecycle_stage || 'planned'
+  if (LIFECYCLE_IN_SERVICE.includes(stage)) return { label: machineStatusLabel(p.status), hex: MACHINE_STATUS_HEX[p.status] || '#78716c' }
+  return { label: p.lifecycle_stage_label || LIFECYCLE_LABELS[stage] || stage, hex: LIFECYCLE_HEX[stage] || '#64748b' }
 }
 
 const TABS = ['Overview','Technical Specs', 'Maintenance History', 'Store Issues', 'Purchases', 'Tasks', 'Production', 'Documents', 'Audit Trail'] as const
@@ -136,7 +142,7 @@ export default function ProjectDetailPage() {
           <p style={{ fontSize: 11.5, fontWeight: 600, letterSpacing: '.05em', textTransform: 'uppercase', color: '#78716c', margin: '0 0 4px' }}>Machine</p>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 4, flexWrap: 'wrap' }}>
             <h1 style={{ fontSize: 24, fontWeight: 700, color: '#1f1108', margin: 0 }}>{project.serial_number}</h1>
-            <span data-tour="erp-proj-status-badge"><Pill label={machineStatusLabel(project.status)} hex={MACHINE_STATUS_HEX[project.status] || '#78716c'} /></span>
+            <span data-tour="erp-proj-status-badge"><Pill {...machineBadge(project)} /></span>
             <ContractChip projectId={project.id} />
           </div>
           <p style={{ fontSize: 13, color: '#78716c', margin: 0 }}>{[project.model_name || 'Model not provided', project.client_company].filter(Boolean).join(' · ')}</p>
@@ -246,7 +252,7 @@ function MachineStage({ machine, canSet, onChanged }: { machine: Project; canSet
   const [backTo, setBackTo] = useState<string | null>(null)
   const set = async (next: string, reason?: string) => {
     if (!next || next === stage) return
-    if (!reason && (LIFECYCLE_ORDER as readonly string[]).indexOf(next) < (LIFECYCLE_ORDER as readonly string[]).indexOf(stage)) { setBackTo(next); return }
+    if (!reason && (next === 'cancelled' || (LIFECYCLE_ORDER as readonly string[]).indexOf(next) < (LIFECYCLE_ORDER as readonly string[]).indexOf(stage))) { setBackTo(next); return }
     setBusy(true)
     setError('')
     try {
@@ -272,10 +278,10 @@ function MachineStage({ machine, canSet, onChanged }: { machine: Project; canSet
       {error && <span style={{ fontSize: 12, color: '#b91c1c' }}>{error}</span>}
       <PromptDialog
         open={!!backTo}
-        title={backTo ? `Move ${machine.serial_number} back to ${LIFECYCLE_LABELS[backTo] || backTo}?` : ''}
-        message="Only an admin or a Partner can move a machine back. The reason is written in the machine's history."
-        placeholder="Why is it going back?"
-        confirmLabel="Move back"
+        title={backTo === 'cancelled' ? `Mark ${machine.serial_number} Cancelled?` : backTo ? `Move ${machine.serial_number} back to ${LIFECYCLE_LABELS[backTo] || backTo}?` : ''}
+        message={backTo === 'cancelled' ? "Say why the machine is cancelled. The reason is written in the machine's history." : "Only an admin or a Partner can move a machine back. The reason is written in the machine's history."}
+        placeholder={backTo === 'cancelled' ? 'Why is it cancelled?' : 'Why is it going back?'}
+        confirmLabel={backTo === 'cancelled' ? 'Mark Cancelled' : 'Move back'}
         requireValue
         onConfirm={(reason) => { const to = backTo; setBackTo(null); if (to) set(to, reason) }}
         onCancel={() => setBackTo(null)}

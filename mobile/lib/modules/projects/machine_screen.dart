@@ -17,8 +17,8 @@ import 'pm_common.dart';
 /// frontend/src/app/dashboard/projects/service-projects/[id]/page.tsx.
 
 const _machineStatusHex = {
-  'active': '#047857', 'under_service': '#B45309', 'manufacturing_under_progress': '#2563EB',
-  'work_in_progress': '#2563EB', 'standby': '#78716c', 'inactive': '#64748b', 'decommissioned': '#78716c',
+  'active': '#047857', 'under_service': '#B45309',
+  'standby': '#78716c', 'inactive': '#64748b', 'decommissioned': '#78716c',
   'cancel': '#78716c',
 };
 const _woHex = {
@@ -136,7 +136,12 @@ class _MachineScreenState extends State<MachineScreen> {
           Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
             Text(txt(m['serial_number']),
                 style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: Brand.heading)),
-            Pill(humanize(m['status']), hx(_machineStatusHex[s(m['status'])] ?? '#78716c')),
+            // Delivered / Closed machines show the Operational Status; every earlier stage (and Cancelled) shows the stage.
+            if (const {'delivered', 'closed'}.contains(s(m['lifecycle_stage'])))
+              Pill(humanize(m['status']), hx(_machineStatusHex[s(m['status'])] ?? '#78716c'))
+            else
+              Pill(s(m['lifecycle_stage_label']) ?? lifecycleLabels[s(m['lifecycle_stage']) ?? 'planned'] ?? humanize(m['lifecycle_stage']),
+                  hx(lifecycleHex[s(m['lifecycle_stage']) ?? 'planned'] ?? '#64748b')),
           ]),
           const SizedBox(height: 2),
           Text([s(m['model_name']) ?? 'Model not provided', s(m['client_company'])].whereType<String>().join(' · '),

@@ -26,7 +26,7 @@ export const sampleProjects = [
 /** A past machine with no project of its own (shown through the same list). */
 export const sampleMachines = [
   { id: -101, serial_number: 'PEW-64', model_name: 'Road rail vehicle 4x4', machine_type: 'Road Rail', client_company: 'Sample Rail Corp',
-    site_name: 'Sample yard', site_location: 'Itarsi', status: 'active', lifecycle_stage: 'closed', lifecycle_stage_label: 'Closed / Delivered',
+    site_name: 'Sample yard', site_location: 'Itarsi', status: 'active', lifecycle_stage: 'delivered', lifecycle_stage_label: 'Delivered',
     delivery_date: '2024-06-12', pm_project_id: null, created_at: '2024-06-12T09:00:00', updated_at: '2024-06-12T09:00:00' },
 ] as unknown as Project[]
 

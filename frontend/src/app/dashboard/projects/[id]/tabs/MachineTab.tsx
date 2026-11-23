@@ -12,8 +12,7 @@ import { secondaryBtnStyle, DetailCard, DetailGroup, DetailRow } from '@/compone
 import { ErrorBanner, Notice } from '@/components/projects/work/pmUi'
 
 const STATUS_LABELS: Record<string, string> = {
-  active: 'Active', under_service: 'Under Service', manufacturing_under_progress: 'Manufacturing Under Progress',
-  work_in_progress: 'Work in Progress', standby: 'Standby', inactive: 'Inactive', decommissioned: 'Decommissioned', cancel: 'Cancel',
+  active: 'Active', under_service: 'Under Service', standby: 'Standby', inactive: 'Inactive', decommissioned: 'Decommissioned', cancel: 'Cancel',
 }
 
 /** Machine details of a project, shown inside Overview: every machine linked to the project (identity, client & site, specs, timeline & warranty), with a link to edit each. */

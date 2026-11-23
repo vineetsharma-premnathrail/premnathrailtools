@@ -19,7 +19,7 @@ import { sampleMachines, sampleProjects } from '@/lib/projectsPreviewSamples'
 import BulkImportDialog from '@/components/erp/BulkImportDialog'
 import ExportDialog from '@/components/erp/ExportDialog'
 import {
-  ErrorBanner, PROJECT_LABELS, LIFECYCLE_HEX, LIFECYCLE_LABELS, LIFECYCLE_ORDER, StagePills,
+  ErrorBanner, PROJECT_LABELS, LIFECYCLE_FINISHED, LIFECYCLE_HEX, LIFECYCLE_LABELS, LIFECYCLE_ORDER, StagePills,
   inputStyle, sectionStyle, tdStyle, thStyle,
 } from '@/components/projects/work/pmUi'
 import { Pill, RowCount, Section, StatChip, TableScroll, secondaryBtnStyle } from '@/components/shared/ui'
@@ -96,7 +96,7 @@ function ProjectListViewInner({ showProjects, showMachines }: { showProjects: bo
   const [machines, setMachines] = useState<Project[]>(() => (vis.preview ? sampleMachines : []))
   const [status, setStatus] = useState('')
   const [stage, setStage] = useState('')
-  // '' = every project; 'active' = every stage except Closed / Delivered (the Active count chip).
+  // '' = every project; 'active' = every stage except Delivered / Closed / Cancelled (the Active count chip).
   const [scope, setScope] = useState<'' | 'active'>('')
   const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(!vis.preview)
@@ -185,17 +185,19 @@ function ProjectListViewInner({ showProjects, showMachines }: { showProjects: bo
 
   const stageOf = (r: Row) => (r.kind === 'project' ? r.p.lifecycle_stage : r.m.lifecycle_stage) || 'planned'
 
-  // Count chips and charts (same as the Service dashboard): every project by stage, active ones (not Closed / Delivered) broken down.
+  // Count chips and charts (same as the Service dashboard): every project by stage, active ones (not Delivered / Closed / Cancelled) broken down.
   const stats = useMemo(() => {
     const byStage: Record<string, number> = {}
     for (const r of allRows) byStage[stageOf(r)] = (byStage[stageOf(r)] || 0) + 1
     const stageBreakdown = LIFECYCLE_ORDER.filter((k) => byStage[k]).map((k) => [k, byStage[k]] as [string, number])
-    const activeBreakdown = stageBreakdown.filter(([k]) => k !== 'closed')
+    const activeBreakdown = stageBreakdown.filter(([k]) => !LIFECYCLE_FINISHED.includes(k))
     return {
       total: allRows.length,
-      active: allRows.filter((r) => stageOf(r) !== 'closed').length,
+      active: allRows.filter((r) => !LIFECYCLE_FINISHED.includes(stageOf(r))).length,
       dispatched: byStage.dispatched || 0,
+      delivered: byStage.delivered || 0,
       closed: byStage.closed || 0,
+      cancelled: byStage.cancelled || 0,
       stageBreakdown, activeBreakdown,
     }
   }, [allRows])
@@ -203,7 +205,7 @@ function ProjectListViewInner({ showProjects, showMachines }: { showProjects: bo
   const rows = useMemo<Row[]>(() => {
     const q = search.trim().toLowerCase()
     const hit = (parts: (string | null | undefined)[]) => !q || parts.filter(Boolean).join(' ').toLowerCase().includes(q)
-    const stageOk = (s: string | null | undefined) => (!stage || (s || 'planned') === stage) && (scope !== 'active' || (s || 'planned') !== 'closed')
+    const stageOk = (s: string | null | undefined) => (!stage || (s || 'planned') === stage) && (scope !== 'active' || !LIFECYCLE_FINISHED.includes(s || 'planned'))
     const out: Row[] = []
     for (const r of allRows) {
       if (r.kind === 'project') {
@@ -247,7 +249,9 @@ function ProjectListViewInner({ showProjects, showMachines }: { showProjects: bo
         <StatChip label="Projects" value={stats.total} color="#ea580c" onClick={showAll} active={isAll} />
         <StatChip label="Active" value={stats.active} color="#ca8a04" onClick={() => { const same = scope === 'active' && !stage; setScope(same ? '' : 'active'); setStage('') }} active={scope === 'active' && !stage} />
         <StatChip label="Dispatched" value={stats.dispatched} color={LIFECYCLE_HEX.dispatched} onClick={() => pickStage('dispatched')} active={stage === 'dispatched' && scope === ''} />
-        <StatChip label="Closed / Delivered" value={stats.closed} color={LIFECYCLE_HEX.closed} onClick={() => pickStage('closed')} active={stage === 'closed'} />
+        <StatChip label="Delivered" value={stats.delivered} color={LIFECYCLE_HEX.delivered} onClick={() => pickStage('delivered')} active={stage === 'delivered' && scope === ''} />
+        <StatChip label="Closed" value={stats.closed} color={LIFECYCLE_HEX.closed} onClick={() => pickStage('closed')} active={stage === 'closed' && scope === ''} />
+        <StatChip label="Cancelled" value={stats.cancelled} color={LIFECYCLE_HEX.cancelled} onClick={() => pickStage('cancelled')} active={stage === 'cancelled' && scope === ''} />
       </div>
 
       <div className="grid-2" data-tour="pm-all-charts" style={{ gap: 16, marginBottom: 18 }}>

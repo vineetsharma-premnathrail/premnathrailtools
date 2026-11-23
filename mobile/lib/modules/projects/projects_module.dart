@@ -226,12 +226,12 @@ class _AllProjectsViewState extends State<AllProjectsView> {
       byStage[_stageOf(r)] = (byStage[_stageOf(r)] ?? 0) + 1;
     }
     final breakdown = [for (final k in lifecycleOrder) if ((byStage[k] ?? 0) > 0) (k, byStage[k]!)];
-    final active = all.where((r) => _stageOf(r) != 'closed').length;
+    final active = all.where((r) => !lifecycleInactive.contains(_stageOf(r))).length;
     final today = todayIso();
     final in30 = apiDate(DateTime.now().add(const Duration(days: 30)));
     final q = _search.toLowerCase();
     bool hit(List<Object?> parts) => q.isEmpty || parts.whereType<Object>().join(' ').toLowerCase().contains(q);
-    bool stageOk(String st) => (_stage == null || st == _stage) && (!_activeScope || st != 'closed');
+    bool stageOk(String st) => (_stage == null || st == _stage) && (!_activeScope || !lifecycleInactive.contains(st));
     final rows = all.where((r) {
       final x = r.$3;
       if (r.$1) {
@@ -287,8 +287,12 @@ class _AllProjectsViewState extends State<AllProjectsView> {
               })),
           CountChip('Dispatched', byStage['dispatched'] ?? 0,
               color: hx(lifecycleHex['dispatched']!), selected: _stage == 'dispatched' && !_activeScope, onTap: () => _pickStage('dispatched')),
-          CountChip('Closed / Delivered', byStage['closed'] ?? 0,
-              color: hx(lifecycleHex['closed']!), selected: _stage == 'closed', onTap: () => _pickStage('closed')),
+          CountChip('Delivered', byStage['delivered'] ?? 0,
+              color: hx(lifecycleHex['delivered']!), selected: _stage == 'delivered' && !_activeScope, onTap: () => _pickStage('delivered')),
+          CountChip('Closed', byStage['closed'] ?? 0,
+              color: hx(lifecycleHex['closed']!), selected: _stage == 'closed' && !_activeScope, onTap: () => _pickStage('closed')),
+          CountChip('Cancelled', byStage['cancelled'] ?? 0,
+              color: hx(lifecycleHex['cancelled']!), selected: _stage == 'cancelled' && !_activeScope, onTap: () => _pickStage('cancelled')),
         ]),
       ),
       if (!_loading)
@@ -302,7 +306,7 @@ class _AllProjectsViewState extends State<AllProjectsView> {
       if (!_loading)
         _StageBars(
           title: 'Active Projects Breakdown',
-          rows: breakdown.where((x) => x.$1 != 'closed').toList(),
+          rows: breakdown.where((x) => !lifecycleInactive.contains(x.$1)).toList(),
           empty: 'No active projects.',
           isActive: (k) => _stage == k && _activeScope,
           onTap: (k) => _pickStage(k, onlyActive: true),

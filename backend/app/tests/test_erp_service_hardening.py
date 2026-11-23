@@ -133,7 +133,7 @@ def test_machine_status_must_be_known(client, db):
     admin = make_user(db, "h_admin6@premnathrail.com", role="admin")
     r = client.post(PROJ_URL, json={"serial_number": "SN-H-006", "status": "flying"}, headers=hdr(admin))
     assert r.status_code == 422
-    assert "manufacturing_under_progress" in r.text
+    assert "under_service" in r.text and "manufacturing_under_progress" not in r.text
     created = client.post(PROJ_URL, json={"serial_number": "SN-H-006"}, headers=hdr(admin)).json()
     assert client.patch(f"{PROJ_URL}/{created['id']}", json={"status": "flying"}, headers=hdr(admin)).status_code == 422
     assert client.patch(f"{PROJ_URL}/{created['id']}", json={"status": "standby"}, headers=hdr(admin)).status_code == 200

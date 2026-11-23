@@ -52,7 +52,7 @@ def test_completion_registers_a_new_rrv_machine_and_links_the_build(db):
     db.commit()
     assert build.erp_project_id == machine.id
     assert machine.serial_number == "PR-RRV-COV-1" and machine.machine_type == "RRV"
-    assert machine.status == "manufacturing_under_progress"
+    assert machine.status == "active" and machine.lifecycle_stage == "manufacturing"
     assert machine.model_name == "PR-RRV 4x4" and machine.client_company == "Northern Railway"
     assert machine.chassis_number == "CHS-1" and machine.engine_number == "ENG-1"
     assert machine.po_number == "NR/PO/1" and machine.handover_date is None

@@ -30,8 +30,6 @@ const APPLICATION_TYPES = ['OHE', 'FBW', 'CMC - Shunting', 'Track Laying', 'Othe
 const STATUS_OPTIONS = [
   { value: 'active', label: 'Active' },
   { value: 'under_service', label: 'Under Service' },
-  { value: 'manufacturing_under_progress', label: 'Manufacturing Under Progress' },
-  { value: 'work_in_progress', label: 'Work in Progress' },
   { value: 'standby', label: 'Standby' },
   { value: 'inactive', label: 'Inactive' },
   { value: 'decommissioned', label: 'Decommissioned' },

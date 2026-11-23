@@ -74,18 +74,23 @@ const projectHex = {
 };
 const lifecycleOrder = [
   'planned', 'design', 'manufacturing', 'assembly', 'testing', 'ready_for_dispatch', 'dispatched', 'commissioning',
-  'handover', 'closed',
+  'handover', 'delivered', 'closed', 'cancelled',
 ];
 const lifecycleLabels = {
   'planned': 'Planned', 'design': 'Design', 'manufacturing': 'Manufacturing', 'assembly': 'Assembly',
   'testing': 'Testing', 'ready_for_dispatch': 'Ready for Dispatch', 'dispatched': 'Dispatched',
-  'commissioning': 'Commissioning', 'handover': 'Handover', 'closed': 'Closed / Delivered',
+  'commissioning': 'Commissioning', 'handover': 'Handover', 'delivered': 'Delivered',
+  'closed': 'Closed', 'cancelled': 'Cancelled',
 };
 const lifecycleHex = {
   'planned': '#64748b', 'design': '#7c3aed', 'manufacturing': '#2563eb', 'assembly': '#0891b2', 'testing': '#f59e0b',
   'ready_for_dispatch': '#ea580c', 'dispatched': '#0d9488', 'commissioning': '#16a34a', 'handover': '#15803d',
-  'closed': '#334155',
+  'delivered': '#166534', 'closed': '#334155', 'cancelled': '#78716c',
 };
+/// Stages that are not open work: delivered, closed, cancelled.
+const lifecycleInactive = {'delivered', 'closed', 'cancelled'};
+/// Stages in which service is allowed.
+const lifecycleServiceable = {'dispatched', 'commissioning', 'handover', 'delivered', 'closed'};
 // Department-work (older WBS) milestone and task statuses.
 const milestoneLabels = {
   'not_started': 'Not started', 'in_progress': 'In progress', 'submitted': 'Submitted', 'achieved': 'Achieved',

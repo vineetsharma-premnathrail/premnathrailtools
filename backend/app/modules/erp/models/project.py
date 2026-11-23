@@ -104,8 +104,8 @@ class Project(Base, TimestampMixin, SoftDeleteMixin):
     pm_project_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("pm_projects.id", ondelete="SET NULL"), nullable=True, index=True)
     # Where the machine is in its life (same keys as PM project lifecycle_stage). Linked to a
     # PM project it mirrors the project; without one (Past Projects) it is set by hand.
-    # Default "closed": a machine created without a project (import, past record) is already delivered.
-    lifecycle_stage: Mapped[str] = mapped_column(String(30), default="closed", server_default="planned", nullable=False)
+    # Default "delivered": a machine created without a project (import, past record) is already delivered.
+    lifecycle_stage: Mapped[str] = mapped_column(String(30), default="delivered", server_default="planned", nullable=False)
 
     service_requests: Mapped[list["ServiceRequest"]] = relationship(
         "ServiceRequest", back_populates="project", cascade="all, delete-orphan"
