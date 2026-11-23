@@ -40,8 +40,14 @@ const config: TourConfig = {
       target: 'adjustment-item',
       title: 'Item',
       required: true,
-      purpose: 'The item whose count differs from the system.',
+      purpose: 'The item whose count differs from the system. Pick a Type and Category first to narrow the list, or search the item directly — Type and Category then fill in by themselves.',
       why: 'Only enabled once a Store is selected above.',
+    },
+    {
+      target: 'adjustment-technical',
+      title: 'Technical details',
+      purpose: 'Read-only specification, material grade, make, model and part numbers from the Item Master, shown once an item is picked.',
+      why: 'Lets the counter confirm it is the right part before entering the actual quantity.',
     },
     {
       target: 'adjustment-existing-qty',

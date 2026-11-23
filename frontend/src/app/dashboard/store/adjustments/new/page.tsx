@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useRequireApp } from '@/hooks/useAuth'
 import { useAssigneeFilter } from '@/hooks/useAssigneeFilter'
@@ -23,9 +23,12 @@ import { VisSection, VisTd, VisTh } from '@/lib/visibilityComponents'
 import StorePlantNote from '@/components/store/StorePlantNote'
 import { listAdjustmentApprovers } from '@/components/store/adjustmentApprovers'
 
-interface Line { itemId: string; actualQuantity: string; remarks: string }
+// type / category only narrow the item list (Item Master values); they are not saved on the line.
+interface Line { type?: string; category?: string; itemId: string; actualQuantity: string; remarks: string }
 
-const lineTh: React.CSSProperties = { ...sheetLabel, textAlign: 'left', padding: '0 6px 6px 0', whiteSpace: 'nowrap' }
+const itemTypeLabel = (t: string) => { const s = t.replace(/_/g, ' '); return s.charAt(0).toUpperCase() + s.slice(1) }
+
+const lineTh: React.CSSProperties = { ...sheetLabel, display: 'table-cell', textAlign: 'left', verticalAlign: 'bottom', padding: '0 6px 6px 0', whiteSpace: 'nowrap' }
 const lineTd: React.CSSProperties = { padding: '6px 6px 6px 0', verticalAlign: 'top' }
 
 export default function NewStockAdjustmentPage() {
@@ -85,6 +88,15 @@ export default function NewStockAdjustmentPage() {
     const bal = balances.find((b) => String(b.item_id) === itemId)
     return bal ? bal.on_hand_qty : 0
   }
+
+  const itemById = useMemo(() => new Map(items.map((i) => [String(i.id), i])), [items])
+  const typeOptions = useMemo(() => Array.from(new Set(items.map((i) => i.item_type || '').filter(Boolean))).sort(), [items])
+  const categoriesForType = (type: string) => Array.from(new Set(items.filter((i) => !type || i.item_type === type).map((i) => i.category || '').filter(Boolean))).sort()
+  // Technical details the Item Master holds, shown read-only so the counter checks it is the right part.
+  const technicalFor = (it?: StoreItem) => it ? ([
+    ['Specification', it.specification], ['Material grade', it.material_grade], ['Make', it.make], ['Model', it.model],
+    ['Part no.', it.part_number], ['Mfr part no.', it.manufacturer_part_number], ['UOM', it.uom], ['Description', it.description],
+  ] as [string, string | null | undefined][]).filter(([, v]) => v && String(v).trim()) : []
 
   const updateLine = (idx: number, patch: Partial<Line>) => setLines((prev) => prev.map((l, i) => (i === idx ? { ...l, ...patch } : l)))
   const addLine = () => setLines((prev) => [...prev, { itemId: '', actualQuantity: '', remarks: '' }])
@@ -186,13 +198,16 @@ export default function NewStockAdjustmentPage() {
           {!locationId && <p style={{ fontSize: 12.5, color: SHEET.MUTED, margin: '0 0 10px' }}>{showExisting ? 'Select a store first to see current system quantities.' : 'Select a store first, then enter the counted quantities.'}</p>}
           {/* One row per counted line; Existing Qty + the difference are one hideable column (hidden = a blind count). */}
           <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 640 }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 1100 }}>
               <thead>
                 <tr>
-                  <th style={lineTh}>Item <Req /><RowCount count={lines.length} /></th>
+                  <th style={{ ...lineTh, width: 150 }}>Type</th>
+                  <th style={{ ...lineTh, width: 160 }}>Category</th>
+                  <th style={{ ...lineTh, width: '26%' }}>Item <Req /><RowCount count={lines.length} /></th>
+                  <th style={lineTh}>Technical Details</th>
                   <VisTh vis={vis} table="form_items" k="existing_qty" style={{ ...lineTh, width: 120 }}>Existing Qty</VisTh>
                   <th style={{ ...lineTh, width: 120 }}>Actual Qty <Req /></th>
-                  <VisTd vis={vis} table="form_items" k="existing_qty" style={{ ...lineTh, width: 90 }}>Difference</VisTd>
+                  <VisTh vis={vis} table="form_items" k="existing_qty" style={{ ...lineTh, width: 90 }}>Difference</VisTh>
                   <th style={{ ...lineTh, width: 44 }} aria-label="Remove" />
                 </tr>
               </thead>
@@ -200,13 +215,47 @@ export default function NewStockAdjustmentPage() {
           {lines.map((line, idx) => {
             const existingQty = existingQtyFor(line.itemId)
             const diff = line.actualQuantity !== '' && existingQty != null ? Number(line.actualQuantity) - existingQty : null
+            const picked = line.itemId ? itemById.get(line.itemId) : undefined
+            // A line that already holds an item shows that item's type / category.
+            const lineType = line.type || picked?.item_type || ''
+            const lineCategory = line.category || picked?.category || ''
+            const shown = items.filter((i) => String(i.id) === line.itemId
+              || ((!lineType || i.item_type === lineType) && (!lineCategory || i.category === lineCategory)))
+            const tech = technicalFor(picked)
             return (
               <tr key={idx} style={{ borderTop: '1px solid rgba(0,0,0,0.05)' }}>
                 <td style={lineTd}>
-                  <Select {...(idx === 0 ? { 'data-tour': 'adjustment-item' } : {})} style={sheetInput} value={line.itemId} onChange={(e) => updateLine(idx, { itemId: e.target.value })} disabled={!locationId}>
-                    <option value="">— Select —</option>
-                    {items.map((i) => <option key={i.id} value={i.id}>{i.item_code} — {i.item_name}</option>)}
-                  </Select>
+                  <SearchableSelect ariaLabel={`Item type, line ${idx + 1}`} value={lineType} disabled={!locationId}
+                    onChange={(type) => updateLine(idx, { type, category: '', itemId: '' })}
+                    options={typeOptions.map((t) => ({ value: t, label: itemTypeLabel(t) }))} placeholder="All types" />
+                </td>
+                <td style={lineTd}>
+                  <SearchableSelect ariaLabel={`Category, line ${idx + 1}`} value={lineCategory} disabled={!locationId}
+                    onChange={(category) => updateLine(idx, { type: lineType, category, itemId: '' })}
+                    options={categoriesForType(lineType).map((c) => ({ value: c, label: c }))} placeholder="All categories" />
+                </td>
+                <td style={lineTd}>
+                  <div {...(idx === 0 ? { 'data-tour': 'adjustment-item' } : {})}>
+                    <SearchableSelect ariaLabel={`Item, line ${idx + 1}`} value={line.itemId} disabled={!locationId}
+                      onChange={(itemId) => { const it = itemById.get(itemId); updateLine(idx, { itemId, type: it?.item_type || lineType, category: it?.category || lineCategory }) }}
+                      options={shown.map((i) => ({ value: String(i.id), label: `${i.item_code} — ${i.item_name}` }))} placeholder="Search code or name…" />
+                  </div>
+                </td>
+                <td style={{ ...lineTd, maxWidth: 0 }}>
+                  {/* Read-only, same height as the inputs: "UOM: PKT | Description: …"; the full text shows on hover. */}
+                  <div {...(idx === 0 ? { 'data-tour': 'adjustment-technical' } : {})}
+                    title={tech.map(([k, v]) => `${k}: ${v}`).join(' | ') || undefined}
+                    style={{ ...sheetInput, background: SHEET.SOFT, display: 'flex', alignItems: 'center', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {!picked ? <span style={{ color: SHEET.MUTED }}>—</span>
+                        : tech.length ? tech.map(([k, v], i) => (
+                          <span key={k}>
+                            {i > 0 && <span aria-hidden style={{ color: SHEET.MUTED, margin: '0 8px' }}>|</span>}
+                            <span style={{ color: SHEET.MUTED }}>{k}:</span> <span style={{ fontWeight: 600, color: SHEET.INK }}>{v}</span>
+                          </span>
+                        )) : <span style={{ color: SHEET.MUTED }}>None in Item Master</span>}
+                    </span>
+                  </div>
                 </td>
                 <VisTd vis={vis} table="form_items" k="existing_qty" style={lineTd}>
                   <div {...(idx === 0 ? { 'data-tour': 'adjustment-existing-qty' } : {})} style={{ ...sheetInput, background: SHEET.SOFT, color: SHEET.MUTED }}>{existingQty ?? '—'}</div>
