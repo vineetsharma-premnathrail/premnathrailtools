@@ -13,7 +13,7 @@ const ProjectForm = dynamic(() => import('@/components/erp/ProjectForm').then((m
   return function ProjectFormPreview() {
     return (
       <Form title="Add New Project" subtitle="Fill the project and its machine once. Then open the project and add its milestones."
-        submitLabel="Create project" serialOptional projectName={{ value: '', onChange: noop }} onCancel={noop} onSubmit={async () => {}} />
+        submitLabel="Create project" projectName={{ value: '', onChange: noop }} onCancel={noop} onSubmit={async () => {}} />
     )
   }
 }), { ssr: false })

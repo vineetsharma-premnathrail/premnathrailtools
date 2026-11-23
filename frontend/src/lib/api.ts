@@ -1009,7 +1009,7 @@ export const erpApi = {
   },
 
   // Service requests
-  listServiceRequests: async (params: { search?: string; status?: string; priority?: string; service_type?: string; project_id?: number; sla?: string; limit?: number } = {}) => {
+  listServiceRequests: async (params: { search?: string; status?: string; priority?: string; service_type?: string; project_id?: number; sla?: string; limit?: number; skip?: number } = {}) => {
     const { data } = await apiClient.get('/erp/service-requests', { params })
     return data
   },

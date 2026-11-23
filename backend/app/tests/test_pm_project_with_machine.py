@@ -1,5 +1,6 @@
 """'Add New Project' = machine form: POST /projects/with-machine saves the Project
 Management project and its machine (erp_projects) in one transaction."""
+import itertools
 from datetime import date, timedelta
 
 import pytest
@@ -26,8 +27,12 @@ def auth(user):
     return {"Authorization": f"Bearer {create_access_token({'sub': str(user.id), 'email': user.email, 'role': user.role})}"}
 
 
+_SERIALS = itertools.count(500)
+
+
 def payload(**machine_extra):
-    machine = {"client_company": "RVNL", "po_number": "PO-77", "model_name": "TM-1"}
+    # The serial is typed on the form and is the project number (no auto number since 2026-11-23).
+    machine = {"serial_number": f"PEW-{next(_SERIALS)}", "client_company": "RVNL", "po_number": "PO-77", "model_name": "TM-1"}
     machine.update(machine_extra)
     return {
         "name": "Tamping machine", "sales_order_ref": "SO-1",
@@ -71,17 +76,30 @@ def test_create_registers_project_and_machine(client, db, partner):
 
 
 def test_given_serial_is_kept(client, db, partner):
-    r = client.post(f"{API}/projects/with-machine", headers=auth(partner), json=payload(serial_number="PNR-RR-9"))
+    r = client.post(f"{API}/projects/with-machine", headers=auth(partner), json=payload(serial_number="pew-40-a"))
     assert r.status_code == 200, r.text
-    assert r.json()["machine_serial"] == "PNR-RR-9" and r.json()["project_code"] != "PNR-RR-9"
+    assert r.json()["machine_serial"] == "PEW-40-A" and r.json()["project_code"] == "PEW-40-A"
+
+
+@pytest.mark.parametrize("serial", ["PNR-RR-9", "PEW-", "PEW-0", "PEW-2026-0001", "40", "PEW 40"])
+def test_only_pew_serials_are_taken(client, db, partner, serial):
+    r = client.post(f"{API}/projects/with-machine", headers=auth(partner), json=payload(serial_number=serial))
+    assert r.status_code == 422 and "not a PEW number" in r.json()["detail"], r.text
+    assert db.query(PmProject).count() == 0
+
+
+def test_blank_serial_is_refused_with_the_next_free_number(client, db, partner):
+    r = client.post(f"{API}/projects/with-machine", headers=auth(partner), json=payload(serial_number="  "))
+    assert r.status_code == 422 and "Machine Identity tab" in r.json()["detail"] and "PEW-" in r.json()["detail"]
+    assert db.query(PmProject).count() == 0 and db.query(Machine).count() == 0
 
 
 def test_serial_clash_saves_nothing(client, db, partner):
-    db.add(Machine(serial_number="PRT-1", created_by_id=partner.id))
+    db.add(Machine(serial_number="PEW-41", created_by_id=partner.id))
     db.commit()
     before = db.query(PmProject).count()
-    r = client.post(f"{API}/projects/with-machine", headers=auth(partner), json=payload(serial_number="prt-1"))
-    assert r.status_code == 409 and "PRT-1" in r.json()["detail"]
+    r = client.post(f"{API}/projects/with-machine", headers=auth(partner), json=payload(serial_number="pew-41"))
+    assert r.status_code == 409 and "PEW-41" in r.json()["detail"]
     db.expire_all()
     assert db.query(PmProject).count() == before
     assert db.query(Machine).count() == 1

@@ -56,7 +56,6 @@ export default function NewProjectPage() {
       subtitle={SUBTITLE}
       submitLabel="Create project"
       currentUserId={user?.id}
-      serialOptional
       projectName={{ value: name, onChange: setName, banner: draft.restored ? <DraftBanner draft={draft} /> : null }}
       onCancel={() => router.back()}
       onSubmit={async (machine, files, shareOptions) => {

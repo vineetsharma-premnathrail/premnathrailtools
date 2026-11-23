@@ -34,10 +34,13 @@ def _body(**extra):
     return data
 
 
+_SERIALS = __import__('itertools').count(600)  # the serial is typed on the form (no auto number since 2026-11-23)
+
+
 def _with_machine(**extra):
     data = {"name": "Tamping", "sales_order_ref": "SO-1", "start_date": str(TODAY),
             "target_handover_date": str(TODAY + timedelta(days=30)),
-            "machine": {"client_company": "RVNL", "po_number": "PO-77", "model_name": "TM-1"}}
+            "machine": {"serial_number": f"PEW-{next(_SERIALS)}", "client_company": "RVNL", "po_number": "PO-77", "model_name": "TM-1"}}
     data.update(extra)
     return data
 

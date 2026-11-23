@@ -5,7 +5,7 @@ import { Suspense, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { erpApi, projectsApi } from '@/lib/api'
-import { PmProject, Project } from '@/types'
+import { PmProject, Project, ServiceRequest } from '@/types'
 import { TEXT } from '@/lib/theme'
 import { formatDate } from '@/lib/format'
 import { extractErrorMessages } from '@/lib/validation'
@@ -22,7 +22,7 @@ import {
   ErrorBanner, PROJECT_LABELS, LIFECYCLE_HEX, LIFECYCLE_LABELS, LIFECYCLE_ORDER, StagePills,
   inputStyle, sectionStyle, tdStyle, thStyle,
 } from '@/components/projects/work/pmUi'
-import { Pill, RowCount, Section, StatChip, secondaryBtnStyle } from '@/components/shared/ui'
+import { Pill, RowCount, Section, StatChip, TableScroll, secondaryBtnStyle } from '@/components/shared/ui'
 import { BarChart, PieChart } from '@/components/shared/charts'
 
 /** One table for every project: Project Management projects and past machines
@@ -38,12 +38,23 @@ type Row =
 
 // Columns of the table; the ones in HIDEABLE can be hidden per role (Visibility, core/features/projects.py).
 // The project number and the stage always show.
+// The 12 columns of the old Service machine list are back (owner, 2026-11-23), plus Stage.
+// A project row takes the machine columns from the machine(s) linked to it.
 const COLUMNS: { key: string; label: string }[] = [
-  { key: 'code', label: 'Project No.' }, { key: 'name', label: 'Project / Model' }, { key: 'client', label: 'Client' },
-  { key: 'site', label: 'Site' }, { key: 'stage', label: 'Stage' },
-  { key: 'closing_dispatch', label: 'Closing / Dispatch' },
+  { key: 'code', label: 'Project No.' }, { key: 'serial', label: 'Serial No.' }, { key: 'name', label: 'Project / Model' },
+  { key: 'machine_type', label: 'Machine Type' }, { key: 'application_type', label: 'Application Type' },
+  { key: 'client', label: 'Client' }, { key: 'site', label: 'Site' }, { key: 'year_mfg', label: 'Year of Mfg.' },
+  { key: 'closing_dispatch', label: 'Dispatch Date' }, { key: 'commissioning', label: 'Commissioning Date' },
+  { key: 'status', label: 'Status' }, { key: 'stage', label: 'Stage' }, { key: 'srs', label: 'SRs' }, { key: 'warranty', label: 'Warranty' },
 ]
-const HIDEABLE = new Set(['client', 'site', 'closing_dispatch'])
+// The shared header style is already sticky; headers stay on one row in the wide table.
+const stickyTh: React.CSSProperties = { ...thStyle, whiteSpace: 'nowrap' }
+const HIDEABLE = new Set(['serial', 'machine_type', 'application_type', 'client', 'site', 'year_mfg', 'closing_dispatch', 'commissioning', 'status', 'srs', 'warranty'])
+
+const machineStatusLabel = (st?: string | null) => (st ? st.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase()) : '—')
+const warrantyLabel = (m?: Project) => (!m || !m.warranty_start_date || !m.warranty_end_date ? 'No' : `${formatDate(m.warranty_start_date)} → ${formatDate(m.warranty_end_date)}`)
+/** Distinct non-empty values, comma-joined (a project with several Units shows each). */
+const joined = (vals: (string | null | undefined)[]) => Array.from(new Set(vals.filter((v): v is string => !!v && !!String(v).trim()))).join(', ') || '—'
 
 function addDaysIso(days: number) {
   const t = new Date(); t.setDate(t.getDate() + days)
@@ -68,10 +79,12 @@ function compareCode(a: string, b: string): number {
 
 function ProjectListViewInner({ showProjects, showMachines }: { showProjects: boolean; showMachines: boolean }) {
   const router = useRouter()
-  const { can } = useCan()
+  const { can, canFeature } = useCan()
   const vis = useVisibility('projects:all_projects')
+  // Warranty dates follow the same feature tick as the machine page's Warranty & AMC block.
+  const seeWarranty = vis.preview || canFeature('projects', 'all_projects', 'warranty', 'view')
   // The preview draws every column (hidden ones dimmed, with a toggle); normal use drops the hidden ones.
-  const showCol = (key: string) => !HIDEABLE.has(key) || vis.preview || vis.showColumn('all_projects', key)
+  const showCol = (key: string) => (key !== 'warranty' || seeWarranty) && (!HIDEABLE.has(key) || vis.preview || vis.showColumn('all_projects', key))
   const columns = COLUMNS.filter((c) => showCol(c.key))
   const canExport = showMachines && can('projects', 'all_projects', 'export')
   // The Import tick alone decides (owner, 2026-11-14).
@@ -89,6 +102,8 @@ function ProjectListViewInner({ showProjects, showMachines }: { showProjects: bo
   const [loading, setLoading] = useState(!vis.preview)
   const [error, setError] = useState<string | string[]>('')
   const [reloadKey, setReloadKey] = useState(0)
+  // Service Requests per machine id; null = not loaded (no Service Requests access) and the SRs column shows "—".
+  const [srCount, setSrCount] = useState<Map<number, number> | null>(null)
   const [showImport, setShowImport] = useState(false)
   const [showExport, setShowExport] = useState(false)
 
@@ -102,6 +117,58 @@ function ProjectListViewInner({ showProjects, showMachines }: { showProjects: bo
       .catch((err) => setError(extractErrorMessages(err, 'Failed to load projects. Check your connection and reload the page.')))
       .finally(() => setLoading(false))
   }, [showProjects, showMachines, reloadKey, vis.preview])
+
+  useEffect(() => {
+    if (vis.preview) return
+    let cancelled = false
+    ;(async () => {
+      // The list endpoint returns at most 1000 per call, so page through all of them.
+      const counts = new Map<number, number>()
+      for (let skip = 0; skip < 50000; skip += 1000) {
+        const page: ServiceRequest[] = await erpApi.listServiceRequests({ limit: 1000, skip })
+        for (const sr of page) counts.set(sr.project_id, (counts.get(sr.project_id) || 0) + 1)
+        if (page.length < 1000) break
+      }
+      if (!cancelled) setSrCount(counts)
+    })().catch(() => { if (!cancelled) setSrCount(null) })
+    return () => { cancelled = true }
+  }, [reloadKey, vis.preview])
+
+  /** Machines linked to each PM project (a project with Units can have several). */
+  const machinesByProject = useMemo(() => {
+    const map = new Map<number, Project[]>()
+    for (const m of machines) if (m.pm_project_id) map.set(m.pm_project_id, [...(map.get(m.pm_project_id) || []), m])
+    for (const list of map.values()) list.sort((a, b) => compareCode(a.serial_number, b.serial_number))
+    return map
+  }, [machines])
+
+  const renderProjectRow = (p: PmProject, key: string) => {
+    const ms = machinesByProject.get(p.id) || []
+    const m0 = ms[0]
+    const srs = srCount ? ms.reduce((n, m) => n + (srCount.get(m.id) || 0), 0) : null
+    const dispatch = ms.map((m) => m.delivery_date).filter((d): d is string => !!d).sort()[0]
+    const models = joined(ms.map((m) => m.model_name))
+    return (
+      <tr key={key} onClick={() => router.push(recordPath('/dashboard/projects', p))} style={{ cursor: 'pointer' }}>
+        <td style={{ ...tdStyle, fontWeight: 700, whiteSpace: 'nowrap' }}>{p.project_code}</td>
+        <VisTd vis={vis} table="all_projects" k="serial" style={tdStyle}>{joined(ms.map((m) => m.serial_number))}</VisTd>
+        <td style={tdStyle}>{p.name}{models !== '—' && models !== p.name && <div style={{ fontSize: 11.5, color: TEXT.muted }}>{models}</div>}</td>
+        <VisTd vis={vis} table="all_projects" k="machine_type" style={tdStyle}>{joined(ms.map((m) => m.machine_type))}</VisTd>
+        <VisTd vis={vis} table="all_projects" k="application_type" style={tdStyle}>{joined(ms.map((m) => m.application_type))}</VisTd>
+        <VisTd vis={vis} table="all_projects" k="client" style={tdStyle}>{p.client_name || m0?.client_company || '—'}</VisTd>
+        <VisTd vis={vis} table="all_projects" k="site" style={tdStyle}>{joined(ms.map((m) => m.site_name))}</VisTd>
+        <VisTd vis={vis} table="all_projects" k="year_mfg" style={{ ...tdStyle, whiteSpace: 'nowrap' }}>{joined(ms.map((m) => m.year_of_manufacture))}</VisTd>
+        <VisTd vis={vis} table="all_projects" k="closing_dispatch" style={{ ...tdStyle, whiteSpace: 'nowrap' }}>
+          {dispatch ? formatDate(dispatch) : p.target_handover_date ? <span title="Target handover date — not dispatched yet" style={{ color: TEXT.muted }}>Target {formatDate(p.target_handover_date)}</span> : '—'}
+        </VisTd>
+        <VisTd vis={vis} table="all_projects" k="commissioning" style={{ ...tdStyle, whiteSpace: 'nowrap' }}>{m0?.commissioning_date ? formatDate(m0.commissioning_date) : '—'}</VisTd>
+        <VisTd vis={vis} table="all_projects" k="status" style={{ ...tdStyle, whiteSpace: 'nowrap' }}>{m0 ? machineStatusLabel(m0.status) : PROJECT_LABELS[p.status] || machineStatusLabel(p.status)}</VisTd>
+        <td style={tdStyle}><StagePills stage={p.lifecycle_stage} label={p.lifecycle_stage_label} status={p.status} /></td>
+        <VisTd vis={vis} table="all_projects" k="srs" style={tdStyle}>{srs == null ? '—' : srs}</VisTd>
+        {seeWarranty && <VisTd vis={vis} table="all_projects" k="warranty" style={{ ...tdStyle, whiteSpace: 'nowrap', fontSize: 12 }}>{warrantyLabel(m0)}</VisTd>}
+      </tr>
+    )
+  }
 
   const todayStr = addDaysIso(0)
   const in30Str = addDaysIso(30)
@@ -232,40 +299,42 @@ function ProjectListViewInner({ showProjects, showMachines }: { showProjects: bo
           {filtered || due ? 'No project matches this search or filter — clear it to see every project.' : 'No projects to show.'}
         </p>
       ) : (
-        <div data-tour="pm-all-table" style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 980 }}>
+        // 14 columns: the box is screen-high so the left-right scroll bar is always in view (not at the end of a long list); header stays on top.
+        <div data-tour="pm-all-table">
+        <TableScroll minWidth={1500}>
+          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
             <thead><tr>
               {columns.map((c, i) => HIDEABLE.has(c.key)
-                ? <VisTh key={c.key} vis={vis} table="all_projects" k={c.key} style={thStyle}>{c.label}</VisTh>
-                : <th key={c.key} style={thStyle}>{c.label}{i === 0 && <RowCount count={rows.length} />}</th>)}
+                ? <VisTh key={c.key} vis={vis} table="all_projects" k={c.key} style={stickyTh}>{c.label}</VisTh>
+                : <th key={c.key} style={stickyTh}>{c.label}{i === 0 && <RowCount count={rows.length} />}</th>)}
             </tr></thead>
             <tbody>
-              {rows.map((r) => r.kind === 'project' ? (
-                <tr key={r.key} onClick={() => router.push(recordPath('/dashboard/projects', r.p))} style={{ cursor: 'pointer' }}>
-                  <td style={{ ...tdStyle, fontWeight: 700, whiteSpace: 'nowrap' }}>{r.p.project_code}</td>
-                  <td style={tdStyle}>{r.p.name}</td>
-                  <VisTd vis={vis} table="all_projects" k="client" style={tdStyle}>{r.p.client_name || '—'}</VisTd>
-                  <VisTd vis={vis} table="all_projects" k="site" style={tdStyle}>—</VisTd>
-                  <td style={tdStyle}><StagePills stage={r.p.lifecycle_stage} label={r.p.lifecycle_stage_label} status={r.p.status} /></td>
-                  <VisTd vis={vis} table="all_projects" k="closing_dispatch" style={{ ...tdStyle, whiteSpace: 'nowrap' }}>{r.p.target_handover_date ? formatDate(r.p.target_handover_date) : '—'}</VisTd>
-                </tr>
-              ) : (
+              {rows.map((r) => r.kind === 'project' ? renderProjectRow(r.p, r.key) : (
                 <tr key={r.key} onClick={() => router.push(recordPath('/dashboard/projects/service-projects', r.m))} style={{ cursor: 'pointer' }}>
                   <td style={{ ...tdStyle, fontWeight: 700, whiteSpace: 'nowrap' }}>{r.m.serial_number}</td>
+                  <VisTd vis={vis} table="all_projects" k="serial" style={tdStyle}>{r.m.serial_number}</VisTd>
                   <td style={tdStyle}>{r.m.model_name || '—'}</td>
+                  <VisTd vis={vis} table="all_projects" k="machine_type" style={tdStyle}>{r.m.machine_type || '—'}</VisTd>
+                  <VisTd vis={vis} table="all_projects" k="application_type" style={tdStyle}>{r.m.application_type || '—'}</VisTd>
                   <VisTd vis={vis} table="all_projects" k="client" style={tdStyle}>
                     {r.m.client_company ? <RecordLink base={CUSTOMER_PAGE} row={r.m} idKey="customer_id" title="Open this customer">{r.m.client_company}</RecordLink> : '—'}
                   </VisTd>
                   <VisTd vis={vis} table="all_projects" k="site" style={tdStyle}>{r.m.site_name || '—'}</VisTd>
+                  <VisTd vis={vis} table="all_projects" k="year_mfg" style={{ ...tdStyle, whiteSpace: 'nowrap' }}>{r.m.year_of_manufacture || '—'}</VisTd>
+                  <VisTd vis={vis} table="all_projects" k="closing_dispatch" style={{ ...tdStyle, whiteSpace: 'nowrap' }}>{r.m.delivery_date ? formatDate(r.m.delivery_date) : '—'}</VisTd>
+                  <VisTd vis={vis} table="all_projects" k="commissioning" style={{ ...tdStyle, whiteSpace: 'nowrap' }}>{r.m.commissioning_date ? formatDate(r.m.commissioning_date) : '—'}</VisTd>
+                  <VisTd vis={vis} table="all_projects" k="status" style={{ ...tdStyle, whiteSpace: 'nowrap' }}>{machineStatusLabel(r.m.status)}</VisTd>
                   {/* Stage is shown only; it is changed on the machine's own page (owner, 2026-10-31). */}
                   <td style={tdStyle}>
                     <Pill label={r.m.lifecycle_stage_label || LIFECYCLE_LABELS[r.m.lifecycle_stage || 'planned'] || '—'} hex={LIFECYCLE_HEX[r.m.lifecycle_stage || 'planned'] || '#64748b'} title={r.m.pm_project_id ? 'Follows its project' : 'Change it on the machine page'} />
                   </td>
-                  <VisTd vis={vis} table="all_projects" k="closing_dispatch" style={{ ...tdStyle, whiteSpace: 'nowrap' }}>{r.m.delivery_date ? formatDate(r.m.delivery_date) : '—'}</VisTd>
+                  <VisTd vis={vis} table="all_projects" k="srs" style={tdStyle}>{srCount ? srCount.get(r.m.id) || 0 : '—'}</VisTd>
+                  {seeWarranty && <VisTd vis={vis} table="all_projects" k="warranty" style={{ ...tdStyle, whiteSpace: 'nowrap', fontSize: 12 }}>{warrantyLabel(r.m)}</VisTd>}
                 </tr>
               ))}
             </tbody>
           </table>
+        </TableScroll>
         </div>
       )}
     </div>

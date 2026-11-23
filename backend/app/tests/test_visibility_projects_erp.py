@@ -87,7 +87,10 @@ def test_catalogue_entries_resolve_and_match_the_coded_values():
     assert machine["sections"]["machine_identity"]["locked"] and machine["sections"]["client_details"]["locked"]
     assert machine["sections"]["procurement_delivery"]["locked"]
     assert not machine["sections"]["warranty"]["locked"] and not machine["sections"]["attachments"]["locked"]
-    assert set(machine["tables"]["all_projects"]["columns"]) == {"client", "site", "closing_dispatch"}
+    assert set(machine["tables"]["all_projects"]["columns"]) == {
+        "serial", "machine_type", "application_type", "client", "site", "year_mfg",
+        "closing_dispatch", "commissioning", "status", "srs", "warranty",
+    }
 
     task = cat[TASK_KEY]
     assert list(task["options"]["priority"]["values"]) == list(PRIORITIES)
@@ -222,7 +225,7 @@ def test_new_project_with_machine_is_refused_with_the_same_rule(client, db):
     mgr = _user(db, "vis.machine.project@premnathrail.com", apps=("projects",))
     _give(db, mgr, _role(db, "Project creator", ["projects:all_projects:view", "projects:all_projects:create"],
                          {MACHINE_KEY: {"options": {"status": ["active"]}}}))
-    body = {"name": "Tamping machine", "machine": {"client_company": "RVNL", "po_number": "PO-77", "status": "standby"}}
+    body = {"name": "Tamping machine", "machine": {"serial_number": "PEW-701", "client_company": "RVNL", "po_number": "PO-77", "status": "standby"}}
     r = client.post(f"{API}/projects/with-machine", json=body, headers=auth(mgr))
     assert r.status_code == 422, r.text
     assert "Operational Status 'Standby' isn't available to your role" in r.json()["detail"]

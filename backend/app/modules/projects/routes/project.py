@@ -29,7 +29,12 @@ from app.modules.projects import closure
 from app.modules.projects import lifecycle
 from app.modules.projects.events import pm_event
 from app.core.data_scope import apply_scope, ensure_in_scope
-from app.core.pew_numbers import next_pew_number, pew_number_taken
+import re
+
+from app.core.pew_numbers import next_pew_number, normalise_serial, pew_base, pew_number_taken
+
+# Add New Project takes only the company series: PEW-53, a repeat PEW-64A / PEW-40-A / PEW-40-1 / PEW-34-A1 (owner, 2026-11-23).
+_PEW_SERIAL_RE = re.compile(r"^PEW-\d+[A-Z0-9]*(-[A-Z0-9]+)*$")
 from app.modules.accounts.services import project_budget
 
 router = APIRouter(
@@ -341,6 +346,19 @@ async def create_project_with_machine(
     client = (payload.client_name or m.client_company or "").strip()
     if not client:
         raise HTTPException(status_code=422, detail="Client company is required — enter it on the Client & Site tab.")
+    # The serial number is typed on the form and is also the project number; nothing is
+    # numbered automatically any more (owner, 2026-11-23).
+    serial = normalise_serial((m.serial_number or "").strip()) or ""
+    if not serial:
+        raise HTTPException(status_code=422, detail=f"Serial number is required — enter it on the Machine Identity tab (the next free number is {next_pew_number(db)}).")
+    if not _PEW_SERIAL_RE.match(serial.upper()) or pew_base(serial) <= 0:
+        raise HTTPException(status_code=422, detail=f"Serial number '{serial}' is not a PEW number — use PEW-<number>, e.g. {next_pew_number(db)} "
+                                                    "for a new project or PEW-40-A / PEW-40-1 for a repeat of PEW-40. Fix it on the Machine Identity tab.")
+    code = (payload.project_code or serial).strip().upper()
+    other = pew_number_taken(db, code)
+    if other:
+        raise HTTPException(status_code=409, detail=f"{code} is already used by {other} — type another serial number on the Machine Identity tab "
+                                                    f"(e.g. {code}-A for a repeat of it, or the next free number {next_pew_number(db)}).")
     try:
         po = _clean_ref(payload.customer_po_ref or m.po_number, "Customer PO number is required — enter it on the Timeline & Warranty tab (PO number).")
         # SO number is not asked on the Add New Project form; optional, added later on Overview.
@@ -348,7 +366,7 @@ async def create_project_with_machine(
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
     pm_payload = PmProjectCreate.model_construct(
-        project_code=payload.project_code, name=payload.name, client_name=client, customer_po_ref=po,
+        project_code=code, name=payload.name, client_name=client, customer_po_ref=po,
         sales_order_ref=so, description=payload.description, project_manager_id=payload.project_manager_id,
         start_date=payload.start_date, target_handover_date=payload.target_handover_date, priority=payload.priority,
         internal_order_id=payload.internal_order_id, source_kind=payload.source_kind, source_id=payload.source_id,
@@ -356,7 +374,7 @@ async def create_project_with_machine(
     try:
         project = _add_project(db, user, pm_payload)
         values = m.model_dump()
-        values["serial_number"] = m.serial_number or project.project_code
+        values["serial_number"] = serial
         if not values.get("client_company"):
             values["client_company"] = client
         if not values.get("po_number"):

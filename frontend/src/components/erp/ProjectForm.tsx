@@ -157,12 +157,9 @@ export default function ProjectForm({
   subtitle,
   nav,
   projectName,
-  serialOptional,
 }: {
   /** Project mode (New Project): the project name, asked first on Machine Identity. `banner` = the page's draft banner. */
   projectName?: { value: string; onChange: (v: string) => void; banner?: React.ReactNode }
-  /** Serial number may be left blank (the server uses the project number). */
-  serialOptional?: boolean
   initial?: Partial<Project>
   submitLabel: string
   currentUserId?: number
@@ -239,8 +236,14 @@ export default function ProjectForm({
       setTabIndex(0)
       return
     }
-    if (!serialOptional && !form.serial_number.trim()) {
-      setError('Serial number is required.')
+    if (!form.serial_number.trim()) {
+      setError(projectName ? 'Serial number is required — it is also the project number. Enter it on the Machine Identity tab (e.g. PEW-53).' : 'Serial number is required.')
+      setTabIndex(0)
+      return
+    }
+    // A new project takes only the PEW series: PEW-53, or a repeat PEW-64A / PEW-40-A / PEW-40-1 (owner, 2026-11-23).
+    if (projectName && !/^PEW-0*[1-9]\d*[A-Z0-9]*(-[A-Z0-9]+)*$/.test(form.serial_number.trim().toUpperCase())) {
+      setError(`Serial number "${form.serial_number.trim()}" is not a PEW number — use PEW-<number>, e.g. PEW-53 for a new project or PEW-40-A / PEW-40-1 for a repeat of PEW-40.`)
       setTabIndex(0)
       return
     }
@@ -385,9 +388,9 @@ export default function ProjectForm({
                   <input value={projectName.value} onChange={(e) => projectName.onChange(e.target.value)} placeholder="e.g. CAM Injection Car for IRCON MAHSR-T2" style={sheetInput} data-tour="pm-form-name" />
                 </Field>
               )}
-              <Field label="Serial Number" req={!serialOptional}>
-                <input value={form.serial_number} onChange={(e) => set('serial_number', e.target.value)} placeholder={serialOptional ? 'Blank = project number' : 'e.g. PNR-RR-2026-88'} style={sheetInput} data-tour="erp-pf-serial" />
-                {serialOptional && <p style={sheetHint}>Blank = project number, e.g. PEW-78.</p>}
+              <Field label="Serial Number" req>
+                <input value={form.serial_number} onChange={(e) => set('serial_number', e.target.value)} placeholder={projectName ? 'e.g. PEW-53' : 'e.g. PNR-RR-2026-88'} style={sheetInput} data-tour="erp-pf-serial" />
+                {projectName && <p style={sheetHint}>PEW-&lt;number&gt;; a repeat: PEW-40-A or PEW-40-1.</p>}
               </Field>
               <Field label="Model Name"><input value={form.model_name} onChange={(e) => set('model_name', e.target.value)} placeholder="e.g. Catenary Track Car Pro" style={sheetInput} data-tour="erp-pf-model" /></Field>
               <Field label="Machine Classification">
