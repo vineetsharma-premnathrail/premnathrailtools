@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
+from app.core.data_scope import ensure_can_change
 from app.core import assignee_rules
 from app.core.permission_registry import can_feature, can_view_tab
 from app.core.permissions import ensure_can_delete, require_app_access, require_tab_access
@@ -143,6 +144,7 @@ async def list_job_issues(job_id: int, db: Session = Depends(get_db), user: User
 async def create_issue(job_id: int, payload: ElectricalIssueCreate, background_tasks: BackgroundTasks,
                        db: Session = Depends(get_db), user: User = Depends(_CAN_CREATE)):
     job = get_job_or_404(db, job_id, lock=True, user=user)
+    ensure_can_change(db, user, job, default="organization", action="change")
     require_working(job, "log issues")
     data = payload.model_dump()
     data["title"] = data["title"].strip()
@@ -166,6 +168,7 @@ async def create_issue(job_id: int, payload: ElectricalIssueCreate, background_t
 async def update_issue(issue_id: int, payload: ElectricalIssueUpdate, db: Session = Depends(get_db), user: User = Depends(_CAN_EDIT)):
     issue = _get_issue(db, issue_id)
     job = get_job_or_404(db, issue.job_id, lock=True, user=user)
+    ensure_can_change(db, user, job, default="organization", action="change")
     require_working(job, "change its issues")
     updates = payload.model_dump(exclude_unset=True)
     if "status" in updates:
@@ -193,6 +196,7 @@ async def update_issue(issue_id: int, payload: ElectricalIssueUpdate, db: Sessio
 async def resolve_issue(issue_id: int, payload: ElectricalIssueResolvePayload, db: Session = Depends(get_db), user: User = Depends(_CAN_EDIT)):
     issue = _get_issue(db, issue_id)
     job = get_job_or_404(db, issue.job_id, lock=True, user=user)
+    ensure_can_change(db, user, job, default="organization", action="change")
     require_working(job, "resolve issues")
     if issue.status not in ELECTRICAL_OPEN_ISSUE_STATUSES:
         raise HTTPException(status_code=409, detail=f"Issue {issue.issue_number} is already {issue.status}.")
@@ -216,6 +220,7 @@ async def resolve_issue(issue_id: int, payload: ElectricalIssueResolvePayload, d
 async def close_issue(issue_id: int, db: Session = Depends(get_db), _perm: User = Depends(_CAN_EDIT)):
     issue = _get_issue(db, issue_id)
     job = get_job_or_404(db, issue.job_id, lock=True, user=_perm)
+    ensure_can_change(db, _perm, job, default="organization", action="change")
     require_working(job, "close issues")
     if issue.status != "resolved":
         raise HTTPException(status_code=409, detail=f"Issue {issue.issue_number} is {issue.status}. Resolve it (with its root cause and fix) before closing.")
@@ -229,6 +234,7 @@ async def close_issue(issue_id: int, db: Session = Depends(get_db), _perm: User 
 async def reopen_issue(issue_id: int, db: Session = Depends(get_db), _perm: User = Depends(_CAN_EDIT)):
     issue = _get_issue(db, issue_id)
     job = get_job_or_404(db, issue.job_id, lock=True, user=_perm)
+    ensure_can_change(db, _perm, job, default="organization", action="change")
     require_working(job, "reopen issues")
     if issue.status in ELECTRICAL_OPEN_ISSUE_STATUSES:
         raise HTTPException(status_code=409, detail=f"Issue {issue.issue_number} is already {issue.status}.")
@@ -247,6 +253,7 @@ async def delete_issue(issue_id: int, db: Session = Depends(get_db), user: User 
     # (reported_by_id, checked below — record_owner_id doesn't know it).
     ensure_can_delete(user, issue, ELECTRICAL_APP, "troubleshooting", what="issue")
     job = get_job_or_404(db, issue.job_id, lock=True, user=user)
+    ensure_can_change(db, user, job, default="organization", action="change")
     require_working(job, "change its issues")
     if issue.status not in ELECTRICAL_OPEN_ISSUE_STATUSES:
         raise HTTPException(status_code=409, detail=f"Issue {issue.issue_number} is {issue.status} and stays on record as troubleshooting history.")

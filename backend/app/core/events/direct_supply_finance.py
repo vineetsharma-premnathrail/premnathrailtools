@@ -19,6 +19,10 @@ BELL_TEAMS = ("bell", "teams")
 
 # ── Procurement: requisition decisions (to the requester) ───────────────────
 register_direct(
+    "p2p", "p2p_request_notify", "Requisition raised (you were notified)", "The people the requester picked under Notify",
+    "a requisition that names you under Notify is submitted", default_channels=BELL, kind="info",
+)
+register_direct(
     "p2p", "p2p_request_approved", "Requisition approved", "The requester",
     "an approver approves the requisition", default_channels=BELL, kind="info",
 )

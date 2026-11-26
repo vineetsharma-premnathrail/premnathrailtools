@@ -617,6 +617,12 @@ export default function MyP2PRequestDetailPage() {
           <DetailRow label={lineBuyers.length > 1 ? 'Buyers' : 'Buyer'}>{lineBuyers.length > 1 ? lineBuyers.join(', ') : pr.assigned_buyer_name || null}</DetailRow>
           <DetailRow label="Request date">{formatDate(pr.request_date)}</DetailRow>
           <DetailRow label="Required by">{pr.required_date ? formatDate(pr.required_date) : null}</DetailRow>
+          {/* People the requester asked to be told (for information, not approvers) — 2026-11-23. */}
+          {!!pr.notify_people?.length && (
+            <DetailRow label="Notified">
+              {pr.notify_people.map((p) => `${p.name}${p.department ? ` · ${p.department}` : ''}${p.notified_at ? '' : ' (when submitted)'}`).join(', ')}
+            </DetailRow>
+          )}
         </DetailGroup>
         </VisSection>
         {pr.remarks && (

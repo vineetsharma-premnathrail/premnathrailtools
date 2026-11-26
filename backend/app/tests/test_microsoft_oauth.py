@@ -14,8 +14,10 @@ import pytest
 from urllib.parse import urlparse, parse_qs
 from unittest.mock import patch, MagicMock
 
+from jose import jwt as jose_jwt
+
+from app.core.config import settings
 from app.modules.main.models.user import User
-from app.modules.main.routes.auth import _oauth_states
 from app.auth.jwt_handler import create_access_token, verify_access_token
 
 # `client` and `db` fixtures come from app/tests/conftest.py — they point
@@ -26,10 +28,18 @@ from app.auth.jwt_handler import create_access_token, verify_access_token
 # database instead of a throwaway one.
 
 
-def seed_state(state: str) -> None:
-    """The callback route only accepts a state it handed out itself via
-    /auth/microsoft-login. Tests that skip that step must seed it directly."""
-    _oauth_states[state] = {"next_path": "/", "expiry": time.time() + 600}
+def state_cookie_value(state: str, next_path: str = "/", expires_in: int = 600, purpose: str = "oauth_state") -> str:
+    return jose_jwt.encode(
+        {"purpose": purpose, "state": state, "next": next_path, "exp": int(time.time()) + expires_in},
+        settings.SECRET_KEY, algorithm="HS256",
+    )
+
+
+def seed_state(client, state: str) -> None:
+    """The callback route only accepts a state that the same browser got in the
+    signed oauth_state cookie from /auth/microsoft-login (AUTH-2/3). Tests that
+    skip that step put the cookie in the test browser directly."""
+    client.cookies.set("oauth_state", state_cookie_value(state), path="/api/v1/auth")
 
 
 def token_from_cookie(response) -> str:
@@ -88,7 +98,7 @@ def test_oauth_callback_creates_new_user(
     }
 
     # Simulate OAuth callback
-    seed_state("test-state")
+    seed_state(client, "test-state")
     response = client.get(
         "/api/v1/auth/callback?code=auth-code-123&state=test-state",
         follow_redirects=False,
@@ -146,7 +156,7 @@ def test_oauth_callback_updates_existing_user(
     }
 
     # Simulate OAuth callback again
-    seed_state("test-state")
+    seed_state(client, "test-state")
     response = client.get(
         "/api/v1/auth/callback?code=auth-code-456&state=test-state",
         follow_redirects=False,
@@ -189,7 +199,7 @@ def test_oauth_callback_rejects_external_domain(
     }
 
     # Simulate OAuth callback
-    seed_state("state")
+    seed_state(client, "state")
     response = client.get(
         "/api/v1/auth/callback?code=code&state=state",
         follow_redirects=False,
@@ -217,7 +227,7 @@ def test_oauth_callback_redirects_inactive_user_with_error(client, db):
         mock_exchange.return_value = {"access_token": "mock-token"}
         mock_profile.return_value = {"id": "x", "mail": "gone@premnathrail.com", "displayName": "Gone"}
 
-        seed_state("state-inactive")
+        seed_state(client, "state-inactive")
         response = client.get(
             "/api/v1/auth/callback?code=code&state=state-inactive",
             follow_redirects=False,
@@ -253,7 +263,7 @@ def test_oauth_callback_returns_valid_jwt(
     }
 
     # Get token from OAuth callback
-    seed_state("state")
+    seed_state(client, "state")
     response = client.get(
         "/api/v1/auth/callback?code=code&state=state",
         follow_redirects=False,
@@ -421,9 +431,8 @@ def test_oauth_callback_rejects_invalid_state(client):
 
 
 def test_oauth_callback_rejects_expired_state(client):
-    """Test: a state past its 10-minute TTL is rejected even if it was
-    genuinely issued (server-side expiry, not just single-use)."""
-    _oauth_states["expired-state"] = {"next_path": "/", "expiry": time.time() - 1}
+    """Test: a state cookie past its 10-minute lifetime is rejected."""
+    client.cookies.set("oauth_state", state_cookie_value("expired-state", expires_in=-5), path="/api/v1/auth")
 
     response = client.get("/api/v1/auth/callback?code=code&state=expired-state")
 
@@ -431,20 +440,64 @@ def test_oauth_callback_rejects_expired_state(client):
     assert "state" in response.json()["detail"].lower()
 
 
-def test_microsoft_login_caps_pending_states(client):
-    """Test: once _MAX_PENDING_STATES is reached, new login attempts are
-    rejected with 429 rather than growing the state store unboundedly."""
+def test_microsoft_login_sets_signed_state_cookie_and_keeps_no_pool(client):
+    """AUTH-2: anonymous login starts keep no server-side state (no pool to
+    fill, no 429); each carries a signed HttpOnly cookie instead."""
     from app.modules.main.routes import auth as auth_module
+    # The old in-memory pool (capped at 500, then 429 for everyone) is gone.
+    assert not hasattr(auth_module, "_oauth_states") and not hasattr(auth_module, "_MAX_PENDING_STATES")
+    last = None
+    for _ in range(5):
+        last = client.get("/api/v1/auth/microsoft-login?next=/dashboard", follow_redirects=False)
+        assert last.status_code == 302
+    cookie_header = last.headers["set-cookie"].lower()
+    assert "oauth_state=" in cookie_header
+    assert "httponly" in cookie_header
+    assert "samesite=lax" in cookie_header
+    assert "path=/api/v1/auth" in cookie_header
+    data = jose_jwt.decode(client.cookies.get("oauth_state"), settings.SECRET_KEY, algorithms=["HS256"])
+    assert data["next"] == "/dashboard" and data["purpose"] == "oauth_state"
+    assert data["state"] in last.headers["location"]
 
-    saved = dict(auth_module._oauth_states)
-    auth_module._oauth_states.clear()
-    try:
-        for i in range(auth_module._MAX_PENDING_STATES):
-            auth_module._oauth_states[f"filler-{i}"] = {
-                "next_path": "/", "expiry": time.time() + 600,
-            }
-        response = client.get("/api/v1/auth/microsoft-login", follow_redirects=False)
-        assert response.status_code == 429
-    finally:
-        auth_module._oauth_states.clear()
-        auth_module._oauth_states.update(saved)
+
+def test_microsoft_login_refuses_offsite_next(client):
+    response = client.get("/api/v1/auth/microsoft-login?next=//evil.example/x", follow_redirects=False)
+    data = jose_jwt.decode(client.cookies.get("oauth_state"), settings.SECRET_KEY, algorithms=["HS256"])
+    assert response.status_code == 302 and data["next"] == "/"
+
+
+def test_callback_rejects_state_from_another_browser(client):
+    """AUTH-3 (login CSRF): a callback link carrying a state this browser never
+    started has no matching cookie, so it is refused before any sign-in."""
+    with patch('app.modules.main.routes.auth.exchange_code_for_token') as mock_exchange:
+        response = client.get("/api/v1/auth/callback?code=attacker-code&state=attackers-state", follow_redirects=False)
+        assert response.status_code == 400
+        mock_exchange.assert_not_called()
+    assert "session_token" not in response.cookies
+
+
+def test_callback_rejects_cookie_with_different_state(client):
+    seed_state(client, "state-a")
+    response = client.get("/api/v1/auth/callback?code=c&state=state-b", follow_redirects=False)
+    assert response.status_code == 400
+    assert "state" in response.json()["detail"].lower()
+
+
+def test_callback_rejects_forged_or_wrong_purpose_cookie(client):
+    forged = jose_jwt.encode({"purpose": "oauth_state", "state": "s", "next": "/", "exp": int(time.time()) + 60},
+                             "not-the-server-key", algorithm="HS256")
+    client.cookies.set("oauth_state", forged, path="/api/v1/auth")
+    assert client.get("/api/v1/auth/callback?code=c&state=s", follow_redirects=False).status_code == 400
+    client.cookies.set("oauth_state", state_cookie_value("s", purpose="doc_share"), path="/api/v1/auth")
+    assert client.get("/api/v1/auth/callback?code=c&state=s", follow_redirects=False).status_code == 400
+
+
+def test_callback_state_cookie_is_cleared_after_use(client, db):
+    with patch('app.modules.main.routes.auth.exchange_code_for_token') as mock_exchange, \
+         patch('app.modules.main.routes.auth.get_microsoft_user_profile') as mock_profile:
+        mock_exchange.return_value = {"access_token": "t"}
+        mock_profile.return_value = {"id": "oid-clear", "mail": "clear@premnathrail.com", "displayName": "Clear"}
+        seed_state(client, "once")
+        response = client.get("/api/v1/auth/callback?code=c&state=once", follow_redirects=False)
+    assert response.status_code == 302
+    assert 'oauth_state=""' in response.headers.get("set-cookie", "") or "oauth_state=;" in response.headers.get("set-cookie", "")

@@ -3,6 +3,7 @@ revisions → sent → the customer's response per drawing. Approval lets the
 Design head release the revision; rejection freezes it as
 customer_rejected so the fix goes out as the next revision. Customer
 comments become action items for designers."""
+from app.core.data_scope import ensure_can_change
 from app.core.like import like_escape
 from datetime import date, timedelta
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile
@@ -307,6 +308,7 @@ async def get_submission(submission_id: int, db: Session = Depends(get_db), user
 async def update_submission(submission_id: int, payload: DesignCustomerSubmissionUpdate, db: Session = Depends(get_db), user: User = Depends(require_app_access("design"))):
     ensure_design_feature(user, "reviews", "customer_submissions", "edit")
     sub = _get(db, submission_id, lock=True, user=user)
+    ensure_can_change(db, user, sub, default="organization", action="change")
     ensure(check_edit(user, sub, is_head(db, user)))
     changes = payload.model_dump(exclude_unset=True)
     lines = changes.pop("lines", None)
@@ -326,6 +328,7 @@ async def update_submission(submission_id: int, payload: DesignCustomerSubmissio
 @router.delete("/{submission_id}")
 async def delete_submission(submission_id: int, db: Session = Depends(get_db), user: User = Depends(require_app_access("design"))):
     sub = _get(db, submission_id, lock=True, user=user)
+    ensure_can_change(db, user, sub, default="organization", action="change")
     # The Reviews tab declares no 'delete' action; a customer submission is a
     # bundle of drawings, so the Documents tab's delete permission governs it.
     ensure_can_delete(user, sub, "design", "documents", what="customer submission")
@@ -340,6 +343,7 @@ async def delete_submission(submission_id: int, db: Session = Depends(get_db), u
 async def send_submission(submission_id: int, payload: DesignSubmissionSendPayload, db: Session = Depends(get_db), user: User = Depends(require_app_access("design"))):
     ensure_design_feature(user, "reviews", "customer_submissions", "submit")
     sub = _get(db, submission_id, lock=True, user=user)
+    ensure_can_change(db, user, sub, default="organization", action="change")
     ensure(check_send(user, sub, is_head(db, user)))
     if not sub.lines:
         raise HTTPException(status_code=400, detail=f"{sub.submission_number} has no drawings. Add the approved drawing revisions before sending it.")
@@ -439,6 +443,7 @@ async def record_response(submission_id: int, payload: DesignSubmissionResponseP
 async def cancel_submission(submission_id: int, payload: DesignSubmissionCancelPayload, db: Session = Depends(get_db), user: User = Depends(require_app_access("design"))):
     ensure_design_feature(user, "reviews", "customer_submissions", "cancel")
     sub = _get(db, submission_id, lock=True, user=user)
+    ensure_can_change(db, user, sub, default="organization", action="change")
     ensure(check_cancel(user, sub, is_head(db, user)))
     if any(line.response != "pending" for line in sub.lines):
         raise HTTPException(status_code=409, detail=f"The customer has already answered part of {sub.submission_number}, so it can't be cancelled — record the remaining responses instead.")
@@ -451,6 +456,7 @@ async def cancel_submission(submission_id: int, payload: DesignSubmissionCancelP
 @router.post("/{submission_id}/letter", response_model=DesignCustomerSubmissionDetail)
 async def upload_letter(submission_id: int, file: UploadFile = File(...), db: Session = Depends(get_db), user: User = Depends(require_app_access("design"))):
     sub = _get(db, submission_id, user=user)
+    ensure_can_change(db, user, sub, default="organization", action="change")
     require_head(db, user, "attach the customer's letter")
     ensure_design_feature(user, "reviews", "customer_response", "edit")
     if sub.status not in ("sent", "closed"):

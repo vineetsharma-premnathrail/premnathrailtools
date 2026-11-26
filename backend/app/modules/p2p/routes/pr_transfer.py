@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.core import visibility
 from app.core.permissions import ensure_tab_action, require_app_access, require_tab_action
+from app.core.import_limits import read_import_upload
 from app.db.session import get_db
 from app.modules.erp.importing import (
     check_date_range, check_rows, csv_template, in_range, norm_header, parse_date, parse_export_ids, parse_number, read_rows,
@@ -136,7 +137,7 @@ async def import_requisitions(
         raise HTTPException(status_code=422, detail=(
             "Your role limits the Purpose of requisitions, and the import file has no Purpose column — raise them from "
             "the New Requisition form, or ask an admin to widen Purpose for your role."))
-    rows = _rekey(read_rows(file.filename, await file.read()), IMPORT_COLUMNS)
+    rows = _rekey(read_rows(file.filename, await read_import_upload(file)), IMPORT_COLUMNS)
     check_rows(rows, ["pr_ref", "category_code", "project_type", "project", "item_code", "quantity", "project_inhouse"])
     groups: dict[str, list[tuple[int, dict]]] = {}
     for n, r in enumerate(rows, start=2):

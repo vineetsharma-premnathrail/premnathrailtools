@@ -183,6 +183,11 @@ async def reset_workflow(key: str, background_tasks: BackgroundTasks, db: Sessio
     _ensure_may_change_flags(db, key, {"is_active": engine.WORKFLOWS_ON_BY_DEFAULT, "allow_self_approval": tt.allow_self_approval,
                                        "distinct_approvers": tt.distinct_approvers,
                                        "require_permission": tt.require_permission}, actor)
+    # Restoring the built-in stages must not be a way round the save-time check:
+    # refuse when a default stage would make this (non-admin) editor an approver.
+    hits = engine.newly_approver_via_rule(db, key, {"stages": tt.default_stages}, actor)
+    if hits:
+        raise HTTPException(status_code=422, detail="Not reset — " + " ".join(engine.self_approver_rule_message(i) for i in hits))
     wf = engine.reset_workflow(db, key, actor)
     _tell_changed(db, background_tasks, key, actor, "reset to the module default")
     db.commit()

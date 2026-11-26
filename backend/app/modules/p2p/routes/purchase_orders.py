@@ -14,6 +14,7 @@ from app.modules.main.models.audit_log import AuditLog
 from app.modules.p2p.models.purchase_order import P2PPurchaseOrder, P2PPurchaseOrderItem
 from app.modules.p2p.schemas.purchase_order import P2PPurchaseOrderUpdate, P2PPurchaseOrderResponse, P2PPurchaseOrderItemLinkPayload
 from app.modules.p2p.item_link import item_category_for, purchasable_item
+from app.modules.p2p.po_split import po_is_released
 
 # POs are only ever created through the RFQ -> PO draft -> submit flow (or
 # the legacy PR create-po route), both of which tie the PO to an approved PR
@@ -101,6 +102,22 @@ async def update_purchase_order(
         )
 
     updates = payload.model_dump(exclude_unset=True, exclude=set(payload.model_extra or {}))
+    # Once the PO has left draft its approvers have signed these fields off: changing them in place would
+    # skip the approval. A released PO changes only through an amendment (which re-approves it).
+    if po.status != "draft":
+        changed = [f for f in ("expected_delivery", "delivery_terms", "internal_order_id")
+                   if f in updates and updates[f] != getattr(po, f)]
+        if changed:
+            names = ", ".join(f.replace("_", " ") for f in changed)
+            if "internal_order_id" in changed:
+                fix = ("The internal order a PO is charged to can't be changed after the PO leaves draft (amendments don't "
+                       "cover it) — ask Finance to move the cost, or cancel the PO and raise a new one.")
+            elif po_is_released(db, po):
+                fix = "Raise an amendment on this PO (Amend PO) so the change is approved again."
+            else:
+                fix = "The PO is waiting for its approval — ask the approver to return it for changes, then edit it."
+            raise HTTPException(status_code=409, detail=(
+                f"PO {po.po_number} is {po.status}, so {names} can't be edited directly. {fix}"))
     if updates.get("internal_order_id") and updates["internal_order_id"] != po.internal_order_id:
         from app.modules.accounts.models.internal_order import InternalOrder
         from app.modules.accounts.services.controlling import IO_POSTABLE_STATUSES, IO_STATUS_LABELS

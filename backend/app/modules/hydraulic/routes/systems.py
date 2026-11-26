@@ -6,7 +6,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core import visibility
-from app.core.data_scope import apply_scope, ensure_in_scope
+from app.core.data_scope import apply_scope, ensure_in_scope, ensure_can_change
 from app.core.permissions import ensure_can_delete, require_app_access, require_tab_access, require_tab_action
 from app.db.session import get_db
 from app.modules.erp.models.project import Project
@@ -180,6 +180,7 @@ async def update_system(
 ):
     system = get_system_or_404(db, system_id)
     ensure_in_scope(db, _perm, system)
+    ensure_can_change(db, _perm, system, default="organization", action="edit")
     updates = payload.model_dump(exclude_unset=True)
     _reject_retired_fields(updates)
     for field in _RETIRED_SYSTEM_FIELDS:  # empty values are ignored, never written — the columns are read-only now
@@ -204,6 +205,7 @@ async def delete_system(
 ):
     system = get_system_or_404(db, system_id)
     ensure_in_scope(db, user, system)
+    ensure_can_change(db, user, system, default="organization", action="delete")
     ensure_can_delete(user, system, "hydraulic", "systems", what="hydraulic system")
     open_services = db.query(HydServiceRecord).filter(
         HydServiceRecord.system_id == system.id, HydServiceRecord.is_deleted == False,  # noqa: E712

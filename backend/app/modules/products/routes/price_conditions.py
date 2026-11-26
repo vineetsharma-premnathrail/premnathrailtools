@@ -1,16 +1,23 @@
 """Pricing conditions (country prices inside a product) and the price lookup
 documents use to default their line prices.
 
-Reading (list + resolve) is open to CRM and Service users — each of them
-prices something. Maintaining the records is the feature CRM › Products ›
-Pricing (create / edit / delete in the Permission Matrix); it needs no other
-tab than Products (moved from Sales on 2026-10-30)."""
+The price book (list, meta, item pick-list, one record) is visible only to a
+role that holds CRM › Products › Pricing › View (owner decision 2026-11-25;
+before that every CRM / Service user could read every customer's price).
+Amounts (rate, %, minimum price) are blanked unless the role also holds
+CRM › Products › Prices & sales values › View. Maintaining the records is the
+same feature (create / edit / delete) and every change writes an audit row
+(field names only, never the amounts). Quotations, order lines and service
+bills price themselves server-side through pricing.resolve(); the /resolve
+endpoint answers only Pricing > View holders (no web or mobile screen calls it)."""
 from app.core.like import like_escape
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from app.core.audit import record_audit
+from app.core.permission_registry import can_feature
 from app.core.permissions import require_any_app_access, require_feature_action
 from app.db.session import get_db
 from app.modules.main.models.user import User
@@ -25,7 +32,8 @@ from app.modules.products.schemas.price_condition import (
 
 router = APIRouter(prefix="/products/price-conditions", tags=["Products - Pricing"])
 
-_READ = require_any_app_access("crm", "erp")
+_READ = require_any_app_access("crm", "erp")  # only for /convert (an amount in other currencies - no price book data)
+_CAN_VIEW = require_feature_action("crm", "products", "pricing", "view")
 _CAN_CREATE = require_feature_action("crm", "products", "pricing", "create")
 _CAN_EDIT = require_feature_action("crm", "products", "pricing", "edit")
 _CAN_DELETE = require_feature_action("crm", "products", "pricing", "delete")
@@ -41,13 +49,33 @@ def _item_label(c: ProductPriceCondition) -> str:
     return "All items"
 
 
-def _out(c: ProductPriceCondition, today: date | None = None) -> ProductPriceConditionResponse:
+_AMOUNT_FIELDS = ("amount", "percent", "min_price")
+_AUDIT_FIELDS = ("condition_type", "item_kind", "product_id", "store_item_id", "service_code", "customer_id", "country", "amount",
+                 "percent", "freight_basis", "min_price", "uom", "currency", "valid_from", "valid_to", "is_active", "remarks")
+
+
+def _sees_amounts(user: User) -> bool:
+    return can_feature(user, "crm", "products", "prices", "view")
+
+
+def _out(c: ProductPriceCondition, user: User, today: date | None = None) -> ProductPriceConditionResponse:
+    """The record as the viewer may see it: amounts read blank without Products > Prices & sales values > View."""
     today = today or date.today()
     out = ProductPriceConditionResponse.model_validate(c)
+    if not _sees_amounts(user):
+        for f in _AMOUNT_FIELDS:
+            setattr(out, f, None)
     out.item_label = _item_label(c)
     out.customer_name = c.customer.name if c.customer is not None else None
     out.is_current = bool(c.is_active and c.valid_from <= today and (c.valid_to is None or c.valid_to >= today))
     return out
+
+
+def _audit(db: Session, user: User, c: ProductPriceCondition, action: str, summary: str, fields: list[str] | None = None) -> None:
+    """Audit row for a price-book change. Field names only: the amounts stay out of the log."""
+    record_audit(db, entity_type="product_price_condition", entity_id=c.id, action=action, module_key="crm", summary=summary,
+                 new_value={"fields": fields if fields is not None else list(_AUDIT_FIELDS), "item_kind": c.item_kind,
+                            "customer_id": c.customer_id}, user_id=user.id)
 
 
 def _get(db: Session, cid: int) -> ProductPriceCondition:
@@ -58,7 +86,7 @@ def _get(db: Session, cid: int) -> ProductPriceCondition:
 
 
 @router.get("/meta")
-async def meta(_user: User = Depends(_READ)):
+async def meta(_user: User = Depends(_CAN_VIEW)):
     return {
         "condition_types": [{"value": k, "label": v} for k, v in PRICE_CONDITION_TYPE_LABELS.items()],
         "item_kinds": [{"value": k, "label": v} for k, v in PRICE_ITEM_KIND_LABELS.items()],
@@ -68,9 +96,9 @@ async def meta(_user: User = Depends(_READ)):
 
 
 @router.get("/lookups/items")
-async def lookup_items(kind: str = "product", search: str = "", db: Session = Depends(get_db), _user: User = Depends(_READ)):
+async def lookup_items(kind: str = "product", search: str = "", db: Session = Depends(get_db), _user: User = Depends(_CAN_VIEW)):
     """Pick-list for the condition form: products (master) or spares (Item
-    Master) — here so Sales users don't need the Products / Store apps."""
+    Master) — here so Pricing users don't need the Products / Store apps."""
     from sqlalchemy import or_
     from app.modules.products.models.product import FinishedProduct
     from app.modules.store.models.item import StoreItem
@@ -114,25 +142,40 @@ async def convert_price(amount: float, currency: str = "INR", on: date | None = 
     return {"on": on, "amount": amount, "currency": src, "inr": round(inr, 2), "rows": out}
 
 
+# Amounts hidden from a Pricing > View holder who lacks Prices & sales values > View.
+_RESOLVE_AMOUNTS = ("price", "list_price", "customer_price", "min_price", "freight", "country_price")
+
+
 @router.get("/resolve")
 async def resolve_price(
     product_id: int | None = None, store_item_id: int | None = None, service_code: str | None = None,
     customer_id: int | None = None, on: date | None = None,
-    db: Session = Depends(get_db), _user: User = Depends(_READ),
+    db: Session = Depends(get_db), _user: User = Depends(_CAN_VIEW),
 ):
     """The price, discount and freight that apply to an item for a customer
-    on a day — what a document line defaults to."""
+    on a day - the price book answered for one item.
+
+    Only CRM > Products > Pricing > View may ask (a customer's price is
+    commercial data and customers are a shared master, so there is no
+    per-customer scope to lean on). Without Prices & sales values > View every
+    amount in the result is blank. Quotations, orders and service bills price
+    their own lines server-side through pricing.resolve(); they do not call this."""
     if sum(1 for x in (product_id, store_item_id, service_code) if x) > 1:
         raise HTTPException(status_code=422, detail="Ask for one item at a time: a product, a spare or a service rate.")
-    return pricing.resolve(db, product_id=product_id, store_item_id=store_item_id, service_code=service_code,
-                           customer_id=customer_id, on=on)
+    out = pricing.resolve(db, product_id=product_id, store_item_id=store_item_id, service_code=service_code,
+                          customer_id=customer_id, on=on)
+    if not _sees_amounts(_user):
+        for f in _RESOLVE_AMOUNTS:
+            if f in out:
+                out[f] = None
+    return out
 
 
 @router.get("", response_model=list[ProductPriceConditionResponse])
 async def list_conditions(
     condition_type: str | None = None, item_kind: str | None = None, product_id: int | None = None,
     store_item_id: int | None = None, customer_id: int | None = None, current_only: bool = False,
-    include_inactive: bool = False, db: Session = Depends(get_db), _user: User = Depends(_READ),
+    include_inactive: bool = False, db: Session = Depends(get_db), _user: User = Depends(_CAN_VIEW),
 ):
     q = db.query(ProductPriceCondition)
     if condition_type:
@@ -148,7 +191,7 @@ async def list_conditions(
     if not include_inactive:
         q = q.filter(ProductPriceCondition.is_active == True)  # noqa: E712
     today = date.today()
-    rows = [_out(c, today) for c in q.order_by(ProductPriceCondition.condition_type, ProductPriceCondition.valid_from.desc()).limit(2000).all()]
+    rows = [_out(c, _user, today) for c in q.order_by(ProductPriceCondition.condition_type, ProductPriceCondition.valid_from.desc()).limit(2000).all()]
     return [r for r in rows if r.is_current] if current_only else rows
 
 
@@ -159,14 +202,16 @@ async def create_condition(payload: ProductPriceConditionCreate, db: Session = D
     data["remarks"] = (data.get("remarks") or "").strip() or None
     c = ProductPriceCondition(**data, created_by_id=user.id)
     db.add(c)
+    db.flush()
+    _audit(db, user, c, "create", f"Added a {c.condition_type} price condition #{c.id}")
     db.commit()
     db.refresh(c)
-    return _out(c)
+    return _out(c, user)
 
 
 @router.patch("/{cid}", response_model=ProductPriceConditionResponse)
 async def update_condition(cid: int, payload: ProductPriceConditionUpdate, db: Session = Depends(get_db),
-                           _user: User = Depends(_CAN_EDIT)):
+                           user: User = Depends(_CAN_EDIT)):
     """Rate, validity and status change; the key (type, item, customer)
     doesn't — end the record and create a new one for a different key."""
     c = _get(db, cid)
@@ -174,22 +219,26 @@ async def update_condition(cid: int, payload: ProductPriceConditionUpdate, db: S
     keys = ("condition_type", "item_kind", "product_id", "store_item_id", "service_code", "customer_id", "country", "amount", "percent",
             "freight_basis", "min_price", "uom", "currency", "valid_from", "valid_to", "is_active", "remarks")
     data = {k: getattr(c, k) for k in keys}
+    before = dict(data)
     data.update({k: v for k, v in changes.items() if not (k in ("valid_from", "is_active") and v is None)})
     data = pricing.validate(db, data, exclude_id=c.id)
     for k in keys:
         setattr(c, k, data.get(k))
     c.uom = (c.uom or "").strip() or None
     c.remarks = (c.remarks or "").strip() or None
+    changed = [k for k in keys if getattr(c, k) != before[k]]
+    _audit(db, user, c, "update", f"Changed price condition #{c.id}: {', '.join(changed) or 'no field'}", changed)
     db.commit()
     db.refresh(c)
-    return _out(c)
+    return _out(c, user)
 
 
 @router.delete("/{cid}")
-async def delete_condition(cid: int, db: Session = Depends(get_db), _user: User = Depends(_CAN_DELETE)):
+async def delete_condition(cid: int, db: Session = Depends(get_db), user: User = Depends(_CAN_DELETE)):
     """Removes a record. Lines already priced from it keep their price — the
     rate is copied onto the line, so history never changes."""
     c = _get(db, cid)
+    _audit(db, user, c, "delete", f"Deleted {c.condition_type} price condition #{c.id}")
     db.delete(c)
     db.commit()
     return {"ok": True}

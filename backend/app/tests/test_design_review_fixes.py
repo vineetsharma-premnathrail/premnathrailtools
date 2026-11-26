@@ -93,10 +93,11 @@ def test_approval_requests_go_to_teams(client, team, monkeypatch):
 # ---------------------------------------------------------------------------
 
 def test_r1_after_customer_rejection_can_be_discarded(client, team):
+    client.put(f"{API}/settings", json={"team": [{"user_id": team["author"].id, "role": "designer"}, {"user_id": team["checker"].id, "role": "reviewer"}, {"user_id": team["approver"].id, "role": "head"}]}, headers=auth(team["admin"]))
     doc = create_doc(client, team, customer_approval_required=True)
     r0 = rev(doc, "R0")["id"]
     release(client, team, r0)
-    h = auth(team["admin"])
+    h = auth(team["approver"])
     sub = client.post(f"{API}/submissions", json={"customer_name": "ICF", "lines": [{"revision_id": r0}]}, headers=h).json()
     sent = client.post(f"{API}/submissions/{sub['id']}/send", json={}, headers=h).json()
     client.post(f"{API}/submissions/{sub['id']}/response", json={

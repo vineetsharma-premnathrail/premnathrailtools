@@ -189,9 +189,11 @@ def decorate_note(db: Session, transfer: StoreStockTransfer, spec: dict) -> dict
     return spec
 
 
-def in_transit_rows(db: Session) -> list[dict]:
+def in_transit_rows(db: Session, allowed_locations: set[int] | None = None) -> list[dict]:
     """Stock in transit between stores (dispatched, not yet received) — owned
-    by the company, valued at the cost it left with, on neither store."""
+    by the company, valued at the cost it left with, on neither store.
+    `allowed_locations` (None = every store) keeps only transfers whose
+    from- or to-store the caller may see."""
     from app.modules.store.models.stock_transfer import StoreStockTransferItem
     locs = {l.id: l.name for l in db.query(StoreLocation).all()}
     rows = []
@@ -200,6 +202,8 @@ def in_transit_rows(db: Session) -> list[dict]:
          .join(StoreItem, StoreItem.id == StoreStockTransferItem.item_id)
          .filter(StoreStockTransfer.status == "in_transit").order_by(StoreStockTransfer.dispatched_at, StoreStockTransfer.id))
     for line, t, it in q.all():
+        if allowed_locations is not None and t.from_location_id not in allowed_locations and t.to_location_id not in allowed_locations:
+            continue
         rows.append({"transfer_id": t.id, "transfer_number": t.transfer_number, "document_type": t.document_type,
                      "tax_invoice_number": t.tax_invoice_number, "eway_bill_number": t.eway_bill_number,
                      "from_location": locs.get(t.from_location_id), "to_location": locs.get(t.to_location_id),

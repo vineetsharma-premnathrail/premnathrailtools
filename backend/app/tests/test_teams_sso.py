@@ -1,8 +1,8 @@
 """
 Tests for the Microsoft Teams SSO integration:
 - POST /auth/teams-token — validates a Teams getAuthToken() SSO token
-  (JWKS signature check, audience/issuer validation, OBO exchange), then
-  starts a session — or continues the tab's existing one.
+  (JWKS signature check, audience/issuer validation, delegated-scope and
+  client-app checks), then starts a session — or continues the tab's existing one.
 - POST /auth/teams-exchange — swaps a one-time code (issued by /auth/callback
   for the Teams popup flow) for real session cookies in the main frame.
 """
@@ -22,6 +22,21 @@ from app.modules.main.models.user import User
 from app.modules.main.models.user_session import UserSession
 from app.modules.main.routes import auth as auth_module
 
+# What jose returns for a genuine delegated Teams token (the signature check is
+# patched out, so these are the claims the route sees after verification).
+TEAMS_CLAIMS = {
+    "preferred_username": "teamsuser@premnathrail.com",
+    "name": "Teams User",
+    "oid": "azure-oid-1",
+    "scp": "access_as_user",
+    "azp": "1fec8e78-bce4-4aaf-ab1b-5451cc387264",
+}
+GOOD_KEYS = {"keys": [{"kid": "k1", "kty": "RSA"}]}
+
+
+def keys_response(status=200, body=None):
+    return MagicMock(status_code=status, json=lambda: GOOD_KEYS if body is None else body)
+
 
 def _b64url(data: dict) -> str:
     raw = json.dumps(data).encode()
@@ -33,7 +48,8 @@ def make_teams_token(**overrides) -> str:
     payload without verifying the signature before it even reaches jose_jwt.decode,
     so tests patch that decode step directly rather than hand-signing tokens."""
     payload = {
-        "aud": f"api://premnathrail.example/{settings.AZURE_CLIENT_ID or 'test-client-id'}",
+        # api://<client_id> is always in settings.azure_api_audiences_set.
+        "aud": f"api://{settings.AZURE_CLIENT_ID or 'test-client-id'}",
         "tid": settings.AZURE_TENANT_ID or "test-tenant-id",
         "iss": f"https://login.microsoftonline.com/{settings.AZURE_TENANT_ID or 'test-tenant-id'}/v2.0",
         "exp": time.time() + 3600,
@@ -49,11 +65,11 @@ def make_teams_token(**overrides) -> str:
 
 
 def _patch_common():
-    """Bypass real network calls: JWKS fetch, signature verification, OBO."""
+    """Bypass real network calls: JWKS fetch and signature verification."""
+    auth_module._jwks_cache.clear()
     return (
         patch("app.modules.main.routes.auth.jose_jwt.decode"),
         patch("app.modules.main.routes.auth.httpx.AsyncClient"),
-        patch("app.modules.main.routes.auth.msal.ConfidentialClientApplication"),
     )
 
 
@@ -74,6 +90,26 @@ def test_teams_token_rejects_wrong_audience(client, db):
     assert "audience" in response.json()["detail"].lower() or "application" in response.json()["detail"].lower()
 
 
+def test_teams_token_rejects_audience_that_only_ends_with_client_id(client, db, monkeypatch):
+    """AUTH-1: another tenant app with App ID URI api://evil/<our client id>
+    must not be accepted - the audience has to match exactly."""
+    monkeypatch.setattr(settings, "AZURE_CLIENT_ID", "test-client-id")
+    monkeypatch.setattr(settings, "AZURE_TENANT_ID", "test-tenant-id")
+    token = make_teams_token(aud="api://evil.example/test-client-id")
+    response = client.post("/api/v1/auth/teams-token", json={"token": token})
+    assert response.status_code == 401
+    assert "application" in response.json()["detail"].lower()
+
+
+def test_azure_api_audiences_are_exact_values(monkeypatch):
+    monkeypatch.setattr(settings, "AZURE_CLIENT_ID", "cid")
+    monkeypatch.setattr(settings, "FRONTEND_URL", "https://erp.example.com")
+    monkeypatch.setattr(settings, "AZURE_API_AUDIENCES", "api://other.example/cid")
+    auds = settings.azure_api_audiences_set
+    assert {"cid", "api://cid", "api://erp.example.com/cid", "api://other.example/cid"} <= auds
+    assert "api://evil.example/cid" not in auds
+
+
 def test_teams_token_rejects_wrong_issuer(client, db):
     token = make_teams_token(iss="https://evil.example/v2.0")
     response = client.post("/api/v1/auth/teams-token", json={"token": token})
@@ -86,21 +122,12 @@ def test_teams_token_creates_session_and_sets_cookie(client, db, monkeypatch):
     monkeypatch.setattr(settings, "AZURE_TENANT_ID", "test-tenant-id")
     token = make_teams_token()
 
-    decode_patch, httpx_patch, msal_patch = _patch_common()
-    with decode_patch as mock_decode, httpx_patch as mock_httpx_cls, msal_patch as mock_msal_cls:
-        mock_decode.return_value = {
-            "preferred_username": "teamsuser@premnathrail.com",
-            "name": "Teams User",
-            "oid": "azure-oid-1",
-        }
+    decode_patch, httpx_patch = _patch_common()
+    with decode_patch as mock_decode, httpx_patch as mock_httpx_cls:
+        mock_decode.return_value = dict(TEAMS_CLAIMS)
         mock_http_client = MagicMock()
-        mock_http_client.__aenter__.return_value.get.return_value = MagicMock(
-            json=lambda: {"keys": []}
-        )
+        mock_http_client.__aenter__.return_value.get.return_value = keys_response()
         mock_httpx_cls.return_value = mock_http_client
-        mock_msal_cls.return_value.acquire_token_on_behalf_of.return_value = {
-            "access_token": "graph-token-xyz"
-        }
 
         response = client.post("/api/v1/auth/teams-token", json={"token": token})
 
@@ -110,7 +137,8 @@ def test_teams_token_creates_session_and_sets_cookie(client, db, monkeypatch):
     # sends this as a Bearer header.
     assert response.json()["access_token"] == response.cookies.get("session_token")
     assert response.cookies.get("session_token")
-    assert response.cookies.get("ms_access_token") == "graph-token-xyz"
+    # AUTH-6: the Graph token cookie is gone.
+    assert not response.cookies.get("ms_access_token")
 
     user = db.query(User).filter(User.email == "teamsuser@premnathrail.com").first()
     assert user is not None
@@ -121,21 +149,14 @@ _real_decode = jwt.decode
 
 
 def _login_with_teams(client, token, previous_token=None):
-    decode_patch, httpx_patch, msal_patch = _patch_common()
-    with decode_patch as mock_decode, httpx_patch as mock_httpx_cls, msal_patch as mock_msal_cls:
-        teams_claims = {
-            "preferred_username": "teamsuser@premnathrail.com",
-            "name": "Teams User",
-            "oid": "azure-oid-1",
-        }
+    decode_patch, httpx_patch = _patch_common()
+    with decode_patch as mock_decode, httpx_patch as mock_httpx_cls:
+        teams_claims = dict(TEAMS_CLAIMS)
         # The patch replaces jose's decode everywhere: Teams tokens (checked
         # against the JWKS dict) get the fake claims, our own portal tokens
         # (checked with SECRET_KEY) still decode for real.
         mock_decode.side_effect = lambda tok, key, **kw: _real_decode(tok, key, **kw) if isinstance(key, str) else teams_claims
-        mock_httpx_cls.return_value.__aenter__.return_value.get.return_value = MagicMock(
-            json=lambda: {"keys": []}
-        )
-        mock_msal_cls.return_value.acquire_token_on_behalf_of.return_value = {"access_token": ""}
+        mock_httpx_cls.return_value.__aenter__.return_value.get.return_value = keys_response()
         body = {"token": token}
         if previous_token:
             body["previous_token"] = previous_token
@@ -203,35 +224,24 @@ def test_teams_renewal_ignores_another_users_token(client, db, monkeypatch):
     assert db.get(UserSession, sid).app_lock_state == "locked"
 
 
-def test_teams_token_still_logs_in_when_obo_fails(client, db, monkeypatch):
-    """OBO is best-effort — a failed Graph exchange must not block the portal login."""
+def test_teams_token_login_makes_no_graph_exchange(client, db, monkeypatch):
+    """AUTH-6: nothing reads a Graph token, so the login no longer asks for one
+    (and no ms_access_token cookie is set)."""
     monkeypatch.setattr(settings, "AZURE_CLIENT_ID", "test-client-id")
     monkeypatch.setattr(settings, "AZURE_TENANT_ID", "test-tenant-id")
-    token = make_teams_token(jti="obo-fail-jti")
+    token = make_teams_token(jti="no-obo-jti")
 
-    decode_patch, httpx_patch, msal_patch = _patch_common()
-    with decode_patch as mock_decode, httpx_patch as mock_httpx_cls, msal_patch as mock_msal_cls:
-        mock_decode.return_value = {
-            "preferred_username": "obofail@premnathrail.com",
-            "name": "OBO Fail",
-            "oid": "azure-oid-2",
-        }
-        mock_httpx_cls.return_value.__aenter__.return_value.get.return_value = MagicMock(
-            json=lambda: {"keys": []}
-        )
-        mock_msal_cls.return_value.acquire_token_on_behalf_of.side_effect = Exception("boom")
-
-        response = client.post("/api/v1/auth/teams-token", json={"token": token})
+    response = _login_with_teams(client, token)
 
     assert response.status_code == 200
     assert response.cookies.get("session_token")
     assert not response.cookies.get("ms_access_token")
+    assert not hasattr(auth_module, "msal")
 
 
 def test_teams_exchange_swaps_valid_code_for_cookies(client):
     auth_module._teams_exchange_codes["good-code"] = {
         "session_token": "sess-abc",
-        "ms_access_token": "graph-abc",
         "expiry": time.time() + 60,
     }
 
@@ -240,7 +250,7 @@ def test_teams_exchange_swaps_valid_code_for_cookies(client):
     assert response.status_code == 200
     assert response.json()["access_token"] == "sess-abc"
     assert response.cookies.get("session_token") == "sess-abc"
-    assert response.cookies.get("ms_access_token") == "graph-abc"
+    assert not response.cookies.get("ms_access_token")
     # One-time — a second attempt with the same code must fail.
     assert "good-code" not in auth_module._teams_exchange_codes
 
@@ -253,7 +263,6 @@ def test_teams_exchange_rejects_unknown_or_reused_code(client):
 def test_teams_exchange_rejects_expired_code(client):
     auth_module._teams_exchange_codes["stale-code"] = {
         "session_token": "sess-xyz",
-        "ms_access_token": "",
         "expiry": time.time() - 1,
     }
 

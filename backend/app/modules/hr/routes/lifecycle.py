@@ -396,10 +396,11 @@ async def create_event(payload: HrLifecycleEventCreate, db: Session = Depends(ge
         raise HTTPException(status_code=400, detail="The last working day can't be before the resignation date. Check both dates.")
     svc.validate_refs(db, department_id=payload.to_department_id, branch_id=payload.to_branch_id,
                       designation_id=payload.to_designation_id, grade_id=payload.to_grade_id,
-                      manager_id=payload.to_manager_id, subject_user_id=subject.id if subject else None)
+                      manager_id=payload.to_manager_id, subject_user_id=subject.id if subject else None, actor=user)
     if payload.handover_to_id:
         if subject and payload.handover_to_id == subject.id:
             raise HTTPException(status_code=400, detail="The handover person can't be the employee themself. Pick their successor or manager.")
+        svc.ensure_not_self_handover(user, payload.handover_to_id)
         svc.load_active_user(db, payload.handover_to_id, "handover person")
 
     ev = HrLifecycleEvent(
@@ -461,10 +462,11 @@ async def update_event(event_id: int, payload: HrLifecycleEventUpdate, db: Sessi
     _validate_choice(updates.get("exit_type"), EXIT_TYPES, "exit type")
     svc.validate_refs(db, department_id=updates.get("to_department_id"), branch_id=updates.get("to_branch_id"),
                       designation_id=updates.get("to_designation_id"), grade_id=updates.get("to_grade_id"),
-                      manager_id=updates.get("to_manager_id"), subject_user_id=ev.user_id)
+                      manager_id=updates.get("to_manager_id"), subject_user_id=ev.user_id, actor=user)
     if updates.get("handover_to_id"):
         if updates["handover_to_id"] == ev.user_id:
             raise HTTPException(status_code=400, detail="The handover person can't be the employee themself. Pick their successor or manager.")
+        svc.ensure_not_self_handover(user, updates["handover_to_id"])
         svc.load_active_user(db, updates["handover_to_id"], "handover person")
     rd = updates.get("resignation_date", ev.resignation_date)
     lwd = updates.get("last_working_day", ev.last_working_day)

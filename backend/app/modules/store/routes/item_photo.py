@@ -49,7 +49,8 @@ async def upload_item_photo(
         raise HTTPException(status_code=400, detail=f"The photo is {size / 1024 / 1024:.1f} MB — keep it under 5 MB (resize or compress it and try again).")
     _require_sharepoint()
 
-    # Named after the item code so a replacement overwrites the same file.
+    # Named after the item code. SharePoint renames a same-name upload (CODE (1).jpg); item.photo_path takes the
+    # returned path and the previous file is deleted below, so a replacement still leaves exactly one photo.
     ext = os.path.splitext(file.filename or "")[1].lower() or ".jpg"
     file.filename = f"{item.item_code}{ext}"
     root = sanitize_folder_name(settings.SHAREPOINT_FOLDER or "ERP-media")

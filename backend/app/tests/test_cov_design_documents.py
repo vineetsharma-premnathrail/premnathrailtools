@@ -238,8 +238,9 @@ def test_approved_awaiting_customer_cannot_be_deleted_or_revised(client, team):
 
 
 def test_submission_rules(client, team):
+    set_team(client, team, {"author": "designer", "checker": "reviewer", "approver": "head"})
     plain = create_doc(client, team, title="Draft only")
-    h = auth(team["admin"])
+    h = auth(team["approver"])
     r = client.post(f"{API}/submissions", json={"customer_name": "ICF", "lines": [{"revision_id": rev(plain, "R0")["id"]}]}, headers=h)
     assert r.status_code == 400 and "only revisions approved internally" in r.json()["detail"]
     r = client.post(f"{API}/submissions", json={"lines": []}, headers=h)
@@ -278,6 +279,7 @@ def test_only_head_sends_submission_when_team_set(client, team):
 
 
 def test_customer_approved_r1_supersedes_released_r0(client, team):
+    set_team(client, team, {"author": "designer", "checker": "reviewer", "approver": "head"})
     detail = released_doc(client, team, customer_approval_required=False)
     client.patch(f"{API}/documents/{detail['id']}", json={"customer_approval_required": True}, headers=auth(team["author"]))
     d = client.post(f"{API}/documents/{detail['id']}/revisions", json={
@@ -286,7 +288,7 @@ def test_customer_approved_r1_supersedes_released_r0(client, team):
     r1 = rev(d, "R1")["id"]
     d = release(client, team, r1)
     assert d["display_status"] == "revising" and rev(d, "R0")["status"] == "released"
-    h = auth(team["admin"])
+    h = auth(team["approver"])
     sub = client.post(f"{API}/submissions", json={"customer_name": "RDSO", "lines": [{"revision_id": r1}]}, headers=h).json()
     sent = client.post(f"{API}/submissions/{sub['id']}/send", json={}, headers=h).json()
     client.post(f"{API}/submissions/{sub['id']}/response", json={

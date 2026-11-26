@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session, selectinload
 
 import app.modules.p2p.access  # noqa: F401 - registers the Procurement data scopes
 from app.core import assignee_rules
-from app.core.data_scope import ensure_in_scope
+from app.core.data_scope import ensure_in_scope, in_scope
 from app.core.permission_registry import can_perform, is_admin_user
 from app.db.session import get_db
 from app.modules.main.models.user import User
@@ -38,6 +38,7 @@ from app.modules.p2p.models.purchase_order import P2PPurchaseOrder
 from app.modules.p2p import po_split
 from app.modules.p2p.pre_po import attachment_content_response, receipt_to_response, save_attachment
 from app.modules.p2p.pricing import mask_for
+import app.modules.store.routes.pre_po_receipts  # noqa: F401 - registers the Store data scope of a Before-PO receipt
 from app.modules.p2p.routes.p2p_requests import BUYER_RULE_KEY, _write_audit as _write_pr_audit
 from app.modules.p2p.routes.rfq import _ensure_vendor_can_get_po, _p2p_tab, _to_response as _rfq_response
 from app.modules.p2p.schemas.rfq import RFQResponse
@@ -70,7 +71,7 @@ async def list_pending_pre_po_receipts(
     receipts = (db.query(StorePrePoReceipt).options(selectinload(StorePrePoReceipt.items))
                 .filter(StorePrePoReceipt.status == "pending_po")
                 .order_by(StorePrePoReceipt.receipt_number.asc()).limit(limit).all())
-    return [receipt_to_response(db, r) for r in receipts]
+    return mask_for(user, "purchase_orders", [receipt_to_response(db, r) for r in receipts], frozenset({"unit_rate"}))
 
 
 @router.post("/{receipt_id}/create-requisition", response_model=PrePoRequisitionResponse)
@@ -188,6 +189,20 @@ def _receipt_or_404(db: Session, receipt_id: int) -> StorePrePoReceipt:
     return receipt
 
 
+def _ensure_receipt_access(db: Session, user: User, receipt: StorePrePoReceipt) -> None:
+    """A receipt's files open only for someone whose Store data scope (plant of the holding store) covers the
+    receipt, or whose Procurement data scope covers the PO made from it."""
+    if in_scope(db, user, receipt):
+        return
+    po = db.get(P2PPurchaseOrder, receipt.purchase_order_id) if receipt.purchase_order_id else None
+    if po is not None and in_scope(db, user, po):
+        return
+    raise HTTPException(status_code=403, detail=(
+        f"Before-PO receipt {receipt.receipt_number} is outside your data access: it is held in another plant's store"
+        + (" and its PO is not in your Procurement scope" if po is not None else " and no PO has been made from it yet")
+        + ". Ask an admin to widen your data access in Organization > Role & Permissions, or ask that plant's store team."))
+
+
 @router.get("/by-po/{po_id}", response_model=PrePoReceiptResponse | None)
 async def get_receipt_of_po(
     po_id: int,
@@ -201,7 +216,7 @@ async def get_receipt_of_po(
     ensure_in_scope(db, user, po)
     receipt = (db.query(StorePrePoReceipt).options(selectinload(StorePrePoReceipt.items), selectinload(StorePrePoReceipt.attachments))
                .filter(StorePrePoReceipt.purchase_order_id == po_id).first())
-    return receipt_to_response(db, receipt) if receipt else None
+    return mask_for(user, "purchase_orders", receipt_to_response(db, receipt), frozenset({"unit_rate"})) if receipt else None
 
 
 @router.post("/{receipt_id}/attachments", response_model=PrePoReceiptResponse)
@@ -216,10 +231,11 @@ async def attach_file_to_pre_po_receipt(
     if not (is_admin_user(user) or can_perform(user, "p2p", "purchase_orders", "create") or can_perform(user, "p2p", "purchase_orders", "edit")):
         raise HTTPException(status_code=403, detail="You need 'Create' or 'Edit' on Procurement > Purchase Orders to attach files here. Ask an admin to grant it.")
     receipt = _receipt_or_404(db, receipt_id)
+    _ensure_receipt_access(db, user, receipt)
     await save_attachment(db, receipt, user, file, doc_type)
     db.commit()
     db.refresh(receipt)
-    return receipt_to_response(db, receipt)
+    return mask_for(user, "purchase_orders", receipt_to_response(db, receipt), frozenset({"unit_rate"}))
 
 
 @router.get("/{receipt_id}/attachments/{attachment_id}/content")
@@ -229,4 +245,6 @@ async def get_pre_po_receipt_attachment(
     db: Session = Depends(get_db),
     user: User = Depends(_p2p_tab("purchase_orders", "view")),
 ):
-    return await attachment_content_response(_receipt_or_404(db, receipt_id), attachment_id)
+    receipt = _receipt_or_404(db, receipt_id)
+    _ensure_receipt_access(db, user, receipt)
+    return await attachment_content_response(receipt, attachment_id)

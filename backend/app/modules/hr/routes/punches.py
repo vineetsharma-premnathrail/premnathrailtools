@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.core.audit import record_audit
 from app.core.permissions import require_feature_action
+from app.core.import_limits import read_import_upload
 from app.db.session import get_db
 from app.modules.hr.models.punch import HrPunch
 from app.modules.hr.services import punches as svc
@@ -59,9 +60,7 @@ async def punch_template(_user: User = Depends(require_punch_import)):
 @router.post("/import")
 async def import_punch_log(file: UploadFile = File(...), dry_run: bool = Query(False), db: Session = Depends(get_db),
                            user: User = Depends(require_punch_import)):
-    content = await file.read()
-    if len(content) > MAX_UPLOAD:
-        raise HTTPException(status_code=413, detail=f"'{file.filename}' is larger than 15 MB. Export a shorter date range from the biometric software.")
+    content = await read_import_upload(file)  # 10 MB cap, refused while reading; export a shorter date range if it trips
     rows = svc.read_rows(file.filename or "", content)
     if not rows:
         raise HTTPException(status_code=400, detail="The file has no punch rows under the header. Check the export and the template's column names.")

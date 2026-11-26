@@ -2676,6 +2676,16 @@ export const accountsApi = {
   deleteVendor: async (id: number) => {
     await apiClient.delete(`/accounts/vendors/${id}`)
   },
+  // Vendor bank-detail change waits for a second person (security FIN-11).
+  // `pendingVersion` = the vendor's pending_bank_version the person reviewed; the server refuses if the change was edited since.
+  approveVendorBankChange: async (id: number, pendingVersion?: string | null) => {
+    const { data } = await apiClient.post(`/accounts/vendors/${id}/bank-change/approve`, { pending_version: pendingVersion || null })
+    return data
+  },
+  rejectVendorBankChange: async (id: number, reason?: string, pendingVersion?: string | null) => {
+    const { data } = await apiClient.post(`/accounts/vendors/${id}/bank-change/reject`, { reason: reason || null, pending_version: pendingVersion || null })
+    return data
+  },
   listInternalOrders: async (params: Record<string, unknown> = {}) => {
     const { data } = await apiClient.get('/accounts/internal-orders', { params })
     return data

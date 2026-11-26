@@ -20,6 +20,7 @@ from app.db.session import get_db
 import app.modules.p2p.access  # noqa: F401 — registers the Procurement data scopes
 from app.modules.main.models.user import User
 from app.modules.p2p import landed_cost as lc
+from app.modules.p2p.pricing import LANDED_COST_FIELDS, mask_for
 from app.modules.p2p.models.landed_cost import P2PLandedCostVoucher, P2PPOCharge
 from app.modules.p2p.models.purchase_order import P2PPurchaseOrder
 
@@ -61,6 +62,12 @@ def _charge(db: Session, po: P2PPurchaseOrder, charge_id: int) -> P2PPOCharge:
     return c
 
 
+def _view(db: Session, po: P2PPurchaseOrder, user: User) -> dict:
+    """charges_view with the PO rate, landed rate and cost amounts blanked for a caller without
+    Procurement › Purchase Orders › Prices & rates (Edit holders always see them)."""
+    return mask_for(user, "purchase_orders", lc.charges_view(db, po), LANDED_COST_FIELDS)
+
+
 def _err(e: lc.LandedCostError):
     raise HTTPException(status_code=e.status, detail=str(e))
 
@@ -68,7 +75,7 @@ def _err(e: lc.LandedCostError):
 @router.get("/{po_id}/charges")
 async def get_po_charges(po_id: int, db: Session = Depends(get_db), user: User = Depends(require_tab_access("p2p", "purchase_orders"))):
     ensure_feature_action(user, "p2p", "purchase_orders", "delivery_costs", "view")
-    return lc.charges_view(db, _po(db, po_id, user))
+    return _view(db, _po(db, po_id, user), user)
 
 
 @router.post("/{po_id}/charges", status_code=201)
@@ -83,7 +90,7 @@ async def add_po_charge(po_id: int, payload: P2PPOChargePayload, db: Session = D
         _err(e)
     db.add(P2PPOCharge(purchase_order_id=po.id, created_by_id=user.id, **data))
     db.commit()
-    return lc.charges_view(db, po)
+    return _view(db, po, user)
 
 
 @router.patch("/{po_id}/charges/{charge_id}")
@@ -100,7 +107,7 @@ async def update_po_charge(po_id: int, charge_id: int, payload: P2PPOChargePaylo
     for k, v in data.items():
         setattr(c, k, v)
     db.commit()
-    return lc.charges_view(db, po)
+    return _view(db, po, user)
 
 
 @router.delete("/{po_id}/charges/{charge_id}")
@@ -115,7 +122,7 @@ async def delete_po_charge(po_id: int, charge_id: int, db: Session = Depends(get
         _err(e)
     db.delete(c)
     db.commit()
-    return lc.charges_view(db, po)
+    return _view(db, po, user)
 
 
 @router.post("/{po_id}/landed-cost-vouchers", status_code=201)
@@ -133,4 +140,4 @@ async def post_landed_cost_voucher(po_id: int, payload: P2PLandedCostVoucherPayl
         raise HTTPException(status_code=409, detail=f"The landed cost couldn't be loaded into stock: {e}")
     db.commit()
     db.refresh(v)
-    return lc.voucher_row(v)
+    return mask_for(user, "purchase_orders", lc.voucher_row(v), LANDED_COST_FIELDS)

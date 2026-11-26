@@ -6,10 +6,11 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
 from sqlalchemy.orm import Session
 
-from app.core.data_scope import apply_scope, ensure_in_scope
+from app.core.data_scope import apply_scope, ensure_in_scope, ensure_can_change
 from app.core.permissions import (
     ensure_can_delete, require_app_access, require_feature_action, require_tab_access, require_tab_action,
 )
+from app.core.reporting.xlsx import safe_row
 from app.db.session import get_db
 from app.modules.hydraulic import access
 from app.modules.hydraulic.models.bom import HydBom, HydBomItem
@@ -189,12 +190,12 @@ async def export_bom_csv(
     bom = _shown(_to_responses(db, [_get_or_404(db, bom_id, _tab)])[0], _tab)
     buf = io.StringIO()
     writer = csv.writer(buf)
-    writer.writerow([f"{bom.bom_number} Rev {bom.revision}", bom.title, bom.system_number or "", bom.status])
+    writer.writerow(safe_row([f"{bom.bom_number} Rev {bom.revision}", bom.title, bom.system_number or "", bom.status]))
     writer.writerow(["#", "Tag", "Code", "Component", "Category", "Manufacturer", "Model", "Qty", "UOM", "Unit cost", "Line cost", "Remarks"])
     for idx, i in enumerate(bom.items, 1):
-        writer.writerow([idx, i.tag_number or "", i.component_code, i.component_name, i.component_category, i.manufacturer or "",
-                         i.model_number or "", i.quantity, i.uom, "" if i.unit_cost is None else i.unit_cost,
-                         "" if i.line_cost is None else i.line_cost, i.remarks or ""])
+        writer.writerow(safe_row([idx, i.tag_number or "", i.component_code, i.component_name, i.component_category, i.manufacturer or "",
+                                  i.model_number or "", i.quantity, i.uom, "" if i.unit_cost is None else i.unit_cost,
+                                  "" if i.line_cost is None else i.line_cost, i.remarks or ""]))
     writer.writerow(["", "", "", "", "", "", "", "", "", "Total", "" if bom.total_cost is None else bom.total_cost, ""])
     return Response(
         content=buf.getvalue(), media_type="text/csv",
@@ -210,6 +211,7 @@ async def update_bom(
     _perm: User = Depends(_CAN_EDIT),
 ):
     bom = _get_or_404(db, bom_id, _perm, lock=True)
+    ensure_can_change(db, _perm, bom, default="organization", action="edit")
     _require_draft(bom, "edited")
     updates = payload.model_dump(exclude_unset=True)
     lines = updates.pop("items", None)
@@ -245,6 +247,7 @@ async def submit_bom(
     """Sends a draft BOM for release approval through the central approval
     engine (Organization › Approval Workflows); approving it releases it."""
     bom = _get_or_404(db, bom_id, user, lock=True)
+    ensure_can_change(db, user, bom, default="organization", action="submit")
     _require_draft(bom, "submitted for release")
     _check_releasable(db, bom)
     bom.status = "under_review"
@@ -305,6 +308,7 @@ async def revise_bom(
 ):
     """Copies a released BOM into its next revision as a new draft."""
     bom = _get_or_404(db, bom_id, user, lock=True)
+    ensure_can_change(db, user, bom, default="organization", action="revise")
     if bom.status != "released":
         raise HTTPException(status_code=409, detail=f"{bom.bom_number} Rev {bom.revision} is {bom.status} — only a released BOM can be revised. Edit the draft directly instead.")
     open_draft = db.query(HydBom).filter(HydBom.bom_number == bom.bom_number, HydBom.status.in_(("draft", "under_review")), HydBom.is_deleted == False).first()  # noqa: E712
@@ -341,6 +345,7 @@ async def delete_bom(
     user: User = Depends(require_tab_action("hydraulic", "bom", "delete")),
 ):
     bom = _get_or_404(db, bom_id, user)
+    ensure_can_change(db, user, bom, default="organization", action="delete")
     ensure_can_delete(user, bom, "hydraulic", "bom", what="hydraulic BOM")
     _require_draft(bom, "deleted")
     bom.is_deleted = True

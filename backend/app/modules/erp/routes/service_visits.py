@@ -17,6 +17,7 @@ from app.core import assignee_rules
 from app.core.data_scope import ensure_can_change
 from app.core.permission_registry import can_perform
 from app.core.permissions import ensure_feature_action, require_app_access, require_feature_action
+from app.core.safe_errors import internal_error
 from app.db.session import get_db
 from app.modules.erp import billing as sr_billing, sensitive as sr_sensitive, sla as sr_sla, visits as svc
 from app.modules.erp.models.project import Project
@@ -342,7 +343,7 @@ async def visit_report_pdf(sr_id: int, visit_id: int, db: Session = Depends(get_
         try:
             return render_pdf(spec, f"Generated {datetime.now():%d-%m-%Y %H:%M} by {user.name or user.email} from the Premnath Rail portal.")
         except Exception as e:  # noqa: BLE001 — surface the real reason
-            raise HTTPException(status_code=500, detail=f"Couldn't build the service report PDF: {e}")
+            raise internal_error("Couldn't build the service report PDF.", e)
 
     pdf = (await managed_documents.pdf_of_record(db, svc.VISIT_REPORT_ENTITY, v.id, v.document_revision or 0, render=render)
            if managed_documents else render())

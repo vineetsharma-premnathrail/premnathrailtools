@@ -13,10 +13,12 @@ from __future__ import annotations
 import io
 import re
 from datetime import date, datetime
+from itertools import islice
 
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
+from app.core.import_limits import check_import_bytes, row_limit, too_many_rows_message
 from app.modules.organization.models.branch import Branch
 from app.modules.organization.models.department import Department
 from app.modules.maintenance.models.asset import (
@@ -91,13 +93,14 @@ def read_rows(filename: str, raw: bytes) -> list[tuple[int, dict]]:
     name = (filename or "").lower()
     if not name.endswith((".xlsx", ".xlsm")):
         raise HTTPException(status_code=422, detail=f"'{filename}' isn't an Excel .xlsx file — download the template, fill it in and upload it as .xlsx.")
+    check_import_bytes(raw, filename)
     from openpyxl import load_workbook
     try:
         wb = load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
     except Exception:
         raise HTTPException(status_code=422, detail="Couldn't open the Excel file — it may be corrupt or password-protected. Save it again as .xlsx and retry.")
     ws = wb["Assets"] if "Assets" in wb.sheetnames else wb.worksheets[0]
-    rows = list(ws.iter_rows(values_only=True))
+    rows = list(islice(ws.iter_rows(values_only=True), row_limit(MAX_ROWS)))  # header + MAX_ROWS + 1, then stop
     if not rows:
         return []
     headers = [_norm_header(h) for h in rows[0]]
@@ -270,7 +273,7 @@ def run_import(db: Session, filename: str, raw: bytes, dry_run: bool, user_id: i
     if not rows:
         raise HTTPException(status_code=422, detail="The sheet has no data rows — add your machines under the header row (one per row).")
     if len(rows) > MAX_ROWS:
-        raise HTTPException(status_code=422, detail=f"The file has {len(rows)} rows — import at most {MAX_ROWS} at a time by splitting it.")
+        raise HTTPException(status_code=422, detail=too_many_rows_message(MAX_ROWS))
     results = validate_rows(db, rows)
     bad = [r for r in results if r["errors"]]
     flat = [f"Row {r['row']}: {e}" for r in bad for e in r["errors"]]

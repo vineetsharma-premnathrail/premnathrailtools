@@ -225,9 +225,17 @@ async def write_off_route(payload: WriteOffCreate, db: Session = Depends(get_db)
     tolerance any Payments editor may do it; above it, someone holding
     Payments & Receipts › Approve (the role matrix decides, owner 2026-11-14)."""
     tolerance = float(get_accounts_setting(db, "small_difference_tolerance") or 0)
-    if payload.amount > tolerance + 1e-9 and not can_perform(user, "accounts", "payments", "approve"):
+    # BIZ-8: the tolerance is for the bill, not for one click - earlier standalone write-offs on the same bill count too,
+    # otherwise a bill can be cleared in pieces each under the limit.
+    already = round(sum(float(a.amount or 0) for a in db.query(SettlementAdjustment).filter(
+        SettlementAdjustment.target_type == payload.target_type, SettlementAdjustment.target_id == payload.target_id,
+        SettlementAdjustment.payment_transaction_id.is_(None), SettlementAdjustment.status == "posted").all()), 2)
+    total_written = round(already + payload.amount, 2)
+    if total_written > tolerance + 1e-9 and not can_perform(user, "accounts", "payments", "approve"):
         raise HTTPException(status_code=403, detail=(
-            f"A write-off of {payload.amount:,.2f} is above the small-difference tolerance ({tolerance:,.2f}, Finance › Settings) — "
+            f"A write-off of {payload.amount:,.2f}"
+            + (f" on top of {already:,.2f} already written off on this bill (total {total_written:,.2f})" if already else "")
+            + f" is above the small-difference tolerance ({tolerance:,.2f} per bill, Finance › Settings) — "
             f"it needs 'Approve' permission on Finance & Accounting › Payments & Receipts. Ask an admin to tick it on your role, "
             f"ask someone who has it, or record the deduction on the customer's receipt instead (it then goes through payment approval)."))
     with service_errors(db):
@@ -284,6 +292,7 @@ def _submit_for_approval(db: Session, payment: PaymentTransaction, user: User) -
     title = f"{kind.get(payment.payment_type, 'Voucher')} {party.name if party else ''}".strip() + f" — {payment.amount:,.2f}"
     access.submit_document(
         db, access.KEY_PAYMENT, entity_id=payment.id, requester=user, title=title, reference=title, amount=payment.amount,
+        maker_id=payment.created_by_id,
         context={"payment_type": payment.payment_type, "is_advance": bool(payment.is_advance),
                  "writeoff_amount": deduction_total(db, payment.id, exclude_reasons=("bank_charges",))},
     )

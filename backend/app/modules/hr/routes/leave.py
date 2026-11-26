@@ -16,6 +16,7 @@ from app.core import visibility
 from app.core.audit import record_audit
 from app.core.config import settings
 from app.core.sequential_id import next_sequential_id
+from app.core.safe_errors import internal_error
 from app.db.session import get_db
 from app.modules.main.models.user import User
 from app.modules.main.routes.auth import get_current_user
@@ -454,10 +455,8 @@ async def _store_attachment(req: HrLeaveRequest, file: UploadFile) -> None:
     except HTTPException:
         raise
     except Exception as exc:  # network / Graph errors
-        raise HTTPException(
-            status_code=502,
-            detail=f"Uploading '{file.filename}' to SharePoint failed ({exc}). Nothing was saved — try again in a minute, or ask IT to check the SharePoint connection.",
-        )
+        raise internal_error(f"Uploading '{file.filename}' to SharePoint failed. Nothing was saved.", exc,
+                             "Try again in a minute, or ask IT to check the SharePoint connection.", 502)
     req.attachment_path = result.get("path")
     req.attachment_url = result.get("webUrl")
 

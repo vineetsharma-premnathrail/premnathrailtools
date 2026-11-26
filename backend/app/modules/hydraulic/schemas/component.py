@@ -1,5 +1,21 @@
 from datetime import datetime
-from pydantic import BaseModel, Field
+from urllib.parse import urlparse
+
+from pydantic import BaseModel, Field, field_validator
+
+
+def _web_link_only(value: str | None) -> str | None:
+    """The datasheet link is opened in the browser: only http(s) addresses are allowed, so a link such as
+    javascript:... or data:... can never be stored and clicked."""
+    if value is None:
+        return value
+    v = value.strip()
+    if not v:
+        return None
+    parts = urlparse(v)
+    if parts.scheme.lower() not in ("http", "https") or not parts.netloc:
+        raise ValueError("The datasheet link must be a web address starting with http:// or https:// (for example https://supplier.com/datasheet.pdf). Paste the full address of the datasheet page or file.")
+    return v
 
 
 class HydComponentSpecPayload(BaseModel):
@@ -35,6 +51,11 @@ class HydComponentCreate(BaseModel):
     datasheet_url: str | None = Field(None, max_length=1000)
     description: str | None = None
 
+    @field_validator("datasheet_url")
+    @classmethod
+    def _datasheet_url_is_web(cls, v: str | None) -> str | None:
+        return _web_link_only(v)
+
 
 class HydComponentUpdate(BaseModel):
     """`category` is fixed after creation — its prefix is part of the code."""
@@ -63,6 +84,11 @@ class HydComponentUpdate(BaseModel):
     specifications: list[HydComponentSpecPayload] | None = None
     datasheet_url: str | None = Field(None, max_length=1000)
     description: str | None = None
+
+    @field_validator("datasheet_url")
+    @classmethod
+    def _datasheet_url_is_web(cls, v: str | None) -> str | None:
+        return _web_link_only(v)
 
 
 class HydComponentResponse(BaseModel):

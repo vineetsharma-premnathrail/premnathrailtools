@@ -88,10 +88,11 @@ def save_security_settings(db: Session, values: dict, actor) -> dict:
 def client_ip(request: Request | None) -> str | None:
     if request is None:
         return None
-    fwd = request.headers.get("x-forwarded-for")
-    if fwd:
-        return fwd.split(",")[0].strip()[:64]
-    return request.client.host[:64] if request.client else None
+    # Trusted-peer rule (SEC-IP): X-Forwarded-For is honoured only from a configured
+    # reverse proxy (TRUSTED_PROXIES), so a client cannot choose the IP we record.
+    from app.middleware.owasp import _client_ip
+
+    return _client_ip(request)[:64] if request.client else None
 
 
 def log_sign_in(db: Session, request: Request | None, *, user=None, email: str | None = None, ok: bool, reason: str = "",

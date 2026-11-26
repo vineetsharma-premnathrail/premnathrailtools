@@ -378,9 +378,26 @@ def seed_workflow(db: Session) -> None:
                                   s.skip_if_no_approver, s.escalate_after_hours, s.escalation_rule, dict(s.escalation_config or {}))
                          for s in po_wf.stages] or static
     try:
-        engine.ensure_workflow(db, AMEND_KEY)
+        am_wf = engine.ensure_workflow(db, AMEND_KEY)
     finally:
         tt.default_stages = static
+    # Born with the PO workflow's on/off state, so a PO that needs approval is never amended without it.
+    am_wf.is_active = bool(po_wf.is_active)
+    db.flush()
+
+
+def ensure_matches_po_workflow(db: Session) -> None:
+    """Refuse an amendment while the PO workflow is ON and the amendment workflow is OFF: the engine
+    auto-approves a request whose workflow is off, so the amendment would bypass the PO's approval."""
+    from app.modules.p2p import approvals as p2p_approvals
+
+    po_wf = engine.ensure_workflow(db, p2p_approvals.PO_KEY)
+    am_wf = engine.ensure_workflow(db, AMEND_KEY)
+    if po_wf.is_active and not am_wf.is_active:
+        raise HTTPException(status_code=409, detail=(
+            "Purchase order approval is switched ON but the 'Purchase order amendment' approval is OFF, so this change "
+            "would be approved without anyone approving it. Ask an admin to switch the 'Purchase order amendment' workflow "
+            "ON in Organization › Approval Workflows, then raise the amendment again."))
 
 
 def submit(db: Session, po: P2PPurchaseOrder, pr: P2PRequest | None, payload, user: User) -> tuple[P2PPOAmendment, list[str]]:
@@ -399,6 +416,8 @@ def submit(db: Session, po: P2PPurchaseOrder, pr: P2PRequest | None, payload, us
         raise HTTPException(status_code=409, detail=(
             f"Amendment {pending.amendment_no} of PO {po.po_number} is still waiting for approval. Withdraw it, or wait for its decision, "
             "before raising another."))
+    seed_workflow(db)
+    ensure_matches_po_workflow(db)
     reason = (payload.reason or "").strip()
     if len(reason) < 5:
         raise HTTPException(status_code=422, detail="Write why the PO is being amended (e.g. 'Vendor revised price per letter dt. 10-10-2026').")

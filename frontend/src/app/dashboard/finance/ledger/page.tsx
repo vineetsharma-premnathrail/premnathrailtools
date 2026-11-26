@@ -142,6 +142,8 @@ function JournalVouchers({ masters, userId, canReverse }: { masters: Masters; us
   const [postTarget, setPostTarget] = useState<JournalEntry | null>(null)
   const [discardTarget, setDiscardTarget] = useState<JournalEntry | null>(null)
   const [reverseTarget, setReverseTarget] = useState<JournalEntry | null>(null)
+  // After a reverse request: the reversal DRAFT that went for approval (the original stays posted until it is approved).
+  const [reverseNotice, setReverseNotice] = useState<{ original: string; draft: JournalEntry } | null>(null)
   const router = useRouter()
   const [lookupNo, setLookupNo] = useState('')
   const [lookingUp, setLookingUp] = useState(false)
@@ -189,6 +191,21 @@ function JournalVouchers({ masters, userId, canReverse }: { masters: Masters; us
     }
   }
 
+  const requestReverse = async (je: JournalEntry, reason: string, date: string) => {
+    setBusyId(je.id)
+    setError(null)
+    setReverseNotice(null)
+    try {
+      const draft: JournalEntry = await accountsApi.reverseJournalEntry(je.id, reason, date || undefined)
+      setReverseNotice({ original: je.entry_number, draft })
+      load()
+    } catch (err) {
+      setError(extractErrorMessages(err, `Could not raise the reversal of ${je.entry_number}.`))
+    } finally {
+      setBusyId(null)
+    }
+  }
+
   const setF = (patch: Partial<typeof filters>) => setFilters((f) => ({ ...f, ...patch }))
 
   if (entryLinkError) return <InvalidRecordLink message={entryLinkError} listHref="/dashboard/finance/ledger" listLabel="Back to journals" />
@@ -207,6 +224,17 @@ function JournalVouchers({ masters, userId, canReverse }: { masters: Masters; us
         each change is logged.
       </InfoBanner>
       <ErrorBanner error={error} />
+      {reverseNotice && (
+        <InfoBanner tone="success">
+          <div>
+            A reversal of <strong>{reverseNotice.original}</strong> was drafted as{' '}
+            <Link href={recordHref(VOUCHER_PATH, reverseNotice.draft, 'id', undefined, 'entry')}>{reverseNotice.draft.entry_number}</Link>
+            {' '}and sent for approval. {reverseNotice.original} stays posted and unchanged until the reversal is approved
+            {reverseNotice.draft.approval_status === 'pending' && reverseNotice.draft.approval_stage ? ` (waiting at ${reverseNotice.draft.approval_stage})` : ''}.
+            {' '}<button type="button" style={linkBtnStyle} onClick={() => setReverseNotice(null)}>Dismiss</button>
+          </div>
+        </InfoBanner>
+      )}
 
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: 12, flexWrap: 'wrap', marginBottom: 14 }}>
           <form data-tour="fin-jv-open-voucher" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'flex-end' }} onSubmit={(ev) => { ev.preventDefault(); openByNumber() }}>
@@ -388,7 +416,7 @@ function JournalVouchers({ masters, userId, canReverse }: { masters: Masters; us
         onConfirm={(reason, date) => {
           const je = reverseTarget!
           setReverseTarget(null)
-          runAction(je, () => accountsApi.reverseJournalEntry(je.id, reason, date || undefined), `Could not reverse ${je.entry_number}.`)
+          requestReverse(je, reason, date)
         }}
       />
     </>
@@ -413,11 +441,11 @@ function ReverseDialog({ entry, onCancel, onConfirm }: { entry: JournalEntry | n
   const RED = '#dc2626'
   return (
     <FormSheet tour="fin-jv-reverse-dialog" width={580} icon="undo" iconColor={RED} title={`Reverse ${entry.entry_number}?`}
-      subtitle="A new journal with every Dr and Cr swapped is posted; the original stays in the books marked Reversed." onClose={onCancel} busy={false}
+      subtitle="A draft journal with every Dr and Cr swapped is created and sent for approval. The original stays posted until that reversal is approved." onClose={onCancel} busy={false}
       footer={<>
         <button type="button" style={sheetBtn('secondary', SHEET.INK)} onClick={onCancel}>Cancel</button>
         <button type="button" disabled={!reason.trim()} onClick={() => onConfirm(reason.trim(), date)} style={sheetBtn('primary', RED, !reason.trim())}>
-          <SheetIcon name="undo" size={16} />Reverse Entry
+          <SheetIcon name="undo" size={16} />Request Reversal
         </button>
       </>}>
       <div style={{ padding: '20px 24px' }}>

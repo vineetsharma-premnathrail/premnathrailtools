@@ -223,8 +223,12 @@ export default function RichTextEditor({
   useEffect(() => {
     if (!ref.current) return
     if (document.activeElement === ref.current) return
-    if (ref.current.innerHTML !== (value || '')) ref.current.innerHTML = value || ''
-    setEmpty(!value)
+    // The saved value is untrusted (it comes back from the API): sanitize it
+    // with the same function used for typed/pasted input before it reaches
+    // innerHTML, and compare against the sanitized text so this cannot loop.
+    const clean = value ? sanitizeHtml(value) : ''
+    if (ref.current.innerHTML !== clean) ref.current.innerHTML = clean
+    setEmpty(!clean)
   }, [value])
 
   const exec = (command: string, arg?: string) => {

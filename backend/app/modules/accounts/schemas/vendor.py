@@ -72,6 +72,12 @@ class VendorUpdate(BaseModel):
     status: str | None = None
 
 
+class BankChangeDecisionPayload(BaseModel):
+    reason: str | None = None
+    # The `pending_bank_version` the approver was shown (N1): refused when the pending change was edited after that.
+    pending_version: str | None = None
+
+
 class VendorResponse(BaseModel):
     model_config = {"from_attributes": True}
 
@@ -115,3 +121,16 @@ class VendorResponse(BaseModel):
     referred_by_label: str | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
+    # A bank-detail change waits for a second person's approval (FIN-11). The
+    # account number is only ever sent masked (last 4 digits); all of it is
+    # blanked for a viewer without Vendors > Bank details > View.
+    bank_change_pending: bool = False
+    pending_bank_name: str | None = None
+    pending_bank_account_masked: str | None = None
+    pending_ifsc_code: str | None = None
+    pending_account_holder_name: str | None = None
+    pending_bank_requested_by_id: int | None = None
+    pending_bank_requested_by_name: str | None = None
+    pending_bank_requested_at: datetime | None = None
+    pending_bank_version: str | None = None
+    bank_details_changed_at: datetime | None = None

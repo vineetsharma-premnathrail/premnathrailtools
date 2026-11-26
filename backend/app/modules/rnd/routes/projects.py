@@ -10,6 +10,7 @@ from app.core.priority import parse_priority
 from app.core.permissions import ensure_can_delete, require_app_access, require_tab_access, require_tab_action
 from app.db.session import get_db
 from app.modules.main.models.user import User
+from app.core.data_scope import ensure_can_change
 from app.modules.rnd.scope import apply_scope, ensure_in_scope
 from app.modules.rnd.models.project import (
     RndProject, RND_PROJECT_TYPES, RND_PROJECT_STATUSES,
@@ -339,6 +340,7 @@ async def get_project(project_id: int, db: Session = Depends(get_db), user: User
 @router.patch("/{project_id}", response_model=RndProjectResponse, dependencies=[Depends(_CAN_EDIT)])
 async def update_project(project_id: int, payload: RndProjectUpdate, db: Session = Depends(get_db), user: User = Depends(require_app_access("rnd"))):
     project = _get_or_404(db, project_id, user=user)
+    ensure_can_change(db, user, project, default="organization", action="edit")
     updates = payload.model_dump(exclude_unset=True)
 
     for key, label in _NON_NULLABLE_UPDATE_FIELDS.items():
@@ -428,6 +430,7 @@ async def change_stage(
     user: User = Depends(require_app_access("rnd")),
 ):
     project = _get_or_404(db, project_id, user=user)
+    ensure_can_change(db, user, project, default="organization", action="move to another stage")
     if payload.stage in ("handover", "closed"):
         _CAN_APPROVE(user)  # moving to Handover/Closed is a sign-off, not a plain edit
     if payload.stage == project.stage:
@@ -449,6 +452,7 @@ async def change_stage(
 @router.delete("/{project_id}")
 async def delete_project(project_id: int, db: Session = Depends(get_db), user: User = Depends(_CAN_DELETE)):
     project = _get_or_404(db, project_id, user=user)
+    ensure_can_change(db, user, project, default="organization", action="delete")
     ensure_can_delete(user, project, "rnd", "projects", what="R&D project")
     doc_count = db.query(func.count(RndDocument.id)).filter(
         RndDocument.project_id == project.id, RndDocument.is_deleted == False  # noqa: E712
@@ -499,7 +503,8 @@ async def upsert_feasibility(
     db: Session = Depends(get_db),
     user: User = Depends(require_app_access("rnd")),
 ):
-    _get_or_404(db, project_id, user=user)
+    project = _get_or_404(db, project_id, user=user)
+    ensure_can_change(db, user, project, default="organization", action="edit the feasibility study of")
     data = payload.model_dump(exclude_unset=True)
     for key in ("costing_rating", "sourcing_rating", "process_rating", "quality_rating"):
         if data.get(key) and data[key] not in RND_FEASIBILITY_RATINGS:

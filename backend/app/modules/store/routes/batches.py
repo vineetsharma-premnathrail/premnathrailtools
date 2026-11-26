@@ -16,6 +16,7 @@ from app.modules.main.models.user import User
 from app.modules.store.access import ensure_any_store_action
 from app.modules.store.models.batch import STORE_BATCH_STATUSES, StoreBatch
 from app.modules.store.models.item import StoreItem
+from app.modules.store.models.stock_transaction import StoreStockTransaction
 from app.modules.store.schemas.job_work import StoreBatchStatusPayload
 from app.modules.store.services import batches as batch_service
 from app.modules.store.services import job_work as jw
@@ -32,6 +33,23 @@ def _get_or_404(db: Session, batch_id: int) -> StoreBatch:
     if not b:
         raise HTTPException(status_code=404, detail="Batch not found — it may belong to a GRN that was removed. Reload the page.")
     return b
+
+
+def _ensure_batch_plant(db: Session, user: User, b: StoreBatch) -> None:
+    """A plant-restricted user changes or downloads a batch's documents only when one of the stores holding that
+    batch (ledger rows with its number) is inside their Store data access. Org-wide users pass."""
+    allowed = visible_location_ids(db, user)
+    if allowed is None:
+        return
+    held = {lid for (lid,) in db.query(StoreStockTransaction.location_id).filter(
+        StoreStockTransaction.item_id == b.item_id, StoreStockTransaction.batch_number == b.batch_number).distinct().all()}
+    if held & allowed:
+        return
+    raise HTTPException(status_code=403, detail=(
+        f"Batch {b.batch_number} is held only in stores outside your Store data access"
+        + ("" if held else " (or has no stock posted yet)")
+        + ", so you can't change or open its status / mill TC. Ask an admin to widen your plant access in Organization > "
+          "Role & Permissions, or ask that plant's store team."))
 
 
 def _scoped(db: Session, user: User, data: dict) -> dict:
@@ -139,6 +157,7 @@ async def set_batch_status(batch_id: int, payload: StoreBatchStatusPayload, db: 
     """Block a batch (e.g. its TC doesn't match the spec) so issues refuse
     it, or release it again. Stock stays where it is."""
     b = _get_or_404(db, batch_id)
+    _ensure_batch_plant(db, user, b)
     if payload.status not in STORE_BATCH_STATUSES:
         raise HTTPException(status_code=422, detail="Status must be 'active' (released) or 'blocked'.")
     reason = (payload.reason or "").strip()
@@ -162,6 +181,7 @@ async def upload_tc(batch_id: int, file: UploadFile = File(...), db: Session = D
     """Attach (or replace) the mill test certificate scan of a batch."""
     from app.utils.sharepoint import upload_file_to_sharepoint, sanitize_folder_name
     b = _get_or_404(db, batch_id)
+    _ensure_batch_plant(db, user, b)
     if (file.content_type or "") not in _TC_TYPES:
         raise HTTPException(status_code=400, detail=f"'{file.filename}' isn't a PDF or image — upload the mill TC as PDF, JPG or PNG.")
     data = await file.read()
@@ -184,9 +204,10 @@ async def upload_tc(batch_id: int, file: UploadFile = File(...), db: Session = D
 
 
 @router.get("/{batch_id}/tc")
-async def download_tc(batch_id: int, db: Session = Depends(get_db), _user: User = Depends(require_tab_access("store", "stock"))):
+async def download_tc(batch_id: int, db: Session = Depends(get_db), user: User = Depends(require_tab_access("store", "stock"))):
     from app.utils.sharepoint import download_file_content
     b = _get_or_404(db, batch_id)
+    _ensure_batch_plant(db, user, b)
     if not b.tc_file_path:
         raise HTTPException(status_code=404, detail=f"No mill TC is attached to batch {b.batch_number} yet — upload it from the batch page.")
     if not settings.SHAREPOINT_SITE_ID:

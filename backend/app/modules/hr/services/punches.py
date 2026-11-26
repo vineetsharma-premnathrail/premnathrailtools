@@ -20,13 +20,16 @@ runs into the next morning; no shift = the calendar day):
 from __future__ import annotations
 
 import io
+import logging
 import uuid
 from dataclasses import dataclass, field
+from itertools import islice
 from datetime import date, datetime, time, timedelta
 
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
+from app.core.import_limits import check_import_bytes
 from app.modules.hr.models.attendance import HrAttendance
 from app.modules.hr.models.employee_profile import HrEmployeeProfile
 from app.modules.hr.models.punch import HrPunch
@@ -37,6 +40,7 @@ from app.modules.hr.services.time_evaluation import TimeRules, as_ist, worked_mi
 from app.modules.main.models.user import User
 
 MAX_ROWS = 100_000
+_log = logging.getLogger(__name__)
 PROTECTED_SOURCES = ("leave", "regularization", "manual", "self")
 PUNCH_TEMPLATE = ("employee_code,email,timestamp,direction,device_id\n"
                   "E001,,2026-11-02 08:55,in,GATE-1\nE001,,2026-11-02 17:41,out,GATE-1\n"
@@ -83,16 +87,18 @@ def parse_timestamp(value) -> datetime | None:
 
 def read_rows(filename: str, content: bytes) -> list[dict[str, str]]:
     name = (filename or "").lower()
+    check_import_bytes(content, filename)
     if name.endswith(".csv") or name.endswith(".txt"):
         _, rows = read_csv(content)
-        return rows
+        return rows[:MAX_ROWS + 1]  # one over the limit is enough for import_punches to refuse it
     if name.endswith(".xlsx"):
         from openpyxl import load_workbook
 
         try:
             wb = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
-        except Exception as e:  # noqa: BLE001 — real reason
-            raise HTTPException(status_code=400, detail=f"Couldn't read '{filename}' as an Excel file ({e}). Save it again as .xlsx or .csv.")
+        except Exception as e:  # noqa: BLE001 — the library's text can carry paths; it goes to the log only
+            _log.warning("Punch log '%s' could not be opened as an Excel file: %s: %s", filename, e.__class__.__name__, e)
+            raise HTTPException(status_code=400, detail=f"Couldn't open '{filename}' as an Excel file: it may be corrupt, password-protected or not really .xlsx. Open it in Excel, save it again as .xlsx (or export as .csv) and upload that.")
         ws = wb.active
         it = ws.iter_rows(values_only=True)
         header = next(it, None)
@@ -100,7 +106,7 @@ def read_rows(filename: str, content: bytes) -> list[dict[str, str]]:
             return []
         keys = [str(h or "").strip().lower() for h in header]
         out = []
-        for row in it:
+        for row in islice(it, MAX_ROWS + 1):  # stop reading at MAX_ROWS + 1 sheet rows
             if row is None or all(c in (None, "") for c in row):
                 continue
             out.append({k: (v if isinstance(v, (datetime, date, time)) else ("" if v is None else str(v).strip()))

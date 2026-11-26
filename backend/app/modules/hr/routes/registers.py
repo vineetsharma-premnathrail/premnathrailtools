@@ -18,6 +18,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.audit import record_audit
+from app.core.data_scope import SCOPE_LABELS, user_branch_ids, user_scope
+from app.core.permission_registry import can_feature
+from app.core.safe_errors import internal_error
 from app.db.session import get_db
 from app.modules.hr.models.statutory_register import REGISTER_TYPES, HrStatutoryRegister
 from app.modules.hr.services import registers as svc
@@ -63,10 +66,44 @@ def _out(db: Session, r: HrStatutoryRegister) -> dict:
             "generated_by_name": u.name if u else None}
 
 
-def _load(db: Session, rid: int) -> HrStatutoryRegister:
+def allowed_branch_ids(db: Session, user: User) -> set[int] | None:
+    """Plants whose registers `user` may open: None = every plant (organization-wide HR data access); the plants of a
+    plant / multi-plant scope; nothing for a scope below plant (own / assigned / department — a register lists the whole
+    plant's workforce, security review 2026-11-25, L-1)."""
+    level = user_scope(user, "hr")
+    if level == "organization":
+        return None
+    if level not in ("plant", "multi_plant"):
+        return set()
+    return user_branch_ids(db, user, level)
+
+
+def ensure_branch_allowed(db: Session, user: User, branch_id: int) -> None:
+    """403 with the reason when a register of plant `branch_id` is outside the user's HR data access."""
+    allowed = allowed_branch_ids(db, user)
+    if allowed is None or branch_id in allowed:
+        return
+    b = db.get(Branch, branch_id)
+    raise HTTPException(
+        status_code=403,
+        detail=f"Plant {b.name if b else '#' + str(branch_id)} is outside your HR data access — your scope for HR is "
+               f"'{SCOPE_LABELS[user_scope(user, 'hr')]}', which covers {len(allowed)} plant(s)"
+               + ("" if allowed else " — statutory registers list a whole plant's workforce, so they need at least a Plant scope")
+               + ". Pick one of your own plants, or ask an admin to widen your HR data access in Organization › Role & Permissions "
+               "(Data access column of your role).",
+    )
+
+
+def _may_see_personal(user: User) -> bool:
+    return can_feature(user, "hr", "employees", "personal", "view")
+
+
+def _load(db: Session, rid: int, user: User | None = None) -> HrStatutoryRegister:
     r = db.get(HrStatutoryRegister, rid)
     if r is None:
         raise HTTPException(status_code=404, detail=f"Register #{rid} doesn't exist. Generate it again from HR › Reports.")
+    if user is not None:
+        ensure_branch_allowed(db, user, r.branch_id)
     return r
 
 
@@ -80,7 +117,12 @@ async def list_registers(branch_id: int | None = Query(None), register_type: str
                          db: Session = Depends(get_db), _user: User = Depends(require_view)):
     q = db.query(HrStatutoryRegister)
     if branch_id:
+        ensure_branch_allowed(db, _user, branch_id)
         q = q.filter(HrStatutoryRegister.branch_id == branch_id)
+    else:
+        allowed = allowed_branch_ids(db, _user)
+        if allowed is not None:
+            q = q.filter(HrStatutoryRegister.branch_id.in_(allowed or {-1}))
     if register_type:
         q = q.filter(HrStatutoryRegister.register_type == register_type)
     rows = q.order_by(HrStatutoryRegister.year.desc(), HrStatutoryRegister.month.desc(), HrStatutoryRegister.id.desc()).limit(200).all()
@@ -97,6 +139,7 @@ async def generate_register(payload: HrRegisterGeneratePayload, db: Session = De
     t = today_ist()
     if (payload.year, month or 1) > (t.year, t.month):
         raise HTTPException(status_code=400, detail="That period hasn't started yet. Pick the current or a past period.")
+    ensure_branch_allowed(db, user, payload.branch_id)
     svc.build_spec(db, payload.register_type, payload.branch_id, payload.year, month)  # validates plant / month
     row = db.query(HrStatutoryRegister).filter(
         HrStatutoryRegister.register_type == payload.register_type, HrStatutoryRegister.branch_id == payload.branch_id,
@@ -119,18 +162,19 @@ async def generate_register(payload: HrRegisterGeneratePayload, db: Session = De
 
 @router.get("/{register_id}/preview")
 async def preview_register(register_id: int, db: Session = Depends(get_db), _user: User = Depends(require_view)):
-    r = _load(db, register_id)
-    return {**_out(db, r), "spec": svc.build_spec(db, r.register_type, r.branch_id, r.year, r.month)}
+    r = _load(db, register_id, _user)
+    return {**_out(db, r), "spec": svc.build_spec(db, r.register_type, r.branch_id, r.year, r.month,
+                                                  show_personal=_may_see_personal(_user))}
 
 
 @router.get("/{register_id}/xlsx")
 async def register_xlsx(register_id: int, db: Session = Depends(get_db), user: User = Depends(require_export)):
-    r = _load(db, register_id)
-    spec = svc.build_spec(db, r.register_type, r.branch_id, r.year, r.month)
+    r = _load(db, register_id, user)
+    spec = svc.build_spec(db, r.register_type, r.branch_id, r.year, r.month, show_personal=_may_see_personal(user))
     try:
         data = svc.spec_to_xlsx(spec)
     except Exception as e:  # noqa: BLE001 — real reason
-        raise HTTPException(status_code=500, detail=f"Couldn't build the Excel file: {e}")
+        raise internal_error("Couldn't build the Excel file.", e)
     record_audit(db, entity_type=ENTITY, entity_id=r.id, action="exported", module_key="hr",
                  summary=f"{REGISTER_TYPES[r.register_type]} exported to Excel", user_id=user.id)
     db.commit()
@@ -142,9 +186,15 @@ def _target(db: Session, entity_id: int, user: User, modify: bool):
     from app.core.permission_registry import can_perform, can_view_tab
     from app.modules.quality.reports.render import render_docx
 
-    r = _load(db, entity_id)
+    r = _load(db, entity_id, user)
     if not can_view_tab(user, "hr", "reports") or (modify and not can_perform(user, "hr", "reports", "print")):
         raise HTTPException(status_code=403, detail="You need HR › Statutory registers & reports ('print' to edit) — ask an admin to grant it in Organization › Role & Permissions.")
+    if r.register_type == "form12" and not _may_see_personal(user):
+        # The Word file is the document of record shared with everyone who opens it: it must not be built
+        # (or saved) with the personal columns blanked, nor with them shown to a role that may not see them.
+        raise HTTPException(status_code=403, detail="Form 12 prints date of birth, sex and residential address, so its Word document needs "
+                            "HR › Employees › Personal details & contact › View. Ask an admin to grant it in Organization › Role & Permissions "
+                            "— the on-screen preview and Excel copy stay available without it, with those columns blank.")
     spec = svc.build_spec(db, r.register_type, r.branch_id, r.year, r.month)
     b = db.get(Branch, r.branch_id)
     return managed_documents.DocumentTarget(

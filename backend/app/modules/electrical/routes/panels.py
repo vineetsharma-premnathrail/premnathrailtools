@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.core.data_scope import ensure_can_change
 from app.core.permission_registry import can_feature
 from app.core.permissions import require_app_access, require_feature_action
 from app.db.session import get_db
@@ -92,6 +93,7 @@ async def list_panels(job_id: int, db: Session = Depends(get_db), user: User = D
 @router.post("", response_model=ElectricalPanelResponse)
 async def create_panel(job_id: int, payload: ElectricalPanelCreate, db: Session = Depends(get_db), user: User = Depends(_CAN_CREATE)):
     job = get_job_or_404(db, job_id, lock=True, user=user)
+    ensure_can_change(db, user, job, default="organization", action="change")
     require_working(job, "change its panels")
     data = payload.model_dump()
     _validate(db, job_id, data)
@@ -106,6 +108,7 @@ async def create_panel(job_id: int, payload: ElectricalPanelCreate, db: Session 
 @router.patch("/{panel_id}", response_model=ElectricalPanelResponse)
 async def update_panel(job_id: int, panel_id: int, payload: ElectricalPanelUpdate, db: Session = Depends(get_db), user: User = Depends(_CAN_EDIT)):
     job = get_job_or_404(db, job_id, lock=True, user=user)
+    ensure_can_change(db, user, job, default="organization", action="change")
     require_working(job, "change its panels")
     panel = _get_panel(db, job_id, panel_id)
     updates = payload.model_dump(exclude_unset=True)
@@ -121,6 +124,7 @@ async def update_panel(job_id: int, panel_id: int, payload: ElectricalPanelUpdat
 @router.delete("/{panel_id}")
 async def delete_panel(job_id: int, panel_id: int, db: Session = Depends(get_db), _perm: User = Depends(_CAN_DELETE)):
     job = get_job_or_404(db, job_id, lock=True, user=_perm)
+    ensure_can_change(db, _perm, job, default="organization", action="change")
     require_working(job, "change its panels")
     panel = _get_panel(db, job_id, panel_id)
     mounted = db.query(ElectricalBomItem).filter(ElectricalBomItem.panel_id == panel.id, ElectricalBomItem.is_deleted == False).count()  # noqa: E712

@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from app.modules.p2p.models.p2p_request_attachment import P2PRequestAttachment
     from app.modules.p2p.models.p2p_request_approval import P2PRequestApproval
     from app.modules.p2p.models.p2p_request_po_approver import P2PRequestPOApprover
+    from app.modules.p2p.models.p2p_request_notify_user import P2PRequestNotifyUser
 
 # Lifecycle of a standalone P2P Request raised directly by any department —
 # including PRs raised out of an ERP Service Request's Materials tab, which
@@ -344,6 +345,11 @@ class P2PRequest(Base, TimestampMixin):
     )
     attachments: Mapped[list["P2PRequestAttachment"]] = relationship(
         "P2PRequestAttachment", back_populates="p2p_request", cascade="all, delete-orphan"
+    )
+    # People told about the requisition (the requester's "Notify" picks, 2026-11-23).
+    notify_users: Mapped[list["P2PRequestNotifyUser"]] = relationship(
+        "P2PRequestNotifyUser", back_populates="p2p_request", cascade="all, delete-orphan",
+        order_by="P2PRequestNotifyUser.id",
     )
     approvals: Mapped[list["P2PRequestApproval"]] = relationship(
         "P2PRequestApproval", back_populates="p2p_request", cascade="all, delete-orphan",

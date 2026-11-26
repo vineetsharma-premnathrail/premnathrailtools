@@ -1401,6 +1401,62 @@ def newly_named_by(db: Session, key: str, payload: dict, actor: User | None) -> 
     return [i for i, st in enumerate(payload.get("stages") or []) if actor.id in _named_ids(st)]
 
 
+def _stage_get(stage: Any, name: str) -> Any:
+    return stage.get(name) if isinstance(stage, dict) else getattr(stage, name, None)
+
+
+def _actor_approves_via_rule(db: Session, stage: Any, actor: User) -> bool:
+    """True when `actor` would be an approver of this stage only because of who
+    holds a role / permission (rule 'role' or 'permission', or the 'also
+    allowed' plus_permission) — not because the stage names them."""
+    rule, cfg = _stage_get(stage, "approver_rule"), _stage_get(stage, "rule_config") or {}
+    if rule == "role" and cfg.get("role_id") is not None:
+        if actor.id in _resolve(db, "role", cfg, requester=None, branch_id=None, context={}):
+            return True
+    if rule == "permission" and isinstance(cfg.get("permission"), str):
+        if actor.id in permission_holders(db, cfg["permission"]):
+            return True
+    if rule in ("partner", "director") or (rule == "user_flag" and cfg.get("flag") in APPROVER_FLAGS):
+        if actor.id in _resolve(db, rule, cfg, requester=None, branch_id=None, context={}):
+            return True
+    perms = cfg.get("plus_permission") or []
+    perms = [perms] if isinstance(perms, str) else [p for p in perms if isinstance(p, str)]
+    return any(actor.id in permission_holders(db, p) for p in perms)
+
+
+def _stage_signature(stage: Any) -> str:
+    """Rule, its settings and the conditions that decide when the stage applies —
+    dropping a condition makes a stage apply to more documents, so it counts as a change."""
+    return json.dumps([_stage_get(stage, "approver_rule"), _stage_get(stage, "rule_config") or {},
+                       _stage_get(stage, "conditions") or []], sort_keys=True, default=str)
+
+
+def self_approver_rule_message(idx: int) -> str:
+    return (f"Stage {idx + 1}: you would become an approver of this stage through a role, permission or Partner / Director flag you hold. "
+            "Nobody approves under rules they wrote for themselves — pick a different rule, "
+            "or ask an admin or another workflow editor to save this stage.")
+
+
+def newly_approver_via_rule(db: Session, key: str, payload: dict, actor: User | None) -> list[int]:
+    """Stage indexes (0-based) where a NON-admin `actor` becomes an approver
+    through a role / permission / Partner / Director rule that the saved workflow didn't give them —
+    e.g. picking a role only the editor holds. Same self-approval loophole as
+    naming yourself, so it is refused the same way. A stage that is unchanged
+    from the saved workflow (same rule and settings) is never flagged."""
+    if actor is None or is_admin_user(actor):
+        return []
+    saved: set[str] = set()
+    for st in ensure_workflow(db, key).stages:
+        if _actor_approves_via_rule(db, st, actor):
+            saved.add(_stage_signature(st))
+    out = []
+    for i, st in enumerate(payload.get("stages") or []):
+        sig = _stage_signature(st)
+        if sig not in saved and _actor_approves_via_rule(db, st, actor):
+            out.append(i)
+    return out
+
+
 def check_workflow(db: Session, key: str, payload: dict, actor: User | None = None) -> dict:
     """Dry-run a (possibly unsaved) workflow against every active user who can
     raise this document, without changing anything. Returns issues ranked
@@ -1426,6 +1482,9 @@ def check_workflow(db: Session, key: str, payload: dict, actor: User | None = No
         add("error", f"Stage {idx + 1}: you named yourself as an approver (or escalation contact) of a workflow you are editing. "
                      "Nobody approves under rules they wrote for themselves — remove yourself and ask another workflow "
                      "editor or an admin to add you.", idx, blocking=True)
+
+    for idx in newly_approver_via_rule(db, key, payload, actor):
+        add("error", self_approver_rule_message(idx), idx, blocking=True)
 
     if not active:
         add("warning", "Approval is switched off — every document is approved the moment it is submitted.")

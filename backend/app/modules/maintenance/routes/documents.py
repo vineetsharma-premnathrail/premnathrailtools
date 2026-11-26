@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.data_scope import ensure_in_scope
+from app.core.file_headers import file_headers, media_type_for
 from app.core.permissions import ensure_feature_action, require_any_app_access
 from app.db.session import get_db
 from app.modules.main.models.user import User
@@ -137,8 +138,7 @@ async def get_attachment_content(
     if not settings.SHAREPOINT_SITE_ID:
         raise HTTPException(status_code=503, detail=_STORAGE_NOT_CONFIGURED)
     content, content_type = await download_file_content(settings.SHAREPOINT_SITE_ID, att.sharepoint_path or "")
-    return Response(content=content, media_type=att.content_type or content_type,
-                    headers={"Content-Disposition": f'inline; filename="{att.filename}"'})
+    return Response(content=content, media_type=media_type_for(att.filename), headers=file_headers(att.filename, default="attachment"))
 
 
 @router.delete("/{attachment_id}")

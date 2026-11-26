@@ -150,6 +150,9 @@ class P2PRequestCreate(BaseModel):
     # The Project Head of a project requisition, picked on the form (2026-11-18): the approval
     # workflow's "Project head" stage (Person named on the record) sends it to them.
     project_head_id: int | None = None
+    # People of other departments to be told that the requisition was raised (2026-11-23) —
+    # informed, not approvers. None = leave the saved list as it is (older clients).
+    notify_user_ids: list[int] | None = Field(default=None, max_length=50)
     items: list[P2PRequestItemPayload] = Field(default_factory=list)
     # True = keep as a private draft (no approval, light validation).
     save_as_draft: bool = False
@@ -236,6 +239,16 @@ class P2PRequestApprovalResponse(BaseModel):
     comment: str | None = None
 
 
+class P2PRequestNotifyPerson(BaseModel):
+    """One person on the requisition's Notify list."""
+    user_id: int
+    name: str
+    department: str | None = None
+    designation: str | None = None
+    # None while the requisition is still a draft (not told yet).
+    notified_at: datetime | None = None
+
+
 class P2PRequestResponse(BaseModel):
     model_config = {"from_attributes": True}
 
@@ -269,6 +282,7 @@ class P2PRequestResponse(BaseModel):
     department_head_comment: str | None = None
     project_head_id: int | None = None
     project_head_name: str | None = None
+    notify_people: list[P2PRequestNotifyPerson] = Field(default_factory=list)
     project_head_approved_at: datetime | None = None
     project_head_comment: str | None = None
     plant_head_id: int | None = None

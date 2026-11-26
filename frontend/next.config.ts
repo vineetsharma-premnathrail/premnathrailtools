@@ -13,8 +13,43 @@ const FRAME_ANCESTORS = [
   "https://*.teams.cloud.microsoft",
 ].join(" ");
 
+// ENFORCED now (low risk, cannot break Next or the Teams iframe):
+//   object-src 'self' blob: - <object>/<embed> only for our own files (PDF previews use blob: URLs)
+//   base-uri 'self'    - an injected <base> tag cannot re-point relative URLs
+//   form-action        - forms may post only to the portal or the Microsoft sign-in page
+//   frame-ancestors    - unchanged: the portal and Teams may frame it
+const ENFORCED_CSP = [
+  `frame-ancestors ${FRAME_ANCESTORS}`,
+  "object-src 'self' blob:",
+  "base-uri 'self'",
+  "form-action 'self' https://login.microsoftonline.com",
+].join("; ") + ";";
+
+// REPORT-ONLY (nothing is blocked; violations show in the browser console): the policy we want to enforce
+// later. script-src still has 'unsafe-inline' because Next.js inlines its bootstrap scripts.
+// NEXT STEP to enforce script-src: add a per-request nonce (proxy.ts / middleware sets the nonce in the CSP
+// header and Next adds it to its scripts), drop 'unsafe-inline' from script-src, and test live inside
+// Teams (desktop, web, mobile) because Teams loads its own SDK script. Only then move this header to
+// Content-Security-Policy. Do not enforce it before that live test.
+const REPORT_ONLY_CSP = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline' https://res.cdn.office.net",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob: https:",
+  "font-src 'self' data:",
+  "connect-src 'self' https:",
+  "media-src 'self' blob: https:",
+  "frame-src 'self' https:",
+  "worker-src 'self' blob:",
+  "object-src 'self' blob:",
+  "base-uri 'self'",
+  "form-action 'self' https://login.microsoftonline.com",
+].join("; ") + ";";
+
 const nextConfig: NextConfig = {
   output: "standalone",
+  // Do not announce "X-Powered-By: Next.js" (one less hint for scanners).
+  poweredByHeader: false,
   reactStrictMode: true,
   devIndicators: false,
   images: {
@@ -53,7 +88,8 @@ const nextConfig: NextConfig = {
       {
         source: "/:path*",
         headers: [
-          { key: "Content-Security-Policy", value: `frame-ancestors ${FRAME_ANCESTORS};` },
+          { key: "Content-Security-Policy", value: ENFORCED_CSP },
+          { key: "Content-Security-Policy-Report-Only", value: REPORT_ONLY_CSP },
           // Page URLs carry record ids (?id=124): other sites only ever see our origin.
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
           { key: "X-Content-Type-Options", value: "nosniff" },

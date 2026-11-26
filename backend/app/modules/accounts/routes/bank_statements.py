@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
 from app.core.data_scope import ensure_in_scope
+from app.core.import_limits import check_import_bytes, read_import_upload
 from app.core.permissions import require_tab_access, require_tab_action, require_feature_action
 from app.db.session import get_db
 from app.modules.main.models.user import User
@@ -84,10 +85,8 @@ async def import_statement(
     user: User = Depends(require_feature_action("accounts", "reconciliation", "bank_statements", "create")),
 ):
     _recon(db, user, bank_reconciliation_id)
-    content = await file.read()
-    if len(content) > MAX_BYTES:
-        raise HTTPException(status_code=413, detail=f"'{file.filename}' is {len(content) / 1048576:.1f} MB — a statement file can be at most 5 MB. "
-                                                    f"Download a shorter period (one month) and upload that.")
+    content = await read_import_upload(file, MAX_BYTES)  # stops reading at the limit (N5)
+    check_import_bytes(content, file.filename, MAX_BYTES)
     with service_errors(db):
         stmt, warnings = svc.import_statement(db, bank_reconciliation_id=bank_reconciliation_id, content=content,
                                               file_name=file.filename or "statement", format_key=statement_format,

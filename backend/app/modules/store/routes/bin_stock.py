@@ -8,6 +8,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.core.permissions import require_feature_action, require_tab_action
+from app.core.reporting.xlsx import safe_row
 from app.db.session import get_db
 from app.modules.main.models.user import User
 from app.modules.main.routes.auth import get_current_user
@@ -79,7 +80,7 @@ async def export_bin_stock(
         c.font = Font(bold=True)
         c.fill = PatternFill("solid", fgColor="FDF1E6")
     for r in rows:
-        ws.append([r["item_code"], r["item_name"], r["uom"], r["location_name"], r["bin_code"] or "Unassigned", r["bin_name"], r["quantity"]])
+        ws.append(safe_row([r["item_code"], r["item_name"], r["uom"], r["location_name"], r["bin_code"] or "Unassigned", r["bin_name"], r["quantity"]]))
     for col, w in zip("ABCDEFG", (16, 36, 8, 22, 14, 24, 12)):
         ws.column_dimensions[col].width = w
     buf = io.BytesIO()

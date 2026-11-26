@@ -14,7 +14,9 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
+from app.core.import_limits import read_import_upload, too_many_rows_message
 from app.core.permissions import require_tab_action
+from app.core.reporting.xlsx import safe_row
 from app.db.session import get_db
 from app.modules.main.models.user import User
 from app.modules.store.models.item import StoreItem
@@ -81,12 +83,12 @@ async def import_template(db: Session = Depends(get_db), _user: User = Depends(_
 
 @router.post("/import")
 async def import_stock(file: UploadFile = File(...), db: Session = Depends(get_db), user: User = Depends(_require_import)):
-    rows = _read_rows(file.filename, await file.read())
+    rows = _read_rows(file.filename, await read_import_upload(file))
     rows = [r for r in rows if any(r.values())]
     if not rows:
         raise HTTPException(status_code=422, detail="The file has no data rows — fill in at least one opening-stock line under the header row.")
     if len(rows) > MAX_ROWS:
-        raise HTTPException(status_code=422, detail=f"The file has {len(rows)} rows — import at most {MAX_ROWS} at a time by splitting it.")
+        raise HTTPException(status_code=422, detail=too_many_rows_message(MAX_ROWS))
     missing = [c for c in ("item_code", "warehouse", "quantity", "reference_number", "remarks") if c not in rows[0]]
     if missing:
         raise HTTPException(status_code=422, detail=f"Missing column(s) {', '.join(missing)} — download the template and keep its header row.")
@@ -97,6 +99,7 @@ async def import_stock(file: UploadFile = File(...), db: Session = Depends(get_d
         loc_by_key[l.name.strip().lower()] = l
         loc_by_key[l.code.strip().lower()] = l  # code wins over a same-text name
 
+    allowed_locations = visible_location_ids(db, user)  # None = every store; else only stores of the user's plant(s)
     posted, errors = [], []
     for idx, r in enumerate(rows, start=2):  # row 1 is the header
         code = r.get("item_code", "")
@@ -113,6 +116,9 @@ async def import_stock(file: UploadFile = File(...), db: Session = Depends(get_d
         loc = loc_by_key.get(wh.lower())
         if not loc:
             fail(f"Store '{wh}' not found — use a store code or name from Store → Settings → Stores." if wh else "Store is empty — fill in the store code or name in the warehouse column."); continue
+        if allowed_locations is not None and loc.id not in allowed_locations:
+            fail(f"You don't have access to store '{loc.name}' - opening stock can only be loaded into stores of your own plant. "
+                 "Use one of your stores in the warehouse column, or ask an admin to widen your Store data access."); continue
         try:
             qty = float(r.get("quantity", "").replace(",", ""))
         except ValueError:
@@ -210,8 +216,8 @@ async def export_stock(
     balances.sort(key=lambda b: ((items[b.item_id].item_name if b.item_id in items else ""), (locs[b.location_id].name if b.location_id in locs else "")))
     for b in balances:
         i, l = items.get(b.item_id), locs.get(b.location_id)
-        ws.append([i.item_code if i else "", i.item_name if i else "", (i.category or "") if i else "", (i.subcategory or "") if i else "",
-                   l.name if l else "", i.uom if i else "", b.on_hand_qty, b.reserved_qty, b.on_hand_qty - b.reserved_qty, b.quarantine_qty or 0])
+        ws.append(safe_row([i.item_code if i else "", i.item_name if i else "", (i.category or "") if i else "", (i.subcategory or "") if i else "",
+                            l.name if l else "", i.uom if i else "", b.on_hand_qty, b.reserved_qty, b.on_hand_qty - b.reserved_qty, b.quarantine_qty or 0]))
     ws.auto_filter.ref = ws.dimensions
 
     ws = wb.create_sheet("Movements")
@@ -225,10 +231,10 @@ async def export_stock(
         i, l = items.get(t.item_id), locs.get(t.location_id)
         if not _match(i, l, location_id, category, subcategory, search):
             continue
-        ws.append([t.transaction_date, i.item_code if i else "", i.item_name if i else "", l.name if l else "",
+        ws.append(safe_row([t.transaction_date, i.item_code if i else "", i.item_name if i else "", l.name if l else "",
                    (entry_labels.get(t.entry_type) if t.entry_type else None) or TXN_TYPE_LABELS.get(t.transaction_type, t.transaction_type),
                    t.quantity, i.uom if i else "", t.vendor_name or "", t.batch_number or "", t.reference_type or "", t.reference_number or "",
-                   t.remarks or "", users.get(t.created_by_id, "") if t.created_by_id else ""])
+                   t.remarks or "", users.get(t.created_by_id, "") if t.created_by_id else ""]))
     for row in ws.iter_rows(min_row=2, max_col=1):
         row[0].number_format = "yyyy-mm-dd"
     ws.auto_filter.ref = ws.dimensions

@@ -7,12 +7,15 @@
     execute_proposal() after approval: set off the credits, then one payment
                        voucher per vendor (allocated bill-wise, discount posted
                        as a 'cash_discount' deduction) — all in one transaction
+    snapshot_bank_details()  at submit: freeze each vendor's bank account on the run
+                       lines, so the approved account is the one that gets paid
     bank_file_rows()   the bulk NEFT/RTGS upload rows (beneficiary, account,
-                       IFSC, amount) for the executed vouchers
+                       IFSC, amount) for the executed vouchers, built from the
+                       approved snapshot, never from the live vendor master
 """
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from sqlalchemy.orm import Session, selectinload
 
 from app.modules.accounts.models.bank_account import BankAccount
@@ -24,6 +27,7 @@ from app.modules.accounts.models.vendor_invoice import VendorInvoice
 from app.modules.accounts.services import fiscal
 
 LIVE_PROPOSAL_STATUSES = ("draft", "submitted", "approved")
+RECENT_BANK_CHANGE_DAYS = 7  # a vendor account changed this recently is flagged to the approver
 
 
 def _r(x) -> float:
@@ -135,6 +139,11 @@ def recompute_total(pp: PaymentProposal) -> None:
 
 def update_line(db: Session, *, proposal_id: int, line_id: int, excluded: bool | None = None,
                 exclusion_reason: str | None = None, amount: float | None = None) -> PaymentProposal:
+    from app.modules.accounts.service import lock_row
+
+    # Row lock (BIZ-11): a line edit and a submit of the same run must not interleave - the second waits and
+    # then sees the first one's status, so an approved run's lines can't be changed under the approver.
+    lock_row(db, PaymentProposal, proposal_id)
     pp = load(db, proposal_id)
     if not pp:
         raise ValueError("Payment run not found.")
@@ -177,6 +186,7 @@ def execute_proposal(db: Session, *, proposal_id: int, user_id: int, payment_dat
         raise ValueError("Payment run not found.")
     if pp.status != "approved":
         raise ValueError(f"Payment run {pp.proposal_number} is {pp.status} — only an approved run can be executed.")
+    _ensure_voucher_approval_not_bypassed(db, pp)
     on = payment_date or date.today()
     lines = [l for l in db.query(PaymentProposalLine).filter(PaymentProposalLine.proposal_id == pp.id).all() if not l.excluded]
     if not lines:
@@ -184,6 +194,20 @@ def execute_proposal(db: Session, *, proposal_id: int, user_id: int, payment_dat
     by_vendor: dict[int, list[PaymentProposalLine]] = {}
     for l in lines:
         by_vendor.setdefault(l.vendor_id, []).append(l)
+
+    # The approved account must still be the vendor's account: check every vendor before posting anything.
+    for vendor_id, vlines in by_vendor.items():
+        vendor = db.get(Vendor, vendor_id)
+        vname = vendor.name if vendor else f"#{vendor_id}"
+        snap = next((l for l in vlines if l.bank_snapshot_at and l.beneficiary_account and l.beneficiary_ifsc), None)
+        if snap is None:
+            raise ValueError(f"Payment run {pp.proposal_number} has no approved bank details saved for vendor {vname} (the run predates "
+                             f"bank-detail locking). Nothing was paid - cancel this run and build a new one so the bank details are "
+                             f"saved and approved again.")
+        if (vendor is None or _norm(vendor.bank_account_no) != _norm(snap.beneficiary_account)
+                or _norm(vendor.ifsc_code) != _norm(snap.beneficiary_ifsc)):
+            raise ValueError(f"Vendor {vname}'s bank details were changed after this payment run was approved - confirm the account "
+                             f"with the vendor; if the new account is right, cancel this run and build a new one so it is approved again.")
 
     for vendor_id, vlines in by_vendor.items():
         vendor = db.get(Vendor, vendor_id)
@@ -242,19 +266,129 @@ def execute_proposal(db: Session, *, proposal_id: int, user_id: int, payment_dat
     return pp
 
 
+def _norm(x) -> str:
+    return "".join((x or "").split()).upper()
+
+
+def _ensure_voucher_approval_not_bypassed(db: Session, pp: PaymentProposal) -> None:
+    """BIZ-3: executing a run posts its vendor payment vouchers directly (the run's own approval stands in for the
+    voucher approval). If vendor payment vouchers need approval but the payment-run approval is switched off, nobody
+    would ever approve this money - so refuse instead of posting."""
+    from app.modules.accounts import access
+    from app.modules.organization.services import approval_engine as engine
+
+    if engine.ensure_workflow(db, access.KEY_PAYMENT).is_active and not engine.ensure_workflow(db, access.KEY_PAYMENT_RUN).is_active:
+        raise ValueError(
+            f"Payment run {pp.proposal_number} can't be executed: vendor payments need approval here, but the 'Payment run (proposal)' "
+            f"approval is switched off, so executing the run would post the payments with nobody approving them. Ask an admin to switch "
+            f"on 'Payment run (proposal)' in Organization > Approval Workflows, or pay these bills one by one with payment vouchers "
+            f"(Finance > Payments), which go through approval.")
+
+
+def mask_account(account: str | None) -> str | None:
+    """Last 4 digits only - enough to compare with the vendor's letter, never the number itself."""
+    a = "".join((account or "").split())
+    if not a:
+        return None
+    return "\u2022\u2022\u2022\u2022" + (a[-4:] if len(a) > 4 else "")
+
+
+def recently_changed(vendor: Vendor | None, now: datetime | None = None) -> bool:
+    ts = getattr(vendor, "bank_details_changed_at", None) if vendor is not None else None
+    if ts is None:
+        return False
+    now = now or datetime.now(timezone.utc)
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=timezone.utc)
+    return now - ts <= timedelta(days=RECENT_BANK_CHANGE_DAYS)
+
+
+def has_pending_bank_change(vendor: Vendor | None) -> bool:
+    return vendor is not None and (vendor.pending_bank_requested_at is not None or bool(
+        vendor.pending_bank_name or vendor.pending_bank_account_no or vendor.pending_ifsc_code or vendor.pending_account_holder_name))
+
+
+def ensure_no_pending_bank_change(db: Session, pp: PaymentProposal) -> None:
+    """FIN-11: a vendor whose bank details are waiting for approval can't be in a run going to approval - the approver
+    would sign off an account that may be replaced the next day."""
+    ids = {l.vendor_id for l in pp.lines if not l.excluded}
+    names = sorted(v.name for v in db.query(Vendor).filter(Vendor.id.in_(ids or {0})).all() if has_pending_bank_change(v))
+    if names:
+        raise ValueError(f"Bank details of {', '.join(names)} are waiting for approval (Finance > Vendors). Approve or reject the "
+                         f"change first, or leave that vendor's bills out of this run, then send the run for approval.")
+
+
+def approval_context(db: Session, pp: PaymentProposal) -> dict:
+    """What the approver must see about WHO gets paid (FIN-11): per vendor the account holder, masked account and IFSC
+    frozen on the lines (call after snapshot_bank_details), plus vendors whose account changed in the last
+    RECENT_BANK_CHANGE_DAYS days. Masked values only - safe for the approval request, inbox and email."""
+    lines = [l for l in pp.lines if not l.excluded]
+    vendors = {v.id: v for v in db.query(Vendor).filter(Vendor.id.in_({l.vendor_id for l in lines} or {0})).all()}
+    parts, rows, recent = [], [], []
+    for vendor_id in sorted({l.vendor_id for l in lines}, key=lambda i: (vendors[i].name if i in vendors else "", i)):
+        vlines = [l for l in lines if l.vendor_id == vendor_id]
+        snap = next((l for l in vlines if l.beneficiary_account), None)
+        v = vendors.get(vendor_id)
+        vname = v.name if v else f"#{vendor_id}"
+        holder = (snap.beneficiary_name if snap else None) or vname
+        acct = mask_account(snap.beneficiary_account) if snap else None
+        ifsc = snap.beneficiary_ifsc if snap else None
+        amount = round(sum(l.amount for l in vlines), 2)
+        parts.append(f"{vname} \u2192 pays {holder} a/c {acct or 'not set'} IFSC {ifsc or 'not set'} ({amount:,.2f})")
+        rows.append({"vendor": vname, "pays": holder, "account_masked": acct, "ifsc": ifsc, "amount": amount})
+        if recently_changed(v):
+            recent.append(f"{vname} (changed {v.bank_details_changed_at:%d-%b-%Y})")
+    return {"beneficiaries": "; ".join(parts), "beneficiary_rows": rows,
+            "recent_bank_change": "; ".join(recent) if recent else "",
+            "recent_bank_change_days": RECENT_BANK_CHANGE_DAYS}
+
+
+def snapshot_bank_details(db: Session, pp: PaymentProposal) -> None:
+    """Copy each vendor's bank details onto the run's non-excluded lines (called on every submit,
+    including a re-submit after rejection). Refuses when a vendor has no account number / IFSC."""
+    lines = [l for l in pp.lines if not l.excluded]
+    vendors = {v.id: v for v in db.query(Vendor).filter(Vendor.id.in_({l.vendor_id for l in lines} or {0})).all()}
+    for vendor_id in sorted({l.vendor_id for l in lines}):
+        v = vendors.get(vendor_id)
+        label = v.name if v else f"#{vendor_id}"
+        if not v or not (v.bank_account_no or "").strip() or not (v.ifsc_code or "").strip():
+            raise ValueError(f"Vendor {label} has no bank account number / IFSC in the vendor master - add it in Finance › Vendors, "
+                             f"then submit the run again.")
+    now = datetime.now(timezone.utc)
+    for l in lines:
+        v = vendors[l.vendor_id]
+        l.beneficiary_name = (v.account_holder_name or "").strip() or v.name
+        l.beneficiary_account = v.bank_account_no.strip()
+        l.beneficiary_ifsc = v.ifsc_code.strip()
+        l.beneficiary_bank = v.bank_name
+        l.bank_snapshot_at = now
+    db.flush()
+
+
 def bank_file_rows(db: Session, pp: PaymentProposal) -> list[dict]:
     if pp.status != "executed":
         raise ValueError(f"Payment run {pp.proposal_number} hasn't been executed yet — the bank file lists the posted payments.")
     bank = db.get(BankAccount, pp.bank_account_id)
+    lines = db.query(PaymentProposalLine).filter(PaymentProposalLine.proposal_id == pp.id).all()
     rows = []
     for v in db.query(PaymentTransaction).filter(PaymentTransaction.payment_proposal_id == pp.id,
                                                  PaymentTransaction.status == "posted").order_by(PaymentTransaction.id).all():
         vendor = db.get(Vendor, v.vendor_id)
+        name = vendor.name if vendor else f"#{v.vendor_id}"
+        snap = next((l for l in lines if l.vendor_id == v.vendor_id and not l.excluded
+                     and (l.payment_transaction_id == v.id) and l.bank_snapshot_at and l.beneficiary_account and l.beneficiary_ifsc),
+                    None)
+        if snap is None:
+            raise ValueError(f"Payment run {pp.proposal_number} has no approved bank details saved for vendor {name} (the run predates "
+                             f"bank-detail locking). The bank file is blocked so a payment cannot go to an unchecked account - "
+                             f"reverse these payments and run a new payment run so the bank details are saved and approved.")
+        # Written from the approved snapshot only. A later vendor-master edit
+        # does not block a re-download: the file still pays the approved account.
         rows.append({
             "payment_number": v.payment_number, "payment_date": v.payment_date.isoformat(), "mode": v.payment_mode.upper(),
-            "debit_account": bank.account_no if bank else "", "beneficiary_name": (vendor.account_holder_name or vendor.name) if vendor else "",
-            "beneficiary_account": vendor.bank_account_no if vendor else "", "ifsc": vendor.ifsc_code if vendor else "",
-            "beneficiary_bank": vendor.bank_name if vendor else "", "amount": f"{v.amount:.2f}",
-            "email": vendor.contact_email if vendor else "", "remarks": f"{pp.proposal_number} {v.payment_number}"[:60], "utr": "",
+            "debit_account": bank.account_no if bank else "", "beneficiary_name": snap.beneficiary_name or name,
+            "beneficiary_account": snap.beneficiary_account, "ifsc": snap.beneficiary_ifsc,
+            "beneficiary_bank": snap.beneficiary_bank or "", "amount": f"{v.amount:.2f}",
+            "email": (vendor.contact_email or "") if vendor else "", "remarks": f"{pp.proposal_number} {v.payment_number}"[:60], "utr": "",
         })
     return rows

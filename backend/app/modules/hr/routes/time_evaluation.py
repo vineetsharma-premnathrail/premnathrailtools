@@ -23,6 +23,7 @@ from app.core.audit import record_audit
 from app.core.data_scope import apply_scope
 from app.core.permissions import require_feature_action
 from app.core.sequential_id import next_sequential_id
+from app.core.reporting.xlsx import safe_row
 from app.db.session import get_db
 from app.modules.hr.models.employee_profile import HrEmployeeProfile
 from app.modules.hr.models.overtime import OVERTIME_STATUSES, HrOvertime
@@ -178,7 +179,7 @@ async def export_time_evaluation(
     w = csv.writer(buf)
     w.writerow([c for c, _ in EXPORT_COLUMNS])
     for it in data["items"]:
-        w.writerow([f(it) for _, f in EXPORT_COLUMNS])
+        w.writerow(safe_row([f(it) for _, f in EXPORT_COLUMNS]))
     record_audit(db, entity_type="hr_time_evaluation", entity_id=None, action="exported", module_key="hr",
                  summary=f"Exported time evaluation for {start:%B %Y} ({len(data['items'])} employees)", user_id=user.id)
     db.commit()

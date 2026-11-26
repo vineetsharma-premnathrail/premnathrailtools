@@ -19,6 +19,8 @@ import os
 from typing import Any
 from xml.sax.saxutils import escape
 
+import app.core.reporting.pdf_safety  # noqa: F401 - ReportLab never fetches remote hosts
+
 
 def _dash(v: Any) -> str:
     return "—" if v in (None, "") else str(v)

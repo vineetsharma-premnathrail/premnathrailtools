@@ -69,6 +69,22 @@ def put(cell, value: Any) -> None:
         cell.value = value
 
 
+def safe_cell(value: Any) -> Any:
+    """Neutralise spreadsheet formula injection for plain rows (ws.append / csv.writer).
+
+    Text starting with = + - @ tab or CR gets a leading apostrophe so Excel and
+    LibreOffice show it as text. Non-strings (numbers, dates, None) pass through.
+    Cell-by-cell writers that already use `put()` do not need this."""
+    if isinstance(value, str) and value.startswith(FORMULA_STARTS):
+        return "'" + value
+    return value
+
+
+def safe_row(values) -> list:
+    """safe_cell over a whole row: ws.append(safe_row([...])) / writer.writerow(safe_row([...]))."""
+    return [safe_cell(v) for v in values]
+
+
 def safe_sheet_name(label: str, taken: set[str], suffix: str = "") -> str:
     base = re.sub(r"[\[\]:*?/\\]", "", label).strip() or "Report"
     name = (base[: 31 - len(suffix)] + suffix).strip()

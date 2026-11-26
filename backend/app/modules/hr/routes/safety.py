@@ -26,12 +26,14 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core import assignee_rules
+from app.core.reporting.xlsx import safe_row
 from app.core.audit import record_audit
 from app.core.config import settings
 from app.core.data_scope import apply_scope, ensure_in_scope, in_scope
 from app.core.permission_registry import can_feature, can_perform, is_admin_user
 from app.core.permissions import ensure_can_delete, ensure_feature_action, ensure_tab_action
 from app.core.sequential_id import next_sequential_id
+from app.core.safe_errors import internal_error
 from app.db.session import get_db
 from app.modules.hr.models.safety import (
     ACTION_TYPES, INCIDENT_STATUSES, INCIDENT_TYPES, PERSON_OUTCOMES, PERSON_TYPES, SEVERITIES,
@@ -877,11 +879,11 @@ async def export_register(date_from: date | None = Query(None), date_to: date | 
     w.writerow(["Incident no", "Date & time", "Plant", "Place", "Type", "Severity", "Description", "Persons injured",
                 "Nature of injury", "Days lost", "Reportable (Form 18)", "Form 18 sent on", "Inspector ref", "Status"])
     for r in _register_rows(db, user, start, end, branch_id, reportable_only):
-        w.writerow([r["incident_no"], as_ist(r["occurred_at"]).strftime("%d-%m-%Y %H:%M"), r["branch_name"] or "", r["location_text"] or "",
+        w.writerow(safe_row([r["incident_no"], as_ist(r["occurred_at"]).strftime("%d-%m-%Y %H:%M"), r["branch_name"] or "", r["location_text"] or "",
                     INCIDENT_TYPES.get(r["incident_type"]), SEVERITIES.get(r["severity"]), r["title"], r["persons"], r["injuries"],
                     r["lost_days"], "Yes" if r["reportable"] else "No",
                     r["form18_submitted_on"].strftime("%d-%m-%Y") if r["form18_submitted_on"] else "", r["authority_ref"] or "",
-                    INCIDENT_STATUSES.get(r["status"])])
+                    INCIDENT_STATUSES.get(r["status"])]))
     return Response(content=buf.getvalue(), media_type="text/csv",
                     headers={"Content-Disposition": f'attachment; filename="accident_register_{start}_{end}.csv"'})
 
@@ -952,7 +954,7 @@ async def form18_pdf(incident_id: int, db: Session = Depends(get_db), user: User
         try:
             return render_pdf(spec, f"Generated {now_ist():%d-%m-%Y %H:%M} by {user.name or user.email} from the Premnath Rail portal.")
         except Exception as e:  # noqa: BLE001 — surface the real reason
-            raise HTTPException(status_code=500, detail=f"Couldn't build the Form 18 PDF: {e}")
+            raise internal_error("Couldn't build the Form 18 PDF.", e)
 
     pdf = (await managed_documents.pdf_of_record(db, svc.FORM18_ENTITY, inc.id, inc.document_revision or 0, render=render)
            if managed_documents else render())

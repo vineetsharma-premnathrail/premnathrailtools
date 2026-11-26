@@ -20,6 +20,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.core.permissions import require_tab_access, require_tab_action, require_feature_action
+from app.core.reporting.xlsx import safe_cell
 from app.db.session import get_db
 from app.modules.main.models.user import User
 from app.modules.accounts import access
@@ -32,6 +33,7 @@ from app.modules.accounts.schemas.payment_proposal import (
     PaymentProposalCreate, PaymentProposalLineUpdatePayload, PaymentProposalExecutePayload, PaymentProposalCancelPayload,
     PaymentBlockPayload, PaymentProposalResponse, PaymentProposalLineResponse,
 )
+from app.modules.accounts.service import lock_row
 from app.modules.accounts.services import payment_runs
 from app.modules.accounts.routes._common import write_audit, who, service_errors, user_names
 
@@ -45,9 +47,25 @@ def _get(db: Session, proposal_id: int) -> PaymentProposal:
     return pp
 
 
+def _beneficiary(line, vendor: Vendor | None) -> dict:
+    """Who the line pays, account masked to its last 4 digits: the approved snapshot once the run was submitted,
+    the vendor's live details before that. The full account number is never in this response."""
+    snap = bool(line.bank_snapshot_at and line.beneficiary_account)
+    return {
+        "beneficiary_name": (line.beneficiary_name if snap else ((vendor.account_holder_name or vendor.name) if vendor else None)),
+        "beneficiary_account_masked": payment_runs.mask_account(line.beneficiary_account if snap else (vendor.bank_account_no if vendor else None)),
+        "beneficiary_ifsc": line.beneficiary_ifsc if snap else (vendor.ifsc_code if vendor else None),
+        "beneficiary_bank": line.beneficiary_bank if snap else (vendor.bank_name if vendor else None),
+        "bank_details_changed_at": vendor.bank_details_changed_at if vendor else None,
+        "bank_changed_recently": payment_runs.recently_changed(vendor),
+        "bank_change_pending": payment_runs.has_pending_bank_change(vendor),
+    }
+
+
 def _to_response(db: Session, pp: PaymentProposal, approval: dict | None = None) -> PaymentProposalResponse:
     bank = db.get(BankAccount, pp.bank_account_id)
-    vendors = {v.id: v.name for v in db.query(Vendor).filter(Vendor.id.in_({l.vendor_id for l in pp.lines} or {0})).all()}
+    vendor_rows = {v.id: v for v in db.query(Vendor).filter(Vendor.id.in_({l.vendor_id for l in pp.lines} or {0})).all()}
+    vendors = {vid: v.name for vid, v in vendor_rows.items()}
     invs = {i.id: i for i in db.query(VendorInvoice).filter(VendorInvoice.id.in_({l.vendor_invoice_id for l in pp.lines} or {0})).all()}
     pays = {p.id: p.payment_number for p in db.query(PaymentTransaction).filter(
         PaymentTransaction.id.in_({l.payment_transaction_id for l in pp.lines if l.payment_transaction_id} or {0})).all()}
@@ -55,7 +73,8 @@ def _to_response(db: Session, pp: PaymentProposal, approval: dict | None = None)
         "vendor_name": vendors.get(l.vendor_id),
         "invoice_number": invs[l.vendor_invoice_id].invoice_number if l.vendor_invoice_id in invs else None,
         "invoice_date": invs[l.vendor_invoice_id].invoice_date if l.vendor_invoice_id in invs else None,
-        "payment_number": pays.get(l.payment_transaction_id)}) for l in pp.lines]
+        "payment_number": pays.get(l.payment_transaction_id),
+        **_beneficiary(l, vendor_rows.get(l.vendor_id))}) for l in pp.lines]
     names = user_names(db, {pp.created_by_id, pp.approved_by_id, pp.executed_by_id})
     if approval is None:
         approval = access.approval_state(db, access.ET_PAYMENT_RUN, pp.id)
@@ -121,16 +140,22 @@ async def update_proposal_line(proposal_id: int, line_id: int, payload: PaymentP
 @router.post("/payment-proposals/{proposal_id}/submit")
 async def submit_proposal(proposal_id: int, background_tasks: BackgroundTasks, db: Session = Depends(get_db),
                           user: User = Depends(require_tab_action("accounts", "payment_runs", "submit"))):
+    lock_row(db, PaymentProposal, proposal_id)  # BIZ-11: wait for any line edit in flight, then read the settled status
     pp = _get(db, proposal_id)
     if pp.status not in ("draft", "rejected"):
         raise HTTPException(status_code=400, detail=f"Payment run {pp.proposal_number} is {pp.status} — only a draft can be sent for approval.")
     if pp.total_amount <= 0 and not any((l.credit_amount or l.discount_amount) and not l.excluded for l in pp.lines):
         raise HTTPException(status_code=400, detail="Every bill in this run is excluded or zero — include at least one bill before sending it for approval.")
+    with service_errors(db):
+        payment_runs.ensure_no_pending_bank_change(db, pp)
+        payment_runs.snapshot_bank_details(db, pp)
+        ctx = payment_runs.approval_context(db, pp)
     pp.status = "submitted"
     pp.rejection_reason = None
     req = access.submit_document(db, access.KEY_PAYMENT_RUN, entity_id=pp.id, requester=user,
                                  title=f"Payment run {pp.proposal_number} — {pp.total_amount:,.2f}", reference=pp.proposal_number,
-                                 amount=pp.total_amount, background_tasks=background_tasks)
+                                 amount=pp.total_amount, context=ctx, background_tasks=background_tasks,
+                                 maker_id=pp.created_by_id)
     write_audit(db, "payment_proposal", pp.id, "submitted", user, f"{who(user)} sent payment run {pp.proposal_number} for approval.")
     db.commit()
     db.refresh(pp)
@@ -194,7 +219,7 @@ async def proposal_bank_file(proposal_id: int, db: Session = Depends(get_db),
             "beneficiary_bank", "amount", "email", "remarks", "utr"]
     w = csv.DictWriter(buf, fieldnames=cols)
     w.writeheader()
-    w.writerows(rows)
+    w.writerows([{k: safe_cell(v) for k, v in r.items()} for r in rows])  # INP-2: no cell may run as a formula
     write_audit(db, "payment_proposal", pp.id, "exported", user, f"{who(user)} downloaded the bank file of {pp.proposal_number}.")
     db.commit()
     name = pp.proposal_number.replace("/", "-")

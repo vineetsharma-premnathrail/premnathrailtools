@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.core.audit import record_audit
 from app.core.permissions import require_feature_action
+from app.core.import_limits import read_import_upload
 from app.db.session import get_db
 from app.modules.hr.models.masters import HrShift
 from app.modules.hr.models.roster import HrShiftPattern
@@ -211,8 +212,9 @@ async def import_roster(file: UploadFile = File(...), dry_run: bool = Query(Fals
                         user: User = Depends(require_roster_import)):
     if not (file.filename or "").lower().endswith(".csv"):
         raise HTTPException(status_code=400, detail=f"'{file.filename}' isn't a CSV file. Download the template, fill it and save as CSV.")
-    content = await file.read()
+    content = await read_import_upload(file)  # 10 MB cap, refused while reading
     _, rows = read_csv(content)
+    rows = rows[:20001]  # one over the limit is enough to refuse the file below
     if not rows:
         raise HTTPException(status_code=400, detail="The file has no data rows under the header. Fill the template and upload again.")
     if len(rows) > 20000:

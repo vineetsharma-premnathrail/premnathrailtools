@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
+from app.core.import_limits import check_import_bytes, read_import_upload
 from app.core.permissions import require_tab_access, require_tab_action, require_feature_action
 from app.db.session import get_db
 from app.modules.accounts.models.co_activity import CoActivityRate
@@ -117,9 +118,8 @@ async def import_plan(version_id: int, file: UploadFile = File(...), db: Session
                       user: User = Depends(require_tab_action("accounts", "co_planning", "import"))):
     if not (file.filename or "").lower().endswith(".xlsx"):
         raise HTTPException(status_code=400, detail="Upload an .xlsx file — download this version's template, fill it in and upload it back.")
-    content = await file.read()
-    if len(content) > _MAX_UPLOAD:
-        raise HTTPException(status_code=400, detail="The file is larger than 5 MB — a plan sheet is far smaller; check you picked the right file.")
+    content = await read_import_upload(file, _MAX_UPLOAD)  # stops reading at the limit (N5)
+    check_import_bytes(content, file.filename, _MAX_UPLOAD)
     with service_errors(db):
         out = co_planning.import_xlsx(db, version_id, content)
         write_audit(db, "co_plan_version", version_id, "import", user, f"Plan imported from {file.filename}: {len(out['rows'])} rows")

@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
+from app.core.reporting.xlsx import safe_row
 from app.core.permissions import require_app_access, require_feature_action, require_tab_access, require_tab_action
 from app.db.session import get_db
 from app.modules.main.models.user import User
@@ -103,10 +104,10 @@ async def export_contracts(
         cell.fill = PatternFill("solid", fgColor="FDF1E6")
         cell.alignment = Alignment(wrap_text=True, vertical="center")
     for r in rows:
-        ws.append([
+        ws.append(safe_row([
             r["asset_code"], r["asset_name"], r["branch_name"], r["criticality"], KIND_LABELS[r["kind"]],
             r["vendor_name"], r["expiry_date"], r["days_left"], STATUS_LABELS[r["status"]],
-        ])
+        ]))
         if r["expiry_date"]:
             ws.cell(row=ws.max_row, column=7).number_format = "DD-MM-YYYY"
     for i, w in enumerate(widths):

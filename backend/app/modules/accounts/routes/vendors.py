@@ -1,9 +1,12 @@
+import hashlib
+from datetime import datetime, timezone
+
 from app.core.like import like_escape
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.core import visibility
-from app.core.permission_registry import can_feature, can_view_tab
+from app.core.permission_registry import _grants_of, can_feature, feature_id, is_admin_user
 from app.core.permissions import require_any_app_access, require_tab_access, require_tab_action, ensure_feature_action, ensure_can_delete
 from app.db.session import get_db
 from app.modules.main.models.user import User
@@ -12,7 +15,8 @@ from app.modules.accounts.models.vendor import Vendor, GST_REGISTRATION_TYPES
 from app.modules.accounts.services.gst import validate_gstin
 from app.modules.accounts.routes._common import write_audit
 from app.modules.accounts.services.vendor_referral import REFERRAL_FIELDS, clean_referral, vendor_people
-from app.modules.accounts.schemas.vendor import VendorCreate, VendorUpdate, VendorResponse
+from app.modules.accounts.models.payment_transaction import PaymentTransaction
+from app.modules.accounts.schemas.vendor import VendorCreate, VendorUpdate, VendorResponse, BankChangeDecisionPayload
 
 router = APIRouter(prefix="/accounts/vendors", tags=["Accounts"])
 
@@ -59,33 +63,136 @@ def check_msme(v: Vendor) -> None:
 BANK_FIELDS = ("bank_name", "bank_account_no", "ifsc_code", "account_holder_name")
 
 
+BANK_FIELD_LABELS = {"bank_name": "bank name", "bank_account_no": "account number", "ifsc_code": "IFSC",
+                     "account_holder_name": "account holder"}
+
+
 def _hide_bank_details(user: User | None) -> bool:
-    """Blank the bank fields for a Finance user whose role is customised to
-    leave out Vendors › Bank details. Users who reach this shared list only
-    through Procurement / Purchase (no Finance › Vendors tab) keep today's
-    response — the feature lives under the Finance tab."""
-    return (user is not None and can_view_tab(user, "accounts", "vendors")
-            and not can_feature(user, "accounts", "vendors", "bank_details", "view"))
+    """Fail closed (FIN-13): the bank fields are blanked for everybody except an
+    admin and a user holding Vendors › Bank details › View. Procurement /
+    Purchase users reach this shared list too, but only the Finance feature
+    decides who may read account numbers; no user (internal caller) = hidden."""
+    if user is None:
+        return True
+    return not (is_admin_user(user) or can_feature(user, "accounts", "vendors", "bank_details", "view"))
+
+
+def _mask_account(account: str | None) -> str | None:
+    """Last 4 digits only: enough to compare with the vendor's letter, never the number itself."""
+    a = (account or "").strip()
+    if not a:
+        return None
+    return "••••" + (a[-4:] if len(a) > 4 else "")
+
+
+def _norm(x) -> str | None:
+    return (x or "").strip() or None
+
+
+def _has_pending_bank_change(v: Vendor) -> bool:
+    return v.pending_bank_requested_at is not None or any(
+        getattr(v, f"pending_{f}") for f in ("bank_name", "bank_account_no", "ifsc_code", "account_holder_name"))
+
+
+def _pending_version(v: Vendor) -> str | None:
+    """A fingerprint of the pending change (values + when it was asked). The approver's screen carries it back with
+    Approve / Reject, so a change edited after they opened it is refused instead of approved unseen (N1)."""
+    if not _has_pending_bank_change(v):
+        return None
+    ts = v.pending_bank_requested_at.replace(tzinfo=None).isoformat() if v.pending_bank_requested_at else ""
+    raw = "|".join([str(v.pending_bank_requested_by_id or ""), ts, v.pending_bank_name or "", v.pending_bank_account_no or "",
+                    v.pending_ifsc_code or "", v.pending_account_holder_name or ""])
+    return hashlib.sha256(raw.encode()).hexdigest()[:24]
+
+
+def _ensure_version_seen(v: Vendor, payload: "BankChangeDecisionPayload | None", what: str) -> None:
+    seen = (payload.pending_version if payload else None) or ""
+    if not seen:
+        raise HTTPException(status_code=409, detail=f"Open {v.name} again and check the pending bank details before you {what} them - "
+                                                    "this request did not say which version of the change you reviewed.")
+    if seen != _pending_version(v):
+        raise HTTPException(status_code=409, detail="The pending bank change was edited after you opened it - reload and check the new "
+                                                    f"account before you {what} it.")
+
+
+def _holds_bank_approval(user: User) -> bool:
+    """Approving / rejecting a bank change needs the explicit grant Vendors › Bank details › Edit through a role or
+    an extra - being an admin is not enough (owner rule 2026-11-04: admin is not an approver; the feature has no
+    separate Approve action yet, so Edit is the nearest grant)."""
+    return feature_id("accounts", "vendors", "bank_details", "edit") in _grants_of(user)
+
+
+def _bank_diff(data: dict, vendor: Vendor | None) -> dict[str, str | None]:
+    """The bank fields in `data` whose value differs from the vendor's live value
+    (re-sending the unchanged values is not a change)."""
+    return {f: _norm(data[f]) for f in BANK_FIELDS
+            if f in data and _norm(data[f]) != _norm(getattr(vendor, f, None) if vendor else None)}
 
 
 def _ensure_bank_change_allowed(user: User, data: dict, vendor: Vendor | None) -> None:
     """Entering or changing a vendor's bank details needs the feature
-    (create on a new vendor, edit on an existing one). Re-sending the
-    unchanged values is not a change."""
-    def norm(x):
-        return (x or "").strip() or None
-    changed = [f for f in BANK_FIELDS if f in data
-               and norm(data[f]) != norm(getattr(vendor, f, None) if vendor else None)]
-    if changed:
+    (create on a new vendor, edit on an existing one)."""
+    if _bank_diff(data, vendor):
         ensure_feature_action(user, "accounts", "vendors", "bank_details", "edit" if vendor else "create")
+
+
+def _first_entry_applies_directly(db: Session, vendor: Vendor) -> bool:
+    """Decision (FIN-11): the FIRST bank entry on a vendor that has no live bank details, no change waiting and no
+    payment (posted or held) yet applies at once - nothing can be redirected, and a new vendor must be payable.
+    Every later change - and a first entry on a vendor that was already paid another way - waits for a second person."""
+    if any(_norm(getattr(vendor, f)) for f in BANK_FIELDS) or _has_pending_bank_change(vendor):
+        return False
+    paid = (db.query(PaymentTransaction.id)
+            .filter(PaymentTransaction.vendor_id == vendor.id, PaymentTransaction.status.in_(("posted", "pending_approval")))
+            .first())
+    return paid is None
+
+
+def _bank_field_names(fields) -> str:
+    return ", ".join(BANK_FIELD_LABELS[f] for f in BANK_FIELDS if f in fields)
+
+
+def _request_bank_change(db: Session, vendor: Vendor, diff: dict, user: User) -> None:
+    """Hold the new bank details in the vendor's pending_* columns (merged over any pending change by the SAME
+    user); the live columns - and so every payment - keep the approved account until a second person approves."""
+    if _has_pending_bank_change(vendor) and vendor.pending_bank_requested_by_id not in (None, user.id):
+        other = db.get(User, vendor.pending_bank_requested_by_id)
+        raise HTTPException(
+            status_code=409,
+            detail=f"A bank-detail change for {vendor.name} requested by {(other.name or other.email) if other else 'another user'} is "
+                   f"already waiting for approval. Approve or reject it first (Finance > Vendors), then enter your change.")
+    had_pending = _has_pending_bank_change(vendor)
+    base = {f: (getattr(vendor, f"pending_{f}") if had_pending else getattr(vendor, f)) for f in BANK_FIELDS}
+    base.update(diff)
+    for f in BANK_FIELDS:
+        setattr(vendor, f"pending_{f}", base[f])
+    vendor.pending_bank_requested_by_id = user.id
+    vendor.pending_bank_requested_at = datetime.now(timezone.utc)
 
 
 def _to_response(v: Vendor, db: Session, user: User | None = None, people: dict | None = None) -> VendorResponse:
     gl = db.query(GLAccount).filter(GLAccount.id == v.gl_reconciliation_account_id).first() if v.gl_reconciliation_account_id else None
     update = {"gl_reconciliation_account_code": gl.code if gl else None}
     update.update(people if people is not None else vendor_people(db, [v])[v.id])
+    pending = _has_pending_bank_change(v)
+    update.update({"bank_change_pending": pending, "pending_bank_name": None, "pending_bank_account_masked": None,
+                   "pending_ifsc_code": None, "pending_account_holder_name": None, "pending_bank_requested_by_id": None,
+                   "pending_bank_requested_by_name": None, "pending_bank_requested_at": None, "pending_bank_version": None,
+                   "bank_details_changed_at": None})
     if _hide_bank_details(user):
         update.update({f: None for f in BANK_FIELDS})
+    else:
+        update["bank_details_changed_at"] = v.bank_details_changed_at
+        if pending:
+            requester = db.get(User, v.pending_bank_requested_by_id) if v.pending_bank_requested_by_id else None
+            update.update({"pending_bank_name": v.pending_bank_name,
+                           "pending_bank_account_masked": _mask_account(v.pending_bank_account_no),
+                           "pending_ifsc_code": v.pending_ifsc_code,
+                           "pending_account_holder_name": v.pending_account_holder_name,
+                           "pending_bank_requested_by_id": v.pending_bank_requested_by_id,
+                           "pending_bank_requested_by_name": (requester.name or requester.email) if requester else None,
+                           "pending_bank_requested_at": v.pending_bank_requested_at,
+                           "pending_bank_version": _pending_version(v)})
     return VendorResponse.model_validate(v).model_copy(update=update)
 
 
@@ -120,6 +227,8 @@ async def create_vendor(
     data = payload.model_dump()
     clean_referral(db, data)
     _ensure_bank_change_allowed(user, data, None)
+    if _bank_diff(data, None):
+        data["bank_details_changed_at"] = datetime.now(timezone.utc)  # a brand-new vendor: nothing to redirect yet
     # Role-wise visibility (core/features/accounts.py): a GST registration type or status the role
     # may not pick is refused; a role that narrows the registration type must send one (no silent default).
     visibility.ensure_option_given(user, VENDORS_VISIBILITY_KEY, "gst_registration_type", data.get("gst_registration_type"))
@@ -151,14 +260,32 @@ async def update_vendor(
         if db.query(Vendor).filter(Vendor.code == payload.code, Vendor.id != vendor_id).first():
             raise HTTPException(status_code=409, detail=f"Vendor code '{payload.code}' already exists")
     changes = payload.model_dump(exclude_unset=True)
+    if _hide_bank_details(user):
+        # N7: this user was sent blank bank fields; their blanks are not a request to clear the bank details.
+        for f in BANK_FIELDS:
+            changes.pop(f, None)
+    elif any(f in changes for f in BANK_FIELDS):
+        vendor = _locked_vendor(db, vendor_id)  # N1: a bank change and an approval of it must not interleave
     _ensure_bank_change_allowed(user, changes, vendor)
+    # Bank details never go live in this call (FIN-11), except the very first entry (see _first_entry_applies_directly).
+    bank_diff = _bank_diff(changes, vendor)
+    for f in BANK_FIELDS:
+        changes.pop(f, None)
+    bank_applied_now = False
+    if bank_diff:
+        if _first_entry_applies_directly(db, vendor):
+            changes.update(bank_diff)
+            changes["bank_details_changed_at"] = datetime.now(timezone.utc)
+            bank_applied_now = True
+        else:
+            _request_bank_change(db, vendor, bank_diff, user)
     # Visibility checks only a value that CHANGES — an older vendor keeps a type / status the role no longer offers.
     for field in ("gst_registration_type", "status"):
         if field in changes and changes[field] != getattr(vendor, field):
             visibility.ensure_option_allowed(user, VENDORS_VISIBILITY_KEY, field, changes[field])
     clean_referral(db, changes, vendor)
     changes = _clean_tax_fields(changes)
-    changed = [f for f, value in changes.items() if getattr(vendor, f, None) != value]
+    changed = [f for f, value in changes.items() if f != "bank_details_changed_at" and getattr(vendor, f, None) != value]
     for field, value in changes.items():
         setattr(vendor, field, value)
     check_msme(vendor)
@@ -167,6 +294,95 @@ async def update_vendor(
         shown = [("bank details" if f in BANK_FIELDS else "referred by" if f in REFERRAL_FIELDS else f) for f in changed]
         write_audit(db, "vendor", vendor.id, "updated", user,
                     f"{user.name or user.email} updated vendor {vendor.name}: {', '.join(dict.fromkeys(shown))}.")
+    if bank_diff and not bank_applied_now:
+        write_audit(db, "vendor", vendor.id, "bank_change_requested", user,
+                    f"{user.name or user.email} asked to change {vendor.name}'s bank details ({_bank_field_names(bank_diff)}). "
+                    f"The old details stay in use until another user with Vendors > Bank details > Edit approves it.")
+    db.commit()
+    db.refresh(vendor)
+    return _to_response(vendor, db, user)
+
+
+def _locked_vendor(db: Session, vendor_id: int) -> Vendor:
+    vendor = db.query(Vendor).filter(Vendor.id == vendor_id).with_for_update().populate_existing().first()
+    if not vendor:
+        raise HTTPException(status_code=404, detail="Vendor not found - it may have been removed. Refresh the vendor list.")
+    return vendor
+
+
+@router.post("/{vendor_id}/bank-change/approve", response_model=VendorResponse)
+async def approve_bank_change(
+    vendor_id: int,
+    payload: BankChangeDecisionPayload | None = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_tab_access("accounts", "vendors")),
+):
+    """Second person's approval: the pending bank details replace the live ones. Four-eyes: not the person who
+    asked for the change; needs an explicit Vendors > Bank details > Edit grant (admin alone is not enough)."""
+    vendor = _locked_vendor(db, vendor_id)
+    if not _has_pending_bank_change(vendor):
+        raise HTTPException(status_code=409, detail=f"{vendor.name} has no bank-detail change waiting for approval - "
+                                                    "it may already have been approved or rejected. Refresh the vendor.")
+    if vendor.pending_bank_requested_by_id == user.id:
+        raise HTTPException(status_code=403, detail="You asked for this bank-detail change, so you can't approve it yourself - "
+                                                    "another user with Vendors > Bank details > Edit must (four-eyes). "
+                                                    "You can reject it to withdraw it.")
+    if not _holds_bank_approval(user):
+        raise HTTPException(status_code=403, detail="Approving a vendor bank-detail change needs Vendors > Bank details > Edit given "
+                                                    "to you through a role or extra permission (Organization > Role & Permissions). "
+                                                    "Being an admin does not approve it by itself.")
+    _ensure_version_seen(vendor, payload, "approve")
+    changed = [f for f in BANK_FIELDS if _norm(getattr(vendor, f"pending_{f}")) != _norm(getattr(vendor, f))]
+    for f in BANK_FIELDS:
+        setattr(vendor, f, getattr(vendor, f"pending_{f}"))
+        setattr(vendor, f"pending_{f}", None)
+    requester_id = vendor.pending_bank_requested_by_id
+    vendor.pending_bank_requested_by_id = None
+    vendor.pending_bank_requested_at = None
+    vendor.bank_details_changed_at = datetime.now(timezone.utc)
+    by = db.get(User, requester_id) if requester_id else None
+    write_audit(db, "vendor", vendor.id, "bank_change_approved", user,
+                f"{user.name or user.email} approved the change to {vendor.name}'s bank details ({_bank_field_names(changed) or 'no value differed'}), "
+                f"asked for by {(by.name or by.email) if by else 'a removed user'}.")
+    db.commit()
+    db.refresh(vendor)
+    return _to_response(vendor, db, user)
+
+
+@router.post("/{vendor_id}/bank-change/reject", response_model=VendorResponse)
+async def reject_bank_change(
+    vendor_id: int,
+    payload: BankChangeDecisionPayload | None = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_tab_access("accounts", "vendors")),
+):
+    """Throw the pending bank details away; the live ones stay. The person who asked can withdraw their own request;
+    anybody else needs the same explicit grant as an approver and must give a reason."""
+    vendor = _locked_vendor(db, vendor_id)
+    if not _has_pending_bank_change(vendor):
+        raise HTTPException(status_code=409, detail=f"{vendor.name} has no bank-detail change waiting for approval - "
+                                                    "it may already have been approved or rejected. Refresh the vendor.")
+    own = vendor.pending_bank_requested_by_id == user.id
+    reason = ((payload.reason if payload else None) or "").strip()
+    if not own:
+        if not _holds_bank_approval(user):
+            raise HTTPException(status_code=403, detail="Rejecting a vendor bank-detail change needs Vendors > Bank details > Edit given "
+                                                        "to you through a role or extra permission (Organization > Role & Permissions). "
+                                                        "Being an admin does not reject it by itself.")
+        if not reason:
+            raise HTTPException(status_code=422, detail="Write the reason you reject this bank-detail change - the person who asked "
+                                                        "needs it to correct the details.")
+        _ensure_version_seen(vendor, payload, "reject")
+    requester_id = vendor.pending_bank_requested_by_id
+    for f in BANK_FIELDS:
+        setattr(vendor, f"pending_{f}", None)
+    vendor.pending_bank_requested_by_id = None
+    vendor.pending_bank_requested_at = None
+    by = db.get(User, requester_id) if requester_id else None
+    write_audit(db, "vendor", vendor.id, "bank_change_withdrawn" if own else "bank_change_rejected", user,
+                (f"{user.name or user.email} withdrew their request to change {vendor.name}'s bank details." if own else
+                 f"{user.name or user.email} rejected the change to {vendor.name}'s bank details asked for by "
+                 f"{(by.name or by.email) if by else 'a removed user'}: {reason}"))
     db.commit()
     db.refresh(vendor)
     return _to_response(vendor, db, user)

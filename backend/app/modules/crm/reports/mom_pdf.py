@@ -11,6 +11,7 @@ from __future__ import annotations
 import io
 import os
 from typing import Any, Mapping, Sequence
+from xml.sax.saxutils import escape
 
 try:
     from reportlab.lib.pagesizes import landscape
@@ -22,6 +23,7 @@ try:
 except ImportError:
     SimpleDocTemplate = None
 
+import app.core.reporting.pdf_safety  # noqa: F401 - ReportLab never fetches remote hosts
 from app.modules.crm.reports.quotation_pdf import _sentence_case
 
 LOGO_PATH = os.path.join(os.path.dirname(__file__), "..", "..", "..", "utils", "templates", "premnath_logo_mark.png")
@@ -42,7 +44,7 @@ def _attendee_lines(members: Sequence[Mapping[str, Any]]) -> list[str]:
         label = member.get("name") or "-"
         if member.get("designation"):
             label = f"{label} ({member['designation']})"
-        lines.append(label)
+        lines.append(escape(label))
     return lines
 
 
@@ -66,14 +68,19 @@ def build_mom_pdf(ctx: Mapping[str, Any]) -> io.BytesIO:
 
     body = ParagraphStyle("body", fontName=FONT_NAME, fontSize=10, leading=12)
 
-    def bold(text: str, size: float = 11) -> Paragraph:
-        return Paragraph(text, ParagraphStyle("b", fontName=FONT_NAME_BOLD, fontSize=size, leading=size + 2))
+    # Every user value is XML-escaped before it reaches Paragraph (its mini-markup would otherwise
+    # run attacker tags such as <img src=...>). raw=True is only for literal markup written in this file.
+    def _t(text: str, raw: bool) -> str:
+        return text if raw else escape(str(text))
 
-    def plain(text: str, size: float = 10) -> Paragraph:
-        return Paragraph(text, ParagraphStyle("p", fontName=FONT_NAME, fontSize=size, leading=size + 2))
+    def bold(text: str, size: float = 11, raw: bool = False) -> Paragraph:
+        return Paragraph(_t(text, raw), ParagraphStyle("b", fontName=FONT_NAME_BOLD, fontSize=size, leading=size + 2))
 
-    def center(text: str, size: float = 10, b: bool = False) -> Paragraph:
-        return Paragraph(text, ParagraphStyle(
+    def plain(text: str, size: float = 10, raw: bool = False) -> Paragraph:
+        return Paragraph(_t(text, raw), ParagraphStyle("p", fontName=FONT_NAME, fontSize=size, leading=size + 2))
+
+    def center(text: str, size: float = 10, b: bool = False, raw: bool = False) -> Paragraph:
+        return Paragraph(_t(text, raw), ParagraphStyle(
             "c", fontName=FONT_NAME_BOLD if b else FONT_NAME, fontSize=size, leading=size + 2, alignment=TA_CENTER,
         ))
 
@@ -172,7 +179,7 @@ def build_mom_pdf(ctx: Mapping[str, Any]) -> io.BytesIO:
 
     # Activity table (header + rows).
     headers = ["S NO", "OBSERVATION", "ACTION PLAN", "RESPONSIBILITY", "TARGET\nDATE"]
-    table_data = [[center(h.replace("\n", "<br/>"), size=12, b=True) for h in headers]]
+    table_data = [[center(h.replace("\n", "<br/>"), size=12, b=True, raw=True) for h in headers]]
     activities = ctx.get("activities") or []
     for i, activity in enumerate(activities):
         table_data.append([

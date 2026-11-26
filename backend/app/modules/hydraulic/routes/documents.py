@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.permission_registry import MODULES, can_feature, can_view_tab
 from app.core.permission_words import action_word
-from app.core.data_scope import ensure_in_scope, scoped_models
+from app.core.data_scope import ensure_can_change, ensure_in_scope, scoped_models
 from app.core.permissions import require_app_access
 from app.db.session import get_db
 from app.modules.hydraulic import access  # noqa: F401  (registers data scope / approval types)
@@ -107,7 +107,7 @@ def _parent_ref(db: Session, entity_type: str, entity_id: int) -> str:
     return f"{ref}-Rev{parent.revision}" if entity_type == "circuit" else ref
 
 
-def _ensure_parent_in_scope(db: Session, user: User, entity_type: str, entity_id: int) -> None:
+def _ensure_parent_in_scope(db: Session, user: User, entity_type: str, entity_id: int, change: bool = False) -> None:
     """Files follow their record's data scope (component files are master data — open to all)."""
     parent = _PARENTS.get(entity_type)
     if parent is None:
@@ -122,6 +122,8 @@ def _ensure_parent_in_scope(db: Session, user: User, entity_type: str, entity_id
         )
     if model in scoped_models():
         ensure_in_scope(db, user, record)
+        if change:  # upload / delete changes the record: the role's Edit scope applies
+            ensure_can_change(db, user, record, default="organization", action="add or remove files on")
 
 
 def _get_or_404(db: Session, document_id: int) -> HydDocument:
@@ -160,7 +162,7 @@ async def upload_documents(
         raise HTTPException(status_code=400, detail="Choose at least one file to upload.")
     _require_edit_right(user, entity_type)
     ref = _parent_ref(db, entity_type, entity_id)
-    _ensure_parent_in_scope(db, user, entity_type, entity_id)
+    _ensure_parent_in_scope(db, user, entity_type, entity_id, change=True)
     if not settings.SHAREPOINT_SITE_ID:
         raise HTTPException(status_code=503, detail=_STORAGE_NOT_CONFIGURED)
 
@@ -202,7 +204,7 @@ async def delete_document(document_id: int, db: Session = Depends(get_db), user:
     if not (user.role == "admin" or doc.uploaded_by_id == user.id):
         raise HTTPException(status_code=403, detail=f"Only the uploader ({doc.uploaded_by_name or 'unknown'}) or an admin can delete this document.")
     _require_edit_right(user, doc.entity_type, "delete")
-    _ensure_parent_in_scope(db, user, doc.entity_type, doc.entity_id)
+    _ensure_parent_in_scope(db, user, doc.entity_type, doc.entity_id, change=True)
     if doc.entity_type == "test":
         test = db.query(HydTest).filter(HydTest.id == doc.entity_id).first()
         if test and test.status == "completed":

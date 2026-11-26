@@ -8,8 +8,12 @@
 const { app, BrowserWindow, Menu, shell, dialog } = require('electron')
 const fs = require('fs')
 const path = require('path')
+const { fileURLToPath } = require('url')
 
-const APP_URL = process.env.PORTAL_URL || 'https://erp.premnathrailtools.cloud'
+// Packaged builds always load the production site: the PORTAL_URL override is
+// for developers running `electron .` only (security review INF-3).
+const DEFAULT_APP_URL = 'https://erp.premnathrailtools.cloud'
+const APP_URL = app.isPackaged ? DEFAULT_APP_URL : (process.env.PORTAL_URL || DEFAULT_APP_URL)
 const APP_HOST = new URL(APP_URL).host
 const LOGIN_HOSTS = ['login.microsoftonline.com', 'login.microsoft.com', 'login.live.com', 'aadcdn.msauth.net', 'aadcdn.msftauth.net']
 const STATE_FILE = path.join(app.getPath('userData'), 'window-state.json')
@@ -24,7 +28,18 @@ function hostOf(url) {
 
 const isAppUrl = (url) => hostOf(url) === APP_HOST
 const isLoginUrl = (url) => LOGIN_HOSTS.includes(hostOf(url))
-const isInternal = (url) => !url || url === 'about:blank' || url.startsWith('blob:') || url.startsWith('data:') || url.startsWith('file:')
+// The only local page the shell may show is its own bundled offline.html
+// (query string allowed: it carries the retry URL and the error text).
+const OFFLINE_PAGE = path.resolve(__dirname, 'offline.html')
+function isOfflinePage(url) {
+  if (!url || !url.startsWith('file:')) return false
+  try {
+    const u = new URL(url)
+    if (u.host && u.host !== 'localhost') return false
+    return path.resolve(fileURLToPath(u)).toLowerCase() === OFFLINE_PAGE.toLowerCase()
+  } catch { return false }
+}
+const isInternal = (url) => !url || url === 'about:blank' || url.startsWith('blob:') || url.startsWith('data:') || isOfflinePage(url)
 
 function openExternal(url) {
   if (/^(https?|mailto|tel|ms-word|ms-excel|ms-powerpoint):/i.test(url)) shell.openExternal(url)
@@ -91,7 +106,7 @@ function createWindow() {
   // Main window may move between the portal and Microsoft sign-in; any other
   // site goes to the browser so the portal page is never lost.
   mainWindow.webContents.on('will-navigate', (event, url) => {
-    if (isAppUrl(url) || isLoginUrl(url) || url.startsWith('file:')) return
+    if (isAppUrl(url) || isLoginUrl(url) || isOfflinePage(url)) return
     event.preventDefault()
     openExternal(url)
   })

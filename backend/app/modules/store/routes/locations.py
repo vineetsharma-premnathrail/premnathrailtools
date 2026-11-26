@@ -24,6 +24,8 @@ _ADMIN_ONLY_MSG = (
     "Only an admin can move a store to another plant or change its manager — "
     "ask an admin (Store → Settings → Stores)."
 )
+_SELF_MANAGER_MSG = ("Only an admin can change a store's manager, and you cannot make yourself the store manager - "
+                     "ask an admin to set it (Store → Settings → Stores).")
 
 
 def _to_response(location: StoreLocation, db: Session) -> StoreLocationResponse:
@@ -63,6 +65,8 @@ async def create_location(
     user: User = Depends(require_tab_action("store", "warehouses", "create")),
 ):
     if not is_unrestricted_user(user):
+        if payload.manager_user_id == user.id:
+            raise HTTPException(status_code=403, detail=_SELF_MANAGER_MSG)
         if payload.manager_user_id is not None:
             raise HTTPException(status_code=403, detail="Only an admin can set a store's manager — create the store without a manager and ask an admin to set it (Store → Settings → Stores).")
         plants = user_plant_ids(db, user)
@@ -93,6 +97,8 @@ async def update_location(
         raise HTTPException(status_code=404, detail="Location not found")
     ensure_location_allowed(db, user, location_id)
     changes = payload.model_dump(exclude_unset=True)
+    if not is_unrestricted_user(user) and changes.get("manager_user_id") == user.id and location.manager_user_id != user.id:
+        raise HTTPException(status_code=403, detail=_SELF_MANAGER_MSG)
     if not is_unrestricted_user(user) and any(
         f in changes and changes[f] != getattr(location, f) for f in ("branch_id", "manager_user_id")
     ):

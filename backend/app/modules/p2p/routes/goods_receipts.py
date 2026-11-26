@@ -630,8 +630,8 @@ async def get_goods_receipt_attachment(
     from app.utils.sharepoint import download_file_content
     att = _grn_attachment(db, grn_id, attachment_id, user)
     content, content_type = await download_file_content(settings.SHAREPOINT_SITE_ID, att.sharepoint_path or "")
-    return Response(content=content, media_type=att.content_type or content_type,
-                    headers={"Content-Disposition": f'inline; filename="{att.filename}"'})
+    from app.core.file_headers import file_headers, media_type_for  # type and name never come from the uploader
+    return Response(content=content, media_type=media_type_for(att.filename), headers=file_headers(att.filename, default="attachment"))
 
 
 @router.get("/{grn_id}/attachments/{attachment_id}/preview")

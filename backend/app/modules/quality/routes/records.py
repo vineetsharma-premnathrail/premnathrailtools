@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.core.permission_registry import can_perform
 from app.core.permission_words import action_word
 from app.core.permissions import require_app_access
+from app.core.safe_errors import internal_error
 from app.db.session import get_db
 from app.modules.main.models.user import User
 try:  # managed Word documents framework (main/services/managed_documents.py)
@@ -120,7 +121,7 @@ async def _pdf(kind: str, entity_id: int, db: Session, user: User) -> Response:
         try:
             return render_pdf(spec, f"Generated {datetime.now():%d-%m-%Y %H:%M} by {user.name or user.email} from the Premnath Rail portal.")
         except Exception as e:  # noqa: BLE001 — surface the real reason
-            raise HTTPException(status_code=500, detail=f"Couldn't build the {_KINDS[kind][0].lower()} PDF: {e}")
+            raise internal_error(f"Couldn't build the {_KINDS[kind][0].lower()} PDF.", e)
 
     pdf = await managed_documents.pdf_of_record(db, kind, entity_id, _revision(db, kind, entity_id), render=render) if managed_documents else render()
     return Response(content=pdf, media_type="application/pdf",

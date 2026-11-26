@@ -1,7 +1,19 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+// Release signing (security review SEC-8). Reads android/key.properties, which
+// is gitignored and holds storeFile, storePassword, keyAlias, keyPassword.
+// Create the keystore + file as described in docs/agent-runs/2026-11-25-security-fixes/ops-actions.md.
+val keyPropertiesFile = rootProject.file("key.properties")
+val keyProperties = Properties()
+val hasReleaseKey = keyPropertiesFile.exists()
+if (hasReleaseKey) {
+    keyPropertiesFile.inputStream().use { keyProperties.load(it) }
 }
 
 android {
@@ -29,11 +41,30 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (hasReleaseKey) {
+            create("release") {
+                keyAlias = keyProperties.getProperty("keyAlias")
+                keyPassword = keyProperties.getProperty("keyPassword")
+                storeFile = file(keyProperties.getProperty("storeFile"))
+                storePassword = keyProperties.getProperty("storePassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            if (hasReleaseKey) {
+                signingConfig = signingConfigs.getByName("release")
+            } else {
+                // !!! WARNING: android/key.properties is missing, so this release
+                // !!! build is signed with the DEBUG key. Never distribute it.
+                // !!! The debug key is public knowledge: anyone can build an APK
+                // !!! that Android treats as an update to this app. Fallback exists
+                // !!! only so local `flutter run --release` keeps working.
+                logger.warn("WARNING: android/key.properties not found - release build signed with the DEBUG key. Do not distribute this APK.")
+                signingConfig = signingConfigs.getByName("debug")
+            }
         }
     }
 }

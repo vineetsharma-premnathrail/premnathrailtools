@@ -30,7 +30,19 @@ import {
   inr, dmy, todayIso, ErrorBanner, StatusPill, PageHeader, TableWrap, EmptyRow,
 } from '@/components/finance/financeUi'
 import { RecLink, vendorHref } from '@/components/finance/RecordLink'
-import { RowCount } from '@/components/shared/ui'
+
+// Where each line pays to, plus the bank-change flags (security: vendor bank change needs a second person).
+type RunLineBank = {
+  beneficiary_name?: string | null
+  beneficiary_account_masked?: string | null
+  beneficiary_ifsc?: string | null
+  beneficiary_bank?: string | null
+  bank_details_changed_at?: string | null
+  bank_changed_recently?: boolean
+  bank_change_pending?: boolean
+}
+const bankOf = (l: PaymentProposalLine): RunLineBank => l as PaymentProposalLine & RunLineBank
+import { RowCount, Pill } from '@/components/shared/ui'
 
 const STATUS_LABELS: Record<string, string> = {
   draft: 'Draft', submitted: 'Waiting approval', approved: 'Approved — ready to pay', executed: 'Paid', rejected: 'Rejected', cancelled: 'Cancelled',
@@ -282,10 +294,10 @@ export default function PaymentRunsPage() {
                           {r.rejection_reason && <span style={{ color: '#b91c1c' }}><b>Reason:</b> {r.rejection_reason}</span>}
                         </div>
                         <div style={{ overflowX: 'auto' }}>
-                        <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 980 }}>
+                        <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 1180 }}>
                           <thead>
                             <tr>
-                              {['Vendor', 'Bill', 'Due', 'Due amount', 'Notes/advances set off', 'Discount', 'Pay (₹)', 'Status', ''].map((h, i) => (
+                              {['Vendor', 'Pays to', 'Bill', 'Due', 'Due amount', 'Notes/advances set off', 'Discount', 'Pay (₹)', 'Status', ''].map((h, i) => (
                                 <th key={h} style={{ ...thStyle, position: 'static', background: 'transparent' }}>{h}{i === 0 && <> <RowCount count={r.lines.length} /></>}</th>))}
                             </tr>
                           </thead>
@@ -293,6 +305,22 @@ export default function PaymentRunsPage() {
                             {r.lines.map((l) => (
                               <tr key={l.id} style={{ opacity: l.excluded ? 0.55 : 1 }}>
                                 <td style={tdStyle}><RecLink href={vendorHref(l)}>{l.vendor_name}</RecLink></td>
+                                <td style={{ ...tdStyle, fontSize: 12, lineHeight: 1.45 }}>
+                                  {(() => {
+                                    const b = bankOf(l)
+                                    const hasBank = b.beneficiary_name || b.beneficiary_account_masked || b.beneficiary_ifsc
+                                    return <>
+                                      {hasBank ? <>
+                                        <div style={{ fontWeight: 600 }}>{b.beneficiary_name || '—'}</div>
+                                        <div style={{ color: TEXT.muted }}>
+                                          {b.beneficiary_bank ? `${b.beneficiary_bank} · ` : ''}a/c {b.beneficiary_account_masked || '—'} · IFSC {b.beneficiary_ifsc || '—'}
+                                        </div>
+                                      </> : <span style={{ color: TEXT.muted }}>No bank details saved</span>}
+                                      {b.bank_change_pending && <div style={{ marginTop: 3 }}><Pill hex="#b91c1c" label="Bank change waiting for approval" title="A new bank account for this vendor has not been approved yet. The run cannot be sent for approval until it is approved or withdrawn (Finance › Vendors)." /></div>}
+                                      {!b.bank_change_pending && b.bank_changed_recently && <div style={{ marginTop: 3 }}><Pill hex="#b45309" label="Bank changed recently" title={b.bank_details_changed_at ? `Bank details changed on ${dmy(b.bank_details_changed_at)}. Confirm with the vendor before paying.` : 'Bank details changed in the last few days. Confirm with the vendor before paying.'} /></div>}
+                                    </>
+                                  })()}
+                                </td>
                                 <td style={tdStyle}>{l.invoice_number}</td>
                                 <td style={tdStyle}>{dmy(l.due_date)}</td>
                                 <td style={numTd}>{inr(l.amount_due)}</td>

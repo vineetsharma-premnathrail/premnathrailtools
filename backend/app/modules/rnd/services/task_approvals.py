@@ -43,6 +43,12 @@ def create(db: Session, kind: str, task_id: int, user: User, request: str) -> Rn
 def decide(row: RndTaskApproval, user: User, decision: str, remarks: str | None) -> None:
     if row.status != "pending":
         raise HTTPException(status_code=409, detail=f"This approval request was already {row.status}.")
+    if row.requested_by_id == user.id:
+        raise HTTPException(
+            status_code=403,
+            detail="You asked for this approval, so you can't decide it yourself. Ask the task's reviewer or the project head to approve or reject it; "
+                   "to take it back, withdraw the request.",
+        )
     if decision not in ("approve", "reject"):
         raise HTTPException(status_code=422, detail="Decision must be approve or reject.")
     remarks = (remarks or "").strip() or None

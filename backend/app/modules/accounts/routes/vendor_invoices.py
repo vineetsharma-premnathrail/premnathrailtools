@@ -185,7 +185,8 @@ async def submit_vendor_invoice_route(
     invoice = _load_in_scope(db, user, vendor_invoice_id)
     _ensure_pending(invoice)
     ensure_vendor_invoice_proof(db, invoice)
-    access.submit_document(db, access.KEY_VENDOR_INVOICE, requester=user, background_tasks=background_tasks, **_approval_args(invoice))
+    access.submit_document(db, access.KEY_VENDOR_INVOICE, requester=user, background_tasks=background_tasks,
+                           maker_id=invoice.created_by_id, **_approval_args(invoice))
     write_audit(db, "vendor_invoice", invoice.id, "submitted", user, f"{who(user)} submitted vendor invoice '{invoice.invoice_number}' for approval.")
     db.commit()
     return _to_response(_load(db, invoice.id), db)

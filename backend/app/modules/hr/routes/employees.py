@@ -114,6 +114,24 @@ def _get_user_or_404(db: Session, user_id: int) -> User:
     return user
 
 
+def _ensure_not_own_record(actor: User, target: User, what: str) -> None:
+    """HR staff never verify, upload or delete documents on their own record (four-eyes): identity and
+    joining papers must be handled by another HR user or an admin (security review 2026-11-26, AZA-12)."""
+    from app.core.permission_registry import is_admin_user
+
+    if target.id == actor.id and not is_admin_user(actor):
+        raise HTTPException(
+            status_code=403,
+            detail=f"You can't {what} on your own employee record - another HR user or an admin must do it so a second person checks it. "
+                   "Ask them, or upload your papers through My HR if your company allows it.",
+        )
+
+
+def _hide_own_hr_only(actor: User, owner_id: int, document: UserDocument) -> bool:
+    """True when `actor` is the owner and the file is HR-only (an employee never sees their own HR-only files, same as My HR)."""
+    return owner_id == actor.id and document.confidentiality == HR_ONLY_CONFIDENTIALITY
+
+
 def _require_sharepoint() -> None:
     if not settings.SHAREPOINT_SITE_ID:
         raise HTTPException(
@@ -602,7 +620,8 @@ async def upsert_employee_profile(
 async def list_employee_documents(user_id: int, db: Session = Depends(get_db), _user: User = Depends(require_hr)):
     ensure_feature_action(_user, "hr", "employees", "documents", "view")
     ensure_employee_in_scope(db, _user, _get_user_or_404(db, user_id))
-    return _with_verifier(db, db.query(UserDocument).filter(UserDocument.user_id == user_id).order_by(UserDocument.id.desc()).all())
+    docs = db.query(UserDocument).filter(UserDocument.user_id == user_id).order_by(UserDocument.id.desc()).all()
+    return _with_verifier(db, [d for d in docs if not _hide_own_hr_only(_user, user_id, d)])
 
 
 @router.post("/{user_id}/documents/{document_id}/verify", response_model=UserDocumentResponse)
@@ -612,6 +631,7 @@ async def verify_employee_document(user_id: int, document_id: int, payload: Docu
     ensure_feature_action(user, "hr", "employees", "documents", "approve")
     target = _get_user_or_404(db, user_id)
     ensure_employee_in_scope(db, user, target)
+    _ensure_not_own_record(user, target, "verify documents")
     document = db.query(UserDocument).filter(UserDocument.id == document_id, UserDocument.user_id == user_id).first()
     if not document:
         raise HTTPException(status_code=404, detail=f"Document #{document_id} isn't on this employee's record. Refresh the page.")
@@ -638,6 +658,7 @@ async def upload_employee_document(
     ensure_feature_action(user, "hr", "employees", "documents", "create")
     target = _get_user_or_404(db, user_id)
     ensure_employee_in_scope(db, user, target)
+    _ensure_not_own_record(user, target, "upload documents")
     return await _store_document(
         db, user, file, owner_name=target.name, user_id=user_id, profile_id=None, folder_owner=str(user_id),
         document_type=document_type, document_name=document_name, document_number=document_number, issue_date=issue_date,
@@ -651,8 +672,8 @@ async def get_employee_document_content(user_id: int, document_id: int, db: Sess
     ensure_feature_action(_user, "hr", "employees", "documents", "export")
     ensure_employee_in_scope(db, _user, _get_user_or_404(db, user_id))
     document = db.query(UserDocument).filter(UserDocument.id == document_id, UserDocument.user_id == user_id).first()
-    if not document:
-        raise HTTPException(status_code=404, detail=f"Document #{document_id} isn't on this employee's record. It may have been deleted — refresh the Documents tab.")
+    if not document or _hide_own_hr_only(_user, user_id, document):
+        raise HTTPException(status_code=404, detail=f"Document #{document_id} isn't on this employee's record (or is restricted to HR). It may have been deleted — refresh the Documents tab.")
     _require_sharepoint()
     if not document.sharepoint_path:
         raise HTTPException(status_code=404, detail="This document record has no stored file. Delete it and upload the file again.")
@@ -663,7 +684,9 @@ async def get_employee_document_content(user_id: int, document_id: int, db: Sess
 @router.delete("/{user_id}/documents/{document_id}")
 async def delete_employee_document(user_id: int, document_id: int, db: Session = Depends(get_db), user: User = Depends(require_hr)):
     ensure_feature_action(user, "hr", "employees", "documents", "delete")
-    ensure_employee_in_scope(db, user, _get_user_or_404(db, user_id))
+    target = _get_user_or_404(db, user_id)
+    ensure_employee_in_scope(db, user, target)
+    _ensure_not_own_record(user, target, "delete documents")
     document = db.query(UserDocument).filter(UserDocument.id == document_id, UserDocument.user_id == user_id).first()
     if not document:
         raise HTTPException(status_code=404, detail=f"Document #{document_id} isn't on this employee's record. It may already have been deleted — refresh the Documents tab.")

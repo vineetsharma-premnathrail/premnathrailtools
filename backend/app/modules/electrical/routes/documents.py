@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Response
 from sqlalchemy.orm import Session
 
+from app.core.data_scope import ensure_can_change
 from app.core.config import settings
 from app.core.permission_registry import can_feature
 from app.core.permissions import require_app_access, require_feature_action
@@ -79,6 +80,7 @@ async def upload_documents(
     user: User = Depends(_CAN_UPLOAD),
 ):
     job = get_job_or_404(db, job_id, lock=True, user=user)
+    ensure_can_change(db, user, job, default="organization", action="change")
     require_working(job, "upload documents")
     if category not in ELECTRICAL_DOCUMENT_CATEGORIES:
         raise HTTPException(status_code=400, detail=f"Invalid document category '{category}'. Use one of: {', '.join(ELECTRICAL_DOCUMENT_CATEGORIES)}.")
@@ -129,6 +131,7 @@ async def get_document_content(document_id: int, db: Session = Depends(get_db), 
 async def delete_document(document_id: int, db: Session = Depends(get_db), user: User = Depends(_CAN_DELETE)):
     doc = _get_doc(db, document_id)
     job = get_job_or_404(db, doc.job_id, lock=True, user=user)
+    ensure_can_change(db, user, job, default="organization", action="change")
     require_working(job, "change its documents")
     if not (user.role == "admin" or doc.uploaded_by_id == user.id):
         raise HTTPException(status_code=403, detail="Only the person who uploaded this document (or an admin) can delete it.")

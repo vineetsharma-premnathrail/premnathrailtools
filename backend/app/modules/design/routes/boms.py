@@ -5,6 +5,7 @@ multi-level explosion, export, where-used and new-item requests.
 The released BOM is what Purchase buys, Store issues and Production builds,
 so release notifies those apps — a notification, never an automatic stock
 or purchase document (PM/Store stay unlinked for now)."""
+from app.core.data_scope import ensure_can_change
 from app.core.like import like_escape
 import csv
 import io
@@ -13,7 +14,9 @@ from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Qu
 from sqlalchemy import func
 from sqlalchemy.orm import Session, selectinload
 
+from app.core.reporting.xlsx import safe_row
 from app.core.permissions import ensure_can_delete, ensure_tab_action, require_app_access, require_tab_access
+from app.core.import_limits import read_import_upload
 from app.db.session import get_db
 from app.modules.design.access import (
     get_settings, is_team, next_number, require_team, year_prefix,
@@ -424,7 +427,7 @@ async def import_bom_lines(file: UploadFile = File(...), db: Session = Depends(g
     come back per row so the file can be fixed."""
     from app.modules.erp.importing import check_rows, norm_key, parse_number, read_rows, text
     require_team(db, user, "import BOM lines")
-    rows = [r for r in read_rows(file.filename, await file.read()) if any(str(v).strip() for v in r.values())]
+    rows = [r for r in read_rows(file.filename, await read_import_upload(file)) if any(str(v).strip() for v in r.values())]
     check_rows(rows, ["quantity"])
     if "item_code" not in rows[0] and "new_item_name" not in rows[0]:
         raise HTTPException(status_code=422, detail="Missing the item_code column (or new_item_name for new items) — download the template and keep its header row.")
@@ -596,6 +599,7 @@ async def get_bom_detail(bom_id: int, db: Session = Depends(get_db), user: User 
 @router.patch("/{bom_id}", response_model=DesignBomDetail)
 async def update_bom(bom_id: int, payload: DesignBomUpdate, db: Session = Depends(get_db), user: User = Depends(require_app_access("design"))):
     bom = get_bom(db, bom_id, lock=True, user=user)
+    ensure_can_change(db, user, bom, default="organization", action="change")
     ensure(check_bom_edit(user, bom))
     changes = payload.model_dump(exclude_unset=True)
     if "title" in changes and not (changes["title"] or "").strip():
@@ -621,6 +625,7 @@ async def update_bom(bom_id: int, payload: DesignBomUpdate, db: Session = Depend
 @router.delete("/{bom_id}")
 async def delete_bom(bom_id: int, db: Session = Depends(get_db), user: User = Depends(require_app_access("design"))):
     bom = get_bom(db, bom_id, lock=True, user=user)
+    ensure_can_change(db, user, bom, default="organization", action="change")
     ensure_can_delete(user, bom, "design", "boms", what="BOM")
     ensure(check_bom_delete(user, bom))
     now = datetime.now(timezone.utc)
@@ -636,6 +641,7 @@ async def delete_bom(bom_id: int, db: Session = Depends(get_db), user: User = De
 async def obsolete_bom(bom_id: int, payload: DesignBomObsoletePayload, db: Session = Depends(get_db), user: User = Depends(require_app_access("design"))):
     ensure_design_feature(user, "boms", "obsolete", "cancel")
     bom = get_bom(db, bom_id, lock=True, user=user)
+    ensure_can_change(db, user, bom, default="organization", action="change")
     ensure(check_bom_obsolete(user, bom))
     bom.status, bom.obsoleted_at, bom.obsolete_reason = "obsolete", utcnow(), payload.reason.strip()
     add_event(db, "bom_obsoleted", user, bom_id=bom.id, comment=bom.obsolete_reason)
@@ -647,6 +653,7 @@ async def obsolete_bom(bom_id: int, payload: DesignBomObsoletePayload, db: Sessi
 async def reactivate_bom(bom_id: int, db: Session = Depends(get_db), user: User = Depends(require_app_access("design"))):
     ensure_design_feature(user, "boms", "obsolete", "cancel")
     bom = get_bom(db, bom_id, lock=True, user=user)
+    ensure_can_change(db, user, bom, default="organization", action="change")
     if bom.status != "obsolete":
         raise HTTPException(status_code=409, detail=f"{bom.bom_number} isn't obsolete.")
     if user.role != "admin":
@@ -663,6 +670,7 @@ async def start_bom_revision(bom_id: int, payload: DesignBomRevisionCreate, db: 
     require_team(db, user, "revise BOMs")
     ensure_design_feature(user, "boms", "revisions", "create")
     bom = get_bom(db, bom_id, lock=True, user=user)
+    ensure_can_change(db, user, bom, default="organization", action="change")
     ensure(check_bom_new_revision(user, bom))
     validate_signatories(db, user.id, payload.reviewer_id, payload.approver_id)
     ensure_assignee_rule(db, user, CHECKER_RULE, payload.reviewer_id)
@@ -713,6 +721,7 @@ async def comment_bom(bom_id: int, payload: DesignCommentPayload, db: Session = 
 async def update_bom_revision(revision_id: int, payload: DesignBomRevisionUpdate, db: Session = Depends(get_db), user: User = Depends(require_app_access("design"))):
     ensure_design_feature(user, "boms", "revisions", "edit")
     bom, rev = _load_rev(db, revision_id, lock=True, user=user)
+    ensure_can_change(db, user, bom, default="organization", action="change")
     ensure(check_bom_manage_draft(user, bom, rev))
     changes = payload.model_dump(exclude_unset=True)
     rows = changes.pop("lines", None)
@@ -740,6 +749,7 @@ async def update_bom_revision(revision_id: int, payload: DesignBomRevisionUpdate
 @router.delete("/revisions/{revision_id}", response_model=DesignBomDetail)
 async def discard_bom_revision(revision_id: int, db: Session = Depends(get_db), user: User = Depends(require_app_access("design"))):
     bom, rev = _load_rev(db, revision_id, lock=True, user=user)
+    ensure_can_change(db, user, bom, default="organization", action="change")
     ensure_can_delete(user, rev, "design", "boms", what="BOM revision")
     ensure_design_feature(user, "boms", "revisions", "delete")
     ensure(check_bom_discard(user, bom, rev))
@@ -753,6 +763,7 @@ async def discard_bom_revision(revision_id: int, db: Session = Depends(get_db), 
 async def submit_bom_revision(revision_id: int, payload: DesignBomSubmitPayload, background_tasks: BackgroundTasks,
                               db: Session = Depends(get_db), user: User = Depends(require_app_access("design"))):
     bom, rev = _load_rev(db, revision_id, lock=True, user=user)
+    ensure_can_change(db, user, bom, default="organization", action="change")
     ensure_tab_action(user, "design", "boms", "submit")
     ensure_design_feature(user, "boms", "check_release", "submit")
     ensure(check_bom_manage_draft(user, bom, rev))
@@ -798,6 +809,7 @@ async def submit_bom_revision(revision_id: int, payload: DesignBomSubmitPayload,
 async def recall_bom_revision(revision_id: int, db: Session = Depends(get_db), user: User = Depends(require_app_access("design"))):
     ensure_design_feature(user, "boms", "check_release", "cancel")
     bom, rev = _load_rev(db, revision_id, lock=True, user=user)
+    ensure_can_change(db, user, bom, default="organization", action="change")
     ensure(check_bom_recall(user, bom, rev))
     req = pending_request(db, BOM_ENTITY, bom.id)
     if req is not None:
@@ -1024,14 +1036,14 @@ async def export_bom(bom_id: int, revision_id: int | None = None, db: Session = 
     product = db.query(StoreItem).filter(StoreItem.id == bom.product_item_id).first()
     buf = io.StringIO()
     writer = csv.writer(buf)
-    writer.writerow([f"{bom.bom_number} {rev.revision_label} ({rev.status})", bom.title,
-                     f"Product: {product.item_code} {product.item_name}" if product else ""])
+    writer.writerow(safe_row([f"{bom.bom_number} {rev.revision_label} ({rev.status})", bom.title,
+                              f"Product: {product.item_code} {product.item_name}" if product else ""]))
     writer.writerow(["Level", "Position", "Item Code", "Item Name", "Qty / Assy", "Total Qty", "UOM", "Make/Buy", "Drawing", "Drawing Rev", "Sub-BOM"])
     for r in rows:
-        writer.writerow([
+        writer.writerow(safe_row([
             r.level, r.path, r.item_code or "(new item)", r.item_name or r.new_item_name or "", f"{r.quantity:g}",
             f"{r.total_quantity:g}", r.uom or "", r.make_buy, r.doc_number or "", r.drawing_revision or "", r.bom_number or "",
-        ])
+        ]))
     filename = f"{bom.bom_number}_{rev.revision_label}.csv"
     return Response(
         content=buf.getvalue().encode("utf-8-sig"), media_type="text/csv",

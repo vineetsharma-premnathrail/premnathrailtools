@@ -16,6 +16,7 @@ from app.core.permission_registry import can_feature, can_perform, is_admin_user
 from app.core.permissions import ensure_can_delete, ensure_tab_action, ensure_feature_action, require_app_access, require_feature_action, require_tab_access, require_tab_action
 from app.modules.production.sensitive import mask_consumption, sees_costs
 from app.modules.production import notify as prod_notify
+from app.core.safe_errors import internal_error
 from app.db.session import get_db
 from app.modules.erp.models.project import Project
 from app.modules.main.models.user import User
@@ -1172,7 +1173,7 @@ async def handover_certificate(build_id: int, db: Session = Depends(get_db),
         try:
             return build_rrv_handover_pdf(_handover_ctx(db, build, user)).getvalue()
         except Exception as e:
-            raise HTTPException(status_code=500, detail=f"Couldn't build the handover certificate PDF: {e}")
+            raise internal_error("Couldn't build the handover certificate PDF.", e)
 
     # Once a Word certificate exists it (with any edits made in Word) is the
     # certificate of record. Handover facts are fixed at handover, so there is

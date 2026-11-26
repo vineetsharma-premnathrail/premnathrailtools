@@ -235,15 +235,18 @@ def pending_request(db: Session, entity_type: str, entity_id: int) -> ApprovalRe
 
 
 def submit_document(db: Session, key: str, *, entity_id: int, requester: User, title: str, reference: str | None,
-                    amount: float | None, context: dict | None = None, background_tasks=None) -> ApprovalRequest:
-    """Start (or restart, after a return / rejection / withdrawal) approval of a document."""
+                    amount: float | None, context: dict | None = None, background_tasks=None,
+                    maker_id: int | None = None) -> ApprovalRequest:
+    """Start (or restart, after a return / rejection / withdrawal) approval of a document.
+    `maker_id` = whoever recorded the document: they can't approve it even when somebody else submits it
+    (four-eyes beyond the submitter, BIZ-4)."""
     tt = engine.get_type(key)
     live = pending_request(db, tt.entity_type, entity_id)
     if live is not None:
         raise HTTPException(status_code=409, detail=f"{reference or title} is already waiting for approval "
                                                     f"({_current_stage(live)}). Withdraw it from the Approval panel first if you need to change it.")
     req = engine.submit(db, key, entity_id=entity_id, requester=requester, title=title, reference=reference,
-                        amount=amount, context=context or {})
+                        amount=amount, context=context or {}, exclude_user_ids=[maker_id, requester.id])
     _submitted_event(db, key, req, requester, title, reference, amount, context or {}, background_tasks)
     return req
 
@@ -264,7 +267,7 @@ def approve_now(db: Session, key: str, *, entity_id: int, maker_id: int | None, 
     if req is None:
         requester = db.get(User, maker_id) if maker_id else None
         req = engine.submit(db, key, entity_id=entity_id, requester=requester or actor, title=title, reference=reference,
-                            amount=amount, context=context or {})
+                            amount=amount, context=context or {}, exclude_user_ids=[maker_id])
     if req.status == "pending":
         engine.decide(db, req.id, actor, "approve", comment)
     return req
@@ -352,6 +355,13 @@ def _journal_decided(db: Session, req: ApprovalRequest, outcome: str, actor: Use
         with _as_http():
             post_draft_journal(db, journal_entry_id=je.id, posted_by_id=actor.id)
         _audit(db, "journal_entry", je.id, "posted", actor, f"{_who(actor)} approved and posted journal entry {je.entry_number}.")
+        if je.reverses_journal_entry_id:
+            from app.modules.accounts.service import complete_reversal
+            with _as_http():
+                original = complete_reversal(db, je)
+            if original is not None:
+                _audit(db, "journal_entry", original.id, "reversed", actor,
+                       f"{_who(actor)} approved the reversal of journal entry {original.entry_number} (posted as {je.entry_number}).")
     elif outcome == "rejected":
         je.status = "cancelled"
         _audit(db, "journal_entry", je.id, "discarded", actor,
@@ -614,7 +624,14 @@ register_transaction(TransactionType(
     url="/dashboard/finance/payments/runs",
     description="A payment proposal — the vendor bills picked for payment — is approved by a Finance approver and then a "
                 "Partner before it can be executed into payment vouchers.",
+    # Masked bank details of every vendor the run pays (FIN-11), filled at submit: shown in the approval email / summary.
+    context_fields={"beneficiaries": {"label": "Pays", "type": "text"},
+                    "recent_bank_change": {"label": "Bank details changed in the last 7 days", "type": "text"}},
     default_stages=[_approve_holders("payment_runs", "Finance approver"),
                     StageDef("Partner (final approval)", "partner")],
     on_decided=_payment_run_decided, **_DOC,
 ))
+
+
+# Email / confirm-page lines for payment runs (who gets paid); registers itself on import.
+from app.modules.accounts import approval_mail_lines  # noqa: E402,F401

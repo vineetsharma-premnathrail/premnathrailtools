@@ -7,8 +7,10 @@ from app.core.like import like_escape
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
+from app.core.data_scope import apply_scope
 from app.core.permissions import require_app_access
 from app.db.session import get_db
+import app.modules.erp.access  # noqa: F401 - registers the Projects data scope of a machine
 from app.modules.erp.models.project import Project
 from app.modules.main.models.user import User
 from app.modules.organization.models.branch import Branch
@@ -19,6 +21,7 @@ from app.modules.production.schemas.insights import ProductionLookupOption
 from app.modules.production.service import project_label
 from app.modules.store.models.item import StoreItem
 from app.modules.store.models.location import StoreLocation
+from app.modules.store.services.plant_access import filter_by_location, visible_location_ids
 
 router = APIRouter(
     prefix="/production/lookups", tags=["Production"],
@@ -48,14 +51,18 @@ async def lookup_items(
 
 
 @router.get("/locations", response_model=list[ProductionLookupOption])
-async def lookup_locations(db: Session = Depends(get_db)):
-    rows = db.query(StoreLocation).filter(StoreLocation.is_active == True).order_by(StoreLocation.code).all()  # noqa: E712
+async def lookup_locations(db: Session = Depends(get_db), user: User = Depends(require_app_access("production"))):
+    # Only stores the user may post stock to (their plants' stores), the same rule stock moves enforce.
+    query = filter_by_location(db.query(StoreLocation).filter(StoreLocation.is_active == True),  # noqa: E712
+                               StoreLocation.id, visible_location_ids(db, user))
+    rows = query.order_by(StoreLocation.code).all()
     return [ProductionLookupOption(id=loc.id, code=loc.code, label=f"{loc.code} — {loc.name}", extra=loc.warehouse_type) for loc in rows]
 
 
 @router.get("/projects", response_model=list[ProductionLookupOption])
-async def lookup_projects(search: str | None = None, db: Session = Depends(get_db)):
-    query = db.query(Project).filter(Project.is_deleted == False)  # noqa: E712
+async def lookup_projects(search: str | None = None, db: Session = Depends(get_db), user: User = Depends(require_app_access("production"))):
+    # Only machines inside the user's Projects data access (a work order save checks the same scope).
+    query = apply_scope(db.query(Project), user, Project, db).filter(Project.is_deleted == False)  # noqa: E712
     if search:
         like = f"%{like_escape(search)}%"
         query = query.filter((Project.serial_number.ilike(like, escape="\\")) | (Project.model_name.ilike(like, escape="\\")) | (Project.client_company.ilike(like, escape="\\")))

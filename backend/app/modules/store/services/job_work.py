@@ -249,6 +249,7 @@ def itc04_workbook(data: dict) -> bytes:
     import io
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill
+    from app.core.reporting.xlsx import safe_row
 
     def sheet(ws, header, rows):
         ws.append(header)
@@ -256,7 +257,7 @@ def itc04_workbook(data: dict) -> bytes:
             c.font = Font(bold=True)
             c.fill = PatternFill("solid", fgColor="FDF1E6")
         for r in rows:
-            ws.append(r)
+            ws.append(safe_row(r))
         for i, _ in enumerate(header):
             ws.column_dimensions[chr(65 + i) if i < 26 else "A"].width = 16
 

@@ -6,6 +6,7 @@ released revision under the ECN; it then asks each department to
 acknowledge, and the ECN closes when all have. Legacy ECNs without an ECR
 still go draft → submitted → approved themselves. Notifications only —
 never an automatic stock or purchase change."""
+from app.core.data_scope import ensure_can_change
 from app.core.like import like_escape
 from datetime import datetime, timezone
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
@@ -396,6 +397,7 @@ async def update_change_notice(
     user: User = Depends(require_app_access("design")),
 ):
     ecn = _get_ecn(db, ecn_id, lock=True, user=user)
+    ensure_can_change(db, user, ecn, default="organization", action="change")
     ensure(check_ecn_edit(user, ecn))
     changes = payload.model_dump(exclude_unset=True)
     documents = changes.pop("documents", None)
@@ -430,6 +432,7 @@ async def submit_change_notice(
     user: User = Depends(require_app_access("design")),
 ):
     ecn = _get_ecn(db, ecn_id, lock=True, user=user)
+    ensure_can_change(db, user, ecn, default="organization", action="change")
     ensure_tab_action(user, "design", "change_notices", "submit")
     ensure(check_ecn_edit(user, ecn))
     if not ecn.documents and not ecn.boms:
@@ -625,6 +628,7 @@ async def cancel_change_notice(
     user: User = Depends(require_app_access("design")),
 ):
     ecn = _get_ecn(db, ecn_id, lock=True, user=user)
+    ensure_can_change(db, user, ecn, default="organization", action="change")
     ensure(check_ecn_cancel(user, ecn, head=is_head(db, user), **_cancel_refs(db, ecn)))
     was_submitted = ecn.status == "submitted"
     req = pending_request(db, ECN_ENTITY, ecn.id) if was_submitted else None
@@ -666,6 +670,7 @@ async def delete_change_notice(
     user: User = Depends(require_app_access("design")),
 ):
     ecn = _get_ecn(db, ecn_id, lock=True, user=user)
+    ensure_can_change(db, user, ecn, default="organization", action="change")
     ensure_can_delete(user, ecn, "design", "change_notices", what="change notice")
     ensure(check_ecn_delete(user, ecn))
     ecn.is_deleted = True
@@ -684,6 +689,7 @@ async def update_effectivity(
     """Effectivity and stock/WIP disposition — settable until release."""
     ensure_design_feature(user, "change_notices", "ecn_effectivity", "edit")
     ecn = _get_ecn(db, ecn_id, lock=True, user=user)
+    ensure_can_change(db, user, ecn, default="organization", action="change")
     if ecn.status not in ("draft", "submitted", "approved"):
         raise HTTPException(status_code=409, detail=f"{ecn.ecn_number} is {ecn.status} — effectivity is fixed once the ECN is released.")
     if not (is_head(db, user) or user.id in (ecn.created_by_id, ecn.approver_id)):

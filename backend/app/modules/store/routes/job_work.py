@@ -7,7 +7,9 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 from sqlalchemy.orm import Session, selectinload
 
+from app.core.data_scope import apply_scope
 from app.core.permissions import ensure_feature_action, require_feature_action
+from app.core.import_limits import read_import_upload
 from app.db.session import get_db
 from app.modules.main.models.audit_log import AuditLog
 from app.modules.main.models.user import User
@@ -16,7 +18,7 @@ from app.modules.store.models.job_work import StoreJobWorkReceipt
 from app.modules.store.models.material_issue import StoreMaterialIssue
 from app.modules.store.schemas.job_work import StoreJobWorkReceiptCreate
 from app.modules.store.services import job_work as jw
-from app.modules.store.services.stock_values import mask_for
+from app.modules.store.services.stock_values import mask_for, sees_stock_values
 from app.modules.store.services.plant_access import ensure_location_allowed, filter_by_location, visible_location_ids
 
 router = APIRouter(prefix="/store/job-work", tags=["Store"])
@@ -105,13 +107,18 @@ async def itc04_report(
 
 @router.get("/po-lines")
 async def job_work_po_lines(vendor_id: int = Query(...), db: Session = Depends(get_db),
-                            _user: User = Depends(require_feature_action("store", "issues", "job_work_receipts", "create"))):
-    """The vendor's issued PO lines a job charge can be taken from."""
+                            user: User = Depends(require_feature_action("store", "issues", "job_work_receipts", "create"))):
+    """The vendor's issued PO lines a job charge can be taken from. Only POs inside the caller's Procurement
+    data scope are listed, and the rate is returned only to someone who may see PO prices or Store stock values."""
     from app.modules.p2p.models.purchase_order import P2PPurchaseOrder, P2PPurchaseOrderItem
-    rows = db.query(P2PPurchaseOrderItem, P2PPurchaseOrder).join(P2PPurchaseOrder, P2PPurchaseOrderItem.purchase_order_id == P2PPurchaseOrder.id).filter(
-        P2PPurchaseOrder.vendor_id == vendor_id, P2PPurchaseOrder.status.notin_(("draft", "cancelled"))).order_by(P2PPurchaseOrder.id.desc()).limit(200).all()
-    return [{"id": it.id, "label": f"{po.po_number} — {it.item_name}" + (f" @ ₹{it.unit_price:g}/{it.unit or 'unit'}" if it.unit_price is not None else ""),
-             "unit_price": it.unit_price, "po_number": po.po_number} for it, po in rows]
+    from app.modules.p2p.pricing import sees_prices_strict
+    import app.modules.p2p.access  # noqa: F401 - registers the Procurement data scopes
+    q = db.query(P2PPurchaseOrderItem, P2PPurchaseOrder).join(P2PPurchaseOrder, P2PPurchaseOrderItem.purchase_order_id == P2PPurchaseOrder.id).filter(
+        P2PPurchaseOrder.vendor_id == vendor_id, P2PPurchaseOrder.status.notin_(("draft", "cancelled")))
+    rows = apply_scope(q, user, P2PPurchaseOrder, db).order_by(P2PPurchaseOrder.id.desc()).limit(200).all()
+    show_rate = sees_prices_strict(user, "purchase_orders") or sees_stock_values(user)
+    return [{"id": it.id, "label": f"{po.po_number} — {it.item_name}", "unit": it.unit,
+             "unit_price": it.unit_price if show_rate else None, "po_number": po.po_number} for it, po in rows]
 
 
 @router.get("/receipts")
@@ -164,7 +171,7 @@ async def import_receipt_outputs(file: UploadFile = File(...), db: Session = Dep
     posted. Same item on two rows is added together; bad rows come back
     with the reason so the file can be fixed."""
     from app.modules.store.routes.item_import import _read_rows
-    rows = [r for r in _read_rows(file.filename, await file.read()) if any(r.values())]
+    rows = [r for r in _read_rows(file.filename, await read_import_upload(file)) if any(r.values())]
     if not rows:
         raise HTTPException(status_code=422, detail="The file has no item rows — fill in item_code and quantity under the header row (download the template).")
     if len(rows) > 200:

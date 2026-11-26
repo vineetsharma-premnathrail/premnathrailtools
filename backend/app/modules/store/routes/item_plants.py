@@ -18,6 +18,7 @@ from app.modules.store.access import require_store_lookup
 from app.modules.store.models.item import StoreItem
 from app.modules.store.models.item_plant import STORE_MRP_TYPES, STORE_PROCUREMENT_TYPES, StoreItemPlant
 from app.modules.store.models.location import StoreLocation
+from app.modules.store.services.plant_access import user_plant_ids
 from app.modules.store.services.plant_data import plant_rows, plant_view, validate_plant_payload
 
 router = APIRouter(prefix="/store/items", tags=["Store"])
@@ -108,6 +109,15 @@ async def put_item_plants(
     seen: set[int] = set()
     clean = []
     current = {r.branch_id: r for r in plant_rows(db, item.id)}
+    my_plants = user_plant_ids(db, user)  # None = organization-wide
+
+    def _outside(branch_id: int) -> HTTPException:
+        b = db.get(Branch, branch_id)
+        return HTTPException(status_code=403, detail=(
+            f"Plant {b.name if b else branch_id} is outside your Store data access, so you can't change or remove its data for "
+            f"{item.item_code}. Edit only your own plant's row, or ask an admin to widen your plant access in Organization > "
+            "Role & Permissions."))
+
     for p in payload.plants:
         try:
             c = validate_plant_payload(db, item, p.model_dump())
@@ -115,6 +125,9 @@ async def put_item_plants(
             raise HTTPException(status_code=422, detail=str(e))
         # Role visibility: a new row's MRP type / make-or-buy, or a CHANGED one, must be a value this role may pick.
         row = current.get(c["branch_id"])
+        if my_plants is not None and c["branch_id"] not in my_plants and (
+                row is None or any(getattr(row, k) != v for k, v in c.items())):
+            raise _outside(c["branch_id"])
         for field in ("mrp_type", "procurement_type"):
             if row is None or getattr(row, field) != c.get(field):
                 visibility.ensure_option_allowed(user, PLANT_KEY, field, c.get(field))
@@ -124,6 +137,10 @@ async def put_item_plants(
         seen.add(c["branch_id"])
         clean.append(c)
     existing = {r.branch_id: r for r in plant_rows(db, item.id)}
+    if my_plants is not None:
+        for bid in existing:
+            if bid not in seen and bid not in my_plants:
+                raise _outside(bid)
     for bid, row in existing.items():
         if bid not in seen:
             db.delete(row)

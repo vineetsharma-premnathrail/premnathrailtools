@@ -20,13 +20,14 @@ from sqlalchemy.orm import Session
 
 from app.core.permission_registry import can_view_tab
 from app.core.permissions import GRANT_HINT, ensure_can_delete, ensure_feature_action, require_tab_action
-from app.modules.p2p.pricing import mask_for
+from app.modules.p2p.pricing import sees_prices_strict, strip_prices
 from app.db.session import get_db
 from app.modules.accounts.models.vendor import Vendor
 from app.modules.accounts.models.vendor_catalog_item import VendorCatalogItem
 from app.modules.main.models.audit_log import AuditLog
 from app.modules.main.models.user import User
 from app.modules.main.routes.auth import get_current_user
+import app.modules.p2p.access  # noqa: F401 — registers the Procurement data scopes
 from app.modules.p2p import info_records as svc
 from app.modules.p2p.models.source_list import P2PSourceListEntry
 from app.modules.p2p.schemas.mm_purchasing import InfoRecordLinkPayload, InfoRecordPayload, SourceListPayload
@@ -52,6 +53,18 @@ def _lookup(user: User = Depends(get_current_user)) -> User:
             or "purchase" in set(user.get_apps())):
         return user
     raise HTTPException(status_code=403, detail=f"You don't have 'View' permission on Procurement › Vendors. {GRANT_HINT}")
+
+
+# The tabs a caller may reach these lookups through (see _lookup).
+_LOOKUP_TABS = ("vendors", "rfq", "purchase_orders")
+
+
+def mask_for(user: User, _tab: str, obj):
+    """Blank rates unless the caller holds a Procurement prices switch. Fail closed: View on a
+    tab without its Prices & rates switch, or the Purchase desk without any tab View, sees the
+    vendors and items but no rates. Any one of the lookup tabs' prices switches is enough (the
+    caller came through that tab); Edit on Vendors / R.F.Q / Purchase Orders counts as holding it."""
+    return obj if any(sees_prices_strict(user, t) for t in _LOOKUP_TABS) else strip_prices(obj)
 
 
 def _audit(db: Session, rec_id: int, action: str, user: User, summary: str) -> None:
@@ -174,14 +187,14 @@ def info_record_default_price(vendor_id: int, store_item_id: int, on: date | Non
     # Same "Prices & rates" switch as the item-rate list.
     return mask_for(_user, "vendors", {
         "vendor_id": vendor_id, "store_item_id": store_item_id, "info_record_id": rec.id if rec else None,
-        "unit_price": svc.default_price(db, vendor_id, store_item_id, on), "lead_time_days": rec.lead_time_days if rec else None,
+        "unit_price": svc.default_price(db, vendor_id, store_item_id, on, user=_user), "lead_time_days": rec.lead_time_days if rec else None,
         "min_order_qty": rec.min_order_qty if rec else None})
 
 
 @router.get("/price-history")
 def item_price_history(store_item_id: int, vendor_id: int | None = None, db: Session = Depends(get_db), _user: User = Depends(_lookup)):
     item = _item(db, store_item_id)
-    rows = svc.price_history(db, item.id, vendor_id)
+    rows = svc.price_history(db, item.id, vendor_id, user=_user)
     prices = [r["unit_price"] for r in rows if r["unit_price"]]
     return mask_for(_user, "vendors", {
         "store_item_id": item.id, "item_code": item.item_code, "item_name": item.item_name, "rows": rows,
@@ -201,7 +214,7 @@ def vendors_for_item(store_item_id: int, db: Session = Depends(get_db), _user: U
     out.sort(key=lambda r: (not r["valid_today"], r["unit_price"] is None, r["unit_price"] or 0))
     return mask_for(_user, "vendors", {
         "store_item_id": item.id, "item_code": item.item_code, "item_name": item.item_name, "info_records": out,
-        "source_list": svc.source_vendors(db, item.id), "last_po": svc.last_po_price(db, item.id)})
+        "source_list": svc.source_vendors(db, item.id), "last_po": svc.last_po_price(db, item.id, user=_user)})
 
 
 @router.get("/item-overview")
@@ -211,7 +224,7 @@ def item_overview(store_item_id: int, db: Session = Depends(get_db), _user: User
     built from POs and quotations, nothing to type in first."""
     item = _item(db, store_item_id)
     return mask_for(_user, "vendors", {"store_item_id": item.id, "item_code": item.item_code, "item_name": item.item_name,
-                                       "uom": item.uom, **svc.item_overview(db, item.id)})
+                                       "uom": item.uom, **svc.item_overview(db, item.id, user=_user)})
 
 
 @router.get("/source-list")

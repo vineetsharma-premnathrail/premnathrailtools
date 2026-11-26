@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.orm import Session
 
 from app.core.permissions import require_app_access, require_tab_access, require_tab_action
+from app.core.reporting.xlsx import safe_row
 from app.db.session import get_db
 from app.modules.design.access import is_team
 from app.modules.design.models.document import DesignDocument, DesignDocumentRevision
@@ -108,7 +109,7 @@ async def master_document_list(
     ])
     for row in sorted(rows, key=lambda r: r.doc_number):
         rel = released_revision(by_id[row.id])
-        writer.writerow([
+        writer.writerow(safe_row([
             row.doc_number, row.title, _TYPE_LABELS.get(row.document_type, row.document_type), row.discipline.title(),
             _STATUS_LABELS.get(row.display_status, row.display_status), row.released_revision_label or "",
             row.released_at.strftime("%d-%m-%Y") if row.released_at else "",
@@ -118,7 +119,7 @@ async def master_document_list(
             row.owner_name or "", row.pm_project_label or "", row.erp_project_label or "", row.store_item_label or "",
             row.department_name or "", row.customer_name or "", "Required" if row.customer_approval_required else "",
             row.legacy_number or "", row.created_at.strftime("%d-%m-%Y") if row.created_at else "",
-        ])
+        ]))
     # BOM so Excel opens the UTF-8 file with the right encoding.
     content = "﻿" + buffer.getvalue()
     filename = f"master-document-list-{date.today().isoformat()}.csv"

@@ -20,6 +20,7 @@ from app.core.permission_registry import can_perform
 from app.core.permissions import (
     ensure_feature_action, ensure_tab_action, require_app_access, require_feature_action, require_tab_access, require_tab_action,
 )
+from app.core.safe_errors import internal_error
 from app.db.session import get_db
 from app.modules.main.models.user import User
 from app.modules.maintenance import access  # noqa: F401 — registers the maintenance data scopes
@@ -273,7 +274,7 @@ async def permit_pdf(permit_id: int, db: Session = Depends(get_db),
         try:
             return render_pdf(spec, f"Generated {now_utc():%d-%m-%Y %H:%M} UTC by {user.name or user.email} from the Premnath Rail portal.")
         except Exception as e:  # noqa: BLE001 — surface the real reason
-            raise HTTPException(status_code=500, detail=f"Couldn't build the permit PDF: {e}")
+            raise internal_error("Couldn't build the permit PDF.", e)
 
     pdf = (await managed_documents.pdf_of_record(db, svc.PERMIT_ENTITY, p.id, p.document_revision or 0, render=render)
            if managed_documents else render())

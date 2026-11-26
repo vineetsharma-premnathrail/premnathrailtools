@@ -50,6 +50,14 @@ const config: TourConfig = {
       ],
     },
     {
+      target: 'pr-new-notify',
+      title: 'Notify',
+      purpose: 'People of any department who should know that this requisition was raised (e.g. Store, Production, the site in-charge). Search a person and pick them; remove with ×. Up to 25 people.',
+      required: false,
+      why: 'For their information only — they do not approve it. They can open the requisition read-only if they have View on Procurement › Purchase Requisitions; the notice itself already lists the items, quantity and needed-by date.',
+      after: 'They get a bell notification when you submit. A draft notifies nobody until it is submitted.',
+    },
+    {
       target: 'pr-new-add-item',
       title: '+ Add Item',
       purpose: 'Adds another blank row to the Item Details table (directly under Purpose and Request Details), for requisitions with more than one item.',
@@ -96,7 +104,7 @@ const config: TourConfig = {
     {
       target: 'pr-new-item-files',
       title: 'Files',
-      purpose: 'Attach a drawing, photo or datasheet of this one item (up to 10 files per line). They are saved against the line, so the buyer sees which file belongs to which item.',
+      purpose: 'Attach a drawing, photo or datasheet of this one item: click to pick several files at once, or drag files from your computer and drop them on this cell (up to 10 files per line). Click again to add more. They are saved against the line, so the buyer sees which file belongs to which item.',
       required: false,
     },
     {

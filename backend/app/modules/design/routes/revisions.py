@@ -8,6 +8,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from sqlalchemy.orm import Session
 
+from app.core.data_scope import ensure_can_change
 from app.core.config import settings
 from app.core.permissions import ensure_can_delete, ensure_tab_action, require_app_access
 from app.db.session import get_db
@@ -95,6 +96,7 @@ async def update_revision(
 ):
     ensure_design_feature(user, "documents", "revisions", "edit")
     doc, rev = _load(db, revision_id, lock=True, user=user)
+    ensure_can_change(db, user, doc, default="organization", action="change")
     ensure(check_manage_draft(user, doc, rev))
     changes = payload.model_dump(exclude_unset=True)
     reviewer_id = changes.get("reviewer_id", rev.reviewer_id)
@@ -124,6 +126,7 @@ async def discard_revision(
     user: User = Depends(require_app_access("design")),
 ):
     doc, rev = _load(db, revision_id, lock=True, user=user)
+    ensure_can_change(db, user, doc, default="organization", action="change")
     ensure_can_delete(user, rev, "design", "documents", what="document revision")
     ensure_design_feature(user, "documents", "revisions", "delete")
     ensure(check_discard_revision(user, doc, rev))
@@ -156,6 +159,7 @@ async def upload_files(
 ):
     ensure_design_feature(user, "documents", "files", "create")
     doc, rev = _load(db, revision_id, user=user)
+    ensure_can_change(db, user, doc, default="organization", action="change")
     ensure(check_manage_draft(user, doc, rev))
     if file_role not in DESIGN_FILE_ROLES:
         raise HTTPException(status_code=400, detail=f"'{file_role}' isn't a valid file role. Choose one of: {', '.join(DESIGN_FILE_ROLES)}.")
@@ -214,6 +218,7 @@ async def remove_file(
 ):
     ensure_design_feature(user, "documents", "files", "delete")
     doc, rev = _load(db, revision_id, user=user)
+    ensure_can_change(db, user, doc, default="organization", action="change")
     ensure(check_manage_draft(user, doc, rev))
     target = next((f for f in rev.files if f.id == file_id and not f.is_deleted), None)
     if not target:
@@ -276,6 +281,7 @@ async def submit_revision(
     user: User = Depends(require_app_access("design")),
 ):
     doc, rev = _load(db, revision_id, lock=True, user=user)
+    ensure_can_change(db, user, doc, default="organization", action="change")
     ensure_tab_action(user, "design", "documents", "submit")
     ensure_design_feature(user, "documents", "check_release", "submit")
     ensure(check_manage_draft(user, doc, rev))
@@ -336,6 +342,7 @@ async def recall_revision(
 ):
     ensure_design_feature(user, "documents", "check_release", "cancel")
     doc, rev = _load(db, revision_id, lock=True, user=user)
+    ensure_can_change(db, user, doc, default="organization", action="change")
     ensure(check_recall(user, doc, rev))
     req = pending_request(db, DOC_ENTITY, doc.id)
     if req is not None:

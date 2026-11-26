@@ -72,10 +72,11 @@ def get_current_user_id() -> int | None:
 
 class AuditContextMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
-        ip = request.client.host if request.client else None
-        forwarded = request.headers.get("x-forwarded-for")
-        if forwarded:
-            ip = forwarded.split(",")[0].strip()
+        # Trusted-peer rule (SEC-IP): X-Forwarded-For counts only when the TCP peer is
+        # a configured reverse proxy; otherwise any client could write its own audit IP.
+        from app.middleware.owasp import _client_ip
+
+        ip = _client_ip(request) if request.client else None
         ip_token = _ip_address.set(ip)
         ua_token = _user_agent.set(request.headers.get("user-agent"))
         rt_token = _refresh_token.set(request.cookies.get("refresh_token"))

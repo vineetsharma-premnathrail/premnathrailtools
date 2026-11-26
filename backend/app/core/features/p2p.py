@@ -117,7 +117,7 @@ register_visibility(
     sections=(
         # New / Edit Requisition form
         ("purpose_charging", "Purpose & Charging", "Purpose and the project / R&D project it is charged to.", True, "form"),
-        ("request_details", "Request Details", "Required date and priority.", False, "form"),
+        ("request_details", "Request Details", "Required date, priority and who to notify.", False, "form"),
         ("item_details", "Item Details", "The item lines.", True, "form"),
         ("remarks", "Remarks", "Free-text remarks on the requisition.", False, "form"),
         ("attachments", "Attachments", "Specification / reference files on the form.", False, "form"),

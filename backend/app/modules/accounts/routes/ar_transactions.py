@@ -132,7 +132,8 @@ async def submit_ar_transaction_route(
     Workflows, 'Sales invoice'). It gets its SI number and posts on the last approval."""
     transaction = _load_in_scope(db, user, ar_transaction_id)
     _ensure_pending(transaction)
-    access.submit_document(db, access.KEY_SALES_INVOICE, requester=user, background_tasks=background_tasks, **_approval_args(transaction, db))
+    access.submit_document(db, access.KEY_SALES_INVOICE, requester=user, background_tasks=background_tasks,
+                           maker_id=transaction.created_by_id, **_approval_args(transaction, db))
     write_audit(db, "ar_transaction", transaction.id, "submitted", user, f"{who(user)} submitted a draft sales invoice of {transaction.total_amount:,.2f} for approval.")
     db.commit()
     return _to_response(_load(db, transaction.id), db)

@@ -361,8 +361,11 @@ def check_code_unique(db: Session, code: str, own_profile_id: int | None) -> Non
             detail=f"Employee code '{code}' is already assigned to {who}. Each employee needs a unique code — check the code, or change {who}'s code first.",
         )
 
-def validate_manager(db: Session, employee: User, manager_id: int) -> User:
-    """Reject self-management and reporting loops, explaining the chain."""
+def validate_manager(db: Session, employee: User, manager_id: int, actor: User | None = None) -> User:
+    """Reject self-management and reporting loops, explaining the chain. A non-admin `actor` can't name themself."""
+    from app.modules.hr.services.lifecycle import ensure_not_self_manager
+
+    ensure_not_self_manager(db, actor, manager_id, employee)
     if manager_id == employee.id:
         raise HTTPException(
             status_code=422,
@@ -442,7 +445,7 @@ def upsert_profile(db: Session, target: User, payload: HrEmployeeProfileUpdate, 
     if "reporting_manager_id" in data:
         mid = data.pop("reporting_manager_id")
         if mid:
-            validate_manager(db, target, mid)
+            validate_manager(db, target, mid, actor)
         old_mid = target.reporting_manager_id
         target.reporting_manager_id = mid
         if mid != old_mid:

@@ -9,10 +9,9 @@ and stops working once that step is no longer pending for them.
 The token travels in the query string on GET and in a hidden form field on
 POST (the form posts to the bare path), never in the path. The app's own
 request logs write the path only; uvicorn's access log writes the query too,
-so _RedactToken below blanks the token there.
+so the shared filter in middleware/log_redaction.py blanks the token there.
 """
 import logging
-import re
 from html import escape
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query
@@ -21,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.core.audit_context import set_api_source, set_current_user_id
 from app.db.session import get_db
+from app.middleware import log_redaction
 from app.modules.main.models.user import User
 from app.modules.organization.models.approval import ApprovalRequestStep
 from app.modules.organization.services import approval_engine as engine
@@ -29,21 +29,10 @@ from app.modules.organization.services import approval_mail as mail
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/approvals/email", tags=["Approvals"])
 
-_TOKEN_RE = re.compile(r"([?&]t=)[^&\s\"']+")
-
-
-class _RedactToken(logging.Filter):
-    """uvicorn.access logs 'GET /api/v1/approvals/email?t=<token>' — anyone
-    reading the container logs could use a live link. Blank the token."""
-
-    def filter(self, record: logging.LogRecord) -> bool:
-        if isinstance(record.args, tuple) and record.args:
-            record.args = tuple(_TOKEN_RE.sub(r"\1REDACTED", a) if isinstance(a, str) and "approvals/email" in a else a
-                                for a in record.args)
-        return True
-
-
-logging.getLogger("uvicorn.access").addFilter(_RedactToken())
+# Kept under the old name for the existing test; the filter itself is shared
+# (middleware/log_redaction.py) and also covers ?token= share links.
+_RedactToken = log_redaction.RedactSecretsFilter
+log_redaction.install()
 
 # Inline styles only, no scripts, forms post back here only. Set on the
 # response and kept by the OWASP middleware for this one path.

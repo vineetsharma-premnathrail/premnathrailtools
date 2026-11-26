@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.core.data_scope import apply_scope
 from app.core.permissions import require_app_access, require_feature_action, require_tab_access, require_tab_action
+from app.core.reporting.xlsx import safe_row
 from app.db.session import get_db
 from app.modules.main.models.user import User
 from app.modules.store.access import require_store_lookup
@@ -263,11 +264,11 @@ async def export_transactions(
     for t in txns:
         it = items.get(t.item_id)
         sign = physical_sign(t.transaction_type)
-        ws.append([t.transaction_date, t.transaction_type, t.reference_type, t.reference_number, it.item_code if it else None,
+        ws.append(safe_row([t.transaction_date, t.transaction_type, t.reference_type, t.reference_number, it.item_code if it else None,
                    it.item_name if it else None, it.uom if it else None, locs.get(t.location_id), bins.get(t.bin_id), t.batch_number,
                    "In" if sign > 0 else "Out" if sign < 0 else "Stock type", t.quantity,
                    t.unit_cost if money else None, t.value if money else None,
-                   t.valuation_qty_after, t.valuation_value_after if money else None, t.vendor_name, users.get(t.created_by_id), t.remarks])
+                   t.valuation_qty_after, t.valuation_value_after if money else None, t.vendor_name, users.get(t.created_by_id), t.remarks]))
         ws.cell(row=ws.max_row, column=1).number_format = "DD-MM-YYYY"
     for col, w in zip("ABCDEFGHIJKLMNOPQRS", (12, 16, 16, 22, 16, 34, 7, 18, 10, 14, 10, 11, 11, 13, 14, 15, 24, 18, 40)):
         ws.column_dimensions[col].width = w
@@ -411,9 +412,9 @@ async def export_stock_as_of_date(
     basis = {"average_on_date": "Average on date", "current_average": "Today's average (no valued movement by then)",
              "standard": "Standard cost", "none": "No cost"}
     for r in rep["rows"]:
-        ws.append([r["item_code"], r["item_name"], r["uom"], r["location_name"], r["opening_qty"], r["opening_value"],
+        ws.append(safe_row([r["item_code"], r["item_name"], r["uom"], r["location_name"], r["opening_qty"], r["opening_value"],
                    r["receipt_qty"], r["issue_qty"], r["closing_qty"], r["closing_free_qty"], r["closing_quality_qty"],
-                   r["closing_blocked_qty"], r.get("closing_vendor_qty", 0), r["closing_rate"], r["closing_value"], basis.get(r["rate_source"], r["rate_source"])])
+                   r["closing_blocked_qty"], r.get("closing_vendor_qty", 0), r["closing_rate"], r["closing_value"], basis.get(r["rate_source"], r["rate_source"])]))
     ws.append([])
     ws.append(["", "Total", "", "", "", rep["total_opening_value"], "", "", "", "", "", "", "", "", rep["total_closing_value"]])
     for col, w in zip("ABCDEFGHIJKLMNOP", (16, 36, 8, 20, 12, 14, 11, 11, 12, 10, 10, 10, 11, 11, 14, 28)):

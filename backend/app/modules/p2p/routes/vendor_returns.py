@@ -26,7 +26,9 @@ from app.modules.p2p.routes.goods_receipts import (
     net_accepted,
 )
 from app.modules.store.services.plant_access import ensure_location_allowed
+from app.modules.store.services.stock_values import sees_stock_values
 from app.modules.p2p.schemas.vendor_return import P2PVendorReturnCreate, P2PVendorReturnResponse
+from app.modules.p2p.pricing import PRICE_FIELDS, sees_prices_strict, strip_prices
 from app.modules.p2p.service import generate_rtv_number
 from app.modules.store.models.item import StoreItem
 from app.modules.store.models.location import StoreLocation
@@ -56,6 +58,17 @@ def _to_response(db: Session, rtv: P2PVendorReturn) -> P2PVendorReturnResponse:
         u = db.get(User, rtv.created_by_id)
         resp.created_by_name = (u.name or u.email) if u else None
     return resp
+
+
+_RTV_PRICE_FIELDS = PRICE_FIELDS | {"unit_rate"}
+
+
+def _masked(user: User, resp):
+    """The return carries the PO rate and value: blank them unless the user sees Procurement > Purchase orders
+    prices or Store's stock values. Response only; a store keeper who may not see rates still returns goods."""
+    if sees_prices_strict(user, "purchase_orders") or sees_stock_values(user):
+        return resp
+    return strip_prices(resp, _RTV_PRICE_FIELDS)
 
 
 def _has_quality_lot(db: Session, line: P2PGoodsReceiptItem) -> str | None:
@@ -148,7 +161,7 @@ async def list_vendor_returns(
             _ensure_grn_plant(db, user, grn)
         except HTTPException:
             continue
-        rows.append(_to_response(db, rtv))
+        rows.append(_masked(user, _to_response(db, rtv)))
     return rows
 
 
@@ -158,7 +171,7 @@ async def get_vendor_return(rtv_id: int, db: Session = Depends(get_db), user: Us
     if not rtv:
         raise HTTPException(status_code=404, detail=f"Return to Vendor #{rtv_id} not found.")
     _ensure_grn_plant(db, user, _get_grn_or_404(db, rtv.goods_receipt_id, user=user))
-    return _to_response(db, rtv)
+    return _masked(user, _to_response(db, rtv))
 
 
 @router.post("", response_model=P2PVendorReturnResponse, status_code=201)
@@ -296,7 +309,7 @@ async def create_vendor_return(payload: P2PVendorReturnCreate, db: Session = Dep
                              f"(GRN '{grn.grn_number}', {reason_text}). {rtv.debit_note_message or ''}".strip())
     db.commit()
     db.refresh(rtv)
-    return _to_response(db, rtv)
+    return _masked(user, _to_response(db, rtv))
 
 
 def record_ncr_return(db: Session, ncr, user: User) -> P2PVendorReturn | None:

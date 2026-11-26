@@ -4,7 +4,7 @@ from datetime import date, datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
-from app.core.data_scope import apply_scope, ensure_in_scope
+from app.core.data_scope import apply_scope, ensure_in_scope, ensure_can_change
 from app.core.permissions import require_app_access, require_tab_access, require_tab_action
 from app.db.session import get_db
 from app.modules.hydraulic import access  # noqa: F401  (registers data scope / approval types)
@@ -181,6 +181,7 @@ async def cancel_service_record(
     _perm: User = Depends(_CAN_EDIT),
 ):
     rec = _get_or_404(db, record_id, _perm, lock=True)
+    ensure_can_change(db, _perm, rec, default="organization", action="cancel")
     _require_open(rec, "cancelled")
     rec.status = "cancelled"
     rec.cancel_reason = payload.reason.strip()
@@ -202,6 +203,7 @@ async def delete_service_record(
     # Close an open legacy job with Cancel instead. The body below is unreachable until HY-4 removes it.
     raise_retired("service records")
     rec = _get_or_404(db, record_id, _perm)
+    ensure_can_change(db, _perm, rec, default="organization", action="delete")
     if rec.status == "completed":
         raise HTTPException(status_code=409, detail=f"{rec.record_number} is completed — it's part of the system's service history and can't be deleted.")
     if any(p.issued_location_id for p in rec.parts):

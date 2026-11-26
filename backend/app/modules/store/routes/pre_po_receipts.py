@@ -34,7 +34,9 @@ from app.modules.store.models.pre_po_receipt import (
     STORE_PRE_PO_STATUSES, StoreItemVendorName, StorePrePoReceipt, StorePrePoReceiptItem, bill_name_key,
 )
 from app.modules.store.schemas.pre_po_receipt import PrePoReceiptCancel, PrePoReceiptCreate, PrePoReceiptResponse
+from app.modules.p2p.pricing import strip_prices
 from app.modules.store.services.plant_access import ensure_location_allowed, visible_location_ids
+from app.modules.store.services.stock_values import sees_stock_values
 
 router = APIRouter(prefix="/store/pre-po-receipts", tags=["Store"])
 
@@ -48,6 +50,11 @@ _CANCEL_WHY = {
     "closed": "its PO was received in full, so it is closed.",
     "cancelled": "it is already cancelled.",
 }
+
+
+def _out(user: User, resp):
+    """The rate typed on a Before-PO line is a stock value: blank it for users without Store > Items > Stock value & rates."""
+    return resp if sees_stock_values(user) else strip_prices(resp, frozenset({"unit_rate"}))
 
 
 def _load(db: Session, receipt_id: int, user: User, lock: bool = False) -> StorePrePoReceipt:
@@ -164,7 +171,7 @@ async def list_pre_po_receipts(
     allowed = visible_location_ids(db, user)
     if allowed is not None:
         q = q.filter((StorePrePoReceipt.store_location_id.is_(None)) | (StorePrePoReceipt.store_location_id.in_(allowed or {-1})))
-    return [receipt_to_response(db, r) for r in q.order_by(StorePrePoReceipt.receipt_number.asc()).limit(limit).all()]
+    return [_out(user, receipt_to_response(db, r)) for r in q.order_by(StorePrePoReceipt.receipt_number.asc()).limit(limit).all()]
 
 
 @router.post("", response_model=PrePoReceiptResponse)
@@ -248,7 +255,7 @@ async def create_pre_po_receipt(
     notify_receipt_recorded(db, receipt, user)
     db.commit()
     db.refresh(receipt)
-    return receipt_to_response(db, receipt)
+    return _out(user, receipt_to_response(db, receipt))
 
 
 @router.get("/{receipt_id}", response_model=PrePoReceiptResponse)
@@ -258,7 +265,7 @@ async def get_pre_po_receipt(
     user: User = Depends(require_tab_access("store", "grn")),
     _feat: User = Depends(require_feature_action("store", "grn", "before_po", "view")),  # Before PO tab
 ):
-    return receipt_to_response(db, _load(db, receipt_id, user))
+    return _out(user, receipt_to_response(db, _load(db, receipt_id, user)))
 
 
 @router.post("/{receipt_id}/cancel", response_model=PrePoReceiptResponse)
@@ -284,7 +291,7 @@ async def cancel_pre_po_receipt(
     cancel_requisition_for_receipt(db, receipt, user, payload.reason)
     db.commit()
     db.refresh(receipt)
-    return receipt_to_response(db, receipt)
+    return _out(user, receipt_to_response(db, receipt))
 
 
 @router.post("/{receipt_id}/attachments", response_model=PrePoReceiptResponse)
@@ -301,7 +308,7 @@ async def attach_file_to_pre_po_receipt(
     await save_attachment(db, receipt, user, file, doc_type)
     db.commit()
     db.refresh(receipt)
-    return receipt_to_response(db, receipt)
+    return _out(user, receipt_to_response(db, receipt))
 
 
 @router.get("/{receipt_id}/attachments/{attachment_id}/content")
@@ -337,4 +344,4 @@ async def delete_pre_po_receipt_attachment(
     receipt.attachments.remove(att)
     db.commit()
     db.refresh(receipt)
-    return receipt_to_response(db, receipt)
+    return _out(user, receipt_to_response(db, receipt))

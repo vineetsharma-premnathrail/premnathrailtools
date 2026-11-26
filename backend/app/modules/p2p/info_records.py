@@ -13,6 +13,7 @@ from fastapi import HTTPException
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from app.core.data_scope import apply_scope
 from app.modules.accounts.models.vendor import Vendor
 from app.modules.accounts.models.vendor_catalog_item import VendorCatalogItem
 from app.modules.p2p.models.p2p_request import P2PRequest
@@ -36,16 +37,17 @@ def info_record(db: Session, vendor_id: int | None, store_item_id: int | None, o
     return next((r for r in rows if _valid_on(r, on)), None)
 
 
-def default_price(db: Session, vendor_id: int | None, store_item_id: int | None, on: date | None = None) -> float | None:
+def default_price(db: Session, vendor_id: int | None, store_item_id: int | None, on: date | None = None, user=None) -> float | None:
     """ME21N price proposal: the valid info record's price, else the last
     released PO price for this vendor + item (read from the POs themselves,
-    so POs released before info records existed count too)."""
+    so POs released before info records existed count too). With `user` the PO history is limited
+    to the POs that user's Procurement data scope covers (the HTTP lookup passes it)."""
     rec = info_record(db, vendor_id, store_item_id, on)
     if rec is not None and rec.unit_price is not None:
         return rec.unit_price
     if not vendor_id or not store_item_id:
         return None
-    last = price_history(db, store_item_id, vendor_id, limit=1)
+    last = price_history(db, store_item_id, vendor_id, limit=1, user=user)
     return last[0]["unit_price"] if last else (rec.last_po_price if rec is not None else None)
 
 
@@ -118,10 +120,15 @@ def released_po_lines_query(db: Session):
             .filter(P2PPurchaseOrder.status.in_(("issued", "acknowledged", "partially_fulfilled", "fulfilled"))))
 
 
-def price_history(db: Session, store_item_id: int, vendor_id: int | None = None, limit: int = 200) -> list[dict]:
+def price_history(db: Session, store_item_id: int, vendor_id: int | None = None, limit: int = 200, user=None) -> list[dict]:
+    """Released PO prices of an item, newest first. With `user` the rows are limited to the POs the
+    user's Procurement data scope covers (the item-rate lookups pass it); without it every released
+    PO counts (internal callers: PO approval, quotation compare, default price)."""
     from app.modules.p2p.po_split import po_is_released
 
     q = released_po_lines_query(db).filter(P2PPurchaseOrderItem.store_item_id == store_item_id)
+    if user is not None:
+        q = apply_scope(q, user, P2PPurchaseOrder, db)
     if vendor_id:
         q = q.filter(P2PPurchaseOrder.vendor_id == vendor_id)
     rows = q.order_by(P2PPurchaseOrder.po_date.desc(), P2PPurchaseOrder.id.desc()).limit(limit * 2).all()
@@ -140,10 +147,10 @@ def price_history(db: Session, store_item_id: int, vendor_id: int | None = None,
     return out
 
 
-def last_po_price(db: Session, store_item_id: int | None) -> dict | None:
+def last_po_price(db: Session, store_item_id: int | None, user=None) -> dict | None:
     if not store_item_id:
         return None
-    rows = price_history(db, store_item_id, limit=1)
+    rows = price_history(db, store_item_id, limit=1, user=user)
     return rows[0] if rows else None
 
 
@@ -176,7 +183,7 @@ def _vendor_key(vendor_id: int | None, vendor_name: str | None) -> str:
     return f"id:{vendor_id}" if vendor_id else f"name:{(vendor_name or '').strip().lower()}"
 
 
-def item_overview(db: Session, store_item_id: int) -> dict:
+def item_overview(db: Session, store_item_id: int, user=None) -> dict:
     """"Who supplies this item, at what rate, and what did we last pay" —
     built live from released POs, received quotations, rate contracts (info
     records) and the source list, so nothing has to be typed in first. One
@@ -194,7 +201,7 @@ def item_overview(db: Session, store_item_id: int) -> dict:
                        "po_count": 0, "last_quote": None, "contract": None, "record_id": None, "source": None}
         return rows[k]
 
-    history = price_history(db, store_item_id, limit=500)
+    history = price_history(db, store_item_id, limit=500, user=user)
     for h in history:  # newest first
         r = row(h["vendor_id"], h["vendor_name"])
         r["po_count"] += 1
@@ -204,8 +211,10 @@ def item_overview(db: Session, store_item_id: int) -> dict:
     quotes = (db.query(VendorQuotationItem, VendorQuotation, RFQ)
               .join(VendorQuotation, VendorQuotation.id == VendorQuotationItem.vendor_quotation_id)
               .join(RFQ, RFQ.id == VendorQuotation.rfq_id)
-              .filter(VendorQuotationItem.store_item_id == store_item_id)
-              .order_by(VendorQuotation.submitted_at.desc().nullslast(), VendorQuotation.id.desc()).all())
+              .filter(VendorQuotationItem.store_item_id == store_item_id))
+    if user is not None:
+        quotes = apply_scope(quotes, user, RFQ, db)
+    quotes = quotes.order_by(VendorQuotation.submitted_at.desc().nullslast(), VendorQuotation.id.desc()).all()
     for qi, vq, rfq in quotes:
         r = row(vq.vendor_id, vq.vendor_name)
         if r["last_quote"] is not None:

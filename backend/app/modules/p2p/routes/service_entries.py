@@ -50,7 +50,8 @@ def _get_po(db: Session, po_id: int, user: User, for_update: bool = False) -> P2
 
 
 def _get_entry(db: Session, entry_id: int, user: User) -> tuple[P2PServiceEntry, P2PPurchaseOrder]:
-    entry = db.query(P2PServiceEntry).filter(P2PServiceEntry.id == entry_id).first()
+    # Row lock first (accept / cancel race on the status check), then the PO's.
+    entry = db.query(P2PServiceEntry).filter(P2PServiceEntry.id == entry_id).with_for_update().first()
     if not entry:
         raise HTTPException(status_code=404, detail=f"Service entry #{entry_id} not found.")
     po = _get_po(db, entry.purchase_order_id, user, for_update=True)
@@ -157,6 +158,10 @@ async def accept_service_entry(entry_id: int, db: Session = Depends(get_db), use
     entry, po = _get_entry(db, entry_id, user)
     if entry.status != "draft":
         raise HTTPException(status_code=409, detail=f"Service entry {entry.ses_number} is already {entry.status}.")
+    if entry.created_by_id is not None and entry.created_by_id == user.id:
+        raise HTTPException(status_code=403, detail=(
+            f"You recorded service entry {entry.ses_number} yourself, so you can't also accept it. "
+            "Ask another user who holds Approve on Purchase orders > Service entries to accept it."))
     entry.status = "accepted"
     entry.accepted_by_id = user.id
     entry.accepted_at = datetime.now(timezone.utc).replace(tzinfo=None)

@@ -122,8 +122,13 @@ def test_statement_import_auto_match_book_and_complete(tr):
     with pytest.raises(ValueError, match="still unmatched"):
         service.complete_bank_reconciliation(db, bank_reconciliation_id=recon.id, completed_by_id=tr["checker"].id)
     db.rollback()
-    v = bank_statements.book_line(db, line_id=lines[118].id, kind="bank_charges", gl_account_id=None, cost_center_id=None,
+    # BIZ-5: the uploader of the statement can't book its lines - another finance user does (test updated 2026-11-26).
+    with pytest.raises(PermissionError, match="uploaded this bank statement"):
+        bank_statements.book_line(db, line_id=lines[118].id, kind="bank_charges", gl_account_id=None, cost_center_id=None,
                                   narration=None, user_id=tr["checker"].id)
+    db.rollback()
+    v = bank_statements.book_line(db, line_id=lines[118].id, kind="bank_charges", gl_account_id=None, cost_center_id=None,
+                                  narration=None, user_id=tr["maker"].id)
     db.commit()
     assert v.payment_number.startswith("PV/") and v.reconciliation_status == "reconciled"
     assert account_balance(db, tr["gl"]["5510"].id, date(2026, 8, 31)) == 118

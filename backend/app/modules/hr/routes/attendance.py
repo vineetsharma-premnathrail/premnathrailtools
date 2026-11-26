@@ -13,10 +13,12 @@ from fastapi.responses import Response
 from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 
+from app.core.reporting.xlsx import safe_row
 from app.core.audit import record_audit
 from app.core.data_scope import apply_scope
 from app.modules.hr.services import approvals as hr_approvals
 from app.core.sequential_id import next_sequential_id
+from app.core.import_limits import read_import_upload
 from app.db.session import get_db
 from app.modules.main.models.user import User
 from app.modules.main.routes.auth import get_current_user
@@ -424,9 +426,7 @@ async def import_attendance(
     name = (file.filename or "").lower()
     if not name.endswith(".csv"):
         raise HTTPException(status_code=400, detail=f"'{file.filename}' isn't a CSV file. Save the sheet as CSV (Comma delimited) and upload that — download the template to see the columns.")
-    content = await file.read()
-    if len(content) > 5 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail="The CSV is larger than 5 MB. Split it into smaller files (e.g. one month per file) and import each.")
+    content = await read_import_upload(file, limit=5 * 1024 * 1024)  # refused while reading; split by month if it trips
     headers, rows = read_csv(content)
     missing = [h for h in ("date", "status") if h not in headers]
     if missing or not ({"email", "employee_code"} & set(headers)):
@@ -585,7 +585,7 @@ async def export_summary(
     cols = ["present", "absent", "half_day", "on_leave", "on_duty", "work_from_home", "holiday", "weekly_off", "unmarked", "late_days", "present_equivalent"]
     w.writerow(["Employee", "Email", "Employee code", "Department", "Plant", *[STATUS_LABELS.get(c, c.replace("_", " ").title()) for c in cols]])
     for it in data["items"]:
-        w.writerow([it["user_name"], it["user_email"], it["employee_code"] or "", it["department_name"] or "", it["branch_name"] or "", *[it[c] for c in cols]])
+        w.writerow(safe_row([it["user_name"], it["user_email"], it["employee_code"] or "", it["department_name"] or "", it["branch_name"] or "", *[it[c] for c in cols]]))
     fname = f"attendance_summary_{data['year']}_{data['month']:02d}.csv"
     return Response(content=buf.getvalue(), media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
 

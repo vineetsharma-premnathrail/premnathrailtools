@@ -26,10 +26,11 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import func
 from sqlalchemy.orm import Session, selectinload
 
-from app.core.data_scope import apply_scope
+from app.core.data_scope import apply_scope, ensure_in_scope
 from app.core.permissions import GRANT_HINT, ensure_feature_action, require_tab_access, require_tab_action
 import app.modules.p2p.access  # noqa: F401 — registers the Procurement data scopes
 from app.modules.p2p.pricing import mask_for, sees_prices
+from app.core.reporting.xlsx import safe_row
 from app.db.session import get_db
 from app.modules.main.models.user import User
 from app.modules.main.routes.auth import get_current_user
@@ -125,18 +126,22 @@ def item_lines(db: Session, pairs: list[tuple[P2PPurchaseOrderItem, P2PPurchaseO
 
 def open_items(db: Session, *, vendor_id: int | None = None, vendor_name: str | None = None, store_item_id: int | None = None,
                po_number: str | None = None, overdue_only: bool = False, open_only: bool = True, released_only: bool = True,
-               date_from: date | None = None, date_to: date | None = None, today: date | None = None) -> list[dict]:
+               date_from: date | None = None, date_to: date | None = None, today: date | None = None, scope_user: User | None = None) -> list[dict]:
     """The line-level report. Only released POs (final approval given) count —
     a PO still in approval is not an order yet — and a short-closed or closed
     PO has no open balance: what the vendor never supplied is written off, so
     it leaves open qty / open value / overdue (`short_closed_qty` shows it).
-    `released_only=False` also lists POs that are not released (PO history)."""
+    `released_only=False` also lists POs that are not released (PO history).
+    `scope_user` narrows the POs to the Procurement data scope of that user (every
+    route passes it; internal callers that already checked the PO leave it None)."""
     from app.modules.p2p import po_tracking
 
     today = today or date.today()
     q = (db.query(P2PPurchaseOrderItem, P2PPurchaseOrder)
          .join(P2PPurchaseOrder, P2PPurchaseOrder.id == P2PPurchaseOrderItem.purchase_order_id)
          .filter(P2PPurchaseOrder.status.in_(_REPORT_PO_STATUSES)))
+    if scope_user is not None:
+        q = apply_scope(q, scope_user, P2PPurchaseOrder)
     if vendor_id is not None:
         q = q.filter(P2PPurchaseOrder.vendor_id == vendor_id)
     if vendor_name and vendor_name.strip():
@@ -195,8 +200,8 @@ def _parse(d: str | None, field: str) -> date | None:
         raise HTTPException(status_code=422, detail=f"'{d}' is not a valid {field.replace('_', ' ')} — use YYYY-MM-DD.")
 
 
-def _report(db, vendor_id, vendor_name, store_item_id, po_number, overdue_only, open_only, date_from, date_to) -> list[dict]:
-    return open_items(db, vendor_id=vendor_id, vendor_name=vendor_name, store_item_id=store_item_id, po_number=po_number,
+def _report(db, user, vendor_id, vendor_name, store_item_id, po_number, overdue_only, open_only, date_from, date_to) -> list[dict]:
+    return open_items(db, scope_user=user, vendor_id=vendor_id, vendor_name=vendor_name, store_item_id=store_item_id, po_number=po_number,
                       overdue_only=overdue_only, open_only=open_only, date_from=_parse(date_from, "date_from"),
                       date_to=_parse(date_to, "date_to"))
 
@@ -263,7 +268,7 @@ async def po_open_items(
     db: Session = Depends(get_db),
     _user: User = Depends(require_tab_access("p2p", "purchase_orders")),
 ):
-    rows = _report(db, vendor_id, vendor_name, store_item_id, po_number, overdue_only, open_only, date_from, date_to)
+    rows = _report(db, _user, vendor_id, vendor_name, store_item_id, po_number, overdue_only, open_only, date_from, date_to)
     return mask_for(_user, "purchase_orders", {
         "rows": rows,
         "by_vendor": _summary(rows, "vendor_id", "vendor_name"),
@@ -292,25 +297,25 @@ async def po_open_items_export(
             f"(p2p:purchase_orders.prices:view). Use the on-screen report instead. {GRANT_HINT}"))
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill
-    rows = _report(db, vendor_id, vendor_name, store_item_id, po_number, overdue_only, open_only, date_from, date_to)
+    rows = _report(db, _user, vendor_id, vendor_name, store_item_id, po_number, overdue_only, open_only, date_from, date_to)
     wb = Workbook()
     ws = wb.active
     ws.title = "PO lines"
     head = ["PO no.", "PO date", "PO stage", "PR no.", "Vendor", "Item code", "Item", "Unit", "Category", "Rate", "Ordered",
             "Received", "Rejected", "Returned", "Delivered (net)", "Invoiced", "To invoice", "Open qty", "Open value",
             "Expected delivery", "Days overdue"]
-    ws.append(head)
+    ws.append(safe_row(head))
     for r in rows:
-        ws.append([r["po_number"], r["po_date"], r["po_stage_label"], r["p2p_number"], r["vendor_name"], r["item_code"], r["item_name"],
+        ws.append(safe_row([r["po_number"], r["po_date"], r["po_stage_label"], r["p2p_number"], r["vendor_name"], r["item_code"], r["item_name"],
                    r["unit"], r["category"], r["unit_price"], r["ordered_qty"], r["received_qty"], r["rejected_qty"], r["returned_qty"],
                    r["delivered_qty"], r["invoiced_qty"], r["to_invoice_qty"], r["open_qty"], r["open_value"],
-                   r["expected_delivery"], r["days_overdue"]])
+                   r["expected_delivery"], r["days_overdue"]]))
     for sheet_name, data, key in (("By vendor", _summary(rows, "vendor_id", "vendor_name"), "vendor_name"),
                                   ("By item", _summary(rows, "store_item_id", "item_name"), "item_name")):
         s = wb.create_sheet(sheet_name)
         s.append(["Vendor" if key == "vendor_name" else "Item", "Lines", "Open qty", "Open value", "Overdue lines", "Max days overdue"])
         for d in data:
-            s.append([d[key], d["lines"], d["open_qty"], d["open_value"], d["overdue_lines"], d["max_days_overdue"]])
+            s.append(safe_row([d[key], d["lines"], d["open_qty"], d["open_value"], d["overdue_lines"], d["max_days_overdue"]]))
     for sheet in wb.worksheets:
         for c in sheet[1]:
             c.font = Font(bold=True)
@@ -333,6 +338,7 @@ async def po_history(po_id: int, db: Session = Depends(get_db), _user: User = De
     po = db.query(P2PPurchaseOrder).options(selectinload(P2PPurchaseOrder.items)).filter(P2PPurchaseOrder.id == po_id).first()
     if not po:
         raise HTTPException(status_code=404, detail=f"Purchase order #{po_id} not found — it may have been deleted. Reload the list.")
+    ensure_in_scope(db, _user, po)  # another buyer's PO is outside this user's Procurement data scope
     ids = [i.id for i in po.items]
     grns = _grn_lines_by_po_item(db, ids)
     from app.modules.accounts.models.vendor_invoice import VendorInvoice, VendorInvoiceLine

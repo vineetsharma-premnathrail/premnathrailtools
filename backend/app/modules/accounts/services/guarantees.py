@@ -191,7 +191,7 @@ def submit(db: Session, bg: BankGuarantee, user: User) -> ApprovalRequest:
     bg.status = "submitted"
     db.flush()
     _event(db, bg, "submitted", date.today(), user.id, notes=f"{_who(user)} sent it for approval.")
-    req = submit_document(db, KEY_GUARANTEE, entity_id=bg.id, requester=user, title=f"Bank guarantee {label(bg)}",
+    req = submit_document(db, KEY_GUARANTEE, entity_id=bg.id, requester=user, maker_id=bg.created_by_id, title=f"Bank guarantee {label(bg)}",
                           reference=bg.bg_number, amount=bg.amount,
                           context={"instrument_type": bg.instrument_type, "margin_amount": bg.margin_amount})
     db.refresh(bg)

@@ -8,7 +8,8 @@ Permission tabs (Finance & Accounting › Outstanding group):
                        run dunning; edit = cancel a promise / letter, Word
     disputes           view; create = raise; edit = update / resolve
 A credit position and a release request are also open to the people the
-block stops — Sales › Sales Orders and Store › Issues viewers."""
+block stops — Store › Issues viewers — but only for the customer of the open
+sales order they dispatch against, and they list only their own releases."""
 from datetime import date
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
@@ -51,6 +52,44 @@ def _credit_viewer(user: User = Depends(get_current_user)) -> User:
     return user
 
 
+def _sees_all_credit(user: User) -> bool:
+    """Finance (Credit Management › View) and admins see every customer's position and every release; a Store › Issues
+    viewer only sees what their own dispatch needs (security review 2026-11-25, AZA-6)."""
+    return is_admin_user(user) or can_view_tab(user, "accounts", "credit_management")
+
+
+def _ensure_credit_customer(db: Session, user: User, customer_id: int, sales_order_id: int | None) -> None:
+    """For a Store viewer without the Finance tab: the customer must be one they already raised a release for, or the
+    customer of an OPEN sales order the dispatch is against that the user can reach — it was raised or owned by them, or
+    its plant is one of the plants of their Store data access (security review 2026-11-25, AZA-6 / M-3). Anyone else
+    needs Finance › Credit Management."""
+    if _sees_all_credit(user):
+        return
+    if db.query(AccountsCreditRelease.id).filter(AccountsCreditRelease.customer_id == customer_id,
+                                                 AccountsCreditRelease.requested_by_id == user.id).first():
+        return
+    if sales_order_id:
+        from app.modules.sales.models.order import SalesOrder
+        from app.modules.store.services.plant_access import user_plant_ids
+        so = db.query(SalesOrder).filter(SalesOrder.id == sales_order_id, SalesOrder.customer_id == customer_id,
+                                         SalesOrder.is_deleted == False,  # noqa: E712
+                                         SalesOrder.status.in_(credit_svc.OPEN_SO_STATUSES)).first()
+        if so is not None:
+            plants = user_plant_ids(db, user)
+            if user.id in (so.created_by_id, so.sales_owner_id) or plants is None or (so.branch_id is not None and so.branch_id in plants):
+                return
+            raise HTTPException(
+                status_code=403,
+                detail="This sales order belongs to a plant outside your Store data access (or has no plant set), so its customer's credit "
+                       "position is not shown to you. Ask an admin to widen your Store data access in Organization › Role & Permissions, "
+                       "or ask Finance for 'Finance › Outstanding › Credit Management › View'.")
+    raise HTTPException(
+        status_code=403,
+        detail="You can see a customer's credit position only for the open sales order your dispatch is against, or for a release you "
+               "asked for yourself. Open the dispatch from its sales order (the position then loads with sales_order_id), or ask Finance "
+               "for 'Finance › Outstanding › Credit Management › View' if you need every customer.")
+
+
 def _customer_names(db: Session, ids) -> dict[int, str]:
     from app.modules.crm.models.organization import Organization
     ids = {i for i in ids if i}
@@ -78,6 +117,7 @@ async def credit_position(customer_id: int, checkpoint: str = Query("so_confirma
                           db: Session = Depends(get_db), _user: User = Depends(_credit_viewer)):
     if checkpoint not in CREDIT_CHECKPOINTS:
         raise HTTPException(status_code=400, detail=f"checkpoint must be one of: {', '.join(CREDIT_CHECKPOINTS)}.")
+    _ensure_credit_customer(db, _user, customer_id, sales_order_id)
     so = None
     if sales_order_id:
         from app.modules.sales.models.order import SalesOrder
@@ -125,6 +165,8 @@ def _release_responses(db: Session, rels: list[AccountsCreditRelease]) -> list[A
 async def list_releases(status: str | None = Query(None), customer_id: int | None = Query(None), db: Session = Depends(get_db),
                         _user: User = Depends(_credit_viewer)):
     q = db.query(AccountsCreditRelease)
+    if not _sees_all_credit(_user):
+        q = q.filter(AccountsCreditRelease.requested_by_id == _user.id)  # Store viewers: their own requests only
     if status:
         q = q.filter(AccountsCreditRelease.status == status)
     if customer_id:
@@ -136,6 +178,7 @@ async def list_releases(status: str | None = Query(None), customer_id: int | Non
 async def request_release(payload: AccountsCreditReleaseCreate, background_tasks: BackgroundTasks, db: Session = Depends(get_db),
                           user: User = Depends(_credit_viewer)):
     from app.modules.organization.services import approval_engine as engine
+    _ensure_credit_customer(db, user, payload.customer_id, payload.sales_order_id)
     with service_errors(db):
         rel = credit_svc.request_release(db, customer_id=payload.customer_id, checkpoint=payload.checkpoint,
                                          sales_order_id=payload.sales_order_id, reason=payload.reason, user_id=user.id)
@@ -304,8 +347,14 @@ async def letter_pdf(letter_id: int, db: Session = Depends(get_db), user: User =
     def render() -> bytes:
         try:
             return render_pdf(spec, f"Generated {datetime.now():%d-%m-%Y %H:%M} by {who(user)} from the Premnath Rail portal.")
-        except Exception as e:  # noqa: BLE001 — surface the real reason
-            raise HTTPException(status_code=500, detail=f"Couldn't build the reminder letter PDF: {e}")
+        except Exception:  # noqa: BLE001 — the detail goes to the log, the user gets a reference (LOG-2)
+            import logging
+            import uuid
+            ref = uuid.uuid4().hex[:8]
+            logging.getLogger(__name__).exception("Reminder letter PDF failed (letter %s, ref %s)", letter.letter_number, ref)
+            raise HTTPException(status_code=500, detail=(
+                f"Couldn't build the PDF of reminder letter {letter.letter_number}. Try again in a minute, or open the Word version "
+                f"of the letter instead. If it keeps failing, give the administrator reference {ref} - the cause is in the server log."))
 
     md = racc.managed_documents
     pdf = await md.pdf_of_record(db, racc.ET_DUNNING_LETTER, letter.id, 0, render=render) if md else render()

@@ -20,6 +20,7 @@ from app.core import visibility
 from app.core.data_scope import apply_scope
 from app.core.permission_registry import can_view_tab
 from app.core.pew_numbers import normalise_serial
+from app.core.import_limits import read_import_upload
 from app.db.session import get_db
 from app.modules.erp.importing import (
     check_rows, csv_template, enum_label, norm_key, parse_bool, parse_choice, parse_date, read_rows,
@@ -123,7 +124,7 @@ async def import_projects(
             "Your role limits the Operational Status of machines, so a bulk import isn't available to you — add them "
             "with + Create Project, or ask an admin to widen it in Organization › Role & Permissions › Project Management "
             "› All Projects › Visibility."))
-    rows = read_rows(file.filename, await file.read())
+    rows = read_rows(file.filename, await read_import_upload(file))
     check_rows(rows, ["serial_number"])
 
     # Identity lookups over every machine, Recycle Bin included — a serial

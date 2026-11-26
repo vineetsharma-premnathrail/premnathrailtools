@@ -11,11 +11,14 @@ import csv
 import io
 import re
 from datetime import date, datetime, timezone
+from itertools import islice
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
+
+from app.core.import_limits import check_import_bytes, row_limit, too_many_rows_message
 
 MAX_ROWS = 5000
 
@@ -81,13 +84,14 @@ def read_rows(filename: str, raw: bytes) -> list[dict]:
     """Rows as {normalised header: cell}. Excel dates stay `datetime`, every
     other cell is a stripped string ('' when blank)."""
     name = (filename or "").lower()
+    check_import_bytes(raw, filename)  # 10 MB cap + unpacked-size check, before anything is parsed
     if name.endswith((".xlsx", ".xlsm")):
         from openpyxl import load_workbook
         try:
             ws = load_workbook(io.BytesIO(raw), read_only=True, data_only=True).active
         except Exception:
             raise HTTPException(status_code=422, detail="Could not open the Excel file — save it as .xlsx (or CSV) and try again.")
-        rows = list(ws.iter_rows(values_only=True))
+        rows = list(islice(ws.iter_rows(values_only=True), row_limit(MAX_ROWS)))  # header + MAX_ROWS + 1, then stop
         if not rows:
             return []
         headers = [norm_header(h) for h in rows[0]]
@@ -112,14 +116,14 @@ def read_rows(filename: str, raw: bytes) -> list[dict]:
     except UnicodeDecodeError:
         raise HTTPException(status_code=422, detail="Could not read the file as UTF-8 text — save it as CSV (UTF-8) from Excel and try again.")
     reader = csv.DictReader(io.StringIO(text))
-    return [{norm_header(k): (v or "").strip() for k, v in r.items() if k} for r in reader]
+    return [{norm_header(k): (v or "").strip() for k, v in r.items() if k} for r in islice(reader, MAX_ROWS + 1)]
 
 
 def check_rows(rows: list[dict], required: list[str]) -> None:
     if not rows:
         raise HTTPException(status_code=422, detail="The file has no data rows — fill in at least one row under the header row.")
     if len(rows) > MAX_ROWS:
-        raise HTTPException(status_code=422, detail=f"The file has {len(rows)} rows — import at most {MAX_ROWS} at a time by splitting it.")
+        raise HTTPException(status_code=422, detail=too_many_rows_message(MAX_ROWS))
     missing = [c for c in required if c not in rows[0]]
     if missing:
         raise HTTPException(status_code=422, detail=f"Missing the {', '.join(missing)} column(s) — download the template and keep its header row.")

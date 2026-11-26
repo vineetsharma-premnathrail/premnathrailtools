@@ -9,6 +9,32 @@ from app.auth.microsoft import get_app_graph_token
 
 _log = logging.getLogger(__name__)
 
+# Graph answers can carry tenant ids, request ids and internal paths. They go to the log only; the
+# client gets a fixed reason chosen from the status code, plus what to do about it.
+_GRAPH_REASONS = {
+    400: "SharePoint rejected the request (the file name or folder is not acceptable to it). Rename the file and try again",
+    401: "the portal's SharePoint connection was refused. Ask IT to check the portal's SharePoint sign-in",
+    403: "the portal's SharePoint connection has no permission for this site or folder. Ask IT to check the portal's SharePoint access",
+    404: "the folder or file was not found in SharePoint. It may have been moved or deleted there",
+    409: "SharePoint reports a name conflict or the file is in use. Try again with a different file name",
+    413: "SharePoint says the file is too large",
+    423: "the file is locked in SharePoint. Ask the person editing it to close it, then try again",
+    429: "SharePoint is rate-limiting requests. Wait a minute and try again",
+    503: "SharePoint is busy. Try again in a minute",
+}
+
+
+def _graph_error(action: str, response) -> HTTPException:
+    """502 with a real reason for a failed Graph call. The raw response body is logged, never returned."""
+    code = getattr(response, "status_code", 0)
+    try:
+        body = (response.text or "")[:500]
+    except Exception:
+        body = ""
+    _log.warning("SharePoint call failed (%s) while trying to %s: %s", code, action[:200], body)
+    reason = _GRAPH_REASONS.get(code) or "SharePoint did not accept the request. Try again in a minute; if it keeps failing, ask IT to check the portal's SharePoint connection"
+    return HTTPException(status_code=502, detail=f"{action}: {reason} (SharePoint status {code}).")
+
 
 class _InMemoryUploadFile:
     """Minimal UploadFile stand-in for server-generated files (e.g. a report built
@@ -200,13 +226,13 @@ async def _start_large_upload_session(site_id: str, folder_path: str, filename: 
 
     token = await get_app_graph_token()
     headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
-    body = {"item": {"@microsoft.graph.conflictBehavior": "replace"}}
+    body = {"item": {"@microsoft.graph.conflictBehavior": "rename"}}  # never overwrite another user's file of the same name
 
     async with httpx.AsyncClient(timeout=120) as client:
         response = await client.post(session_url, headers=headers, json=body)
 
     if response.status_code not in (200, 201):
-        raise HTTPException(status_code=502, detail=f"Unable to create upload session for {filename}: {response.text}")
+        raise _graph_error(f"Unable to create upload session for {filename}", response)
 
     upload_url = response.json().get("uploadUrl")
     if not upload_url:
@@ -234,7 +260,7 @@ async def _upload_large_file(upload_url: str, upload_file: UploadFile, size: int
             }
             response = await client.put(upload_url, headers=headers, content=chunk)
             if response.status_code not in (200, 201, 202):
-                raise HTTPException(status_code=502, detail=f"SharePoint upload failed for {filename} at chunk {start}-{end}: {response.text}")
+                raise _graph_error(f"SharePoint upload failed for {filename} at chunk {start}-{end}", response)
             if response.status_code in (200, 201):
                 return response.json()
             position = end + 1
@@ -252,7 +278,7 @@ async def upload_file_to_sharepoint(site_id: str, folder_path: str, upload_file:
     token = await get_app_graph_token()
 
     if file_size <= SIMPLE_UPLOAD_LIMIT:
-        upload_url = f"{GRAPH_API}/sites/{site_id}/drive/root:/{encoded_path}/{_encode_path_segment(filename)}:/content"
+        upload_url = f"{GRAPH_API}/sites/{site_id}/drive/root:/{encoded_path}/{_encode_path_segment(filename)}:/content?@microsoft.graph.conflictBehavior=rename"
         headers = {
             "Authorization": f"Bearer {token}",
             "Content-Type": upload_file.content_type or "application/octet-stream",
@@ -263,15 +289,17 @@ async def upload_file_to_sharepoint(site_id: str, folder_path: str, upload_file:
         async with httpx.AsyncClient(timeout=120) as client:
             response = await client.put(upload_url, headers=headers, content=content)
         if response.status_code not in (200, 201):
-            raise HTTPException(status_code=502, detail=f"SharePoint upload failed for {filename}: {response.text}")
+            raise _graph_error(f"SharePoint upload failed for {filename}", response)
         data = response.json()
     else:
         upload_session_url = await _start_large_upload_session(site_id, folder_path, filename)
         data = await _upload_large_file(upload_session_url, upload_file, file_size)
 
+    # With conflictBehavior=rename SharePoint may have stored "name (1).pdf": keep the name it returned.
+    stored_name = data.get("name") or filename
     return {
-        "name": data.get("name", filename),
-        "path": f"{folder_path}/{filename}",
+        "name": stored_name,
+        "path": f"{folder_path}/{stored_name}",
         "webUrl": data.get("webUrl"),
         "size": file_size,
         "item_id": data.get("id"),
@@ -292,7 +320,7 @@ async def delete_file_from_sharepoint(site_id: str, file_path: str) -> None:
         response = await client.delete(delete_url, headers={"Authorization": f"Bearer {token}"})
 
     if response.status_code not in (200, 204):
-        raise HTTPException(status_code=502, detail=f"SharePoint delete failed for {file_path}: {response.text}")
+        raise _graph_error(f"SharePoint delete failed for {file_path}", response)
 
 
 async def download_file_content(site_id: str, file_path: str) -> tuple[bytes, str]:
@@ -434,7 +462,7 @@ async def create_upload_session(site_id: str, folder_path: str, filename: str) -
     async with httpx.AsyncClient(timeout=60) as client:
         response = await client.post(url, headers={"Authorization": f"Bearer {token}"}, json={"item": {"@microsoft.graph.conflictBehavior": "rename"}})
     if response.status_code not in (200, 201):
-        raise HTTPException(status_code=502, detail=f"SharePoint could not start the upload for {filename}: {response.text[:300]}")
+        raise _graph_error(f"SharePoint could not start the upload for {filename}", response)
     body = response.json()
     return {"upload_url": body["uploadUrl"], "expires_at": body.get("expirationDateTime")}
 
@@ -446,7 +474,7 @@ async def get_drive_item(site_id: str, item_id: str) -> dict:
     if response.status_code == 404:
         raise HTTPException(status_code=400, detail="The uploaded file was not found in SharePoint; the upload may not have finished. Try uploading it again.")
     if response.status_code != 200:
-        raise HTTPException(status_code=502, detail=f"Could not read the uploaded file from SharePoint: {response.text[:300]}")
+        raise _graph_error(f"Could not read the uploaded file from SharePoint", response)
     return response.json()
 
 
@@ -460,7 +488,7 @@ async def read_item_head(site_id: str, item_id: str, length: int = 16) -> bytes:
             headers={"Authorization": f"Bearer {token}", "Range": f"bytes=0-{length - 1}"},
         )
     if response.status_code not in (200, 206):
-        raise HTTPException(status_code=502, detail=f"Could not verify the uploaded file: {response.text[:200]}")
+        raise _graph_error(f"Could not verify the uploaded file", response)
     return response.content[:length]
 
 
@@ -514,7 +542,7 @@ async def get_download_url(site_id: str, file_path: str) -> str:
             headers={"Authorization": f"Bearer {token}"},
         )
     if response.status_code != 200:
-        raise HTTPException(status_code=502, detail=f"Could not get a download link for {file_path}: {response.text[:200]}")
+        raise _graph_error(f"Could not get a download link for {file_path}", response)
     url = response.json().get("@microsoft.graph.downloadUrl")
     if not url:
         raise HTTPException(status_code=502, detail=f"SharePoint returned no download link for {file_path}.")
@@ -543,7 +571,7 @@ async def replace_item_content(site_id: str, item_id: str, data: bytes, content_
     if response.status_code == 423:
         raise HTTPException(status_code=409, detail="The document is open and locked in Word right now. Ask the person editing it to close it (or wait a minute), then try again.")
     if response.status_code not in (200, 201):
-        raise HTTPException(status_code=502, detail=f"SharePoint could not save the new version: {response.text[:300]}")
+        raise _graph_error(f"SharePoint could not save the new version", response)
     return response.json()
 
 
@@ -559,9 +587,10 @@ async def grant_item_edit_access(site_id: str, item_id: str, email: str) -> None
             json={"recipients": [{"email": email}], "roles": ["write"], "requireSignIn": True, "sendInvitation": False},
         )
     if response.status_code not in (200, 201):
+        _log.warning("SharePoint invite failed (%s): %s", response.status_code, (response.text or "")[:500])
         raise HTTPException(
             status_code=502,
-            detail=f"Could not give {email} edit access in SharePoint ({response.status_code}). Check that this email is a Microsoft 365 account in the company tenant. Details: {response.text[:300]}",
+            detail=f"Could not give {email} edit access in SharePoint (status {response.status_code}). Check that this email is a Microsoft 365 account in the company tenant, then try again.",
         )
 
 
@@ -572,7 +601,7 @@ async def list_item_versions(site_id: str, item_id: str) -> list[dict]:
     async with httpx.AsyncClient(timeout=60) as client:
         response = await client.get(f"{_item_url(site_id, item_id)}/versions", headers={"Authorization": f"Bearer {token}"})
     if response.status_code != 200:
-        raise HTTPException(status_code=502, detail=f"Could not read the document's version history from SharePoint: {response.text[:300]}")
+        raise _graph_error(f"Could not read the document's version history from SharePoint", response)
     out = []
     for v in response.json().get("value", []):
         by = v.get("lastModifiedBy") or {}
@@ -601,7 +630,7 @@ async def download_item(site_id: str, item_id: str, as_pdf: bool = False) -> byt
         raise HTTPException(status_code=404, detail="The document file is missing from SharePoint — it may have been deleted there directly. Generate the document again.")
     if response.status_code != 200:
         what = "convert the document to PDF" if as_pdf else "download the document"
-        raise HTTPException(status_code=502, detail=f"SharePoint could not {what}: {response.text[:300]}")
+        raise _graph_error(f"SharePoint could not {what}", response)
     return response.content
 
 
@@ -616,5 +645,5 @@ async def download_item_version(site_id: str, item_id: str, version_id: str) -> 
             headers={"Authorization": f"Bearer {token}"},
         )
     if response.status_code != 200:
-        raise HTTPException(status_code=502, detail=f"SharePoint could not return version {version_id} of the document: {response.text[:300]}")
+        raise _graph_error(f"SharePoint could not return version {version_id} of the document", response)
     return response.content

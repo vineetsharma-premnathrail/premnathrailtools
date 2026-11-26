@@ -20,10 +20,11 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.notify_rules import fire_rule
-from app.core.permission_registry import can_view_tab
+from app.core.permission_registry import can_perform, can_view_tab
 from app.core.permissions import GRANT_HINT, ensure_can_delete, ensure_feature_action, require_tab_action
 from app.modules.p2p.pricing import mask_for, sees_prices
 from app.modules.main.routes.auth import get_current_user
+from app.core.import_limits import read_import_upload
 from app.db.session import get_db
 from app.modules.accounts.models.vendor import GST_REGISTRATION_TYPES, VENDOR_STATUSES, Vendor
 from app.modules.accounts.models.vendor_catalog_item import VendorCatalogItem
@@ -331,7 +332,7 @@ def vendor_import_template(_user: User = Depends(_import)):
 async def import_vendors(file: UploadFile = File(...), db: Session = Depends(get_db), user: User = Depends(_import)):
     """Adds new vendors; a row whose company name (or GSTIN) is already in the
     master is reported as existing and left unchanged."""
-    rows = _rekey(read_rows(file.filename, await file.read()), VENDOR_IMPORT_COLUMNS)
+    rows = _rekey(read_rows(file.filename, await read_import_upload(file)), VENDOR_IMPORT_COLUMNS)
     check_rows(rows, ["company_name"])
     existing_names = {norm_key(n) for (n,) in db.query(Vendor.name).all()}
     existing_gst = {g for (g,) in db.query(Vendor.gstin).filter(Vendor.gstin.isnot(None)).all()}
@@ -382,6 +383,10 @@ def update_vendor(vendor_id: int, payload: VendorPayload, db: Session = Depends(
     if "code" in data and not data["code"]:
         raise HTTPException(status_code=422, detail="Vendor code can't be blank.")
     _dup_check(db, data, exclude_id=v.id)
+    if v.status == "blocked" and "status" in data and data["status"] != "blocked" and not can_perform(user, "accounts", "vendors", "edit"):
+        raise HTTPException(status_code=403, detail=(
+            f"Vendor {v.name} is blocked (by Finance), and only Finance can lift the block. Ask someone with Accounts › Vendors › Edit "
+            "to change the status, or ask Finance why the vendor was blocked."))
     changed = [k for k, val in data.items() if getattr(v, k) != val]
     for k, val in data.items():
         setattr(v, k, val)
@@ -582,7 +587,7 @@ async def import_catalog(vendor_id: int, file: UploadFile = File(...), db: Sessi
     """Adds the vendor's items; an item with the same name + part code is updated in place (new price etc.)."""
     ensure_feature_action(user, "p2p", "vendors", "catalog", "import")
     v = _get(db, vendor_id)
-    rows = _rekey(read_rows(file.filename, await file.read()), CATALOG_COLUMNS)
+    rows = _rekey(read_rows(file.filename, await read_import_upload(file)), CATALOG_COLUMNS)
     check_rows(rows, ["item_name"])
     current = {(norm_key(c.item_name), norm_key(c.part_code)): c
                for c in db.query(VendorCatalogItem).filter(VendorCatalogItem.vendor_id == v.id).all()}

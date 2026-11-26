@@ -443,7 +443,7 @@ def get_tracker(
     """What is happening to this requisition, for the person who raised it and the people who work it: the PR's
     approval trail, then per line the buyer, RFQ, PO(s) with their approval (who, when), GRNs and the ordered /
     accepted / pending quantities. No prices or values; the vendor name only for people who may see PO commercials."""
-    pr = _get_pr_or_404(db, pr_id, user=user)  # data scope
+    pr = _get_pr_or_404(db, pr_id, user=user, read_only=True)  # data scope (Notify list may read)
     _check_view_access(pr, user)  # a draft stays private; the rest is for people on the requisition
     can_see_commercials = _can_see_po_commercials(pr, user) and _sees_pr_feature(user, "purchase_order", "view")
 

@@ -493,7 +493,41 @@ def load_active_user(db: Session, user_id: int, role: str) -> User:
     return u
 
 
-def validate_refs(db: Session, *, department_id=None, branch_id=None, designation_id=None, grade_id=None, manager_id=None, subject_user_id=None) -> None:
+def ensure_not_self_manager(db: Session, actor: User | None, manager_id: int | None, employee: User | int | None) -> None:
+    """A non-admin may not make themself someone's reporting manager: that person's leave / expense / document approvals
+    would come to the actor (same rule and wording as the Department route; security review 2026-11-25, M-2)."""
+    from app.core.permission_registry import is_admin_user
+
+    if not manager_id or actor is None or manager_id != actor.id or is_admin_user(actor):
+        return
+    emp = employee if isinstance(employee, User) else (db.get(User, employee) if employee else None)
+    if emp is not None and emp.reporting_manager_id == manager_id:
+        return  # already their manager: saving the form again is not a change
+    name = (emp.name or emp.email) if emp else "this employee"
+    raise HTTPException(
+        status_code=403,
+        detail=f"You cannot make yourself {name}'s reporting manager - their approvals would come to you. "
+               "Ask an admin or another user with HR > Employees 'Edit' to do it.",
+    )
+
+
+def ensure_not_self_handover(actor: User | None, handover_id: int | None) -> None:
+    """A non-admin may not name themself the handover person on an exit or move: the leaver's reportees,
+    department head slots and pending approvals would all move to the person doing the paperwork
+    (security review 2026-11-26, AZA-8)."""
+    from app.core.permission_registry import is_admin_user
+
+    if not handover_id or actor is None or handover_id != actor.id or is_admin_user(actor):
+        return
+    raise HTTPException(
+        status_code=403,
+        detail="You cannot name yourself the handover person - the reportees, head slots and pending approvals would all come to you. "
+               "Pick the successor or the employee's manager, or ask an admin to take the handover.",
+    )
+
+
+def validate_refs(db: Session, *, department_id=None, branch_id=None, designation_id=None, grade_id=None, manager_id=None, subject_user_id=None,
+                  actor: User | None = None) -> None:
     if department_id and not db.get(Department, department_id):
         raise HTTPException(status_code=400, detail=f"Department #{department_id} doesn't exist. Pick one from the list, or add it in Organization > Departments.")
     if branch_id and not db.get(Branch, branch_id):
@@ -513,6 +547,7 @@ def validate_refs(db: Session, *, department_id=None, branch_id=None, designatio
     if manager_id:
         if subject_user_id and manager_id == subject_user_id:
             raise HTTPException(status_code=400, detail="An employee can't be their own reporting manager. Pick a different manager.")
+        ensure_not_self_manager(db, actor, manager_id, subject_user_id)
         load_active_user(db, manager_id, "reporting manager")
 
 
@@ -599,7 +634,7 @@ def complete_joining(db: Session, event: HrLifecycleEvent, payload, actor: User)
             other = db.get(User, clash.user_id)
             raise HTTPException(status_code=409, detail=f"Employee code '{payload.employee_code}' is already used by {user_label(other)}. Enter a different code.")
     validate_refs(db, department_id=event.to_department_id, branch_id=event.to_branch_id, designation_id=event.to_designation_id,
-                  grade_id=event.to_grade_id, manager_id=event.to_manager_id, subject_user_id=user.id)
+                  grade_id=event.to_grade_id, manager_id=event.to_manager_id, subject_user_id=user.id, actor=actor)
 
     created = False
     if not profile:
@@ -744,7 +779,7 @@ def complete_move(db: Session, event: HrLifecycleEvent, payload, actor: User) ->
             detail="Nothing to apply — set at least one of the new department, plant, designation, grade or reporting manager on this event, then complete it.",
         )
     validate_refs(db, department_id=event.to_department_id, branch_id=event.to_branch_id, designation_id=event.to_designation_id,
-                  grade_id=event.to_grade_id, manager_id=event.to_manager_id, subject_user_id=user.id)
+                  grade_id=event.to_grade_id, manager_id=event.to_manager_id, subject_user_id=user.id, actor=actor)
     bad_flags = [f for f in payload.clear_head_flags if f not in HEAD_FLAGS]
     if bad_flags:
         raise HTTPException(status_code=400, detail=f"Unknown head flag(s) {', '.join(bad_flags)}. Use any of: {', '.join(HEAD_FLAGS)}.")
@@ -760,6 +795,7 @@ def complete_move(db: Session, event: HrLifecycleEvent, payload, actor: User) ->
             )
         if handover_id == user.id:
             raise HTTPException(status_code=400, detail="The successor can't be the same person who is moving. Pick someone else.")
+        ensure_not_self_handover(actor, handover_id)
         handover = load_active_user(db, handover_id, "successor")
         event.handover_to_id = handover.id
 
@@ -853,6 +889,7 @@ def complete_exit(db: Session, event: HrLifecycleEvent, payload, actor: User) ->
     if handover_id:
         if handover_id == user.id:
             raise HTTPException(status_code=400, detail="The handover person can't be the leaver themself. Pick their successor or manager.")
+        ensure_not_self_handover(actor, handover_id)
         handover = load_active_user(db, handover_id, "handover person")
         event.handover_to_id = handover.id
     if impact["needs_handover"] and not handover:
@@ -1141,7 +1178,7 @@ def schedule_event(db: Session, event: HrLifecycleEvent, payload, actor: User) -
                 detail="Nothing to apply — set at least one of the new department, plant, designation, grade or reporting manager on this event, then complete it.",
             )
         validate_refs(db, department_id=event.to_department_id, branch_id=event.to_branch_id, designation_id=event.to_designation_id,
-                      grade_id=event.to_grade_id, manager_id=event.to_manager_id, subject_user_id=event.user_id)
+                      grade_id=event.to_grade_id, manager_id=event.to_manager_id, subject_user_id=event.user_id, actor=actor)
         other = db.query(HrLifecycleEvent).filter(
             HrLifecycleEvent.user_id == event.user_id, HrLifecycleEvent.id != event.id,
             HrLifecycleEvent.event_type.in_(("transfer", "promotion")), HrLifecycleEvent.status == "scheduled",

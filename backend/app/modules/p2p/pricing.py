@@ -24,6 +24,13 @@ PRICE_FIELDS = frozenset({
     "amount", "value",  # PO history: invoice taxable amount, return value
 })
 
+# Landed-cost (PO delivery costs) figures: the PO rate, what it costs once freight etc. is loaded, and the
+# money split of a delivery cost. Masked by routes/landed_cost.py through mask_for(extra_fields=...).
+LANDED_COST_FIELDS = frozenset({
+    "po_rate", "landed_rate", "allocated", "total_planned", "value_to_stock", "value_to_consumption",
+    "allocated_amount", "basis_value",
+})
+
 # Tabs whose Edit holders enter the prices themselves.
 _EDITOR_TABS = {"rfq", "purchase_orders", "vendors"}
 
@@ -40,6 +47,16 @@ def sees_prices(user, tab: str) -> bool:
     return tab in _EDITOR_TABS and can_perform(user, "p2p", tab, "edit")
 
 
+def sees_prices_strict(user, tab: str) -> bool:
+    """Fail-closed twin of sees_prices(): True only when `user` holds View on
+    Procurement › `tab` AND its prices switch (or Edit on an editor tab). A caller
+    who reaches prices without the tab's View (Purchase desk lookup, another
+    tab's View) is NOT let through — use for cross-tab lookups."""
+    if not can_view_tab(user, "p2p", tab):
+        return False
+    return sees_prices(user, tab)
+
+
 def _nullable(annotation) -> bool:
     if annotation is None or annotation is type(None):
         return True
@@ -49,33 +66,34 @@ def _nullable(annotation) -> bool:
     return False
 
 
-def strip_prices(obj):
-    """Blank every PRICE_FIELDS value in `obj` (a pydantic model, dict or
-    list of them), in place, and return it. Model fields that can't be None
-    are left alone so the response schema stays valid."""
+def strip_prices(obj, fields: frozenset[str] = PRICE_FIELDS):
+    """Blank every `fields` (default PRICE_FIELDS) value in `obj` (a pydantic
+    model, dict or list of them), in place, and return it. Model fields that
+    can't be None are left alone so the response schema stays valid."""
     if isinstance(obj, list):
         for x in obj:
-            strip_prices(x)
+            strip_prices(x, fields)
     elif isinstance(obj, BaseModel):
-        fields = type(obj).model_fields
-        for name, f in fields.items():
+        # Keep `fields` (what to blank) apart from the model's own field list.
+        for name, f in type(obj).model_fields.items():
             val = getattr(obj, name, None)
-            if name in PRICE_FIELDS:
+            if name in fields:
                 if val is not None and _nullable(f.annotation):
                     setattr(obj, name, None)
             elif isinstance(val, (BaseModel, list, dict)):
-                strip_prices(val)
+                strip_prices(val, fields)
     elif isinstance(obj, dict):
         for k, val in obj.items():
-            if k in PRICE_FIELDS and isinstance(val, (int, float)) and not isinstance(val, bool):
+            if k in fields and isinstance(val, (int, float)) and not isinstance(val, bool):
                 obj[k] = None
-            elif k in ("old", "new") and obj.get("field") in PRICE_FIELDS:
+            elif k in ("old", "new") and obj.get("field") in fields:
                 obj[k] = None  # a PO amendment's price change
             elif isinstance(val, (BaseModel, list, dict)):
-                strip_prices(val)
+                strip_prices(val, fields)
     return obj
 
 
-def mask_for(user, tab: str, obj):
-    """`obj` with prices blanked when `user` may not see Procurement › `tab`'s prices."""
-    return obj if sees_prices(user, tab) else strip_prices(obj)
+def mask_for(user, tab: str, obj, extra_fields: frozenset[str] = frozenset()):
+    """`obj` with prices blanked when `user` may not see Procurement › `tab`'s
+    prices. `extra_fields` are blanked too (on top of PRICE_FIELDS)."""
+    return obj if sees_prices(user, tab) else strip_prices(obj, PRICE_FIELDS | extra_fields)

@@ -12,6 +12,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session, selectinload
 
+from app.core.file_headers import file_headers, media_type_for
 from app.core.config import settings
 from app.core.permissions import require_app_access, require_tab_action
 from app.db.session import get_db
@@ -198,6 +199,5 @@ async def download_stock_entry_attachment(entry_id: int, attachment_id: int, db:
     if not att:
         raise HTTPException(status_code=404, detail="Attachment not found — reload the entry.")
     content, content_type = await download_file_content(settings.SHAREPOINT_SITE_ID, att.file_path)
-    safe = att.file_name.replace('"', "")
-    return Response(content=content, media_type=att.content_type or content_type,
-                    headers={"Content-Disposition": f'inline; filename="{safe}"'})
+    return Response(content=content, media_type=media_type_for(att.file_name),
+                    headers=file_headers(att.file_name, default="attachment"))

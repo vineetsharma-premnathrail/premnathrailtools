@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { useRequireApp } from '@/hooks/useAuth'
 import { useCan } from '@/lib/permissions'
 import { apiClient, p2pApi, storeApi, usersApi, PrStockAvailability } from '@/lib/api'
-import { P2PPurposeMeta, P2PRequest, P2PRequestLineItemInput, StoreItem, StoreItemCategory } from '@/types'
+import { DirectoryUser, P2PPurposeMeta, P2PRequest, P2PRequestLineItemInput, StoreItem, StoreItemCategory } from '@/types'
 import SearchableSelect from '@/components/erp/SearchableSelect'
 import { itemOptionDetail } from '@/lib/itemOptions'
 import { matchesAllWords } from '@/lib/searchWords'
@@ -89,15 +89,38 @@ function GrowBox(props: React.TextareaHTMLAttributes<HTMLTextAreaElement>) {
 const oneLine = (v: string) => v.replace(/\r?\n/g, ' ')
 
 // Files for one item line (owner, 2026-11-18): drawing / photo / datasheet of that item.
-function LineFiles({ line, files, onChange }: { line: number; files: File[]; onChange: (f: File[]) => void }) {
+// 2026-11-23 (owner): files can be dropped on the cell, and several picked / dropped at once (up to 10 a line).
+const MAX_LINE_FILES = 10
+function LineFiles({ line, files, onChange, onRefused }: { line: number; files: File[]; onChange: (f: File[]) => void; onRefused: (msg: string) => void }) {
   const ref = useRef<HTMLInputElement>(null)
+  const [over, setOver] = useState(false)
+  const add = (list: FileList | null) => {
+    const all = Array.from(list || [])
+    if (!all.length) return
+    // A dropped folder (or an empty file) arrives as 0 bytes and could not be uploaded.
+    const empty = all.filter((f) => f.size === 0)
+    // The same file dropped twice (now or earlier) is kept once.
+    const fresh: File[] = []
+    for (const f of all) if (f.size > 0 && ![...files, ...fresh].some((g) => g.name === f.name && g.size === f.size)) fresh.push(f)
+    const room = Math.max(MAX_LINE_FILES - files.length, 0)
+    const notes: string[] = []
+    if (empty.length) notes.push(`${empty.map((f) => f.name).join(', ')} ${empty.length === 1 ? 'is' : 'are'} empty or a folder, so not added — drop the files inside the folder, not the folder itself.`)
+    if (fresh.length > room) notes.push(`Line ${line} can carry at most ${MAX_LINE_FILES} files — ${fresh.length - room} file(s) were not added. Remove a file, or put the rest in one ZIP / PDF.`)
+    if (notes.length) onRefused(notes.join(' '))
+    if (fresh.length && room) onChange([...files, ...fresh.slice(0, room)])
+  }
   return (
-    <div data-tour={line === 1 ? 'pr-new-item-files' : undefined} style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 96 }}>
-      <button type="button" onClick={() => ref.current?.click()} aria-label={`Attach files to line ${line}`} title="Drawing, photo or datasheet of this item"
-        style={{ ...sheetBtn('secondary', SHEET.INK), justifyContent: 'center' }}>
-        <SheetIcon name="clip" size={14} />{files.length ? `${files.length} file${files.length === 1 ? '' : 's'}` : 'Attach'}
+    <div data-tour={line === 1 ? 'pr-new-item-files' : undefined}
+      onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; setOver(true) } }}
+      onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false) }}
+      onDrop={(e) => { e.preventDefault(); setOver(false); add(e.dataTransfer.files) }}
+      style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 120, padding: 3, margin: -3, borderRadius: 10,
+        outline: over ? `1.5px dashed ${SHEET.BLUE}` : 'none', background: over ? '#eff6ff' : undefined }}>
+      <button type="button" onClick={() => ref.current?.click()} aria-label={`Attach files to line ${line} (or drop them here)`} title="Drawing, photo or datasheet of this item — click to pick, or drag files here"
+        style={{ ...sheetBtn('secondary', SHEET.INK), justifyContent: 'center', borderStyle: 'dashed' }}>
+        <SheetIcon name="clip" size={14} />{over ? 'Drop here' : files.length ? `${files.length} file${files.length === 1 ? '' : 's'} · Add` : 'Attach / drop'}
       </button>
-      <input ref={ref} type="file" multiple hidden onChange={(e) => { onChange([...files, ...Array.from(e.target.files || [])].slice(0, 10)); e.target.value = '' }} />
+      <input ref={ref} type="file" multiple hidden onChange={(e) => { add(e.target.files); e.target.value = '' }} />
       {files.map((f, i) => (
         <span key={`${f.name}-${i}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11.5, color: SHEET.BODY, maxWidth: 160 }}>
           <span title={f.name} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{f.name}</span>
@@ -113,7 +136,7 @@ const readCell: React.CSSProperties = { padding: '6px 8px', fontSize: 13, color:
 const th: React.CSSProperties = { position: 'sticky', top: 0, zIndex: 1, textAlign: 'left', padding: '8px 8px', fontSize: 11, fontWeight: 600, letterSpacing: '.03em', textTransform: 'uppercase', color: SHEET.MUTED, whiteSpace: 'nowrap', background: SHEET.SOFT, borderBottom: `1px solid ${SHEET.LINE}` }
 
 export default function NewP2PRequestPage() {
-  const { isAuthorized, isLoading } = useRequireApp('p2p')
+  const { user: me, isAuthorized, isLoading } = useRequireApp('p2p')
   const { can } = useCan()
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -228,6 +251,25 @@ export default function NewP2PRequestPage() {
   const [items, setItems] = useState<P2PRequestLineItemInput[]>([emptyItem()])
   // Files picked per item line (same order as `items`); uploaded against the saved line.
   const [lineFiles, setLineFiles] = useState<File[][]>([])
+  const [fileNotice, setFileNotice] = useState('')
+  // A file dropped beside a line's Files cell must not make the browser open it (and lose the form).
+  useEffect(() => {
+    const stop = (e: DragEvent) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault() }
+    window.addEventListener('dragover', stop)
+    window.addEventListener('drop', stop)
+    return () => { window.removeEventListener('dragover', stop); window.removeEventListener('drop', stop) }
+  }, [])
+  // Notify (owner, 2026-11-23): people of other departments told that this requisition was raised —
+  // for information only, they don't approve. They get a notification when it is submitted.
+  const [notifyIds, setNotifyIds] = useState<number[]>([])
+  const [people, setPeople] = useState<DirectoryUser[] | null>(null)
+  const [peopleError, setPeopleError] = useState('')
+  useEffect(() => {
+    if (!isAuthorized) return
+    usersApi.directory()
+      .then((all) => setPeople([...all].sort((a, b) => (a.department || '').localeCompare(b.department || '') || a.name.localeCompare(b.name))))
+      .catch((err) => setPeopleError(extractErrorMessages(err, 'The list of people could not be loaded.').join(' ')))
+  }, [isAuthorized])
 
   const [submitting, setSubmitting] = useState<'' | 'draft' | 'submit'>('')
   const [error, setError] = useState<string | string[]>('')
@@ -237,13 +279,14 @@ export default function NewP2PRequestPage() {
   // Off while editing and when the form is pre-filled from Store / Maintenance / MRP.
   const prefilled = !!searchParams.get('prefill') || !!searchParams.get('store_item_id')
   const draft = useFormDraft(editRef || prefilled || !metaLoaded || vis.preview ? null : 'p2p-pr-new',
-    { purpose, projectId, projectHeadId, acctKind, acctId, requiredDate, priority, remarks, items, lineFilters },
+    { purpose, projectId, projectHeadId, acctKind, acctId, requiredDate, priority, remarks, items, lineFilters, notifyIds },
     (d) => {
       setPurpose(d.purpose || ''); setProjectId(d.projectId || ''); setProjectHeadId(d.projectHeadId || ''); setAcctKind(d.acctKind || ''); setAcctId(d.acctId || '')
       setRequiredDate(d.requiredDate || ''); setPriority(normalizePriority(d.priority)); setRemarks(d.remarks || '')
       // For now every new line is typed by hand (owner, 2026-11-18): an older draft's empty picker line becomes a typed one.
       setItems(d.items?.length ? d.items.map((it: typeof d.items[number]) => (it.store_item_id ? it : { ...it, manual: true })) : [emptyItem()])
       setLineFilters(d.lineFilters?.length ? d.lineFilters : [{ type: '', category: '' }])
+      setNotifyIds(Array.isArray(d.notifyIds) ? d.notifyIds : [])
     })
 
   // Pre-fill from Store's "Raise P2P Request" low-stock action — see
@@ -333,6 +376,7 @@ export default function NewP2PRequestPage() {
         setRequiredDate(pr.required_date || '')
         setPriority(normalizePriority(pr.priority))
         setRemarks(pr.remarks || '')
+        setNotifyIds((pr.notify_people || []).map((p) => p.user_id))
         setItems(pr.items.length ? pr.items.map((it) => {
           // A line with no item code is a manual (typed) one: name + details back into their own boxes.
           const manual = !it.store_item_id && !!it.item_name
@@ -513,6 +557,7 @@ export default function NewP2PRequestPage() {
         required_date: requiredDate || undefined,
         priority,
         remarks: remarks || undefined,
+        notify_user_ids: notifyIds,
         items: items.map((it, idx) => ({ it, idx }))
           .filter(({ it }) => !asDraft || it.store_item_id || ((it.item_name || '').trim()))
           .map(({ it, idx }) => ({
@@ -616,6 +661,7 @@ export default function NewP2PRequestPage() {
         </button>
       </>}>
       <MessageDialog open={!!error} variant="error" title="Cannot Save Request" message={error} onClose={closeError} />
+      <MessageDialog open={!!fileNotice} variant="warning" title="Some Files Not Added" message={fileNotice} onClose={() => setFileNotice('')} />
       {draft.restored && <div style={{ padding: '16px 24px 0' }}><DraftBanner draft={draft} style={{ marginBottom: 0 }} /></div>}
       <MessageDialog
         open={!!uploadWarning}
@@ -713,6 +759,37 @@ export default function NewP2PRequestPage() {
                 </div>
                 <VisOptionValues vis={vis} dropdown="priority" />
               </div>
+            </div>
+            <div data-tour="pr-new-notify" style={{ marginTop: 12 }}>
+              <label style={labelStyle}>Notify <Optional /></label>
+              <SearchableSelect
+                value=""
+                ariaLabel="Add a person to notify"
+                onChange={(v) => { const id = Number(v); if (id && !notifyIds.includes(id)) setNotifyIds((prev) => [...prev, id]) }}
+                disabled={!!peopleError || people === null || notifyIds.length >= 25}
+                options={(people || []).filter((u) => u.id !== me?.id && !notifyIds.includes(u.id))
+                  .map((u) => ({ value: String(u.id), label: u.name, description: [u.designation, u.department].filter(Boolean).join(' · ') || undefined, group: u.department || 'No department' }))}
+                placeholder={peopleError ? 'People could not be loaded' : people === null ? 'Loading people…' : notifyIds.length >= 25 ? 'At most 25 people' : 'Search a person of any department…'}
+              />
+              {peopleError && <p role="alert" style={{ ...sheetHint, color: '#B91C1C' }}>{peopleError} Reload the page to try again.</p>}
+              {notifyIds.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
+                  {notifyIds.map((id) => {
+                    const u = people?.find((x) => x.id === id) || (editing?.notify_people || []).find((p) => p.user_id === id)
+                    const name = u ? u.name : `User ${id}`
+                    const dept = u?.department
+                    return (
+                      // ui-audit-ignore-next-line custom-pill — picked-person chip (name + remove ×), not a status badge
+                      <span key={id} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, padding: '4px 10px', borderRadius: 999, background: '#f1f5f9', color: SHEET.BODY, maxWidth: '100%' }}>
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}{dept ? <span style={{ color: SHEET.MUTED }}> · {dept}</span> : null}</span>
+                        <button type="button" aria-label={`Don't notify ${name}`} onClick={() => setNotifyIds((prev) => prev.filter((x) => x !== id))}
+                          style={{ border: 'none', background: 'none', cursor: 'pointer', padding: 0, color: SHEET.MUTED, display: 'inline-flex' }}><SheetIcon name="x" size={12} /></button>
+                      </span>
+                    )
+                  })}
+                </div>
+              )}
+              <p style={sheetHint}>They get a notification that this requisition was raised when you submit it — for their information only, they don&apos;t approve it.</p>
             </div>
           </SheetSection>
         </VisSection>
@@ -901,7 +978,7 @@ export default function NewP2PRequestPage() {
                       })()}
                     </VisTd>
                     <td style={{ padding: '6px 8px', verticalAlign: 'top' }}>
-                      <LineFiles line={idx + 1} files={lineFiles[idx] || []}
+                      <LineFiles line={idx + 1} files={lineFiles[idx] || []} onRefused={setFileNotice}
                         onChange={(fs) => setLineFiles((prev) => { const next = [...prev]; while (next.length <= idx) next.push([]); next[idx] = fs; return next })} />
                     </td>
                     {/* Remove: a trash icon at the row's right end (owner, 2026-11-18). */}

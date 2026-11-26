@@ -3,6 +3,7 @@ Production, Quality and Purchase viewers) raises one against released
 drawings/BOMs → Design records the impact (helped by where-used) → the
 change board votes → the Design head decides → an approved ECR becomes an
 ECN, which carries the implementation."""
+from app.core.data_scope import ensure_can_change
 from app.core.like import like_escape
 from datetime import date
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
@@ -114,6 +115,9 @@ def check_vote(user: User, ecr: DesignChangeRequest) -> Denied | None:
 def check_decide(user: User, ecr: DesignChangeRequest, head: bool) -> Denied | None:
     if ecr.status != "impact_checked":
         return Denied(409, f"{ecr.ecr_number} is {_ph(ecr)} — it needs its impact checked before the board can decide.")
+    if user.id == ecr.raised_by_id:
+        return Denied(403, f"You raised {ecr.ecr_number}, so you can't decide it yourself. Ask another Design head to approve, reject or defer it; "
+                           "an admin can name a second Design head in Design › Settings.")
     if not head:
         return Denied(403, "Only the Design head (chair of the change board) decides an ECR — being an admin is not enough. "
                            "Ask the Design head to decide it; an admin can make someone the Design head in Design › Settings.")
@@ -145,7 +149,7 @@ def allowed_actions(db: Session, user: User, ecr: DesignChangeRequest, ecn_id: i
         out.append("reopen")
     if not check_withdraw(user, ecr):
         out.append("withdraw")
-    if ecr.status == "approved" and head and not ecn_id:
+    if ecr.status == "approved" and head and not ecn_id and user.id != ecr.raised_by_id:
         out.append("create_ecn")
     return out
 
@@ -368,6 +372,7 @@ async def get_change_request(ecr_id: int, db: Session = Depends(get_db), user: U
 @router.patch("/{ecr_id}", response_model=DesignChangeRequestDetail)
 async def update_change_request(ecr_id: int, payload: DesignChangeRequestUpdate, db: Session = Depends(get_db), user: User = Depends(require_app_access("design"))):
     ecr = _get(db, ecr_id, lock=True, user=user)
+    ensure_can_change(db, user, ecr, default="organization", action="change")
     ensure(check_edit(user, ecr, is_head(db, user)))
     changes = payload.model_dump(exclude_unset=True)
     rows = changes.pop("items", None)
@@ -398,6 +403,12 @@ async def record_impact(ecr_id: int, payload: DesignEcrImpactPayload, db: Sessio
     ensure(check_impact(user, ecr, is_head(db, user), is_team(db, user)))
     board = payload.board_member_ids if payload.board_member_ids is not None else list(get_settings(db).change_board_member_ids or [])
     board = list(dict.fromkeys(board))
+    if not board and (get_settings(db).change_board_member_ids or []):
+        raise HTTPException(
+            status_code=400,
+            detail=f"A change board is set up in Design › Settings, so {ecr.ecr_number} can't go to decision with an empty board. "
+                   "Keep the board members (leave the board field untouched to use the default board), or ask the Design head to change the board in Settings.",
+        )
     for uid in board:
         get_workflow_user(db, uid, "change board member")
     ecr.impact_summary = payload.impact_summary.strip()
@@ -471,6 +482,12 @@ async def decide(ecr_id: int, payload: DesignEcrDecisionPayload, background_task
     if payload.decision != "approved" and not comment:
         raise HTTPException(status_code=400, detail=f"Give the reason the ECR is {payload.decision} — the person who raised it sees it.")
     voted = {v.user_id for v in ecr.votes}
+    if not (ecr.board_member_ids or []) and (get_settings(db).change_board_member_ids or []):
+        raise HTTPException(
+            status_code=409,
+            detail=f"{ecr.ecr_number} has no change board although one is set up in Design › Settings. Record the impact again with the board members "
+                   "selected, so the board can vote, then decide.",
+        )
     missing = [uid for uid in (ecr.board_member_ids or []) if uid not in voted]
     if missing:
         names = ", ".join(user_name(u) or f"#{u.id}" for u in users_by_id(db, missing).values())
@@ -507,6 +524,7 @@ async def reopen(ecr_id: int, db: Session = Depends(get_db), user: User = Depend
 @router.post("/{ecr_id}/withdraw", response_model=DesignChangeRequestDetail)
 async def withdraw(ecr_id: int, payload: DesignCommentPayload, db: Session = Depends(get_db), user: User = Depends(require_app_access("design"))):
     ecr = _get(db, ecr_id, lock=True, user=user)
+    ensure_can_change(db, user, ecr, default="organization", action="change")
     ensure(check_withdraw(user, ecr))
     ecr.status = "withdrawn"
     add_event(db, "ecr_withdrawn", user, ecr_id=ecr.id, comment=payload.comment)
@@ -530,6 +548,12 @@ async def create_ecn(ecr_id: int, payload: DesignEcrToEcnPayload, db: Session = 
     require_head(db, user, "create the ECN from an approved ECR")
     ensure_design_feature(user, "change_notices", "ecr_to_ecn", "create")
     ecr = _get(db, ecr_id, lock=True, user=user)
+    if user.id == ecr.raised_by_id:
+        raise HTTPException(
+            status_code=403,
+            detail=f"You raised {ecr.ecr_number}, so you can't also create its ECN — the person who asked for the change must not carry it through. "
+                   "Ask another Design head to create the ECN.",
+        )
     if ecr.status != "approved":
         raise HTTPException(status_code=409, detail=f"{ecr.ecr_number} is {_ph(ecr)} — only an approved ECR becomes an ECN.")
     existing = db.query(DesignChangeNotice).filter(

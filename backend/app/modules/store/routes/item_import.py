@@ -15,6 +15,7 @@ come back in `errors` with the reason. Valid new rows are created with an
 auto code."""
 import csv
 import io
+from itertools import islice
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
@@ -22,7 +23,9 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core import visibility
+from app.core.import_limits import check_import_bytes, read_import_upload, row_limit, too_many_rows_message
 from app.core.permissions import require_tab_action
+from app.core.reporting.xlsx import safe_row
 from app.db.session import get_db
 from app.modules.main.models.user import User
 from app.modules.store.models.category import StoreItemCategory
@@ -93,13 +96,14 @@ def _unit_col(unit_name: str) -> str:
 
 def _read_rows(filename: str, raw: bytes) -> list[dict]:
     name = (filename or "").lower()
+    check_import_bytes(raw, filename)
     if name.endswith((".xlsx", ".xlsm")):
         from openpyxl import load_workbook
         try:
             ws = load_workbook(io.BytesIO(raw), read_only=True, data_only=True).active
         except Exception:
             raise HTTPException(status_code=422, detail="Could not open the Excel file — save it as .xlsx (or CSV) and try again.")
-        rows = list(ws.iter_rows(values_only=True))
+        rows = list(islice(ws.iter_rows(values_only=True), row_limit(MAX_ROWS)))  # header + MAX_ROWS + 1, then stop
         if not rows:
             return []
         headers = [_key(h) for h in rows[0]]
@@ -111,7 +115,7 @@ def _read_rows(filename: str, raw: bytes) -> list[dict]:
     except UnicodeDecodeError:
         raise HTTPException(status_code=422, detail="Could not read the file as UTF-8 text — save it as CSV (UTF-8) from Excel and try again.")
     reader = csv.DictReader(io.StringIO(text))
-    return [{_key(k): (v or "").strip() for k, v in r.items()} for r in reader]
+    return [{_key(k): (v or "").strip() for k, v in r.items()} for r in islice(reader, MAX_ROWS + 1)]
 
 
 def _type_value(raw: str, labels: dict[str, str]) -> str | None:
@@ -153,11 +157,11 @@ async def import_items(
             detail="Your role limits the Item Type of new items, and the Excel import is not checked line by line — add them "
                    "from Add Item, or ask an admin to widen Item Type for your role "
                    "(Organization › Role & Permissions › Store › Item Master › Visibility).")
-    rows = _read_rows(file.filename, await file.read())
+    rows = _read_rows(file.filename, await read_import_upload(file))
     if not rows:
         raise HTTPException(status_code=422, detail="The file has no data rows — fill in at least one item under the header row.")
     if len(rows) > MAX_ROWS:
-        raise HTTPException(status_code=422, detail=f"The file has {len(rows)} rows — import at most {MAX_ROWS} at a time by splitting it.")
+        raise HTTPException(status_code=422, detail=too_many_rows_message(MAX_ROWS))
     if "item_name" not in rows[0] or "uom" not in rows[0]:
         raise HTTPException(status_code=422, detail="Missing the item_name / uom columns — download the template and keep its header row.")
 
@@ -362,7 +366,7 @@ async def export_items(
         cell.font = Font(bold=True)
         cell.fill = PatternFill("solid", fgColor="FDF1E6")
     for i in items:
-        ws.append([labels.get(i.item_type or "", i.item_type or ""), i.category or "", i.subcategory or "", i.item_name]
+        ws.append(safe_row([labels.get(i.item_type or "", i.item_type or ""), i.category or "", i.subcategory or "", i.item_name]
                   + [next((u["name"] for u in (i.unit_names or []) if u.get("branch_id") == unit.id), "") for unit in units]
                   + [i.uom, i.description or "",
                    i.lead_time_days if i.lead_time_days is not None else "", i.legacy_code or "",
@@ -370,7 +374,7 @@ async def export_items(
                    vendor_names.get(i.preferred_vendor_id, ""),
                    i.standard_cost if i.standard_cost is not None and show_cost else "",
                    i.min_order_qty if i.min_order_qty is not None else "",
-                   i.reorder_level if i.reorder_level is not None else ""])
+                   i.reorder_level if i.reorder_level is not None else ""]))
     from openpyxl.utils import get_column_letter
     for n, width in enumerate([18, 24, 20, 34] + [28] * len(units) + [8, 36, 16, 18, 16, 14, 10, 18, 14, 14, 14], start=1):
         ws.column_dimensions[get_column_letter(n)].width = width

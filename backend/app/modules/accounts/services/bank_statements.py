@@ -301,8 +301,11 @@ def book_line(db: Session, *, line_id: int, kind: str, gl_account_id: int | None
               narration: str | None, user_id: int | None) -> PaymentTransaction:
     """Posts the voucher the statement line implies (Dr expense / Cr bank for
     a debit line, Dr bank / Cr income for a credit line) and clears it.
-    Posted straight away, no approval: the bank has already moved the money,
-    the voucher only records it."""
+    Posted straight away: the bank has already moved the money, the voucher
+    only records it. Two guards keep that from being a way round approval
+    (BIZ-5): the person who uploaded the statement can't book its lines, and a
+    payment above the expense approval limit (Finance > Settings) is not booked
+    here - it goes through a payment voucher, which is approved."""
     from app.modules.accounts.services.ledgers import ledger_id_for
     from app.modules.accounts.services.vouchers import create_voucher
 
@@ -312,6 +315,20 @@ def book_line(db: Session, *, line_id: int, kind: str, gl_account_id: int | None
         raise ValueError(f"Statement line {line.line_number} is already {line.match_status}.")
     if kind not in BOOK_KINDS:
         raise ValueError(f"Unknown booking type '{kind}' — use one of: {', '.join(BOOK_KINDS)}.")
+    stmt = db.get(BankStatement, line.statement_id)
+    if user_id is not None and stmt is not None and stmt.uploaded_by_id == user_id:
+        raise PermissionError(
+            f"You uploaded this bank statement, so you can't book its lines yourself - one person must not both bring in the "
+            f"bank's figures and post the vouchers for them. Ask another finance user with Bank statements > Book lines to book "
+            f"line {line.line_number}.")
+    if line.direction == "out":
+        from app.modules.accounts.settings import get_setting
+        limit = float(get_setting(db, "expense_payment_approval_limit") or 0)
+        if limit > 0 and float(line.amount) > limit + 1e-9:
+            raise ValueError(
+                f"Line {line.line_number} ({float(line.amount):,.2f}) is above the expense payment approval limit of {limit:,.2f} "
+                f"(Finance > Settings), so it can't be booked straight from the statement. Create a payment voucher for it "
+                f"(Finance > Payments) so it goes through approval, then match the voucher to this line.")
     role = BOOK_KINDS[kind][1][0 if line.direction == "out" else 1]
     gl_id = gl_account_id or (ledger_id_for(db, role) if role else None)
     if not gl_id:

@@ -14,6 +14,8 @@ import os
 from typing import Any, Mapping
 from xml.sax.saxutils import escape
 
+import app.core.reporting.pdf_safety  # noqa: F401 - ReportLab never fetches remote hosts
+
 try:
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.units import mm

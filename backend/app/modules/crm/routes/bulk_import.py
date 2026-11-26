@@ -48,6 +48,7 @@ row number and reason."""
 import csv
 import io
 from datetime import date, datetime, timezone
+from itertools import islice
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func
@@ -56,6 +57,7 @@ from sqlalchemy.orm import Session
 
 from app.core import visibility
 from app.core.data_scope import can_change
+from app.core.import_limits import check_import_bytes, read_import_upload, too_many_rows_message
 from app.core.permissions import require_tab_action
 from app.core.priority import map_legacy_priority
 from app.core.validators import validate_email_format, validate_gst_format
@@ -66,6 +68,7 @@ from app.modules.crm.models.organization import Organization, OrgContact
 from app.modules.crm.services.org_scope import ORG_SCOPES, check_foreign_id, wrong_scope_message
 from app.modules.crm.models.inquiry import Inquiry, InquiryLineItem
 from app.modules.crm.models.activity import Activity
+from app.modules.crm.schemas.activity import clean_rich_text
 from app.modules.crm.services import requirement_change
 from app.modules.crm.services.org_code import generate_org_code
 from app.modules.crm.schemas.organization import normalize_org_type
@@ -73,9 +76,11 @@ from app.modules.crm.schemas.organization import normalize_org_type
 router = APIRouter(prefix="/crm/bulk-import", tags=["CRM"])
 
 MAX_ERRORS_RETURNED = 300
+MAX_ROWS = 5000  # data rows per import file; the reader stops at MAX_ROWS + 1
 
 
 def _read_csv_rows(raw: bytes) -> list[dict]:
+    check_import_bytes(raw, "The import file")
     try:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -85,8 +90,10 @@ def _read_csv_rows(raw: bytes) -> list[dict]:
         raise HTTPException(status_code=422, detail="The CSV file has no header row.")
     reader.fieldnames = [(h or "").strip() for h in reader.fieldnames]
     rows = []
-    for raw_row in reader:
+    for raw_row in islice(reader, MAX_ROWS + 1):
         rows.append({(k or "").strip(): (v or "").strip() for k, v in raw_row.items() if k})
+    if len(rows) > MAX_ROWS:
+        raise HTTPException(status_code=422, detail=too_many_rows_message(MAX_ROWS))
     return rows
 
 
@@ -230,7 +237,7 @@ async def bulk_import(
             f"Your role limits {' and '.join(limited)}, and the import file sets {'them' if many else 'it'} row by row — "
             "add the customer organizations and inquiries from their forms, or ask an admin to widen "
             f"{'them' if many else 'it'} for your role in Organization › Role & Permissions › CRM › Visibility."))
-    rows = _read_csv_rows(await file.read())
+    rows = _read_csv_rows(await read_import_upload(file))
     if not rows:
         raise HTTPException(status_code=422, detail="The CSV file has no data rows.")
 
@@ -378,6 +385,19 @@ async def bulk_import(
                     "org_type", "parent_org", "railway_zone", "division_workshop", "address",
                     "country", "state", "city", "pin_code", "official_phone", "website",
                 ]
+                # Overwriting an existing customer organization is a change to someone else's record:
+                # the importer's Edit scope applies (a row that only carries inquiry data is untouched).
+                org_would_change = (
+                    any(_get(row, f) and getattr(org, f) != _get(row, f) for f in simple_fields)
+                    or any(v and getattr(org, f) != v for f, v in (("tax_vat_id", tax_vat_id), ("company_registration_no", registration_no)))
+                    or bool(gst and gst != org.gst_number)
+                    or bool(official_email and official_email.lower() != (org.official_email or "").lower())
+                )
+                if org_would_change and not can_change(db, user, org):
+                    raise ValueError(
+                        f"Organization '{org.name}' is outside your Edit scope for Customer Organizations, so the import can't change its "
+                        "address, GST or email — ask an admin to widen the Edit scope of your role (Organization › Role & Permissions › "
+                        "Data access), ask its owner to update it, or clear those columns in this row to import only the inquiry.")
                 field_undo = []
                 for field in simple_fields:
                     val = _get(row, field)
@@ -443,6 +463,16 @@ async def bulk_import(
                         (c.email or "").strip().lower() == contact_email.lower() for c in org_contacts if c is not contact
                     ):
                         raise ValueError(f"contact email '{contact_email}' is already used by another contact on '{org.name}'")
+                    contact_would_change = (
+                        any(v and getattr(contact, f) != v for f, v in (
+                            ("designation", _get(row, "contact_designation")), ("department", _get(row, "contact_department"))))
+                        or bool(contact_email and contact_email.lower() != (contact.email or "").lower())
+                    )
+                    if contact_would_change and not can_change(db, user, org):
+                        raise ValueError(
+                            f"Contact '{contact.name}' belongs to '{org.name}', which is outside your Edit scope for Customer Organizations, "
+                            "so the import can't change the contact's details — ask an admin to widen the Edit scope of your role "
+                            "(Organization › Role & Permissions › Data access), or clear the contact columns in this row.")
                     contact_field_undo = []
                     for field, val in (
                         ("designation", _get(row, "contact_designation")),
@@ -599,7 +629,7 @@ async def bulk_import(
             )
             if any(_get(row, f) for f in followup_fields):
                 followup_date = _parse_date(row, "followup_activity_date") or date.today()
-                followup_remarks = _get(row, "followup_remarks") or None
+                followup_remarks = clean_rich_text(_get(row, "followup_remarks") or None)
                 # Re-uploading the same file would otherwise log this exact
                 # follow-up again every time — skip if an identical one
                 # (same inquiry, date and remarks) already exists.
@@ -618,7 +648,7 @@ async def bulk_import(
                         assigned_to=_get(row, "followup_assigned_to") or None,
                         status=_get(row, "followup_status") or "Open",
                         remarks=followup_remarks,
-                        action_plan=_get(row, "followup_action_plan") or None,
+                        action_plan=clean_rich_text(_get(row, "followup_action_plan") or None),
                         created_by_id=user.id,
                     ))
                     db.flush()

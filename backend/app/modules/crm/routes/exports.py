@@ -13,6 +13,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from app.core.reporting.xlsx import safe_row
 from app.core.permissions import require_app_access, require_tab_action
 from app.core.priority import priority_label
 from app.core.data_scope import apply_scope
@@ -42,7 +43,7 @@ def _xlsx(sheets: list[tuple[str, list[str], list[list]]], filename: str) -> Str
             cell.font = Font(bold=True)
             cell.fill = PatternFill("solid", fgColor="FDF1E6")
         for row in rows:
-            ws.append(row)
+            ws.append(safe_row(row))
         for i, h in enumerate(headers, start=1):
             ws.column_dimensions[get_column_letter(i)].width = max(12, min(40, len(h) + 4))
         for col in ws.iter_cols(min_row=2):

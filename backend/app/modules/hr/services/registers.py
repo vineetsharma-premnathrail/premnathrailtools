@@ -37,6 +37,7 @@ from app.modules.organization.models.branch import Branch
 
 CODES = {"present": "P", "absent": "A", "half_day": "HD", "on_leave": "L", "holiday": "H", "weekly_off": "WO",
          "on_duty": "OD", "work_from_home": "WFH", "unmarked": "-"}
+_FORMULA_STARTS = ("=", "+", "-", "@", chr(9), chr(13))
 CODE_LEGEND = "P present · A absent · HD half day · L leave · H holiday · WO weekly off · OD on duty · WFH work from home · - not marked"
 
 
@@ -89,7 +90,9 @@ def _facts(db: Session, branch: Branch, period: str) -> list[tuple[str, str | No
 
 
 # ───────────────────────────── Form 12 ─────────────────────────────
-def form12(db: Session, branch_id: int, as_of: date) -> dict:
+def form12(db: Session, branch_id: int, as_of: date, show_personal: bool = True) -> dict:
+    """`show_personal=False` leaves date of birth, age, sex and address blank — the caller lacks HR › Employees ›
+    Personal details & contact › View (security review 2026-11-25, AZA-5)."""
     branch = _branch(db, branch_id)
     emps = plant_employees(db, branch_id, as_of, as_of)
     desig = {d.id: d.name for d in db.query(HrDesignation).all()}
@@ -98,17 +101,20 @@ def form12(db: Session, branch_id: int, as_of: date) -> dict:
     for i, (u, p) in enumerate(emps, start=1):
         ctx = cache.context(u, p, load_profile=False)
         shift = cache.shift_on(ctx, as_of)
+        personal = p is not None and show_personal
         rows.append([
             str(i), u.name or u.email, (p.employee_code if p else None) or "", "",  # father's/husband's name: not held by the portal
-            _fmt(p.date_of_birth) if p else "", _age(p.date_of_birth if p else None, as_of),
-            ((p.gender or "").title() if p else ""), (p.permanent_address or p.current_address or "") if p else "",
+            _fmt(p.date_of_birth) if personal else "", _age(p.date_of_birth if personal else None, as_of),
+            ((p.gender or "").title() if personal else ""), (p.permanent_address or p.current_address or "") if personal else "",
             _fmt(u.date_of_joining), (desig.get(p.designation_id) if p and p.designation_id else None) or (u.designation or ""),
             shift.code if shift else "", "",  # number of relay — single-relay plant
         ])
     return {
         "title": "FORM 12 — REGISTER OF ADULT WORKERS", "number": f"F12-{branch.code or branch.id}-{as_of:%Y%m%d}",
         "intro": "Prescribed under section 62 of the Factories Act, 1948 and the Factories Rules of the State. "
-                 "Father's / husband's name is not held in the portal — fill it in Word before signing.",
+                 "Father's / husband's name is not held in the portal — fill it in Word before signing."
+                 + ("" if show_personal else " Date of birth, age, sex and address are left blank: your role does not have "
+                    "HR › Employees › Personal details & contact › View (ask an admin to grant it in Organization › Role & Permissions)."),
         "facts": _facts(db, branch, f"As on {_fmt(as_of)}"),
         "sections": [{"heading": f"Adult workers ({len(rows)})",
                       "columns": ["Sl", "Name", "Emp code", "Father's / husband's name", "Date of birth", "Age", "Sex",
@@ -240,10 +246,10 @@ def leave_register(db: Session, branch_id: int, year: int) -> dict:
     }
 
 
-def build_spec(db: Session, register_type: str, branch_id: int, year: int, month: int) -> dict:
+def build_spec(db: Session, register_type: str, branch_id: int, year: int, month: int, show_personal: bool = True) -> dict:
     if register_type == "form12":
         on = date(year, month, monthrange(year, month)[1]) if month else date(year, 12, 31)
-        return form12(db, branch_id, min(on, today_ist()))
+        return form12(db, branch_id, min(on, today_ist()), show_personal=show_personal)
     if register_type == "form25":
         return form25(db, branch_id, year, month)
     if register_type == "leave_register":
@@ -271,6 +277,12 @@ def spec_to_xlsx(spec: dict) -> bytes:
             c.font = Font(bold=True)
         for r in sec.get("rows") or []:
             ws.append(r)
+        # Formula injection (an employee name like "=HYPERLINK(...)"): openpyxl would store a string starting with = + - @ as
+        # a formula; forcing the string type keeps it plain text, with no visible apostrophe.
+        for row in ws.iter_rows():
+            for cell in row:
+                if isinstance(cell.value, str) and cell.value[:1] in _FORMULA_STARTS:
+                    cell.data_type = "s"
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()

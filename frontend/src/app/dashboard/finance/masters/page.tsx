@@ -9,7 +9,7 @@ import Select from '@/components/shared/Select'
 import FilterMenu from '@/components/shared/FilterMenu'
 import React, { useContext, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
-import { useRequireApp } from '@/hooks/useAuth'
+import { useAuth, useRequireApp } from '@/hooks/useAuth'
 import { useCan } from '@/lib/permissions'
 import { useVisibility, VisibilityPreviewContext } from '@/lib/visibility'
 import { VisOptionValues, VisSection, VisTd, VisTh } from '@/lib/visibilityComponents'
@@ -25,6 +25,8 @@ import DraftBanner from '@/components/shared/DraftBanner'
 import { useFormDraft } from '@/lib/formDraft'
 import FinanceNav from '@/components/finance/FinanceNav'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
+import PromptDialog from '@/components/erp/PromptDialog'
+import MessageDialog from '@/components/erp/MessageDialog'
 import ReasonSheet from '@/components/shared/ReasonSheet'
 import SearchableSelect from '@/components/erp/SearchableSelect'
 import VendorReferralSection, { EMPTY_REFERRAL, referralError, referralFromVendor, referralPayload, type ReferralValue } from '@/components/shared/VendorReferral'
@@ -1140,8 +1142,11 @@ function emptyVendor() {
   }
 }
 
+const BANK_RECENT_DAYS = 7
+
 function VendorsSection() {
-  const { can, canDelete, canFeature } = useCan()
+  const { can, canDelete, canFeature, user: authUser } = useCan()
+  const { user: me } = useAuth()
   const canCreate = can('accounts', 'vendors', 'create')
   const canEdit = can('accounts', 'vendors', 'edit')
   // Vendors › Bank details (feature): without view the API blanks them; without
@@ -1168,6 +1173,12 @@ function VendorsSection() {
   const [editingVendor, setEditingVendor] = useState<Vendor | null>(null)
   const [saving, setSaving] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<Vendor | null>(null)
+  // Bank change approval (security: a vendor's bank account is never changed by one person alone).
+  const [bankAction, setBankAction] = useState<'approve' | 'reject' | 'withdraw' | null>(null)
+  const [bankBusy, setBankBusy] = useState(false)
+  const [bankError, setBankError] = useState<string[]>([])
+  const [bankMsg, setBankMsg] = useState<{ title: string; message: string } | null>(null)
+  const [nowMs] = useState(() => Date.now())
 
   const load = () => {
     Promise.all([accountsApi.listVendors(), accountsApi.listGLAccounts(), accountsApi.getSetup()])
@@ -1193,8 +1204,9 @@ function VendorsSection() {
   const set = (k: keyof ReturnType<typeof emptyVendor>) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
     setForm((f) => ({ ...f, [k]: e.target.value }))
 
-  const close = () => { setFormOpen(false); setEditingId(null); setEditingVendor(null); setReferral(EMPTY_REFERRAL); setForm(emptyVendor()) }
+  const close = () => { setFormOpen(false); setEditingId(null); setEditingVendor(null); setReferral(EMPTY_REFERRAL); setForm(emptyVendor()); setBankError([]); setBankAction(null) }
   const startEdit = (v: Vendor) => {
+    setBankError([])
     setEditingId(v.id)
     setEditingVendor(v)
     setReferral(referralFromVendor(v))
@@ -1232,14 +1244,52 @@ function VendorsSection() {
         default_expense_gl_account_id: form.default_expense_gl_account_id ? Number(form.default_expense_gl_account_id) : null, status: form.status,
         ...referralPayload(referral),
       }
-      if (editingId) await accountsApi.updateVendor(editingId, payload)
-      else await accountsApi.createVendor(payload)
+      const bankDirty = bankWritable && !!editingVendor && (
+        (payload.bank_name || '') !== (editingVendor.bank_name || '') || (payload.bank_account_no || '') !== (editingVendor.bank_account_no || '')
+        || (payload.ifsc_code || '') !== (editingVendor.ifsc_code || '') || (payload.account_holder_name || '') !== (editingVendor.account_holder_name || ''))
+      const saved: Vendor | undefined = editingId ? await accountsApi.updateVendor(editingId, payload) : await accountsApi.createVendor(payload)
+      const vendorName = form.name.trim()
       close()
       load()
+      if (saved?.bank_change_pending && (bankDirty || !editingVendor?.bank_change_pending)) {
+        setBankMsg({
+          title: 'Bank change waiting for approval',
+          message: `The other details of '${vendorName}' are saved, but the new bank details are NOT live yet. A second person with Vendors › Bank details › Edit must approve them (open the vendor and use Approve change). Until then payments still go to the old account, and payment runs for this vendor cannot be sent for approval.`,
+        })
+      }
     } catch (err: unknown) {
       setError(extractErrorMessages(err, editingId ? `Could not update vendor '${form.name}'` : 'Could not create the vendor'))
     } finally {
       setSaving(false)
+    }
+  }
+
+  // Approve / reject / withdraw the pending bank change, then refresh this vendor's form so the new state shows.
+  const runBankAction = async (action: 'approve' | 'reject' | 'withdraw', reason?: string) => {
+    const v = editingVendor
+    if (!v) return
+    setBankAction(null)
+    setBankBusy(true)
+    setBankError([])
+    try {
+      // The version of the pending change this screen showed: the server refuses if it was edited after the person opened it.
+      const seen = (v as Vendor & { pending_bank_version?: string | null }).pending_bank_version
+      if (action === 'approve') await accountsApi.approveVendorBankChange(v.id, seen)
+      else await accountsApi.rejectVendorBankChange(v.id, action === 'reject' ? reason : undefined, seen)
+      const list: Vendor[] = await accountsApi.listVendors()
+      setVendors(list)
+      const fresh = list.find((x) => x.id === v.id)
+      if (fresh) {
+        setEditingVendor(fresh)
+        setForm((f) => ({ ...f, bank_name: fresh.bank_name || '', bank_account_no: fresh.bank_account_no || '', ifsc_code: fresh.ifsc_code || '', account_holder_name: fresh.account_holder_name || '' }))
+      }
+      setBankMsg(action === 'approve'
+        ? { title: 'Bank change approved', message: `The new bank details of '${v.name}' are now live and will be used for payments. They stay flagged as recently changed for ${BANK_RECENT_DAYS} days on payment runs.` }
+        : { title: action === 'withdraw' ? 'Request withdrawn' : 'Bank change rejected', message: `The bank details of '${v.name}' stay as they were.` })
+    } catch (err: unknown) {
+      setBankError(extractErrorMessages(err, action === 'approve' ? 'Could not approve the bank change' : 'Could not reject the bank change'))
+    } finally {
+      setBankBusy(false)
     }
   }
 
@@ -1278,6 +1328,14 @@ function VendorsSection() {
     <div style={sectionStyle} data-tour="fin-masters-vendors">
       <SectionHeader title="Vendors" action={canCreate && !vis.preview && <button type="button" data-tour="fin-vendors-new-btn" style={primaryBtnStyle} onClick={() => { setEditingId(null); setEditingVendor(null); setReferral(EMPTY_REFERRAL); setForm(newVendorForm()); setBankWritable(canFeature('accounts', 'vendors', 'bank_details', 'create')); setFormOpen(true) }}>+ New Vendor</button>} />
       {!formOpen && <ErrorBanner error={error} />}
+      <MessageDialog open={!!bankMsg} variant="success" title={bankMsg?.title || ''} message={bankMsg?.message || ''} onClose={() => setBankMsg(null)} />
+      <ConfirmDialog open={bankAction === 'approve'} title="Approve this bank change?"
+        message={`Payments to '${editingVendor?.name}' will go to ${editingVendor?.pending_bank_name || 'the new bank'}, a/c ${editingVendor?.pending_bank_account_masked || '—'}, IFSC ${editingVendor?.pending_ifsc_code || '—'}. Check the new details with the vendor first.`}
+        confirmLabel="Approve change" onConfirm={() => runBankAction('approve')} onCancel={() => setBankAction(null)} />
+      <ConfirmDialog open={bankAction === 'withdraw'} title="Withdraw your bank change request?"
+        message="The old bank details stay as they are. You can ask again later." confirmLabel="Withdraw request" onConfirm={() => runBankAction('withdraw')} onCancel={() => setBankAction(null)} />
+      <PromptDialog open={bankAction === 'reject'} title="Reject this bank change?" message="The old bank details stay as they are. Tell the requester why, so they can correct it."
+        placeholder="Reason for rejecting" requireValue confirmLabel="Reject change" onConfirm={(r) => runBankAction('reject', r.trim())} onCancel={() => setBankAction(null)} />
       <ConfirmDialog open={!!deleteTarget} title="Delete this vendor?" message={`Delete "${deleteTarget?.name}"? A vendor with invoices or ledger entries can't be deleted — set it to inactive or blocked instead.`} onConfirm={doDelete} onCancel={() => setDeleteTarget(null)} />
 
       {formOpen && (
@@ -1351,6 +1409,43 @@ function VendorsSection() {
               {(seeBank || vis.preview) && (
               <VisSection vis={vis} k="bank_details">
               <SheetSection icon="rupee" title="Bank details" extra={<Optional />}>
+                {editingVendor?.bank_change_pending && (() => {
+                  const isRequester = !!me && editingVendor.pending_bank_requested_by_id === me.id
+                  // The server wants the grant itself (role or extra), not admin-ness: mirror that, so an admin without it sees disabled buttons, not a 403.
+                  const canApprove = !!authUser?.permissions?.includes('accounts:vendors.bank_details:edit')
+                  return (
+                    <div data-tour="fin-vendors-bank-pending" style={{ padding: '10px 12px', marginBottom: 12, borderRadius: 10, background: 'rgba(180,83,9,0.08)', border: '1px solid rgba(180,83,9,0.3)', color: '#92400e', fontSize: 12.5, lineHeight: 1.5 }}>
+                      <div style={{ fontWeight: 700, marginBottom: 2 }}>Bank change waiting for approval</div>
+                      <div>
+                        New account {editingVendor.pending_bank_account_masked || '—'}, IFSC {editingVendor.pending_ifsc_code || '—'}
+                        {editingVendor.pending_bank_name ? `, bank ${editingVendor.pending_bank_name}` : ''}
+                        {editingVendor.pending_account_holder_name ? `, holder ${editingVendor.pending_account_holder_name}` : ''}
+                        , asked by {editingVendor.pending_bank_requested_by_name || 'someone'}
+                        {editingVendor.pending_bank_requested_at ? ` on ${dmy(editingVendor.pending_bank_requested_at)}` : ''}.
+                        The fields below still show the account in use; payments keep going there until this is approved.
+                      </div>
+                      <ErrorBanner error={bankError} />
+                      <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                        {isRequester ? (
+                          <button type="button" style={secondaryBtnStyle} disabled={bankBusy} onClick={() => { setBankError([]); setBankAction('withdraw') }}>Withdraw request</button>
+                        ) : <>
+                          <button type="button" style={primaryBtnStyle} disabled={bankBusy || !canApprove}
+                            title={canApprove ? undefined : 'Approving needs Vendors › Bank details › Edit given to you through a role or extra permission (being an admin is not enough). Ask an admin to tick it in Organization › Role & Permissions.'}
+                            onClick={() => { setBankError([]); setBankAction('approve') }}>Approve change</button>
+                          <button type="button" style={secondaryBtnStyle} disabled={bankBusy || !canApprove}
+                            title={canApprove ? undefined : 'Rejecting needs Vendors › Bank details › Edit on your role.'}
+                            onClick={() => { setBankError([]); setBankAction('reject') }}>Reject</button>
+                        </>}
+                        {isRequester && <span style={{ fontSize: 11.5 }}>A different person with bank edit access must approve it; you asked for it, so you cannot.</span>}
+                        {!isRequester && !canApprove && <span style={{ fontSize: 11.5 }}>You can see this request but your role cannot approve it.</span>}
+                      </div>
+                    </div>
+                  )
+                })()}
+                {editingVendor && !editingVendor.bank_change_pending && editingVendor.bank_details_changed_at
+                  && nowMs - new Date(editingVendor.bank_details_changed_at).getTime() < BANK_RECENT_DAYS * 86400000 && (
+                  <p style={{ ...sheetHint, margin: '0 0 10px', color: '#b45309', fontWeight: 600 }}>Bank details changed on {dmy(editingVendor.bank_details_changed_at)}. Confirm with the vendor before large payments.</p>
+                )}
                 <div style={sheetRow}>
                   <SF label="Bank name" style={growW(160, 260)} tour="fin-vendors-bank-name"><input style={sheetInput} value={form.bank_name} disabled={!bankWritable} onChange={set('bank_name')} /></SF>
                   <SF label="Account no." style={fixedW(180)} tour="fin-vendors-bank-account"><input style={sheetInput} value={form.bank_account_no} disabled={!bankWritable} onChange={set('bank_account_no')} /></SF>
@@ -1362,6 +1457,7 @@ function VendorsSection() {
                   <SF label="Account holder" style={growW(160, 260)} tour="fin-vendors-holder"><input style={sheetInput} value={form.account_holder_name} disabled={!bankWritable} onChange={set('account_holder_name')} /></SF>
                 </div>
                 {!bankWritable && <p style={sheetHint}>Your role can see but not change vendor bank details (Vendors › Vendor bank details). Ask a Finance admin to update them.</p>}
+                {bankWritable && <p style={sheetHint}>A changed bank account is not used straight away: a second person with bank edit access must approve it first.</p>}
               </SheetSection>
               </VisSection>
               )}
@@ -1401,7 +1497,7 @@ function VendorsSection() {
             visible.map((v) => (
               <tr key={v.id} {...rowOpen(canEdit && !vis.preview ? () => startEdit(v) : null, 'Open this vendor')}>
                 <td style={{ ...tdStyle, fontWeight: 600 }}>{v.code}</td>
-                <td style={tdStyle}>{vis.preview ? v.name : <RecLink href={vendorHref(v, 'id')}>{v.name}</RecLink>}</td>
+                <td style={tdStyle}>{vis.preview ? v.name : <RecLink href={vendorHref(v, 'id')}>{v.name}</RecLink>}{v.bank_change_pending && !vis.preview && <div style={{ marginTop: 3 }}><Pill hex="#b45309" label="Bank change pending" title="A new bank account for this vendor is waiting for a second person's approval." /></div>}</td>
                 <VisTd vis={vis} table="vendors" k="gst_type" style={tdStyle}>{GST_REG_LABELS[v.gst_registration_type || ''] || '—'}</VisTd>
                 <VisTd vis={vis} table="vendors" k="gstin" style={{ ...tdStyle, fontFamily: 'monospace' }}>{v.gstin || '—'}</VisTd>
                 <VisTd vis={vis} table="vendors" k="city_state" style={tdStyle}>{[v.city, v.state].filter(Boolean).join(', ') || '—'}</VisTd>

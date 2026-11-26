@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 from app.core.permissions import ensure_tab_action, require_app_access, require_tab_action
 from app.core.priority import map_legacy_priority
 from app.core.data_scope import apply_scope
+from app.core.import_limits import read_import_upload
 from app.db.session import get_db
 from app.modules.erp.importing import (
     check_rows, csv_template, enum_label, norm_key, parse_choice, parse_date, parse_number, read_rows,
@@ -136,7 +137,7 @@ async def import_service_requests(
             f"Your role limits the {' and '.join(narrowed)} of service requests, so a bulk import isn't available to you — "
             "raise them from the New Service Request form, or ask an admin to widen it in Organization › Role & Permissions "
             "› Service & Commissioning › Service Requests › Visibility."))
-    rows = read_rows(file.filename, await file.read())
+    rows = read_rows(file.filename, await read_import_upload(file))
     check_rows(rows, ["machine_serial_number", "issue_title", "service_type"])
 
     machines = {norm_key(p.serial_number): p for p in db.query(Project).all()}

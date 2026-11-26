@@ -22,6 +22,7 @@ from app.modules.quality.services import access, role_events
 from app.modules.quality.services.settings import active_master_values
 from app.modules.quality.service import generate_ncr_number
 from app.modules.store.models.item import StoreItem
+from app.modules.store.services.plant_access import ensure_location_allowed
 from app.modules.store.services.stock_ledger import post_stock_transaction
 from app.utils.notifications import notify_user
 
@@ -164,6 +165,9 @@ def create_manual(db: Session, data: dict, user: User) -> QualityNcr:
     block = bool(data.get("block_stock"))
     if block and not (item and data.get("location_id") and qty):
         raise NcrError("To block stock, pick the item, the store and the quantity.", 422)
+    if block:
+        # Blocking moves stock in that store: the raiser needs that store's plant in their Store data access.
+        ensure_location_allowed(db, user, data["location_id"])
     ncr = QualityNcr(
         ncr_number=generate_ncr_number(db), source=data["source"], severity=data.get("severity") or "minor",
         status="open", auto_raised=False, source_reference=data.get("source_reference"),

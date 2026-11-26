@@ -21,6 +21,7 @@ from reportlab.lib.colors import HexColor
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Spacer
 from xml.sax.saxutils import escape as _xml_escape
 
+import app.core.reporting.pdf_safety  # noqa: F401 - ReportLab never fetches remote hosts
 from app.modules.crm.reports.quotation_pdf import (
     _draw_letterhead, _p, _sentence_case, FONT_NAME, FONT_NAME_BOLD, BODY_SIZE, HEADER_SIZE,
     PAGE_WIDTH, MARGIN, USABLE_WIDTH, ACCENT, MUTED, HEADER_HEIGHT, FOOTER_HEIGHT,

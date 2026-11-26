@@ -4,6 +4,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, UploadFi
 from sqlalchemy import false, func, or_
 from sqlalchemy.orm import Session, selectinload
 
+from app.core.file_headers import file_headers, media_type_for
 from app.core.config import settings
 from app.db.session import get_db
 from app.core.permissions import (
@@ -1083,8 +1084,8 @@ async def get_project_attachment_content(
     content, content_type = await download_file_content(settings.SHAREPOINT_SITE_ID, attachment.sharepoint_path or "")
     return Response(
         content=content,
-        media_type=attachment.content_type or content_type,
-        headers={"Content-Disposition": f'inline; filename="{attachment.filename}"'},
+        media_type=media_type_for(attachment.filename),
+        headers=file_headers(attachment.filename, default="attachment"),
     )
 
 

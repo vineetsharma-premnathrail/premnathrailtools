@@ -199,9 +199,9 @@ export default function PriceConditionsPanel({ productId, itemKinds, emptyText }
   // A product takes prices only (the server refuses product discounts / customer prices).
   const types = useMemo(() => (meta ? meta.condition_types.filter((t) => (!productId || t.value === 'price') && kindsFor(t.value, meta.item_kinds).length > 0) : []), [meta, kindsFor, productId])
 
-  // On a product page the "Prices & sales values" switch (crm:products.prices) hides the amounts only;
-  // the Pricing feature decides whether the section shows at all (owner, 2026-11-14).
-  const hideAmounts = !!productId && !canFeature('crm', 'products', 'prices', 'view')
+  // The "Prices & sales values" switch (crm:products.prices) hides the amounts only - the server
+  // blanks them everywhere without it; the Pricing feature decides whether the section shows at all (owner, 2026-11-14).
+  const hideAmounts = !canFeature('crm', 'products', 'prices', 'view')
   const canCreate = canFeature('crm', 'products', 'pricing', 'create')
   const canEdit = canFeature('crm', 'products', 'pricing', 'edit') && !hideAmounts
   const canDel = canFeature('crm', 'products', 'pricing', 'delete')

@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session, selectinload
+from app.core.reporting.xlsx import safe_cell
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
@@ -378,7 +379,7 @@ def _write_sheet(
     for r_offset, row in enumerate(rows):
         r_idx = header_row + 1 + r_offset
         for c_idx, val in enumerate(row, start=1):
-            cell = ws.cell(row=r_idx, column=c_idx, value=val)
+            cell = ws.cell(row=r_idx, column=c_idx, value=safe_cell(val))
             cell.font = _BODY_FONT
             cell.border = _CELL_BORDER
             cell.alignment = Alignment(horizontal="right" if isinstance(val, (int, float)) else "left", vertical="center")

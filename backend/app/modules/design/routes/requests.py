@@ -6,6 +6,7 @@
   released for them (read-only on the PM side — PM tables aren't changed).
 - My Work: my PM tasks, each linked to the drawing/BOM it produces, so a
   task shows "ready to close" once its deliverable is released."""
+from app.core.data_scope import ensure_can_change
 from app.core.like import like_escape
 from datetime import date
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
@@ -323,6 +324,7 @@ async def get_request(request_id: int, db: Session = Depends(get_db), user: User
 @router.patch("/requests/{request_id}", response_model=DesignRequestDetail)
 async def update_request(request_id: int, payload: DesignRequestUpdate, db: Session = Depends(get_db), user: User = Depends(require_app_access("design"))):
     req = _get(db, request_id, lock=True, user=user)
+    ensure_can_change(db, user, req, default="organization", action="change")
     if "edit" not in _allowed(db, user, req):
         raise HTTPException(status_code=403, detail=f"Only the Design head or the person who raised {req.request_number} can edit it while it's active.")
     changes = payload.model_dump(exclude_unset=True)

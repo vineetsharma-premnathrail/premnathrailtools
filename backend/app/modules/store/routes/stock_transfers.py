@@ -30,6 +30,7 @@ from app.core.permission_registry import can_feature, can_perform
 from app.core.permission_words import action_word
 from app.core.permissions import require_feature_action, require_tab_access, require_tab_action
 from app.modules.store.services.stock_values import sees_stock_values
+from app.core.safe_errors import internal_error
 from app.db.session import get_db
 from app.modules.main.models.user import User
 from app.modules.organization.models.approval import ApprovalRequest
@@ -604,7 +605,7 @@ async def transfer_note_pdf(
         try:
             return render_pdf(spec, f"Generated {datetime.now():%d-%m-%Y %H:%M} by {user.name or user.email} from the Premnath Rail portal.")
         except Exception as e:  # noqa: BLE001 — surface the real reason
-            raise HTTPException(status_code=500, detail=f"Couldn't build the Stock Transfer Note PDF: {e}")
+            raise internal_error("Couldn't build the Stock Transfer Note PDF.", e)
 
     rev = _note_revision(transfer)
     pdf = await managed_documents.pdf_of_record(db, NOTE_ENTITY, transfer.id, rev, render=render) if managed_documents else render()

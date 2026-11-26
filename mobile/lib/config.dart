@@ -17,7 +17,10 @@ class AppConfig {
   static const azureClientId = String.fromEnvironment('AZURE_CLIENT_ID');
 
   /// `api://<host>/<client id>/access_as_user` — the backend's /auth/teams-token
-  /// accepts any token our tenant issued for this audience.
+  /// accepts only a delegated token for this exact audience and the access_as_user
+  /// scope, from a client app on its allow-list (Teams clients, AZURE_CLIENT_ID and
+  /// AZURE_SSO_CLIENT_IDS on the server). This app uses the portal's registration, so
+  /// it is already covered; a separate registration must be added to AZURE_SSO_CLIENT_IDS.
   static const apiScope = String.fromEnvironment('API_SCOPE');
 
   /// `msauth://<package name>/<url-encoded signature hash>`, registered in Azure

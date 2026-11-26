@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.core.data_scope import ensure_can_change
 from app.core.permission_registry import can_feature
 from app.core.permissions import require_app_access, require_feature_action
 from app.db.session import get_db
@@ -67,6 +68,7 @@ async def list_cables(job_id: int, db: Session = Depends(get_db), user: User = D
 @router.post("", response_model=ElectricalCableResponse)
 async def create_cable(job_id: int, payload: ElectricalCableCreate, db: Session = Depends(get_db), _perm: User = Depends(_CAN_CREATE)):
     job = get_job_or_404(db, job_id, lock=True, user=_perm)
+    ensure_can_change(db, _perm, job, default="organization", action="change")
     require_working(job, "change its cable schedule")
     data = payload.model_dump()
     _validate(db, job_id, data)
@@ -82,6 +84,7 @@ async def bulk_update_status(job_id: int, payload: ElectricalCableBulkStatusPayl
     """Moves several cables to one installation status at once — how the
     floor records a harness going in."""
     job = get_job_or_404(db, job_id, lock=True, user=_perm)
+    ensure_can_change(db, _perm, job, default="organization", action="change")
     require_working(job, "change its cable schedule")
     _check_status(payload.status)
     cables = db.query(ElectricalCable).filter(
@@ -101,6 +104,7 @@ async def bulk_update_status(job_id: int, payload: ElectricalCableBulkStatusPayl
 @router.patch("/{cable_id}", response_model=ElectricalCableResponse)
 async def update_cable(job_id: int, cable_id: int, payload: ElectricalCableUpdate, db: Session = Depends(get_db), _perm: User = Depends(_CAN_EDIT)):
     job = get_job_or_404(db, job_id, lock=True, user=_perm)
+    ensure_can_change(db, _perm, job, default="organization", action="change")
     require_working(job, "change its cable schedule")
     cable = _get_cable(db, job_id, cable_id)
     updates = payload.model_dump(exclude_unset=True)
@@ -115,6 +119,7 @@ async def update_cable(job_id: int, cable_id: int, payload: ElectricalCableUpdat
 @router.delete("/{cable_id}")
 async def delete_cable(job_id: int, cable_id: int, db: Session = Depends(get_db), _perm: User = Depends(_CAN_DELETE)):
     job = get_job_or_404(db, job_id, lock=True, user=_perm)
+    ensure_can_change(db, _perm, job, default="organization", action="change")
     require_working(job, "change its cable schedule")
     cable = _get_cable(db, job_id, cable_id)
     cable.is_deleted = True

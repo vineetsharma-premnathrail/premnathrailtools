@@ -11,6 +11,7 @@ from app.core.permission_registry import can_perform, is_admin_user
 from app.core.permissions import ensure_tab_action, require_app_access
 from app.db.session import get_db
 from app.modules.main.models.user import User
+from app.core.data_scope import ensure_can_change
 from app.modules.rnd.scope import apply_scope, ensure_in_scope
 from app.modules.rnd.models.project import RndProject
 from app.modules.rnd.models.document import RndDocument, RND_DOCUMENT_TYPES
@@ -217,6 +218,7 @@ async def upload_documents(
         project = _resolve_project(db, project_id)
         # The project (and so everything filed under it) must be in the user's R&D data scope.
         ensure_in_scope(db, user, project)
+        ensure_can_change(db, user, project, default="organization", action="add files to")
         number, fk = project.project_number, {"project_id": project_id}
     else:
         # All Projects (PEW) project or past machine: the same people who work R&D tasks on it
@@ -315,6 +317,8 @@ async def delete_document(
             raise HTTPException(status_code=403, detail=f"You can delete only the files you uploaded — '{doc.title}' was uploaded by "
                                                         f"{doc.uploaded_by_name or 'someone else'}. Ask them, an R&D head or the project manager of {parent.project_number} to remove it.")
     project = db.query(RndProject).filter(RndProject.id == doc.project_id).first() if doc.project_id else None
+    if project is not None:
+        ensure_can_change(db, user, project, default="organization", action="remove files from")
     if not own and project and not roles.can_manage(user, project):
         lead_names = ", ".join(n for n in user_names(db, roles.lead_ids(project)).values()) or "the project lead"
         raise HTTPException(

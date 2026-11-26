@@ -33,6 +33,7 @@ from app.modules.erp.models.service_material import ServiceMaterial
 from app.modules.p2p.schemas.p2p_request import (
     P2PRequestApprovalResponse,
     P2PRequestCreate,
+    P2PRequestNotifyPerson,
     P2PRequestEdit,
     P2PRequestResponse,
     P2PRequestUpdate,
@@ -51,6 +52,7 @@ from app.modules.p2p import po_split
 # Registers the Order Project hooks (PO/GRN line inheritance, 360 "purchase" column).
 from app.modules.p2p import order_project_links
 from app.modules.p2p.access import ensure_pr_in_scope, scope_prs
+from app.modules.p2p import pr_notify_people
 from app.modules.p2p.pricing import mask_for
 from app.modules.organization.services import approval_engine as engine
 from app.core.notify_rules import fire_rule
@@ -281,6 +283,14 @@ def _to_response(db: Session, pr: P2PRequest, *, include_po: bool = False, user:
         decide_po = info.get("po_id") if info.get("can_decide") else None
         resp.purchase_order = _latest_po_response(db, pr, decide_po)
     resp.category_label = P2P_CATEGORIES.get(pr.category_code, pr.category_code)
+    resp.notify_people = [
+        P2PRequestNotifyPerson(
+            user_id=row.user_id, name=(row.user.name or row.user.email) if row.user else f"User {row.user_id}",
+            department=row.user.department if row.user else None,
+            designation=getattr(row.user, "designation", None) if row.user else None,
+            notified_at=row.notified_at)
+        for row in pr.notify_users
+    ]
     from app.modules.p2p.account_assignment import label_for
     resp.account_assignment_label = label_for(db, pr)
     if pr.rnd_project_id:
@@ -371,7 +381,8 @@ def _to_response(db: Session, pr: P2PRequest, *, include_po: bool = False, user:
     return resp
 
 
-def _get_pr_or_404(db: Session, pr_id: int, *, for_update: bool = False, user: User | None = None) -> P2PRequest:
+def _get_pr_or_404(db: Session, pr_id: int, *, for_update: bool = False, user: User | None = None,
+                   read_only: bool = False) -> P2PRequest:
     """The requisition (404 if missing); with `user`, also 403 when it is
     outside their Procurement data scope."""
     query = db.query(P2PRequest).options(
@@ -379,6 +390,7 @@ def _get_pr_or_404(db: Session, pr_id: int, *, for_update: bool = False, user: U
         selectinload(P2PRequest.attachments),
         selectinload(P2PRequest.approvals),
         selectinload(P2PRequest.po_approvers),
+        selectinload(P2PRequest.notify_users),
     ).filter(P2PRequest.id == pr_id)
     if for_update:
         # Locks just the PR row itself — selectinload's collection queries
@@ -389,7 +401,7 @@ def _get_pr_or_404(db: Session, pr_id: int, *, for_update: bool = False, user: U
     if not pr:
         raise HTTPException(status_code=404, detail="P2P request not found")
     if user is not None:
-        ensure_pr_in_scope(db, user, pr)
+        ensure_pr_in_scope(db, user, pr, read_only=read_only)
     return pr
 
 
@@ -431,6 +443,9 @@ def _check_view_access(pr: P2PRequest, user: User) -> None:
     # Its buyers: the main one and the buyer of any line (2026-10-27).
     allowed.add(pr.assigned_buyer_id)
     allowed.update(row.buyer_id for row in pr.items)
+    # People the requester named under Notify: read-only. Their data-scope pass is read-only too
+    # (_get_pr_or_404(read_only=True) on GET routes only), so action routes still refuse them.
+    allowed.update(row.user_id for row in pr.notify_users)
     if user.id in allowed:
         return
     # Approvers of the requisition or its PO in the approval engine — and
@@ -681,6 +696,7 @@ async def create_p2p_request(
         db.rollback()
         raise
     _assign_line_buyers(pr)
+    pr_notify_people.sync_notify_users(db, pr, payload.notify_user_ids, user)
 
     if draft:
         _write_audit(db, pr.id, "draft_saved", user, summary=f"{user.name or user.email} saved P2P request {pr.p2p_number} as a draft.",
@@ -697,6 +713,7 @@ async def create_p2p_request(
     # which case nothing is saved. With the workflow switched off the PR is
     # approved at once (and its lines routed).
     p2p_approvals.submit_pr(db, pr, user)
+    pr_notify_people.send_pending(db, pr, user)
 
     fire_rule(db, background_tasks, "p2p", "pr_create", "New Purchase Requisition",
               f"PR '{pr.p2p_number}' was raised by {user.name or user.email} for {pr.project_label}.", "p2p_request", pr.id, user,
@@ -981,6 +998,7 @@ async def edit_p2p_request(
         db.rollback()
         raise
     _assign_line_buyers(pr)
+    pr_notify_people.sync_notify_users(db, pr, payload.notify_user_ids, user)
 
     who = user.name or user.email
     if draft:
@@ -994,6 +1012,7 @@ async def edit_p2p_request(
 
     requester = db.get(User, pr.requested_by_id) if pr.requested_by_id else None
     p2p_approvals.submit_pr(db, pr, requester or user)
+    pr_notify_people.send_pending(db, pr, requester or user)
     _write_audit(db, pr.id, "edited", user, old_status=old_status, new_status=pr.status,
                  summary=f"{who} edited {pr.p2p_number} and sent it for approval"
                          + (" again — the earlier approval was withdrawn." if old_status in ("submitted", "approved") else "."))
@@ -1193,7 +1212,7 @@ async def get_p2p_request_by_po(
     po = db.get(P2PPurchaseOrder, po_id)
     if po is None or po.p2p_request_id is None:
         raise HTTPException(status_code=404, detail=f"Purchase order #{po_id} was not found or isn't linked to a requisition — it may have been deleted.")
-    pr = _get_pr_or_404(db, po.p2p_request_id, user=user)
+    pr = _get_pr_or_404(db, po.p2p_request_id, user=user, read_only=True)
     _check_view_access(pr, user)
     return _to_response(db, pr, user=user, with_approval=True)
 
@@ -1204,7 +1223,7 @@ async def get_p2p_request(
     db: Session = Depends(get_db),
     user: User = Depends(_requester_or_purchase),
 ):
-    pr = _get_pr_or_404(db, pr_id, user=user)
+    pr = _get_pr_or_404(db, pr_id, user=user, read_only=True)
     _check_view_access(pr, user)
     include_po = _can_see_po_commercials(pr, user) and _sees_pr_feature(user, "purchase_order", "view")
     return _to_response(db, pr, include_po=include_po, user=user, with_approval=True)
@@ -1228,7 +1247,7 @@ async def get_p2p_request_audit(
 ):
     if _can_view_prs(user):
         ensure_feature_action(user, "p2p", "purchase_requisitions", "history", "view")
-    pr = _get_pr_or_404(db, pr_id, user=user)
+    pr = _get_pr_or_404(db, pr_id, user=user, read_only=True)
     _check_view_access(pr, user)
     logs = db.query(AuditLog).filter(
         AuditLog.entity_type == "p2p_request", AuditLog.entity_id == pr_id, *_own_history(pr)
@@ -1268,7 +1287,7 @@ async def get_p2p_request_audit_document(
     if _can_view_prs(user):
         ensure_feature_action(user, "p2p", "purchase_requisitions", "history", "view")
     ensure_feature_action(user, "p2p", "purchase_orders", "po_document", "view")
-    pr = _get_pr_or_404(db, pr_id, user=user)
+    pr = _get_pr_or_404(db, pr_id, user=user, read_only=True)
     _check_view_access(pr, user)
     # The Tally PO carries the vendor's prices: only those who may see PO commercials open it.
     if not _can_see_po_commercials(pr, user):
@@ -2064,6 +2083,7 @@ async def resubmit_p2p_request(
     order_project_links.check_saved_pr(db, pr)
     requester = db.get(User, pr.requested_by_id) if pr.requested_by_id else None
     p2p_approvals.submit_pr(db, pr, requester or user)
+    pr_notify_people.send_pending(db, pr, requester or user)
     who = user.name or user.email
     _write_audit(db, pr.id, "submitted" if old_status == "draft" else "resubmitted", user,
                  summary=f"{who} {'submitted' if old_status == 'draft' else 'resubmitted'} {pr.p2p_number} for approval.",
@@ -2209,7 +2229,7 @@ async def upload_attachments(
 
 
 def _readable_pr_attachment(db: Session, pr_id: int, attachment_id: int, user: User) -> P2PRequestAttachment:
-    pr = _get_pr_or_404(db, pr_id, user=user)
+    pr = _get_pr_or_404(db, pr_id, user=user, read_only=True)
     # Anyone who may see the PR (incl. its named PR/PO approvers) may open
     # its files — approvers must see the specs they sign off on.
     _check_view_access(pr, user)

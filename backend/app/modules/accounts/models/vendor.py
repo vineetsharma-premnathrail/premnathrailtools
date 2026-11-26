@@ -1,6 +1,6 @@
 from __future__ import annotations
-from datetime import date
-from sqlalchemy import Date, String, Integer, ForeignKey, Text, event, func, select
+from datetime import date, datetime
+from sqlalchemy import Date, DateTime, String, Integer, ForeignKey, Text, event, func, select
 from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base
 from app.db.mixins import TimestampMixin
@@ -41,6 +41,19 @@ class Vendor(Base, TimestampMixin):
     bank_account_no: Mapped[str | None] = mapped_column(String(50), nullable=True)
     ifsc_code: Mapped[str | None] = mapped_column(String(20), nullable=True)
     account_holder_name: Mapped[str | None] = mapped_column(String(150), nullable=True)
+
+    # A bank-detail change waits here for a second person's approval before it
+    # replaces the live columns above (security finding FIN-11). All NULL = no
+    # change pending. bank_details_changed_at = when the live details last
+    # changed (NULL = never since this field existed); payment runs use it to
+    # flag recently changed accounts.
+    pending_bank_name: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    pending_bank_account_no: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    pending_ifsc_code: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    pending_account_holder_name: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    pending_bank_requested_by_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    pending_bank_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    bank_details_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     credit_limit: Mapped[float | None] = mapped_column(Money, nullable=True)
     payment_days: Mapped[int | None] = mapped_column(Integer, nullable=True)

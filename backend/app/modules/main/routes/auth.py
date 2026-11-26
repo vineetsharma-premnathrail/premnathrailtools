@@ -1,4 +1,5 @@
 import base64
+import hmac
 import json as _json
 import logging
 import secrets
@@ -7,13 +8,15 @@ from typing import Dict
 from urllib.parse import urlparse
 
 import httpx
-import msal
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from jose import JWTError, jwt as jose_jwt
+from jose.exceptions import ExpiredSignatureError
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
+from app.modules.main.models.audit_log import AuditLog
 from app.modules.main.models.user import User
 from app.modules.main.schemas.auth import TokenResponse, CurrentUserResponse
 from app.auth.jwt_handler import create_access_token, verify_access_token, create_refresh_token, hash_refresh_token
@@ -34,12 +37,19 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
-# ── Server-side OAuth state (avoids all browser cookie/SameSite issues with
-# the redirect-based flow) ───────────────────────────────────────────────────
-# Maps state token → {"next_path": ..., "expiry": ...}.
-_oauth_states: Dict[str, dict] = {}
-_MAX_PENDING_STATES = 500  # cap against DoS via repeated unauthenticated hits
+# ── OAuth state: a signed, HttpOnly, short-lived cookie (AUTH-2, AUTH-3) ────────
+# The browser that starts the Microsoft sign-in carries `state` + the page to
+# return to in this cookie, and the callback only accepts the same `state` back
+# from that browser. Nothing is kept in server memory, so anonymous calls to
+# /auth/microsoft-login cannot fill a pool and lock everyone out, and a login
+# link forged by someone else (login CSRF) fails because their `state` is not in
+# the victim's cookie. SameSite=Lax: the callback is a top-level GET from Microsoft.
+_OAUTH_STATE_COOKIE = "oauth_state"
+_AUTH_COOKIE_PATH = "/api/v1/auth"
 _STATE_TTL_SECONDS = 600   # 10 minutes
+# Refresh-token reuse: a rotated token shown again within this many seconds is a
+# double click / two tabs racing; later than that it is treated as theft (AUTH-4).
+_REFRESH_REUSE_GRACE_SECONDS = 30
 
 # One-time codes for the Teams popup hand-off (popup cookies are isolated
 # from the main frame, so the popup passes a short-lived code instead).
@@ -55,13 +65,6 @@ _JWKS_TTL_SECONDS = 3600
 # about an hour and returns the SAME token on every call, so rejecting a second
 # use broke every retry, reload and silent renewal with "Token already used".
 # The token is still signature-, audience-, tenant- and expiry-checked.
-
-
-def _purge_expired_states() -> None:
-    now = time.time()
-    expired = [k for k, v in _oauth_states.items() if v["expiry"] < now]
-    for k in expired:
-        del _oauth_states[k]
 
 
 def _purge_expired_teams_codes() -> None:
@@ -80,6 +83,35 @@ def _get_cached_jwks(tenant_id: str) -> dict | None:
 
 def _set_cached_jwks(tenant_id: str, jwks: dict) -> None:
     _jwks_cache[tenant_id] = {"keys": jwks, "expires": time.time() + _JWKS_TTL_SECONDS}
+
+
+async def _fetch_jwks(tenant_id: str, *, force: bool = False) -> dict:
+    """Microsoft's signing keys for the tenant. Only a 200 answer that really holds
+    a key list is cached (AUTH-11): an error page or an empty body cached for an
+    hour would reject every Teams sign-in until it expired."""
+    if not force:
+        cached = _get_cached_jwks(tenant_id)
+        if cached is not None:
+            return cached
+    jwks_url = f"https://login.microsoftonline.com/{tenant_id}/discovery/v2.0/keys"
+    try:
+        async with httpx.AsyncClient() as hc:
+            resp = await hc.get(jwks_url, timeout=10)
+            body = resp.json()
+            status = resp.status_code
+    except Exception as exc:  # noqa: BLE001 - network or non-JSON answer, logged below
+        logger.warning("Teams token login: could not fetch Microsoft signing keys (%s)", exc)
+        raise HTTPException(
+            status_code=503,
+            detail="The portal could not reach Microsoft to check your Teams sign-in. Try again in a minute; "
+                   "if it keeps failing, ask the portal admin to check the server's internet access to login.microsoftonline.com.",
+        )
+    keys = body.get("keys") if isinstance(body, dict) else None
+    if status == 200 and isinstance(keys, list) and keys:
+        _set_cached_jwks(tenant_id, body)
+    else:
+        logger.warning("Teams token login: Microsoft signing keys answer not usable (HTTP %s), not cached", status)
+    return body if isinstance(body, dict) else {"keys": []}
 
 
 def _require_json(request: Request) -> None:
@@ -116,18 +148,13 @@ def _continued_session(db: Session, raw_token: str, user: User) -> UserSession |
     return session
 
 
-def _set_auth_cookies(response, session_token: str, ms_access_token: str = "", refresh_token: str = "") -> None:
+def _set_auth_cookies(response, session_token: str, refresh_token: str = "") -> None:
     secure = settings.SECURE_COOKIES
     samesite = "none" if secure else "lax"
     response.set_cookie(
         "session_token", session_token, httponly=True, secure=secure,
         max_age=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60, samesite=samesite,
     )
-    if ms_access_token:
-        response.set_cookie(
-            "ms_access_token", ms_access_token, httponly=True, secure=secure,
-            max_age=3600, samesite=samesite,
-        )
     if refresh_token:
         # Scoped to /auth so it's never sent to (or leaked by) unrelated
         # routes — the refresh token only ever needs to reach /auth/refresh
@@ -137,6 +164,134 @@ def _set_auth_cookies(response, session_token: str, ms_access_token: str = "", r
             max_age=settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400, samesite=samesite,
             path="/api/v1/auth",
         )
+
+
+def _safe_next_path(raw: str | None) -> str:
+    next_path = raw or "/"
+    parsed = urlparse(next_path)
+    if parsed.scheme or parsed.netloc or not next_path.startswith("/") or next_path.startswith("//"):
+        return "/"
+    return next_path
+
+
+def _make_state_cookie(response, state: str, next_path: str) -> None:
+    value = jose_jwt.encode(
+        {"purpose": "oauth_state", "state": state, "next": next_path, "exp": int(time.time()) + _STATE_TTL_SECONDS},
+        settings.SECRET_KEY, algorithm="HS256",
+    )
+    response.set_cookie(
+        _OAUTH_STATE_COOKIE, value, httponly=True, secure=settings.SECURE_COOKIES, samesite="lax",
+        max_age=_STATE_TTL_SECONDS, path=_AUTH_COOKIE_PATH,
+    )
+
+
+def _read_state_cookie(request: Request, state: str) -> dict:
+    """The verified state cookie for this callback, or a 400 that says what to do."""
+    problem = HTTPException(
+        status_code=400,
+        detail="The sign-in state could not be verified: the sign-in window expired (10 minutes) or was started in "
+               "another browser. Open the portal and sign in again.",
+    )
+    raw = request.cookies.get(_OAUTH_STATE_COOKIE)
+    if not raw:
+        raise problem
+    try:
+        data = jose_jwt.decode(raw, settings.SECRET_KEY, algorithms=["HS256"])
+    except JWTError:
+        raise problem
+    if data.get("purpose") != "oauth_state" or not hmac.compare_digest(str(data.get("state") or ""), state):
+        raise problem
+    data["next"] = _safe_next_path(data.get("next"))
+    return data
+
+
+class _LinkedToAnotherAccount(Exception):
+    """The email belongs to a portal user who signed in with a different Microsoft account."""
+
+
+_LINKED_MESSAGE = ("This email is linked to a different Microsoft account - ask the portal admin to "
+                   "re-link it in Users.")
+
+
+def _find_user_for_sign_in(db: Session, request: Request, *, email: str, azure_id: str | None, channel: str) -> User | None:
+    """The portal user for this Microsoft sign-in, or None for a new account (AUTH-5).
+
+    Identity is the Microsoft object id (`azure_id`): looked up first. Only when
+    nobody has it is the email used (case-insensitive), and then only if that user
+    has no Microsoft id yet (a pre-created or HR-created account, which now gets
+    this one). An email that already belongs to a different Microsoft id is refused
+    and audited; a stored id is never overwritten."""
+    user = db.query(User).filter(User.azure_id == azure_id).first() if azure_id else None
+    if user is None and email:
+        user = db.query(User).filter(func.lower(User.email) == email.lower()).first()
+        if user is not None and azure_id:
+            if user.azure_id and user.azure_id != azure_id:
+                org_security.log_sign_in(db, request, user=user, ok=False, channel=channel,
+                                         reason="email is linked to a different Microsoft account")
+                raise _LinkedToAnotherAccount(_LINKED_MESSAGE)
+            if not user.azure_id:
+                user.azure_id = azure_id
+    return user
+
+
+def _aware(dt: datetime) -> datetime:
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+
+
+# A rotation revokes the old row and creates the new one in the same request; the
+# successor row therefore starts within moments of the old row's revoked_at.
+_ROTATION_LINK_SECONDS = 120
+
+
+def _rotation_chain_tail(db: Session, reused: UserSession) -> list[UserSession]:
+    """The live session(s) that descend from `reused` by rotation. The table has no
+    parent link, so the successor is matched the way it was made: the same user's
+    session created right after the rotation (preferring the same device), then
+    followed hop by hop while it was itself rotated. Other devices keep their sessions."""
+    siblings = db.query(UserSession).filter(UserSession.user_id == reused.user_id, UserSession.id != reused.id).all()
+    current, seen, live = reused, {reused.id}, []
+    while current.revoked_reason == "rotated" and current.revoked_at is not None:
+        since = _aware(current.revoked_at)
+        candidates = [
+            s for s in siblings
+            if s.id not in seen and -1 <= (_aware(s.created_at) - since).total_seconds() <= _ROTATION_LINK_SECONDS
+        ]
+        if not candidates:
+            break
+        successor = min(
+            candidates,
+            key=lambda s: ((s.user_agent or "") != (current.user_agent or ""), _aware(s.created_at)),
+        )
+        seen.add(successor.id)
+        if successor.revoked_at is None:
+            live.append(successor)
+            break
+        current = successor
+    return live
+
+
+def _end_reused_session_chain(db: Session, request: Request, reused: UserSession) -> int:
+    """A rotated refresh token was shown again long after rotation: someone holds a
+    copy. Close the live session that token's rotation produced (and nothing else:
+    the person's other devices stay signed in, and a lost refresh response after a
+    laptop sleep must not sign them out everywhere) and write it to the audit trail
+    (AUTH-4). Returns how many sessions were closed."""
+    now = datetime.now(timezone.utc)
+    live = _rotation_chain_tail(db, reused)
+    for s in live:
+        s.revoked_at, s.revoked_reason = now, "reuse"
+    db.add(AuditLog(
+        entity_type="login", entity_id=reused.user_id, action="session_reuse", module_key="organization",
+        subtab_key="security", performed_by_id=reused.user_id,
+        summary=f"An already-used refresh token (session {reused.id}) was presented again; "
+                f"{len(live)} live session(s) descended from it were closed",
+        ip_address=org_security.client_ip(request),
+        user_agent=request.headers.get("user-agent", "")[:255],
+    ))
+    db.commit()
+    logger.warning("Refresh token reuse detected for user %s (session %s): %s session(s) closed",
+                   reused.user_id, reused.id, len(live))
+    return len(live)
 
 
 def _issue_refresh_session(db: Session, user: User, user_agent: str = "", request: Request | None = None,
@@ -284,30 +439,31 @@ async def microsoft_login(request: Request):
     if not settings.AZURE_CLIENT_ID or not settings.AZURE_TENANT_ID:
         raise HTTPException(status_code=503, detail="Microsoft OAuth not configured")
 
-    _purge_expired_states()
-    if len(_oauth_states) >= _MAX_PENDING_STATES:
-        raise HTTPException(status_code=429, detail="Too many pending login attempts. Try again later.")
-
     state = secrets.token_urlsafe(32)
-    next_path = request.query_params.get("next", "/") or "/"
-    parsed = urlparse(next_path)
-    if parsed.scheme or parsed.netloc or not next_path.startswith("/"):
-        next_path = "/"
-    _oauth_states[state] = {"next_path": next_path, "expiry": time.time() + _STATE_TTL_SECONDS}
+    next_path = _safe_next_path(request.query_params.get("next", "/"))
 
     redirect_uri = settings.AZURE_REDIRECT_URI
     auth_url = get_auth_url(state, redirect_uri, pick_account=request.query_params.get("account") == "pick")
-    return RedirectResponse(url=auth_url, status_code=302)
+    response = RedirectResponse(url=auth_url, status_code=302)
+    _make_state_cookie(response, state, next_path)
+    return response
 
 
 @router.get("/callback")
 async def oauth_callback(request: Request, code: str, state: str, db: Session = Depends(get_db)):
-    """Handle Microsoft OAuth callback."""
-    _purge_expired_states()
-    state_data = _oauth_states.pop(state, None)
-    if not state_data or state_data["expiry"] < time.time():
-        raise HTTPException(status_code=400, detail="Invalid or expired state parameter")
+    """Handle Microsoft OAuth callback. The `state` must match the signed cookie
+    the same browser got from /auth/microsoft-login (AUTH-2/AUTH-3)."""
+    state_data = _read_state_cookie(request, state)
+    response = await _complete_callback(request, code, state_data["next"], db)
+    # One use: the state cookie goes whatever the outcome was.
+    response.delete_cookie(
+        _OAUTH_STATE_COOKIE, path=_AUTH_COOKIE_PATH, httponly=True,
+        secure=settings.SECURE_COOKIES, samesite="lax",
+    )
+    return response
 
+
+async def _complete_callback(request: Request, code: str, next_path: str, db: Session):
     redirect_uri = settings.AZURE_REDIRECT_URI
     frontend_url = settings.FRONTEND_URL or "http://localhost:3000"
 
@@ -326,13 +482,20 @@ async def oauth_callback(request: Request, code: str, state: str, db: Session = 
         phone = profile.get("mobilePhone")
         office_location = profile.get("officeLocation")
 
+        if "@" not in email:
+            org_security.log_sign_in(db, request, email=email, ok=False, reason="Microsoft returned no email address")
+            return RedirectResponse(url=f"{frontend_url}/login?error=unauthorized", status_code=302)
+
         if settings.DOMAIN_EMAIL:
             allowed_domain = settings.DOMAIN_EMAIL.strip().lstrip("@").lower()
             if not email.lower().endswith(f"@{allowed_domain}"):
                 org_security.log_sign_in(db, request, email=email, ok=False, reason="not a company account")
                 return RedirectResponse(url=f"{frontend_url}/login?error=unauthorized", status_code=302)
 
-        user = db.query(User).filter(User.email == email).first()
+        try:
+            user = _find_user_for_sign_in(db, request, email=email, azure_id=azure_id, channel="web")
+        except _LinkedToAnotherAccount:
+            return RedirectResponse(url=f"{frontend_url}/login?error=linked", status_code=302)
         if not user:
             user = User(
                 email=email, name=name, azure_id=azure_id, role="user", is_active=True,
@@ -354,7 +517,7 @@ async def oauth_callback(request: Request, code: str, state: str, db: Session = 
                 org_security.log_sign_in(db, request, user=user, ok=False, reason="employee exited in HR")
                 return RedirectResponse(url=f"{frontend_url}/login?error=exited", status_code=302)
             user.name = name
-            user.azure_id = azure_id
+            # azure_id is set once by _find_user_for_sign_in and never overwritten (AUTH-5).
             # HR & Administration owns these once an employee profile locks
             # them (see app/modules/hr/services/employee_sync.py).
             if not is_org_locked(db, user.id):
@@ -377,7 +540,10 @@ async def oauth_callback(request: Request, code: str, state: str, db: Session = 
             manager_profile = await get_microsoft_manager_profile(ms_access_token)
             if manager_profile:
                 manager_email = manager_profile.get("mail") or manager_profile.get("userPrincipalName")
-                manager_user = db.query(User).filter(User.email == manager_email).first() if manager_email else None
+                manager_user = (
+                    db.query(User).filter(func.lower(User.email) == manager_email.lower()).first()
+                    if manager_email else None
+                )
                 if not is_org_locked(db, user.id):
                     user.reporting_manager_id = manager_user.id if manager_user else user.reporting_manager_id
                 db.commit()
@@ -399,7 +565,7 @@ async def oauth_callback(request: Request, code: str, state: str, db: Session = 
         session_token, refresh_token = _issue_tokens(db, user, request)
         org_security.log_sign_in(db, request, user=user, ok=True)
 
-        redirect_to = state_data["next_path"]
+        redirect_to = next_path
         if redirect_to == "/auth/teams-success":
             # Teams popup: hand off via a one-time code instead of a cookie —
             # the popup's cookie jar is isolated from the main Teams frame.
@@ -407,18 +573,25 @@ async def oauth_callback(request: Request, code: str, state: str, db: Session = 
             auth_code = secrets.token_urlsafe(32)
             _teams_exchange_codes[auth_code] = {
                 "session_token": session_token,
-                "ms_access_token": ms_access_token,
                 "refresh_token": refresh_token,
                 "expiry": time.time() + _TEAMS_CODE_TTL_SECONDS,
             }
             return RedirectResponse(url=f"{frontend_url}/auth/teams-success?code={auth_code}", status_code=302)
 
         response = RedirectResponse(url=f"{frontend_url}{redirect_to}", status_code=302)
-        _set_auth_cookies(response, session_token, ms_access_token, refresh_token)
+        _set_auth_cookies(response, session_token, refresh_token)
         return response
 
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        # Microsoft's own error_description (bad / used / expired code, wrong secret...)
+        # is for the server log, not for the browser (LOG-2).
+        logger.warning("Microsoft sign-in could not be completed: %s", e)
+        raise HTTPException(
+            status_code=400,
+            detail="Microsoft did not accept this sign-in (the sign-in code was already used, has expired, or the "
+                   "portal's Microsoft app settings are wrong). Go back to the portal and sign in again; if it keeps "
+                   "failing, ask the portal admin to check the server log.",
+        )
 
 
 @router.post("/teams-token")
@@ -452,8 +625,16 @@ async def teams_token_login(request: Request, db: Session = Depends(get_db)):
         logger.warning("Teams token login: malformed token (%s)", e)
         raise HTTPException(status_code=401, detail="Malformed token")
 
-    if not actual_aud or not actual_aud.endswith(f"/{client_id}"):
-        raise HTTPException(status_code=401, detail="Token not issued for this application")
+    # Exact match only (AUTH-1): a suffix check let another tenant app whose
+    # App ID URI merely ends in our client id mint tokens we would accept.
+    allowed_auds = settings.azure_api_audiences_set
+    if not isinstance(actual_aud, str) or actual_aud not in allowed_auds:
+        logger.warning("Teams token login: audience %r not in the allowed list", actual_aud)
+        raise HTTPException(
+            status_code=401,
+            detail="Token not issued for this application. If the portal moved to a new "
+                   "address, add its App ID URI to AZURE_API_AUDIENCES on the server.",
+        )
     # Cheap early rejection of obviously-wrong issuers, before ever touching
     # JWKS/network — this is NOT the trust boundary (that's the tenant_id
     # equality check + the fixed `expected_issuers` passed to jose_jwt.decode
@@ -471,13 +652,16 @@ async def teams_token_login(request: Request, db: Session = Depends(get_db)):
         f"https://sts.windows.net/{tenant_id}/",
     )
 
-    jwks = _get_cached_jwks(tenant_id)
-    if jwks is None:
-        jwks_url = f"https://login.microsoftonline.com/{tenant_id}/discovery/v2.0/keys"
-        async with httpx.AsyncClient() as hc:
-            jwks_resp = await hc.get(jwks_url, timeout=10)
-            jwks = jwks_resp.json()
-        _set_cached_jwks(tenant_id, jwks)
+    try:
+        token_header = jose_jwt.get_unverified_header(token)
+    except JWTError:
+        token_header = {}
+    token_kid = token_header.get("kid") if isinstance(token_header, dict) else None
+
+    jwks = await _fetch_jwks(tenant_id)
+    # A key Microsoft rotated in after we cached the list: look once more before refusing (AUTH-11).
+    if token_kid and not any(k.get("kid") == token_kid for k in jwks.get("keys", []) if isinstance(k, dict)):
+        jwks = await _fetch_jwks(tenant_id, force=True)
 
     last_error: JWTError | None = None
     payload = None
@@ -490,10 +674,56 @@ async def teams_token_login(request: Request, db: Session = Depends(get_db)):
         except JWTError as exc:
             last_error = exc
     if payload is None:
-        raise HTTPException(status_code=401, detail=f"Invalid Teams token: {last_error}")
+        # jose's own wording stays in the log (LOG-2).
+        logger.warning("Teams token login: token rejected (%s)", last_error)
+        if isinstance(last_error, ExpiredSignatureError):
+            raise HTTPException(
+                status_code=401,
+                detail="Your Teams sign-in token has expired. Close and reopen the portal tab in Teams to get a new one.",
+            )
+        raise HTTPException(
+            status_code=401,
+            detail="Teams sign-in token was rejected: it is not signed by Microsoft for this portal. Close and "
+                   "reopen the portal tab in Teams; if it keeps happening, tell the portal admin.",
+        )
 
-    email = payload.get("preferred_username") or payload.get("upn") or ""
-    name = payload.get("name", email.split("@")[0] if email else "User")
+    # AUTH-10: a valid signature only proves Microsoft issued it. It must also be a
+    # delegated token, for the portal's access_as_user scope, obtained by a client
+    # app we know - never an app-only (client-credentials) token of another tenant app.
+    scopes = str(payload.get("scp") or "").split()
+    if payload.get("idtyp") == "app" or not scopes:
+        logger.warning("Teams token login: app-only token refused (azp=%s)", payload.get("azp") or payload.get("appid"))
+        raise HTTPException(
+            status_code=401,
+            detail="This token belongs to an application, not to a signed-in person. Open the portal from Teams "
+                   "or the portal's own sign-in page.",
+        )
+    if "access_as_user" not in scopes:
+        logger.warning("Teams token login: scope access_as_user missing (scp=%s)", scopes)
+        raise HTTPException(
+            status_code=401,
+            detail="This token was not granted the portal's access_as_user permission. Ask the portal admin to "
+                   "expose the access_as_user scope on the portal's Microsoft app and pre-authorize the Teams clients.",
+        )
+    client_app = str(payload.get("azp") or payload.get("appid") or "").lower()
+    if client_app not in settings.azure_sso_client_ids_set:
+        logger.warning("Teams token login: client app %r is not in the allowed list", client_app)
+        raise HTTPException(
+            status_code=401,
+            detail="This token was requested by an application the portal does not trust for sign-in"
+                   f" (client id {client_app or 'missing'}). If it is the portal's own Android app or a Microsoft"
+                   " 365 host, the portal admin must add its client id to AZURE_SSO_CLIENT_IDS on the server.",
+        )
+
+    email = str(payload.get("preferred_username") or payload.get("upn") or "").strip()
+    if "@" not in email:
+        logger.warning("Teams token login: token carries no usable email (oid=%s)", payload.get("oid"))
+        raise HTTPException(
+            status_code=403,
+            detail="Your Microsoft account has no email address in this sign-in token, so the portal cannot match "
+                   "it to a user. Ask the portal admin to check your email in Microsoft 365 and in Users.",
+        )
+    name = payload.get("name", email.split("@")[0])
     azure_id = payload.get("oid")
 
     if settings.DOMAIN_EMAIL:
@@ -502,7 +732,10 @@ async def teams_token_login(request: Request, db: Session = Depends(get_db)):
             org_security.log_sign_in(db, request, email=email, ok=False, reason="not a company account", channel="teams")
             raise HTTPException(status_code=403, detail="Account not authorized for this portal")
 
-    user = db.query(User).filter(User.email == email).first()
+    try:
+        user = _find_user_for_sign_in(db, request, email=email, azure_id=azure_id, channel="teams")
+    except _LinkedToAnotherAccount as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
     if not user:
         user = User(email=email, name=name, azure_id=azure_id, role="user", is_active=True)
         db.add(user)
@@ -510,8 +743,7 @@ async def teams_token_login(request: Request, db: Session = Depends(get_db)):
         db.refresh(user)
         _adopt_hr_record(db, user)
     else:
-        user.azure_id = azure_id
-        db.commit()
+        db.commit()  # saves the Microsoft id when this was the account's first sign-in
         db.refresh(user)
 
     if is_exited(db, user.id):
@@ -524,29 +756,6 @@ async def teams_token_login(request: Request, db: Session = Depends(get_db)):
 
     await _refresh_azure_admin(db, user)
     _apply_env_admin(db, user)
-    # On-Behalf-Of exchange: swap the Teams SSO token for a Graph delegated
-    # token. Requires the Azure app to expose "access_as_user" and pre-authorize
-    # the Teams desktop/web client IDs. If it fails, we still complete the
-    # portal login — OBO only affects Graph-backed features, not the session.
-    ms_access_token = ""
-    try:
-        msal_app = msal.ConfidentialClientApplication(
-            client_id=client_id,
-            client_credential=settings.AZURE_CLIENT_SECRET,
-            authority=f"https://login.microsoftonline.com/{token_tid}",
-        )
-        obo_result = msal_app.acquire_token_on_behalf_of(
-            user_assertion=token,
-            scopes=[
-                "https://graph.microsoft.com/User.Read",
-                "https://graph.microsoft.com/Directory.Read.All",
-                "https://graph.microsoft.com/User.Read.All",
-            ],
-        )
-        ms_access_token = obo_result.get("access_token", "")
-    except Exception:
-        logger.info("Graph on-behalf-of token acquisition failed for Teams login", exc_info=True)
-
     # A tab that already had a session continues it (rotated, like /refresh);
     # only a first sign-in opens a new one.
     previous = _continued_session(db, str(body.get("previous_token") or ""), user)
@@ -562,7 +771,7 @@ async def teams_token_login(request: Request, db: Session = Depends(get_db)):
     # Bearer header instead. It lives 15 minutes; the tab renews it silently
     # with a new Teams token. The refresh token stays cookie-only.
     response = JSONResponse({"ok": True, "access_token": session_token})
-    _set_auth_cookies(response, session_token, ms_access_token, refresh_token)
+    _set_auth_cookies(response, session_token, refresh_token)
     return response
 
 
@@ -580,7 +789,7 @@ async def teams_exchange(request: Request):
 
     # Access token in the body too — see teams_token_login.
     response = JSONResponse({"ok": True, "access_token": code_data["session_token"]})
-    _set_auth_cookies(response, code_data["session_token"], code_data["ms_access_token"], code_data.get("refresh_token", ""))
+    _set_auth_cookies(response, code_data["session_token"], code_data.get("refresh_token", ""))
     return response
 
 
@@ -688,7 +897,24 @@ async def refresh_session(request: Request, db: Session = Depends(get_db)):
     token_hash = hash_refresh_token(raw)
     session = db.query(UserSession).filter(UserSession.token_hash == token_hash).first()
     now = datetime.now(timezone.utc)
-    if not session or session.revoked_at is not None or session.expires_at < now:
+    if session is not None and session.revoked_at is not None and session.revoked_reason == "rotated":
+        # A rotated token comes back. Right after rotation that is two tabs racing;
+        # later it means a copy of the cookie exists, so close that token's session chain (AUTH-4).
+        revoked_at = session.revoked_at
+        if revoked_at.tzinfo is None:
+            revoked_at = revoked_at.replace(tzinfo=timezone.utc)
+        if (now - revoked_at).total_seconds() > _REFRESH_REUSE_GRACE_SECONDS:
+            _end_reused_session_chain(db, request, session)
+            raise HTTPException(
+                status_code=401,
+                detail="Session ended for safety; sign in again. An already-used sign-in token was presented a "
+                       "second time, so the session it led to was closed (your other devices stay signed in). "
+                       "If that was not you, tell the portal admin.",
+            )
+    expires_at = session.expires_at if session else None
+    if expires_at is not None and expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if not session or session.revoked_at is not None or expires_at < now:
         raise HTTPException(status_code=401, detail="Invalid or expired refresh token")
     if org_security.is_idle(db, session):
         session.revoked_at, session.revoked_reason = now, "idle"
@@ -753,6 +979,7 @@ async def logout(request: Request, db: Session = Depends(get_db)):
     # ignore a deletion whose secure/samesite don't match (Teams iframe case).
     secure = settings.SECURE_COOKIES
     samesite = "none" if secure else "lax"
+    # ms_access_token is no longer set; deleting it cleans up browsers that still hold the old one.
     for name in ("session_token", "ms_access_token"):
         response.delete_cookie(name, httponly=True, secure=secure, samesite=samesite)
     response.delete_cookie(

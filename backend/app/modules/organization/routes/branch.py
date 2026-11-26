@@ -9,7 +9,7 @@ from app.db.base import Base
 from app.db.session import get_db
 from app.modules.main.models.user import User
 from app.core.permissions import ensure_can_delete, require_feature_action, require_tab_action
-from app.core.permission_registry import can_feature, can_view_tab
+from app.core.permission_registry import can_feature, can_view_tab, is_admin_user
 from app.modules.main.routes.auth import get_current_user
 from app.modules.organization.models.branch import Branch
 from app.modules.organization.models.branch_address import BranchAddress
@@ -83,6 +83,46 @@ def _branch_reader(user: User = Depends(get_current_user)) -> User:
     )
 
 
+def _refuse_self_as_plant_head(actor: User, new: dict, old: Branch | None = None) -> None:
+    """A non-admin may not newly name themselves plant head or plant manager:
+    the plant head approves 'Plant head' stages, so Branches 'Edit' would
+    otherwise let anyone approve their own documents. Admins keep full power."""
+    if is_admin_user(actor):
+        return
+    for field, label in (("head_user_id", "head"), ("manager_user_id", "manager")):
+        if new.get(field) == actor.id and (old is None or getattr(old, field) != actor.id):
+            raise HTTPException(
+                status_code=403,
+                detail=f"You cannot make yourself the plant {label} - ask an admin or another user with "
+                       "Organization > Branches 'Edit' to do it.",
+            )
+
+
+def _refuse_self_assignment(actor: User, user_ids: list[int | None]) -> None:
+    """Plant assignments feed the plant data scope (user_branch_ids), so a
+    non-admin may not add, change or remove their OWN plant access."""
+    if not is_admin_user(actor) and actor.id in user_ids:
+        raise HTTPException(
+            status_code=403,
+            detail="You cannot change your own plant assignments - they decide which plants' data you can see. "
+                   "Ask an admin or another user with Organization > Branches > Plant > Users 'Edit' to do it.",
+        )
+
+
+def _refuse_admin_target(db: Session, actor: User, user_ids: list[int | None]) -> None:
+    """Only an admin may change an admin's plant access (a plant-assignment 'Edit' holder must not
+    reshape what an admin can see). Security review 2026-11-26, AZA-10."""
+    if is_admin_user(actor):
+        return
+    ids = [i for i in user_ids if i]
+    for target in (db.query(User).filter(User.id.in_(ids)).all() if ids else []):
+        if is_admin_user(target):
+            raise HTTPException(
+                status_code=403,
+                detail=f"{target.name or target.email} is an admin - only another admin can change an admin's plant assignments.",
+            )
+
+
 def _assignment_access(action: str):
     """Plant user assignments are maintained from two screens — the Plant
     pages (Branches › Plant › Users) and a user's Assignments tab (Users ›
@@ -120,6 +160,7 @@ async def create_branch(
     _user: User = Depends(require_tab_action("organization", "branches", "create")),
 ):
     _validate_status(payload.status)
+    _refuse_self_as_plant_head(_user, payload.model_dump())
     if db.query(Branch).filter(Branch.code == payload.code).first():
         raise HTTPException(status_code=409, detail=f"Plant code '{payload.code}' already exists")
     branch = Branch(**payload.model_dump())
@@ -148,6 +189,7 @@ async def update_branch(
 ):
     _validate_status(payload.status)
     branch = _get_branch_or_404(branch_id, db)
+    _refuse_self_as_plant_head(_user, payload.model_dump(exclude_unset=True), branch)
     if payload.code and payload.code != branch.code:
         if db.query(Branch).filter(Branch.code == payload.code, Branch.id != branch_id).first():
             raise HTTPException(status_code=409, detail=f"Plant code '{payload.code}' already exists")
@@ -347,6 +389,8 @@ async def list_branch_user_assignments(branch_id: int, db: Session = Depends(get
 @router.post("/{branch_id}/user-assignments", response_model=BranchUserAssignmentResponse)
 async def create_branch_user_assignment(branch_id: int, payload: BranchUserAssignmentCreate, db: Session = Depends(get_db), _user: User = Depends(_assignment_access("edit"))):
     _get_branch_or_404(branch_id, db)
+    _refuse_self_assignment(_user, [payload.user_id])
+    _refuse_admin_target(db, _user, [payload.user_id])
     if payload.is_primary_branch:
         db.query(BranchUserAssignment).filter(
             BranchUserAssignment.user_id == payload.user_id, BranchUserAssignment.is_primary_branch == True  # noqa: E712
@@ -364,6 +408,8 @@ async def update_branch_user_assignment(branch_id: int, assignment_id: int, payl
     if not assignment:
         raise HTTPException(status_code=404, detail=f"User assignment #{assignment_id} does not belong to plant #{branch_id} (or was removed). Refresh the plant's User Assignments tab.")
     data = payload.model_dump(exclude_unset=True)
+    _refuse_self_assignment(_user, [assignment.user_id, data.get("user_id")])
+    _refuse_admin_target(db, _user, [assignment.user_id, data.get("user_id")])
     if data.get("is_primary_branch"):
         db.query(BranchUserAssignment).filter(
             BranchUserAssignment.user_id == (data.get("user_id") or assignment.user_id),
@@ -382,6 +428,8 @@ async def delete_branch_user_assignment(branch_id: int, assignment_id: int, db: 
     assignment = db.query(BranchUserAssignment).filter(BranchUserAssignment.id == assignment_id, BranchUserAssignment.branch_id == branch_id).first()
     if not assignment:
         raise HTTPException(status_code=404, detail=f"User assignment #{assignment_id} does not belong to plant #{branch_id} (or was removed). Refresh the plant's User Assignments tab.")
+    _refuse_self_assignment(_user, [assignment.user_id])
+    _refuse_admin_target(db, _user, [assignment.user_id])
     db.delete(assignment)
     db.commit()
     return {"ok": True}

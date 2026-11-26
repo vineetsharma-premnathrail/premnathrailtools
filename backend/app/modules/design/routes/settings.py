@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.core.permissions import require_app_access
 from app.core.settings_framework import can_edit_settings
 from app.db.session import get_db
-from app.modules.design.access import get_settings, is_head, role_of, team_configured
+from app.modules.design.access import get_settings, is_head, role_of, team_configured, team_roles
 from app.modules.design.models.change_notice import DESIGN_ECN_ACK_DEPARTMENTS
 from app.modules.design.models.setting import DESIGN_TEAM_ROLES, DesignTeamMember
 from app.modules.design.schemas.setting import DesignSettingsResponse, DesignSettingsUpdate, DesignTeamMemberResponse
@@ -19,8 +19,12 @@ router = APIRouter(prefix="/design/settings", tags=["Design"], dependencies=[Dep
 
 
 def _may_edit(db: Session, user: User) -> bool:
-    """The Design head (or an admin) always; anyone else with Design › Settings › Edit ticked on a role."""
-    return is_head(db, user) or can_edit_settings(user, "design")
+    """The Design head (or an admin) always; anyone else with Design › Settings › Edit ticked on a role —
+    but never while no Design team exists: then only an admin sets it up (fail closed, nobody names
+    themselves head)."""
+    if user.role == "admin" or is_head(db, user):
+        return True
+    return team_configured(db) and can_edit_settings(user, "design")
 
 
 def _response(db: Session, user: User) -> DesignSettingsResponse:
@@ -69,6 +73,9 @@ async def my_role(db: Session = Depends(get_db), user: User = Depends(require_ap
 @router.put("", response_model=DesignSettingsResponse)
 async def update_settings(payload: DesignSettingsUpdate, db: Session = Depends(get_db), user: User = Depends(require_app_access("design"))):
     if not _may_edit(db, user):
+        if not team_configured(db):
+            raise HTTPException(status_code=403, detail="No Design team is set up yet, so only an admin can change Design settings. "
+                                                        "Ask an admin to set the Design team (and name a Design head) in Design › Settings.")
         raise HTTPException(status_code=403, detail="Only the Design head, an admin or someone with Design › Settings › Edit can change "
                                                     "Design settings. Ask an admin to add it to your role in Organization › Role & Permissions.")
     s = get_settings(db)
@@ -118,8 +125,14 @@ async def update_settings(payload: DesignSettingsUpdate, db: Session = Depends(g
             seen.add(row.user_id)
         if rows and not any(r.role == "head" for r in rows):
             raise HTTPException(status_code=400, detail="The team needs at least one Design head — they release drawings and decide ECRs.")
-        if rows and user.role != "admin" and not can_edit_settings(user, "design") and not any(r.user_id == user.id and r.role == "head" for r in rows):
-            raise HTTPException(status_code=400, detail="You'd be removing yourself as Design head and lose access to Settings. Keep yourself as head, or ask an admin to make the change.")
+        if user.role != "admin":
+            was_head = team_roles(db).get(user.id) == "head"
+            now_head = any(r.user_id == user.id and r.role == "head" for r in rows)
+            if was_head and rows and not now_head and not can_edit_settings(user, "design"):
+                raise HTTPException(status_code=400, detail="You'd be removing yourself as Design head and lose access to Settings. Keep yourself as head, or ask an admin to make the change.")
+            if now_head and not was_head:
+                raise HTTPException(status_code=403, detail="You can't name yourself Design head — the head is appointed by an admin or by the current Design head. "
+                                                            "Ask them to change your role in Design › Settings.")
         db.query(DesignTeamMember).delete()
         for row in rows:
             db.add(DesignTeamMember(user_id=row.user_id, role=row.role))

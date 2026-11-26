@@ -21,6 +21,7 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.enums import TA_JUSTIFY
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, KeepTogether
 
+import app.core.reporting.pdf_safety  # noqa: F401 - ReportLab never fetches remote hosts
 from app.modules.crm.reports.quotation_pdf import (
     _draw_letterhead, _p, FONT_NAME, FONT_NAME_BOLD, MARGIN, USABLE_WIDTH, HEADER_HEIGHT, FOOTER_HEIGHT,
 )

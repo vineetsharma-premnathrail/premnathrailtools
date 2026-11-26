@@ -12,6 +12,7 @@ import { extractErrorMessages } from '@/lib/validation'
 const ERROR_MESSAGES: Record<string, string> = {
   unauthorized: 'Your Microsoft account\'s email domain is not authorized for this portal.',
   inactive: 'Your account has been deactivated. Contact an administrator.',
+  linked: 'This email is linked to a different Microsoft account. Ask the portal admin to re-link it in Users.',
   exited: 'Your employment was closed in HR & Administration, so portal sign-in is disabled. If you have rejoined, ask HR to complete a joining event for you in HR > Lifecycle.',
 }
 
@@ -65,12 +66,6 @@ function LoginPageInner() {
   const autoStarted = useRef(false)
   const errorParam = searchParams.get('error')
   const errorMessage = errorParam ? ERROR_MESSAGES[errorParam] || 'Sign-in failed. Please try again.' : null
-
-  // Backward-compat: an old-style ?token= link (e.g. a bookmarked URL) still works.
-  useEffect(() => {
-    const token = searchParams.get('token')
-    if (token) setToken(token)
-  }, [searchParams, setToken])
 
   // The session lives in an httponly cookie set by /auth/callback — if we
   // land here already logged in (e.g. back button, or a stale bookmark),

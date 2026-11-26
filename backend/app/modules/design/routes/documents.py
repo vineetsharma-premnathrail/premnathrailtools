@@ -1,6 +1,7 @@
 """Design document register: create (with its R0 draft), list, detail,
 edit, start next revision, obsolete/reactivate, delete, comments.
 Revision-level workflow (files, submit, check, approve) is in revisions.py."""
+from app.core.data_scope import ensure_can_change
 from app.core.like import like_escape
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -471,6 +472,7 @@ async def update_document(
     user: User = Depends(require_app_access("design")),
 ):
     doc = get_document(db, document_id, lock=True, user=user)
+    ensure_can_change(db, user, doc, default="organization", action="change")
     ensure(check_edit_document(user, doc))
     changes = payload.model_dump(exclude_unset=True)
     if "title" in changes and not (changes["title"] or "").strip():
@@ -511,6 +513,7 @@ async def delete_document(
     user: User = Depends(require_app_access("design")),
 ):
     doc = get_document(db, document_id, lock=True, user=user)
+    ensure_can_change(db, user, doc, default="organization", action="change")
     ensure_can_delete(user, doc, "design", "documents", what="design document")
     ensure(check_delete_document(user, doc))
     now = datetime.now(timezone.utc)
@@ -545,6 +548,7 @@ async def obsolete_document(
 ):
     ensure_design_feature(user, "documents", "obsolete", "cancel")
     doc = get_document(db, document_id, lock=True, user=user)
+    ensure_can_change(db, user, doc, default="organization", action="change")
     ensure(check_obsolete(user, doc))
     doc.status = "obsolete"
     doc.obsoleted_at = utcnow()
@@ -563,6 +567,7 @@ async def reactivate_document(
 ):
     ensure_design_feature(user, "documents", "obsolete", "cancel")
     doc = get_document(db, document_id, lock=True, user=user)
+    ensure_can_change(db, user, doc, default="organization", action="change")
     ensure(check_reactivate(user, doc))
     doc.status = "active"
     doc.obsoleted_at = None
@@ -583,6 +588,7 @@ async def start_revision(
     require_team(db, user, "start a new revision")
     ensure_design_feature(user, "documents", "revisions", "create")
     doc = get_document(db, document_id, lock=True, user=user)
+    ensure_can_change(db, user, doc, default="organization", action="change")
     ensure(check_new_revision(user, doc))
     validate_signatories(db, user.id, payload.reviewer_id, payload.approver_id)
     ensure_assignee_rule(db, user, CHECKER_RULE, payload.reviewer_id)

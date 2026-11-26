@@ -6,8 +6,10 @@ from app.core.like import like_escape
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
+from app.core.data_scope import apply_scope, scope_filter
 from app.core.permissions import require_app_access
 from app.db.session import get_db
+from app.modules.main.models.user import User
 from app.modules.production.schemas.insights import ProductionLookupOption
 
 router = APIRouter(
@@ -27,13 +29,24 @@ async def lookup_vendors(search: str | None = None, limit: int = Query(200, ge=1
 
 
 @router.get("/sales-order-lines", response_model=list[ProductionLookupOption])
-async def lookup_sales_order_lines(product_item_id: int | None = None, db: Session = Depends(get_db)):
+async def lookup_sales_order_lines(product_item_id: int | None = None, db: Session = Depends(get_db),
+                                   user: User = Depends(require_app_access("production"))):
     """Lines of open sales orders (confirmed / in execution / partly delivered).
-    `code` carries the sales order id."""
+    `code` carries the sales order id. Order and customer names are shown only
+    for orders whose project is inside the caller's Projects data scope (or
+    that the caller created); organization-wide users see every order."""
+    from sqlalchemy import select
+
+    from app.modules.projects import access as _projects_access  # noqa: F401 — registers the Projects data scope
+    from app.modules.projects.models.project import PmProject
     from app.modules.sales.models.order import SalesOrder, SalesOrderLine
     q = db.query(SalesOrderLine, SalesOrder).join(SalesOrder, SalesOrder.id == SalesOrderLine.so_id).filter(
         SalesOrder.is_deleted == False, SalesOrder.status.in_(("confirmed", "in_execution", "partially_delivered")),  # noqa: E712
     )
+    project_scope = scope_filter(db, user, PmProject)
+    if project_scope is not None:
+        in_scope_orders = select(PmProject.sales_order_id).where(PmProject.sales_order_id.is_not(None), project_scope)
+        q = q.filter(SalesOrder.id.in_(in_scope_orders) | (SalesOrder.created_by_id == user.id))
     if product_item_id:
         q = q.filter((SalesOrderLine.product_item_id == product_item_id) | (SalesOrderLine.product_item_id == None))  # noqa: E711
     out = []
@@ -46,9 +59,14 @@ async def lookup_sales_order_lines(product_item_id: int | None = None, db: Sessi
 
 
 @router.get("/job-work-challans", response_model=list[ProductionLookupOption])
-async def lookup_job_work_challans(vendor_id: int | None = None, db: Session = Depends(get_db)):
+async def lookup_job_work_challans(vendor_id: int | None = None, db: Session = Depends(get_db),
+                                   user: User = Depends(require_app_access("production"))):
+    """Job-work issues from the caller's own stores / Store data scope only."""
+    from app.modules.store import access as _store_access  # noqa: F401 — registers the Store data scope
     from app.modules.store.models.material_issue import StoreMaterialIssue
+    from app.modules.store.services.plant_access import filter_by_location, visible_location_ids
     q = db.query(StoreMaterialIssue).filter(StoreMaterialIssue.issue_type == "job_work")
+    q = filter_by_location(apply_scope(q, user, StoreMaterialIssue), StoreMaterialIssue.location_id, visible_location_ids(db, user))
     if vendor_id:
         q = q.filter(StoreMaterialIssue.vendor_id == vendor_id)
     return [ProductionLookupOption(
@@ -58,9 +76,13 @@ async def lookup_job_work_challans(vendor_id: int | None = None, db: Session = D
 
 
 @router.get("/design-documents", response_model=list[ProductionLookupOption])
-async def lookup_design_documents(search: str | None = None, db: Session = Depends(get_db)):
+async def lookup_design_documents(search: str | None = None, db: Session = Depends(get_db),
+                                  user: User = Depends(require_app_access("production"))):
+    """Drawings / documents inside the caller's Design data scope only."""
     from app.modules.design.models.document import DesignDocument
+    from app.modules.design import scope as _design_scope  # noqa: F401 — registers the Design data scope
     q = db.query(DesignDocument).filter(DesignDocument.is_deleted == False, DesignDocument.status != "obsolete")  # noqa: E712
+    q = apply_scope(q, user, DesignDocument)
     if search:
         like = f"%{like_escape(search.strip())}%"
         q = q.filter(DesignDocument.doc_number.ilike(like, escape="\\") | DesignDocument.title.ilike(like, escape="\\"))

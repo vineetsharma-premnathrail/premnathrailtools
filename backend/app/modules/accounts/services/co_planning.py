@@ -285,6 +285,7 @@ def export_xlsx(db: Session, version_id: int) -> tuple[bytes, str]:
     """The version's grid as an .xlsx; an empty version gives a template."""
     from openpyxl import Workbook
     from openpyxl.styles import Font
+    from app.core.reporting.xlsx import safe_row
 
     g = grid(db, version_id)
     v = g["version"]
@@ -295,8 +296,9 @@ def export_xlsx(db: Session, version_id: int) -> tuple[bytes, str]:
     for cell in ws[1]:
         cell.font = Font(bold=True)
     for r in g["rows"]:
-        ws.append([r["cost_center_code"], r["cost_center_name"], r["gl_account_code"], r["gl_account_name"]]
-                  + [r["amounts"][p] for p in g["periods"]] + [r["total"]])
+        # INP-2: names and codes are typed text - a cell starting with = + - @ must not run as a formula.
+        ws.append(safe_row([r["cost_center_code"], r["cost_center_name"], r["gl_account_code"], r["gl_account_name"]]
+                           + [r["amounts"][p] for p in g["periods"]] + [r["total"]]))
     ws.freeze_panes = "E2"
     notes = wb.create_sheet("Read me")
     for line in (

@@ -1,3 +1,5 @@
+import logging
+
 from app.core.like import like_escape
 from datetime import date, datetime, timezone
 
@@ -5,13 +7,14 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, R
 from sqlalchemy.orm import Session
 
 from app.core import assignee_rules, visibility
-from app.core.data_scope import apply_scope
+from app.core.data_scope import apply_scope, ensure_in_scope, user_branch_ids, user_scope
 from app.core.priority import parse_priority, priority_label
 from app.core.permission_registry import can_feature
 from app.core.permissions import ensure_can_delete, require_app_access, require_feature_action, require_tab_access, require_tab_action
 from app.modules.production.sensitive import mask_movement, mask_work_order, sees_costs
 from app.modules.production import notify as prod_notify
 from app.db.session import get_db
+import app.modules.erp.access  # noqa: F401 - registers the Projects data scope of a machine
 from app.modules.erp.models.project import Project
 from app.modules.main.models.user import User
 from app.modules.organization.models.approval import ApprovalRequest
@@ -50,8 +53,11 @@ from app.modules.store.models.item import StoreItem
 from app.modules.store.models.location import StoreLocation
 from app.modules.store.models.stock_transaction import StoreStockTransaction
 from app.modules.store.services.stock_ledger import post_stock_transaction
+from app.modules.store.services.plant_access import ensure_location_allowed
 from app.modules.store.services.project_stock import secure_issue_qty
 from app.utils.notifications import notify_user
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/production/work-orders", tags=["Production"],
@@ -202,16 +208,42 @@ def _require_status(wo: ProductionWorkOrder, allowed: tuple[str, ...], action: s
         )
 
 
-def _validate_refs(db: Session, data: dict, user: User, current_supervisor_id: int | None = None) -> None:
+def _ensure_plant_allowed(db: Session, user: User, branch_id: int) -> None:
+    """The plant of a work order must be one of the user's Production plants (organization-wide scope: any)."""
+    level = user_scope(user, "production")
+    if level == "organization":
+        return
+    plants = user_branch_ids(db, user, "multi_plant" if level == "multi_plant" else "plant")
+    if branch_id in plants:
+        return
+    plant = db.query(Branch).filter(Branch.id == branch_id).first()
+    raise HTTPException(status_code=403, detail=(
+        f"Plant {plant.name if plant else branch_id} is outside your Production data access, so a work order can't be set to it. "
+        "Pick your own plant, or ask an admin to widen your plant access in Organization > Role & Permissions."))
+
+
+def _validate_refs(db: Session, data: dict, user: User, current_supervisor_id: int | None = None,
+                   current: ProductionWorkOrder | None = None) -> None:
     if data.get("priority"):
         data["priority"] = parse_priority(data["priority"])
-    if data.get("erp_project_id") and not db.query(Project).filter(Project.id == data["erp_project_id"], Project.is_deleted == False).first():  # noqa: E712
-        raise HTTPException(status_code=404, detail=f"Machine / project #{data['erp_project_id']} not found in ERP")
-    if data.get("branch_id") and not db.query(Branch).filter(Branch.id == data["branch_id"]).first():
-        raise HTTPException(status_code=404, detail=f"Plant #{data['branch_id']} not found")
+    if data.get("erp_project_id"):
+        project = db.query(Project).filter(Project.id == data["erp_project_id"], Project.is_deleted == False).first()  # noqa: E712
+        if not project:
+            raise HTTPException(status_code=404, detail=f"Machine / project #{data['erp_project_id']} not found in ERP")
+        # A machine / project outside the user's Projects data access can't be attached (a value the order already holds stays).
+        if current is None or data["erp_project_id"] != current.erp_project_id:
+            ensure_in_scope(db, user, project)
+    if data.get("branch_id"):
+        if not db.query(Branch).filter(Branch.id == data["branch_id"]).first():
+            raise HTTPException(status_code=404, detail=f"Plant #{data['branch_id']} not found")
+        if current is None or data["branch_id"] != current.branch_id:
+            _ensure_plant_allowed(db, user, data["branch_id"])
     for key, label in (("source_location_id", "Issue-from"), ("target_location_id", "Receive-into")):
         if data.get(key) and not db.query(StoreLocation).filter(StoreLocation.id == data[key]).first():
             raise HTTPException(status_code=404, detail=f"{label} store location #{data[key]} not found")
+        # A store of another plant can't be set (a value the order already holds is left alone on edit).
+        if data.get(key) and (current is None or data[key] != getattr(current, key, None)):
+            ensure_location_allowed(db, user, data[key])
     if data.get("supervisor_id"):
         supervisor = db.query(User).filter(User.id == data["supervisor_id"], User.is_active == True).first()  # noqa: E712
         if not supervisor:
@@ -396,7 +428,7 @@ async def update_work_order(
     updates = payload.model_dump(exclude_unset=True)
     if "priority" in updates and updates["priority"] is None:
         raise HTTPException(status_code=400, detail="Priority can't be empty — choose Standard or Urgent.")
-    _validate_refs(db, updates, user, wo.supervisor_id)
+    _validate_refs(db, updates, user, wo.supervisor_id, current=wo)
     if "priority" in updates:
         updates["priority"] = parse_priority(updates["priority"])  # normalise before the role's Priority list is checked
     if "priority" in updates and updates["priority"] != wo.priority:
@@ -569,6 +601,7 @@ async def release_work_order(
                                                     "Release to shop floor. Ask an admin to grant it in Organization › Role & Permissions.")
     wo = _get_or_404(db, wo_id, lock=True)
     _check_releasable(db, wo)
+    ensure_location_allowed(db, user, wo.source_location_id)  # release reserves stock in the issue-from store
     product = _item_label(db, wo.product_item_id)
     try:
         req = submit_and_self_approve(
@@ -674,6 +707,7 @@ async def issue_materials(
     issue_location = db.query(StoreLocation).filter(StoreLocation.id == location_id).first() if location_id else None
     if not issue_location:
         raise HTTPException(status_code=400, detail="Choose the store location to issue from — this work order has no issue-from location set.")
+    ensure_location_allowed(db, user, issue_location.id)
 
     lines_by_item = {m.item_id: m for m in wo.materials}
     for line in payload.lines:
@@ -726,6 +760,7 @@ async def reserve_work_order_materials(
     after a GRN brought the missing material in."""
     wo = _get_or_404(db, wo_id, lock=True)
     _require_status(wo, _EXECUTING_STATUSES, "reserve material for it")
+    ensure_location_allowed(db, user, wo.source_location_id)
     try:
         reserve_materials(db, wo, user.id)
     except ValueError as e:
@@ -749,6 +784,7 @@ async def return_materials(
     location_id = payload.location_id or wo.source_location_id
     if not location_id or not db.query(StoreLocation).filter(StoreLocation.id == location_id).first():
         raise HTTPException(status_code=400, detail="Choose the store location to return material into.")
+    ensure_location_allowed(db, user, location_id)
 
     lines_by_item = {m.item_id: m for m in wo.materials}
     for line in payload.lines:
@@ -793,6 +829,7 @@ async def receive_output(
     location_id = payload.location_id or wo.target_location_id
     if not location_id or not db.query(StoreLocation).filter(StoreLocation.id == location_id).first():
         raise HTTPException(status_code=400, detail="Choose the store location to receive finished goods into.")
+    ensure_location_allowed(db, user, location_id)
 
     product = db.query(StoreItem).filter(StoreItem.id == wo.product_item_id).first()
     if product and product.serial_controlled:
@@ -934,8 +971,11 @@ async def download_job_card(
                 for o in resp.operations if o.print_on_job_card
             ],
         })
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Couldn't build the job card PDF: {e}")
+    except Exception:
+        logger.exception("Job card PDF failed for work order %s", resp.wo_number)
+        raise HTTPException(status_code=500, detail=(
+            f"Couldn't build the job card PDF for {resp.wo_number}. Try again; if it keeps failing, check the work order's materials and "
+            "operations have names and quantities, then ask IT to look at the server log for this work order number."))
     return Response(
         content=pdf.getvalue(), media_type="application/pdf",
         headers={"Content-Disposition": f'inline; filename="Job-Card-{resp.wo_number}.pdf"'},

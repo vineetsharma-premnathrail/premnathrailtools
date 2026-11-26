@@ -22,11 +22,26 @@ from docx.oxml.ns import qn
 # the warning stays about money/quantities that matter.
 _AMOUNT = re.compile(r"(?<![\w.])\d{1,3}(?:,\d{2,3})+(?:\.\d+)?(?![\w])|(?<![\w.,])\d+\.\d{1,2}(?![\w])")
 MAX_LINES = 60
+MAX_XML_BYTES = 50 * 1024 * 1024  # word/document.xml unpacked; a bigger one is a zip bomb or not a normal document
+MAX_UNZIPPED_BYTES = 200 * 1024 * 1024
+
+
+def _check_size(docx_bytes: bytes) -> None:
+    """Refuse a .docx whose parts unpack to far more than any real document, before python-docx or
+    zipfile reads them into memory."""
+    with zipfile.ZipFile(io.BytesIO(docx_bytes)) as z:
+        infos = z.infolist()
+        body = next((i for i in infos if i.filename == "word/document.xml"), None)
+        if body is not None and body.file_size > MAX_XML_BYTES:
+            raise ValueError(f"word/document.xml unpacks to {body.file_size // (1024 * 1024)} MB; the limit is {MAX_XML_BYTES // (1024 * 1024)} MB")
+        if sum(i.file_size for i in infos) > MAX_UNZIPPED_BYTES:
+            raise ValueError(f"the document unpacks to more than {MAX_UNZIPPED_BYTES // (1024 * 1024)} MB")
 
 
 def _lines(docx_bytes: bytes) -> list[str]:
     """Body text in reading order: each paragraph is a line, each table row a
     line ("cell | cell | …"). Header/footer (letterhead) is ignored."""
+    _check_size(docx_bytes)
     doc = Document(io.BytesIO(docx_bytes))
     out: list[str] = []
     for block in doc.element.body.iterchildren():
@@ -47,6 +62,7 @@ def _lines(docx_bytes: bytes) -> list[str]:
 
 def _image_count(docx_bytes: bytes) -> int:
     """Images placed in the document body (not the letterhead banners)."""
+    _check_size(docx_bytes)
     with zipfile.ZipFile(io.BytesIO(docx_bytes)) as z:
         try:
             body = z.read("word/document.xml")

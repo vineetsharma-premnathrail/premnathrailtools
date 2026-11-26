@@ -136,14 +136,34 @@ def credit_exposure(db: Session, customer_id: int, *, sales_order=None, as_of: d
     }
 
 
-def active_release(db: Session, customer_id: int, checkpoint: str, sales_order_id: int | None) -> AccountsCreditRelease | None:
+# A release approves the position it was requested at (BIZ-6): it stops covering the customer once the exposure has
+# grown beyond what the approver saw, by more than this rounding allowance (rupees).
+RELEASE_EXPOSURE_TOLERANCE = 1.0
+
+
+def _release_candidates(db: Session, customer_id: int, checkpoint: str, sales_order_id: int | None) -> list[AccountsCreditRelease]:
     today = date.today()
     q = db.query(AccountsCreditRelease).filter(AccountsCreditRelease.customer_id == customer_id,
                                                AccountsCreditRelease.checkpoint == checkpoint,
                                                AccountsCreditRelease.status == "released",
                                                AccountsCreditRelease.valid_until >= today)
-    for r in q.order_by(AccountsCreditRelease.id.desc()).all():
-        if r.sales_order_id is None or r.sales_order_id == sales_order_id:
+    return [r for r in q.order_by(AccountsCreditRelease.id.desc()).all()
+            if r.sales_order_id is None or r.sales_order_id == sales_order_id]
+
+
+def _covers(r: AccountsCreditRelease, current_exposure: float | None) -> bool:
+    """True when the released position still covers today's exposure. No exposure given = no cap check."""
+    if current_exposure is None:
+        return True
+    return float(current_exposure) <= float(r.exposure or 0) + RELEASE_EXPOSURE_TOLERANCE
+
+
+def active_release(db: Session, customer_id: int, checkpoint: str, sales_order_id: int | None,
+                   current_exposure: float | None = None) -> AccountsCreditRelease | None:
+    """The released block that lifts this checkpoint now: valid, for this customer / checkpoint / order, and - when
+    `current_exposure` is given - not exceeded by the customer's exposure today (released exposure + a small tolerance)."""
+    for r in _release_candidates(db, customer_id, checkpoint, sales_order_id):
+        if _covers(r, current_exposure):
             return r
     return None
 
@@ -151,7 +171,14 @@ def active_release(db: Session, customer_id: int, checkpoint: str, sales_order_i
 def credit_check(db: Session, customer_id: int, checkpoint: str, *, sales_order=None) -> dict:
     """Position + whether this checkpoint is blocked now (a released block passes)."""
     pos = credit_exposure(db, customer_id, sales_order=sales_order)
-    rel = active_release(db, customer_id, checkpoint, sales_order.id if sales_order is not None else None) if pos["would_block"] else None
+    so_id = sales_order.id if sales_order is not None else None
+    rel = active_release(db, customer_id, checkpoint, so_id, current_exposure=pos["exposure"]) if pos["would_block"] else None
+    exceeded = None
+    if pos["would_block"] and rel is None:
+        old = _release_candidates(db, customer_id, checkpoint, so_id)
+        if old:
+            exceeded = {"release_number": old[0].release_number, "released_exposure": float(old[0].exposure or 0)}
+    pos["release_exceeded"] = exceeded
     pos["checkpoint"] = checkpoint
     pos["release"] = ({"id": rel.id, "release_number": rel.release_number, "valid_until": rel.valid_until} if rel else None)
     pos["blocked"] = pos["would_block"] and rel is None
@@ -169,8 +196,12 @@ def credit_check(db: Session, customer_id: int, checkpoint: str, *, sales_order=
 
 def block_message(pos: dict, what: str) -> str:
     reasons = "; ".join(pos["block_reasons"])
+    exceeded = pos.get("release_exceeded")
+    stale = (f" Release {exceeded['release_number']} was approved at an exposure of {_inr(exceeded['released_exposure'])}, but the "
+             f"exposure is now {_inr(pos['exposure'])} - it no longer covers this order; request a new release at today's position."
+             if exceeded else "")
     tail = (f" Release {pos['pending_release']['release_number']} is waiting for a Finance approver."
-            if pos.get("pending_release") else
+            if pos.get("pending_release") else stale or
             " Ask Finance to release the credit block: 'Request credit release' on this screen, or Finance › Outstanding › "
             "Credit — or collect the overdue amount / raise the limit in CRM first.")
     return f"{what} is on credit hold for {pos['customer_name']} — {reasons}.{tail}"
@@ -220,11 +251,27 @@ def ensure_dispatch_credit_ok(db: Session, *, sales_order_id: int | None, items:
 # ── Release requests ─────────────────────────────────────────────────────
 
 def _next_number(db: Session, on: date) -> str:
+    """CR-<year>-<NNNN>. The counter lives in accounts_number_series under a lock (two requests at the same moment
+    never get the same number - NUM-1); a new year's counter starts from the highest number already issued, compared
+    as a NUMBER (as text, 'CR-2026-10000' sorts below 'CR-2026-9999')."""
+    from app.modules.accounts.models.settings import NumberSeries
+    from app.modules.accounts.services.fiscal import _lock_series
+
     prefix = f"CR-{on.year}-"
-    last = db.query(AccountsCreditRelease.release_number).filter(AccountsCreditRelease.release_number.like(f"{prefix}%")) \
-        .order_by(AccountsCreditRelease.release_number.desc()).first()
-    seq = int(last[0].rsplit("-", 1)[1]) + 1 if last else 1
-    return f"{prefix}{seq:04d}"
+    _lock_series(db, prefix)
+    series = db.query(NumberSeries).filter(NumberSeries.series_key == prefix.rstrip("-")).with_for_update().first()
+    if series is None:
+        highest = 0
+        for (number,) in db.query(AccountsCreditRelease.release_number).filter(AccountsCreditRelease.release_number.like(f"{prefix}%")).all():
+            tail = number.rsplit("-", 1)[1]
+            if tail.isdigit():
+                highest = max(highest, int(tail))
+        series = NumberSeries(series_key=prefix.rstrip("-"), last_number=highest)
+        db.add(series)
+        db.flush()
+    series.last_number += 1
+    db.flush()
+    return f"{prefix}{series.last_number:04d}"
 
 
 def request_release(db: Session, *, customer_id: int, checkpoint: str, sales_order_id: int | None, reason: str,

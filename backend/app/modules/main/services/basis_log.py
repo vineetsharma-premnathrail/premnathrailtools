@@ -98,7 +98,8 @@ def record_denial(method: str, path: str, detail, user_id: int | None, permissio
             db.close()
 
 
-_REDACT_RE = re.compile(r"(?i)(token|code|password|secret|key|sig)=[^&]*")
+# `t` is the approval-link token; the lookbehind keeps "limit=" / "start=" readable.
+_REDACT_RE = re.compile(r"(?i)(?<![A-Za-z0-9])(t|token|code|password|secret|key|sig)=[^&]*")
 
 
 def new_error_ref() -> str:
@@ -112,10 +113,10 @@ def record_error(error_ref: str, request, exc: Exception, user_id: int | None) -
     try:
         db = _session()
         qs = request.url.query or ""
-        ip = request.client.host if request.client else None
-        fwd = request.headers.get("x-forwarded-for")
-        if fwd:
-            ip = fwd.split(",")[0].strip()
+        # Trusted-peer rule (SEC-IP): see middleware/owasp.py _client_ip.
+        from app.middleware.owasp import _client_ip
+
+        ip = _client_ip(request) if request.client else None
         db.add(SystemErrorLog(
             error_ref=error_ref, method=request.method, path=request.url.path[:400],
             query_string=_REDACT_RE.sub(r"\1=***", qs)[:2000] or None, status_code=500,

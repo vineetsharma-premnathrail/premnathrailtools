@@ -88,11 +88,17 @@ def approver_expr(user: User):
     return or_(*parts)
 
 
+def notified_expr(user: User):
+    """Requisitions whose Notify list names the user (pr_notify_people.py): they may open them read-only."""
+    from app.modules.p2p.models.p2p_request_notify_user import P2PRequestNotifyUser
+    return and_(P2PRequest.status != "draft", P2PRequest.notify_users.any(P2PRequestNotifyUser.user_id == user.id))
+
+
 def pr_scope_expr(db: Session, user: User):
     """SQL filter for the requisitions the user's Procurement data scope covers
-    (plus the ones they approve); None = no restriction."""
+    (plus the ones they approve or are notified of); None = no restriction."""
     expr = scope_filter(db, user, P2PRequest)
-    return None if expr is None else or_(expr, approver_expr(user))
+    return None if expr is None else or_(expr, approver_expr(user), notified_expr(user))
 
 
 def scope_prs(query: Query, db: Session, user: User) -> Query:
@@ -110,13 +116,16 @@ def is_pr_approver_party(db: Session, user: User, pr: P2PRequest) -> bool:
     return can_act_now(db, user, pr)
 
 
-def ensure_pr_in_scope(db: Session, user: User, pr: P2PRequest) -> None:
+def ensure_pr_in_scope(db: Session, user: User, pr: P2PRequest, *, read_only: bool = False) -> None:
     """403 with the user's scope when the requisition is outside it (approvers,
-    their delegates and escalation targets always pass)."""
+    their delegates and escalation targets always pass). read_only=True (GET
+    routes only): people on its Notify list pass too — never for an action."""
     if pr is None or in_scope(db, user, pr):
         return
     if db.query(P2PRequest.id).filter(P2PRequest.id == pr.id, approver_expr(user)).first() is not None:
         return
     if can_act_now(db, user, pr):
+        return
+    if read_only and pr.status != "draft" and any(row.user_id == user.id for row in pr.notify_users):
         return
     ensure_in_scope(db, user, pr)

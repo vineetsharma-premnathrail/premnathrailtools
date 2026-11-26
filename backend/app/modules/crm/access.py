@@ -52,10 +52,11 @@ def require_view_any(*tabs: str):
 
 
 # ── Data scope (core/data_scope.py) ──────────────────────────────────────
-# CRM's top-level records. bd_owner / sales_engineer / followup_assigned_to /
-# assigned_to are free-text user NAMES (the forms fill them with the current
-# user's name), so "assigned" matches them case-insensitively against the
-# user's name. None of these records has a plant / department column, so
+# CRM's top-level records. Inquiry bd_owner / sales_engineer are matched by user id
+# (bd_owner_id / sales_engineer_id), with the name as a fallback only while the id is
+# empty. Inquiry.followup_assigned_to, Tender.bd_owner and Activity.assigned_to are still
+# free-text user NAMES (no id column yet), so "assigned" matches them case-insensitively
+# against the user's name. None of these records has a plant / department column, so
 # department and plant scope work through the creator's user row.
 # Children (quotations, contacts, line items, documents, stage logs, discussion
 # comments, R&D requests) are not registered — their routes check the parent.
@@ -67,11 +68,19 @@ def _name_is(col, user):
     return func.lower(func.trim(col)) == name
 
 
+def _id_or_name(id_col, name_col, user):
+    """Match by user id; the display name is only a fallback for legacy rows whose id column is still empty
+    (a row with an id is never matched by name, so renaming yourself to a colleague's name gains nothing —
+    security review 2026-11-26, AZA-9)."""
+    return or_(id_col == user.id, and_(id_col.is_(None), _name_is(name_col, user)))
+
+
 def _org_worked(user):
     """Organizations the user works: has an inquiry / tender on it as BD owner,
     sales engineer or creator."""
     inquiries = select(Inquiry.org_id).where(or_(
-        _name_is(Inquiry.bd_owner, user), _name_is(Inquiry.sales_engineer, user), Inquiry.created_by_id == user.id,
+        _id_or_name(Inquiry.bd_owner_id, Inquiry.bd_owner, user), _id_or_name(Inquiry.sales_engineer_id, Inquiry.sales_engineer, user),
+        Inquiry.created_by_id == user.id,
     ))
     tenders = select(Tender.org_id).where(or_(_name_is(Tender.bd_owner, user), Tender.created_by_id == user.id))
     return or_(Organization.id.in_(inquiries), Organization.id.in_(tenders))
@@ -83,8 +92,9 @@ register_scoped(Organization, MODULE, owner=("created_by_id",), assigned=(_org_w
                 shared=True)
 register_scoped(
     Inquiry, MODULE, owner=("created_by_id",),
-    assigned=(lambda u: _name_is(Inquiry.bd_owner, u), lambda u: _name_is(Inquiry.sales_engineer, u),
-              lambda u: _name_is(Inquiry.followup_assigned_to, u), "bd_owner_id", "sales_engineer_id"),
+    assigned=(lambda u: _id_or_name(Inquiry.bd_owner_id, Inquiry.bd_owner, u),
+              lambda u: _id_or_name(Inquiry.sales_engineer_id, Inquiry.sales_engineer, u),
+              lambda u: _name_is(Inquiry.followup_assigned_to, u)),
     label="inquiry",
 )
 register_scoped(Tender, MODULE, owner=("created_by_id",), assigned=(lambda u: _name_is(Tender.bd_owner, u),), label="tender")

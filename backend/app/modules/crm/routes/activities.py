@@ -305,10 +305,11 @@ async def get_activity_attachment_content(
         raise HTTPException(status_code=503, detail="SharePoint site is not configured")
 
     content, content_type = await download_file_content(settings.SHAREPOINT_SITE_ID, attachment.sharepoint_path or "")
+    from app.core.file_headers import file_headers, media_type_for  # type and name never come from the uploader
     return Response(
         content=content,
-        media_type=attachment.content_type or content_type,
-        headers={"Content-Disposition": f'inline; filename="{attachment.filename}"'},
+        media_type=media_type_for(attachment.filename),
+        headers=file_headers(attachment.filename, default="attachment"),
     )
 
 

@@ -270,6 +270,12 @@ async def release_technical_offer(offer_id: int, background_tasks: BackgroundTas
     if offer.status != "submitted":
         raise HTTPException(status_code=409, detail=f"Technical Offer {offer.offer_number} is {STATUS_TEXT.get(offer.status, offer.status)} — only an uploaded offer "
                                                     "pending release can be released.")
+    if user.id in (offer.created_by_id, offer.submitted_by_id):
+        raise HTTPException(
+            status_code=403,
+            detail=f"You uploaded Technical Offer {offer.offer_number}, so you can't release it yourself — somebody else must sign it off. "
+                   "Ask another R&D head to release it; if there is only one head, ask an admin to name a second R&D head in Organization › Department.",
+        )
     if not to.has_file(db, offer):
         raise HTTPException(status_code=400, detail=f"{offer.offer_number} has no file — ask the uploader to upload the offer file first.")
     for prev in db.query(RndTechnicalOffer).filter(

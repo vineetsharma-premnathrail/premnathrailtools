@@ -192,7 +192,7 @@ async def change_assignment(user_id: int, payload: HrAssignmentChangePayload, db
         raise HTTPException(status_code=400, detail=f"Employment type '{values['employment_type']}' isn't valid. Use one of: {', '.join(EMPLOYMENT_TYPES)}.")
     lc.validate_refs(db, department_id=changed.get("department_id"), branch_id=changed.get("branch_id"),
                      designation_id=changed.get("designation_id"), grade_id=changed.get("grade_id"),
-                     manager_id=changed.get("reporting_manager_id"), subject_user_id=target.id)
+                     manager_id=changed.get("reporting_manager_id"), subject_user_id=target.id, actor=user)
     asg.validate_cost_center(db, values.get("cost_center_id"), values.get("branch_id"))
     future = payload.valid_from > today
     row = asg.record_slice(db, user_id=target.id, valid_from=payload.valid_from, values=values, source="manual",

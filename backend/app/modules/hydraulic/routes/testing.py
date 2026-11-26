@@ -5,7 +5,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.core import visibility
-from app.core.data_scope import apply_scope, ensure_in_scope
+from app.core.data_scope import apply_scope, ensure_in_scope, ensure_can_change
 from app.core.permissions import (
     ensure_can_delete, require_app_access, require_feature_action, require_tab_access, require_tab_action,
 )
@@ -205,6 +205,7 @@ async def update_test(
     _perm: User = Depends(_CAN_EDIT),
 ):
     test = _get_or_404(db, test_id, _perm, lock=True)
+    ensure_can_change(db, _perm, test, default="organization", action="edit")
     if test.status == "completed":
         raise HTTPException(status_code=409, detail=f"{test.test_number} is completed — its readings are the test record and can't be changed. Raise a re-test instead.")
     _require_not_under_review(test, "change its readings")
@@ -239,6 +240,7 @@ async def update_test(
 @router.post("/{test_id}/start", response_model=HydTestResponse)
 async def start_test(test_id: int, db: Session = Depends(get_db), user: User = Depends(_CAN_EDIT)):
     test = _get_or_404(db, test_id, user, lock=True)
+    ensure_can_change(db, user, test, default="organization", action="start")
     if test.status != "planned":
         raise HTTPException(status_code=409, detail=f"{test.test_number} is already {test.status.replace('_', ' ')}.")
     test.status = "in_progress"
@@ -270,6 +272,7 @@ async def submit_test_result(
     """The tester proposes the result; a holder of Testing › Approve signs it
     off through the central approval engine (Organization › Approval Workflows)."""
     test = _get_or_404(db, test_id, user, lock=True)
+    ensure_can_change(db, user, test, default="organization", action="submit")
     _require_not_under_review(test, "submit it again")
     s = _propose_result(db, test, payload.result, payload.remarks)
     req = access.submit(db, access.TEST_KEY, access.TEST_PERM, entity_id=test.id, user=user, title=s["title"],
@@ -325,6 +328,7 @@ async def retest(test_id: int, db: Session = Depends(get_db),
                  user: User = Depends(require_feature_action("hydraulic", "testing", "retest", "create"))):
     """Copies a completed test's setup and reading limits into a new planned test."""
     test = _get_or_404(db, test_id, user)
+    ensure_can_change(db, user, test, default="organization", action="re-test")
     if test.status != "completed":
         raise HTTPException(status_code=409, detail=f"{test.test_number} isn't completed yet — update its readings instead of raising a re-test.")
     # Re-testing a re-test points at the latest test, not "Re-test of A: Re-test of B: …".
@@ -353,6 +357,7 @@ async def delete_test(
     user: User = Depends(require_tab_action("hydraulic", "testing", "delete")),
 ):
     test = _get_or_404(db, test_id, user)
+    ensure_can_change(db, user, test, default="organization", action="delete")
     ensure_can_delete(user, test, "hydraulic", "testing", what="test")
     if test.status == "completed":
         raise HTTPException(status_code=409, detail=f"{test.test_number} is completed — completed tests are kept as the test record and can't be deleted.")

@@ -81,6 +81,7 @@ def release_bom(client, team, revision_id, expect=200):
 # ---------------------------------------------------------------------------
 
 def test_customer_approval_gates_release(client, team):
+    client.put(f"{API}/settings", json={"team": [{"user_id": team["author"].id, "role": "designer"}, {"user_id": team["checker"].id, "role": "reviewer"}, {"user_id": team["approver"].id, "role": "head"}]}, headers=auth(team["admin"]))
     doc = create_doc(client, team, customer_approval_required=True, customer_name=None)
     r0 = rev(doc, "R0")["id"]
     detail = release(client, team, r0)
@@ -122,10 +123,11 @@ def test_customer_approval_gates_release(client, team):
 
 
 def test_customer_rejection_freezes_revision_and_allows_next(client, team):
+    client.put(f"{API}/settings", json={"team": [{"user_id": team["author"].id, "role": "designer"}, {"user_id": team["checker"].id, "role": "reviewer"}, {"user_id": team["approver"].id, "role": "head"}]}, headers=auth(team["admin"]))
     doc = create_doc(client, team, customer_approval_required=True)
     r0 = rev(doc, "R0")["id"]
     release(client, team, r0)
-    h = auth(team["admin"])
+    h = auth(team["approver"])
     sub = client.post(f"{API}/submissions", json={"customer_name": "ICF", "lines": [{"revision_id": r0}]}, headers=h).json()
     sent = client.post(f"{API}/submissions/{sub['id']}/send", json={}, headers=h).json()
     r = client.post(f"{API}/submissions/{sub['id']}/response", json={

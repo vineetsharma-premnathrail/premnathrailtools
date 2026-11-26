@@ -2,10 +2,11 @@
 what a non-team viewer (Production, Quality, Purchase holding the Design
 app) may see.
 
-Roles come from design_team_members. Until that list has anyone in it the
-module behaves as before the team existed: everyone holding the Design app
-works as a designer and anyone may be named checker/approver — so turning
-the team on is a deliberate Settings step, not a surprise lock-out."""
+Roles come from design_team_members. Until that list has anyone in it,
+everyone holding the Design app works as a designer and anyone may be named
+checker/approver, but NOBODY is a head (fail closed): only an admin can open
+Design › Settings and name the team, so no ordinary user can promote
+themselves or approve their own work."""
 from datetime import date
 from fastapi import HTTPException
 from sqlalchemy import func, text
@@ -49,25 +50,28 @@ def is_team(db: Session, user: User) -> bool:
 
 
 def is_head(db: Session, user: User) -> bool:
-    """Design head or admin. With no team set up, any Design user acts as
-    head (the pre-team behaviour)."""
-    return role_of(db, user) in ("admin", "head") or not team_configured(db)
+    """Design head or admin. With no team set up nobody but an admin is head
+    (fail closed) — an admin names the team in Design › Settings."""
+    return role_of(db, user) in ("admin", "head")
 
 
 def is_head_for_decision(db: Session, user: User) -> bool:
     """The Design head for DECISIONS (ECR approve/reject/defer, releasing a
     revision held for the customer, recording the customer's answer).
     Admin is deliberately NOT a head here: being an admin never lets someone
-    decide. A real head on the team does; with no team set up yet, any Design
-    user acts as head (the pre-team behaviour), admin or not."""
-    roles = team_roles(db)
-    if not roles:
-        return True
-    return roles.get(user.id) == "head"
+    decide. A real head on the team does; with no team set up yet nobody
+    decides (fail closed) until an admin names the Design head."""
+    return team_roles(db).get(user.id) == "head"
 
 
 def require_head_for_decision(db: Session, user: User, what: str) -> None:
     if not is_head_for_decision(db, user):
+        if not team_configured(db):
+            raise HTTPException(
+                status_code=403,
+                detail=f"No Design team is set up yet, so nobody can {what}. Ask an admin to set the Design team (and name a Design head) "
+                       "in Design › Settings.",
+            )
         raise HTTPException(
             status_code=403,
             detail=f"Only the Design head can {what} — being an admin is not enough. Ask the Design head to do it; "
@@ -96,6 +100,12 @@ def require_team(db: Session, user: User, what: str) -> None:
 
 def require_head(db: Session, user: User, what: str) -> None:
     if not is_head(db, user):
+        if not team_configured(db):
+            raise HTTPException(
+                status_code=403,
+                detail=f"No Design team is set up yet, so only an admin can {what}. Ask an admin to set the Design team (and name a Design head) "
+                       "in Design › Settings.",
+            )
         raise HTTPException(
             status_code=403,
             detail=f"Only the Design head (or an admin) can {what}. Ask the Design head to do it, or to change your role in Design › Settings.",

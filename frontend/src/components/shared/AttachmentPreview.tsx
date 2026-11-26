@@ -177,6 +177,7 @@ type ViewState =
   | { kind: 'native-pdf'; url: string }
   | { kind: 'text'; text: string; truncated: boolean }
   | { kind: 'html'; html: string; truncated: boolean }
+  | { kind: 'svg'; src: string }
   | { kind: 'error'; message: string }
 
 /** Reads a blob as text, or null when it is a binary file (has NUL bytes). */
@@ -187,6 +188,32 @@ async function readAsText(blob: Blob): Promise<{ text: string; truncated: boolea
   const probe = bytes.subarray(0, 8192)
   for (let i = 0; i < probe.length; i++) if (probe[i] === 0) return null
   return { text: new TextDecoder('utf-8').decode(bytes), truncated }
+}
+
+/** Page previews run in a sandboxed frame with no network: nothing in the page may load or call out. */
+const PREVIEW_CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">`
+
+/** Puts the CSP meta first in the page (after a doctype, so the page is not pushed into quirks mode). */
+function withPreviewCsp(html: string): string {
+  const doctype = /^\s*<!doctype[^>]*>/i.exec(html)
+  if (!doctype) return PREVIEW_CSP + html
+  return html.slice(0, doctype[0].length) + PREVIEW_CSP + html.slice(doctype[0].length)
+}
+
+/** An SVG is shown as a data: picture inside an empty-sandbox frame. It never becomes a blob URL on the
+ *  portal's address, so "open image in new tab" cannot run a script inside it on the portal's origin. */
+function svgPreviewDoc(dataUrl: string): string {
+  return `<!doctype html>${PREVIEW_CSP}<body style="margin:0;display:flex;align-items:center;justify-content:center;height:100vh;background:#fff">` +
+    `<img alt="" src="${dataUrl}" style="max-width:100%;max-height:100%"></body>`
+}
+
+function readAsDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader()
+    r.onload = () => resolve(String(r.result))
+    r.onerror = () => reject(r.error ?? new Error('The file could not be read.'))
+    r.readAsDataURL(blob)
+  })
 }
 
 const iconBtn: React.CSSProperties = {
@@ -361,8 +388,9 @@ function FileStage({ file, getBlob, getPreviewUrl, downloadBtn }: {
           const blob = await getBlob(file)
           if (cancelled) return
           if (ext === 'svg') {
-            objectUrl = URL.createObjectURL(new Blob([blob], { type: 'image/svg+xml' }))
-            setView({ kind: 'image', url: objectUrl })
+            const dataUrl = await readAsDataUrl(new Blob([blob], { type: 'image/svg+xml' }))
+            if (cancelled) return
+            setView({ kind: 'svg', src: dataUrl })
             return
           }
           const t = await readAsText(blob)
@@ -470,7 +498,10 @@ function FileStage({ file, getBlob, getPreviewUrl, downloadBtn }: {
       )}
       {view.kind === 'html' && !showCode && (
         // sandbox="" = no scripts, no forms, no popups, no access to the portal: the page is only drawn.
-        <iframe sandbox="" srcDoc={view.html} title={file.filename} referrerPolicy="no-referrer" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', border: 'none', background: '#fff' }} />
+        <iframe sandbox="" srcDoc={withPreviewCsp(view.html)} title={file.filename} referrerPolicy="no-referrer" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', border: 'none', background: '#fff' }} />
+      )}
+      {view.kind === 'svg' && (
+        <iframe sandbox="" srcDoc={svgPreviewDoc(view.src)} title={file.filename} referrerPolicy="no-referrer" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', border: 'none', background: '#fff' }} />
       )}
       {view.kind === 'html' && (
         <button

@@ -1669,6 +1669,8 @@ export interface P2PRequest {
   department_head_comment?: string
   project_head_id?: number
   project_head_name?: string
+  /** People the requester asked to be told about this requisition (for information, not approvers); notified_at is empty while it is a draft. */
+  notify_people?: { user_id: number; name: string; department?: string | null; designation?: string | null; notified_at?: string | null }[]
   project_head_approved_at?: string
   project_head_comment?: string
   plant_head_id?: number
@@ -2412,6 +2414,17 @@ export interface Vendor {
   bank_account_no?: string | null
   ifsc_code?: string | null
   account_holder_name?: string | null
+  // Bank change waiting for a second person (security FIN-11); blank without Bank details › View.
+  bank_change_pending?: boolean
+  pending_bank_name?: string | null
+  pending_bank_account_masked?: string | null
+  pending_ifsc_code?: string | null
+  pending_account_holder_name?: string | null
+  pending_bank_requested_by_id?: number | null
+  pending_bank_requested_by_name?: string | null
+  pending_bank_requested_at?: string | null
+  pending_bank_version?: string | null  // sent back on approve/reject; 409 if the change was edited meanwhile
+  bank_details_changed_at?: string | null
   credit_limit?: number | null
   payment_days?: number | null
   early_payment_discount_pct?: number | null
@@ -2846,6 +2859,14 @@ export interface PaymentProposalLine {
   exclusion_reason?: string | null
   payment_transaction_id?: number | null
   payment_number?: string | null
+  // Bank account frozen at submit (security FIN-1/FIN-11); never the full number.
+  beneficiary_name?: string | null
+  beneficiary_account_masked?: string | null
+  beneficiary_ifsc?: string | null
+  beneficiary_bank?: string | null
+  bank_details_changed_at?: string | null
+  bank_changed_recently?: boolean
+  bank_change_pending?: boolean
 }
 
 /** F110-style payment run (/accounts/payment-proposals). */

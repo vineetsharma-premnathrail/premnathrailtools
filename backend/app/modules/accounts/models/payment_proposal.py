@@ -62,4 +62,13 @@ class PaymentProposalLine(Base, TimestampMixin):
     exclusion_reason: Mapped[str | None] = mapped_column(String(300), nullable=True)
     payment_transaction_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("payment_transactions.id"), nullable=True)
 
+    # Vendor bank details approved with the run: filled at submit from the
+    # vendor master; the bank file is written from these, never from the live
+    # vendor, so a later vendor bank edit cannot redirect an approved payment.
+    beneficiary_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    beneficiary_account: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    beneficiary_ifsc: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    beneficiary_bank: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    bank_snapshot_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
     proposal: Mapped["PaymentProposal"] = relationship("PaymentProposal", back_populates="lines")

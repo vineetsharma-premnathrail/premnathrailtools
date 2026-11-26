@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, R
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.file_headers import file_headers, media_type_for
 from app.db.session import get_db
 from app.core.permissions import ensure_can_delete, require_app_access
 from app.modules.crm.access import (
@@ -306,9 +307,9 @@ async def get_shared_document_content(
     content, content_type = await download_file_content(settings.SHAREPOINT_SITE_ID, doc.sharepoint_path or "")
     return Response(
         content=content,
-        media_type=doc.mime_type or content_type,
+        media_type=media_type_for(doc.file_name),
         headers={
-            "Content-Disposition": f'inline; filename="{doc.file_name}"',
+            **file_headers(doc.file_name, default="document"),
             # The token sits in this URL: never forward it in a Referer, never index it.
             "Referrer-Policy": "no-referrer",
             "X-Robots-Tag": "noindex, nofollow",
@@ -348,8 +349,8 @@ async def get_document_content(
     content, content_type = await download_file_content(settings.SHAREPOINT_SITE_ID, doc.sharepoint_path or "")
     return Response(
         content=content,
-        media_type=doc.mime_type or content_type,
-        headers={"Content-Disposition": f'inline; filename="{doc.file_name}"'},
+        media_type=media_type_for(doc.file_name),
+        headers=file_headers(doc.file_name, default="document"),
     )
 
 

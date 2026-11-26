@@ -404,7 +404,7 @@ def create_rfq(
         _sync_items(existing_draft, chosen, progress)
         db.commit()
         db.refresh(existing_draft)
-        return _to_response(db, existing_draft)
+        return mask_for(user, "rfq", _to_response(db, existing_draft))
 
     rfq = RFQ(
         rfq_number=generate_rfq_number(db),
@@ -433,7 +433,7 @@ def create_rfq(
                     notification_type="rfq_raised_for_buyer", entity_type="rfq", entity_id=rfq.id)
     db.commit()
     db.refresh(rfq)
-    return _to_response(db, rfq)
+    return mask_for(user, "rfq", _to_response(db, rfq))
 
 
 @router.patch("/{rfq_id}/lines", response_model=RFQResponse)
@@ -551,7 +551,7 @@ async def update_rfq(
 
     db.commit()
     db.refresh(rfq)
-    return _to_response(db, rfq)
+    return mask_for(user, "rfq", _to_response(db, rfq))
 
 
 @router.post("/{rfq_id}/attachments", response_model=list[RFQAttachmentResponse])
@@ -712,10 +712,11 @@ async def get_rfq_attachment_content(
     never the raw SharePoint webUrl."""
     attachment = _readable_rfq_attachment(db, rfq_id, attachment_id, user)
     content, content_type = await download_file_content(settings.SHAREPOINT_SITE_ID, attachment.sharepoint_path or "")
+    from app.core.file_headers import file_headers, media_type_for  # type and name never come from the uploader
     return Response(
         content=content,
-        media_type=attachment.content_type or content_type,
-        headers={"Content-Disposition": f'inline; filename="{attachment.filename}"'},
+        media_type=media_type_for(attachment.filename),
+        headers=file_headers(attachment.filename, default="attachment"),
     )
 
 
@@ -810,7 +811,7 @@ async def submit_rfq(
         from app.modules.p2p.routes.rfq_invites import send_invites
         await send_invites(db, rfq, invites, user)
     db.refresh(rfq)
-    return _to_response(db, rfq)
+    return mask_for(user, "rfq", _to_response(db, rfq))
 
 
 # ---------------------------------------------------------------------------
@@ -1214,7 +1215,7 @@ async def upload_po(
     resp = P2PPurchaseOrderResponse.model_validate(po)
     resp.p2p_request_number = pr.p2p_number
     resp.document_uploaded_by_name = user.name or user.email
-    return resp
+    return mask_for(user, "purchase_orders", resp)
 
 
 # RFQs raised before this date had no per-line buyers: one buyer's RFQ could carry lines that other
@@ -1406,7 +1407,7 @@ async def update_po_draft(
     db.refresh(po)
     resp = P2PPurchaseOrderResponse.model_validate(po)
     resp.p2p_request_number = pr.p2p_number
-    return resp
+    return mask_for(user, "purchase_orders", resp)
 
 
 def _clean_tally_ref(db: Session, tally_po_no: str | None, po_id: int | None) -> str:
@@ -1516,7 +1517,7 @@ async def upload_po_document(
     resp = P2PPurchaseOrderResponse.model_validate(po)
     resp.p2p_request_number = pr.p2p_number
     resp.document_uploaded_by_name = user.name or user.email
-    return resp
+    return mask_for(user, "purchase_orders", resp)
 
 
 def _inline_disposition(name: str) -> str:
@@ -1592,7 +1593,7 @@ async def submit_po_draft(
     db.refresh(po)
     resp = P2PPurchaseOrderResponse.model_validate(po)
     resp.p2p_request_number = pr.p2p_number
-    return resp
+    return mask_for(user, "purchase_orders", resp)
 
 
 @router.post("/{rfq_id}/po-draft/{po_id}/discard", response_model=P2PPurchaseOrderResponse)
@@ -1659,7 +1660,7 @@ def discard_po_draft(
     db.refresh(po)
     resp = P2PPurchaseOrderResponse.model_validate(po)
     resp.p2p_request_number = pr.p2p_number
-    return resp
+    return mask_for(user, "purchase_orders", resp)
 
 
 def _send_po_for_approval(db: Session, background_tasks: BackgroundTasks, pr: P2PRequest, po: P2PPurchaseOrder, user: User) -> None:

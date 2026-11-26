@@ -25,7 +25,7 @@ def pr_opener(db: Session, pr: P2PRequest):
     def _can(user: User) -> bool:
         from app.modules.p2p.access import ensure_pr_in_scope
         try:
-            ensure_pr_in_scope(db, user, pr)
+            ensure_pr_in_scope(db, user, pr, read_only=True)
             return True
         except Exception:
             return False

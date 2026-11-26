@@ -371,6 +371,65 @@ def reverse_journal_entry(db: Session, *, journal_entry_id: int, reason: str, re
     return reversal
 
 
+def create_reversal_draft(db: Session, *, journal_entry_id: int, reason: str, requested_by_id: int | None,
+                          reversal_date: date | None = None) -> JournalEntry:
+    """BIZ-9: reversing a posted manual journal is a new journal like any other, so it is a DRAFT (every line of the
+    original with debit and credit swapped) that goes through the journal approval and posts only when approved -
+    reverse_journal_entry() above (post at once) stays for system undo flows. When the draft posts,
+    complete_reversal() marks the original as reversed."""
+    original = lock_row(db, JournalEntry, journal_entry_id, selectinload(JournalEntry.lines))
+    if not original:
+        raise ValueError("Journal entry not found.")
+    if original.status != "posted":
+        raise ValueError(f"Only a posted journal entry can be reversed (current status: '{original.status}').")
+    if original.reverses_journal_entry_id:
+        raise ValueError(f"{original.entry_number} is itself a reversal and can't be reversed again — post a fresh journal instead.")
+    if not reason or not reason.strip():
+        raise ValueError("Give a reason for the reversal — it goes on the audit trail.")
+    live = db.query(JournalEntry.entry_number, JournalEntry.status).filter(
+        JournalEntry.reverses_journal_entry_id == original.id, JournalEntry.status.in_(("draft", "posted"))).first()
+    if live:
+        raise ValueError(f"{original.entry_number} already has a reversal ({'waiting for approval' if live[1] == 'draft' else 'posted as ' + live[0]}) — "
+                         f"{'approve or discard that draft first' if live[1] == 'draft' else 'it can only be reversed once'}.")
+    from app.modules.accounts.models.payment_transaction import PaymentAllocation
+    line_ids = [l.id for l in original.lines]
+    if line_ids and db.query(PaymentAllocation.id).filter(
+            PaymentAllocation.source_type == "journal", PaymentAllocation.source_id.in_(line_ids)).first():
+        raise ValueError(f"{original.entry_number} has been allocated against open bills — remove those allocations first "
+                         f"(Finance > Outstanding > the bill's settlements), then reverse it.")
+    on = reversal_date or date.today()
+    if on < original.posting_date:
+        raise ValueError(f"A reversal can't be dated before the original entry ({original.posting_date:%d-%b-%Y}).")
+    lines = _lines_as_dicts(original)
+    for line in lines:
+        line["debit_amount"], line["credit_amount"] = line["credit_amount"], line["debit_amount"]
+    draft = create_draft_journal(
+        db, posting_date=on, lines=lines, description=f"Reversal of {original.entry_number}: {reason.strip()}",
+        posting_type=original.posting_type if original.posting_type in JE_MANUAL_POSTING_TYPES else "correction",
+        created_by_id=requested_by_id)
+    draft.reverses_journal_entry_id = original.id
+    db.flush()
+    return draft
+
+
+def complete_reversal(db: Session, reversal: JournalEntry) -> JournalEntry | None:
+    """Called when an approved reversal draft has posted: the original it reverses is now 'reversed'."""
+    if not reversal.reverses_journal_entry_id:
+        return None
+    original = lock_row(db, JournalEntry, reversal.reverses_journal_entry_id)
+    if original is None or original.status != "posted":
+        raise ValueError(f"The entry this reversal undoes ({original.entry_number if original else 'deleted'}) is no longer posted "
+                         f"(it is {original.status if original else 'gone'}), so the reversal can't be posted. Reject this draft.")
+    prefix = f"Reversal of {original.entry_number}: "
+    desc = reversal.description or ""
+    original.status = "reversed"
+    original.reversal_date = reversal.posting_date
+    original.reversal_reason = desc[len(prefix):] if desc.startswith(prefix) else desc
+    original.reversed_by_id = reversal.created_by_id
+    db.flush()
+    return original
+
+
 def _ensure_not_maker(maker_id: int | None, checker_id: int | None, action: str, what: str = "invoice") -> None:
     """Maker-checker: whoever recorded a document can't also approve, post or
     pay it — otherwise one person can create and pay a liability alone.
@@ -601,11 +660,23 @@ def check_three_way_match(db: Session, *, purchase_order_id: int, invoice_qty: f
     }
 
 
-def _legacy_single_line(*, description: str, qty: float, taxable: float, tax: float, interstate: bool, gl_account_id: int) -> tuple[dict, dict]:
+def _legacy_single_line(*, description: str, qty: float, taxable: float, tax: float, interstate: bool, gl_account_id: int,
+                        allowed_rates: set[float] | None = None) -> tuple[dict, dict]:
     """Old one-amount payloads (invoice_amount + invoice_gst + one ledger) as a
-    single line, so they post through the same path as line-item documents."""
+    single line, so they post through the same path as line-item documents.
+    FIN-10: the client's GST amount is not trusted - it must equal the taxable value at one of the GST rates in
+    Finance > Settings (within paise); the tax that is posted is then computed here, from that rate."""
     qty = qty if qty and qty > 0 else 1
     taxable, tax = round(taxable, 2), round(tax, 2)
+    if allowed_rates is not None:
+        rates = sorted(allowed_rates)
+        best = min(rates, key=lambda r: abs(tax - round(taxable * r / 100, 2)), default=None)
+        if best is None or abs(tax - round(taxable * best / 100, 2)) > 0.05:
+            raise ValueError(
+                f"GST of {tax:,.2f} doesn't match any GST rate on a taxable value of {taxable:,.2f} (rates in use: "
+                f"{', '.join(f'{r:g}%' for r in rates)}). Enter invoice lines with a GST rate so the tax is calculated for you, "
+                f"or correct the GST amount.")
+        tax = round(taxable * best / 100, 2)
     if interstate:
         cgst = sgst = 0.0
         igst = tax
@@ -710,6 +781,7 @@ def create_vendor_invoice(
         line, totals = _legacy_single_line(
             description=f"Against PO {po.po_number}" if po else "Purchase", qty=invoice_qty or 1,
             taxable=invoice_amount, tax=invoice_gst or 0, interstate=interstate, gl_account_id=expense_gl_account_id,
+            allowed_rates=gst.active_rates(db),
         )
         lines = [line]
         qty_total = invoice_qty or 1
@@ -945,6 +1017,7 @@ def create_ar_transaction(
         line, totals = _legacy_single_line(
             description="Sale", qty=1, taxable=round(invoice_amount - (discount_amount or 0), 2),
             tax=gst_amount or 0, interstate=interstate, gl_account_id=revenue_gl_account_id,
+            allowed_rates=gst.active_rates(db),
         )
         lines = [line]
     if totals["taxable"] <= 0:

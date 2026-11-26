@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
+from app.core.reporting.xlsx import safe_row
 from app.core.permissions import require_app_access, require_tab_access, require_tab_action
 from app.db.session import get_db
 from app.modules.main.models.user import User
@@ -75,7 +76,7 @@ def _sheet(wb, title: str, subtitle: str, headers: list[str], rows: list[list], 
         cell.fill = PatternFill("solid", fgColor="FDF1E6")
         cell.alignment = Alignment(wrap_text=True, vertical="center")
     for r in rows:
-        ws.append(r)
+        ws.append(safe_row(r))
     for i, w in enumerate(widths or [18] * len(headers)):
         ws.column_dimensions[chr(ord("A") + i)].width = w
     ws.freeze_panes = "A5"

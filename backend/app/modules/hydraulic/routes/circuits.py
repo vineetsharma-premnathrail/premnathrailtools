@@ -5,7 +5,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.core.data_scope import apply_scope, ensure_in_scope
+from app.core.data_scope import apply_scope, ensure_in_scope, ensure_can_change
 from app.core.permissions import (
     ensure_can_delete, require_app_access, require_feature_action, require_tab_access, require_tab_action,
 )
@@ -141,6 +141,7 @@ async def update_circuit(
     _perm: User = Depends(_CAN_EDIT),
 ):
     circuit = _get_or_404(db, circuit_id, _perm)
+    ensure_can_change(db, _perm, circuit, default="organization", action="edit")
     _require_status(circuit, ("draft",), "edit")
     updates = payload.model_dump(exclude_unset=True)
     if updates.get("system_id"):
@@ -160,6 +161,7 @@ async def submit_circuit(
     user: User = Depends(require_feature_action("hydraulic", "circuits", "submit_review", "submit")),
 ):
     circuit = _get_or_404(db, circuit_id, user, lock=True)
+    ensure_can_change(db, user, circuit, default="organization", action="submit")
     _require_status(circuit, ("draft",), "submit for review")
     has_file = db.query(HydDocument).filter(
         HydDocument.entity_type == "circuit", HydDocument.entity_id == circuit.id, HydDocument.is_deleted == False,  # noqa: E712
@@ -261,6 +263,7 @@ async def revise_circuit(
     """Raises the next revision of an approved circuit as a new draft. The
     approved revision stays in force until the new one is approved."""
     circuit = _get_or_404(db, circuit_id, user, lock=True)
+    ensure_can_change(db, user, circuit, default="organization", action="revise")
     _require_status(circuit, ("approved",), "raise a new revision of")
     if not payload.change_note.strip():
         raise HTTPException(status_code=422, detail=f"Say what changes in the next revision of {circuit.circuit_number} (e.g. 'Relief valve set to 210 bar') — the change note is the revision record.")
@@ -290,6 +293,7 @@ async def delete_circuit(
     user: User = Depends(require_tab_action("hydraulic", "circuits", "delete")),
 ):
     circuit = _get_or_404(db, circuit_id, user)
+    ensure_can_change(db, user, circuit, default="organization", action="delete")
     ensure_can_delete(user, circuit, "hydraulic", "circuits", what="circuit")
     _require_status(circuit, ("draft",), "delete")
     circuit.is_deleted = True

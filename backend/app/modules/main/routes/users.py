@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.permission_registry import MODULES as PERMISSION_MODULES, ACTIONS as PERMISSION_ACTIONS, ACTION_LABELS, expand_grants
+from app.core.safe_errors import internal_error
 from app.db.session import get_db
 from app.modules.main.models.user import User, AVAILABLE_APPS
 from app.modules.main.models.module import Module
@@ -571,15 +572,49 @@ async def list_user_activity(
     return db.query(AuditLog).filter(AuditLog.performed_by_id == user_id).order_by(AuditLog.performed_at.desc()).limit(200).all()
 
 
+# Documents of a user (PAN / Aadhaar copies, joining papers) are HR data: besides the Users › Documents tick, the
+# caller must have the owner inside their HR data access, and "HR Only" / "Confidential" files stay with HR
+# (HR › Employees › Documents › View), the uploader and admins (security review 2026-11-25, AZA-4).
+_RESTRICTED_CONFIDENTIALITY = ("hr only", "confidential")
+
+
+def _document_owner(db: Session, viewer: User, user_id: int) -> User:
+    """The user whose documents are opened — 404 when missing, 403 when outside the viewer's HR data access."""
+    from app.modules.hr.services.approvals import ensure_employee_in_scope
+
+    target = db.query(User).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+    ensure_employee_in_scope(db, viewer, target)
+    return target
+
+
+def _may_open_document(viewer: User, owner_id: int, document: UserDocument) -> bool:
+    level = (document.confidentiality or "").strip().lower()
+    if level not in _RESTRICTED_CONFIDENTIALITY:
+        return True
+    if level == "hr only" and owner_id == viewer.id:
+        return False  # an employee never sees their own HR-only files (same as My HR)
+    if is_admin_user(viewer) or document.created_by_id == viewer.id or owner_id == viewer.id:
+        return True  # admins, the uploader and the employee themself (Confidential only)
+    from app.core.permission_registry import can_feature
+
+    return can_feature(viewer, "hr", "employees", "documents", "view")
+
+
+_HIDDEN_DOCUMENT = ("Document #{doc} not found on user #{user} (or not available to you) — it may have been deleted, belongs to another user, or is "
+                    "marked HR Only / Confidential (open it from HR › Employees › Documents with that permission). Reload the user's Documents tab.")
+
+
 @router.get("/{user_id}/documents", response_model=list[UserDocumentResponse])
 async def list_user_documents(
     user_id: int,
     db: Session = Depends(get_db),
     _user: User = Depends(require_feature_action("organization", "users", "documents", "view")),
 ):
-    if not db.query(User).filter(User.id == user_id).first():
-        raise HTTPException(status_code=404, detail="User not found")
-    return db.query(UserDocument).filter(UserDocument.user_id == user_id).order_by(UserDocument.id.desc()).all()
+    _document_owner(db, _user, user_id)
+    docs = db.query(UserDocument).filter(UserDocument.user_id == user_id).order_by(UserDocument.id.desc()).all()
+    return [d for d in docs if _may_open_document(_user, user_id, d)]
 
 
 @router.post("/{user_id}/documents", response_model=UserDocumentResponse)
@@ -598,9 +633,10 @@ async def upload_user_document(
     db: Session = Depends(get_db),
     admin: User = Depends(require_feature_action("organization", "users", "documents", "create")),
 ):
-    target = db.query(User).filter(User.id == user_id).first()
-    if not target:
-        raise HTTPException(status_code=404, detail="User not found")
+    target = _document_owner(db, admin, user_id)
+    if target.id == admin.id and not is_admin_user(admin):
+        raise HTTPException(status_code=403, detail="You can't upload documents to your own record (identity and joining papers are HR's record) - "
+                                                    "ask HR, or another user with Users › Documents › Create, to add it.")
     if not settings.SHAREPOINT_SITE_ID:
         raise HTTPException(status_code=503, detail="SharePoint site is not configured")
 
@@ -640,10 +676,10 @@ async def get_user_document_content(
     db: Session = Depends(get_db),
     _user: User = Depends(require_feature_action("organization", "users", "documents", "export")),
 ):
+    _document_owner(db, _user, user_id)
     document = db.query(UserDocument).filter(UserDocument.id == document_id, UserDocument.user_id == user_id).first()
-    if not document:
-        raise HTTPException(status_code=404, detail=f"Document #{document_id} not found on user #{user_id} — it may have been "
-                                                    "deleted or belongs to another user. Reload the user's Documents tab.")
+    if not document or not _may_open_document(_user, user_id, document):
+        raise HTTPException(status_code=404, detail=_HIDDEN_DOCUMENT.format(doc=document_id, user=user_id))
     if not settings.SHAREPOINT_SITE_ID:
         raise HTTPException(status_code=503, detail="SharePoint site is not configured")
     content, content_type = await download_file_content(settings.SHAREPOINT_SITE_ID, document.sharepoint_path or "")
@@ -661,10 +697,13 @@ async def delete_user_document(
     db: Session = Depends(get_db),
     _user: User = Depends(require_feature_action("organization", "users", "documents", "delete")),
 ):
+    _document_owner(db, _user, user_id)
     document = db.query(UserDocument).filter(UserDocument.id == document_id, UserDocument.user_id == user_id).first()
-    if not document:
-        raise HTTPException(status_code=404, detail=f"Document #{document_id} not found on user #{user_id} — it may have been "
-                                                    "deleted or belongs to another user. Reload the user's Documents tab.")
+    if not document or not _may_open_document(_user, user_id, document):
+        raise HTTPException(status_code=404, detail=_HIDDEN_DOCUMENT.format(doc=document_id, user=user_id))
+    if user_id == _user.id:
+        raise HTTPException(status_code=403, detail="You can't delete your own documents (identity and joining papers are HR's record) — "
+                                                    "ask HR, or another user with Users › Documents › Delete, to remove it.")
     if settings.SHAREPOINT_SITE_ID and document.sharepoint_path:
         try:
             await delete_file_from_sharepoint(settings.SHAREPOINT_SITE_ID, document.sharepoint_path)
@@ -741,6 +780,12 @@ async def update_user(
             setattr(target, manager_flag, value)
 
     if payload.name is not None:
+        if target.id == admin.id and not is_admin_user(admin) and payload.name.strip() != (target.name or "").strip():
+            raise HTTPException(
+                status_code=403,
+                detail="You can't rename your own account - the name comes from your Microsoft account and CRM matches records by it. "
+                       "Ask an admin to correct it, or change it in Microsoft 365 and sign in again.",
+            )
         target.name = payload.name
 
     after = _audited_user_fields(target)
@@ -855,7 +900,7 @@ async def sync_azure_users(
         azure_users = await list_azure_org_users()
         admin_ids = await get_azure_admin_ids()
     except Exception as e:
-        raise HTTPException(status_code=503, detail=f"Azure sync failed: {e}")
+        raise internal_error("Couldn't read the user list from Azure AD.", e, "Check that the portal's Azure app still has directory read permission and its secret has not expired, then try again.", 503)
 
     # Same body the nightly `azure_user_sync` job runs — see
     # app/modules/main/services/azure_sync.py.

@@ -1,3 +1,4 @@
+from app.core.data_scope import ensure_can_change
 from app.core.like import like_escape
 from datetime import date, datetime, timezone
 
@@ -309,6 +310,7 @@ async def update_job(
     user: User = Depends(_CAN_EDIT),
 ):
     job = get_job_or_404(db, job_id, lock=True, user=user)
+    ensure_can_change(db, user, job, default="organization", action="change")
     if job.status in ("closed", "cancelled"):
         raise HTTPException(status_code=409, detail=f"Job {job.job_number} is {job.status} — its details can't be changed any more.")
     updates = payload.model_dump(exclude_unset=True)
@@ -354,6 +356,7 @@ async def delete_job(
     user: User = Depends(_CAN_DELETE),
 ):
     job = get_job_or_404(db, job_id, lock=True, user=user)
+    ensure_can_change(db, user, job, default="organization", action="change")
     ensure_can_delete(user, job, ELECTRICAL_APP, "jobs", what="electrical job")
     if job.status != "draft":
         raise HTTPException(
@@ -372,6 +375,7 @@ async def delete_job(
 async def hold_job(job_id: int, payload: ElectricalJobReasonPayload, background_tasks: BackgroundTasks,
                    db: Session = Depends(get_db), _perm: User = Depends(_CAN_HOLD_CLOSE)):
     job = get_job_or_404(db, job_id, lock=True, user=_perm)
+    ensure_can_change(db, _perm, job, default="organization", action="change")
     if job.status not in ("draft", "in_progress"):
         raise HTTPException(status_code=409, detail=f"Job {job.job_number} is {JOB_STATUS_PHRASE.get(job.status, job.status)} — only a draft or in-progress job can be put on hold.")
     job.status = "on_hold"
@@ -390,6 +394,7 @@ async def hold_job(job_id: int, payload: ElectricalJobReasonPayload, background_
 @router.post("/{job_id}/resume", response_model=ElectricalJobDetail)
 async def resume_job(job_id: int, db: Session = Depends(get_db), _perm: User = Depends(_CAN_HOLD_CLOSE)):
     job = get_job_or_404(db, job_id, lock=True, user=_perm)
+    ensure_can_change(db, _perm, job, default="organization", action="change")
     if job.status != "on_hold":
         raise HTTPException(status_code=409, detail=f"Job {job.job_number} isn't on hold (it's {JOB_STATUS_PHRASE.get(job.status, job.status)}).")
     job.status = "in_progress" if job.started_at else "draft"
@@ -427,6 +432,7 @@ def _withdraw_open_approvals(db: Session, job: ElectricalJob, user: User) -> Non
 async def cancel_job(job_id: int, payload: ElectricalJobReasonPayload, background_tasks: BackgroundTasks,
                      db: Session = Depends(get_db), _perm: User = Depends(_CAN_CANCEL)):
     job = get_job_or_404(db, job_id, lock=True, user=_perm)
+    ensure_can_change(db, _perm, job, default="organization", action="change")
     if job.status not in OPEN_JOB_STATUSES:
         raise HTTPException(status_code=409, detail=f"Job {job.job_number} is {JOB_STATUS_PHRASE.get(job.status, job.status)} and can no longer be cancelled.")
     job.status = "cancelled"
@@ -447,6 +453,7 @@ async def cancel_job(job_id: int, payload: ElectricalJobReasonPayload, backgroun
 async def close_job(job_id: int, background_tasks: BackgroundTasks, db: Session = Depends(get_db),
                     _perm: User = Depends(_CAN_HOLD_CLOSE)):
     job = get_job_or_404(db, job_id, lock=True, user=_perm)
+    ensure_can_change(db, _perm, job, default="organization", action="change")
     if job.status != "handed_over":
         raise HTTPException(status_code=409, detail=f"Job {job.job_number} is {JOB_STATUS_PHRASE.get(job.status, job.status)}. Complete the 'RRV Electrical Handover' stage before closing the job.")
     pending = [ELECTRICAL_STAGE_LABELS[s.stage_key] for s in job.stages if s.status not in ELECTRICAL_DONE_STAGE_STATUSES]
@@ -474,6 +481,7 @@ async def request_inspection(
     """Raises a final inspection in Quality for the RRV's electrical system —
     the Inspection & QC stage completes once Quality passes it."""
     job = get_job_or_404(db, job_id, lock=True, user=user)
+    ensure_can_change(db, user, job, default="organization", action="change")
     require_working(job, "request a QC inspection")
     if job.quality_inspection_id:
         current = db.query(QualityInspection).filter(QualityInspection.id == job.quality_inspection_id).first()
@@ -531,6 +539,7 @@ async def update_stage(
     user: User = Depends(_CAN_STAGES),
 ):
     job = get_job_or_404(db, job_id, lock=True, user=user)
+    ensure_can_change(db, user, job, default="organization", action="change")
     if job.status in ("closed", "cancelled"):
         raise HTTPException(status_code=409, detail=f"Job {job.job_number} is {job.status} — its stages can't be changed any more.")
     stage = _get_stage(job, stage_key)
@@ -561,6 +570,7 @@ async def update_stage(
 @router.post("/{job_id}/stages/{stage_key}/start", response_model=ElectricalJobDetail)
 async def start_stage(job_id: int, stage_key: str, db: Session = Depends(get_db), _perm: User = Depends(_CAN_STAGES)):
     job = get_job_or_404(db, job_id, lock=True, user=_perm)
+    ensure_can_change(db, _perm, job, default="organization", action="change")
     require_working(job, "start stages")
     stage = _get_stage(job, stage_key)
     if stage.status != "not_started":
@@ -582,6 +592,7 @@ async def complete_stage(
     user: User = Depends(_CAN_STAGES),
 ):
     job = get_job_or_404(db, job_id, lock=True, user=user)
+    ensure_can_change(db, user, job, default="organization", action="change")
     require_working(job, "complete stages")
     stage = _get_stage(job, stage_key)
     label = ELECTRICAL_STAGE_LABELS[stage_key]
@@ -626,6 +637,7 @@ async def mark_stage_not_applicable(
     user: User = Depends(_CAN_STAGES),
 ):
     job = get_job_or_404(db, job_id, lock=True, user=user)
+    ensure_can_change(db, user, job, default="organization", action="change")
     require_working(job, "change stages")
     stage = _get_stage(job, stage_key)
     label = ELECTRICAL_STAGE_LABELS[stage_key]
@@ -645,6 +657,7 @@ async def mark_stage_not_applicable(
 @router.post("/{job_id}/stages/{stage_key}/reopen", response_model=ElectricalJobDetail)
 async def reopen_stage(job_id: int, stage_key: str, db: Session = Depends(get_db), _perm: User = Depends(_CAN_STAGES)):
     job = get_job_or_404(db, job_id, lock=True, user=_perm)
+    ensure_can_change(db, _perm, job, default="organization", action="change")
     if job.status not in ELECTRICAL_WORKING_STATUSES:
         raise HTTPException(status_code=409, detail=f"Job {job.job_number} is {JOB_STATUS_PHRASE.get(job.status, job.status)} — its stages can't be reopened.")
     stage = _get_stage(job, stage_key)

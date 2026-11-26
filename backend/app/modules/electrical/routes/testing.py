@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from app.core.data_scope import ensure_can_change
 from app.core import visibility
 from app.core.permission_registry import can_feature, can_view_tab
 from app.core.permissions import ensure_can_delete, require_app_access, require_tab_access
@@ -135,6 +136,7 @@ async def list_job_tests(job_id: int, db: Session = Depends(get_db), user: User 
 async def create_test(job_id: int, payload: ElectricalTestCreate, background_tasks: BackgroundTasks,
                       db: Session = Depends(get_db), user: User = Depends(_CAN_CREATE)):
     job = get_job_or_404(db, job_id, lock=True, user=user)
+    ensure_can_change(db, user, job, default="organization", action="change")
     require_working(job, "record tests")
     data = payload.model_dump()
     if data["phase"] not in ELECTRICAL_TEST_PHASES:
@@ -178,6 +180,7 @@ async def create_test(job_id: int, payload: ElectricalTestCreate, background_tas
 async def update_test(test_id: int, payload: ElectricalTestUpdate, db: Session = Depends(get_db), _perm: User = Depends(_CAN_EDIT)):
     test = _get_test(db, test_id)
     job = get_job_or_404(db, test.job_id, lock=True, user=_perm)
+    ensure_can_change(db, _perm, job, default="organization", action="change")
     require_working(job, "change its test records")
     updates = payload.model_dump(exclude_unset=True)
     _validate_links(db, job.id, updates)
@@ -195,6 +198,7 @@ async def delete_test(test_id: int, db: Session = Depends(get_db), user: User = 
     # anyone with 'Delete' on Testing may delete one.
     ensure_can_delete(user, test, ELECTRICAL_APP, "testing", what="test record")
     job = get_job_or_404(db, test.job_id, lock=True, user=user)
+    ensure_can_change(db, user, job, default="organization", action="change")
     require_working(job, "change its test records")
     retest = db.query(ElectricalTest).filter(ElectricalTest.retest_of_id == test.id, ElectricalTest.is_deleted == False).first()  # noqa: E712
     if retest:

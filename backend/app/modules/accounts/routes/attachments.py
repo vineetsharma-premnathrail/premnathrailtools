@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.data_scope import ensure_in_scope
+from app.core.file_headers import file_headers, media_type_for
 from app.core.permission_registry import is_admin_user
 from app.core.permissions import ensure_feature_action
 from app.db.session import get_db
@@ -203,8 +204,8 @@ async def get_attachment_content(attachment_id: int, db: Session = Depends(get_d
     if not settings.SHAREPOINT_SITE_ID:
         raise HTTPException(status_code=503, detail=_STORAGE_NOT_CONFIGURED)
     content, content_type = await download_file_content(settings.SHAREPOINT_SITE_ID, att.sharepoint_path or "")
-    return Response(content=content, media_type=att.content_type or content_type,
-                    headers={"Content-Disposition": f'inline; filename="{att.filename}"'})
+    # FILE-1: the uploader chose the name and type - the type comes from the extension, the name is cleaned for the header.
+    return Response(content=content, media_type=media_type_for(att.filename), headers=file_headers(att.filename, inline=True))
 
 
 @router.delete("/{attachment_id}")

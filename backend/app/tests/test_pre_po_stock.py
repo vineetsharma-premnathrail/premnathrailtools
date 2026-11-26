@@ -173,7 +173,7 @@ def test_a2_a_qc_flagged_item_goes_into_quality_stock_with_a_lot_and_accepting_i
 def test_a3_a_typed_rate_values_the_stock_when_valuation_is_on(client, db):
     db.add(ModuleSetting(module_key="store", key="valuation_enabled", value=True))
     db.commit()
-    keeper = _store_user(db, "bps.a3@premnathrail.com")
+    keeper = _store_user(db, "bps.a3@premnathrail.com", perms=("store:grn:view", "store:grn:create", "store:items.stock_values:view"))
     v, item = _vendor(db, "V-A3"), master_item(db, "Plate A3", code="BPS-A3", uom="Nos")
     body = _body(v, item, 4)
     body["items"][0]["unit_rate"] = 12.5

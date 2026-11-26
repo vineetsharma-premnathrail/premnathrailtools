@@ -42,6 +42,23 @@ interface AuthStore {
   clearSession: () => void
 }
 
+// The Teams tab's bearer token lives in sessionStorage: per tab, it survives a
+// reload (so the session and its app-lock state continue, no new sign-in) and is
+// gone when the tab closes. It is never written to localStorage, which outlives
+// the tab and is shared by every tab of the origin (AUTH-9).
+const TAB_TOKEN_KEY = 'pr-tab-token'
+function readTabToken(): string | null {
+  if (typeof window === 'undefined') return null
+  try { return sessionStorage.getItem(TAB_TOKEN_KEY) || null } catch { return null }
+}
+function writeTabToken(token: string | null) {
+  if (typeof window === 'undefined') return
+  try {
+    if (token) sessionStorage.setItem(TAB_TOKEN_KEY, token)
+    else sessionStorage.removeItem(TAB_TOKEN_KEY)
+  } catch { /* storage blocked (some Teams hosts): the token then lives in memory only */ }
+}
+
 // Background /auth/me refreshes are throttled: focus + 403 bursts must not hammer the API.
 const REFRESH_EVERY_MS = 60_000
 let lastRefresh = 0
@@ -50,13 +67,13 @@ export const useAuthStore = create<AuthStore>()(
   persist(
     (set, get) => ({
       user: null,
-      token: null,
+      token: readTabToken(),
       isLoading: false,
       error: null,
       hasChecked: false,
 
       setUser: (user) => set({ user }),
-      setToken: (token) => set({ token }),
+      setToken: (token) => { writeTabToken(token); set({ token }) },
       setLoading: (isLoading) => set({ isLoading }),
       setError: (error) => set({ error }),
 
@@ -66,6 +83,7 @@ export const useAuthStore = create<AuthStore>()(
           const user = await authApi.getMe()
           set({ user, isLoading: false, hasChecked: true })
         } catch (error) {
+          writeTabToken(null)
           set({
             error: error instanceof Error ? error.message : 'Failed to fetch user',
             isLoading: false,
@@ -96,6 +114,7 @@ export const useAuthStore = create<AuthStore>()(
         } catch (error) {
           console.error('Logout failed:', error)
         } finally {
+          writeTabToken(null)
           set({ user: null, token: null, isLoading: false, hasChecked: true })
           localStorage.removeItem('auth-storage')
           // A deliberate sign-out: the login page must not sign this browser
@@ -109,6 +128,7 @@ export const useAuthStore = create<AuthStore>()(
       },
 
       clearSession: () => {
+        writeTabToken(null)
         set({ user: null, token: null, isLoading: false, hasChecked: true })
         localStorage.removeItem('auth-storage')
         clearAllFormDrafts()
@@ -117,9 +137,15 @@ export const useAuthStore = create<AuthStore>()(
     }),
     {
       name: 'auth-storage',
+      // localStorage keeps only the profile. The bearer token (Teams tab) is in
+      // sessionStorage (see readTabToken above); browsers use the httponly cookie.
       partialize: (state) => ({
         user: state.user,
-        token: state.token,
+      }),
+      // An older build also saved `token` in localStorage: never read it back in.
+      merge: (persisted, current) => ({
+        ...current,
+        user: (persisted as Partial<AuthStore> | undefined)?.user ?? current.user,
       }),
     }
   )

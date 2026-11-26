@@ -16,7 +16,7 @@ from app.modules.accounts.schemas.journal_entry import (
 )
 from app.modules.main.models.audit_log import AuditLog
 from app.modules.accounts.service import (
-    create_draft_journal, discard_draft_journal, reverse_journal_entry,
+    create_draft_journal, create_reversal_draft, discard_draft_journal, reverse_journal_entry,
 )
 from app.modules.accounts.routes._common import write_audit, who, service_errors
 from app.modules.accounts.services.proof import ensure_journal_proof
@@ -294,7 +294,8 @@ async def submit_journal_entry_route(
     if entry.status != "draft":
         raise HTTPException(status_code=400, detail=f"Only a draft journal can be submitted for approval (current status: '{entry.status}').")
     ensure_journal_proof(db, entry)
-    access.submit_document(db, access.KEY_JOURNAL, requester=user, background_tasks=background_tasks, **_approval_args(entry))
+    access.submit_document(db, access.KEY_JOURNAL, requester=user, background_tasks=background_tasks,
+                           maker_id=entry.created_by_id, **_approval_args(entry))
     write_audit(db, "journal_entry", entry.id, "submitted", user, f"{who(user)} submitted a draft journal of {entry.total_debit:,.2f} for approval.")
     db.commit()
     return _to_response(_load(db, entry.id), db)
@@ -340,6 +341,7 @@ async def discard_journal_entry_route(
 async def reverse_journal_entry_route(
     journal_entry_id: int,
     payload: JournalEntryReversePayload,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     user: User = Depends(require_feature_action("accounts", "journal_vouchers", "reversal", "cancel")),
 ):
@@ -352,9 +354,34 @@ async def reverse_journal_entry_route(
             # Its opening bills are bill-wise open items — they go with it.
             from app.modules.accounts.services.opening import release_opening_documents
             release_opening_documents(db, journal_entry_id=original.id, reason=payload.reason)
-        reversal = reverse_journal_entry(db, journal_entry_id=journal_entry_id, reason=payload.reason, reversed_by_id=user.id,
-                                         reversal_date=payload.reversal_date)
-    write_audit(db, "journal_entry", journal_entry_id, "reversed", user, f"{who(user)} reversed journal entry — {payload.reason}")
-    write_audit(db, "journal_entry", reversal.id, "posted", user, f"Reversal entry {reversal.entry_number} posted by {who(user)}.")
+        from app.modules.organization.services import approval_engine as engine
+        journal_approval_on = engine.ensure_workflow(db, access.KEY_JOURNAL).is_active
+        if original and (original.posting_type == "opening" or not journal_approval_on):
+            # Direct reversal, as before: the opening entry is a one-time set-up journal whose bills were just released above,
+            # and while the Manual journal approval is switched off (owner's choice) journals post directly - a draft + approval
+            # would only fail on the maker-checker rule with nobody to approve.
+            reversal = reverse_journal_entry(db, journal_entry_id=journal_entry_id, reason=payload.reason, reversed_by_id=user.id,
+                                             reversal_date=payload.reversal_date)
+            write_audit(db, "journal_entry", journal_entry_id, "reversed", user, f"{who(user)} reversed journal entry — {payload.reason}")
+            write_audit(db, "journal_entry", reversal.id, "posted", user, f"Reversal entry {reversal.entry_number} posted by {who(user)}.")
+            db.commit()
+            return _to_response(_load(db, reversal.id), db)
+        # BIZ-9: the reversal is a draft journal that goes through approval (a different person posts it); the original
+        # becomes 'reversed' only when that draft is approved and posts.
+        draft = create_reversal_draft(db, journal_entry_id=journal_entry_id, reason=payload.reason, requested_by_id=user.id,
+                                      reversal_date=payload.reversal_date)
+        try:
+            ensure_journal_proof(db, draft)
+            proof_ok = True
+        except HTTPException:
+            proof_ok = False  # Settings make a supporting document compulsory: the draft waits for it, then Submit as usual
+        if proof_ok:
+            access.submit_document(db, access.KEY_JOURNAL, requester=user, background_tasks=background_tasks,
+                                   maker_id=draft.created_by_id, **_approval_args(draft))
+    write_audit(db, "journal_entry", journal_entry_id, "reversal_requested", user,
+                f"{who(user)} asked to reverse journal entry — {payload.reason}. The reversal is draft journal {draft.entry_number}; it posts "
+                f"when another approver approves it.")
+    if proof_ok:
+        write_audit(db, "journal_entry", draft.id, "submitted", user, f"{who(user)} submitted the reversal draft for approval.")
     db.commit()
-    return _to_response(_load(db, reversal.id), db)
+    return _to_response(_load(db, draft.id), db)

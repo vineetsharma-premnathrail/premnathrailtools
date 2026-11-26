@@ -2,6 +2,7 @@
 every line that still has to be bought. Linking a line to a P2P purchase
 requisition only stores the pointer — the PR itself is raised and processed
 in Procurement as usual."""
+from app.core.data_scope import ensure_can_change
 from app.core.like import like_escape
 from datetime import datetime, timezone
 
@@ -175,6 +176,7 @@ async def list_bom(job_id: int, db: Session = Depends(get_db), user: User = Depe
 @router.post("/jobs/{job_id}/bom", response_model=ElectricalBomItemResponse)
 async def create_bom_item(job_id: int, payload: ElectricalBomItemCreate, db: Session = Depends(get_db), user: User = Depends(_CAN_CREATE)):
     job = get_job_or_404(db, job_id, lock=True, user=user)
+    ensure_can_change(db, user, job, default="organization", action="change")
     require_working(job, "change its BOM")
     data = payload.model_dump()
     _drop_cost_unless_visible(user, data)
@@ -200,6 +202,7 @@ async def create_bom_item(job_id: int, payload: ElectricalBomItemCreate, db: Ses
 @router.patch("/jobs/{job_id}/bom/{item_id}", response_model=ElectricalBomItemResponse)
 async def update_bom_item(job_id: int, item_id: int, payload: ElectricalBomItemUpdate, db: Session = Depends(get_db), user: User = Depends(_CAN_EDIT)):
     job = get_job_or_404(db, job_id, lock=True, user=user)
+    ensure_can_change(db, user, job, default="organization", action="change")
     require_working(job, "change its BOM")
     item = _get_item(db, job_id, item_id)
     updates = payload.model_dump(exclude_unset=True)
@@ -239,6 +242,7 @@ async def update_bom_item(job_id: int, item_id: int, payload: ElectricalBomItemU
 @router.delete("/jobs/{job_id}/bom/{item_id}")
 async def delete_bom_item(job_id: int, item_id: int, db: Session = Depends(get_db), _perm: User = Depends(_CAN_DELETE)):
     job = get_job_or_404(db, job_id, lock=True, user=_perm)
+    ensure_can_change(db, _perm, job, default="organization", action="change")
     require_working(job, "change its BOM")
     item = _get_item(db, job_id, item_id)
     if item.procurement_status in ("ordered", "received", "issued"):
@@ -261,6 +265,7 @@ async def submit_bom_selection(
     """Sends a line's component selection (make + part number) for approval
     through the central approval engine (Organization › Approval Workflows)."""
     job = get_job_or_404(db, job_id, lock=True, user=user)
+    ensure_can_change(db, user, job, default="organization", action="change")
     require_working(job, "change its BOM")
     item = _get_item(db, job_id, item_id)
     if item.selection_status != "selected":
@@ -289,6 +294,7 @@ async def link_purchase_requisition(
     db: Session = Depends(get_db), _perm: User = Depends(_CAN_LINK_PR),
 ):
     job = get_job_or_404(db, job_id, lock=True, user=_perm)
+    ensure_can_change(db, _perm, job, default="organization", action="change")
     require_working(job, "change its BOM")
     item = _get_item(db, job_id, item_id)
     number = payload.p2p_number.strip().upper()
@@ -308,6 +314,7 @@ async def link_purchase_requisition(
 @router.post("/jobs/{job_id}/bom/{item_id}/unlink-pr", response_model=ElectricalBomItemResponse)
 async def unlink_purchase_requisition(job_id: int, item_id: int, db: Session = Depends(get_db), _perm: User = Depends(_CAN_LINK_PR)):
     job = get_job_or_404(db, job_id, lock=True, user=_perm)
+    ensure_can_change(db, _perm, job, default="organization", action="change")
     require_working(job, "change its BOM")
     item = _get_item(db, job_id, item_id)
     if not item.p2p_request_id:

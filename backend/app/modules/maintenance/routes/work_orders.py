@@ -15,6 +15,7 @@ from app.modules.accounts.models.vendor import Vendor
 from app.modules.store.models.item import StoreItem
 from app.modules.store.models.location import StoreLocation
 from app.modules.store.models.stock_balance import StoreStockBalance
+from app.modules.store.services.plant_access import ensure_location_allowed
 from app.modules.store.services.stock_ledger import post_stock_transaction
 from app.modules.maintenance.models.asset import MaintenanceAsset
 from app.modules.maintenance.models.request import MaintenanceRequest
@@ -644,13 +645,14 @@ async def delete_task(
 # Spares — every movement goes through the Store ledger
 # ---------------------------------------------------------------------------
 
-def _item_and_location(db: Session, item_id: int, location_id: int) -> tuple[StoreItem, StoreLocation]:
+def _item_and_location(db: Session, item_id: int, location_id: int, user: User) -> tuple[StoreItem, StoreLocation]:
     item = db.query(StoreItem).filter(StoreItem.id == item_id).first()
     if not item:
         raise HTTPException(status_code=404, detail=f"Store item #{item_id} not found — pick the spare again.")
     loc = db.query(StoreLocation).filter(StoreLocation.id == location_id).first()
     if not loc or not loc.is_active:
         raise HTTPException(status_code=404, detail=f"Store location #{location_id} not found or inactive — pick the store again.")
+    ensure_location_allowed(db, user, loc.id)  # only stores of the user's own plant(s)
     return item, loc
 
 
@@ -667,7 +669,7 @@ async def plan_spare(
     _require_editable(wo, "plan spares")
     if payload.qty_planned <= 0:
         raise HTTPException(status_code=400, detail="Planned quantity must be greater than 0.")
-    item, _loc = _item_and_location(db, payload.store_item_id, payload.location_id)
+    item, _loc = _item_and_location(db, payload.store_item_id, payload.location_id, user)
     existing = next((s for s in wo.spares if s.store_item_id == item.id and s.location_id == payload.location_id), None)
     if existing:
         existing.qty_planned = payload.qty_planned
@@ -710,11 +712,11 @@ async def issue_spare(
         spare = next((s for s in wo.spares if s.id == payload.spare_id), None)
         if not spare:
             raise HTTPException(status_code=404, detail=f"Spare line #{payload.spare_id} isn't on {wo.wo_number}.")
-        item, loc = _item_and_location(db, spare.store_item_id, spare.location_id)
+        item, loc = _item_and_location(db, spare.store_item_id, spare.location_id, user)
     else:
         if not payload.store_item_id or not payload.location_id:
             raise HTTPException(status_code=400, detail="Pick the spare part and the Store location to issue from.")
-        item, loc = _item_and_location(db, payload.store_item_id, payload.location_id)
+        item, loc = _item_and_location(db, payload.store_item_id, payload.location_id, user)
         spare = next((s for s in wo.spares if s.store_item_id == item.id and s.location_id == loc.id), None)
         if not spare:
             spare = MaintenanceWorkOrderSpare(store_item_id=item.id, location_id=loc.id, qty_planned=0.0, unit_cost=_unit_cost(item), remarks=payload.remarks)
@@ -765,6 +767,7 @@ async def return_spare(
         raise HTTPException(status_code=400, detail="Return quantity must be greater than 0.")
     if payload.quantity - outstanding > 1e-9:
         raise HTTPException(status_code=400, detail=f"Only {_fmt_qty(outstanding)} is still out on this job, so you can't return {_fmt_qty(payload.quantity)}.")
+    ensure_location_allowed(db, user, spare.location_id)
     post_stock_transaction(
         db, item_id=spare.store_item_id, location_id=spare.location_id, transaction_type="return_in", quantity=payload.quantity,
         reference_type="maintenance_work_order", reference_number=wo.wo_number,

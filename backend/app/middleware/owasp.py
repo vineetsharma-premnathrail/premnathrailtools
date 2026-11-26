@@ -32,8 +32,11 @@ from jose import JWTError, jwt
 from app.core.config import settings
 from .rate_store import build_rate_store
 from .file_safety import harden_file_response
+from .log_redaction import install as _install_log_redaction, redact_urls
 
 logger = logging.getLogger("owasp")
+# uvicorn's access log prints the full URL, query included: blank ?token= / ?t= (LOG-1).
+_install_log_redaction()
 
 # Redis or in-memory rate store (auto-selected at startup)
 _store = build_rate_store()
@@ -210,10 +213,22 @@ def _client_ip(request: Request) -> str:
     # Only honor X-Forwarded-For when the immediate TCP peer is a configured,
     # trusted reverse proxy — otherwise any client can spoof this header to
     # evade rate limiting / IP bans / 404-scan detection.
-    if direct_ip in settings.trusted_proxies_set:
+    trusted = settings.trusted_proxies_set
+    if direct_ip in trusted:
         forwarded = request.headers.get("X-Forwarded-For")
         if forwarded:
-            return forwarded.split(",")[0].strip()
+            # Proxies APPEND the address they saw, so the left side is whatever the
+            # client wrote. Walk from the right and stop at the first address that is
+            # not one of our own proxies: that is the real client as seen by the
+            # outermost proxy we trust. An entry that is not an IP ends the walk.
+            for entry in reversed([e.strip() for e in forwarded.split(",")]):
+                if not entry or entry in trusted:
+                    continue
+                try:
+                    ipaddress.ip_address(entry)
+                except ValueError:
+                    return direct_ip
+                return entry
     return direct_ip
 
 
@@ -235,30 +250,16 @@ def _company_domain() -> str:
     return (settings.DOMAIN_EMAIL or "premnathrail.com").strip().lstrip("@").lower()
 
 
-def _is_company_user(request: Request) -> bool:
-    """True when the request carries a portal token WE signed for an
-    @<company domain> account. Expiry is ignored on purpose — a token that
-    just lapsed still proves who sent it (the route itself still answers 401
-    and the browser refreshes). Such requests are never rate-limited, never
-    counted as violations and never blocked by an IP ban: the whole office
-    shares one public IP, so per-IP limits would lock everyone out at once."""
-    token = request.cookies.get("session_token")
-    if not token:
-        auth = request.headers.get("Authorization", "")
-        token = auth[7:] if auth.startswith("Bearer ") else ""
-    if not token:
-        return False
-    try:
-        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=["HS256"], options={"verify_exp": False})
-    except JWTError:
-        return False
-    email = str(payload.get("email") or "").strip().lower()
-    return email.endswith("@" + _company_domain())
+# How long past its expiry a portal token still identifies its sender for the
+# abuse checks: the 15-minute token lapses between two silent refreshes, but a
+# token from last week (or a leaked old one) must not buy an exemption (AUTH-7).
+EXEMPT_TOKEN_MAX_AGE_SECONDS = 3600
 
 
-def _token_user_key(request: Request) -> str | None:
-    """Stable per-account key from a portal token we signed (expiry ignored, as
-    in _is_company_user) — used to pause one account, never the shared IP."""
+def _recent_portal_payload(request: Request) -> dict | None:
+    """Claims of a portal token WE signed (HS256, our key), accepted only when it
+    carries a session id (`sid`, like every real sign-in token) and expired no
+    more than an hour ago. Otherwise None."""
     token = request.cookies.get("session_token")
     if not token:
         auth = request.headers.get("Authorization", "")
@@ -268,6 +269,38 @@ def _token_user_key(request: Request) -> str | None:
     try:
         payload = jwt.decode(token, settings.SECRET_KEY, algorithms=["HS256"], options={"verify_exp": False})
     except JWTError:
+        return None
+    if payload.get("purpose") or payload.get("sid") in (None, ""):
+        return None
+    try:
+        exp = float(payload.get("exp"))
+    except (TypeError, ValueError):
+        return None
+    if exp < time.time() - EXEMPT_TOKEN_MAX_AGE_SECONDS:
+        return None
+    return payload
+
+
+def _is_company_user(request: Request) -> bool:
+    """True when the request carries a portal token WE signed for an
+    @<company domain> account and is recent (see _recent_portal_payload: it needs
+    a `sid` and may have lapsed at most an hour ago). A token that just lapsed
+    still proves who sent it (the route itself still answers 401
+    and the browser refreshes). Such requests are never rate-limited, never
+    counted as violations and never blocked by an IP ban: the whole office
+    shares one public IP, so per-IP limits would lock everyone out at once."""
+    payload = _recent_portal_payload(request)
+    if payload is None:
+        return False
+    email = str(payload.get("email") or "").strip().lower()
+    return email.endswith("@" + _company_domain())
+
+
+def _token_user_key(request: Request) -> str | None:
+    """Stable per-account key from a portal token we signed (recent and with a
+    `sid`, as in _is_company_user) — used to pause one account, never the shared IP."""
+    payload = _recent_portal_payload(request)
+    if payload is None:
         return None
     sub = payload.get("sub") or payload.get("email")
     return f"user:{sub}" if sub else None
@@ -433,7 +466,7 @@ class OWASPMiddleware(BaseHTTPMiddleware):
             if BULK_ID_PATTERN.search(query_str):
                 logger.warning(
                     "[BULK-DELETE] Bulk ID query blocked | ip=%s path=%s query=%s rid=%s",
-                    ip, path, query_str[:200], request_id,
+                    ip, path, redact_urls("?" + query_str)[1:201], request_id,
                 )
                 _record_violation(ip, trusted)
                 return JSONResponse(
@@ -457,7 +490,8 @@ class OWASPMiddleware(BaseHTTPMiddleware):
             # verified by the route; scan the rest and never log the token.
             full_url = re.sub(r"([?&]t=)[^&]*", r"\1", full_url)
         if INJECTION_PATTERNS.search(full_url):
-            logger.warning("[A03] Injection attempt in URL | ip=%s url=%s rid=%s", ip, full_url[:300], request_id)
+            # Never log a signed-link token (?token= / ?t=) - LOG-6.
+            logger.warning("[A03] Injection attempt in URL | ip=%s url=%s rid=%s", ip, redact_urls(full_url)[:300], request_id)
             _record_violation(ip, trusted)
             return JSONResponse(status_code=400, content={"detail": "Bad request."})
 

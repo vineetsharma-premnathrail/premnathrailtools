@@ -5,7 +5,7 @@ from app.core.audit import record_audit
 from app.db.session import get_db
 from app.modules.main.models.user import User
 from app.core.permissions import ensure_can_delete, require_tab_action
-from app.core.permission_registry import can_view_tab
+from app.core.permission_registry import can_view_tab, is_admin_user
 from app.modules.main.routes.auth import get_current_user
 from app.modules.organization.models.branch import Branch
 from app.modules.organization.models.department import Department
@@ -40,6 +40,19 @@ def _department_reader(user: User = Depends(get_current_user)) -> User:
 def _all_head_ids(dept: Department) -> list[int]:
     ids = [dept.head_user_id, dept.secondary_head_user_id, *(dept.additional_head_user_ids or [])]
     return [i for i in ids if i]
+
+
+def _refuse_self_as_head(actor: User, new_ids: list[int], old_ids: list[int] | None = None) -> None:
+    """A non-admin may not newly name themselves a department head: heads are
+    the approvers of 'Department head' stages, so Department 'Edit' would
+    otherwise be a way to approve your own documents. Admins keep full power."""
+    if is_admin_user(actor) or actor.id not in new_ids or actor.id in (old_ids or []):
+        return
+    raise HTTPException(
+        status_code=403,
+        detail="You cannot make yourself the head of a department - ask an admin or another user with Organization "
+               "> Department 'Edit' to do it.",
+    )
 
 
 def _member_responses(db: Session, users: list[User], head_ids: set[int]) -> list[DepartmentMemberResponse]:
@@ -109,6 +122,7 @@ async def create_department(
     error = head_users_error(db, head_ids)
     if error:
         raise HTTPException(status_code=400, detail=error)
+    _refuse_self_as_head(_user, head_ids)
     code = unique_code(db, Department, payload.name.strip())
     department = Department(**payload.model_dump(), code=code)
     db.add(department)
@@ -157,6 +171,23 @@ async def add_department_member(
     user = db.query(User).filter(User.id == payload.user_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
+    if not is_admin_user(_user):
+        # Adding a member moves their plant and department head (approvers of 'Plant head' /
+        # 'Department head' stages), so Department 'Edit' must not be a way to pick your own
+        # plant or to pull people under yourself.
+        if user.id == _user.id:
+            raise HTTPException(
+                status_code=403,
+                detail="You cannot move yourself into a department - it changes your plant and who approves "
+                       "your documents. Ask an admin or another user with Organization > Department 'Edit' to do it.",
+            )
+        if _user.id in _all_head_ids(department):
+            raise HTTPException(
+                status_code=403,
+                detail=f"You are a head of department '{department.name}', so you cannot add people to it - you "
+                       "would become their department head approver. Ask an admin or another user with "
+                       "Organization > Department 'Edit' to add them.",
+            )
     before = {"department": user.department, "branch_id": user.branch_id}
     set_user_department(user, department)
     if department.branch_id:
@@ -219,6 +250,21 @@ async def set_member_manager(
     old_id = user.reporting_manager_id
     if new_id == old_id:
         return _member_responses(db, [user], head_ids)[0]
+    if not is_admin_user(_user):
+        # Reporting managers receive their reports' leave / expense / document approvals,
+        # so Department 'Edit' must not let anyone route those to themselves or change their own line.
+        if user.id == _user.id:
+            raise HTTPException(
+                status_code=403,
+                detail="You cannot change who you report to - ask an admin or another user with "
+                       "Organization > Department 'Edit' to change it.",
+            )
+        if new_id == _user.id:
+            raise HTTPException(
+                status_code=403,
+                detail=f"You cannot make yourself {user.name or user.email}'s reporting manager - their approvals "
+                       "would come to you. Ask an admin or another user with Organization > Department 'Edit' to do it.",
+            )
     if new_id:
         error = _reporting_loop_error(db, user, new_id)
         if error:
@@ -251,6 +297,12 @@ async def remove_department_member(
     user = db.query(User).filter(User.id == user_id, members_condition(department)).first()
     if not user:
         raise HTTPException(status_code=404, detail="User is not a member of this department")
+    if user.id == _user.id and not is_admin_user(_user):
+        raise HTTPException(
+            status_code=403,
+            detail="You cannot remove yourself from a department - it changes who approves your documents. "
+                   "Ask an admin or another user with Organization > Department 'Edit' to do it.",
+        )
     set_user_department(user, None)
     _sync_hr_profile(db, user, None)
     record_audit(
@@ -272,8 +324,15 @@ async def update_department(
     if not department:
         raise HTTPException(status_code=404, detail="Department not found")
     changes = payload.model_dump(exclude_unset=True)
+    old_head_ids = _all_head_ids(department)
     for field, val in changes.items():
         setattr(department, field, val)
+    if changes.keys() & {"head_user_id", "secondary_head_user_id", "additional_head_user_ids"}:
+        try:
+            _refuse_self_as_head(_user, _all_head_ids(department), old_head_ids)
+        except HTTPException:
+            db.rollback()
+            raise
     if "name" in changes:
         rename_members(db, department)
     if changes.keys() & {"branch_id", "head_user_id", "secondary_head_user_id", "additional_head_user_ids"}:

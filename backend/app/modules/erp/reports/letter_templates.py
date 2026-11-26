@@ -26,6 +26,7 @@ from reportlab.lib.units import inch
 from reportlab.platypus import Table, TableStyle, Paragraph, Spacer, KeepTogether, PageBreak
 from xml.sax.saxutils import escape as _xml_escape
 
+import app.core.reporting.pdf_safety  # noqa: F401 - ReportLab never fetches remote hosts
 from app.modules.crm.reports.quotation_pdf import _draw_letterhead, _p, FONT_NAME, FONT_NAME_BOLD
 from app.modules.erp.reports.letter import (
     LETTER_SIZE, LETTER_WIDTH, letterhead_pdf_doc, letterhead_docx, _lines,

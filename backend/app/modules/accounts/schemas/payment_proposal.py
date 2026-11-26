@@ -20,6 +20,15 @@ class PaymentProposalLineResponse(BaseModel):
     exclusion_reason: str | None = None
     payment_transaction_id: int | None = None
     payment_number: str | None = None
+    # Who this line pays (FIN-11): the account number is masked to its last 4
+    # digits (the full number never leaves the server through this response).
+    beneficiary_name: str | None = None
+    beneficiary_account_masked: str | None = None
+    beneficiary_ifsc: str | None = None
+    beneficiary_bank: str | None = None
+    bank_details_changed_at: datetime | None = None
+    bank_changed_recently: bool = False
+    bank_change_pending: bool = False
 
 
 class PaymentProposalCreate(BaseModel):

@@ -193,7 +193,7 @@ def _guard_fixed_kind_update(kind: str, user: User, payload: DocTypeIn, current:
         )
 
 
-def _clean(db: Session, kind: str, payload: DocTypeIn, current: StoreDocType | None = None) -> dict:
+def _clean(db: Session, kind: str, payload: DocTypeIn, current: StoreDocType | None = None, user: User | None = None) -> dict:
     noun = KIND_LABELS[kind]
     label = payload.label.strip()
     if not label:
@@ -232,6 +232,12 @@ def _clean(db: Session, kind: str, payload: DocTypeIn, current: StoreDocType | N
             found = {u.id for u in db.query(User).filter(User.id.in_(user_ids), User.is_active.is_(True)).all()}
             if missing := [i for i in user_ids if i not in found]:
                 raise HTTPException(status_code=400, detail=f"Approver user(s) {missing} not found or inactive — pick active users.")
+            newly_added = set(user_ids) - set((current.approver_user_ids if current else None) or [])
+            if user is not None and user.id in newly_added and not is_unrestricted_user(user):
+                raise HTTPException(
+                    status_code=403,
+                    detail="You cannot make yourself an approver - ask an admin or another user with Store > Settings Edit to add you.",
+                )
 
     return {
         "label": label, "stock_effect": effect,
@@ -273,7 +279,7 @@ async def create_doc_type(
     _ensure_editable_kind(kind)  # retired for everyone: 410 before the permission check
     _ensure_kind_action(user, kind, "create")
     doc_types(db, kind)
-    fields = _clean(db, kind, payload)
+    fields = _clean(db, kind, payload, user=user)
     value = re.sub(r"[^a-z0-9]+", "_", fields["label"].lower()).strip("_")[:45] or "type"
     base, n = value, 2
     while db.query(StoreDocType.id).filter(StoreDocType.kind == kind, StoreDocType.value == value).first():
@@ -304,7 +310,7 @@ async def update_doc_type(
         raise HTTPException(status_code=404, detail=f"That {KIND_LABELS[kind]} wasn't found — reload the page and try again.")
     _guard_fixed_kind_update(kind, user, payload, t)
     _ensure_kind_action(user, kind, "edit")
-    fields = _clean(db, kind, payload, t)
+    fields = _clean(db, kind, payload, t, user=user)
     if not payload.is_active and t.is_active:
         others = db.query(StoreDocType).filter(StoreDocType.kind == kind, StoreDocType.is_active.is_(True), StoreDocType.id != t.id).count()
         if not others:

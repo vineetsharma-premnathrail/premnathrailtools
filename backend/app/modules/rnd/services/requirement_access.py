@@ -76,8 +76,8 @@ def is_head(db: Session, user: User, roles: dict[int, str] | None = None) -> boo
     if user.role == "admin":
         return True
     roles = team_roles(db) if roles is None else roles
-    if not roles:
-        return "rnd" in user.get_apps()
+    # No R&D head named in Organization › Department: fail closed. Nobody but an admin (above,
+    # for management actions only) counts as head, so the module can't be self-approved by default.
     return roles.get(user.id) == "head"
 
 
@@ -85,8 +85,8 @@ def is_head_for_decision(db: Session, user: User, roles: dict[int, str] | None =
     """Head for DECISIONS (accept / return a requirement, review a task, release or
     return a Technical Offer). A portal admin is not an approver just because they are
     admin (owner decision 2026-11-04): an admin decides only when they are a named R&D
-    head in Organization › Department. With no head set, the R&D people (not admins) act
-    as head so the module keeps working. Management actions keep using is_head."""
+    head in Organization › Department. With no head set, nobody decides (fail closed): an admin
+    names the R&D head in Organization › Department first. Management actions keep using is_head."""
     roles = team_roles(db) if roles is None else roles
     if user.role == "admin":
         return roles.get(user.id) == "head"

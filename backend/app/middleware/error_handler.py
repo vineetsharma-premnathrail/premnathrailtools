@@ -114,7 +114,13 @@ async def validation_error_handler(request: Request, exc: RequestValidationError
 
     Returns detailed error info (safe - validation is client fault, not security issue).
     """
-    logger.warning(f"Validation error on {request.method} {request.url.path}: {exc.errors()}")
+    # loc / type / msg only: errors() also carries `input` (the submitted value) and
+    # `ctx`, which can hold passwords, tokens or personal data (LOG-3).
+    problems = [
+        {"loc": ".".join(str(p) for p in e.get("loc", ())), "type": e.get("type"), "msg": e.get("msg")}
+        for e in exc.errors()
+    ]
+    logger.warning("Validation error on %s %s: %s", request.method, request.url.path, problems)
     return JSONResponse(
         status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
         content={

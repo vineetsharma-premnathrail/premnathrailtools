@@ -3,6 +3,7 @@ revisions that go draft → submitted → approved/rejected. Approving a
 revision supersedes the drawing's previous approved one. Files live in
 SharePoint under Electrical-media/<job number>/<drawing number>/ and are
 streamed through the backend — the raw SharePoint URL is never exposed."""
+from app.core.data_scope import ensure_can_change
 from app.core.like import like_escape
 from datetime import datetime, timezone
 
@@ -237,6 +238,7 @@ async def create_drawing(
     user: User = Depends(_CAN_CREATE),
 ):
     job = get_job_or_404(db, job_id, lock=True, user=user)
+    ensure_can_change(db, user, job, default="organization", action="change")
     require_working(job, "add drawings")
     if not title.strip():
         raise HTTPException(status_code=400, detail="Drawing title is required.")
@@ -275,6 +277,7 @@ async def get_drawing(drawing_id: int, db: Session = Depends(get_db), user: User
 async def update_drawing(drawing_id: int, payload: ElectricalDrawingUpdate, db: Session = Depends(get_db), _perm: User = Depends(_CAN_EDIT)):
     drawing = _get_drawing(db, drawing_id)
     job = get_job_or_404(db, drawing.job_id, lock=True, user=_perm)
+    ensure_can_change(db, _perm, job, default="organization", action="change")
     require_working(job, "change its drawings")
     updates = payload.model_dump(exclude_unset=True)
     _check_type(updates.get("drawing_type"))
@@ -295,6 +298,7 @@ async def delete_drawing(drawing_id: int, db: Session = Depends(get_db), user: U
     drawing = _get_drawing(db, drawing_id)
     ensure_can_delete(user, drawing, ELECTRICAL_APP, "drawings", what="drawing")
     job = get_job_or_404(db, drawing.job_id, lock=True, user=user)
+    ensure_can_change(db, user, job, default="organization", action="change")
     require_working(job, "change its drawings")
     if any(r.status in ("approved", "superseded") for r in _live_revisions(drawing)):
         raise HTTPException(status_code=409, detail=f"Drawing {drawing.drawing_number} has an approved revision on record, so it can't be deleted. Raise a new revision instead.")
@@ -324,6 +328,7 @@ async def create_revision(
 ):
     drawing = _get_drawing(db, drawing_id)
     job = get_job_or_404(db, drawing.job_id, lock=True, user=user)
+    ensure_can_change(db, user, job, default="organization", action="change")
     require_working(job, "revise its drawings")
     if not change_summary.strip():
         raise HTTPException(status_code=400, detail="Describe what changed in this revision.")
@@ -354,6 +359,7 @@ async def upload_revision_file(
     revision = _get_revision(db, revision_id)
     drawing = _get_drawing(db, revision.drawing_id)
     job = get_job_or_404(db, drawing.job_id, lock=True, user=user)
+    ensure_can_change(db, user, job, default="organization", action="change")
     require_working(job, "change its drawings")
     if revision.status != "draft":
         raise HTTPException(status_code=409, detail=f"{drawing.drawing_number} {revision.revision_label} is {revision.status} — its file is part of the record now. Raise a new revision to change it.")
@@ -370,6 +376,7 @@ async def submit_revision(revision_id: int, background_tasks: BackgroundTasks, d
     revision = _get_revision(db, revision_id)
     drawing = _get_drawing(db, revision.drawing_id)
     job = get_job_or_404(db, drawing.job_id, lock=True, user=user)
+    ensure_can_change(db, user, job, default="organization", action="change")
     require_working(job, "submit drawings")
     if revision.status != "draft":
         raise HTTPException(status_code=409, detail=f"{drawing.drawing_number} {revision.revision_label} is already {revision.status}.")
@@ -455,6 +462,7 @@ async def discard_revision(revision_id: int, db: Session = Depends(get_db), user
     revision = _get_revision(db, revision_id)
     drawing = _get_drawing(db, revision.drawing_id)
     job = get_job_or_404(db, drawing.job_id, lock=True, user=user)
+    ensure_can_change(db, user, job, default="organization", action="change")
     require_working(job, "change its drawings")
     if revision.status not in ELECTRICAL_OPEN_REVISION_STATUSES:
         raise HTTPException(status_code=409, detail=f"{drawing.drawing_number} {revision.revision_label} is {revision.status} and stays on record — only a draft or submitted revision can be discarded.")

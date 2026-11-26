@@ -1,4 +1,7 @@
+from datetime import datetime, timedelta, timezone
+
 from app.auth.jwt_handler import create_access_token
+from app.modules.main.models.user_session import UserSession
 from app.modules.main.models.user import User
 from app.middleware.owasp import get_rate_store
 
@@ -144,15 +147,21 @@ def test_company_user_is_never_banned_or_rate_limited(client, db):
     store.reset()
     outsider = make_user(db, "sec13@outside-vendor.com")
     staff = make_user(db, "sec14@premnathrail.com")
+    # Real sign-in tokens carry a session id; the ban exemption requires one (AUTH-7).
+    session = UserSession(user_id=staff.id, token_hash="s" * 64, expires_at=datetime.now(timezone.utc) + timedelta(days=1))
+    db.add(session)
+    db.commit()
+    staff_token = create_access_token({"sub": str(staff.id), "email": staff.email, "role": staff.role, "sid": session.id})
+    staff_headers = {"Authorization": f"Bearer {staff_token}"}
     # The outsider gets the shared office IP banned...
     for _ in range(11):
         client.get("/api/v1/erp/projects?search=<script>x</script>", headers=auth_header(outsider))
     assert client.get("/api/v1/erp/projects", headers=auth_header(outsider)).status_code == 429
     # ...but staff on the same IP keep working, and their own blocked
     # requests are still blocked yet never count toward a ban.
-    assert client.get("/api/v1/erp/projects", headers=auth_header(staff)).status_code != 429
+    assert client.get("/api/v1/erp/projects", headers=staff_headers).status_code != 429
     for _ in range(15):
-        assert client.get("/api/v1/erp/projects?search=<script>x</script>", headers=auth_header(staff)).status_code == 400
+        assert client.get("/api/v1/erp/projects?search=<script>x</script>", headers=staff_headers).status_code == 400
     # Sign-in stays reachable for everyone even while the IP is banned.
     assert client.get("/api/v1/auth/microsoft-login", follow_redirects=False).status_code in (302, 307, 503)
     store.reset()

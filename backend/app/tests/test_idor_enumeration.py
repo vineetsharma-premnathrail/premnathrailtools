@@ -1,20 +1,29 @@
 """A01 — record-ID guessing is caught per account (middleware/owasp.py
 OBJECT_DENIAL_*), including for @company users who skip the per-IP limits."""
+from datetime import datetime, timedelta, timezone
+
 from app.auth.jwt_handler import create_access_token
 from app.middleware import owasp
 from app.modules.main.models.user import User
+from app.modules.main.models.user_session import UserSession
 
 
 def make_user(db, email):
     user = User(email=email, name=email.split("@")[0], role="user", is_active=True, assigned_apps=["erp"])
     db.add(user)
     db.commit()
+    # Real sign-in tokens carry a session id; per-account tracking requires one (AUTH-7).
+    session = UserSession(user_id=user.id, token_hash=f"{user.id:064d}", expires_at=datetime.now(timezone.utc) + timedelta(days=1), app_lock_state="unlocked",
+                          app_activity_at=datetime.now(timezone.utc))
+    db.add(session)
+    db.commit()
     db.refresh(user)
+    user.sid = session.id
     return user
 
 
 def auth_header(user):
-    token = create_access_token({"sub": str(user.id), "email": user.email, "role": user.role})
+    token = create_access_token({"sub": str(user.id), "email": user.email, "role": user.role, "sid": user.sid})
     return {"Authorization": f"Bearer {token}"}
 
 

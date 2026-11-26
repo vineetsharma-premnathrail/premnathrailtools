@@ -15,6 +15,8 @@ from app.core.config import settings
 from app.core.data_scope import apply_scope, ensure_in_scope
 from app.core.permissions import require_app_access, require_tab_action
 from app.db.session import get_db
+import app.modules.erp.access  # noqa: F401 - registers the Projects data scope of a machine
+import app.modules.projects.access  # noqa: F401 - registers the Projects data scope of a project
 from app.modules.erp.models.project import Project
 from app.modules.main.models.user import User
 from app.modules.quality.models.inspection_call import QualityInspectionCall, QUALITY_CALL_STATUSES
@@ -105,8 +107,10 @@ async def meta(db: Session = Depends(get_db)):
 # --- Contracts (ERP machines / orders) ------------------------------------
 
 @router.get("/contracts")
-async def list_contracts(search: str | None = None, required_only: bool = False, db: Session = Depends(get_db)):
-    q = db.query(Project).filter(Project.is_deleted == False)  # noqa: E712
+async def list_contracts(search: str | None = None, required_only: bool = False, db: Session = Depends(get_db),
+                         user: User = Depends(require_app_access("quality"))):
+    # Only machines / projects inside the caller's Projects data access.
+    q = apply_scope(db.query(Project), user, Project, db).filter(Project.is_deleted == False)  # noqa: E712
     if required_only:
         q = q.filter(Project.third_party_inspection_required.is_(True))
     if search:
@@ -122,12 +126,13 @@ async def list_contracts(search: str | None = None, required_only: bool = False,
 
 @router.put("/contracts/{project_id}")
 async def set_contract_requirement(project_id: int, payload: QualityContractRequirementPayload, db: Session = Depends(get_db),
-                                   _user: User = Depends(_CAN_APPROVE)):
+                                   user: User = Depends(_CAN_APPROVE)):
     """Flag + agency on the contract. Only a Quality head (inspection calls
     'approve') changes it — it decides whether dispatch needs a certificate."""
     p = db.query(Project).filter(Project.id == project_id, Project.is_deleted == False).first()  # noqa: E712
     if not p:
         raise HTTPException(status_code=404, detail=f"ERP machine / order #{project_id} not found")
+    ensure_in_scope(db, user, p)
     agency = (payload.inspection_agency or "").strip() or None
     if payload.third_party_inspection_required:
         allowed = active_master_values(db, "inspection_agencies")
@@ -143,7 +148,7 @@ async def set_contract_requirement(project_id: int, payload: QualityContractRequ
 
 @router.get("/order-project-requirement")
 async def order_project_requirement(element_id: int | None = None, project_id: int | None = None,
-                                    db: Session = Depends(get_db)):
+                                    db: Session = Depends(get_db), user: User = Depends(require_app_access("quality"))):
     """What the Sales Order of a project says about inspection - shown
     read-only on the call form ("from Sales Order ...") - and the calls
     already raised for the element."""
@@ -153,6 +158,7 @@ async def order_project_requirement(element_id: int | None = None, project_id: i
         raise HTTPException(status_code=e.status, detail=str(e))
     if project is None:
         raise HTTPException(status_code=422, detail="Pick a project (and its unit: vehicle / lot) first.")
+    ensure_in_scope(db, user, project)  # the project must be inside the caller's Projects data access
     req = opi.so_requirement(db, element, project) or {}
     calls = opi.calls_for_element(db, element.id) if element is not None else []
     cleared = None
@@ -288,5 +294,6 @@ async def download_certificate(call_id: int, db: Session = Depends(get_db), user
     if not call.certificate_file_path:
         raise HTTPException(status_code=404, detail=f"{call.call_number} has no certificate file attached yet.")
     content, content_type = await download_file_content(settings.SHAREPOINT_SITE_ID, call.certificate_file_path)
-    return Response(content=content, media_type=call.certificate_content_type or content_type,
-                    headers={"Content-Disposition": f'inline; filename="{call.certificate_file_name or "certificate"}"'})
+    from app.core.file_headers import file_headers, media_type_for  # type and name never come from the uploader
+    return Response(content=content, media_type=media_type_for(call.certificate_file_name),
+                    headers=file_headers(call.certificate_file_name, default="certificate"))

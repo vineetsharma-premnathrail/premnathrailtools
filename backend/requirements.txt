@@ -1,4 +1,7 @@
-fastapi==0.115.0
+fastapi==0.165.0
+starlette==1.10.0  # DEP-5: 0.38.6 had 7 advisories; fastapi 0.165 needs starlette>=1.6
+anyio==4.16.0  # starlette dependency; 4.13.0 had PYSEC-2026-4024/4025
+cryptography==50.0.2  # via python-jose/msal; 44.0.3 had 10 advisories
 uvicorn[standard]==0.30.6
 pydantic==2.12.5
 pydantic-settings==2.7.1
@@ -6,9 +9,9 @@ sqlalchemy==2.0.41
 psycopg[binary]>=3.2.10
 alembic==1.18.1
 python-jose[cryptography]==3.4.0
-msal==1.28.1
+msal==1.39.0
 httpx==0.28.1
-python-multipart==0.0.20
+python-multipart==0.0.34
 apscheduler>=3.10,<4
 
 # R&D calculation tools (backend/app/modules/rnd)
@@ -16,7 +19,7 @@ jinja2==3.1.6
 reportlab==4.4.7
 python-docx==1.1.2
 docxcompose==2.2.0
-pypdf==6.12.1
+pypdf==6.21.4
 numpy>=2.2.6  # 2.2.6 has no prebuilt wheel for Python 3.14 (no C compiler on this machine to build from source)
 
 # P2P MIS report Excel export (backend/app/modules/p2p/routes/mis.py) — pure Python, no C build needed

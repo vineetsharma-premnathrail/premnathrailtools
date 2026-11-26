@@ -128,7 +128,7 @@ async def submit_note(note_id: int, db: Session = Depends(get_db), user: User = 
     Workflows, 'Debit note' / 'Credit note'). It posts on the last approval."""
     note = _load_in_scope(db, user, note_id, "submit")
     _ensure_pending(note)
-    access.submit_document(db, access.NOTE_KEYS[note.note_type], requester=user, **_approval_args(note, db))
+    access.submit_document(db, access.NOTE_KEYS[note.note_type], requester=user, maker_id=note.created_by_id, **_approval_args(note, db))
     write_audit(db, "party_note", note.id, "submitted", user, f"{who(user)} submitted a draft {note.note_type.replace('_', ' ')} for approval.")
     db.commit()
     return _to_response(_load(db, note.id), db)
