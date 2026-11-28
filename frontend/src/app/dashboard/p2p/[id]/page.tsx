@@ -29,7 +29,7 @@ import RecordLink, { RECORD_BASE } from '@/components/p2p/RecordLink'
 import { useVisibility } from '@/lib/visibility'
 import { VisSection, VisTd, VisTh } from '@/lib/visibilityComponents'
 import { sampleHistory, sampleRequisition } from '@/lib/p2pPreviewSamples'
-import { useRecordId, recordHref, recordPath } from '@/lib/recordRef'
+import { useRecordId, recordHref, recordPath, refOf } from '@/lib/recordRef'
 import { OrderProjectChip } from '@/components/sales/ProjectUnitPicker'
 import InvalidRecordLink from '@/components/erp/InvalidRecordLink'
 import { FormSheet, SheetIcon, SheetIconName, Optional, Req, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
@@ -505,6 +505,8 @@ export default function MyP2PRequestDetailPage() {
   // Discard a draft PO: the RFQ's own buyer or the Purchase head, with Edit on Purchase Orders (the server checks again).
   const draftPoRfq = po && po.status === 'draft' && po.rfq_id ? rfqs.find((x) => x.id === po.rfq_id) || null : null
   const canDiscardPo = !!draftPoRfq && can('p2p', 'purchase_orders', 'edit') && rfqIsMine(draftPoRfq) && procurementOpen
+  // Edit a draft PO (e.g. returned for changes) and send it for approval again - same people, Submit on Purchase Orders.
+  const canSendDraftPo = !!draftPoRfq && can('p2p', 'purchase_orders', 'submit') && rfqIsMine(draftPoRfq) && procurementOpen
   const poLinesTotal = po?.total_value ??(poLines.length ? poLines.reduce((sum, l) => sum + (l.line_total || 0), 0) : pr.po_value ?? null)
 
   const promptMeta: Record<PromptKind, { icon: SheetIconName; color: string; title: string; label: string; placeholder: string; hint?: string; submit: string; busy: string; required: boolean }> = {
@@ -1007,11 +1009,19 @@ export default function MyP2PRequestDetailPage() {
             </div>
           )}
           {poNotice && <div role="status" style={{ padding: '10px 14px', marginBottom: 14, borderRadius: 10, background: 'rgba(22,163,74,0.08)', border: '1px solid rgba(22,163,74,0.25)', color: '#166534', fontSize: 13 }}>{poNotice}</div>}
-          {canDiscardPo && draftPoRfq && (
+          {(canSendDraftPo || canDiscardPo) && draftPoRfq && (
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 14, fontSize: 12.5, color: TEXT.secondary }}>
-              <span>This PO is a draft (not sent for approval). If it is no longer wanted, discard it and its quantity goes back to open.</span>
-              <button type="button" data-tour="pr-detail-discard-po-draft" disabled={busy} style={{ ...smallSecondaryBtnStyle, color: '#b91c1c' }}
-                onClick={() => { setPoNotice(''); setDiscardPoTarget({ rfqId: draftPoRfq.id, poId: po.id, poNumber: po.po_number, vendorName: po.vendor_name }) }}>Discard draft PO</button>
+              <span>This PO is a draft (not sent for approval). To send it again after changes, use Edit &amp; send for approval. Discard only if the PO is no longer wanted - it cancels the PO and its quantity goes back to open.</span>
+              <div style={{ display: 'inline-flex', gap: 8, flexWrap: 'wrap' }}>
+                {canSendDraftPo && (
+                  <button type="button" data-tour="pr-detail-send-po-draft" disabled={busy} style={smallPrimaryBtnStyle}
+                    onClick={() => router.push(recordHref('/dashboard/p2p/purchase-orders/new', draftPoRfq, 'id', { po: refOf(po) }, 'rfq'))}>Edit &amp; send for approval</button>
+                )}
+                {canDiscardPo && (
+                  <button type="button" data-tour="pr-detail-discard-po-draft" disabled={busy} style={{ ...smallSecondaryBtnStyle, color: '#b91c1c' }}
+                    onClick={() => { setPoNotice(''); setDiscardPoTarget({ rfqId: draftPoRfq.id, poId: po.id, poNumber: po.po_number, vendorName: po.vendor_name }) }}>Discard draft PO</button>
+                )}
+              </div>
             </div>
           )}
           <DetailSummary

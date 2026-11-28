@@ -16,7 +16,7 @@ import P2PNav from '@/components/p2p/P2PNav'
 import RecordLink, { RECORD_BASE } from '@/components/p2p/RecordLink'
 import MessageDialog from '@/components/erp/MessageDialog'
 import { extractErrorMessages } from '@/lib/validation'
-import { recordPath, useRecordId } from '@/lib/recordRef'
+import { recordHref, recordPath, refOf, useRecordId } from '@/lib/recordRef'
 import InvalidRecordLink from '@/components/erp/InvalidRecordLink'
 import DiscardPoDraftDialog, { DiscardPoDraftTarget } from '@/components/p2p/DiscardPoDraftDialog'
 import { FormSheet, SheetSection, SheetIcon, SheetError, SHEET, sheetBtn, sheetInput, sheetLabel } from '@/components/shared/FormSheet'
@@ -225,6 +225,8 @@ export default function RfqDetailPage() {
   const canChangeLines = isDraft && canEditRfq && (iOwn || canWorkAll)
   // Discarding a draft PO: the RFQ's own buyer or the Purchase head, with Edit on Purchase Orders (the server checks again).
   const canDiscardDraft = can('p2p', 'purchase_orders', 'edit') && (iOwn || canWorkAll)
+  // Editing a draft PO (e.g. one returned for changes) and sending it again: the same people, with Submit on Purchase Orders.
+  const canSendDraft = can('p2p', 'purchase_orders', 'submit') && (iOwn || canWorkAll)
 
   const removeLine = async (line: RFQLine) => {
     setLineBusy(true)
@@ -448,6 +450,11 @@ export default function RfqDetailPage() {
                         <td style={{ ...invTd, textAlign: 'right', whiteSpace: 'nowrap' }} onClick={(e) => e.stopPropagation()}>
                           <div style={{ display: 'inline-flex', gap: 12, alignItems: 'center' }}>
                             <button type="button" onClick={() => router.push(recordPath('/dashboard/p2p/purchase-orders', po))} style={linkBtn}>Open</button>
+                            {po.status === 'draft' && canSendDraft && (
+                              <button type="button" data-tour="rfq-detail-send-po-draft" style={linkBtn}
+                                onClick={() => router.push(recordHref('/dashboard/p2p/purchase-orders/new', rfq, 'id', { po: refOf(po) }, 'rfq'))}
+                                title="Open this draft PO, change what the approver asked for, and send it for approval again (same PO number)">Edit &amp; send for approval</button>
+                            )}
                             {po.status === 'draft' && canDiscardDraft && (
                               <button type="button" data-tour="rfq-detail-discard-po-draft" onClick={() => { setPoNotice(''); setDiscardTarget({ rfqId: rfq.id, poId: po.id, poNumber: po.po_number, vendorName: po.vendor_name }) }}
                                 style={{ ...linkBtn, color: '#b91c1c' }}

@@ -53,6 +53,10 @@ function Body({ target, onClose, onDone }: { target: DiscardPoDraftTarget; onClo
       <div style={{ padding: '20px 24px' }}>
         <SheetError error={error} />
         <SheetSection icon="alert" title="Why discard it" color="#b91c1c">
+          <div style={{ padding: '10px 14px', marginBottom: 10, borderRadius: 10, background: 'rgba(185,28,28,0.08)', border: '1px solid rgba(185,28,28,0.30)', color: '#991b1b', fontSize: 13 }}>
+            <b>Discard cancels {target.poNumber} for good. It does not send it for approval again.</b> To send a PO returned for changes
+            again, click <b>Keep the draft</b>, then <b>Edit &amp; send for approval</b>.
+          </div>
           <div style={{ padding: '10px 14px', marginBottom: 14, borderRadius: 10, background: 'rgba(245,158,11,0.10)', border: '1px solid rgba(245,158,11,0.35)', color: '#92400e', fontSize: 13 }}>
             The quantity on this draft goes back to open, so you can upload a new PO for it. The Tally PO number can be used again.
             A PO that is in approval or already released cannot be discarded here.
