@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useAuth } from '@/hooks/useAuth'
 import { approvalsApi, p2pApi } from '@/lib/api'
@@ -81,6 +81,14 @@ const STATUS_HEX: Record<string, string> = {
 // A submitted PR where some (but not all) assigned heads have signed off
 // shows its own purple "Partially Approved" state — distinct from blue
 // "Submitted" (nobody's approved yet) and green "Approved" (all done).
+const LINE_FULFILLMENT_LABELS: Record<string, string> = {
+  pending: 'Awaiting Decision', stock_issued: 'Issued from Stock', sent_to_procurement: 'In Procurement',
+}
+const LINE_FULFILLMENT_HEX: Record<string, string> = {
+  pending: '#f59e0b', stock_issued: '#22c55e', sent_to_procurement: '#3b82f6',
+}
+const subTd: React.CSSProperties = { padding: '6px 8px', fontSize: 12.5, color: TEXT.secondary, whiteSpace: 'nowrap' }
+
 function displayStatus(pr: P2PRequest): { label: string; hex: string } {
   if (pr.status === 'submitted') {
     const assignedCount = pr.approvals?.length
@@ -115,6 +123,13 @@ export default function P2PRequestList({ statuses, emptyLabel, context, queue, o
   const [error, setError] = useState<string | string[]>('')
   const [actionError, setActionError] = useState<string | string[]>('')
   const [approvingId, setApprovingId] = useState<number | null>(null)
+  // Rows opened in place to show their lines without leaving the list.
+  const [expanded, setExpanded] = useState<Set<number>>(() => new Set())
+  const toggleExpanded = (id: number) => setExpanded((prev) => {
+    const next = new Set(prev)
+    if (next.has(id)) next.delete(id); else next.add(id)
+    return next
+  })
   const [rejectingId, setRejectingId] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
   const [decisionText, setDecisionText] = useState('')
@@ -367,9 +382,19 @@ export default function P2PRequestList({ statuses, emptyLabel, context, queue, o
             )}
             {visiblePrs.map((pr) => {
               const status = displayStatus(pr)
+              const open = expanded.has(pr.id)
+              const lines = pr.items || []
               return (
-              <tr key={pr.id} onClick={() => router.push(detailHref(pr))} style={{ borderTop: '1px solid rgba(0,0,0,0.05)', cursor: 'pointer' }}>
-                <td style={{ padding: '10px 8px', fontSize: 13, fontWeight: 600, color: TEXT.heading, whiteSpace: 'nowrap' }}>{pr.p2p_number}</td>
+              <Fragment key={pr.id}>
+              <tr onClick={() => toggleExpanded(pr.id)} title={open ? 'Click to hide the lines' : 'Click to see the lines'}
+                style={{ borderTop: '1px solid rgba(0,0,0,0.05)', cursor: 'pointer', background: open ? `${BRAND.primary}08` : undefined }}>
+                <td style={{ padding: '10px 8px', fontSize: 13, fontWeight: 600, color: TEXT.heading, whiteSpace: 'nowrap' }}>
+                  <button type="button" aria-expanded={open} aria-label={`${open ? 'Hide' : 'Show'} the lines of ${pr.p2p_number}`}
+                    onClick={(e) => { e.stopPropagation(); toggleExpanded(pr.id) }}
+                    style={{ background: 'none', border: 'none', padding: '0 6px 0 0', margin: 0, cursor: 'pointer', color: TEXT.muted, fontSize: 11, display: 'inline-block', transform: open ? 'rotate(90deg)' : 'none', transition: 'transform .15s' }}>▶</button>
+                  <a href={detailHref(pr)} onClick={(e) => { e.preventDefault(); e.stopPropagation(); router.push(detailHref(pr)) }}
+                    title="Open the requisition" style={{ color: BRAND.primary, textDecoration: 'none' }}>{pr.p2p_number}</a>
+                </td>
                 {/* Created Date (owner, 2026-11-18): the day the requisition was raised. */}
                 <td style={{ padding: '10px 8px', fontSize: 12.5, color: TEXT.secondary, whiteSpace: 'nowrap' }}>{formatDate(pr.request_date)}</td>
                 <VisTd vis={vis} table="requisitions" k="project" data-fit-clamp style={{ padding: '10px 8px', fontSize: 13, color: TEXT.secondary }}><div title={pr.project_label || undefined}>{clip2(pr.project_label)}</div></VisTd>
@@ -396,6 +421,42 @@ export default function P2PRequestList({ statuses, emptyLabel, context, queue, o
                   </div>
                 </td>}
               </tr>
+              {open && (
+                <tr>
+                  <td colSpan={columns.length} style={{ padding: '4px 8px 12px 28px', background: `${BRAND.primary}05` }}>
+                    {lines.length === 0 ? (
+                      <div style={{ fontSize: 12.5, color: TEXT.muted, padding: '6px 0' }}>This requisition has no lines.</div>
+                    ) : (
+                      <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                        <thead>
+                          <tr>
+                            {['SL', 'Item', 'Qty', 'UOM', 'Project / Inhouse', 'Category', 'Buyer', 'Fulfillment'].map((h) => (
+                              <th key={h} style={{ textAlign: h === 'Qty' ? 'right' : 'left', padding: '6px 8px', fontSize: 10.5, fontWeight: 600, letterSpacing: '.05em', textTransform: 'uppercase', color: TEXT.muted, whiteSpace: 'nowrap' }}>{h}{h === 'SL' && <RowCount count={lines.length} />}</th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {lines.map((it, idx) => (
+                            <tr key={it.id} style={{ borderTop: '1px solid rgba(0,0,0,0.05)' }}>
+                              <td style={subTd}>{idx + 1}</td>
+                              <td style={{ ...subTd, color: TEXT.heading, minWidth: 180 }}>{it.item_code && <span style={{ fontWeight: 700 }}>{it.item_code} — </span>}{it.item_name}</td>
+                              <td style={{ ...subTd, textAlign: 'right' }}>{it.quantity.toLocaleString('en-IN')}</td>
+                              <td style={subTd}>{it.unit || '—'}</td>
+                              <td style={subTd}>{it.project_inhouse === 'Project' ? (pr.project_label || 'Project') : (it.project_inhouse || '—')}</td>
+                              <td style={subTd}>{it.category || '—'}</td>
+                              <td style={subTd}>{it.buyer_name || pr.assigned_buyer_name || '—'}</td>
+                              <td style={subTd}>
+                                <span style={pillStyle(LINE_FULFILLMENT_HEX[it.fulfillment_status] || '#64748b')}>{LINE_FULFILLMENT_LABELS[it.fulfillment_status] || it.fulfillment_status}</span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                  </td>
+                </tr>
+              )}
+              </Fragment>
               )
             })}
           </tbody>

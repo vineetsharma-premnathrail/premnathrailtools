@@ -719,7 +719,9 @@ export default function MyP2PRequestDetailPage() {
                 <VisTd vis={vis} table="detail_lines" k="uom" style={{ ...tdStyle, color: TEXT.secondary }}>{it.unit || '—'}</VisTd>
                 <td style={numTdStyle}>{it.quantity.toLocaleString('en-IN')}</td>
                 <td style={{ ...tdStyle, color: TEXT.secondary }}>
-                  {it.project_inhouse || '—'}
+                  {it.project_inhouse === 'Project'
+                    ? <span style={{ color: TEXT.heading, fontWeight: 600 }}>{(pr.rnd_project_id ? pr.rnd_project_label : pr.project_label) || 'Project'}</span>
+                    : (it.project_inhouse || '—')}
                   {it.order_project_number && (
                     <div style={{ marginTop: 4 }}>
                       <OrderProjectChip opNumber={it.order_project_number} elementNo={it.order_project_element_no} label={it.order_project_element_label}
