@@ -351,7 +351,7 @@ export default function CreatePurchaseOrderPage() {
                         {!editable ? <div style={{ fontSize: 14, padding: '8px 0' }}>{costCenters.find((c) => c.id === po.cost_center_id)?.label || '—'}</div>
                           : <SearchableSelect value={costCenterId} onChange={setCostCenterId}
                               options={costCenters.map((c) => ({ value: String(c.id), label: c.label }))} placeholder="Search cost centre…" />}
-                        {editable && <p style={{ fontSize: 11.5, color: SHEET.MUTED, margin: '4px 0 0' }}>Department running cost of {pr.department || 'the requester'}: the department this purchase is charged to.</p>}
+                        {editable && <p style={{ fontSize: 11.5, color: SHEET.MUTED, margin: '4px 0 0' }}>Department OPEX of {pr.department || 'the requester'}: the department this purchase is charged to.</p>}
                       </div>
                     )}
                   </div>

@@ -192,7 +192,7 @@ def validate_rules(purpose: str, raw: dict) -> dict:
     if required and not kinds:
         raise ValueError(f"{label}: Charged To is marked required but no kind is allowed - "
                          + ("pick at least one kind, or untick required." if VALID_CHARGED_TO[purpose]
-                            else "a store stock refill is never charged, so untick required."))
+                            else "a store stock requirement is never charged, so untick required."))
     mode = r["line_project_mode"]
     if mode not in LINE_PROJECT_MODES:
         raise ValueError(f"{label}: line project mode must be one of: {', '.join(LINE_PROJECT_MODES.values())} - pick one from the list.")
@@ -255,6 +255,12 @@ def _rules(db, purpose: str | None) -> dict | None:
     return resolve_purpose_rules(db).get(purpose or "")
 
 
+def _purpose_phrase(purpose: str) -> str:
+    """Purpose label for use mid-sentence: first letter lowered, acronyms such as OPEX kept."""
+    label = P2P_PURPOSES[purpose]
+    return label[:1].lower() + label[1:]
+
+
 def item_type_problem(purpose: str | None, line_label: str, item_code: str, item_name: str,
                       item_type: str | None, db=None) -> str | None:
     """Why this Item Master item can't be bought for the purpose (None when it
@@ -268,7 +274,7 @@ def item_type_problem(purpose: str | None, line_label: str, item_code: str, item
         return None
     fit = ", ".join(x.replace("_", " ") for x in allowed)
     return (f"{line_label} ({item_code} {item_name}) is a {t.replace('_', ' ')} item, which isn't bought on a "
-            f"{P2P_PURPOSES[purpose].lower()} requisition — pick an item of type: {fit}, or change the purpose.")
+            f"{_purpose_phrase(purpose)} requisition — pick an item of type: {fit}, or change the purpose.")
 
 
 def category_problem(purpose: str | None, category_code: str | None, db=None) -> str | None:
@@ -277,7 +283,7 @@ def category_problem(purpose: str | None, category_code: str | None, db=None) ->
     if rules is None:
         return None
     from app.modules.p2p.models.p2p_request import P2P_CATEGORIES
-    label = P2P_PURPOSES[purpose].lower()
+    label = _purpose_phrase(purpose)
     if category_code not in rules["categories"]:
         ok = ", ".join(P2P_CATEGORIES[c] for c in rules["categories"])
         return (f"Category {P2P_CATEGORIES.get(category_code or '', category_code or 'none')} doesn't fit a "
@@ -294,7 +300,7 @@ def requirement_type_problem(purpose: str | None, requirement_type: str | None, 
     rules = _rules(db, purpose)
     if rules is None or not requirement_type:
         return None
-    label = P2P_PURPOSES[purpose].lower()
+    label = _purpose_phrase(purpose)
     if requirement_type not in rules["requirement_types"]:
         return (f"Requirement type {requirement_type} doesn't fit a {label} requisition — "
                 f"pick one of: {', '.join(rules['requirement_types'])}.")
@@ -352,10 +358,10 @@ def header_problems(purpose: str | None, account_assignment: str | None, project
     the fix. Empty when it is fine."""
     if not purpose:
         return ["Choose the purpose of this requisition — project, service, new development, "
-                "department running cost, asset / capital purchase or store stock refill."]
+                "department OPEX, asset / capital purchase or store stock requirement."]
     if purpose not in P2P_PURPOSES:
         return [f"Purpose must be one of: {', '.join(P2P_PURPOSES.values())}."]
-    label = P2P_PURPOSES[purpose].lower()
+    label = _purpose_phrase(purpose)
     names = {"order_project": "project", "sales_order": "sales order", "work_order": "production work order",
              "internal_order": "internal order", "cost_center": "cost centre", "rnd_project": "R&D project"}
     allowed = _rules(db, purpose)["allowed_charges"]
@@ -384,7 +390,7 @@ def header_problems(purpose: str | None, account_assignment: str | None, project
 def _po_cost_center_from_pr(_mapper, connection, target: P2PPurchaseOrder) -> None:
     """Every way a PO is made (RFQ draft, quotation award, direct) starts it
     with a cost centre when its requisition is overhead: the PR's own one
-    (older requisitions), else — for a department running cost — the
+    (older requisitions), else — for department OPEX — the
     requester's department's one active cost centre. Purchase can change it."""
     if target.cost_center_id is not None or not target.p2p_request_id or target.internal_order_id:
         return
@@ -410,7 +416,7 @@ def check_po_charge(db, pr: P2PRequest, po: P2PPurchaseOrder) -> None:
     centre (an internal order also counts as a charge)."""
     if pr.purpose == "department" and not po.cost_center_id and not po.internal_order_id:
         raise HTTPException(status_code=400, detail=(
-            f"PO '{po.po_number}' is for a department running cost ({pr.department or 'no department'}) but has no cost "
+            f"PO '{po.po_number}' is for department OPEX ({pr.department or 'no department'}) but has no cost "
             "centre — pick the cost centre on the PO before sending it for approval. If the department has none, ask "
             "Finance to set one up in Organization › Cost centres."))
 

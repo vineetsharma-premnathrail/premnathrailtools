@@ -127,18 +127,18 @@ def resolve_line_buyer_id(db, item_type: str | None, category: str | None = None
 #                    lines name their vehicle / lot
 #   machine_project  service / repair of a delivered machine (ERP project)
 #   development      new product development — an internal order
-#   department       department running cost (office, housekeeping, small
+#   department       department OPEX (office, housekeeping, small
 #                    tools, AMC) — the department's cost centre
 #   capital          asset / capital purchase — an internal order
-#   stock            store stock refill — charged when Store issues it
+#   stock            store stock requirement — charged when Store issues it
 # NULL on requisitions raised before it (they keep project_type rules).
 P2P_PURPOSES: dict[str, str] = {
     "customer_order": "Project",
     "machine_project": "Service",
     "development": "New development",
-    "department": "Department running cost",
+    "department": "Department OPEX",
     "capital": "Asset / capital purchase",
-    "stock": "Store stock refill",
+    "stock": "Store stock requirement",
 }
 
 P2P_REQUIREMENT_TYPES = ("Material", "Service", "Material + Service", "Capital Equipment", "Others")

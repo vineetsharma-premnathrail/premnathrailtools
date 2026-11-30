@@ -127,7 +127,7 @@ const dangerBtn = dangerBtnStyle
 // Purpose of the requisition (backend P2P_PURPOSES), shown in the header.
 const PURPOSE_LABELS: Record<string, string> = {
   customer_order: 'Project', machine_project: 'Service', development: 'New development',
-  department: 'Department running cost', capital: 'Asset / capital purchase', stock: 'Store stock refill',
+  department: 'Department OPEX', capital: 'Asset / capital purchase', stock: 'Store stock requirement',
 }
 const PRIORITY_LABELS: Record<string, string> = { low: 'Low', medium: 'Medium', high: 'High' }
 const PRIORITY_HEX: Record<string, string> = { low: '#64748b', medium: '#d97706', high: '#dc2626' }

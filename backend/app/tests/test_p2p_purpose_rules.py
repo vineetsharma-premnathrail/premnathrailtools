@@ -109,7 +109,7 @@ def test_server_enforces_overridden_category_requirement_type_and_item_types(cli
 
     # A category the new rules don't offer, though it was fine before.
     r = _post(client, db, req, consumable, purpose="department", category_code="HWC")
-    assert r.status_code == 400 and "doesn't fit a department running cost requisition" in r.json()["detail"], r.text
+    assert r.status_code == 400 and "doesn't fit a department OPEX requisition" in r.json()["detail"], r.text
     # Requirement type outside the rules.
     r = _post(client, db, req, consumable, purpose="department", category_code="ADM", requirement_type="Service")
     assert r.status_code == 400 and "Requirement type Service" in r.json()["detail"], r.text

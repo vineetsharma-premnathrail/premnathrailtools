@@ -177,9 +177,9 @@ const purposeLabels = <String, String>{
   'customer_order': 'Project',
   'machine_project': 'Service',
   'development': 'New development',
-  'department': 'Department running cost',
+  'department': 'Department OPEX',
   'capital': 'Asset / capital purchase',
-  'stock': 'Store stock refill',
+  'stock': 'Store stock requirement',
 };
 
 /// "Partially Approved" for a submitted requisition some approvers signed.
