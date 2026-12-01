@@ -20,6 +20,7 @@ import ApprovalPanel from '@/components/shared/ApprovalPanel'
 import ManagedDocumentPanel from '@/components/shared/ManagedDocumentPanel'
 import { StatusCell, TrackRow, money } from '@/components/p2p/POTrackingShared'
 import PoAccountsSection from '@/components/p2p/PoAccountsSection'
+import PoVendorActions from '@/components/p2p/PoVendorActions'
 import RecordLink, { RECORD_BASE } from '@/components/p2p/RecordLink'
 
 type Tab = 'items' | 'receipts' | 'approval' | 'accounts' | 'documents' | 'timeline'
@@ -169,6 +170,8 @@ export default function POTrackingDetail({ row, narrow, onClose, onChanged }: {
         </div>
         <div style={{ display: 'flex', gap: 8, margin: '12px 0 4px', flexWrap: 'wrap' }}>
           {reqHref && <button type="button" style={smallSecondaryBtnStyle} onClick={() => router.push(reqHref)}>Open requisition &amp; this PO</button>}
+          {/* Uploaded Tally PO: Terms pages, Download PO + terms, Send to vendor (owner, 2026-12-01). */}
+          <PoVendorActions poId={poId} poNumber={poNumber} refreshKey={row.stage} onSent={() => onChanged?.()} />
         </div>
         <div role="tablist" aria-label="Purchase order details" style={{ display: 'flex', flexWrap: 'wrap', gap: 2, borderBottom: `1px solid ${BORDER.light}` }}>
           {tabs.map((t) => (

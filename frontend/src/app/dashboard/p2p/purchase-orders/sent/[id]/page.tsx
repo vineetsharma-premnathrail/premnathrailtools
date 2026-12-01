@@ -20,7 +20,7 @@ import { AccountsPo, EPS, fmtQty, isApproved, isRejectedPo, poActionState, waiti
 import ClosePoDialog from '@/components/p2p/ClosePoDialog'
 import { FormSheet, SheetError, SheetIcon, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
 import ReopenRequestDialog from '@/components/p2p/ReopenRequestDialog'
-import PoTermsDialog from '@/components/p2p/PoTermsDialog'
+import PoVendorActions from '@/components/p2p/PoVendorActions'
 import FileViewDownload from '@/components/shared/FileViewDownload'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
 import MessageDialog from '@/components/erp/MessageDialog'
@@ -64,7 +64,6 @@ export default function SentToAccountsEntryPage() {
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [uploadOpen, setUploadOpen] = useState(false)
-  const [termsPoId, setTermsPoId] = useState<number | null>(null)
   const [moveTarget, setMoveTarget] = useState<DeskPo | null>(null)
   const [closeTarget, setCloseTarget] = useState<DeskPo | null>(null)
   const [papersOpen, setPapersOpen] = useState(false)
@@ -373,8 +372,12 @@ export default function SentToAccountsEntryPage() {
                       </td>
                       {seePrices && <td style={{ ...td, textAlign: 'right', whiteSpace: 'nowrap' }}>{money(po.total_value)}</td>}
                       <td style={{ ...td, textAlign: 'right' }}>
-                        {/* The two terms pages behind the Tally PO (owner, 2026-12-01): filled now, edited by the buyer, mailed with Send to vendor. */}
-                        {po.status !== 'cancelled' && <button type="button" data-tour="po-desk-terms-pages" onClick={() => setTermsPoId(po.id)} style={{ ...smallSecondaryBtnStyle, marginRight: 6 }}>Terms pages</button>}
+                        {/* The two terms pages behind the Tally PO (owner, 2026-12-01): Terms pages, Download PO + terms, Send to vendor after approval. */}
+                        {po.status !== 'cancelled' && (
+                          <div style={{ marginBottom: 6 }}>
+                            <PoVendorActions poId={po.id} poNumber={po.po_number} refreshKey={`${po.status}-${h.state}`} justify="flex-end" />
+                          </div>
+                        )}
                         {poActions(po)}
                       </td>
                     </tr>
@@ -391,7 +394,6 @@ export default function SentToAccountsEntryPage() {
         <PoDeskUploadDialog handoff={h} onClose={() => setUploadOpen(false)}
           onUploaded={() => { setUploadOpen(false); setNotice('The PO was uploaded and sent for approval. When it is approved, come back here and click Move to GRN.'); load(true) }} />
       )}
-      {termsPoId != null && <PoTermsDialog poId={termsPoId} onClose={() => setTermsPoId(null)} />}
       {closeTarget && (
         <ClosePoDialog po={closeTarget} onClose={() => setCloseTarget(null)}
           onDone={(w) => {

@@ -47,7 +47,15 @@ def sharepoint_stub():
     async def _down(_site, _path):
         return PDF, "application/pdf"
 
+    async def _terms(_db, _po, _user):
+        return b"%TERMS-PAGES"
+
+    from app.modules.p2p import po_terms
+    from app.utils import document_merge
     patches = [
+        # The Tally PO is viewed with its two terms pages joined behind it (2026-12-01): rendered + merged in memory here.
+        mock.patch.object(po_terms, "terms_pdf", _terms),
+        mock.patch.object(document_merge, "merge_pdf", lambda a, b: a + b),
         mock.patch.object(rfq_routes, "upload_file_to_sharepoint", _up),
         mock.patch.object(rfq_routes, "delete_file_from_sharepoint", _del),
         mock.patch.object(pr_routes, "download_file_content", _down),

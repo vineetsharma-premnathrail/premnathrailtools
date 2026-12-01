@@ -1649,6 +1649,7 @@ def _inline_disposition(name: str) -> str:
 async def get_po_document_content(
     rfq_id: int,
     po_id: int,
+    with_terms: bool = True,
     db: Session = Depends(get_db),
     user: User = Depends(_p2p_tab("purchase_orders", "view")),
 ):
@@ -1664,10 +1665,20 @@ async def get_po_document_content(
         raise HTTPException(status_code=503, detail="SharePoint site is not configured")
 
     content, content_type = await download_file_content(settings.SHAREPOINT_SITE_ID, po.document_sharepoint_path)
+    media_type = po.document_content_type or content_type
+    name = po.document_filename or f"{po.po_number}.pdf"
+    # The PO always goes out with its two terms pages behind it (owner, 2026-12-01): a PDF Tally PO is viewed / downloaded with
+    # them. A non-PDF upload can't be joined and opens as it is; ?with_terms=false gives the bare Tally file.
+    if with_terms and b"%PDF" in content[:1024]:
+        from app.modules.p2p import po_terms
+        from app.utils.document_merge import merge_pdf
+        content = merge_pdf(content, await po_terms.terms_pdf(db, po, user))
+        media_type = "application/pdf"
+        name = f"{po.po_number} with terms.pdf".replace("/", "-")
     return Response(
         content=content,
-        media_type=po.document_content_type or content_type,
-        headers={"Content-Disposition": _inline_disposition(po.document_filename or f"{po.po_number}.pdf"), "X-Content-Type-Options": "nosniff"},
+        media_type=media_type,
+        headers={"Content-Disposition": _inline_disposition(name), "X-Content-Type-Options": "nosniff"},
     )
 
 

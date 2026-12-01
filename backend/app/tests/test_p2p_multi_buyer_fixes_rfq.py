@@ -233,7 +233,10 @@ def test_a_po_approver_and_other_buyers_open_the_tally_po_document_through_the_r
     with sharepoint_stub():
         po = _upload_l1(client, db, q, "TALLY-FX-DOC")
         url = f"{RFQS}/{q['rfq']['id']}/po-draft/{po['id']}/document/content"
-        assert client.get(url, headers=_h(q["a"])).status_code == 200
+        got = client.get(url, headers=_h(q["a"]))
+        assert got.status_code == 200
+        assert got.content.endswith(b"%TERMS-PAGES") and "with terms" in got.headers["content-disposition"]  # terms pages joined
+        assert not client.get(url, params={"with_terms": "false"}, headers=_h(q["a"])).content.endswith(b"%TERMS-PAGES")
         assert client.get(url, headers=_h(q["b"])).status_code == 200  # every buyer sees like the head (2026-11-18)
         # A PO approver who also has the purchase desk reads what they sign off on, whoever bought it.
         approver = q["approver"]
