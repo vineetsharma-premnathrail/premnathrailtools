@@ -244,7 +244,9 @@ export default function POTrackingList({ lead }: { lead?: React.ReactNode }) {
         <div>
           {!loading && <ScopeNote module="p2p" empty={rows.length === 0} />}
           <div data-tour="p2p-pot-table" style={{ ...PO_CARD, overflow: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+            {/* Opening / closing a PO hides / shows 4 columns: a new table element each way, so the column widths
+                TableFit measured for the other column count are never reused (7 columns squeezed into 11 widths). */}
+            <table key={split ? 'split' : 'full'} style={{ width: '100%', borderCollapse: 'collapse' }}>
               <thead>
                 <tr>
                   {columns.map((c, i) => (
