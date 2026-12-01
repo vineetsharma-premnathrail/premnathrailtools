@@ -2,6 +2,7 @@ from app.core.like import like_escape
 from datetime import date, datetime, timedelta, timezone
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, UploadFile, File, Form, Query
 from fastapi.responses import Response
+from pydantic import BaseModel
 from sqlalchemy import or_
 from sqlalchemy.orm import Session, object_session, selectinload
 
@@ -764,8 +765,9 @@ def _requirement_type(db: Session, payload: P2PRequestCreate) -> str | None:
     return rules["requirement_type"] if rules else None
 
 
-# Purposes whose requisition names a project on the form; its Project Head is picked there too.
-PROJECT_HEAD_PURPOSES = ("customer_order", "machine_project")
+# Purposes whose requisition has a Project Head: picked on the form (required for Project / Service,
+# optional for Store requirement since 2026-12-01), and addable later with "Project Head" on the PR / PO.
+PROJECT_HEAD_PURPOSES = ("customer_order", "machine_project", "stock")
 
 
 def _apply_project_head(db: Session, pr: P2PRequest, payload: P2PRequestCreate, *, draft: bool) -> None:
@@ -1417,6 +1419,58 @@ _PR_LOCKED_FIELDS = {
     "status", "approver_id", "approver_name", "project_head_id", "project_head_name",
     "plant_head_id", "plant_head_name", "project_type", "approvers",
 }
+
+
+class ProjectHeadPayload(BaseModel):
+    project_head_id: int
+
+
+@router.put("/{pr_id}/project-head", response_model=P2PRequestResponse)
+async def set_project_head(
+    pr_id: int,
+    payload: ProjectHeadPayload,
+    db: Session = Depends(get_db),
+    user: User = Depends(_requester_or_purchase),
+):
+    """Add or change the Project Head after the requisition was raised (owner, 2026-12-01) — e.g. a
+    PO returned with "get it approved by the project manager". The PO approval's "Project head"
+    stage reads it the next time a PO of this requisition is sent for approval. The requester, or
+    anyone with Edit on Purchase Orders, may set it; never while the requisition or one of its POs
+    is waiting for approval (that approval already has its approvers)."""
+    pr = _get_pr_or_404(db, pr_id, user=user)
+    _check_view_access(pr, user)
+    if user.role != "admin" and pr.requested_by_id != user.id:
+        ensure_tab_action(user, "p2p", "purchase_orders", "edit")
+    if pr.purpose not in PROJECT_HEAD_PURPOSES:
+        raise HTTPException(status_code=409, detail=(
+            f"A {pr_purpose.P2P_PURPOSES.get(pr.purpose or '', 'requisition of this purpose')} requisition "
+            "has no Project Head — only Project, Service and Store requirement requisitions do."))
+    if pr.status in ("cancelled", "closed", "rejected"):
+        raise HTTPException(status_code=409, detail=f"{pr.p2p_number} is {pr.status} — a Project Head can't be added to it any more.")
+    if pr.status == "submitted":
+        raise HTTPException(status_code=409, detail=(
+            f"{pr.p2p_number} is waiting for approval with its approvers already set. Wait for the decision "
+            "(or ask an approver to return it), then add the Project Head."))
+    in_approval = db.query(P2PPurchaseOrder.po_number).filter(
+        P2PPurchaseOrder.p2p_request_id == pr.id, P2PPurchaseOrder.status == "issued").first()
+    if in_approval:
+        raise HTTPException(status_code=409, detail=(
+            f"PO {in_approval[0]} is waiting for approval with its approvers already set. Add the Project Head after it is "
+            "approved, or once it is returned for changes (then send it for approval again)."))
+    head = db.get(User, payload.project_head_id)
+    if head is None or not head.is_active:
+        raise HTTPException(status_code=422, detail=f"The Project Head picked (user #{payload.project_head_id}) is not an active user - pick another Project Head.")
+    if head.id in (user.id, pr.requested_by_id):
+        raise HTTPException(status_code=422, detail=(
+            "The Project Head approves this purchase, so it can't be you or the requester — pick the project's head or manager."))
+    old = pr.project_head_name
+    pr.project_head_id, pr.project_head_name = head.id, head.name or head.email
+    _write_audit(db, pr.id, "project_head_set", user, summary=(
+        f"{user.name or user.email} {'changed' if old else 'added'} the Project Head of {pr.p2p_number}"
+        + (f": {old} → {pr.project_head_name}." if old else f": {pr.project_head_name}.")))
+    db.commit()
+    db.refresh(pr)
+    return _to_response(db, pr, user=user)
 
 
 @router.patch("/{pr_id}", response_model=P2PRequestResponse)

@@ -34,6 +34,7 @@ import { OrderProjectChip } from '@/components/sales/ProjectUnitPicker'
 import InvalidRecordLink from '@/components/erp/InvalidRecordLink'
 import { FormSheet, SheetIcon, SheetIconName, Optional, Req, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
 import { purposeLabel } from '@/lib/p2pPurpose'
+import ProjectHeadPicker, { PROJECT_HEAD_PURPOSES } from '@/components/p2p/ProjectHeadPicker'
 
 const FULFILLMENT_LABELS: Record<string, string> = {
   pending: 'Awaiting Decision', stock_issued: 'Issued from Stock', sent_to_procurement: 'In Procurement',
@@ -660,6 +661,12 @@ export default function MyP2PRequestDetailPage() {
           {pr.category_code !== 'ITM' && <DetailRow label="Category">{pr.category_label || pr.category_code}</DetailRow>}
           <DetailRow label="Charged to">{pr.rnd_project_id ? `R&D project: ${pr.rnd_project_label || `#${pr.rnd_project_id}`}` : (pr.project_label || null)}</DetailRow>
           {pr.order_project_number && <DetailRow label="Project">{pr.order_project_number}</DetailRow>}
+          {PROJECT_HEAD_PURPOSES.includes(pr.purpose || '') && (
+            <DetailRow label="Project Head">
+              <ProjectHeadPicker hideLabel tour="pr-detail-project-head" pr={pr} onChanged={load}
+                canChange={!['cancelled', 'closed', 'rejected', 'submitted'].includes(pr.status) && (pr.requested_by_id === user?.id || can('p2p', 'purchase_orders', 'edit'))} />
+            </DetailRow>
+          )}
           <DetailRow label="Requirement type">{pr.requirement_type || null}</DetailRow>
         </DetailGroup>
         </VisSection>

@@ -1215,6 +1215,11 @@ export const erpApi = {
 // department, not out of a Service Request's Materials tab (which now go
 // straight to p2pApi via erpApi.raisePurchaseRequisition).
 export const p2pApi = {
+  // Add / change the Project Head after the PR was raised (2026-12-01): the PO's "Project head" approval stage reads it.
+  setProjectHead: async (prId: number, projectHeadId: number) => {
+    const { data } = await apiClient.put(`/p2p/requests/${prId}/project-head`, { project_head_id: projectHeadId })
+    return data
+  },
   listProjects: async (search?: string, includeDelivered = false) => {
     const { data } = await apiClient.get('/p2p/requests/projects', { params: { search, include_delivered: includeDelivered || undefined } })
     return data

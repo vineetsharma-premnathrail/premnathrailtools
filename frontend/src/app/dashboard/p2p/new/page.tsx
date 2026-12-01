@@ -219,13 +219,15 @@ export default function NewP2PRequestPage() {
   const [projectHeads, setProjectHeads] = useState<{ id: number; name: string; designation?: string | null; department?: string | null }[] | null>(null)
   const [projectHeadError, setProjectHeadError] = useState('')
   const isProjectPurpose = purpose === 'machine_project' || purpose === 'customer_order'
+  // Store requirement may name a Project Head too (optional, 2026-12-01) — the stock is for that project.
+  const showProjectHead = isProjectPurpose || purpose === 'stock'
   useEffect(() => {
-    if (!isProjectPurpose || projectHeads) return
+    if (!showProjectHead || projectHeads) return
     usersApi.directory()
       // Every active user (owner, 2026-11-18: "project head have all names"); those marked Project head first.
       .then((all) => setProjectHeads([...all.filter((u) => u.is_project_head), ...all.filter((u) => !u.is_project_head)]))
       .catch((err) => setProjectHeadError(extractErrorMessages(err, 'The Project Heads could not be loaded.').join(' ')))
-  }, [isProjectPurpose, projectHeads])
+  }, [showProjectHead, projectHeads])
   // What the purchase is charged to: hidden on the form for now (2026-10-28); kept so editing an older PR keeps its charge.
   const [acctKind, setAcctKind] = useState('')
   const [acctId, setAcctId] = useState('')
@@ -551,7 +553,7 @@ export default function NewP2PRequestPage() {
         // Only a machine project names a project; for the rest the server
         // fills the label from what it is charged to (or the purpose).
         project_label: (purpose === 'machine_project' || purpose === 'customer_order') ? projectId.trim() : null,
-        project_head_id: isProjectPurpose && projectHeadId ? Number(projectHeadId) : null,
+        project_head_id: showProjectHead && projectHeadId ? Number(projectHeadId) : null,
         account_assignment: acctKind || null,
         ...Object.fromEntries(ACCOUNT_ASSIGNMENTS.map((x) => [x.fk, x.value === acctKind && acctId ? Number(acctId) : null])),
         required_date: requiredDate || undefined,
@@ -704,9 +706,9 @@ export default function NewP2PRequestPage() {
                   </div>
                 </div>
               )}
-              {isProjectPurpose && (
+              {showProjectHead && (
                 <div data-tour="pr-new-project-head" style={{ minWidth: 0 }}>
-                  <label style={labelStyle}>Project Head <Req /></label>
+                  <label style={labelStyle}>Project Head {isProjectPurpose ? <Req /> : <span style={{ fontWeight: 400, color: '#78716c' }}>(if for a project)</span>}</label>
                   <div id="pr-field-project-head">
                     <SearchableSelect
                       value={projectHeadId}
@@ -719,7 +721,8 @@ export default function NewP2PRequestPage() {
                   </div>
                   {projectHeadError && <p role="alert" style={{ ...sheetHint, color: '#B91C1C' }}>{projectHeadError} Reload the page to try again.</p>}
                   
-                  {projectHeadId && <p style={sheetHint}>This requisition goes to them for approval, with a notification.</p>}
+                  {projectHeadId ? <p style={sheetHint}>This requisition and its PO go to them for approval, with a notification.</p>
+                    : !isProjectPurpose && <p style={sheetHint}>Pick one when this stock is bought for a project — they then approve the requisition and its PO. Can be added later too.</p>}
                 </div>
               )}
               {purpose === 'development' && (

@@ -22,6 +22,7 @@ import { mmQuotationsApi } from '@/lib/mmPurchasingApi'
 import { accountAssignmentApi } from '@/lib/mmLogisticsApi'
 import SearchableSelect from '@/components/erp/SearchableSelect'
 import POAmendmentPanel from '@/components/p2p/POAmendmentPanel'
+import ProjectHeadPicker from '@/components/p2p/ProjectHeadPicker'
 import { TEXT } from '@/lib/theme'
 import { secondaryBtnStyle, RowCount } from '@/components/shared/ui'
 import { formatDate } from '@/lib/format'
@@ -354,6 +355,13 @@ export default function CreatePurchaseOrderPage() {
                         {editable && <p style={{ fontSize: 11.5, color: SHEET.MUTED, margin: '4px 0 0' }}>Department OPEX of {pr.department || 'the requester'}: the department this purchase is charged to.</p>}
                       </div>
                     )}
+                  </div>
+                )}
+                {po && pr && (
+                  <div style={{ marginTop: 14 }}>
+                    {/* A PO returned with "get it approved by the project manager": add the head here, then Send for approval. */}
+                    <ProjectHeadPicker tour="po-new-project-head" pr={pr} onChanged={load}
+                      canChange={po.status === 'draft' && (pr.requested_by_id === user?.id || can('p2p', 'purchase_orders', 'edit'))} />
                   </div>
                 )}
                 {po && (
