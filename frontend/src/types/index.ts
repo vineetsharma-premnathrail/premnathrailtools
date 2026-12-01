@@ -804,6 +804,10 @@ export interface CrmDocument {
   org_id?: number
   created_by_id?: number
   created_at?: string
+  // Given to R&D (sent with the requirement, a reply, or the one-click Share with R&D).
+  shared_via_tor?: boolean
+  // An R&D file R&D shared with the BD team (listed under Internal Documents).
+  shared_with_bd_at?: string | null
 }
 
 export interface CrmStageLogEntry {
@@ -1066,6 +1070,9 @@ export interface RndWorkDocument {
   department_label?: string
   shared_with_all?: boolean
   can_change_visibility?: boolean
+  // all-documents list: R&D file already visible to BD in CRM; whether I may take the share back.
+  shared_with_bd?: boolean
+  can_unshare_bd?: boolean
 }
 
 // R&D requirement shared with Design / Electrical / Hydraulic & Pneumatic for a feasibility reply.

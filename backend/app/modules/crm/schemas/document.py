@@ -26,6 +26,8 @@ class CrmDocumentResponse(BaseModel):
     org_id: int | None = None
     created_by_id: int | None = None
     created_at: datetime | None = None
+    shared_via_tor: bool = False
+    shared_with_bd_at: datetime | None = None
 
 
 class TechnicalOfferRequestBody(BaseModel):

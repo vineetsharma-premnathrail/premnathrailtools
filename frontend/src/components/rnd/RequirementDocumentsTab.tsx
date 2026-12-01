@@ -7,7 +7,8 @@
 //  * R&D — R&D's own documents, Technical Offer files and response files
 // Every uploaded file carries ONE category, picked at upload (required) — Customer
 // Specification, Drawing, Calculation … — and the list filters by it. Upload only:
-// documents are not created in the portal. Requirement documents never show in CRM.
+// documents are not created in the portal. R&D files stay in R&D until someone clicks
+// "Share with BD" (any time) — then they show under the record's Internal Documents in CRM.
 // Opening needs the Download right, uploading needs Upload (R&D: set by the R&D head).
 
 import Select from '@/components/shared/Select'
@@ -16,7 +17,7 @@ import { useEffect, useState } from 'react'
 import { rndApi } from '@/lib/api'
 import { RndMyAccess, RndWorkDocument } from '@/types'
 import { TEXT, BORDER, GLASS, SHADOWS } from '@/lib/theme'
-import { chipBtnStyle, inputStyle as sharedInputStyle, pillStyle } from '@/components/shared/ui'
+import { chipBtnStyle, inputStyle as sharedInputStyle, pillStyle, secondaryBtnStyle } from '@/components/shared/ui'
 import { formatDateTime } from '@/lib/format'
 import { extractErrorMessages } from '@/lib/validation'
 import { useEscapeKey } from '@/hooks/useEscapeKey'
@@ -48,6 +49,7 @@ export default function RequirementDocumentsTab({ source, recordId, access }: { 
   const [group, setGroup] = useState<Group>('all')
   const [categoryFilter, setCategoryFilter] = useState('')
   const [changing, setChanging] = useState<number | null>(null)
+  const [sharing, setSharing] = useState<number | null>(null)
   const [uploadOpen, setUploadOpen] = useState(false)
   const [files, setFiles] = useState<File[]>([])
   const [category, setCategory] = useState('')
@@ -94,6 +96,20 @@ export default function RequirementDocumentsTab({ source, recordId, access }: { 
     }
   }
 
+  const toggleShare = async (d: Doc) => {
+    setSharing(d.id)
+    setError('')
+    try {
+      if (d.shared_with_bd) await rndApi.unshareDocumentWithBd(d.id)
+      else await rndApi.shareDocumentWithBd(d.id)
+      await load()
+    } catch (err) {
+      setError(extractErrorMessages(err, d.shared_with_bd ? `Could not stop sharing "${d.name}" with the BD team.` : `Could not share "${d.name}" with the BD team.`))
+    } finally {
+      setSharing(null)
+    }
+  }
+
   const all = docs || []
   const q = search.trim().toLowerCase()
   const shown = all.filter((d) =>
@@ -114,7 +130,7 @@ export default function RequirementDocumentsTab({ source, recordId, access }: { 
         )}
       </div>
       <p style={{ fontSize: 12.5, color: TEXT.muted, margin: '0 0 14px' }}>
-        Everything on this requirement in one place — files from the business team, task files and the documents R&amp;D uploaded. Each uploaded file has one category. Nothing here shows in CRM.
+        Everything on this requirement in one place — files from the business team, task files and the documents R&amp;D uploaded. Each uploaded file has one category. R&amp;D files stay in R&amp;D until you click <strong>Share with BD</strong> — you can share at any time, before or after the response.
       </p>
       {error && (
         <div style={{ padding: '10px 14px', marginBottom: 12, borderRadius: 10, background: 'rgba(220,38,38,0.08)', border: '1px solid rgba(220,38,38,0.2)', color: '#b91c1c', fontSize: 13 }}>
@@ -173,6 +189,20 @@ export default function RequirementDocumentsTab({ source, recordId, access }: { 
                   </p>
                 </div>
                 <span style={{ fontSize: 11.5, color: TEXT.muted, whiteSpace: 'nowrap' }}>{d.uploaded_by || '—'} · {formatDateTime(d.uploaded_at)}</span>
+                {d.group !== 'crm' && access.download && (d.shared_with_bd ? (
+                  d.can_unshare_bd ? (
+                    <button type="button" disabled={sharing === d.id} onClick={() => toggleShare(d)} title="Shared with the BD team — click to stop sharing"
+                      style={{ ...secondaryBtnStyle, color: '#15803d', ...(sharing === d.id ? { opacity: 0.6, cursor: 'wait' } : {}) }}>
+                      <SheetIcon name="check" size={14} />{sharing === d.id ? 'Updating…' : 'Shared with BD'}
+                    </button>
+                  ) : <span style={pillStyle('#15803d')} title="Visible to the BD team in CRM (Internal Documents)">Shared with BD</span>
+                ) : (
+                  <button data-tour="rnd-req-doc-share-bd" type="button" disabled={sharing === d.id} onClick={() => toggleShare(d)}
+                    title="Show this file to the BD team in CRM (Internal Documents)"
+                    style={{ ...secondaryBtnStyle, ...(sharing === d.id ? { opacity: 0.6, cursor: 'wait' } : {}) }}>
+                    <SheetIcon name="send" size={14} />{sharing === d.id ? 'Sharing…' : 'Share with BD'}
+                  </button>
+                ))}
                 {access.download && (
                   <FileViewDownload hideName file={{ id: d.id, filename: d.name, size: d.file_size }}
                     getBlob={() => rndApi.getWorkDocumentBlob(d.id)} getPreviewUrl={() => rndApi.previewWorkDocument(d.id)} />
@@ -186,7 +216,7 @@ export default function RequirementDocumentsTab({ source, recordId, access }: { 
         <p style={{ fontSize: 12, color: TEXT.muted, margin: '0 0 12px' }}>You can see the list but not open files — ask the R&amp;D head for the Download right.</p>
       )}
       {access.upload && uploadOpen && (
-        <FormSheet tour="rnd-req-doc-upload-form" width={580} icon="upload" title="Upload Documents" subtitle="Added to this requirement's documents — never shown in CRM."
+        <FormSheet tour="rnd-req-doc-upload-form" width={580} icon="upload" title="Upload Documents" subtitle="Added to this requirement's documents — shown in CRM only after you click Share with BD."
           onClose={() => setUploadOpen(false)} busy={uploading}
           footer={<>
             <button type="button" onClick={() => setUploadOpen(false)} disabled={uploading} style={sheetBtn('secondary', SHEET.INK, uploading)}>Cancel</button>

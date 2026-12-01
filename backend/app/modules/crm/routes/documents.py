@@ -354,6 +354,49 @@ async def get_document_content(
     )
 
 
+@router.post("/{document_id}/share-with-rnd", response_model=CrmDocumentResponse)
+async def share_document_with_rnd(
+    document_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_app_access("crm")),
+):
+    """One click: give R&D this inquiry / tender file (it appears in R&D › Requirement › Documents
+    under "From the business team"). Open at any time once the record has been sent to R&D —
+    before or after R&D responds; no re-send needed."""
+    from app.modules.main.models.audit_log import AuditLog
+    from app.modules.rnd.services import requirement_access as ra
+    from app.utils.notifications import notify_user
+
+    doc = db.query(CrmDocument).filter(CrmDocument.id == document_id, CrmDocument.is_deleted == False).first()  # noqa: E712
+    if not doc:
+        raise HTTPException(status_code=404, detail="This document was deleted — refresh the page.")
+    if doc.related_module not in ("inquiry", "tender"):
+        raise HTTPException(status_code=422, detail="Only inquiry and tender files can be shared with R&D — organization files aren't part of a requirement.")
+    if doc.related_sub_module in _RESERVED_SUB_MODULES:
+        raise HTTPException(status_code=409, detail=f"\"{doc.file_name}\" is already an R&D file — R&D has it.")
+    ensure_child_action(user, doc.related_module, "documents", "create", "edit")
+    ensure_parent_in_scope(db, user, doc.related_module, doc.related_id)
+    record = parent_record(db, doc.related_module, doc.related_id)
+    if record is None or not getattr(record, "technical_offer_sent_at", None):
+        raise HTTPException(status_code=409, detail=f"This {doc.related_module} hasn't been sent to R&D yet. Send it to R&D first "
+                                                    "(Send to R&D on the record); after that any file can be shared with one click.")
+    if doc.shared_via_tor:
+        raise HTTPException(status_code=409, detail=f"\"{doc.file_name}\" is already shared with R&D — refresh the page.")
+    doc.shared_via_tor = True
+    who = user.name or user.email
+    db.add(AuditLog(entity_type=f"rnd_req_{doc.related_module}", entity_id=doc.related_id, action="document_shared_with_rnd", module_key="rnd",
+                    summary=f"{who} (BD) shared \"{doc.file_name}\" with R&D.", performed_by_id=user.id))
+    label = record.universal_id or f"{doc.related_module} #{record.id}"
+    for uid in set(ra.head_ids(db)) - {user.id}:
+        entity_type, entity_id = ra.link_for(db, db.get(User, uid), doc.related_module, doc.related_id)
+        notify_user(db, uid, title=f"BD shared a file on {label}",
+                    message=f"{who} shared \"{doc.file_name}\" with R&D. It is in the requirement's Documents tab.",
+                    notification_type="crm_file_shared_with_rnd", entity_type=entity_type, entity_id=entity_id)
+    db.commit()
+    db.refresh(doc)
+    return doc
+
+
 @router.delete("/{document_id}")
 async def delete_document(
     document_id: int,

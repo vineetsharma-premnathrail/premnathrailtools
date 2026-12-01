@@ -494,6 +494,61 @@ async def set_document_category(document_id: int, payload: CategoryPayload, db: 
 RND_RESPONSE_DOC = "rnd_request"   # R&D's response files to a CRM ask
 
 
+# R&D-side files R&D may hand to BD with one click (BD's own files are already in CRM).
+_SHAREABLE_WITH_BD = (TASK_DOC, REQ_DOC, OFFER_DOC, RND_RESPONSE_DOC)
+
+
+def _with_bd(d: CrmDocument) -> bool:
+    """Already visible in CRM: shared with one click, or filed as R&D's response to CRM."""
+    return d.shared_with_bd_at is not None or d.doc_category == "rnd_response"
+
+
+@router.post("/documents/{document_id}/share-with-bd")
+async def share_document_with_bd(document_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """One click: list this R&D file under the inquiry's / tender's Internal Documents in CRM, for
+    everyone who can see that record there. Open at any time (before or after R&D responds);
+    anyone who can open the file on this requirement may share it."""
+    doc = db.query(CrmDocument).filter(CrmDocument.id == document_id, CrmDocument.is_deleted == False).first()  # noqa: E712
+    if not doc:
+        raise HTTPException(status_code=404, detail="This document was deleted — refresh the page.")
+    if doc.related_sub_module not in _SHAREABLE_WITH_BD:
+        raise HTTPException(status_code=409, detail=f"\"{doc.file_name}\" came from the BD team, so it is already in CRM — nothing to share.")
+    _ensure_can_open(db, user, doc)
+    if _with_bd(doc):
+        raise HTTPException(status_code=409, detail=f"\"{doc.file_name}\" is already shared with the BD team — refresh the page.")
+    record = _record(db, doc.related_module, doc.related_id)
+    doc.shared_with_bd_at, doc.shared_with_bd_by_id = datetime.now(timezone.utc), user.id
+    db.add(AuditLog(entity_type=f"rnd_req_{doc.related_module}", entity_id=doc.related_id, action="document_shared_with_bd", module_key="rnd",
+                    summary=f"{_name(user)} shared \"{doc.file_name}\" with the BD team.", performed_by_id=user.id))
+    label = record.universal_id or f"{doc.related_module} #{record.id}"
+    for uid in {getattr(record, "bd_owner_id", None), record.created_by_id} - {None, user.id}:
+        notify_user(db, uid, title=f"R&D shared a file on {label}",
+                    message=f"{_name(user)} shared \"{doc.file_name}\" with the BD team. It is under Documents › Internal Documents.",
+                    notification_type="rnd_file_shared_with_bd", entity_type=doc.related_module, entity_id=doc.related_id)
+    db.commit()
+    return {"id": doc.id, "shared_with_bd": True}
+
+
+@router.delete("/documents/{document_id}/share-with-bd")
+async def unshare_document_with_bd(document_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Take a one-click share back (the person who shared it, or the R&D head). Files sent as
+    R&D's response to CRM stay with BD."""
+    doc = db.query(CrmDocument).filter(CrmDocument.id == document_id, CrmDocument.is_deleted == False).first()  # noqa: E712
+    if not doc:
+        raise HTTPException(status_code=404, detail="This document was deleted — refresh the page.")
+    _ensure_can_open(db, user, doc)
+    if doc.shared_with_bd_at is None:
+        raise HTTPException(status_code=409, detail=f"\"{doc.file_name}\" isn't shared with the BD team"
+                                                    + (" by a share — it was sent as R&D's response to CRM, which stays with BD." if _with_bd(doc) else " — refresh the page."))
+    if doc.shared_with_bd_by_id != user.id and not ra.is_head(db, user):
+        raise HTTPException(status_code=403, detail="Only the person who shared this file, or the R&D head, can stop sharing it with the BD team.")
+    doc.shared_with_bd_at, doc.shared_with_bd_by_id = None, None
+    db.add(AuditLog(entity_type=f"rnd_req_{doc.related_module}", entity_id=doc.related_id, action="document_unshared_with_bd", module_key="rnd",
+                    summary=f"{_name(user)} stopped sharing \"{doc.file_name}\" with the BD team.", performed_by_id=user.id))
+    db.commit()
+    return {"id": doc.id, "shared_with_bd": False}
+
+
 @router.get("/{source}/{record_id}/all-documents")
 async def all_documents(source: Source, record_id: int, category: str | None = None,
                         db: Session = Depends(get_db), user: User = Depends(get_current_user)):
@@ -541,6 +596,8 @@ async def all_documents(source: Source, record_id: int, category: str | None = N
             continue  # CRM-internal file never shared with R&D
         if category and row["category"] != category:
             continue
+        row["shared_with_bd"] = group != "crm" and _with_bd(d)
+        row["can_unshare_bd"] = d.shared_with_bd_at is not None and (head or d.shared_with_bd_by_id == user.id)
         out.append({**row, "group": group, "context": context, "_key": d.sharepoint_path or f"id:{d.id}",
                     "_alt": ((d.file_name or "").lower(), d.file_size), "_task": tasks[d.related_sub_id].title if sub == TASK_DOC else None})
     # One file = one row. A file shared from the main task onto sub-tasks is the same file (same

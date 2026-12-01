@@ -693,6 +693,8 @@ export const crmApi = {
 
 
   // Documents
+  // One click: give R&D an inquiry / tender file (any time after the record was sent to R&D).
+  shareDocumentWithRnd: async (id: number) => { const { data } = await apiClient.post(`/crm/documents/${id}/share-with-rnd`); return data },
   listDocuments: async (params: { related_module: string; related_id: number; related_sub_module?: string; related_sub_id?: number }) => {
     const { data } = await apiClient.get('/crm/documents', { params })
     return data
@@ -3503,6 +3505,9 @@ export const rndApi = {
     return data
   },
   acceptRequirement: async (source: string, id: number, remarks?: string) => { const { data } = await apiClient.post(`/rnd/requirements/${source}/${id}/accept`, { remarks }); return data },
+  // One click: list an R&D file under the inquiry's / tender's Internal Documents in CRM (any time).
+  shareDocumentWithBd: async (documentId: number) => { const { data } = await apiClient.post(`/rnd/requirement-work/documents/${documentId}/share-with-bd`); return data },
+  unshareDocumentWithBd: async (documentId: number) => { const { data } = await apiClient.delete(`/rnd/requirement-work/documents/${documentId}/share-with-bd`); return data },
   setDocumentCategory: async (documentId: number, category: string) => { const { data } = await apiClient.patch(`/rnd/requirement-work/documents/${documentId}/category`, { category }); return data },
   uploadTechnicalOffer: async (source: string, id: number, p: { file: File; title: string; offer_date: string; notes?: string; revise_of_id?: number }): Promise<import('@/types/rndIntake').RndOfferV2> => {
     const form = new FormData(); form.append('file', p.file); form.append('title', p.title); form.append('offer_date', p.offer_date)

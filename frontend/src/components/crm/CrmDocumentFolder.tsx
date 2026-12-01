@@ -15,7 +15,11 @@ import { pillStyle } from '@/components/shared/ui'
  * listed with the uploaded files but opened live and never deleted from here. */
 export type GeneratedDoc = { key: string; name: string; category: string; createdAt?: string; open: () => void }
 
-type Row = { key: string; name: string; category: string; createdAt?: string; by?: string; size?: number; generated?: boolean; open: () => void }
+// rnd: 'shared' = R&D has it, 'can' = one-click Share with R&D, 'from' = a file R&D shared with BD.
+type Row = { key: string; name: string; category: string; createdAt?: string; by?: string; size?: number; generated?: boolean; open: () => void; docId?: number; rnd?: 'shared' | 'can' | 'from' }
+
+// related_sub_module values of files that belong to R&D (shown here only once R&D shares them).
+const RND_SUB_MODULES = new Set(['rnd_task', 'rnd_requirement', 'technical_offer', 'rnd_request'])
 
 /** Fixed panel height: the file list scrolls inside it once it is full, so
  * Client and Internal stay the same size however many files each holds. */
@@ -47,7 +51,7 @@ export function DocumentSearch({ value, onChange }: { value: string; onChange: (
 /** One folder (Client / Internal) of an inquiry's or tender's Documents tab:
  * newest-first file list with type, category, uploader and created date,
  * plus a drag-and-drop upload zone. Shared by Inquiry and Tender panels. */
-export default function CrmDocumentFolder({ tourId, title, folderType, docs, generated = [], related, canModify, onUploaded, setError, query = '' }: {
+export default function CrmDocumentFolder({ tourId, title, folderType, docs, generated = [], related, canModify, onUploaded, setError, query = '', sentToRnd = false }: {
   tourId?: string
   title: string
   folderType: 'client' | 'internal'
@@ -58,6 +62,8 @@ export default function CrmDocumentFolder({ tourId, title, folderType, docs, gen
   onUploaded: () => void
   setError: (v: string | string[]) => void
   query?: string
+  /** The record was sent to R&D: BD files get a one-click "Share with R&D" (any time after). */
+  sentToRnd?: boolean
 }) {
   // Category choices come from CRM › Settings › Lists › Document Categories.
   const [categories, setCategories] = useState<string[]>([])
@@ -66,6 +72,7 @@ export default function CrmDocumentFolder({ tourId, title, folderType, docs, gen
   const [showUpload, setShowUpload] = useState(false)
   const [files, setFiles] = useState<File[]>([])
   const [uploadError, setUploadError] = useState<string | string[]>('')
+  const [sharing, setSharing] = useState<number | null>(null)
   const closeUpload = () => { if (!uploading) { setShowUpload(false); setFiles([]); setUploadError('') } }
 
   useEffect(() => {
@@ -101,12 +108,28 @@ export default function CrmDocumentFolder({ tourId, title, folderType, docs, gen
     }
   }
 
+  const shareWithRnd = async (docId: number, name: string) => {
+    setSharing(docId)
+    try {
+      await crmApi.shareDocumentWithRnd(docId)
+      onUploaded()
+    } catch (err) {
+      setError(extractErrorMessages(err, `Could not share ${name} with R&D. Reload the page and try again.`))
+    } finally {
+      setSharing(null)
+    }
+  }
+
   const rows: Row[] = [
     ...generated.map((g) => ({ key: g.key, name: g.name, category: g.category, createdAt: g.createdAt, generated: true, open: g.open })),
-    ...docs.map((d) => ({
+    ...docs.map((d) => {
+      const fromRnd = !!d.shared_with_bd_at || d.folder_type === 'rnd' || RND_SUB_MODULES.has(d.related_sub_module || '')
+      return {
       key: `doc-${d.id}`,
+      docId: d.id,
+      rnd: (fromRnd ? 'from' : d.shared_via_tor ? 'shared' : sentToRnd && canModify ? 'can' : undefined) as Row['rnd'],
       name: d.file_name,
-      category: d.doc_category === 'rnd_response' ? 'R&D Response' : (d.doc_category || 'Other'),
+      category: d.doc_category === 'rnd_response' ? 'R&D Response' : fromRnd ? 'Shared by R&D' : (d.doc_category || 'Other'),
       createdAt: d.created_at,
       by: d.uploaded_by_name,
       size: d.file_size,
@@ -117,7 +140,8 @@ export default function CrmDocumentFolder({ tourId, title, folderType, docs, gen
           setError(extractErrorMessages(err, `Could not open ${d.file_name}. It may have been moved on SharePoint; reload the page and try again.`))
         }
       },
-    })),
+    }
+    }),
   ].sort((a, b) => (b.createdAt ? Date.parse(b.createdAt) : 0) - (a.createdAt ? Date.parse(a.createdAt) : 0))
 
   const q = query.trim().toLowerCase()
@@ -142,12 +166,12 @@ export default function CrmDocumentFolder({ tourId, title, folderType, docs, gen
           {shown.map((r, i) => {
             const type = fileType(r.name)
             return (
+              <div key={r.key} style={{ flex: 'none', display: 'flex', alignItems: 'center', borderTop: i ? '1px solid rgba(0,0,0,0.05)' : 'none' }}>
               <button
-                key={r.key}
                 type="button"
                 onClick={r.open}
                 title={`Open ${r.name}`}
-                style={{ flex: 'none', display: 'flex', alignItems: 'center', gap: 12, width: '100%', textAlign: 'left', padding: '10px 12px', border: 'none', borderTop: i ? '1px solid rgba(0,0,0,0.05)' : 'none', background: 'transparent', cursor: 'pointer', fontFamily: 'inherit' }}
+                style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 12, textAlign: 'left', padding: '10px 12px', border: 'none', background: 'transparent', cursor: 'pointer', fontFamily: 'inherit' }}
                 onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,122,69,0.05)' }}
                 onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent' }}
               >
@@ -163,6 +187,15 @@ export default function CrmDocumentFolder({ tourId, title, folderType, docs, gen
                 </span>
                 <ArrowSquareOut size={15} color="#a8a29e" style={{ flex: 'none' }} />
               </button>
+              {r.rnd === 'shared' && <span title="R&D can open this file" style={{ ...pillStyle('#15803d'), flex: 'none', marginRight: 12, fontSize: 10.5, padding: '1px 7px' }}>With R&amp;D</span>}
+              {r.rnd === 'can' && r.docId != null && (
+                <button type="button" data-tour="crm-doc-share-rnd" disabled={sharing === r.docId} onClick={() => shareWithRnd(r.docId as number, r.name)}
+                  title="Give this file to R&D — it shows in the requirement's Documents tab"
+                  style={{ ...sheetBtn('secondary', SHEET.INK, sharing === r.docId), flex: 'none', marginRight: 10, height: 28, padding: '0 10px', fontSize: 12 }}>
+                  <SheetIcon name="send" size={13} />{sharing === r.docId ? 'Sharing…' : 'Share with R&D'}
+                </button>
+              )}
+              </div>
             )
           })}
         </div>

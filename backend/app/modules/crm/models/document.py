@@ -1,5 +1,6 @@
 from __future__ import annotations
-from sqlalchemy import String, Integer, Text, ForeignKey, Boolean
+from datetime import datetime
+from sqlalchemy import String, Integer, Text, ForeignKey, Boolean, DateTime
 from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base
 from app.db.mixins import TimestampMixin, SoftDeleteMixin
@@ -35,3 +36,7 @@ class CrmDocument(Base, TimestampMixin, SoftDeleteMixin):
     # get_document_content() grant cross-department access to exactly the
     # docs that were actually shared, instead of the whole related_id.
     shared_via_tor: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    # R&D's one-click "Share with BD" (2026-12-01): set = the file is listed under the inquiry's /
+    # tender's Internal Documents in CRM for everyone who can see that record. NULL = R&D only.
+    shared_with_bd_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    shared_with_bd_by_id: Mapped[int | None] = mapped_column(Integer, nullable=True)

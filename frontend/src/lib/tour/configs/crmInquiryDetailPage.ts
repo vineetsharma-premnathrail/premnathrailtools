@@ -197,7 +197,7 @@ const steps: TourStep[] = [
   {
     target: 'inq-docs-internal',
     title: 'Internal Documents',
-    purpose: 'Your own working files for this inquiry — internal notes, calculations, draft quotations.',
+    purpose: 'Your own working files for this inquiry — internal notes, calculations, draft quotations. Files R&D shared with BD are listed here too ("Shared by R&D"). Once the inquiry is sent to R&D, "Share with R&D" on any file gives it to R&D with one click — any time, no re-send.',
     after: 'Pick a category, then choose a file to upload — large files (up to 100 GB) stream straight to SharePoint with progress shown; click a filename to open it (very large files open via a direct SharePoint link). Deleting is admin-only.',
   },
   // Follow Ups: the tab, then the existing rows and the MOM export while the

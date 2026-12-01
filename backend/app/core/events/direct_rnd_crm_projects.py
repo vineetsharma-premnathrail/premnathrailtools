@@ -156,7 +156,18 @@ register_direct(
     "R&D releases a Technical Offer to the BD team",
 )
 
+register_direct(
+    "rnd", "crm_file_shared_with_rnd", "BD shared a file with R&D",
+    "The R&D head(s)",
+    "someone in BD shares an inquiry or tender file with R&D with one click (any time after the requirement was sent)",
+)
+
 # ── CRM · answers from R&D back to BD ────────────────────────────────────────
+register_direct(
+    "crm", "rnd_file_shared_with_bd", "R&D shared a file with BD",
+    "The BD owner of the inquiry or tender and the person who created it",
+    "someone in R&D shares a requirement file with the BD team with one click",
+)
 register_direct(
     "crm", "rnd_requirement_accepted", "R&D accepted the requirement",
     "The BD person who sent the requirement and the BD owner of the inquiry or tender",

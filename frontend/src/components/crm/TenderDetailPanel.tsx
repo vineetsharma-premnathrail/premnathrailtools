@@ -505,8 +505,8 @@ function DocumentsTab({ tender, canModify }: { tender: Tender; canModify: boolea
   }
 
   const clientDocs = documents.filter((d) => d.folder_type === 'client')
-  // Sent TOR PDFs are filed as internal; R&D's reply files are listed with them.
-  const internalDocs = documents.filter((d) => d.folder_type === 'internal' || d.doc_category === 'rnd_response')
+  // Sent TOR PDFs are filed as internal; R&D's reply files and the files R&D shared with BD are listed with them.
+  const internalDocs = documents.filter((d) => d.folder_type === 'internal' || d.doc_category === 'rnd_response' || !!d.shared_with_bd_at)
 
   const related = { module: 'tender' as const, id: tender.id, universalId: tender.universal_id, orgId: tender.org_id }
 
@@ -515,8 +515,8 @@ function DocumentsTab({ tender, canModify }: { tender: Tender; canModify: boolea
       <MessageDialog open={!!error} variant="error" title="Document Error" message={error} onClose={() => setError('')} />
       <MessageDialog open={!!loadError} variant="error" title="Cannot Load Documents" message={loadError} onClose={() => setLoadError('')} />
       <DocumentSearch value={docSearch} onChange={setDocSearch} />
-      <CrmDocumentFolder tourId="tender-docs-client" title="Client Documents" folderType="client" docs={clientDocs} related={related} canModify={canModify} onUploaded={load} setError={setError} query={docSearch} />
-      <CrmDocumentFolder tourId="tender-docs-internal" title="Internal Documents" folderType="internal" docs={internalDocs} related={related} canModify={canModify} onUploaded={load} setError={setError} query={docSearch}
+      <CrmDocumentFolder tourId="tender-docs-client" title="Client Documents" folderType="client" docs={clientDocs} related={related} canModify={canModify} onUploaded={load} setError={setError} query={docSearch} sentToRnd={!!tender.technical_offer_sent_at} />
+      <CrmDocumentFolder tourId="tender-docs-internal" title="Internal Documents" folderType="internal" docs={internalDocs} related={related} canModify={canModify} onUploaded={load} setError={setError} query={docSearch} sentToRnd={!!tender.technical_offer_sent_at}
         generated={(seeQuotationDocs ? quotations : []).map((q) => ({
           key: `quotation-${q.id}`,
           name: `${q.quot_number || `Quotation-${q.id}`}.pdf`,

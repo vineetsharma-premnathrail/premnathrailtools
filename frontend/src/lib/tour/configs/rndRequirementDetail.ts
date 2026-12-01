@@ -123,7 +123,7 @@ const config: TourConfig = {
       target: 'rnd-req-documents',
       title: 'Documents',
       purpose: 'Every file on this requirement in one list: Business team (CRM) files, task files and R&D\'s own documents. Each uploaded file has one category — Customer Specification, Technical Specification, Reference Standard, Drawing, Calculation, Test Report, Datasheet or Other.',
-      after: 'Upload documents asks for the category first (required). Filter the list by category. The uploader or the R&D head can change a category later. Opening needs the Download right; requirement documents never show in CRM.',
+      after: 'Upload documents asks for the category first (required). Filter the list by category. The uploader or the R&D head can change a category later. Opening needs the Download right. R&D files stay in R&D until you click "Share with BD" — any time, before or after the response; the sharer or the R&D head can stop sharing.',
     },
     {
       target: 'rnd-req-history',
