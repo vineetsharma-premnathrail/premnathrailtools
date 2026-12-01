@@ -44,7 +44,7 @@ const PURPOSE_HINTS: Record<string, string> = {
   // The cost centre is picked by Purchase on the PO (your department's by default), not here.
   department: "Day-to-day requirement of a department: cleaning material, stationery, small tools, office repairs, AMC, housekeeping.",
   capital: "Something the company owns and uses for years (machine, laptop, AC, welding set).",
-  stock: 'Common items Store keeps in stock (fasteners, oil, gloves).',
+  stock: 'Store requirement for consumables (fasteners, oil, gloves).',
 }
 
 // A line is an Item Master item (store_item_id). Name, part code, UOM and
