@@ -179,7 +179,7 @@ const purposeLabels = <String, String>{
   'development': 'New development',
   'department': 'Department OPEX',
   'capital': 'Asset / capital purchase',
-  'stock': 'Store stock requirement',
+  'stock': 'Store requirement',
 };
 
 /// "Partially Approved" for a submitted requisition some approvers signed.

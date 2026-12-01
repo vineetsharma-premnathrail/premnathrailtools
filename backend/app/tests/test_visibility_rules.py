@@ -249,7 +249,7 @@ def test_ensure_option_allowed_message_names_label_allowed_values_and_where_to_w
         ensure_option_allowed(u, KEY, "purpose", "customer_order")
     assert e.value.status_code == 422
     assert e.value.detail == (
-        "Purpose 'Project' isn't available to your role — you can pick: Store stock requirement. Ask an admin to widen it in "
+        "Purpose 'Project' isn't available to your role — you can pick: Store requirement. Ask an admin to widen it in "
         "Organization › Role & Permissions › Procurement › Purchase Requisitions › Visibility.")
     ensure_option_allowed(u, KEY, "purpose", "stock")
     ensure_option_allowed(u, KEY, "purpose", None)  # empty = the form's own validation
@@ -261,7 +261,7 @@ def test_ensure_option_allowed_refuses_a_non_string_value_with_422_not_a_crash(d
     for bad in (["stock"], {"a": 1}, 5):
         with pytest.raises(HTTPException) as e:
             ensure_option_allowed(u, KEY, "purpose", bad)
-        assert e.value.status_code == 422 and e.value.detail.startswith("Purpose must be one of: Store stock requirement")
+        assert e.value.status_code == 422 and e.value.detail.startswith("Purpose must be one of: Store requirement")
 
 
 def test_unregistered_key_or_dropdown_never_raises_a_key_error(db, caplog):
@@ -337,7 +337,7 @@ def test_create_refuses_a_purpose_or_priority_the_role_does_not_offer(client, db
     r = client.post(PR_BASE, json=link_items(db, _create_payload(purpose="customer_order")), headers=auth_header(req))
     assert r.status_code == 422
     assert "Purpose 'Project' isn't available to your role" in r.json()["detail"]
-    assert "Store stock requirement" in r.json()["detail"] and "Visibility" in r.json()["detail"]
+    assert "Store requirement" in r.json()["detail"] and "Visibility" in r.json()["detail"]
 
     r = client.post(PR_BASE, json=link_items(db, _create_payload(purpose="stock", priority="urgent")), headers=auth_header(req))
     assert r.status_code == 422
@@ -414,7 +414,7 @@ def test_auth_me_carries_only_effective_restrictions(client, db):
         "hidden_columns": {"form_items": ["make", "ship_to"]}}}
 
 
-# ---------- end to end: Store Keeper (Purpose = Store stock requirement only) ----------
+# ---------- end to end: Store Keeper (Purpose = Store requirement only) ----------
 
 def test_store_keeper_end_to_end_meta_refusal_and_allowed_purpose(client, db):
     req = _requester(db, "vis.keeper.e2e@premnathrail.com")
@@ -424,12 +424,12 @@ def test_store_keeper_end_to_end_meta_refusal_and_allowed_purpose(client, db):
 
     purposes = client.get(f"{PR_BASE}/meta", headers=h).json()["purposes"]
     assert [p["code"] for p in purposes if p["allowed"]] == ["stock"]
-    assert {p["label"] for p in purposes if p["allowed"]} == {"Store stock requirement"}
+    assert {p["label"] for p in purposes if p["allowed"]} == {"Store requirement"}
 
     r = client.post(PR_BASE, json=link_items(db, _create_payload(purpose="customer_order")), headers=h)
     assert r.status_code == 422
     detail = r.json()["detail"]
-    assert "Store stock requirement" in detail and "Role & Permissions" in detail and "Ask an admin" in detail
+    assert "Store requirement" in detail and "Role & Permissions" in detail and "Ask an admin" in detail
 
     # The one allowed purpose is not refused by Visibility (any later business rule would be a different message).
     r = client.post(PR_BASE, json=link_items(db, _create_payload(purpose="stock")), headers=h)
@@ -486,7 +486,7 @@ def test_edit_with_unrelated_change_succeeds_and_changed_purpose_is_refused(clie
     r = client.put(f"{PR_BASE}/{pr['id']}", json=link_items(db, _create_payload(purpose="development")), headers=h)
     assert r.status_code == 422
     assert "Purpose 'New development' isn't available to your role" in r.json()["detail"]
-    assert "Store stock requirement" in r.json()["detail"]
+    assert "Store requirement" in r.json()["detail"]
 
 
 # ---------- role routes ----------
@@ -639,7 +639,7 @@ def test_post_without_purpose_is_refused_for_a_restricted_role_but_a_draft_is_no
     h = auth_header(req)
     r = client.post(PR_BASE, json=link_items(db, _create_payload()), headers=h)  # no purpose at all
     assert r.status_code == 422
-    assert r.json()["detail"] == "Pick a Purpose — your role allows: Store stock requirement."
+    assert r.json()["detail"] == "Pick a Purpose — your role allows: Store requirement."
     r = client.post(PR_BASE, json=link_items(db, _create_payload(purpose="")), headers=h)
     assert r.status_code == 422 and r.json()["detail"].startswith("Pick a Purpose")
     r = client.post(PR_BASE, json=link_items(db, _create_payload(save_as_draft=True)), headers=h)

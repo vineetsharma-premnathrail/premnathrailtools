@@ -15,7 +15,7 @@ const config: TourConfig = {
         { value: 'New development', meaning: 'R&D / new product work.' },
         { value: 'Department OPEX', meaning: 'Cleaning material, stationery, small tools, office repairs, AMC, housekeeping.' },
         { value: 'Asset / capital purchase', meaning: 'Things used for years: machine, laptop, AC, welding set.' },
-        { value: 'Store stock requirement', meaning: 'Store requirement for consumables.' },
+        { value: 'Store requirement', meaning: 'Store requirement for consumables.' },
       ],
       why: 'Office and overhead costs are never tagged to a customer project. Finance spreads them over projects later; tagging them by hand makes project costs wrong.',
       after: 'The purpose also narrows the item types the lines can buy. A field with only one possible answer is filled in and shown as a read-only "Fixed · Set by purpose" value. What each purpose offers is set by an admin in Procurement › Settings › Purpose rules. There is no requisition-level category: the Item Type and Category of each line say what is bought.',

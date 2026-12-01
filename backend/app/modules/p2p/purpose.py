@@ -192,7 +192,7 @@ def validate_rules(purpose: str, raw: dict) -> dict:
     if required and not kinds:
         raise ValueError(f"{label}: Charged To is marked required but no kind is allowed - "
                          + ("pick at least one kind, or untick required." if VALID_CHARGED_TO[purpose]
-                            else "a store stock requirement is never charged, so untick required."))
+                            else "a store requirement is never charged, so untick required."))
     mode = r["line_project_mode"]
     if mode not in LINE_PROJECT_MODES:
         raise ValueError(f"{label}: line project mode must be one of: {', '.join(LINE_PROJECT_MODES.values())} - pick one from the list.")
@@ -358,7 +358,7 @@ def header_problems(purpose: str | None, account_assignment: str | None, project
     the fix. Empty when it is fine."""
     if not purpose:
         return ["Choose the purpose of this requisition — project, service, new development, "
-                "department OPEX, asset / capital purchase or store stock requirement."]
+                "department OPEX, asset / capital purchase or store requirement."]
     if purpose not in P2P_PURPOSES:
         return [f"Purpose must be one of: {', '.join(P2P_PURPOSES.values())}."]
     label = _purpose_phrase(purpose)

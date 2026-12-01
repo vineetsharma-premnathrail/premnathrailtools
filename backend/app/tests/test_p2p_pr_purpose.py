@@ -95,7 +95,7 @@ def test_capital_needs_internal_order_and_stock_takes_no_charge(client, db, monk
     assert r.status_code == 400 and "isn't charged to anything" in r.json()["detail"], r.text
     r = _post(client, db, req, item, purpose="stock", category_code="HWC")
     assert r.status_code == 200, r.text
-    assert r.json()["project_label"] == "Store stock requirement" and r.json()["account_assignment"] is None
+    assert r.json()["project_label"] == "Store requirement" and r.json()["account_assignment"] is None
 
     # Development is charged to an R&D project now; an internal order is no longer the default answer.
     r = _post(client, db, req, item, purpose="development", category_code="RAW", account_assignment="internal_order", internal_order_id=io.id)

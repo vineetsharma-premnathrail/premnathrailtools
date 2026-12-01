@@ -261,7 +261,7 @@ class _P2pSettingsScreenState extends State<P2pSettingsScreen> {
           CheckList<String>(options: chargedOpts, values: charged, onChanged: canEdit ? (v) => setS(() => charged = v) : (_) {}),
           CheckField(label: 'Charged To is required', value: chargedReq, onChanged: (v) => canEdit ? setS(() => chargedReq = v) : null),
         ] else
-          const Hint('A store stock requirement is never charged when it is bought — its cost goes to whoever Store issues it to.'),
+          const Hint('A store requirement is never charged when it is bought — its cost goes to whoever Store issues it to.'),
         AppSelect<String>(
           label: 'Project on the lines',
           enabled: canEdit,

@@ -240,7 +240,7 @@ export default function PurposeRulesCard() {
                       <Segmented label="Charged To is required" value={draft.charged_required ? 'yes' : 'no'} options={YES_NO} onChange={(v) => patch({ charged_required: v === 'yes' })} />
                     </div>
                   </div>
-                ) : <p style={sheetHint}>A store stock requirement is never charged when it is bought — its cost goes to whoever Store issues it to.</p>}
+                ) : <p style={sheetHint}>A store requirement is never charged when it is bought — its cost goes to whoever Store issues it to.</p>}
                 <div style={{ marginTop: 14 }} data-tour="p2p-purpose-rules-line-mode">
                   <label style={sheetLabel}>Project on the lines</label>
                   <Segmented label="Project on the lines" value={draft.line_project_mode} options={opts.line_project_modes} onChange={(v) => patch({ line_project_mode: v as PurposeRules['line_project_mode'] })} />
