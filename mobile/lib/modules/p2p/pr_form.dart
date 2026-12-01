@@ -21,7 +21,7 @@ const _purposeHints = {
       'Service work on a project: spares, repair, warranty, commissioning support. Pick the project (any stage); every line is for it.',
   'development': 'New product development (R&D).',
   'department':
-      'Day-to-day running cost of a department: cleaning material, stationery, small tools, office repairs, AMC, housekeeping.',
+      'Day-to-day requirement of a department: cleaning material, stationery, small tools, office repairs, AMC, housekeeping.',
   'capital': 'Something the company owns and uses for years (machine, laptop, AC, welding set).',
   'stock': 'Common items Store keeps in stock (fasteners, oil, gloves).',
 };
