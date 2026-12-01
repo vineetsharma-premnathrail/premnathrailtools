@@ -14,6 +14,7 @@ import DateField from '@/components/erp/DateField'
 import { formatDate } from '@/lib/format'
 import { secondaryBtnStyle, RowCount, StatChip } from '@/components/shared/ui'
 import FilterMenu from '@/components/shared/FilterMenu'
+import PurchaseTrackingExportDialog from '@/components/p2p/PurchaseTrackingExportDialog'
 
 ChartJS.register(CategoryScale, LinearScale, BarElement, Tooltip, Legend)
 
@@ -51,7 +52,8 @@ const roleLabel = (r: string | null | undefined) => (r ? r.replace(/_/g, ' ').re
 
 export default function P2PMisPage() {
   const { isAuthorized, isLoading } = useRequireApp('p2p')
-  const { can } = useCan()
+  const { can, canFeature } = useCan()
+  const [trackingOpen, setTrackingOpen] = useState(false)
   const [period, setPeriod] = useState<Period>('weekly')
   const [summary, setSummary] = useState<P2PMisSummary | null>(null)
   const [loading, setLoading] = useState(true)
@@ -153,8 +155,18 @@ export default function P2PMisPage() {
           >
             {exporting ? 'Exporting…' : 'Export'}
           </button>}
+          {canFeature('p2p', 'mis', 'purchase_tracking', 'export') && <button
+            data-tour="p2p-mis-tracking-btn"
+            onClick={() => setTrackingOpen(true)}
+            title="Excel with one row per requisition line and PO: vendor, RFQ, PO approval, store, GRN, balance"
+            style={secondaryBtnStyle}
+          >
+            Purchase tracking Excel
+          </button>}
         </div>
       </div>
+
+      {trackingOpen && <PurchaseTrackingExportDialog onClose={() => setTrackingOpen(false)} />}
 
       {(customInvalid || customIncomplete) && (
         <p style={{ fontSize: 12.5, color: customInvalid ? '#b91c1c' : TEXT.muted, margin: '0 0 16px' }}>

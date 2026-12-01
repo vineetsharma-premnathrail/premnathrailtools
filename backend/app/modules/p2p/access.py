@@ -4,9 +4,11 @@ routes) so the registrations exist before the first request.
 
     P2PRequest        own = requester · assigned = the buyer, or the buyer of any of its lines · department = the PR's department column
     P2PPurchaseOrder  own = who drafted it · assigned = the buyer of the RFQ it was ordered on (a PO with no RFQ, made before RFQs owned
-                      their POs: the requisition's header buyer)
+                      their POs: the requisition's header buyer) · the people who make the PO in Accounts (Create on Procurement >
+                      Purchase Orders) also READ every PO Accounts uploaded (store_release_required) - never write through this scope
     RFQ               own = who started it · assigned = the RFQ's own buyer (the header buyer of the requisition no longer
-                      reads other buyers' RFQs, 2026-10-31)
+                      reads other buyers' RFQs, 2026-10-31) · the approvers of a reopen request (p2p_rfq_reopen) see the
+                      RFQ they decide. People copied on an RFQ and the Accounts PO makers open it read-only (routes/rfq.py)
     P2PGoodsReceipt   (Store › GRN) own = who received it · assigned = who inspected it
 
 None of these has a plant column, so plant / multi-plant scope is the owner's
@@ -17,10 +19,11 @@ items — are added by pr_scope_expr / ensure_pr_in_scope below.
 """
 from __future__ import annotations
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, false, or_, select
 from sqlalchemy.orm import Query, Session
 
 from app.core.data_scope import ensure_in_scope, in_scope, register_scoped, scope_filter
+from app.core.permission_registry import can_perform
 from app.modules.main.models.user import User
 from app.modules.p2p.approvals import PO_ENTITY, PR_ENTITY, can_act_now, engine_party_pr_ids
 from app.modules.p2p.models.goods_receipt import P2PGoodsReceipt
@@ -30,6 +33,7 @@ from app.modules.p2p.models.p2p_request_item import P2PRequestItem
 from app.modules.p2p.models.p2p_request_po_approver import P2PRequestPOApprover
 from app.modules.p2p.models.purchase_order import P2PPurchaseOrder
 from app.modules.p2p.models.rfq import RFQ
+from app.modules.p2p.models.rfq_handoff import RFQVendorHandoff
 
 
 def _bought_by(user):
@@ -50,13 +54,31 @@ def _rfqs_of_buyer(user):
     return select(RFQ.id).where(RFQ.buyer_id == user.id)
 
 
+def is_po_maker(user) -> bool:
+    """True for the people who make the PO in Accounts: Create on Procurement > Purchase Orders. Merely viewing the Purchase
+    Orders list (View) opens no handed-off requisition / RFQ - only the people who work them do."""
+    return user is not None and can_perform(user, "p2p", "purchase_orders", "create")
+
+
+def _desk_pos(user):
+    """POs Accounts uploaded, for READING only: every PO maker (Create on Purchase Orders) sees them (shared work). A
+    write request (PATCH / POST / DELETE through the Purchase Orders routes, amendments, link-item) gets no pass from this - Accounts
+    changes its POs only through its own routes (po-desk, the RFQ's PO-draft routes), which carry their own checks."""
+    from app.core.audit_context import get_request_method
+
+    if not is_po_maker(user) or get_request_method() not in ("GET", "HEAD"):  # no HTTP request (None) = no read pass either
+        return false()
+    return P2PPurchaseOrder.store_release_required.is_(True)
+
+
 register_scoped(
     P2PPurchaseOrder, "p2p", entity_type=PO_ENTITY, owner=("created_by_id",),
     assigned=(lambda user: and_(P2PPurchaseOrder.rfq_id.is_(None), P2PPurchaseOrder.p2p_request_id.in_(_bought_by(user))),
-              lambda user: P2PPurchaseOrder.rfq_id.in_(_rfqs_of_buyer(user))), label="purchase order",
+              lambda user: P2PPurchaseOrder.rfq_id.in_(_rfqs_of_buyer(user)),
+              _desk_pos), label="purchase order",
 )
 register_scoped(
-    RFQ, "p2p", owner=("created_by_id",), assigned=("buyer_id",), label="RFQ",
+    RFQ, "p2p", owner=("created_by_id",), assigned=("buyer_id",), entity_type="p2p_rfq_reopen", label="RFQ",
 )
 # GRNs are worked from Store › GRN & Inspection (store:grn permissions), so the
 # Store data scope applies. Store's plant access (store/services/plant_access.py)
@@ -94,11 +116,28 @@ def notified_expr(user: User):
     return and_(P2PRequest.status != "draft", P2PRequest.notify_users.any(P2PRequestNotifyUser.user_id == user.id))
 
 
+def handed_off_expr():
+    """Requisitions with at least one RFQ sent to Accounts (a hand-off, live or withdrawn)."""
+    return P2PRequest.id.in_(select(RFQ.p2p_request_id).where(RFQ.id.in_(select(RFQVendorHandoff.rfq_id))))
+
+
+def desk_expr(user: User):
+    """Requisitions Accounts may read: Create on Procurement > Purchase Orders and the requisition has a hand-off."""
+    return handed_off_expr() if is_po_maker(user) else false()
+
+
+def desk_can_read_pr(db: Session, user: User, pr: P2PRequest) -> bool:
+    """True when the user makes POs in Accounts (Create on Purchase Orders) and the requisition has an RFQ sent to Accounts (read only)."""
+    if pr is None or pr.status == "draft" or not is_po_maker(user):
+        return False
+    return db.query(P2PRequest.id).filter(P2PRequest.id == pr.id, handed_off_expr()).first() is not None
+
+
 def pr_scope_expr(db: Session, user: User):
     """SQL filter for the requisitions the user's Procurement data scope covers
-    (plus the ones they approve or are notified of); None = no restriction."""
+    (plus the ones they approve, are notified of, or - Accounts PO makers - were sent to Accounts); None = no restriction."""
     expr = scope_filter(db, user, P2PRequest)
-    return None if expr is None else or_(expr, approver_expr(user), notified_expr(user))
+    return None if expr is None else or_(expr, approver_expr(user), notified_expr(user), desk_expr(user))
 
 
 def scope_prs(query: Query, db: Session, user: User) -> Query:
@@ -127,5 +166,7 @@ def ensure_pr_in_scope(db: Session, user: User, pr: P2PRequest, *, read_only: bo
     if can_act_now(db, user, pr):
         return
     if read_only and pr.status != "draft" and any(row.user_id == user.id for row in pr.notify_users):
+        return
+    if read_only and desk_can_read_pr(db, user, pr):
         return
     ensure_in_scope(db, user, pr)

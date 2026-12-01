@@ -36,16 +36,22 @@ export default function PoDeliveryCostsPanel({ poId, onChanged }: { poId: number
   const [view, setView] = useState<PoChargesView | null>(null)
   const [form, setForm] = useState({ ...EMPTY })
   const [error, setError] = useState('')
+  // Viewers who see the requisition but not this PO (403): the panel is simply not shown.
+  const [forbidden, setForbidden] = useState(false)
   const [busy, setBusy] = useState(false)
   const [removeId, setRemoveId] = useState<number | null>(null)
   const [adding, setAdding] = useState(false)
   const [formError, setFormError] = useState('')
 
   const load = useCallback(() => {
-    landedCostApi.get(poId).then(setView).catch((e) => setError(extractErrorMessages(e, 'Delivery costs could not be loaded.').join(' ')))
+    landedCostApi.get(poId).then(setView).catch((e) => {
+      if (e?.response?.status === 403) setForbidden(true)
+      else setError(extractErrorMessages(e, 'Delivery costs could not be loaded.').join(' '))
+    })
   }, [poId])
   useEffect(() => { load() }, [load])
 
+  if (forbidden) return null
   if (!view) return error ? <div style={sectionStyle}><p style={{ fontSize: 13, color: '#b91c1c' }}>{error}</p></div> : null
   const voucherMode = !view.editable
 

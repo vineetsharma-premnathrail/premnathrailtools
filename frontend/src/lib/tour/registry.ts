@@ -131,10 +131,6 @@ const CORE_ENTRIES: TourEntry[] = [
     load: () => import('./configs/p2pApprovalList'),
   },
   {
-    pattern: /^\/dashboard\/p2p\/po-approval$/,
-    load: () => import('./configs/p2pPoApprovalList'),
-  },
-  {
     pattern: /^\/dashboard\/p2p\/rfq$/,
     load: () => import('./configs/p2pRfqList'),
   },

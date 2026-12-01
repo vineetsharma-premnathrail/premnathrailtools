@@ -114,6 +114,10 @@ async def complete_upload(db: Session, user: User, version: str, item_id: str) -
     info = {
         "version": version, "file_name": name, "file_size": size, "path": f"{_folder()}/{name}", "item_id": item_id,
         "released_at": datetime.now(timezone.utc).isoformat(), "uploaded_by_id": user.id, "uploaded_by_name": user.name,
+        # Pins the exact file that was checked: a later overwrite in SharePoint
+        # changes the eTag and the download is refused (the Windows app updates
+        # itself from this link, security review 2026-11-26).
+        "etag": item.get("eTag"),
     }
     row = db.query(OrganizationSetting).filter(OrganizationSetting.key == SETTING_KEY).first()
     if row is None:
@@ -139,4 +143,15 @@ async def download_link(db: Session) -> str:
     info = current(db)
     if not info:
         raise HTTPException(status_code=404, detail="The Windows app hasn't been uploaded yet. Ask the portal admin to upload it.")
-    return await get_download_url(_site(), info["path"])
+    if not info.get("etag") or not info.get("item_id"):
+        # Published before files were pinned (v1.0.x): by path, as before.
+        return await get_download_url(_site(), info["path"])
+    item = await get_drive_item(_site(), info["item_id"])
+    url = item.get("@microsoft.graph.downloadUrl")
+    if item.get("eTag") != info["etag"] or not url:
+        _log.warning("Windows installer %s changed in SharePoint after it was published; download refused", info.get("path"))
+        raise HTTPException(
+            status_code=409,
+            detail="The Windows app file in SharePoint was changed after the portal admin published it, so it is not "
+                   "handed out. Ask the portal admin to upload the Setup .exe again on the Windows app page.")
+    return url

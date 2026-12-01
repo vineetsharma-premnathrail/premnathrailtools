@@ -42,8 +42,10 @@ def _approved_ecr(client, team, items, **extra):
 
 
 @pytest.fixture
-def board(client, team):
-    set_team(client, team, {"author": "designer", "checker": "reviewer", "approver": "head"})
+def board(client, db, team):
+    # A second Design head confirms "implemented": whoever created the ECN or raised its ECR cannot.
+    team["head2"] = make_user(db, "cov.head2@premnathrail.com")
+    set_team(client, team, {"author": "designer", "checker": "reviewer", "approver": "head", "head2": "head"})
     return team
 
 
@@ -219,19 +221,19 @@ def test_bom_ecn_needs_released_bom_revision_then_acknowledgement_fallback(clien
     ecr = _approved_ecr(client, team, [{"bom_id": bom["id"]}])
     ecn_id = client.post(f"{API}/change-requests/{ecr['id']}/ecn", json={}, headers=auth(team["approver"])).json()["id"]
 
-    r = client.post(f"{API}/change-notices/{ecn_id}/implement", headers=auth(team["approver"]))
+    r = client.post(f"{API}/change-notices/{ecn_id}/implement", headers=auth(team["head2"]))
     assert r.status_code == 409 and bom["bom_number"] in r.json()["detail"] and "no revision raised yet" in r.json()["detail"]
     d = client.post(f"{API}/boms/{bom['id']}/revisions", json={"change_summary": "Plate qty 3", "ecn_id": ecn_id}, headers=auth(team["author"]))
     assert d.status_code == 201, d.text
     r1 = next(x for x in d.json()["revisions"] if x["revision_label"] == "R1")
     assert r1["ecn_number"]
-    r = client.post(f"{API}/change-notices/{ecn_id}/implement", headers=auth(team["approver"]))
+    r = client.post(f"{API}/change-notices/{ecn_id}/implement", headers=auth(team["head2"]))
     assert r.status_code == 409 and "R1 is draft" in r.json()["detail"]
     release_bom(client, team, r1["id"])
     # Someone not involved can't mark it implemented.
     r = client.post(f"{API}/change-notices/{ecn_id}/implement", headers=auth(team["checker"]))
-    assert r.status_code == 403 and "Only the person who raised" in r.json()["detail"]
-    r = client.post(f"{API}/change-notices/{ecn_id}/implement", headers=auth(team["approver"]))
+    assert r.status_code == 403 and "approver or another Design head" in r.json()["detail"]
+    r = client.post(f"{API}/change-notices/{ecn_id}/implement", headers=auth(team["head2"]))
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["status"] == "implemented" and body["boms"][0]["implementation_status"] == "released"
@@ -315,7 +317,7 @@ def test_effectivity_rights_and_freeze(client, board):
         "change_summary": "Holes moved", "ecn_id": ecn_id, "reviewer_id": team["checker"].id, "approver_id": team["approver"].id,
     }, headers=auth(team["author"])).json()
     release(client, team, rev(d, "R1")["id"])
-    assert client.post(f"{API}/change-notices/{ecn_id}/implement", headers=auth(team["approver"])).status_code == 200
+    assert client.post(f"{API}/change-notices/{ecn_id}/implement", headers=auth(team["head2"])).status_code == 200
     r = client.patch(f"{API}/change-notices/{ecn_id}/effectivity", json={"effectivity_type": "immediate"}, headers=auth(team["approver"]))
     assert r.status_code == 409 and "effectivity is fixed once the ECN is released" in r.json()["detail"]
     # A revision can't be raised under an implemented ECN.
@@ -335,7 +337,7 @@ def test_named_acknowledgers_override_app_holders(client, board):
         "change_summary": "Holes moved", "ecn_id": ecn_id, "reviewer_id": team["checker"].id, "approver_id": team["approver"].id,
     }, headers=auth(team["author"])).json()
     release(client, team, rev(d, "R1")["id"])
-    client.post(f"{API}/change-notices/{ecn_id}/implement", headers=auth(team["approver"]))
+    client.post(f"{API}/change-notices/{ecn_id}/implement", headers=auth(team["head2"]))
     # Production app holder is NOT the named acknowledger → refused.
     r = client.post(f"{API}/change-notices/{ecn_id}/acknowledge", json={"department": "production"}, headers=auth(team["prod"]))
     assert r.status_code == 403

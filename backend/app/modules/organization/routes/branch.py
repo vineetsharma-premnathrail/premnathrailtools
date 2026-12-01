@@ -5,6 +5,7 @@ from sqlalchemy import func, or_, inspect as sa_inspect
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.events.security_alerts import ORG_CHANGE, alert_security
 from app.db.base import Base
 from app.db.session import get_db
 from app.modules.main.models.user import User
@@ -81,6 +82,23 @@ def _branch_reader(user: User = Depends(get_current_user)) -> User:
         detail="You don't have 'View' permission on Organization › Branches (and no Store access, which also "
                "shows the plant list). Ask an admin to add it to one of your roles in Organization › Role & Permissions.",
     )
+
+
+def _person(db: Session, user_id: int | None) -> str:
+    """A person's name for an alert text ('nobody' when the slot is empty)."""
+    if not user_id:
+        return "nobody"
+    u = db.query(User).filter(User.id == user_id).first()
+    return (u.name or u.email) if u else f"user {user_id}"
+
+
+def _alert_assignment(db: Session, actor: User, branch_id: int, user_id: int | None, what: str) -> None:
+    branch = db.query(Branch).filter(Branch.id == branch_id).first()
+    plant = branch.name if branch else f"plant {branch_id}"
+    alert_security(db, ORG_CHANGE, f"Plant user assignment changed: {plant}",
+                   f"{actor.name} {what} {_person(db, user_id)} {'on' if what == 'changed the assignment of' else 'for'} plant '{plant}'. "
+                   "Plant assignments decide which plants' records a person can see.",
+                   link="/dashboard/organization/plants", actor=actor)
 
 
 def _refuse_self_as_plant_head(actor: User, new: dict, old: Branch | None = None) -> None:
@@ -167,6 +185,11 @@ async def create_branch(
     db.add(branch)
     db.commit()
     db.refresh(branch)
+    if branch.head_user_id or branch.manager_user_id:
+        alert_security(db, ORG_CHANGE, f"Plant '{branch.name}' created with head / manager",
+                       f"{_user.name} created plant '{branch.name}' with plant head {_person(db, branch.head_user_id)} "
+                       f"and plant manager {_person(db, branch.manager_user_id)}.",
+                       link="/dashboard/organization/plants", actor=_user)
     return _to_response(branch, db)
 
 
@@ -193,10 +216,20 @@ async def update_branch(
     if payload.code and payload.code != branch.code:
         if db.query(Branch).filter(Branch.code == payload.code, Branch.id != branch_id).first():
             raise HTTPException(status_code=409, detail=f"Plant code '{payload.code}' already exists")
+    old_head, old_manager = branch.head_user_id, branch.manager_user_id
     for field, val in payload.model_dump(exclude_unset=True).items():
         setattr(branch, field, val)
     db.commit()
     db.refresh(branch)
+    if (branch.head_user_id, branch.manager_user_id) != (old_head, old_manager):
+        parts = []
+        if branch.head_user_id != old_head:
+            parts.append(f"plant head {_person(db, branch.head_user_id)} (was: {_person(db, old_head)})")
+        if branch.manager_user_id != old_manager:
+            parts.append(f"plant manager {_person(db, branch.manager_user_id)} (was: {_person(db, old_manager)})")
+        alert_security(db, ORG_CHANGE, f"Plant head / manager of '{branch.name}' changed",
+                       f"{_user.name} changed {' and '.join(parts)} for plant '{branch.name}'. Plant-head approvals go to the new person.",
+                       link="/dashboard/organization/plants", actor=_user)
     return _to_response(branch, db)
 
 
@@ -204,7 +237,7 @@ async def update_branch(
 async def delete_branch(
     branch_id: int,
     db: Session = Depends(get_db),
-    _user: User = Depends(get_current_user),
+    _user: User = Depends(require_tab_action("organization", "branches", "delete")),
 ):
     """Hard-deletes a plant only while nothing uses it.
 
@@ -399,6 +432,7 @@ async def create_branch_user_assignment(branch_id: int, payload: BranchUserAssig
     db.add(assignment)
     db.commit()
     db.refresh(assignment)
+    _alert_assignment(db, _user, branch_id, assignment.user_id, "assigned")
     return _assignment_to_response(assignment, db)
 
 
@@ -420,6 +454,7 @@ async def update_branch_user_assignment(branch_id: int, assignment_id: int, payl
         setattr(assignment, field, value)
     db.commit()
     db.refresh(assignment)
+    _alert_assignment(db, _user, branch_id, assignment.user_id, "changed the assignment of")
     return _assignment_to_response(assignment, db)
 
 
@@ -430,8 +465,10 @@ async def delete_branch_user_assignment(branch_id: int, assignment_id: int, db: 
         raise HTTPException(status_code=404, detail=f"User assignment #{assignment_id} does not belong to plant #{branch_id} (or was removed). Refresh the plant's User Assignments tab.")
     _refuse_self_assignment(_user, [assignment.user_id])
     _refuse_admin_target(db, _user, [assignment.user_id])
+    removed_user_id = assignment.user_id
     db.delete(assignment)
     db.commit()
+    _alert_assignment(db, _user, branch_id, removed_user_id, "removed the assignment of")
     return {"ok": True}
 
 

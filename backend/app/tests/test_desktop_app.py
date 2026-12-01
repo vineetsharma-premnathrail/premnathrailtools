@@ -20,15 +20,17 @@ def _h(u):
 
 
 def _fake_sharepoint(monkeypatch, items):
-    """items: item_id -> (name, size, head bytes, folder)."""
+    """items: item_id -> [name, size, head bytes, folder(, eTag)] (a list: tests change the eTag)."""
     deleted = []
 
     async def session(site, folder, name):
         return {"upload_url": f"https://upload.example/{name}", "expires_at": None}
 
     async def item(site, item_id):
-        name, size, _, folder = items[item_id]
-        return {"id": item_id, "name": name, "size": size, "parentReference": {"path": f"/drive/root:/{folder}"}}
+        name, size, _, folder = items[item_id][:4]
+        etag = items[item_id][4] if len(items[item_id]) > 4 else f'"{item_id},1"'
+        return {"id": item_id, "name": name, "size": size, "parentReference": {"path": f"/drive/root:/{folder}"},
+                "eTag": etag, "@microsoft.graph.downloadUrl": f"https://sharepoint.example/item/{item_id}"}
 
     async def head(site, item_id, length=16):
         return items[item_id][2][:length]
@@ -79,6 +81,22 @@ def test_admin_uploads_and_everyone_downloads(client, db, monkeypatch):
     client.post(f"{API}/complete", headers=_h(admin), json={"version": "1.0.3", "item_id": "i2"})
     assert client.get(API, headers=_h(person)).json()["version"] == "1.0.3"
     assert deleted == ["i1"]
+
+
+def test_download_refused_when_the_file_was_changed_in_sharepoint(client, db, monkeypatch):
+    """The Windows app updates itself from this link: only the exact checked file is handed out."""
+    items = {"i3": ["PremnathrailPortal-Setup-1.1.0.exe", 96_000_000, b"MZ", svc._folder(), '"v1"']}
+    _fake_sharepoint(monkeypatch, items)
+    admin = _user(db, "desk.admin3@premnathrail.com", role="admin")
+    person = _user(db, "desk.user3@premnathrail.com")
+    assert client.post(f"{API}/complete", headers=_h(admin), json={"version": "1.1.0", "item_id": "i3"}).status_code == 200
+
+    link = client.get(f"{API}/download-link", headers=_h(person))
+    assert link.status_code == 200 and link.json()["url"] == "https://sharepoint.example/item/i3"
+
+    items["i3"][4] = '"v2"'  # someone overwrote the file in SharePoint
+    r = client.get(f"{API}/download-link", headers=_h(person))
+    assert r.status_code == 409 and "upload the Setup .exe again" in r.json()["detail"]
 
 
 def test_upload_is_admin_only_and_checks_the_file(client, db, monkeypatch):

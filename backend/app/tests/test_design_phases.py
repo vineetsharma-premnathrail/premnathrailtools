@@ -279,7 +279,8 @@ def test_bom_release_checks_explosion_where_used(client, db, team):
 # ---------------------------------------------------------------------------
 
 def test_ecr_board_ecn_acknowledge_close(client, db, team):
-    set_team(client, team, {"author": "designer", "checker": "reviewer", "approver": "head"})
+    team["head2"] = make_user(db, "head2@premnathrail.com")  # confirms "implemented": the ECN's creator can't
+    set_team(client, team, {"author": "designer", "checker": "reviewer", "approver": "head", "head2": "head"})
     client.put(f"{API}/settings", json={
         "change_board_member_ids": [team["prod"].id, team["qa"].id],
         "ecn_acknowledger_ids": {"production": [team["prod"].id], "quality": [team["qa"].id],
@@ -330,7 +331,7 @@ def test_ecr_board_ecn_acknowledge_close(client, db, team):
         "change_summary": "Holes moved", "ecn_id": ecn_id, "reviewer_id": team["checker"].id, "approver_id": team["approver"].id,
     }, headers=auth(team["author"])).json()
     release(client, team, rev(d, "R1")["id"])
-    r = client.post(f"{API}/change-notices/{ecn_id}/implement", headers=head)
+    r = client.post(f"{API}/change-notices/{ecn_id}/implement", headers=auth(team["head2"]))
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["status"] == "implemented"

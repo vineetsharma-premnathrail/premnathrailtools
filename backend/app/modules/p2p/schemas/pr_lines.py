@@ -58,8 +58,24 @@ class TrackerPo(BaseModel):
     stage: str
     stage_label: str
     expected_delivery: date | None = None
+    # Days the delivery date has passed while goods are still awaited (0 = not late).
+    late_days: int = 0
+    # The viewer may change the delivery date now (the PO's buyer or the Purchase head, the date has passed).
+    can_change_delivery: bool = False
+    # PO terms pages + Send to vendor (p2p/po_terms.py): the viewer may work them; the Tally PO file is uploaded;
+    # the PO is approved (Send to vendor only then); when it was last mailed to the vendor.
+    can_work_terms: bool = False
+    has_document: bool = False
+    approved: bool = False
+    sent_to_vendor_at: datetime | None = None
     approval: TrackerApproval | None = None
     grns: list[TrackerGrn] = Field(default_factory=list)
+
+
+class DeliveryDatePayload(BaseModel):
+    """New delivery date of a PO whose date has passed, and why (owner, 2026-12-01)."""
+    expected_delivery: date
+    reason: str | None = None
 
 
 class TrackerRfq(BaseModel):

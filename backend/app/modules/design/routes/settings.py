@@ -5,6 +5,7 @@ no-metadata decision). Every save is on the audit trail."""
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from app.core.events.security_alerts import ORG_CHANGE, alert_security
 from app.core.permissions import require_app_access
 from app.core.settings_framework import can_edit_settings
 from app.db.session import get_db
@@ -70,6 +71,26 @@ async def my_role(db: Session = Depends(get_db), user: User = Depends(require_ap
     return {"role": role, "is_head": is_head(db, user), "is_team": role != "viewer", "team_configured": team_configured(db)}
 
 
+def _alert_team_change(db: Session, actor: User, old_team: dict, old_default_approver: int | None, s) -> None:
+    """Security alert to the admin and Partners: the Design head (releases drawings, decides ECRs, confirms ECNs),
+    anyone's Design role, or the default approver changed. Names only."""
+    new_team = dict(team_roles(db))
+    parts = []
+    names = users_by_id(db, set(old_team) | set(new_team) | {old_default_approver, s.default_approver_id})
+    for uid in sorted(set(old_team) | set(new_team), key=lambda i: user_name(names.get(i)) or ""):
+        before, after = old_team.get(uid), new_team.get(uid)
+        if before != after:
+            parts.append(f"{user_name(names.get(uid))}: {before or 'not in team'} to {after or 'removed from team'}")
+    if s.default_approver_id != old_default_approver:
+        parts.append(f"default approver: {user_name(names.get(old_default_approver)) or 'nobody'} to "
+                     f"{user_name(names.get(s.default_approver_id)) or 'nobody'}")
+    if parts:
+        heads = "HEAD changed - " if any("head" in p for p in parts) else ""
+        alert_security(db, ORG_CHANGE, "Design team changed",
+                       f"{user_name(actor)} changed the Design team: {heads}{'; '.join(parts)}.",
+                       link="/dashboard/design", actor=actor)
+
+
 @router.put("", response_model=DesignSettingsResponse)
 async def update_settings(payload: DesignSettingsUpdate, db: Session = Depends(get_db), user: User = Depends(require_app_access("design"))):
     if not _may_edit(db, user):
@@ -94,6 +115,8 @@ async def update_settings(payload: DesignSettingsUpdate, db: Session = Depends(g
         raise HTTPException(status_code=400, detail=f"{', '.join(inactive)} {'is' if len(inactive) == 1 else 'are'} deactivated — remove them before saving.")
 
     summary = []
+    old_team = dict(team_roles(db))
+    old_default_approver = s.default_approver_id
     for key in ("customer_response_days", "review_overdue_days"):
         if changes.get(key) is not None and getattr(s, key) != changes[key]:
             setattr(s, key, changes[key])
@@ -141,4 +164,5 @@ async def update_settings(payload: DesignSettingsUpdate, db: Session = Depends(g
     if summary:
         add_event(db, "settings_updated", user, comment="Changed " + ", ".join(summary))
     db.commit()
+    _alert_team_change(db, user, old_team, old_default_approver, s)
     return _response(db, user)

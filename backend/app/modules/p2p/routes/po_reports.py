@@ -29,6 +29,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.core.data_scope import apply_scope, ensure_in_scope
 from app.core.permissions import GRANT_HINT, ensure_feature_action, require_tab_access, require_tab_action
 import app.modules.p2p.access  # noqa: F401 — registers the Procurement data scopes
+from app.modules.p2p.access import pr_scope_expr
 from app.modules.p2p.pricing import mask_for, sees_prices
 from app.core.reporting.xlsx import safe_row
 from app.db.session import get_db
@@ -208,7 +209,7 @@ def _report(db, user, vendor_id, vendor_name, store_item_id, po_number, overdue_
 
 @router.get("/tracking")
 async def po_tracking_list(
-    stage: str | None = Query(None, description="draft, in_approval, with_vendor, partly_received, received, short_closed, closed or cancelled"),
+    stage: str | None = Query(None, description="awaiting_po (a vendor sent to Accounts with no PO yet), draft, returned, in_approval, approved, with_vendor, partly_received, received, short_closed, closed, rejected or cancelled"),
     search: str | None = Query(None, description="PO no., vendor, requisition, project or item"),
     vendor_id: int | None = Query(None),
     buyer_id: int | None = Query(None),
@@ -226,8 +227,9 @@ async def po_tracking_list(
     user: User = Depends(get_current_user),
     _tab: User = Depends(require_tab_access("p2p", "purchase_orders")),
 ):
-    """Every PO with its true lifecycle stage, delivery progress and days to its expected delivery —
-    filtered, sorted and paged on the server over everything the viewer may see."""
+    """Every PO with its true lifecycle stage, delivery progress and days to its expected delivery — plus one row (kind
+    "awaiting_po") for every vendor sent to Accounts that has no PO yet — filtered, sorted and paged on the server over everything
+    the viewer may see (POs by the Purchase Orders data scope, awaiting rows through their requisition's scope)."""
     from app.modules.p2p import po_tracking
 
     if stage and stage not in po_tracking.STAGES:
@@ -239,7 +241,7 @@ async def po_tracking_list(
         db, query, stage=stage, search=search, vendor_id=vendor_id, buyer_id=buyer_id, overdue_only=overdue_only,
         due_soon_only=due_soon_only, date_from=_parse(date_from, "date_from"), date_to=_parse(date_to, "date_to"),
         order_project_id=order_project_id, order_project_element_id=order_project_element_id, sort=sort, desc=desc,
-        skip=skip, limit=limit)
+        skip=skip, limit=limit, pr_scope=pr_scope_expr(db, user))
     return mask_for(user, "purchase_orders", data)
 
 
@@ -249,10 +251,10 @@ async def po_tracking_filters(
     user: User = Depends(get_current_user),
     _tab: User = Depends(require_tab_access("p2p", "purchase_orders")),
 ):
-    """Vendors and buyers on the viewer's POs, for the tracking filter pickers."""
+    """Vendors and buyers on the viewer's POs (and on the vendors sent to Accounts with no PO yet), for the tracking filter pickers."""
     from app.modules.p2p import po_tracking
 
-    return po_tracking.filter_options(db, apply_scope(db.query(P2PPurchaseOrder), user, P2PPurchaseOrder))
+    return po_tracking.filter_options(db, apply_scope(db.query(P2PPurchaseOrder), user, P2PPurchaseOrder), pr_scope=pr_scope_expr(db, user))
 
 
 @router.get("/open-items")

@@ -316,15 +316,20 @@ def seed_adjustments(demo):
 def stock_entry(demo, key, label, loc_key, lines, *, remarks, vendor=None, invoice=None):
     mgr = _p(demo)["store_manager"]
     _s, types = demo.try_call("GET", "/store/doc-types/stock_entry", mgr)
-    t = next((t for t in types if t["label"].lower() == label.lower()), None)
+    t = next((t for t in (types if isinstance(types, list) else []) if t["label"].lower() == label.lower()), None)
     if not t:
         demo.note("store", f"stock entry type '{label}' not configured — {key} skipped")
         return None
     payload = {"entry_type": t["value"], "location_id": _loc(demo, loc_key), "entry_date": str(demo.today),
                "vendor_name": vendor, "invoice_number": invoice, "remarks": f"{LABEL} {remarks}",
                "lines": [{"item_id": _id(demo, c), "quantity": q, "unit_cost": cost} for c, q, cost in lines]}
-    row = demo.call("POST", "/store/stock/entries", mgr, data={"payload": json.dumps(payload)},
-                    files=[("files", demo.pdf(f"{LABEL}-{key}.pdf"))])
+    status, row = demo.try_call("POST", "/store/stock/entries", mgr, data={"payload": json.dumps(payload)},
+                                files=[("files", demo.pdf(f"{LABEL}-{key}.pdf"))])
+    if status in (404, 405, 410):  # Record Stock Entry was removed (2026-10-12)
+        demo.note("store", f"stock entry '{label}' skipped - stock entries were removed ({key})")
+        return None
+    if status >= 400:
+        raise SystemExit(f"POST /store/stock/entries ({key}) failed ({status}): {row}")
     demo.data["stock_entries"][key] = row
     demo.note("store", f"stock entry {row['entry_number']} ({label}) at {row['location_name']}")
     return row

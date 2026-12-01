@@ -466,11 +466,19 @@ def check_ecn_decide(user: User, ecn: DesignChangeNotice, approver: User | None)
     return None
 
 
-def check_ecn_implement(user: User, ecn: DesignChangeNotice) -> Denied | None:
+def check_ecn_implement(
+    user: User, ecn: DesignChangeNotice, *, raiser_id: int | None = None, head_for_decision: bool = False,
+) -> Denied | None:
+    """Four-eyes on "implemented": whoever created the ECN or raised the ECR it came from can never confirm it.
+    The ECN's approver or another Design head (a real head on the team: `head_for_decision`, never an admin just
+    by being admin) can. `raiser_id`: the source ECR's raiser, resolved by the caller."""
     if ecn.status != "approved":
         return Denied(409, f"{ecn.ecn_number} is {_phrase(ecn)} — only an approved ECN can be marked implemented.")
-    if not (is_admin(user) or user.id in (ecn.created_by_id, ecn.approver_id)):
-        return Denied(403, f"Only the person who raised {ecn.ecn_number}, its approver, or an admin can mark it implemented.")
+    if user.id == ecn.created_by_id or (raiser_id is not None and user.id == raiser_id):
+        return Denied(403, "You raised this change, so someone else must confirm it is implemented - ask another Design head.")
+    if not (head_for_decision or user.id == ecn.approver_id):
+        return Denied(403, f"Only {ecn.ecn_number}'s approver or another Design head (not the person who raised it) can mark it "
+                           "implemented. An admin is not an approver: ask a Design head named in Design > Settings.")
     return None
 
 
@@ -515,13 +523,14 @@ def check_ecn_delete(user: User, ecn: DesignChangeNotice) -> Denied | None:
 
 def allowed_ecn_actions(
     user: User, ecn: DesignChangeNotice, *, head: bool = False, released_refs=(), in_flight_refs=(),
+    raiser_id: int | None = None, head_for_decision: bool = False,
 ) -> list[str]:
     actions: list[str] = ["comment"]
     if not check_ecn_edit(user, ecn):
         actions += ["edit", "submit"]
     if not check_ecn_decide(user, ecn, None):
         actions += ["approve", "reject"]
-    if not check_ecn_implement(user, ecn):
+    if not check_ecn_implement(user, ecn, raiser_id=raiser_id, head_for_decision=head_for_decision):
         actions.append("implement")
     if not check_ecn_cancel(user, ecn, head=head, released_refs=released_refs, in_flight_refs=in_flight_refs):
         actions.append("cancel")

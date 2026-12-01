@@ -92,7 +92,8 @@ export default function StoreGrnPage() {
   const rows = active.status ? grns.filter((g) => g.status === active.status) : grns
   // The preview draws every column (hidden ones dimmed, with a toggle); normal use drops the hidden ones.
   const showUp = (h: string) => !UPCOMING_HIDEABLE[h] || vis.preview || vis.showColumn('upcoming', UPCOMING_HIDEABLE[h])
-  const upHeaders = ['PO Number', 'PR Number', 'PO Date', 'Vendor', 'Expected Delivery', 'Pending from Vendor', 'Status', ''].filter(showUp)
+  // Unit and Project (owner, 2026-12-01): which plant the goods come to and what they are bought for; always shown.
+  const upHeaders = ['PO Number', 'PR Number', 'PO Date', 'Vendor', 'Unit', 'Project', 'Expected Delivery', 'Pending from Vendor', 'Status', ''].filter(showUp)
   const showRc = (h: string) => !RECEIPT_HIDEABLE[h] || vis.preview || vis.showColumn('receipts', RECEIPT_HIDEABLE[h])
   const rcHeaders = ['GRN Number', 'PO Number', 'PO Date', 'Vendor', 'Received Date', 'Status'].filter(showRc)
 
@@ -152,6 +153,16 @@ export default function StoreGrnPage() {
                     <VisTd vis={vis} table="upcoming" k="requisition" style={tdStyle}>{po.p2p_number || '—'}</VisTd>
                     <VisTd vis={vis} table="upcoming" k="po_date" style={tdStyle}>{po.po_date ? formatDate(po.po_date) : '—'}</VisTd>
                     <VisTd vis={vis} table="upcoming" k="vendor" style={tdStyle}>{po.vendor_name || '—'}</VisTd>
+                    <td style={tdStyle} title={po.ship_to_store_name ? `Store: ${po.ship_to_store_name}` : undefined}>
+                      {po.delivery_unit || po.pr_delivery_units?.join(', ') || '—'}
+                      {po.ship_to_store_name && <div style={{ fontSize: 11.5, color: TEXT.muted }}>{po.ship_to_store_name}</div>}
+                    </td>
+                    <td style={tdStyle} data-fit-wrap>
+                      {po.pr_project ? `${po.pr_project.code} — ${po.pr_project.name}`
+                        : po.pr_line_projects?.length ? po.pr_line_projects.join(', ')
+                        : po.pr_inhouse ? 'Inhouse'
+                        : po.pr_charged_to || '—'}
+                    </td>
                     <VisTd vis={vis} table="upcoming" k="expected_delivery" style={tdStyle}>{po.expected_delivery ? formatDate(po.expected_delivery) : '—'}</VisTd>
                     <VisTd vis={vis} table="upcoming" k="pending" style={{ ...tdStyle, fontSize: 12.5 }}>
                       {po.items.filter((it) => it.pending_quantity > 0).map((it) => (

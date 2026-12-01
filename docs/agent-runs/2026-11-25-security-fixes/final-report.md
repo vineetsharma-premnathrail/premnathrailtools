@@ -35,3 +35,27 @@ d4e8b2f6a1c9 (committed) -> b7e2d4a9c1f3 (OTHER SESSION, untracked) -> e3a9c5d7b
 - TRUSTED_PROXIES lists every proxy hop; FRONTEND_URL host = Teams App ID URI host
 - Dockerfile untested (no docker locally) -> push separately
 - Restart local dev servers (FastAPI 0.165 / Next 16.4.6)
+
+## Phase 4 (2026-11-27) - built, NOT pushed
+- python-jose -> PyJWT 2.13 (python-jose + ecdsa advisories gone); per-purpose derived signing keys; legacy raw-key tokens accepted until LEGACY_KEY_ACCEPT_UNTIL (set to push date + 8 days at push time)
+- Security alerts (kind "security", always bell+Teams to admin + Partners, cannot be silenced, 10-min coalescing): role/permission/scope/plant/flag changes, notification settings for security alerts, vendor bank (create/request/approve/reject), dept/plant heads + assignments, workflow weakening (stage/rule/conditions/four-eyes/escalation/off/reset), Design team/head, Company Partners
+- ECN: raiser can't implement; admin no longer implements by being admin; UI actions follow the rule
+- CSP nonce via frontend/src/proxy.ts; CSP_ENFORCE_SCRIPTS=true enforces script-src nonce+strict-dynamic (default report-only); pages now render per request
+- Headers: HSTS/nosniff/Permissions-Policy on pages and on the API middleware's own early responses (prod already had them on normal responses)
+- Checks: backend 3949 passed 0 failed (with other sessions' uncommitted work present); ruff F821 py312 clean; tsc 0; test:ui 0 errors
+- Open: P2P approver-settings alerts (other session's files), Server: uvicorn header (entrypoint owned by other session), share-link revoke + CRM id columns (need migration), CSP strict mode needs owner's live Teams test
+
+## Phase 5 (2026-11-27) - every gate locked - built, NOT pushed
+- Route inventory: 2144 routes; every non-permission route (265) now has a reviewed class + reason in backend/app/tests/route_gate_allowlist.tsv
+- Permanent guard: backend/app/tests/test_route_gates.py fails on any new route without a permission gate or a reviewed allowlist line (verified: a fake login-only route is caught); KNOWN-GAP count may only go down
+- Gaps fixed: PM people lists (2) + project document delete; plant/department delete gated before lookup; settings write gate as dependency; receivables meta; ECN affected-orders scope; vendor-duplicates (PAN/GSTIN) to Vendors tab only; PR export PO value masked; CRM org credit limit/credit days/ledger only by Finance (mass assignment); electrical "Assign tester" rule
+- Mass-assignment sweep: 190 update sites, 316 sensitive fields reviewed (docs/.../mass_assignment.tsv)
+- KNOWN-GAP (9, P2P files owned by another session): invites quoted_price + split-proposal unmasked (Medium), issue-from-stock plant check (Medium), assign-buyer/send-to-procurement/close edit scope, quote file list feature check, vendors for-item/catalog fail-open price mask (Low) - see gates_p2p_review.tsv
+- Owner decisions open: CRM inquiry stage via status + create at later stage; settings reads for accounts/erp stay app-level; /pm-ongoing participant-based (no matrix tick)
+
+## Phase 6 (2026-11-27) - built, NOT pushed
+- 9 P2P KNOWN-GAPs fixed (invites/split-proposal masking, issue-from-stock plant check, assign-buyer/send-to-procurement/close edit scope, quote files feature, vendor for-item/catalog fail-closed prices) + xlsx header formula guard; KNOWN_GAP_LIMIT = 0
+- CRM scope by user id: migration b6d8f0a2c4e7 (on a5c7e9b1d3f6) adds tender bd_owner_id, inquiry followup_assigned_to_id, activity assigned_to_id with unique-name backfill; scope + writes use ids
+- Guard test robust to test-only route mounts
+- Checks: backend 4065 passed 0 failed; ruff F821 py312 clean; alembic single head b6d8f0a2c4e7; tsc 0; test:ui 0 errors 0 warnings
+- Ships with orphaned RFQ CC / Send to Accounts / PO desk work (owner decision)

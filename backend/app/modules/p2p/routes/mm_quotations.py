@@ -25,12 +25,12 @@ from app.modules.p2p.models.p2p_request import P2PRequest
 from app.modules.p2p.models.purchase_order import P2PPurchaseOrder, P2PPurchaseOrderItem
 from app.modules.p2p.models.rfq import RFQ
 from app.modules.p2p.models.vendor_quotation import VendorQuotation, VendorQuotationItem
-from app.modules.p2p import po_split, quotation_compare
+from app.modules.p2p import po_split, quotation_compare, rfq_handoff
 from app.modules.p2p.line_progress import line_progress
 from app.modules.p2p.routes.p2p_requests import _write_audit as _write_pr_audit
 from app.modules.p2p.routes.rfq import (
     _get_pr_for_rfq, _get_rfq_or_404, _live_po_qty_by_quote_line, _p2p_tab, _po_of_rfq, _reload_rfq, active_items,
-    ensure_rfq_owner, ensure_rfq_readable,
+    ensure_po_worker, ensure_rfq_owner, ensure_rfq_readable,
 )
 from app.modules.p2p.schemas.mm_purchasing import (
     LineQuotationCreate, LineQuotationResponse, PODraftDetailsPayload, QuotationAwardPayload,
@@ -43,8 +43,8 @@ router = APIRouter(prefix="/p2p/rfqs", tags=["P2P - Quotations & PO split"])
 _EPS = 1e-6
 
 
-def _rfq_pr(db: Session, rfq_id: int, user: User) -> tuple[RFQ, P2PRequest]:
-    rfq = _get_rfq_or_404(db, rfq_id, user)
+def _rfq_pr(db: Session, rfq_id: int, user: User, *, read_only: bool = False, desk_ok: bool = False) -> tuple[RFQ, P2PRequest]:
+    rfq = _get_rfq_or_404(db, rfq_id, user, read_only=read_only, desk_ok=desk_ok)
     rfq = db.query(RFQ).options(selectinload(RFQ.vendor_quotations).selectinload(VendorQuotation.items),
                                 selectinload(RFQ.attachments)).filter(RFQ.id == rfq.id).one()
     return rfq, _get_pr_for_rfq(db, rfq)
@@ -162,8 +162,8 @@ def _apply_quote(db: Session, rfq: RFQ, pr: P2PRequest, vq: VendorQuotation, pay
 @router.get("/{rfq_id}/line-quotations", response_model=list[LineQuotationResponse])
 def list_line_quotations(rfq_id: int, db: Session = Depends(get_db), user: User = Depends(_p2p_tab("rfq", "view"))):
     ensure_feature_action(user, "p2p", "rfq", "vendor_quotes", "view")
-    rfq, pr = _rfq_pr(db, rfq_id, user)
-    ensure_rfq_readable(db, rfq, user, pr)
+    rfq, pr = _rfq_pr(db, rfq_id, user, read_only=True)
+    ensure_rfq_readable(db, rfq, user, pr, allow_cc=True)
     return mask_for(user, "rfq", [_quote_out(vq) for vq in rfq.vendor_quotations])
 
 
@@ -202,6 +202,7 @@ def replace_line_quotation(rfq_id: int, vq_id: int, payload: LineQuotationCreate
     if vq is None:
         raise HTTPException(status_code=404, detail="Quotation not found on this RFQ — refresh the page.")
     _quote_gate(db, rfq, pr, user, "change quotes on")
+    rfq_handoff.ensure_no_live_handoff(db, rfq.id, [vq.id], "change its quote")
     used = db.query(P2PPurchaseOrderItem.id).join(P2PPurchaseOrder).filter(
         P2PPurchaseOrderItem.vendor_quotation_item_id.in_([qi.id for qi in vq.items]), P2PPurchaseOrder.status != "cancelled").first()
     if used:
@@ -217,8 +218,8 @@ def replace_line_quotation(rfq_id: int, vq_id: int, payload: LineQuotationCreate
 @router.get("/{rfq_id}/comparison")
 def quotation_comparison(rfq_id: int, db: Session = Depends(get_db), user: User = Depends(_p2p_tab("rfq", "view"))):
     ensure_feature_action(user, "p2p", "rfq", "comparison", "view")
-    rfq, pr = _rfq_pr(db, rfq_id, user)
-    ensure_rfq_readable(db, rfq, user, pr)
+    rfq, pr = _rfq_pr(db, rfq_id, user, read_only=True)
+    ensure_rfq_readable(db, rfq, user, pr, allow_cc=True)
     return mask_for(user, "rfq", quotation_compare.comparison(db, rfq, pr))
 
 
@@ -368,6 +369,9 @@ def award_lines(rfq_id: int, payload: QuotationAwardPayload, db: Session = Depen
             raise HTTPException(status_code=409, detail=(
                 f"'{name}': awarded {total:g} {row['unit'] or ''} is more than the {budget:g} still to buy. "
                 f"Reduce an award by {round(total - budget, 6):g}.".replace("  ", " ")))
+        # A vendor already with Accounts keeps its awards: the PO desk is making its PO from them.
+        moved_quotes = {vq.id for qi, vq in quote_items.values() if qi.pr_item_id == pid and abs(new.get(qi.id, 0.0) - cur.get(qi.id, 0.0)) > _EPS}
+        rfq_handoff.ensure_no_live_handoff(db, rfq.id, moved_quotes, "change its awards")
         plan[pid] = new
 
     # Everything checked: write it.
@@ -389,6 +393,7 @@ def award_lines(rfq_id: int, payload: QuotationAwardPayload, db: Session = Depen
         _write_pr_audit(db, pr.id, "lines_awarded", user, summary=f"{user.name or user.email} awarded on {rfq.rfq_number}: " + "; ".join(notes))
     if cleared:
         _write_pr_audit(db, pr.id, "award_cleared", user, summary=f"{user.name or user.email} on {rfq.rfq_number}: " + "; ".join(cleared))
+    rfq_handoff.recompute(db, rfq)  # an award to a vendor not yet sent to Accounts puts the RFQ back at Vendor selection
     db.commit()
     return mask_for(user, "rfq", quotation_compare.comparison(db, rfq, pr))
 
@@ -432,8 +437,8 @@ def split_proposal(rfq_id: int, db: Session = Depends(get_db), user: User = Depe
                  if pid in active and qty - awarded.get(pid, 0.0) > _EPS]
     pos = [{"id": p.id, "po_number": p.po_number, "vendor_name": p.vendor_name, "status": p.status, "total_value": p.total_value}
            for p in po_split.live_pos(db, pr.id) if p.rfq_id in (None, rfq.id)]
-    return {"rfq_id": rfq.id, "p2p_request_id": pr.id, "p2p_number": pr.p2p_number, "groups": list(groups.values()),
-            "unawarded": unawarded, "existing_pos": pos}
+    return mask_for(user, "purchase_orders", {"rfq_id": rfq.id, "p2p_request_id": pr.id, "p2p_number": pr.p2p_number, "groups": list(groups.values()),
+                                              "unawarded": unawarded, "existing_pos": pos})
 
 
 def _check_location(db: Session, loc_id: int | None, label: str) -> None:
@@ -463,11 +468,11 @@ def _receiving_from_pr(db: Session, lines) -> tuple[int | None, int | None]:
 @router.patch("/{rfq_id}/po-draft/{po_id}/details", response_model=P2PPurchaseOrderResponse)
 def update_po_draft_details(rfq_id: int, po_id: int, payload: PODraftDetailsPayload, db: Session = Depends(get_db),
                             user: User = Depends(_p2p_tab("purchase_orders", "edit"))):
-    rfq, pr = _rfq_pr(db, rfq_id, user)
-    ensure_rfq_owner(db, rfq, user, "edit the PO draft of")
+    rfq, pr = _rfq_pr(db, rfq_id, user, desk_ok=True)
     po = _po_of_rfq(db, rfq, pr, po_id, with_items=True, user=user)
     if po is None:
         raise HTTPException(status_code=404, detail="Draft PO not found — refresh the page.")
+    ensure_po_worker(db, rfq, po, user, "edit the PO draft of")
     if po.status != "draft":
         raise HTTPException(status_code=409, detail=f"PO {po.po_number} has been sent for approval — change it with an amendment instead.")
     if "plant_branch_id" in payload.model_fields_set:

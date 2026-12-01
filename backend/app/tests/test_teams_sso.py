@@ -14,15 +14,14 @@ from unittest.mock import patch, MagicMock
 
 from datetime import datetime, timedelta, timezone
 
-from jose import jwt
 
-from app.auth.jwt_handler import create_access_token
+from app.auth.jwt_handler import create_access_token, verify_access_token
 from app.core.config import settings
 from app.modules.main.models.user import User
 from app.modules.main.models.user_session import UserSession
 from app.modules.main.routes import auth as auth_module
 
-# What jose returns for a genuine delegated Teams token (the signature check is
+# What the Microsoft token check returns for a genuine delegated Teams token (the signature check is
 # patched out, so these are the claims the route sees after verification).
 TEAMS_CLAIMS = {
     "preferred_username": "teamsuser@premnathrail.com",
@@ -45,7 +44,7 @@ def _b64url(data: dict) -> str:
 
 def make_teams_token(**overrides) -> str:
     """A syntactically valid (but unsigned) JWT — the route decodes the
-    payload without verifying the signature before it even reaches jose_jwt.decode,
+    payload without verifying the signature before it even reaches _verify_microsoft_token,
     so tests patch that decode step directly rather than hand-signing tokens."""
     payload = {
         # api://<client_id> is always in settings.azure_api_audiences_set.
@@ -68,7 +67,7 @@ def _patch_common():
     """Bypass real network calls: JWKS fetch and signature verification."""
     auth_module._jwks_cache.clear()
     return (
-        patch("app.modules.main.routes.auth.jose_jwt.decode"),
+        patch("app.modules.main.routes.auth._verify_microsoft_token"),
         patch("app.modules.main.routes.auth.httpx.AsyncClient"),
     )
 
@@ -145,17 +144,11 @@ def test_teams_token_creates_session_and_sets_cookie(client, db, monkeypatch):
     assert user.azure_id == "azure-oid-1"
 
 
-_real_decode = jwt.decode
-
-
 def _login_with_teams(client, token, previous_token=None):
     decode_patch, httpx_patch = _patch_common()
     with decode_patch as mock_decode, httpx_patch as mock_httpx_cls:
         teams_claims = dict(TEAMS_CLAIMS)
-        # The patch replaces jose's decode everywhere: Teams tokens (checked
-        # against the JWKS dict) get the fake claims, our own portal tokens
-        # (checked with SECRET_KEY) still decode for real.
-        mock_decode.side_effect = lambda tok, key, **kw: _real_decode(tok, key, **kw) if isinstance(key, str) else teams_claims
+        mock_decode.return_value = teams_claims
         mock_httpx_cls.return_value.__aenter__.return_value.get.return_value = keys_response()
         body = {"token": token}
         if previous_token:
@@ -187,7 +180,7 @@ def test_teams_renewal_continues_the_tab_session(client, db, monkeypatch):
 
     first = _login_with_teams(client, token)
     old_access = first.json()["access_token"]
-    old_sid = jwt.decode(old_access, settings.SECRET_KEY, algorithms=["HS256"])["sid"]
+    old_sid = verify_access_token(old_access)["sid"]
     old_session = db.get(UserSession, old_sid)
     old_session.app_lock_state = "unlocked"
     db.commit()
@@ -195,7 +188,7 @@ def test_teams_renewal_continues_the_tab_session(client, db, monkeypatch):
     renewed = _login_with_teams(client, token, previous_token=old_access)
 
     assert renewed.status_code == 200
-    new_sid = jwt.decode(renewed.json()["access_token"], settings.SECRET_KEY, algorithms=["HS256"])["sid"]
+    new_sid = verify_access_token(renewed.json()["access_token"])["sid"]
     assert new_sid != old_sid
     db.expire_all()
     assert db.get(UserSession, old_sid).revoked_reason == "rotated"
@@ -220,7 +213,7 @@ def test_teams_renewal_ignores_another_users_token(client, db, monkeypatch):
     assert response.status_code == 200
     db.expire_all()
     assert db.get(UserSession, other_session.id).revoked_at is None
-    sid = jwt.decode(response.json()["access_token"], settings.SECRET_KEY, algorithms=["HS256"])["sid"]
+    sid = verify_access_token(response.json()["access_token"])["sid"]
     assert db.get(UserSession, sid).app_lock_state == "locked"
 
 
@@ -276,7 +269,7 @@ def test_logout_with_bearer_ends_the_teams_session(client, db, monkeypatch):
     monkeypatch.setattr(settings, "AZURE_CLIENT_ID", "test-client-id")
     monkeypatch.setattr(settings, "AZURE_TENANT_ID", "test-tenant-id")
     access = _login_with_teams(client, make_teams_token(jti="logout")).json()["access_token"]
-    sid = jwt.decode(access, settings.SECRET_KEY, algorithms=["HS256"])["sid"]
+    sid = verify_access_token(access)["sid"]
     client.cookies.clear()
 
     response = client.post("/api/v1/auth/logout", headers={"Authorization": f"Bearer {access}"})

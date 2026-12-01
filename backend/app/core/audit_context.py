@@ -48,6 +48,12 @@ def _get_state(key: str):
     return state.get(key) if state is not None else None
 
 
+def get_request_method() -> str | None:
+    """HTTP method of the request being served (None outside a request: jobs, scripts). Lets a data-scope rule
+    be READ-only (p2p/access.py: the PO desk sees the POs it uploaded, but may not write through other routes)."""
+    return _get_state("method")
+
+
 def set_api_source(source: str) -> None:
     """Called from get_current_user() once it's determined which auth path
     this request took — "web_app" | "bearer_token" — so the AuditLog row
@@ -80,7 +86,7 @@ class AuditContextMiddleware(BaseHTTPMiddleware):
         ip_token = _ip_address.set(ip)
         ua_token = _user_agent.set(request.headers.get("user-agent"))
         rt_token = _refresh_token.set(request.cookies.get("refresh_token"))
-        state = {}
+        state = {"method": request.method}
         # Also on the ASGI scope: the 500 handler runs in ServerErrorMiddleware,
         # outside this middleware, after the ContextVar is reset — it reads the
         # acting user from here (middleware/error_handler.py, SM21 log).

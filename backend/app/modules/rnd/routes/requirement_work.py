@@ -859,10 +859,14 @@ async def extend_task(task_id: int, reason: str = Form(...), new_due_date: str =
 async def complete_task(task_id: int, remarks: str = Form(...), delay_reason: str | None = Form(None),
                         files: list[UploadFile] | None = File(None), background_tasks: BackgroundTasks = None,
                         db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    """Assignee completes the task themselves (remarks + files; a delay reason when late)."""
+    """The assignee completes the task (remarks + files; a delay reason when late). The person who gave it
+    (or the R&D head) may complete it too, with the same checks — owner decision 2026-12-01."""
     task = _task(db, task_id)
-    _ensure_assignee(task, user, "complete it")
-    if ra.is_rnd_side(user):
+    if task.assigned_to_id != user.id:
+        _ensure_reviewer(db, task, user, "complete it")
+        if ra.is_rnd_side(user):
+            ensure_feature_action(user, "rnd", "requirements", "tasks", "edit")
+    elif ra.is_rnd_side(user):
         ensure_feature_action(user, "rnd", "requirements", "tasks", "view")
     if task.status != "open":
         raise HTTPException(status_code=409, detail=f"This task is already {task.status}.")
@@ -887,7 +891,10 @@ async def complete_task(task_id: int, remarks: str = Form(...), delay_reason: st
     task.closed_at = datetime.now(timezone.utc)
     task_fields.mark_complete(task)
     _event(db, task, "completed", user, remarks=remarks + (f"\nDelay reason: {delay_reason}" if delay_reason else ""))
-    told = ({task.created_by_id} if task.parent_task_id else {task.created_by_id, *ra.head_ids(db)}) - {user.id}
+    told = ({task.created_by_id} if task.parent_task_id else {task.created_by_id, *ra.head_ids(db)})
+    if task.assigned_to_id:
+        told.add(task.assigned_to_id)   # completed by the giver → the assignee hears of it
+    told -= {user.id}
     for uid in told:
         _notify(db, [uid], task.source, task.record_id, title=f"Task completed ({_ref(task.source, record)})",
                     message=f"{_name(user)} completed \"{task.title}\"" + (" after its due date." if delay_reason else ".") + f" {remarks[:200]}",

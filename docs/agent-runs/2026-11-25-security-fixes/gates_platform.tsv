@@ -1,0 +1,72 @@
+GET	/api/v1/accounts/settings	OK-INTERNAL	module access (p2p/crm/hr override to tab View); values are the module's own limits/defaults that its forms read (Finance proof rules, Service approval banner); editing is separately gated. Owner decision open: tightening accounts/erp reads to Settings tab View would hide those values from the module forms
+PUT	/api/v1/accounts/settings	OK-INTERNAL	write gate is the settings_editor dependency: module access, then admin or explicit <module>:settings:edit grant (moved from the body into a dependency in phase 5)
+POST	/api/v1/accounts/settings/reset/{key}	OK-INTERNAL	write gate is the settings_editor dependency: module access, then admin or explicit <module>:settings:edit grant (moved from the body into a dependency in phase 5)
+GET	/api/v1/analytics/cockpit	OK-INTERNAL	body: admin, Partner or organization:cockpit:view; KPIs of modules the caller cannot open are restricted
+GET	/api/v1/approvals/decided	SELF-SERVICE	engine.decided_by_me: caller's own decisions
+GET	/api/v1/approvals/entity/{entity_type}/{entity_id}	OK-INTERNAL	_ensure_can_see_entity_approvals: party to the approval, or module view + record data scope
+GET	/api/v1/approvals/inbox	SELF-SERVICE	engine.inbox: caller's own pending steps
+GET	/api/v1/approvals/mine	SELF-SERVICE	engine.my_requests: caller's own requests
+POST	/api/v1/approvals/requests/{request_id}/cancel	OK-INTERNAL	engine.cancel: requester, admin or Cancel on the document's tab
+POST	/api/v1/approvals/requests/{request_id}/decide	OK-INTERNAL	engine.decide: only the named approver/delegate/escalation; admin is not an approver; four-eyes
+POST	/api/v1/approvals/requests/{request_id}/steps/{step_id}/reassign	OK-INTERNAL	engine.reassign_step: portal admin only, reason required, not own document
+GET	/api/v1/approvals/types	SELF-SERVICE	document-type labels only, for delegation pickers (no records)
+GET	/api/v1/assignee-rules/allowed	SELF-SERVICE	returns what the caller's own roles may pick in one Assign-to field; save is checked server-side
+POST	/api/v1/auth/app-lock/forgot	SELF-SERVICE	mails a temp password to the caller's own address only; resend throttled (429)
+POST	/api/v1/auth/app-lock/heartbeat	SELF-SERVICE	caller's own session idle timer
+POST	/api/v1/auth/app-lock/lock	SELF-SERVICE	locks caller's own session
+POST	/api/v1/auth/app-lock/set	SELF-SERVICE	caller's own app password (current password required to change)
+GET	/api/v1/auth/app-lock/status	SELF-SERVICE	caller's own sign-in session lock state
+POST	/api/v1/auth/app-lock/unlock	SELF-SERVICE	caller's own session; verifies caller's app password
+GET	/api/v1/auth/me	SELF-SERVICE	caller's own profile and access
+GET	/api/v1/desktop-app	OK-INTERNAL	installer details: any signed-in employee may see them (company app, no business data)
+POST	/api/v1/desktop-app/complete	OK-INTERNAL	_admin dependency: portal admin only
+GET	/api/v1/desktop-app/download-link	OK-INTERNAL	any signed-in employee may download the company Windows app; 1-hour SharePoint link
+POST	/api/v1/desktop-app/upload-session	OK-INTERNAL	_admin dependency: portal admin only
+GET	/api/v1/erp/settings	OK-INTERNAL	module access (p2p/crm/hr override to tab View); values are the module's own limits/defaults that its forms read (Finance proof rules, Service approval banner); editing is separately gated. Owner decision open: tightening accounts/erp reads to Settings tab View would hide those values from the module forms
+PUT	/api/v1/erp/settings	OK-INTERNAL	write gate is the settings_editor dependency: module access, then admin or explicit <module>:settings:edit grant (moved from the body into a dependency in phase 5)
+POST	/api/v1/erp/settings/reset/{key}	OK-INTERNAL	write gate is the settings_editor dependency: module access, then admin or explicit <module>:settings:edit grant (moved from the body into a dependency in phase 5)
+POST	/api/v1/feedback	SELF-SERVICE	any employee may send feedback; author forced to caller; message max 4000; reading is admin-only
+GET	/api/v1/managed-documents/{entity_type}/{entity_id}	OK-INTERNAL	_target: module access + adapter view grant + adapter load() record scope
+POST	/api/v1/managed-documents/{entity_type}/{entity_id}	OK-INTERNAL	_target(modify): module access + adapter edit grant + load() record scope
+GET	/api/v1/managed-documents/{entity_type}/{entity_id}/changes	OK-INTERNAL	_target: module access + adapter view grant + adapter load() record scope
+GET	/api/v1/managed-documents/{entity_type}/{entity_id}/docx	OK-INTERNAL	_target: module access + adapter view grant + adapter load() record scope
+POST	/api/v1/managed-documents/{entity_type}/{entity_id}/edit	OK-INTERNAL	_target(modify): module access + adapter edit grant + load() record scope
+POST	/api/v1/managed-documents/{entity_type}/{entity_id}/upload	OK-INTERNAL	_target(modify): module access + adapter edit grant + load() record scope; .docx and 25 MB checked
+GET	/api/v1/mobile-app/latest	OK-INTERNAL	latest active Android version: any signed-in employee / the app
+GET	/api/v1/mobile-app/releases/{release_id}/download	OK-INTERNAL	any employee gets active versions (rate limited per user); withdrawn versions admin only
+GET	/api/v1/modules	SELF-SERVICE	module registry (labels/icons) used to render pickers; inactive modules hidden from non-admins; writes are admin-only
+GET	/api/v1/notifications	SELF-SERVICE	filtered by Notification.user_id == caller
+PATCH	/api/v1/notifications/preferences	SELF-SERVICE	caller's own bell/Teams preference
+PATCH	/api/v1/notifications/read-all	SELF-SERVICE	updates only caller's rows
+GET	/api/v1/notifications/unread-count	SELF-SERVICE	filtered by Notification.user_id == caller
+PATCH	/api/v1/notifications/{notification_id}/read	SELF-SERVICE	matches id AND user_id == caller; others' ids match nothing
+GET	/api/v1/organization/branches	OK-INTERNAL	_branch_reader dependency: Branches/Users View, or Store/Procurement access (picker)
+DELETE	/api/v1/organization/branches/{branch_id}	FIXED	was get_current_user + body check after the 404 lookup; now dependency Branches > Delete (no id probing); ensure_can_delete kept in body
+GET	/api/v1/organization/branches/{branch_id}/user-assignments	OK-INTERNAL	_assignment_access('view') dependency: Branches > Plant > Users or Users > Assignments feature
+POST	/api/v1/organization/branches/{branch_id}/user-assignments	OK-INTERNAL	_assignment_access('edit') dependency + no self / admin-target assignment
+DELETE	/api/v1/organization/branches/{branch_id}/user-assignments/{assignment_id}	OK-INTERNAL	_assignment_access('edit') dependency + no self / admin-target assignment
+PATCH	/api/v1/organization/branches/{branch_id}/user-assignments/{assignment_id}	OK-INTERNAL	_assignment_access('edit') dependency + no self / admin-target assignment
+GET	/api/v1/organization/cost-centers	OK-INTERNAL	_cost_center_reader dependency: Organization > Branches View or Finance access (picker)
+GET	/api/v1/organization/delegations	OK-INTERNAL	body: Organization > Delegations View
+POST	/api/v1/organization/delegations	OK-INTERNAL	own approvals: any employee (self-service); someone else's needs Delegations > Create; cannot name self delegate of another's
+GET	/api/v1/organization/delegations/mine	SELF-SERVICE	only delegations where caller is delegator or delegate
+POST	/api/v1/organization/delegations/{delegation_id}/end	OK-INTERNAL	body: delegator, creator, or Delegations > Edit
+GET	/api/v1/organization/departments	OK-INTERNAL	_department_reader dependency: Department/Branches/Users View, or Store access (picker)
+DELETE	/api/v1/organization/departments/{department_id}	FIXED	was get_current_user + body check after the 404 lookup; now dependency Department > Delete (no id probing); ensure_can_delete kept in body
+POST	/api/v1/organization/grc/review-lines/{line_id}/decide	OK-INTERNAL	grc.decide_line: assigned reviewer or Access Reviews editor; never own line; revoke needs reason
+GET	/api/v1/organization/grc/reviews/my-lines	SELF-SERVICE	lines where reviewer_id == caller (a manager recertifies own reports)
+GET	/api/v1/p2p/settings	OK-INTERNAL	module access (p2p/crm/hr override to tab View); values are the module's own limits/defaults that its forms read (Finance proof rules, Service approval banner); editing is separately gated. Owner decision open: tightening accounts/erp reads to Settings tab View would hide those values from the module forms
+PUT	/api/v1/p2p/settings	OK-INTERNAL	write gate is the settings_editor dependency: module access, then admin or explicit <module>:settings:edit grant (moved from the body into a dependency in phase 5)
+POST	/api/v1/p2p/settings/reset/{key}	OK-INTERNAL	write gate is the settings_editor dependency: module access, then admin or explicit <module>:settings:edit grant (moved from the body into a dependency in phase 5)
+POST	/api/v1/presence/heartbeat	OK-INTERNAL	_visible_record: Service/Projects app + record data scope; only sr/project keys
+GET	/api/v1/presence/{resource_type}/{resource_id}	OK-INTERNAL	_visible_record: Service/Projects app + record data scope (in_scope)
+GET	/api/v1/refs/{ref}	OK-INTERNAL	decodes a signed link only (proves it was not edited); the record's own API checks permission and scope
+GET	/api/v1/reports/{module}	OK-INTERNAL	filters reports by can_perform(view) per tab; 403 when none; money/people columns removed by access_flags
+POST	/api/v1/reports/{module}/dashboard/{page}	OK-INTERNAL	dashboards.build: tab View, money/management switches, viewer data scope
+GET	/api/v1/reports/{module}/dashboard/{page}/export	OK-INTERNAL	dashboards.build(export=True): tab View + Export, scope, audited
+GET	/api/v1/reports/{module}/{report}	OK-INTERNAL	engine.prepare: tab View, money/management switches, data scope
+GET	/api/v1/reports/{module}/{report}/export	OK-INTERNAL	engine.prepare(export=True): tab View + Export, scope, audited
+GET	/api/v1/reports/{module}/{report}/options/{filter_key}	OK-INTERNAL	engine.prepare: tab View + scoped lookup, max 50
+GET	/api/v1/typing-assist/similar	OK-INTERNAL	service.ensure_kind_allowed: same permission and data scope as the module's own list; limit capped
+GET	/api/v1/typing-assist/vocabulary	OK-INTERNAL	service adds each source only when caller may view that module (tab View + data scope)
+GET	/api/v1/users/directory	OK-INTERNAL	deliberate employee directory for pickers: id, name, email, department, designation, plant, manager flags only (no phone, roles, permissions); active users only

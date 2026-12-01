@@ -19,10 +19,12 @@ from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.modules.accounts.services.vendor_contacts import apply_contacts, contacts_of
+from app.core.file_headers import file_headers, media_type_for
 from app.core.notify_rules import fire_rule
 from app.core.permission_registry import can_perform, can_view_tab
 from app.core.permissions import GRANT_HINT, ensure_can_delete, ensure_feature_action, require_tab_action
-from app.modules.p2p.pricing import mask_for, sees_prices
+from app.modules.p2p.pricing import sees_prices, sees_prices_strict, strip_prices
 from app.modules.main.routes.auth import get_current_user
 from app.core.import_limits import read_import_upload
 from app.db.session import get_db
@@ -80,6 +82,9 @@ class VendorPayload(BaseModel):
     contact_name: str | None = None
     contact_phone: str | None = None
     contact_email: str | None = None
+    # Several contact people, each {name, designation, phones: [...], emails: [...]}; the first is the main contact
+    # (accounts/services/vendor_contacts.py). Sent = replaces the list and the contact_* values above.
+    contacts: list[dict] | None = None
     address: str | None = None
     city: str | None = None
     state: str | None = None
@@ -152,7 +157,7 @@ def _row(v: Vendor, docs: int = 0, items: int = 0, people: dict | None = None) -
         "created_by_id": v.created_by_id, "referral_type": v.referral_type, "referred_by_user_id": v.referred_by_user_id,
         "referred_by_name": v.referred_by_name, "referred_by_phone": v.referred_by_phone,
         "id": v.id, "code": v.code, "name": v.name, "contact_name": v.contact_name, "contact_phone": v.contact_phone,
-        "contact_email": v.contact_email, "address": v.address, "city": v.city, "state": v.state, "pin_code": v.pin_code,
+        "contact_email": v.contact_email, "contacts": contacts_of(v), "address": v.address, "city": v.city, "state": v.state, "pin_code": v.pin_code,
         "gstin": v.gstin, "pan": v.pan, "gst_registration_type": v.gst_registration_type, "website": v.website,
         "terms_conditions": v.terms_conditions, "status": v.status, "payment_days": v.payment_days,
         "msme_category": v.msme_category, "udyam_number": v.udyam_number, "msme_activity": v.msme_activity,
@@ -176,6 +181,7 @@ def _clean(data: dict, *, creating: bool, db: Session | None = None, current: Ve
     for k, v in list(data.items()):
         if isinstance(v, str):
             data[k] = v.strip() or None
+    apply_contacts(data)
     if creating or "name" in data:
         if not data.get("name"):
             raise HTTPException(status_code=422, detail="Vendor company name is required.")
@@ -244,6 +250,14 @@ def list_vendors(
     return [_row(v, docs.get(v.id, 0), items.get(v.id, 0), people[v.id]) for v in vendors]
 
 
+def _lookup_prices(user: User, rows):
+    """Catalog / info-record prices for a cross-tab lookup: kept only for someone who holds View + the prices switch
+    (or Edit) on Vendors, RFQ or Purchase Orders — a caller who merely reaches the lookup gets them blanked (fail-closed)."""
+    if any(sees_prices_strict(user, tab) for tab in ("vendors", "rfq", "purchase_orders")):
+        return rows
+    return strip_prices(rows)
+
+
 @router.get("/for-item")
 def vendors_for_item(store_item_id: int = Query(...), db: Session = Depends(get_db), _user: User = Depends(_lookup)):
     """Active vendors with an info record (catalog line linked to the Item
@@ -256,7 +270,7 @@ def vendors_for_item(store_item_id: int = Query(...), db: Session = Depends(get_
         VendorCatalogItem.store_item_id == store_item_id,
     ).all()
     rows.sort(key=lambda r: (r[0].unit_price is None, r[0].unit_price or 0))
-    return mask_for(_user, "vendors", [
+    return _lookup_prices(_user, [
         {"vendor_id": v.id, "vendor_name": v.name, "item_name": c.item_name, "part_code": c.part_code, "make": c.make,
          "unit": c.unit, "unit_price": c.unit_price, "currency": c.currency, "lead_time_days": c.lead_time_days,
          "store_item_id": c.store_item_id, "min_order_qty": c.min_order_qty} for c, v in rows])
@@ -418,6 +432,56 @@ def delete_vendor(vendor_id: int, db: Session = Depends(get_db), user: User = De
 
 # ---------------------------------------------------------------- documents
 
+# A vendor's papers are PDFs, photos / scans and Office files only. Anything else (programs, scripts,
+# archives, web pages) is refused here, and each file is capped so one upload can't fill the file store.
+VENDOR_DOC_EXTENSIONS = ("pdf", "jpg", "jpeg", "png", "docx", "xlsx")
+VENDOR_DOC_MAX_BYTES = 10 * 1024 * 1024
+VENDOR_DOC_MAX_FILES = 10  # per upload
+_ALLOWED_TEXT = "PDF, JPG, JPEG, PNG, DOCX or XLSX"
+
+
+def _signature_ok(ext: str, head: bytes) -> bool:
+    """The file's first bytes must match what its extension claims (a renamed program or page is refused)."""
+    if ext == "pdf":
+        return b"%PDF" in head[:1024]
+    if ext == "png":
+        return head.startswith(bytes.fromhex("89504e470d0a1a0a"))
+    if ext in ("jpg", "jpeg"):
+        return head.startswith(bytes.fromhex("ffd8ff"))
+    return head.startswith(b"PK")  # docx / xlsx are zip packages
+
+
+async def _check_vendor_files(files: list[UploadFile]) -> None:
+    """422 with the file name, the reason and the fix, for the first file that is not allowed."""
+    for f in files:
+        name = f.filename or "the file"
+        ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+        if ext not in VENDOR_DOC_EXTENSIONS:
+            raise HTTPException(status_code=422, detail=(
+                f"'{name}' is not an allowed file type ({'.' + ext if ext else 'no extension'}). Vendor files must be {_ALLOWED_TEXT}. "
+                "Save or scan it as one of these and upload again."))
+        head = await f.read(1024)
+        total = len(head)
+        while True:  # count the bytes: the declared size is not trusted
+            chunk = await f.read(1024 * 1024)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > VENDOR_DOC_MAX_BYTES:
+                break
+        await f.seek(0)
+        if total > VENDOR_DOC_MAX_BYTES:
+            raise HTTPException(status_code=422, detail=(
+                f"'{name}' is larger than {VENDOR_DOC_MAX_BYTES // (1024 * 1024)} MB. Compress or scan it at a lower resolution "
+                "and upload again - each vendor file can be at most 10 MB."))
+        if total == 0:
+            raise HTTPException(status_code=422, detail=f"'{name}' is empty. Pick the right file and upload again.")
+        if not _signature_ok(ext, head):
+            raise HTTPException(status_code=422, detail=(
+                f"'{name}' is not a real .{ext} file - its contents do not match its extension. "
+                f"Open it, save it again as {ext.upper()} and upload that."))
+
+
 def _doc_row(d: VendorDocument) -> dict:
     return {"id": d.id, "doc_type": d.doc_type, "doc_type_label": VENDOR_DOC_TYPES.get(d.doc_type, d.doc_type),
             "file_name": d.file_name, "file_size": d.file_size, "mime_type": d.mime_type,
@@ -446,6 +510,10 @@ async def upload_documents(
     files = [f for f in files if f and f.filename]
     if not files:
         raise HTTPException(status_code=422, detail="Choose at least one file to upload.")
+    if len(files) > VENDOR_DOC_MAX_FILES:
+        raise HTTPException(status_code=422, detail=(
+            f"You picked {len(files)} files - at most {VENDOR_DOC_MAX_FILES} can be uploaded at once. Upload the rest in a second go."))
+    await _check_vendor_files(files)  # type, size and contents of every file BEFORE anything is stored
     if not settings.SHAREPOINT_SITE_ID:
         raise HTTPException(status_code=503, detail="File storage (SharePoint) isn't configured on the server — ask IT to set SHAREPOINT_SITE_ID.")
     folder = build_sharepoint_folder_path(user.name or user.email or "", v.name, f"vendors/{v.code}", root_folder="Procurement-media")
@@ -471,7 +539,8 @@ async def document_content(vendor_id: int, doc_id: int, db: Session = Depends(ge
     if not settings.SHAREPOINT_SITE_ID:
         raise HTTPException(status_code=503, detail="File storage (SharePoint) isn't configured on the server.")
     content, ctype = await download_file_content(settings.SHAREPOINT_SITE_ID, d.sharepoint_path or "")
-    return Response(content=content, media_type=d.mime_type or ctype, headers={"Content-Disposition": f'inline; filename="{d.file_name}"'})
+    # Type and name come from the file's extension, never from what the uploader sent (core/file_headers.py).
+    return Response(content=content, media_type=media_type_for(d.file_name), headers=file_headers(d.file_name, inline=True, default="vendor-file"))
 
 
 @router.delete("/{vendor_id}/documents/{doc_id}")
@@ -483,6 +552,17 @@ def delete_document(vendor_id: int, doc_id: int, db: Session = Depends(get_db), 
     # Company delete rule: 'Delete' on Procurement › Vendors AND only a
     # document you uploaded yourself (admins any).
     ensure_can_delete(user, d, "p2p", "vendors", what="vendor document")
+    # A file shared with Accounts (Send to Accounts) is evidence of the vendor check; it is not removed while an RFQ hand-off points at it.
+    from app.modules.p2p.models.rfq import RFQ
+    from app.modules.p2p.models.rfq_handoff import RFQSharedDocument, RFQVendorHandoff
+
+    shared = (db.query(RFQ.rfq_number).join(RFQVendorHandoff, RFQVendorHandoff.rfq_id == RFQ.id)
+              .join(RFQSharedDocument, RFQSharedDocument.handoff_id == RFQVendorHandoff.id)
+              .filter(RFQSharedDocument.vendor_document_id == d.id).order_by(RFQ.id).distinct().all())
+    if shared:
+        raise HTTPException(status_code=409, detail=(
+            f"'{d.file_name}' was shared with Accounts on RFQ {', '.join(n for (n,) in shared)} (Send to Accounts), so it is kept as the "
+            "record of what Accounts checked. Upload the corrected file as a new document instead of deleting this one."))
     _audit(db, vendor_id, "document_removed", user, f"{user.name or user.email} removed document {d.file_name}.")
     db.delete(d)
     db.commit()
@@ -527,7 +607,7 @@ def list_catalog(vendor_id: int, db: Session = Depends(get_db), _user: User = De
     _ensure_vendor_feature(_user, "catalog", "view")
     _get(db, vendor_id)
     rows = [_item_row(c) for c in db.query(VendorCatalogItem).filter(VendorCatalogItem.vendor_id == vendor_id).order_by(VendorCatalogItem.item_name).all()]
-    return mask_for(_user, "vendors", rows)
+    return _lookup_prices(_user, rows)
 
 
 @router.post("/{vendor_id}/catalog", status_code=201)

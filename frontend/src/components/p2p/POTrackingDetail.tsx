@@ -18,10 +18,11 @@ import { recordPath } from '@/lib/recordRef'
 import { RowCount, smallSecondaryBtnStyle, Pill } from '@/components/shared/ui'
 import ApprovalPanel from '@/components/shared/ApprovalPanel'
 import ManagedDocumentPanel from '@/components/shared/ManagedDocumentPanel'
-import { StageBadge, TrackRow, money } from '@/components/p2p/POTrackingShared'
+import { StatusCell, TrackRow, money } from '@/components/p2p/POTrackingShared'
+import PoAccountsSection from '@/components/p2p/PoAccountsSection'
 import RecordLink, { RECORD_BASE } from '@/components/p2p/RecordLink'
 
-type Tab = 'items' | 'receipts' | 'approval' | 'documents' | 'timeline'
+type Tab = 'items' | 'receipts' | 'approval' | 'accounts' | 'documents' | 'timeline'
 type HistoryEvent = { type: string; label: string; document_number: string; date: string | null; status?: string | null; quantity?: number }
 type History = { lines: { po_item_id: number; item_name: string; unit?: string | null; summary?: { delivered_qty: number; open_qty: number } | null; events: HistoryEvent[] }[] }
 type Ev = { at: string; label: string; detail?: string; hex: string }
@@ -39,10 +40,19 @@ const EVENT_HEX: Record<string, string> = { grn: '#2563eb', rtv: '#dc2626', invo
 
 const msg = (err: unknown, fallback: string) => extractErrorMessages(err, fallback).join(' ')
 
-export default function POTrackingDetail({ row, narrow, onClose }: { row: TrackRow; narrow: boolean; onClose: () => void }) {
+export default function POTrackingDetail({ row, narrow, onClose, onChanged }: {
+  /** A PO row (kind 'po'): po_id / po_id_ref / po_number are set. */
+  row: TrackRow; narrow: boolean; onClose: () => void
+  /** Accounts moved the PO to GRN, closed it or asked to reopen: the parent reloads the list. */
+  onChanged?: () => void
+}) {
   const router = useRouter()
   const { can, canFeature } = useCan()
-  const [tab, setTab] = useState<Tab>('items')
+  const poId = row.po_id as number
+  const poRef = row.po_id_ref || ''
+  const poNumber = row.po_number || ''
+  // An approved PO from Send to Accounts waits for Move to GRN: open on the Accounts tab, where that button is.
+  const [tab, setTab] = useState<Tab>(row.handoff_id != null && row.stage === 'approved' ? 'accounts' : 'items')
   const [po, setPo] = useState<P2PPurchaseOrder | null>(null)
   const [poError, setPoError] = useState('')
   const [history, setHistory] = useState<History | null>(null)
@@ -60,10 +70,10 @@ export default function POTrackingDetail({ row, narrow, onClose }: { row: TrackR
   // The parent mounts this per PO (key = po_id), so every opened row starts clean.
   useEffect(() => {
     let live = true
-    purchaseOrdersApi.get(row.po_id).then((d) => live && setPo(d)).catch((e) => live && setPoError(msg(e, `Could not load purchase order ${row.po_number}.`)))
-    poReportsApi.history(row.po_id).then((d) => live && setHistory(d)).catch((e) => live && setHistoryError(msg(e, 'Could not load the delivery history of this PO.')))
+    purchaseOrdersApi.get(poId).then((d) => live && setPo(d)).catch((e) => live && setPoError(msg(e, `Could not load purchase order ${poNumber}.`)))
+    poReportsApi.history(poId).then((d) => live && setHistory(d)).catch((e) => live && setHistoryError(msg(e, 'Could not load the delivery history of this PO.')))
     return () => { live = false }
-  }, [row.po_id, row.po_number])
+  }, [poId, poNumber, row.stage])
 
   useEscapeKey(narrow, onClose)
   // Drawer: shared focus trap (focuses Close on open, keeps Tab inside, returns focus to the opener).
@@ -71,27 +81,27 @@ export default function POTrackingDetail({ row, narrow, onClose }: { row: TrackR
   useFocusTrap(narrow, drawerRef, { initial: '[data-po-close]' })
 
   useEffect(() => {
-    if (tab !== 'receipts' || grns !== null) return
+    if (tab !== 'receipts' || grns !== null || !canOpenGrn) return
     setGrnError('')
-    goodsReceiptsApi.list({ purchase_order_id: row.po_id }).then(setGrns)
+    goodsReceiptsApi.list({ purchase_order_id: poId }).then(setGrns)
       .catch((e) => setGrnError(msg(e, 'Could not load the goods receipts of this PO.')))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, grns, row.po_id, grnTry])
+  }, [tab, grns, poId, grnTry])
 
   useEffect(() => {
     if (tab !== 'approval' || row.stage === 'draft' || hasSteps !== null) return
     let live = true
-    approvalsApi.entity('p2p_purchase_order', row.po_id)
+    approvalsApi.entity('p2p_purchase_order', poId)
       .then((a) => { if (live) setHasSteps([...a.history, ...(a.current ? [a.current] : [])].some((r) => r.steps.length > 0)) })
       .catch(() => { if (live) setHasSteps(true) }) // unknown: don't claim the PO predates the workflow
     return () => { live = false }
-  }, [tab, row.po_id, row.stage, hasSteps])
+  }, [tab, poId, row.stage, hasSteps])
 
   useEffect(() => {
     if (tab !== 'timeline' || events !== null || !po || (!history && !historyError)) return
     let live = true
     const notes: string[] = []
-    Promise.allSettled([approvalsApi.entity('p2p_purchase_order', row.po_id), row.p2p_request_id ? p2pApi.getAuditTrail(row.p2p_request_id) : Promise.resolve([])])
+    Promise.allSettled([approvalsApi.entity('p2p_purchase_order', poId), row.p2p_request_id ? p2pApi.getAuditTrail(row.p2p_request_id) : Promise.resolve([])])
       .then(([appr, audit]) => {
         if (!live) return
         const out: Ev[] = []
@@ -108,7 +118,7 @@ export default function POTrackingDetail({ row, narrow, onClose }: { row: TrackR
         } else notes.push(msg(appr.reason, 'The approval steps could not be loaded.'))
         if (audit.status === 'fulfilled') {
           for (const a of audit.value as { action: string; summary: string; performed_at: string | null }[]) {
-            if (a.performed_at && (a.summary?.includes(row.po_number) || a.action === 'short_closed' || a.action === 'closed')) {
+            if (a.performed_at && (a.summary?.includes(poNumber) || a.action === 'short_closed' || a.action === 'closed')) {
               out.push({ at: a.performed_at, label: a.action === 'short_closed' ? 'Requisition short-closed' : a.action === 'closed' ? 'Requisition closed' : 'Requisition note', detail: a.summary, hex: '#64748b' })
             }
           }
@@ -121,7 +131,7 @@ export default function POTrackingDetail({ row, narrow, onClose }: { row: TrackR
         setEventsNote(notes.join(' '))
       })
     return () => { live = false }
-  }, [tab, events, po, history, historyError, row.po_id, row.po_number, row.p2p_request_id])
+  }, [tab, events, po, history, historyError, poId, poNumber, row.p2p_request_id])
 
   const summaryByItem = useMemo(() => {
     const m = new Map<number, { delivered_qty: number; open_qty: number }>()
@@ -131,10 +141,11 @@ export default function POTrackingDetail({ row, narrow, onClose }: { row: TrackR
 
   const tabs: { key: Tab; label: string }[] = [
     { key: 'items', label: 'Items' }, { key: 'receipts', label: 'Receipts' }, { key: 'approval', label: 'Approval' },
+    ...(row.handoff_id != null ? [{ key: 'accounts' as const, label: 'Accounts' }] : []),
     ...(seeDocument ? [{ key: 'documents' as const, label: 'Documents' }] : []), { key: 'timeline', label: 'Timeline' },
   ]
   const showPrices = row.total_value != null
-  const reqHref = row.p2p_request_id ? `${recordPath('/dashboard/p2p', row, 'p2p_request_id')}?from=po-approval&po=${encodeURIComponent(row.po_id_ref)}` : null
+  const reqHref = row.p2p_request_id ? `${recordPath('/dashboard/p2p', row, 'p2p_request_id')}?from=po-approval&po=${encodeURIComponent(poRef)}` : null
 
   const body = (
     <div data-tour="p2p-pot-detail" style={{ display: 'flex', flexDirection: 'column', minHeight: 0, height: '100%' }}>
@@ -142,8 +153,8 @@ export default function POTrackingDetail({ row, narrow, onClose }: { row: TrackR
         <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', alignItems: 'flex-start' }}>
           <div style={{ minWidth: 0 }}>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-              <span style={{ fontSize: 16, fontWeight: 700, color: TEXT.heading }}>{row.po_number}</span>
-              <StageBadge stage={row.stage} label={row.stage_label} />
+              <span style={{ fontSize: 16, fontWeight: 700, color: TEXT.heading }}>{poNumber}</span>
+              <StatusCell row={row} />
             </div>
             <p style={{ ...note, marginTop: 4 }}>
               {row.vendor_name || 'No vendor'} · PO date {formatDate(row.po_date)} · due {row.expected_delivery ? formatDate(row.expected_delivery) : 'not set'}
@@ -199,7 +210,11 @@ export default function POTrackingDetail({ row, narrow, onClose }: { row: TrackR
           </>
         )}
 
-        {tab === 'receipts' && (
+        {tab === 'receipts' && !canOpenGrn && (
+          <p style={note}>The goods receipts of this PO are not shown because your role has no View on Store › GRN. Ask an admin to add it in Organization › Role &amp; Permissions.</p>
+        )}
+
+        {tab === 'receipts' && canOpenGrn && (
           <>
             {grnError && (
               <div role="alert" style={{ ...errBox, display: 'flex', gap: 12, alignItems: 'center', justifyContent: 'space-between' }}>
@@ -237,9 +252,13 @@ export default function POTrackingDetail({ row, narrow, onClose }: { row: TrackR
           row.stage === 'draft'
             ? <p style={note}>This PO is still a draft — it has not been sent for approval.</p>
             : <>
-                <ApprovalPanel entityType="p2p_purchase_order" entityId={row.po_id} title={`Approval of ${row.po_number}`} />
+                <ApprovalPanel entityType="p2p_purchase_order" entityId={poId} title={`Approval of ${poNumber}`} />
                 {hasSteps === false && <p style={note}>No approval steps are recorded: this PO was approved before the approval workflow was introduced.</p>}
               </>
+        )}
+
+        {tab === 'accounts' && row.handoff_id != null && (
+          <PoAccountsSection handoffId={row.handoff_id} handoffRef={row.handoff_id_ref} poId={poId} onChanged={() => onChanged?.()} />
         )}
 
         {tab === 'documents' && seeDocument && (
@@ -273,7 +292,7 @@ export default function POTrackingDetail({ row, narrow, onClose }: { row: TrackR
     if (typeof document === 'undefined') return null
     // Phones / small laptops: a drawer over the page (portaled — the glass cards would clip a fixed overlay).
     return createPortal(
-      <div role="dialog" aria-modal="true" aria-label={`Purchase order ${row.po_number}`} style={{ position: 'fixed', inset: 0, zIndex: Z.sheet, background: 'rgba(28,25,23,0.35)', display: 'flex', justifyContent: 'flex-end' }}>
+      <div role="dialog" aria-modal="true" aria-label={`Purchase order ${poNumber}`} style={{ position: 'fixed', inset: 0, zIndex: Z.sheet, background: 'rgba(28,25,23,0.35)', display: 'flex', justifyContent: 'flex-end' }}>
         <div ref={drawerRef} style={{ width: 'min(520px, 100vw)', height: '100%', background: '#fffaf5', boxShadow: '-12px 0 40px rgba(0,0,0,.18)' }}>{body}</div>
       </div>,
       document.body,

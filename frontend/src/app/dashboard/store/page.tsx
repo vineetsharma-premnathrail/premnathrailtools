@@ -8,6 +8,7 @@ import { StoreItem, StoreItemCategory } from '@/types'
 import { TEXT, BRAND, GLASS, SHADOWS, SUCCESS } from '@/lib/theme'
 import { primaryBtnStyle, secondaryBtnStyle, inputStyle, RowCount, Pill, StatChip } from '@/components/shared/ui'
 import ItemImportDialog from '@/components/store/ItemImportDialog'
+import ItemDuplicatesDialog from '@/components/store/ItemDuplicatesDialog'
 import StoreNav from '@/components/store/StoreNav'
 import FilterMenu from '@/components/shared/FilterMenu'
 import { recordPath } from '@/lib/recordRef'
@@ -37,6 +38,7 @@ export default function StoreItemsPage() {
   const [subcategoryFilter, setSubcategoryFilter] = useState('')
   const [categories, setCategories] = useState<StoreItemCategory[]>([])
   const [showImport, setShowImport] = useState(false)
+  const [showDuplicates, setShowDuplicates] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [exportError, setExportError] = useState('')
   // The table stretches to the bottom of the scrolling <main> (measured, so nav/filter wrapping never
@@ -140,6 +142,7 @@ export default function StoreItemsPage() {
           )}
         </div>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          {!vis.preview && <button type="button" data-tour="items-duplicates-btn" onClick={() => setShowDuplicates(true)} style={secondaryBtnStyle} title="List items that look like the same thing — same name and technical specification, or same specification with a similar name">Find duplicates</button>}
           {can('store', 'items', 'export') && <button data-tour="items-export-btn" onClick={exportExcel} disabled={exporting} style={{ ...secondaryBtnStyle, opacity: exporting ? 0.7 : 1 }}>{exporting ? 'Exporting…' : 'Export'}</button>}
           {can('store', 'items', 'import') && <button data-tour="items-import-btn" onClick={() => setShowImport(true)} style={secondaryBtnStyle}>Import</button>}
           {can('store', 'items', 'create') && (
@@ -151,6 +154,7 @@ export default function StoreItemsPage() {
       </div>
 
       {!vis.preview && <ItemImportDialog open={showImport} onClose={() => setShowImport(false)} onImported={load} />}
+      {showDuplicates && <ItemDuplicatesDialog onClose={() => setShowDuplicates(false)} />}
       <MessageDialog open={!!exportError} variant="error" title="Export Failed" message={exportError} onClose={() => setExportError('')} />
       <MessageDialog open={!!error} variant="error" title="Failed to Load Items" message={error} onClose={() => setError('')} actionLabel="Reload" onAction={() => window.location.reload()} />
 

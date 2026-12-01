@@ -377,6 +377,20 @@ async def similar_items(
     return find(db, name, spec, vendor_id)
 
 
+@router.get("/duplicates")
+async def item_duplicates(
+    db: Session = Depends(get_db),
+    _user: User = Depends(require_tab_access("store", "items")),
+):
+    """Item Master › Find duplicates: groups of items with the same name and
+    technical specification, or the same specification and a similar name
+    (services/item_duplicates.py). Read-only."""
+    from app.modules.store.services.item_duplicates import KINDS, find_duplicate_groups
+    groups, checked = find_duplicate_groups(db)
+    counts = {k: sum(1 for g in groups if g["kind"] == k) for k in KINDS}
+    return {"groups": groups, "counts": counts, "items_checked": checked}
+
+
 @router.post("/{item_id}/mark-reviewed", response_model=StoreItemResponse)
 async def mark_item_reviewed(
     item_id: int,

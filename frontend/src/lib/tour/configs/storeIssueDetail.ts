@@ -7,8 +7,8 @@ const config: TourConfig = {
     {
       target: 'issue-detail-print-slip-btn',
       title: 'Print Slip',
-      purpose: 'Downloads this issue as the Store Requisition Slip (format F/STR/04) in Excel, in the same layout as the printed paper format: every item line with quantity required, quantity issued, unit and the store / bin it came from.',
-      after: 'Print it and get it signed by the department head and the authorised signatory.',
+      purpose: 'Opens the print window straight away with this issue as the Store Requisition Slip (format F/STR/04) PDF, in the same layout as the paper format: every item line with quantity required, quantity issued, unit and the store / bin it came from.',
+      after: 'Pick the printer and press Print, then get the slip signed by the department head and the authorised signatory.',
     },
     {
       target: 'issue-detail-back-btn',

@@ -64,7 +64,9 @@ export default function AnchoredPopover({
       const above = r.top - 12
       const natural = Math.min(boxRef.current?.scrollHeight ?? maxHeight, maxHeight)
       const up = below < Math.min(natural, 160) && above > below
-      const mh = Math.max(120, Math.min(maxHeight, up ? above : below))
+      // Never taller than the room on the chosen side, so the box never runs off the screen (it scrolls instead).
+      const room = up ? above : below
+      const mh = Math.max(Math.min(120, room), Math.min(maxHeight, room))
       const h = Math.min(natural, mh)
       const top = up ? Math.max(4, r.top - 4 - h) : r.bottom + 4
       const boxW = boxRef.current?.offsetWidth ?? Math.max(r.width, minWidth ?? 0)

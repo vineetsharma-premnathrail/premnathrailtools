@@ -240,7 +240,7 @@ def test_one_requisition_three_buyers_story_from_rfq_to_short_close(client, db, 
     one = t["by"][l1]
     assert (one["ordered_qty"], one["pending_qty"], one["state"]) == (40, 40, "awarded")   # 60 back to "vendor chosen, PO to upload"
     assert "part already ordered" in one["state_label"]
-    assert (_po_row(one, po2)["stage"], _po_row(one, po2)["approval"]["status"]) == ("cancelled", "rejected")
+    assert (_po_row(one, po2)["stage"], _po_row(one, po2)["approval"]["status"]) == ("rejected", "rejected")  # an approval-rejected PO is "rejected", not "cancelled" (2026-11-27)
     assert _po_row(one, po1)["stage"] == "in_approval"
     assert _open(db, pr_id)[l1] == 60                         # the quantity is open for the buyer again
     kept = db.query(VendorQuotationItem).filter_by(vendor_quotation_id=s["q2"]["id"], pr_item_id=l1).one()

@@ -10,16 +10,19 @@ from urllib.parse import urlparse
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
-from jose import JWTError, jwt as jose_jwt
-from jose.exceptions import ExpiredSignatureError
+import jwt as pyjwt
+from jwt import ExpiredSignatureError, InvalidTokenError
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.modules.main.models.audit_log import AuditLog
 from app.modules.main.models.user import User
-from app.modules.main.schemas.auth import TokenResponse, CurrentUserResponse
-from app.auth.jwt_handler import create_access_token, verify_access_token, create_refresh_token, hash_refresh_token
+from app.modules.main.schemas.auth import CurrentUserResponse
+from app.auth.jwt_handler import (
+    PURPOSE_OAUTH_STATE, create_access_token, create_refresh_token, decode_token, hash_refresh_token,
+    read_session_claims, sign_token, verify_access_token,
+)
 from app.modules.organization.services import security as org_security
 from app.modules.main.models.user_session import UserSession
 from datetime import datetime, timedelta, timezone
@@ -114,6 +117,39 @@ async def _fetch_jwks(tenant_id: str, *, force: bool = False) -> dict:
     return body if isinstance(body, dict) else {"keys": []}
 
 
+def _verify_microsoft_token(token: str, jwks: dict, *, audience: str, issuer: str) -> dict:
+    """Claims of a Microsoft-issued RS256 token, verified against the tenant's key list.
+
+    The key is picked by the token's `kid` from the JWK set (a token without a `kid`
+    is tried against every RSA key). Only RS256 is accepted, so a token that names
+    another algorithm (`none`, or HS256 "signed" with a public key) is refused.
+    Signature, audience, issuer, expiry and not-before are all checked, no leeway.
+    Raises jwt.InvalidTokenError (ExpiredSignatureError for an expired token)."""
+    kid = pyjwt.get_unverified_header(token).get("kid")
+    candidates = []
+    for jwk in jwks.get("keys", []) if isinstance(jwks, dict) else []:
+        if not isinstance(jwk, dict) or jwk.get("kty") != "RSA":
+            continue
+        if kid and jwk.get("kid") != kid:
+            continue
+        try:
+            candidates.append(pyjwt.PyJWK(jwk, algorithm="RS256").key)
+        except pyjwt.PyJWTError:
+            continue
+    if not candidates:
+        raise InvalidTokenError("no signing key in the key list matches this token")
+    last_error: InvalidTokenError | None = None
+    for key in candidates:
+        try:
+            return pyjwt.decode(
+                token, key, algorithms=["RS256"], audience=audience, issuer=issuer,
+                options={"require": ["exp"], "verify_iat": False},
+            )
+        except pyjwt.InvalidSignatureError as exc:
+            last_error = exc  # another key of the list may be the right one
+    raise last_error or InvalidTokenError("signature verification failed")
+
+
 def _require_json(request: Request) -> None:
     """The Teams sign-in routes take no cookie, so the CSRF middleware skips
     them; requiring a JSON body means a browser can only send them from our
@@ -130,9 +166,8 @@ def _continued_session(db: Session, raw_token: str, user: User) -> UserSession |
     person is not asked for the app password again every 15 minutes."""
     if not raw_token:
         return None
-    try:
-        payload = jose_jwt.decode(raw_token, settings.SECRET_KEY, algorithms=["HS256"], options={"verify_exp": False})
-    except JWTError:
+    payload = read_session_claims(raw_token, verify_exp=False)
+    if payload is None:
         return None
     sid = payload.get("sid")
     if payload.get("purpose") or str(payload.get("sub")) != str(user.id) or not str(sid or "").isdigit():
@@ -175,9 +210,9 @@ def _safe_next_path(raw: str | None) -> str:
 
 
 def _make_state_cookie(response, state: str, next_path: str) -> None:
-    value = jose_jwt.encode(
-        {"purpose": "oauth_state", "state": state, "next": next_path, "exp": int(time.time()) + _STATE_TTL_SECONDS},
-        settings.SECRET_KEY, algorithm="HS256",
+    value = sign_token(
+        PURPOSE_OAUTH_STATE, {"purpose": "oauth_state", "state": state, "next": next_path},
+        expires=timedelta(seconds=_STATE_TTL_SECONDS),
     )
     response.set_cookie(
         _OAUTH_STATE_COOKIE, value, httponly=True, secure=settings.SECURE_COOKIES, samesite="lax",
@@ -196,10 +231,10 @@ def _read_state_cookie(request: Request, state: str) -> dict:
     if not raw:
         raise problem
     try:
-        data = jose_jwt.decode(raw, settings.SECRET_KEY, algorithms=["HS256"])
-    except JWTError:
+        data = decode_token(raw, PURPOSE_OAUTH_STATE, claim_purpose="oauth_state")
+    except InvalidTokenError:
         raise problem
-    if data.get("purpose") != "oauth_state" or not hmac.compare_digest(str(data.get("state") or ""), state):
+    if not hmac.compare_digest(str(data.get("state") or ""), state):
         raise problem
     data["next"] = _safe_next_path(data.get("next"))
     return data
@@ -637,7 +672,7 @@ async def teams_token_login(request: Request, db: Session = Depends(get_db)):
         )
     # Cheap early rejection of obviously-wrong issuers, before ever touching
     # JWKS/network — this is NOT the trust boundary (that's the tenant_id
-    # equality check + the fixed `expected_issuers` passed to jose_jwt.decode
+    # equality check + the fixed `expected_issuers` passed to _verify_microsoft_token
     # below), just a fast-fail so a bogus domain never reaches real crypto.
     if not actual_iss.startswith("https://login.microsoftonline.com/") and \
        not actual_iss.startswith("https://sts.windows.net/"):
@@ -653,8 +688,8 @@ async def teams_token_login(request: Request, db: Session = Depends(get_db)):
     )
 
     try:
-        token_header = jose_jwt.get_unverified_header(token)
-    except JWTError:
+        token_header = pyjwt.get_unverified_header(token)
+    except InvalidTokenError:
         token_header = {}
     token_kid = token_header.get("kid") if isinstance(token_header, dict) else None
 
@@ -663,18 +698,16 @@ async def teams_token_login(request: Request, db: Session = Depends(get_db)):
     if token_kid and not any(k.get("kid") == token_kid for k in jwks.get("keys", []) if isinstance(k, dict)):
         jwks = await _fetch_jwks(tenant_id, force=True)
 
-    last_error: JWTError | None = None
+    last_error: InvalidTokenError | None = None
     payload = None
     for expected_iss in expected_issuers:
         try:
-            payload = jose_jwt.decode(
-                token, jwks, algorithms=["RS256"], audience=actual_aud, issuer=expected_iss,
-            )
+            payload = _verify_microsoft_token(token, jwks, audience=actual_aud, issuer=expected_iss)
             break
-        except JWTError as exc:
+        except InvalidTokenError as exc:
             last_error = exc
     if payload is None:
-        # jose's own wording stays in the log (LOG-2).
+        # the library's own wording stays in the log (LOG-2).
         logger.warning("Teams token login: token rejected (%s)", last_error)
         if isinstance(last_error, ExpiredSignatureError):
             raise HTTPException(
@@ -961,10 +994,7 @@ async def logout(request: Request, db: Session = Depends(get_db)):
         # with its Bearer token instead, so end the session that token names.
         auth_header = request.headers.get("Authorization", "")
         bearer = auth_header[7:] if auth_header.startswith("Bearer ") else ""
-        try:
-            payload = jose_jwt.decode(bearer, settings.SECRET_KEY, algorithms=["HS256"], options={"verify_exp": False}) if bearer else {}
-        except JWTError:
-            payload = {}
+        payload = (read_session_claims(bearer, verify_exp=False) if bearer else None) or {}
         sid, sub = payload.get("sid"), str(payload.get("sub") or "")
         if not payload.get("purpose") and str(sid or "").isdigit() and sub.isdigit():
             session = db.get(UserSession, int(sid))

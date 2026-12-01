@@ -101,6 +101,8 @@ MODULES: dict[str, dict] = {
         ("vendors", "Vendors", _with(CRUD, "export", "import")),
         ("rfq", "R.F.Q", _with(CRUD, "export")),
         ("purchase_orders", "Purchase Orders", _with(WORKFLOW, "submit", "cancel")),
+        # Accounts' work on vendors sent from the RFQ (papers check, Upload PO, Move to GRN, Close PO) lives
+        # inside Purchase Orders since 2026-11-27: create = papers + upload, edit = Move to GRN / Close.
         ("mis", "M.I.S Report", ["view", "export"]),
         # The buyer desk = PR reach only: sees and works every requisition, not
         # just own / assigned ones (owner, 2026-11-14). It no longer opens any
@@ -818,6 +820,8 @@ def legacy_erp_permissions(user) -> list[str]:
 # Tab keys renamed/merged when the registry was rebuilt with roles.
 LEGACY_GRANT_RENAMES = {
     "p2p:po_approval:": "p2p:purchase_orders:",
+    "p2p:po_desk:": "p2p:purchase_orders:",  # PO Desk merged into Purchase Orders (2026-11-27)
+    "p2p:po_desk.": "p2p:purchase_orders.",  # its feature grants (documents, prices)
     "p2p:pr_approval:view": "p2p:purchase_requisitions:view",
     "p2p:pr_approval:approve": "p2p:purchase_requisitions:approve",
     "p2p:pr_approval:reject": "p2p:purchase_requisitions:reject",

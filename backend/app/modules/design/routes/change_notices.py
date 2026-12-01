@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.core.permissions import ensure_can_delete, ensure_tab_action, require_app_access, require_tab_access
 from app.db.session import get_db
 from app.core.priority import parse_priority
-from app.modules.design.access import check_signatory_role, get_settings, is_head, require_team
+from app.modules.design.access import check_signatory_role, get_settings, is_head, is_head_for_decision, require_team
 from app.modules.design.approvals import ECN_ENTITY, ECN_KEY, can_decide, pending_request
 from app.modules.design.scope import apply_scope, ensure_in_scope
 from app.modules.design.features import ensure_design_feature, gate_actions
@@ -249,7 +249,8 @@ def _detail(db: Session, ecn: DesignChangeNotice, user: User) -> DesignChangeNot
         er.doc_number = doc_numbers.get(e.document_id)
         er.revision_label = rev_labels.get(e.revision_id)
         resp.events.append(er)
-    resp.allowed_actions = allowed_ecn_actions(user, ecn, head=is_head(db, user), **_cancel_refs(db, ecn))
+    resp.allowed_actions = allowed_ecn_actions(user, ecn, head=is_head(db, user), raiser_id=_ecr_raiser_id(db, ecn),
+                                               head_for_decision=is_head_for_decision(db, user), **_cancel_refs(db, ecn))
     if ecn.status == "submitted" and pending_request(db, ECN_ENTITY, ecn.id) is not None:
         # Engine-backed: approve / reject happen on the approval panel.
         resp.approval_engine = True
@@ -535,6 +536,13 @@ async def reject_change_notice(
     return _detail(db, ecn, user)
 
 
+def _ecr_raiser_id(db: Session, ecn: DesignChangeNotice) -> int | None:
+    """Who raised the ECR this ECN came from (None for an ECN raised without one)."""
+    if not ecn.ecr_id:
+        return None
+    return db.query(DesignChangeRequest.raised_by_id).filter(DesignChangeRequest.id == ecn.ecr_id).scalar()
+
+
 @router.post("/{ecn_id}/implement", response_model=DesignChangeNoticeDetail)
 async def implement_change_notice(
     ecn_id: int,
@@ -544,7 +552,9 @@ async def implement_change_notice(
 ):
     ensure_design_feature(user, "change_notices", "ecn_release", "approve")
     ecn = _get_ecn(db, ecn_id, lock=True, user=user)
-    ensure(check_ecn_implement(user, ecn))
+    # Four-eyes (service.check_ecn_implement): the creator / ECR raiser can't confirm; the approver or another
+    # Design head can; an admin is not an approver.
+    ensure(check_ecn_implement(user, ecn, raiser_id=_ecr_raiser_id(db, ecn), head_for_decision=is_head_for_decision(db, user)))
     detail = _responses(db, [ecn])[0]
     pending = [(d.doc_number, d.implementation_status, d.ecn_revision_label) for d in detail.documents if d.implementation_status != "released"]
     pending += [(b.bom_number, b.implementation_status, b.ecn_revision_label) for b in detail.boms if b.implementation_status != "released"]

@@ -1,0 +1,81 @@
+METHOD	PATH	CLASS	reason
+GET	/api/v1/accounts/receivables/meta	GAP-FIXED	was get_current_user only; now _receivables_viewer = view on Credit Management / Collections / Disputes or Store Issues (static labels, no data scope needed)
+GET	/api/v1/accounts/credit/customers/{customer_id}	OK-INTERNAL	_credit_viewer = Finance Credit Management view or Store Issues view (admins pass); _ensure_credit_customer limits a Store viewer to the open SO's customer / own releases / own plant (data scope)
+GET	/api/v1/accounts/credit/releases	OK-INTERNAL	_credit_viewer = Finance Credit Management view or Store Issues view (admins pass); Store viewers see only releases they requested
+POST	/api/v1/accounts/credit/releases	OK-INTERNAL	_credit_viewer = Finance Credit Management view or Store Issues view (admins pass); _ensure_credit_customer scope check; then central approval engine
+POST	/api/v1/accounts/credit/releases/{release_id}/withdraw	OK-INTERNAL	_credit_viewer = Finance Credit Management view or Store Issues view (admins pass); only the requester (or admin) may withdraw
+GET	/api/v1/store/material-returns/{return_id}	OK-INTERNAL	inline: named approver/engine party, else Store Returns view + ensure_in_scope (plant data scope)
+POST	/api/v1/store/material-returns/{return_id}/approve	OK-INTERNAL	decided only by a named approver/delegate (engine.decide or legacy step approver); admin never; four-eyes (requester cannot approve)
+POST	/api/v1/store/material-returns/{return_id}/reject	OK-INTERNAL	same as approve: named approver only; reason required
+GET	/api/v1/store/bin-stock	OK-INTERNAL	_stock_or_bins_viewer (Store Stock or Bins view) + plant scope via visible_location_ids / ensure_location_allowed; no prices
+GET	/api/v1/store/bin-stock/moves	OK-INTERNAL	_stock_or_bins_viewer + plant scope filter on location
+GET	/api/v1/store/uoms	SELF-SERVICE	unit-of-measure master (code + label only); open to any signed-in user because PR requesters hold no Store app; create/edit/delete keep Store > Units of Measure grants; no row scope applies to a shared master
+GET	/api/v1/store/stock-adjustments/approvers	OK-INTERNAL	inline: Store Adjustments Create or Physical Count Submit; returns names/emails of approvers only
+GET	/api/v1/production/ecm/change-notices/{ecn_id}/affected-orders	GAP-FIXED	was 'any Production or Design app'; now Design Change Notices view (+ ensure_in_scope on the ECN) or Production Work Orders view (work orders filtered by Production data scope)
+GET	/api/v1/crm/documents/{document_id}/content	OK-INTERNAL	_ensure_can_open: CRM documents child view + ensure_parent_in_scope; TOR-shared docs need CRM or R&D app + scope / requirement access
+GET	/api/v1/crm/documents/{document_id}/download-url	OK-INTERNAL	same _ensure_can_open as /content
+GET	/api/v1/p2p/info-records	OK-INTERNAL	_lookup (Vendors/RFQ/PO view or Purchase desk) + Vendors>Item Rates feature view; rates masked by mask_for (sees_prices_strict on vendors/rfq/purchase_orders)
+GET	/api/v1/p2p/info-records/default-price	OK-INTERNAL	_lookup; unit_price masked by mask_for; vendor/item master is shared (no row scope)
+GET	/api/v1/p2p/info-records/for-item	OK-INTERNAL	_lookup; rates masked by mask_for; source list carries no money
+GET	/api/v1/p2p/info-records/item-overview	OK-INTERNAL	_lookup; rates masked by mask_for
+GET	/api/v1/p2p/info-records/price-history	OK-INTERNAL	_lookup; price rows masked by mask_for
+GET	/api/v1/p2p/info-records/source-list	OK-INTERNAL	_lookup + Vendors>Item Rates feature view; no money fields
+DELETE	/api/v1/p2p/info-records/source-list/{entry_id}	OK-INTERNAL	inline: ensure_can_delete (Vendors delete scope) + Vendors>Item Rates delete feature; audited
+GET	/api/v1/p2p/pre-po-receipts/pending	OK-INTERNAL	_p2p_tab(purchase_orders, view); buyers see every plant by design (documented); unit_rate masked
+GET	/api/v1/p2p/pre-po-receipts/by-po/{po_id}	OK-INTERNAL	_p2p_tab(purchase_orders, view) + ensure_in_scope(PO); unit_rate masked
+POST	/api/v1/p2p/pre-po-receipts/{receipt_id}/attachments	OK-INTERNAL	_p2p_tab(purchase_orders, view) + inline Create/Edit on PO tab + _ensure_receipt_access (Store plant scope or PO scope)
+POST	/api/v1/p2p/pre-po-receipts/{receipt_id}/create-requisition	OK-INTERNAL	_p2p_tab(purchase_orders, create) + assignee_rules buyer rule
+GET	/api/v1/p2p/pre-po-receipts/{receipt_id}/attachments/{attachment_id}/content	OK-INTERNAL	_p2p_tab(purchase_orders, view) + _ensure_receipt_access (Store plant scope or PO scope)
+GET	/api/v1/p2p/purpose-rules	OK-INTERNAL	_viewer = Procurement Settings view
+PUT	/api/v1/p2p/purpose-rules/{purpose}	OK-INTERNAL	_editor = Settings view + can_edit_settings; audited
+POST	/api/v1/p2p/purpose-rules/{purpose}/reset	OK-INTERNAL	_editor = Settings view + can_edit_settings; audited
+GET	/api/v1/p2p/buyer-responsibility	OK-INTERNAL	_viewer = Procurement Settings view
+PUT	/api/v1/p2p/buyer-responsibility	OK-INTERNAL	_editor = Settings view + can_edit_settings; versioned + audited
+GET	/api/v1/p2p/tally-po-import/{po_id}/document/content	OK-INTERNAL	inline: PO tab view + po_document feature view + ensure_in_scope(PO)
+GET	/api/v1/p2p/my-lines	OK-INTERNAL	inline: PR tab view + my_lines feature view + scope_prs; other buyers' lines need 'All buyers' lines'; no prices
+GET	/api/v1/p2p/approval-flow	SELF-SERVICE	read-only 'who approves what' card for the New PR form: needs Procurement app (p2p or purchase) via _procurement_user; shows approver names only, no money or records, so no row scope; the Settings tab itself stays behind Settings view
+GET	/api/v1/p2p/vendor-duplicates	GAP-FIXED	was _lookup (any Purchase-desk / Accounts / RFQ viewer saw GSTIN/PAN/PO counts of all vendors); now require_tab_access(p2p, vendors)
+GET	/api/v1/p2p/requests/export	GAP-FIXED	gate (PR/PO view + PR export) and scope_prs were present; 'PO Value' column was unmasked -> now blank unless sees_prices (Purchase Requisitions or PO tab Prices switch)
+DELETE	/api/v1/crm/documents/{document_id}	PERMISSION-ALREADY	already class 'permission' in routes_inventory.tsv (require_tab_* / require_feature_* dependency); not re-audited in this pass
+DELETE	/api/v1/store/uoms/{code}	PERMISSION-ALREADY	already class 'permission' in routes_inventory.tsv (require_tab_* / require_feature_* dependency); not re-audited in this pass
+GET	/api/v1/accounts/collections/customers/{customer_id}	PERMISSION-ALREADY	already class 'permission' in routes_inventory.tsv (require_tab_* / require_feature_* dependency); not re-audited in this pass
+GET	/api/v1/accounts/collections/dunning-proposal	PERMISSION-ALREADY	already class 'permission' in routes_inventory.tsv (require_tab_* / require_feature_* dependency); not re-audited in this pass
+GET	/api/v1/accounts/collections/letters	PERMISSION-ALREADY	already class 'permission' in routes_inventory.tsv (require_tab_* / require_feature_* dependency); not re-audited in this pass
+GET	/api/v1/accounts/collections/letters/{letter_id}	PERMISSION-ALREADY	already class 'permission' in routes_inventory.tsv (require_tab_* / require_feature_* dependency); not re-audited in this pass
+GET	/api/v1/accounts/collections/letters/{letter_id}/letter.pdf	PERMISSION-ALREADY	already class 'permission' in routes_inventory.tsv (require_tab_* / require_feature_* dependency); not re-audited in this pass
+GET	/api/v1/accounts/collections/worklist	PERMISSION-ALREADY	already class 'permission' in routes_inventory.tsv (require_tab_* / require_feature_* dependency); not re-audited in this pass
+GET	/api/v1/accounts/credit/overview	PERMISSION-ALREADY	already class 'permission' in routes_inventory.tsv (require_tab_* / require_feature_* dependency); not re-audited in this pass
+GET	/api/v1/accounts/disputes	PERMISSION-ALREADY	already class 'permission' in routes_inventory.tsv (require_tab_* / require_feature_* dependency); not re-audited in this pass
+GET	/api/v1/accounts/disputes/{dispute_id}	PERMISSION-ALREADY	already class 'permission' in routes_inventory.tsv (require_tab_* / require_feature_* dependency); not re-audited in this pass
+GET	/api/v1/crm/documents	PERMISSION-ALREADY	already class 'permission' in routes_inventory.tsv (require_tab_* / require_feature_* dependency); not re-audited in this pass
+GET	/api/v1/p2p/requests/import/template	PERMISSION-ALREADY	already class 'permission' in routes_inventory.tsv (require_tab_* / require_feature_* dependency); not re-audited in this pass
+GET	/api/v1/store/bin-stock/export	PERMISSION-ALREADY	already class 'permission' in routes_inventory.tsv (require_tab_* / require_feature_* dependency); not re-audited in this pass
+GET	/api/v1/store/bin-stock/print-inventory-register	PERMISSION-ALREADY	already class 'permission' in routes_inventory.tsv (require_tab_* / require_feature_* dependency); not re-audited in this pass
+GET	/api/v1/store/bin-stock/register-racks	PERMISSION-ALREADY	already class 'permission' in routes_inventory.tsv (require_tab_* / require_feature_* dependency); not re-audited in this pass
+GET	/api/v1/store/material-returns	PERMISSION-ALREADY	already class 'permission' in routes_inventory.tsv (require_tab_* / require_feature_* dependency); not re-audited in this pass
+GET	/api/v1/store/stock-adjustments	PERMISSION-ALREADY	already class 'permission' in routes_inventory.tsv (require_tab_* / require_feature_* dependency); not re-audited in this pass
+GET	/api/v1/store/stock-adjustments/{adjustment_id}	PERMISSION-ALREADY	already class 'permission' in routes_inventory.tsv (require_tab_* / require_feature_* dependency); not re-audited in this pass
+PATCH	/api/v1/accounts/disputes/{dispute_id}	PERMISSION-ALREADY	already class 'permission' in routes_inventory.tsv (require_tab_* / require_feature_* dependency); not re-audited in this pass
+PATCH	/api/v1/p2p/info-records/source-list/{entry_id}	PERMISSION-ALREADY	already class 'permission' in routes_inventory.tsv (require_tab_* / require_feature_* dependency); not re-audited in this pass
+PATCH	/api/v1/p2p/info-records/{record_id}	PERMISSION-ALREADY	already class 'permission' in routes_inventory.tsv (require_tab_* / require_feature_* dependency); not re-audited in this pass
+POST	/api/v1/accounts/collections/dunning-run	PERMISSION-ALREADY	already class 'permission' in routes_inventory.tsv (require_tab_* / require_feature_* dependency); not re-audited in this pass
+POST	/api/v1/accounts/collections/letters/{letter_id}/cancel	PERMISSION-ALREADY	already class 'permission' in routes_inventory.tsv (require_tab_* / require_feature_* dependency); not re-audited in this pass
+POST	/api/v1/accounts/collections/notes	PERMISSION-ALREADY	already class 'permission' in routes_inventory.tsv (require_tab_* / require_feature_* dependency); not re-audited in this pass
+POST	/api/v1/accounts/collections/notes/{note_id}/cancel-promise	PERMISSION-ALREADY	already class 'permission' in routes_inventory.tsv (require_tab_* / require_feature_* dependency); not re-audited in this pass
+POST	/api/v1/accounts/disputes	PERMISSION-ALREADY	already class 'permission' in routes_inventory.tsv (require_tab_* / require_feature_* dependency); not re-audited in this pass
+POST	/api/v1/accounts/disputes/{dispute_id}/resolve	PERMISSION-ALREADY	already class 'permission' in routes_inventory.tsv (require_tab_* / require_feature_* dependency); not re-audited in this pass
+POST	/api/v1/crm/documents	PERMISSION-ALREADY	already class 'permission' in routes_inventory.tsv (require_tab_* / require_feature_* dependency); not re-audited in this pass
+POST	/api/v1/crm/documents/complete-upload	PERMISSION-ALREADY	already class 'permission' in routes_inventory.tsv (require_tab_* / require_feature_* dependency); not re-audited in this pass
+POST	/api/v1/crm/documents/upload-session	PERMISSION-ALREADY	already class 'permission' in routes_inventory.tsv (require_tab_* / require_feature_* dependency); not re-audited in this pass
+POST	/api/v1/p2p/info-records	PERMISSION-ALREADY	already class 'permission' in routes_inventory.tsv (require_tab_* / require_feature_* dependency); not re-audited in this pass
+POST	/api/v1/p2p/info-records/source-list	PERMISSION-ALREADY	already class 'permission' in routes_inventory.tsv (require_tab_* / require_feature_* dependency); not re-audited in this pass
+POST	/api/v1/p2p/info-records/{record_id}/link	PERMISSION-ALREADY	already class 'permission' in routes_inventory.tsv (require_tab_* / require_feature_* dependency); not re-audited in this pass
+POST	/api/v1/p2p/requests/import	PERMISSION-ALREADY	already class 'permission' in routes_inventory.tsv (require_tab_* / require_feature_* dependency); not re-audited in this pass
+POST	/api/v1/store/bin-stock/moves	PERMISSION-ALREADY	already class 'permission' in routes_inventory.tsv (require_tab_* / require_feature_* dependency); not re-audited in this pass
+POST	/api/v1/store/material-returns	PERMISSION-ALREADY	already class 'permission' in routes_inventory.tsv (require_tab_* / require_feature_* dependency); not re-audited in this pass
+POST	/api/v1/store/stock-adjustments	PERMISSION-ALREADY	already class 'permission' in routes_inventory.tsv (require_tab_* / require_feature_* dependency); not re-audited in this pass
+POST	/api/v1/store/stock-adjustments/{adjustment_id}/approve	PERMISSION-ALREADY	already class 'permission' in routes_inventory.tsv (require_tab_* / require_feature_* dependency); not re-audited in this pass
+POST	/api/v1/store/stock-adjustments/{adjustment_id}/reject	PERMISSION-ALREADY	already class 'permission' in routes_inventory.tsv (require_tab_* / require_feature_* dependency); not re-audited in this pass
+POST	/api/v1/store/uoms	PERMISSION-ALREADY	already class 'permission' in routes_inventory.tsv (require_tab_* / require_feature_* dependency); not re-audited in this pass
+PUT	/api/v1/store/uoms/{code}	PERMISSION-ALREADY	already class 'permission' in routes_inventory.tsv (require_tab_* / require_feature_* dependency); not re-audited in this pass
+GET	/api/v1/crm/documents/{document_id}/shared-content	PUBLIC-TOKEN	class 'public' in the inventory: signed, document-scoped, time-limited share token (verify_document_share_token); not changed

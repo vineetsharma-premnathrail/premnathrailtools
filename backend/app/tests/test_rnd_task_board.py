@@ -248,11 +248,20 @@ def _pm_task(client, pm, who, assignee, **extra):
     return _create(client, who, type="project", pm_project_id=str(pm.id), assignee=assignee, **extra)
 
 
+def test_pm_project_picker_empty_reason_no_projects(client, db, tor_env):
+    """No running project and no past machine at all: the picker says so instead of blaming rights."""
+    bd, head, member, other, inq, project = _env(client, db)
+    assert client.get(f"{BOARD}/pm-project-options", headers=auth(head)).json() == []
+    assert client.get(f"{BOARD}/pm-project-options/empty-reason", headers=auth(head)).json() == {"reason": "no_projects"}
+
+
 def test_pm_project_picker_and_assignees(client, db, tor_env):
     head, member, other, pm, closed = _pm_env(client, db)
     codes = [p["project_code"] for p in client.get(f"{BOARD}/pm-project-options", headers=auth(head)).json()]
     assert codes == ["PEW-951"]            # closed projects are not offered; sorted by code
     assert client.get(f"{BOARD}/pm-project-options", headers=auth(member)).json() == []   # not a head, not the manager
+    # The empty picker states the real reason: here projects exist, the member just may not give tasks.
+    assert client.get(f"{BOARD}/pm-project-options/empty-reason", headers=auth(member)).json() == {"reason": "no_rights"}
     people = client.get(f"{BOARD}/assignees", params={"type": "project", "pm_project_id": pm.id}, headers=auth(head)).json()
     assert {p["id"] for p in people} >= {member.id, other.id} and head.id in {p["id"] for p in people}
     r = client.get(f"{BOARD}/assignees", params={"type": "project"}, headers=auth(head))

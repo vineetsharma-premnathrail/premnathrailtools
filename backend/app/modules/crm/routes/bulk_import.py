@@ -70,6 +70,7 @@ from app.modules.crm.models.inquiry import Inquiry, InquiryLineItem
 from app.modules.crm.models.activity import Activity
 from app.modules.crm.schemas.activity import clean_rich_text
 from app.modules.crm.services import requirement_change
+from app.modules.crm.services.user_ref import resolve_user_id
 from app.modules.crm.services.org_code import generate_org_code
 from app.modules.crm.schemas.organization import normalize_org_type
 
@@ -646,6 +647,7 @@ async def bulk_import(
                         activity_date=followup_date,
                         next_followup=_parse_date(row, "followup_next_followup"),
                         assigned_to=_get(row, "followup_assigned_to") or None,
+                        assigned_to_id=resolve_user_id(db, _get(row, "followup_assigned_to")),
                         status=_get(row, "followup_status") or "Open",
                         remarks=followup_remarks,
                         action_plan=clean_rich_text(_get(row, "followup_action_plan") or None),

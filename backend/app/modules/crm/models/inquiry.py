@@ -86,6 +86,7 @@ class Inquiry(Base, TimestampMixin, SoftDeleteMixin):
     next_followup_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     followup_priority: Mapped[str | None] = mapped_column(String(20), nullable=True)
     followup_assigned_to: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    followup_assigned_to_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
     followup_remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     # Technical Offer Request — button is enabled again whenever the inquiry is updated

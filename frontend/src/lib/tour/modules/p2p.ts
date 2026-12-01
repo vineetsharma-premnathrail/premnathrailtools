@@ -5,16 +5,16 @@ import type { TourEntry } from '../registry'
 // (requisitions, approvals and RFQ routes are registered in CORE_ENTRIES).
 export const ENTRIES: TourEntry[] = [
   {
-    pattern: /^\/dashboard\/p2p\/po-tracking$/,
-    load: () => import('../configs/p2pPoTracking'),
-  },
-  {
     pattern: /^\/dashboard\/p2p\/mis$/,
     load: () => import('../configs/p2pMis'),
   },
   {
     pattern: /^\/dashboard\/p2p\/purchase-orders$/,
     load: () => import('../configs/p2pPurchaseOrders'),
+  },
+  {
+    pattern: /^\/dashboard\/p2p\/purchase-orders\/sent\/[A-Za-z0-9_-]{19}$/,
+    load: () => import('../configs/p2pPoSentDetail'),
   },
   {
     pattern: /^\/dashboard\/p2p\/vendors$/,

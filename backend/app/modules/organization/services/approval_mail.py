@@ -33,10 +33,11 @@ from html import escape
 from typing import Callable
 from urllib.parse import quote
 
-from jose import JWTError, jwt
+from jwt import InvalidTokenError
 from sqlalchemy import event
 from sqlalchemy.orm import Session
 
+from app.auth.jwt_handler import PURPOSE_APPROVAL_MAIL, decode_token, sign_token
 from app.core.config import settings
 from app.modules.main.models.user import User
 from app.modules.organization.models.approval import ApprovalRequest, ApprovalRequestStep
@@ -54,17 +55,20 @@ _executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="approval-mail"
 # ── Token ────────────────────────────────────────────────────────────────
 
 def make_token(step_id: int, user_id: int, hours: int = TOKEN_HOURS) -> str:
-    exp = datetime.now(timezone.utc) + timedelta(hours=hours)
-    return jwt.encode({"purpose": _PURPOSE, "sid": step_id, "uid": user_id, "exp": exp}, settings.SECRET_KEY, algorithm="HS256")
+    # Own signing key (jwt_handler.key_for("approval_mail")); links mailed before that change
+    # are still read until jwt_handler.LEGACY_KEY_ACCEPT_UNTIL, so no mailed link dies early.
+    return sign_token(
+        PURPOSE_APPROVAL_MAIL, {"purpose": _PURPOSE, "sid": step_id, "uid": user_id}, expires=timedelta(hours=hours)
+    )
 
 
 def read_token(token: str) -> tuple[int, int] | None:
     """(step_id, user_id), or None when the token is forged, altered or expired."""
     try:
-        p = jwt.decode(token or "", settings.SECRET_KEY, algorithms=["HS256"])
-    except JWTError:
+        p = decode_token(token or "", PURPOSE_APPROVAL_MAIL, claim_purpose=_PURPOSE)
+    except InvalidTokenError:
         return None
-    if p.get("purpose") != _PURPOSE or not isinstance(p.get("sid"), int) or not isinstance(p.get("uid"), int):
+    if not isinstance(p.get("sid"), int) or not isinstance(p.get("uid"), int):
         return None
     return p["sid"], p["uid"]
 

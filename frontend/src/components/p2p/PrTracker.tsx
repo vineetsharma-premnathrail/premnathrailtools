@@ -15,9 +15,15 @@ import { recordPath } from '@/lib/recordRef'
 import { GLASS, SHADOWS, TEXT, BORDER } from '@/lib/theme'
 import { useCan } from '@/lib/permissions'
 import RecordLink, { RECORD_BASE } from '@/components/p2p/RecordLink'
+import { isDeadPoStage } from '@/components/p2p/POTrackingShared'
 import ReassignLineDialog from '@/components/p2p/ReassignLineDialog'
 import ApprovalStages from '@/components/shared/ApprovalStages'
 import ShortCloseLineDialog from '@/components/p2p/ShortCloseLineDialog'
+import ChangeDeliveryDialog from '@/components/p2p/ChangeDeliveryDialog'
+import PoTermsDialog from '@/components/p2p/PoTermsDialog'
+import SendToVendorDialog from '@/components/p2p/SendToVendorDialog'
+import { poTermsApi } from '@/lib/api'
+import { downloadBlob } from '@/lib/reports/download'
 import { Pill, RowCount, smallSecondaryBtnStyle, thStyle, numThStyle, tdStyle, numTdStyle } from '@/components/shared/ui'
 
 const EPS = 0.0005
@@ -45,6 +51,7 @@ const WAITING_TEXT: Record<string, (n: number) => string> = {
 const PO_STAGE_HEX: Record<string, string> = {
   draft: '#64748b', in_approval: '#f59e0b', with_vendor: '#3b82f6', partly_received: '#d97706', received: '#16a34a',
   closed: '#22c55e', short_closed: '#94a3b8', cancelled: '#94a3b8',
+  approved: '#7c3aed', returned: '#d97706', rejected: '#dc2626',
 }
 const PR_HEX: Record<string, string> = {
   approved: '#22c55e', vendor_quotations: '#6366f1', technical_evaluation: '#8b5cf6', commercial_evaluation: '#a855f7',
@@ -56,7 +63,7 @@ const REQ_LABEL: Record<string, string> = { pending: 'Waiting for approval', app
 const qty = (n: number | null | undefined) => (n ?? 0).toLocaleString('en-IN', { maximumFractionDigits: 3 })
 const nonNeg = (n: number | null | undefined) => Math.max(0, n ?? 0)
 const toBuy = (l: TrackerLine) => nonNeg(l.quantity - (l.issued_qty || 0) - (l.short_closed_qty || 0))
-const isLive = (po: TrackerPo) => po.stage !== 'cancelled'
+const isLive = (po: TrackerPo) => !isDeadPoStage(po.stage)
 
 /** Phone width: the table turns into one stacked card per line. */
 function useNarrow(maxWidth = 760): boolean {
@@ -74,6 +81,7 @@ function safePath(base: string, row: object, key: string): string | null {
 /** "Approved by X on 3 Nov 2026" / "Waiting for A, B" / "Rejected by X" for one approval. */
 function approvalText(a: TrackerApproval | null, stage?: string): string {
   if (stage === 'cancelled') return 'Cancelled'
+  if (stage === 'rejected' && !a) return 'Rejected in approval'
   if (!a) return stage === 'draft' ? 'Not sent for approval yet' : '—'
   const decided = a.steps.filter((s) => s.decided_at).sort((x, y) => (x.decided_at || '').localeCompare(y.decided_at || ''))
   const last = decided[decided.length - 1]
@@ -113,9 +121,21 @@ function summaryText(lines: TrackerLine[]): string {
   return parts.join(' · ')
 }
 
-function PoDetail({ po }: { po: TrackerPo }) {
+function PoDetail({ po, prId, onChanged }: { po: TrackerPo; prId: number; onChanged: () => void }) {
   const { can } = useCan()
   const canOpenGrn = can('store', 'grn', 'view')
+  const [redate, setRedate] = useState(false)
+  const [termsOpen, setTermsOpen] = useState(false)
+  const [mailOpen, setMailOpen] = useState(false)
+  const [pdfBusy, setPdfBusy] = useState(false)
+  const [pdfError, setPdfError] = useState('')
+  const late = po.late_days || 0
+  const downloadPdf = async () => {
+    setPdfBusy(true); setPdfError('')
+    try { downloadBlob(await poTermsApi.pdf(po.po_id), `${po.po_number.replace(/\//g, '-')} with terms.pdf`) }
+    catch (err) { setPdfError(extractErrorMessages(err, 'Could not prepare the PDF.').join(' ')) }
+    finally { setPdfBusy(false) }
+  }
   return (
     <div style={{ borderRadius: 12, border: `1px solid ${BORDER.light}`, background: 'rgba(255,255,255,.6)', padding: '10px 12px' }}>
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginBottom: 6 }}>
@@ -124,7 +144,26 @@ function PoDetail({ po }: { po: TrackerPo }) {
         {!!po.vendor_name && <span style={{ fontSize: 12.5, color: TEXT.secondary }}>{po.vendor_name}</span>}
         <span style={{ fontSize: 12.5, color: TEXT.secondary }}>{qty(po.quantity)} on this line</span>
         {po.expected_delivery && <span style={{ fontSize: 12.5, ...muted }}>Delivery by {formatDate(po.expected_delivery)}</span>}
+        {late > 0 && <Pill label={`Late by ${late} day${late === 1 ? '' : 's'}`} hex="#dc2626" />}
+        {po.can_change_delivery && (
+          <button type="button" data-tour="pr-tracker-redate" onClick={() => setRedate(true)} style={smallSecondaryBtnStyle}>Change date</button>
+        )}
       </div>
+      {redate && <ChangeDeliveryDialog prId={prId} po={po} onClose={() => setRedate(false)} onDone={() => { setRedate(false); onChanged() }} />}
+      {po.can_work_terms && po.stage !== 'cancelled' && po.stage !== 'rejected' && (
+        <div data-tour="pr-tracker-po-terms" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', margin: '2px 0 8px' }}>
+          <button type="button" onClick={() => setTermsOpen(true)} style={smallSecondaryBtnStyle}>PO terms pages</button>
+          <button type="button" disabled={!po.has_document || pdfBusy} onClick={downloadPdf} style={{ ...smallSecondaryBtnStyle, opacity: !po.has_document || pdfBusy ? 0.55 : 1 }}
+            title={po.has_document ? 'The Tally PO with the two terms pages, as one PDF' : 'Accounts have not uploaded the Tally PO yet'}>{pdfBusy ? 'Preparing…' : 'Download PO + terms (PDF)'}</button>
+          <button type="button" data-tour="pr-tracker-send-vendor" disabled={!po.has_document || !po.approved} onClick={() => setMailOpen(true)}
+            title={!po.has_document ? 'Accounts have not uploaded the Tally PO yet' : !po.approved ? 'Can be sent after the PO is approved' : 'Mail the PO with its terms pages to the vendor'}
+            style={{ ...smallSecondaryBtnStyle, opacity: !po.has_document || !po.approved ? 0.55 : 1 }}>Send to vendor</button>
+          {po.sent_to_vendor_at && <span style={{ fontSize: 12, ...muted }}>Sent to vendor {formatDateTime(po.sent_to_vendor_at)}</span>}
+          {pdfError && <span role="alert" style={{ fontSize: 12, color: '#b91c1c' }}>{pdfError}</span>}
+        </div>
+      )}
+      {termsOpen && <PoTermsDialog poId={po.po_id} onClose={() => setTermsOpen(false)} />}
+      {mailOpen && <SendToVendorDialog poId={po.po_id} poNumber={po.po_number} onClose={() => setMailOpen(false)} onSent={() => { setMailOpen(false); onChanged() }} />}
       <p style={eyebrow}>PO approval</p>
       {po.approval && po.approval.steps.length > 0
         ? <StepList approval={po.approval} />
@@ -336,7 +375,7 @@ export default function PrTracker({ prId, refreshKey, rfqLinkable, meId, canReas
                   {actionsOf(l) && <div style={{ marginTop: 10 }}>{actionsOf(l)}</div>}
                   {l.pos.length > 0 && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 10 }}>
-                      {l.pos.map((p) => <PoDetail key={p.po_id} po={p} />)}
+                      {l.pos.map((p) => <PoDetail key={p.po_id} po={p} prId={prId} onChanged={doneDialog} />)}
                     </div>
                   )}
                 </div>
@@ -401,7 +440,7 @@ export default function PrTracker({ prId, refreshKey, rfqLinkable, meId, canReas
                             <td colSpan={hasActions ? 15 : 14} style={{ ...tdStyle, background: 'rgba(148,163,184,0.06)', padding: '10px 14px 12px 46px' }}>
                               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                                 {l.pos.length === 0 && <p style={{ fontSize: 12.5, color: TEXT.secondary, margin: 0 }}>No PO on this line yet.</p>}
-                                {l.pos.map((p) => <PoDetail key={p.po_id} po={p} />)}
+                                {l.pos.map((p) => <PoDetail key={p.po_id} po={p} prId={prId} onChanged={doneDialog} />)}
                                 {l.short_closed_reason && (
                                   <p style={{ fontSize: 12.5, color: TEXT.secondary, margin: 0 }}>Written off {qty(l.short_closed_qty)}: <i>{l.short_closed_reason}</i></p>
                                 )}

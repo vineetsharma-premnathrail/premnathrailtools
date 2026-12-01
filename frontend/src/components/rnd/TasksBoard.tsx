@@ -797,9 +797,11 @@ export function TaskView({
           <span style={{ flex: '1 1 0', minWidth: 8 }} />
           {isOpen && canProgress && (
             <Select title="Work status — how the task stands" aria-label="Work status" value={workStatus} disabled={busy}
-              onChange={(e) => progress({ work_status: e.target.value as RndTaskWorkStatus }, 'Could not change the status.')}
+              onChange={(e) => (e.target.value === 'completed' ? choose('complete') : progress({ work_status: e.target.value as RndTaskWorkStatus }, 'Could not change the status.'))}
               style={{ fontSize: 12.5, fontWeight: 700, padding: '6px 10px', borderRadius: 999, border: `1.5px solid ${WORK_HEX[workStatus]}55`, background: `${WORK_HEX[workStatus]}1a`, color: WORK_HEX[workStatus], cursor: 'pointer' }}>
               {(Object.keys(WORK_LABELS) as RndTaskWorkStatus[]).map((k) => <option key={k} value={k}>{WORK_LABELS[k]}</option>)}
+              {/* Completed opens the Complete Task form (remarks, files, delay reason) — the assignee or the giver (owner, 2026-12-01). */}
+              <option value="completed">Completed</option>
             </Select>
           )}
           {canSplit && <ActionBtn tour="rnd-task-subtask-btn" icon="plus" label="Sub-task" onClick={() => choose('subtask')} />}
@@ -1047,7 +1049,9 @@ export function TaskView({
                   {panel === 'update' && (mine
                     ? (task.created_by_id === userId ? 'The task stays open. Use “Complete task” when the work is finished.' : 'The task stays open; the person who assigned it is notified. Use “Complete task” when the work is finished.')
                     : `${task.assigned_to || 'The assignee'} is notified; the files show under “From the person who gave the task”.`)}
-                  {panel === 'complete' && 'The task is closed and the person who assigned it is notified. They can reopen it if something is missing.'}
+                  {panel === 'complete' && (mine
+                    ? 'The task is closed and the person who assigned it is notified. They can reopen it if something is missing.'
+                    : `The task is closed on ${task.assigned_to || 'the assignee'}’s behalf and they are notified. It can be reopened if something is missing.`)}
                   {panel === 'approval' && `Goes to ${task.created_by}${task.created_by_id === userId ? ' (you)' : ''} (and the ${labels.manager}). The task stays open while they decide.`}
                 </p>
               </>

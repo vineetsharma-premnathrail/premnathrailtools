@@ -14,6 +14,7 @@ from app.core.settings_framework import ModuleSettingsDef, SettingSpec, register
 P2P_SETTING_GROUPS = {
     "terms": "Company terms & conditions",
     "rfq": "RFQ by email",
+    "purchase_orders": "Purchase Orders (Accounts)",
 }
 
 # The company's standing PO Declaration (official Tally PO) — the default for
@@ -40,11 +41,26 @@ _SPECS = [
     SettingSpec("rfq_auto_reminder", "rfq", "Remind vendors a day before the quote-by date", "bool", True,
                 help="Every morning the portal re-sends the RFQ to vendors who haven't quoted and whose quote-by date is "
                      "tomorrow. When the date passes, the buyer is told how many quotes came in."),
+    # Accounts users (2026-11-26, merged into Purchase Orders 2026-11-27): the people who make the Tally PO of every
+    # vendor a buyer sends to Accounts. The ticks on Procurement > Purchase Orders (Create = papers check + Upload PO,
+    # Edit = Move to GRN / Close) decide what they may do; this list decides WHO works the Accounts queue, who is told
+    # (mail + bell + Teams) and who approves a request to take a vendor back. The key stays "po_desk_users" so the
+    # saved list is kept.
+    SettingSpec("po_desk_users", "purchase_orders", "Accounts users (make the PO)", "users", [],
+                help="The Accounts people told when a buyer sends an awarded vendor to Accounts, who make its PO (papers check, Upload PO, "
+                     "Move to GRN, Close PO) and who approve a request to take the vendor back. Only active people who hold Create on "
+                     "Procurement > Purchase Orders are used - give their role that permission in Organization > Role & Permissions first."),
     # The buyer of each requisition line comes only from Buyer responsibility
     # (Item Master category -> buyer, p2p/buyer_responsibility.py). "Default buyer"
     # and "Buyer for each item type" were removed on 2026-11-14; their old
     # module_settings rows are no longer read.
 ]
+
+# The two terms pages added behind every Tally PO (p2p/po_terms.py, owner 2026-12-01).
+from app.modules.p2p.po_terms import GROUP as _PO_TERMS_GROUP, GROUP_LABEL as _PO_TERMS_LABEL, setting_specs as _po_terms_specs  # noqa: E402
+
+P2P_SETTING_GROUPS[_PO_TERMS_GROUP] = _PO_TERMS_LABEL
+_SPECS += _po_terms_specs()
 
 register_module_settings(ModuleSettingsDef(
     module_key="p2p", label="Procurement",

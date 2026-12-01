@@ -123,6 +123,7 @@ class TenderResponse(BaseModel):
     lead_source: str | None = None
     priority: str
     bd_owner: str | None = None
+    bd_owner_id: int | None = None
     railway_zone: str | None = None
     division: str | None = None
     workshop: str | None = None

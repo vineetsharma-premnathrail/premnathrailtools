@@ -33,15 +33,18 @@ function StageList({ req }: { req: ApprovalRequestInfo }) {
  * Drop it on any record page: <ApprovalPanel entityType="p2p_request" entityId={id} onChanged={reload} />
  * `onChanged` fires after a decision/cancel so the page can reload its own status.
  */
-export default function ApprovalPanel({ entityType, entityId, onChanged, title = 'Approval' }: {
+export default function ApprovalPanel({ entityType, entityId, onChanged, title = 'Approval', forbiddenNote }: {
   entityType: string
   entityId: number
   onChanged?: (req: ApprovalRequestInfo) => void
   title?: string
+  /** Shown in grey instead of the red error when the viewer may not see this record's approval details (403). */
+  forbiddenNote?: string
 }) {
   const [data, setData] = useState<ApprovalEntityStatus | null>(null)
   const [comment, setComment] = useState('')
   const [error, setError] = useState<string | string[]>('')
+  const [forbidden, setForbidden] = useState(false)
   const [busy, setBusy] = useState(false)
   const [confirmCancel, setConfirmCancel] = useState(false)
   const [showHistory, setShowHistory] = useState(false)
@@ -49,9 +52,14 @@ export default function ApprovalPanel({ entityType, entityId, onChanged, title =
   const { user } = useAuth()
 
   const load = useCallback(() => {
-    approvalsApi.entity(entityType, entityId).then(setData).catch((e) => setError(extractErrorMessages(e, 'Failed to load the approval status.')))
-  }, [entityType, entityId])
+    approvalsApi.entity(entityType, entityId).then(setData).catch((e) => {
+      if (forbiddenNote && e?.response?.status === 403) setForbidden(true)
+      else setError(extractErrorMessages(e, 'Failed to load the approval status.'))
+    })
+  }, [entityType, entityId, forbiddenNote])
   useEffect(() => { load() }, [load])
+
+  if (forbidden) return <Section title={title} style={{ marginBottom: 16 }}><div style={{ color: TEXT.muted, fontSize: 13 }}>{forbiddenNote}</div></Section>
 
   if (!data || (!data.current && data.history.length === 0)) return error ? <Section title={title}><div style={{ color: '#b91c1c', fontSize: 13 }}>{Array.isArray(error) ? error.join(' ') : error}</div></Section> : null
   const req = data.current

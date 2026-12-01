@@ -160,3 +160,28 @@ The Dockerfile now takes Node from a pinned `node:22-slim` stage instead of pipi
 ## Desktop shell note (INF-3)
 
 Packaged desktop builds ignore the `PORTAL_URL` environment variable and only allow navigation to the portal, Microsoft sign-in and the bundled `offline.html`. Rebuild and redistribute the desktop installer to get this.
+
+---
+
+## CSP strict scripts (nonce based) - switch, OFF by default
+
+What it is: the strongest defence against XSS stealing the session. When ON, the browser runs only scripts that carry a fresh per-request secret (nonce); an injected `<script>` or inline handler does not run. The policy is built in `frontend/src/proxy.ts` (single source of truth; `next.config.ts` no longer sets a CSP).
+
+Two modes, chosen by the server environment variable `CSP_ENFORCE_SCRIPTS` (read per request; restart or redeploy the container after changing it, no rebuild):
+- Not set or anything but `true` (default): enforced header is only `frame-ancestors <Teams>; object-src 'self' blob:; base-uri 'self'; form-action 'self' https://login.microsoftonline.com;`. The strict script policy is sent as `Content-Security-Policy-Report-Only` (nothing blocked, violations only appear in the browser console).
+- `true`: the strict policy is ENFORCED (`script-src 'self' 'nonce-...' 'strict-dynamic'` plus the same directives and `frame-ancestors`); no report-only header.
+
+Always sent on page responses (both modes): `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `Permissions-Policy: camera=(self), microphone=(), geolocation=(), payment=(), usb=()` (camera stays allowed because live photo capture uses it), `Referrer-Policy`. No X-Frame-Options (Teams framing is controlled by frame-ancestors).
+
+How to test before turning it on in production:
+1. Default mode first: open the portal in the browser with DevTools Console open and click through login, dashboard, a PDF/attachment preview, photo capture, a form with a rich-text editor. Violations of the report-only policy show as "[Report Only] Refused to ..." lines. None expected for scripts; fix or report any before step 2.
+2. On staging or a local run set `CSP_ENFORCE_SCRIPTS=true` and restart that server. Repeat step 1: there must be no red "Refused to execute inline script" / "Refused to load the script" errors and every page must still work (login, navigation, forms).
+3. Open the portal inside Microsoft Teams desktop (the tab, and a Teams SSO sign-in) and Teams web; check the same (Teams desktop: Ctrl+Shift+Alt+I opens DevTools). Sign-in must complete without a second login prompt.
+4. Open the Android app and the desktop shell; they load the same site, confirm login and one page work.
+5. Only then set `CSP_ENFORCE_SCRIPTS=true` in Dokploy (Environment tab), redeploy, repeat the Teams check once on production. To roll back: remove the variable (or set `false`) and redeploy.
+
+Check the header from a terminal: `curl -sI https://<portal>/login | grep -i content-security` (the nonce changes on every request).
+
+Known limits: pages render per request (needed for nonces); the Teams JS SDK is bundled in our own scripts (no CDN script); style-src stays permissive because the app uses inline styles everywhere (styles are not the session-theft vector).
+
+Implementation note (CSP strict scripts): in default mode the always-enforced directives come from `frontend/next.config.ts` (`ENFORCED_CSP`) and the proxy sends only the report-only strict policy; in strict mode the proxy sends the full policy (it includes the same directives). Reason: Next copies the proxy's response headers onto the request and reads the nonce from `Content-Security-Policy` first, so a nonce-less enforced header from the proxy would stop Next putting the nonce on its own scripts. If you change the Teams frame-ancestors list, change it in BOTH files.

@@ -52,6 +52,7 @@ class Tender(Base, TimestampMixin, SoftDeleteMixin):
     lead_source: Mapped[str | None] = mapped_column(String(100), nullable=True)
     priority: Mapped[str] = mapped_column(String(20), default="standard", nullable=False)  # standard | urgent
     bd_owner: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    bd_owner_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
 
     railway_zone: Mapped[str | None] = mapped_column(String(100), nullable=True)
     division: Mapped[str | None] = mapped_column(String(150), nullable=True)

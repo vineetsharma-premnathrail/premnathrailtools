@@ -3,8 +3,9 @@ money figures in API responses for users who may not see them. Response
 data only — never the database.
 
 Each tab has its own switch (`p2p:<tab>.prices:view`). Holders of Edit on
-the RFQ / Purchase Orders / Vendors tab always see that tab's prices: they
-enter the rates, and a blanked rate echoed back on save would wipe it."""
+the RFQ / Purchase Orders / Vendors tab always see that
+tab's prices: they enter the rates, and a blanked rate echoed back on save
+would wipe it."""
 from __future__ import annotations
 
 import types
@@ -22,6 +23,7 @@ PRICE_FIELDS = frozenset({
     "landed_total", "landed_unit", "landed_value", "current_rate", "rate", "last_price", "avg_price", "avg_po_price",
     "min_price", "max_price", "lowest_po_price", "highest_po_price", "best_of_lines_total", "default_price",
     "amount", "value",  # PO history: invoice taxable amount, return value
+    "awarded_value",  # Accounts queue: value of the awarded lines
 })
 
 # Landed-cost (PO delivery costs) figures: the PO rate, what it costs once freight etc. is loaded, and the
@@ -31,8 +33,9 @@ LANDED_COST_FIELDS = frozenset({
     "allocated_amount", "basis_value",
 })
 
-# Tabs whose Edit holders enter the prices themselves.
-_EDITOR_TABS = {"rfq", "purchase_orders", "vendors"}
+# Tabs whose editors enter the prices themselves, and the action that makes someone an editor.
+_EDITOR_ACTION = {"rfq": "edit", "purchase_orders": "edit", "vendors": "edit"}
+_EDITOR_TABS = frozenset(_EDITOR_ACTION)
 
 
 def sees_prices(user, tab: str) -> bool:
@@ -44,7 +47,8 @@ def sees_prices(user, tab: str) -> bool:
         return True
     if can_feature(user, "p2p", tab, "prices", "view"):
         return True
-    return tab in _EDITOR_TABS and can_perform(user, "p2p", tab, "edit")
+    action = _EDITOR_ACTION.get(tab)
+    return action is not None and can_perform(user, "p2p", tab, action)
 
 
 def sees_prices_strict(user, tab: str) -> bool:

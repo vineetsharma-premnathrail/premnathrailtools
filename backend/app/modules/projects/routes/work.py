@@ -23,6 +23,7 @@ from app.core import assignee_rules
 from app.core import visibility
 from app.core.priority import parse_priority
 from app.core.permission_registry import can_perform, can_view_tab
+from app.core.permissions import ensure_can_delete
 from app.db.session import get_db
 from app.modules.main.models.user import User
 from app.modules.main.routes.auth import get_current_user
@@ -687,6 +688,11 @@ async def get_file(document_id: int, db: Session = Depends(get_db), user: User =
 async def delete_file(document_id: int, db: Session = Depends(get_db), user: User = Depends(_work_access(("my_tasks", "department_work"), "edit"))):
     doc = _doc_or_404(db, document_id)
     _require_view_doc(db, user, doc)
+    if not (doc.message_id or doc.task_id or doc.milestone_id):
+        # A project-level document is the Documents tab's record: removing it needs
+        # Documents > Delete (same rule as DELETE /projects/{id}/documents/{id}), not
+        # just My Tasks / Department Work > Edit.
+        ensure_can_delete(user, doc, "projects", "documents", what="file")
     if not (wf.is_admin(user) or doc.uploaded_by_id == user.id):
         raise HTTPException(status_code=403, detail="Only the person who uploaded this file, or an admin, can delete it.")
     if doc.milestone_id or doc.task_id:

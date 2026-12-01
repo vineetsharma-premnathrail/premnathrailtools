@@ -15,6 +15,7 @@ from app.modules.crm.access import (
     ensure_view_any, tab_for,
 )
 from app.modules.main.models.user import User
+from app.modules.crm.services.user_ref import resolve_user_id
 from app.modules.crm.models.activity import Activity
 from app.modules.crm.models.activity_attachment import ActivityAttachment
 from app.modules.crm.models.inquiry import Inquiry
@@ -195,7 +196,7 @@ async def create_activity(
         ensure_parent_in_scope(db, user, "organization", payload.related_id or payload.org_id)
     data = payload.model_dump()
     data["mom_items"] = payload.model_dump(mode="json").get("mom_items")
-    activity = Activity(**data, created_by_id=user.id)
+    activity = Activity(**data, assigned_to_id=resolve_user_id(db, data.get("assigned_to")), created_by_id=user.id)
     db.add(activity)
     db.commit()
     db.refresh(activity)
@@ -219,9 +220,12 @@ async def update_activity(
     mom_changed = False
     for field, value in payload.model_dump(exclude_unset=True).items():
         new_value = json_data[field] if field == "mom_items" else value
-        if field in MOM_FIELDS and getattr(activity, field) != new_value:
+        value_differs = getattr(activity, field, None) != new_value
+        if field in MOM_FIELDS and value_differs:
             mom_changed = True
         setattr(activity, field, new_value)
+        if field == "assigned_to" and (value_differs or activity.assigned_to_id is None):
+            activity.assigned_to_id = resolve_user_id(db, new_value)
     if mom_changed:
         activity.mom_revision += 1
     db.commit()

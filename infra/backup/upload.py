@@ -156,16 +156,48 @@ def tiers_for(today):
 
 
 def alert(message):
+    """Teams webhook and/or email. Each channel is tried on its own, so one failing never hides the other."""
+    errors, sent = [], []
     url = os.environ.get("ALERT_WEBHOOK_URL", "")
-    if not url:
-        print("ALERT_WEBHOOK_URL not set; alert only in log:", message)
-        return
-    card = {"type": "message", "attachments": [{
-        "contentType": "application/vnd.microsoft.card.adaptive",
-        "content": {"type": "AdaptiveCard", "version": "1.4",
-                    "body": [{"type": "TextBlock", "text": message, "wrap": True, "color": "Attention"}]},
-    }]}
-    request("POST", url, card, retries=2)
+    if url:
+        card = {"type": "message", "attachments": [{
+            "contentType": "application/vnd.microsoft.card.adaptive",
+            "content": {"type": "AdaptiveCard", "version": "1.4",
+                        "body": [{"type": "TextBlock", "text": message, "wrap": True, "color": "Attention"}]},
+        }]}
+        try:
+            request("POST", url, card, retries=2)
+            sent.append("Teams")
+        except RuntimeError as e:
+            errors.append(f"Teams webhook: {e}")
+    recipients = [a.strip() for a in os.environ.get("ALERT_EMAILS", "").replace(",", ";").split(";") if a.strip()]
+    sender = os.environ.get("SENDER_EMAIL", "").strip()
+    if recipients and not sender:
+        errors.append("Email: ALERT_EMAILS is set but SENDER_EMAIL is empty in .env (use the ERP's SENDER_EMAIL from Dokploy)")
+    elif recipients:
+        try:
+            g = Graph()
+            g.call("POST", f"{GRAPH}/users/{urllib.parse.quote(sender)}/sendMail", {
+                "message": {
+                    "subject": "ERP backup FAILED - action needed",
+                    "importance": "high",
+                    "body": {"contentType": "Text", "content":
+                             f"The automatic ERP database backup failed.\n\nDetails:\n{message}\n\n"
+                             "Please inform Vineet Sharma. The same alert is in the Teams channel "
+                             "'Backup failure notification'."},
+                    "toRecipients": [{"emailAddress": {"address": a}} for a in recipients],
+                },
+                "saveToSentItems": False,
+            }, raw=True)
+            sent.append(f"email to {len(recipients)}")
+        except (RuntimeError, SystemExit) as e:
+            errors.append(f"Email: {e}")
+    if not url and not recipients:
+        print("No ALERT_WEBHOOK_URL or ALERT_EMAILS set; alert only in log:", message)
+    if sent:
+        print("Alert sent:", ", ".join(sent))
+    if errors:
+        raise RuntimeError("; ".join(errors))
 
 
 def main():

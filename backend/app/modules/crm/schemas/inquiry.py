@@ -172,6 +172,7 @@ class InquiryResponse(BaseModel):
     next_followup_date: date | None = None
     followup_priority: str | None = None
     followup_assigned_to: str | None = None
+    followup_assigned_to_id: int | None = None
     followup_remarks: str | None = None
     technical_offer_number: str | None = None
     technical_offer_sent_at: datetime | None = None

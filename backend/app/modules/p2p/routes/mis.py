@@ -19,7 +19,7 @@ from openpyxl.chart import BarChart, LineChart, Reference
 from openpyxl.formatting.rule import DataBarRule
 
 from app.core.config import settings
-from app.core.permissions import ensure_tab_action
+from app.core.permissions import ensure_feature_action, ensure_tab_action
 from app.core.priority import priority_label
 from app.db.session import get_db
 from app.modules.main.models.user import User
@@ -27,6 +27,7 @@ from app.modules.main.routes.auth import get_current_user
 from app.modules.p2p.models.p2p_request import P2PRequest, P2P_CATEGORIES, P2P_ROLE_LABELS, PO_APPROVAL_ROLE_SETS, SETTINGS_SCHEME
 from app.modules.p2p import approvals as p2p_approvals
 from app.modules.p2p.access import scope_prs
+from app.modules.p2p.pricing import sees_prices_strict
 from app.modules.p2p.schemas.mis import (
     P2PMisApproverPending, P2PMisCategoryBreakdown, P2PMisKpis, P2PMisSummaryResponse, P2PMisTrendPoint,
 )
@@ -355,6 +356,7 @@ def _title_block(ws, title: str, subtitle: str, n_cols: int) -> None:
 def _write_sheet(
     wb: Workbook, sheet_title: str, subtitle: str, headers: list[str], rows: list[list],
     first: bool = False, badge_cols: dict[str, dict[str, str]] | None = None,
+    title: str = "Premnathrail — P2P MIS Report",
 ):
     """Writes a branded, filterable table. Returns (ws, header_row, n_cols,
     n_rows) so callers can attach a native chart referencing this same data
@@ -364,7 +366,7 @@ def _write_sheet(
         ws.title = sheet_title
     ws.sheet_view.showGridLines = False
     n_cols = len(headers)
-    _title_block(ws, "Premnathrail — P2P MIS Report", subtitle, n_cols)
+    _title_block(ws, title, subtitle, n_cols)
 
     header_row = 4
     for i, h in enumerate(headers, start=1):
@@ -422,14 +424,16 @@ def _add_data_bars(ws, col_letter: str, first_row: int, last_row: int) -> None:
     )
 
 
-def _write_kpi_sheet(wb: Workbook, subtitle: str, kpi_rows: list[tuple[str, int]]) -> None:
+def _write_kpi_sheet(wb: Workbook, subtitle: str, kpi_rows: list[tuple[str, int]],
+                     title: str = "Premnathrail — P2P MIS Report") -> int:
     """The landing sheet — a two-column KPI scorecard (label + big orange
     number) plus a native bar chart of the same numbers, so opening the
-    workbook reads like a dashboard, not a spreadsheet dump."""
+    workbook reads like a dashboard, not a spreadsheet dump. Returns the last
+    row used (the chart's data table), so a caller can add tables below."""
     ws = wb.active
     ws.title = "Summary"
     ws.sheet_view.showGridLines = False
-    _title_block(ws, "Premnathrail — P2P MIS Report", subtitle, 4)
+    _title_block(ws, title, subtitle, 4)
 
     row = 5
     for i, (label, value) in enumerate(kpi_rows):
@@ -473,6 +477,7 @@ def _write_kpi_sheet(wb: Workbook, subtitle: str, kpi_rows: list[tuple[str, int]
     chart.legend = None
     _style_chart(chart, "This Period at a Glance", colors=[_BRAND])
     ws.add_chart(chart, f"F{row}")
+    return chart_data_row + len(kpi_rows)
 
 
 @router.get("/export")
@@ -489,6 +494,8 @@ async def export_mis_report(
     ensure_tab_action(user, "p2p", "mis", "export")
     data = _gather(db, period, date_param or date.today(), date_from, date_to, category_code, department, user)
     start, end, prs = data["start"], data["end"], data["prs"]
+    # PO value is a purchase-order price: blank it (and say so in the heading) without the PO prices switch.
+    sees_po_price = sees_prices_strict(user, "purchase_orders")
 
     person_ids = {pr.requested_by_id for pr in prs} | {pr.assigned_buyer_id for pr in prs}
     person_ids.discard(None)
@@ -559,7 +566,7 @@ async def export_mis_report(
     pr_headers = [
         "PR Number", "Request Date", "Required Date", "Project Type", "Project", "Category", "Department",
         "Requested By", "Buyer", "Priority", "Status", "Items", "PR Approvers", "PO Approvers",
-        "PO Number", "Vendor", "PO Value", "Documents", "PR Link",
+        "PO Number", "Vendor", "PO Value" if sees_po_price else "PO Value (hidden - no price access)", "Documents", "PR Link",
     ]
     pr_rows = [
         [
@@ -569,7 +576,8 @@ async def export_mis_report(
             people.get(pr.requested_by_id, "—"), people.get(pr.assigned_buyer_id, "Not assigned"),
             priority_label(pr.priority), status_label.get(pr.status, pr.status),
             _items_text(pr), _pr_approvers(pr), _po_approvers(pr),
-            pr.po_number or "", pr.selected_vendor or "", pr.po_value if pr.po_value is not None else "",
+            pr.po_number or "", pr.selected_vendor or "",
+            (pr.po_value if pr.po_value is not None else "") if sees_po_price else "",
             "\n".join(a.filename for a in pr.attachments) or "—", "Open PR",
         ]
         for pr in report_prs
@@ -673,6 +681,34 @@ async def export_mis_report(
     wb.save(buf)
     buf.seek(0)
     filename = f"P2P_MIS_{period}_{start.isoformat()}_to_{end.isoformat()}.xlsx"
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/purchase-tracking/export")
+async def export_purchase_tracking(
+    date_from: date | None = Query(None, description="First requisition date (default: 90 days before date_to)"),
+    date_to: date | None = Query(None, description="Last requisition date (default: today)"),
+    pr_status: str | None = Query(None, description="Only requisitions with this status"),
+    line_state: str | None = Query(None, description="Only lines at this line status"),
+    buyer_id: int | None = Query(None, description="Only this buyer's lines"),
+    vendor_id: int | None = Query(None, description="Only lines bought from this vendor"),
+    db: Session = Depends(get_db),
+    user: User = Depends(_require_mis_access),
+):
+    """Purchase tracking Excel: one row per requisition line x PO (reports/purchase_tracking.py). Needs View on
+    Procurement > M.I.S Report AND the Purchase tracking Excel export feature; only requisitions in the viewer's
+    data scope; prices follow each tab's Prices switch."""
+    ensure_feature_action(user, "p2p", "mis", "purchase_tracking", "export")
+    from app.modules.p2p.reports.purchase_tracking import build_workbook
+
+    buf, filename = build_workbook(
+        db, user, date_from=date_from, date_to=date_to, pr_status=pr_status, line_state=line_state,
+        buyer_id=buyer_id, vendor_id=vendor_id,
+    )
     return StreamingResponse(
         buf,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

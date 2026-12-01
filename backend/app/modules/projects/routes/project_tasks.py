@@ -31,8 +31,9 @@ from app.modules.main.routes.auth import get_current_user
 from app.modules.organization.models.department import Department
 from app.modules.projects import views, workflow as wf
 from app.modules.projects.events import pm_event
+from app.modules.projects.models.milestone import PmProjectMilestone
 from app.modules.projects.models.project import PmProject
-from sqlalchemy import func
+from sqlalchemy import func, or_
 
 from app.modules.projects.models.document import PmProjectDocument
 from app.modules.projects.models.task import (
@@ -61,6 +62,44 @@ def _pm_role(user: User) -> bool:
     endpoints below. My Tasks is open to everyone, so people outside
     Project Management keep working their own items under the record rules."""
     return can_view_tab(user, "projects", "overview")
+
+
+def _is_task_participant(db: Session, user: User) -> bool:
+    """True when the user works with project milestones / tasks at all: their
+    roles open Project Management > Overview, they are management, a department
+    head, a project manager, or they own / were given / created / lead / collaborate
+    on a milestone, task or WBS. Guards the people pickers below, which would
+    otherwise list every colleague to any logged-in user."""
+    if _pm_role(user) or wf.is_management(user) or wf.headed_department_ids(db, user):
+        return True
+    uid = user.id
+    if (db.query(PmProject.id).filter(PmProject.project_manager_id == uid).first()
+            or db.query(PmProjectTask.id).filter(or_(PmProjectTask.assignee_id == uid, PmProjectTask.created_by_id == uid)).first()
+            or db.query(PmTaskSubtask.id).filter(or_(PmTaskSubtask.assignee_id == uid, PmTaskSubtask.created_by_id == uid)).first()
+            or db.query(PmProjectMilestone.id).filter(PmProjectMilestone.lead_user_id == uid).first()):
+        return True
+    # JSON id lists: scanned only when the cheap checks above found nothing.
+    return (any(uid in (ids or []) for (ids,) in db.query(PmProjectTask.co_owner_ids).filter(PmProjectTask.co_owner_ids.isnot(None)).all())
+            or any(uid in (ids or []) for (ids,) in db.query(PmTaskSubtask.collaborator_ids).filter(PmTaskSubtask.collaborator_ids.isnot(None)).all())
+            or any(uid in (ids or []) for (ids,) in db.query(PmProjectMilestone.assistant_user_ids).filter(PmProjectMilestone.assistant_user_ids.isnot(None)).all()))
+
+
+def _require_task_participant(db: Session, user: User) -> None:
+    if not _is_task_participant(db, user):
+        raise HTTPException(
+            status_code=403,
+            detail="You have no milestone or task to assign, so the people list isn't available to you. Ask the project manager to give you "
+                   "a milestone or task, or ask an admin to tick Project Management › Overview › View for your role in Organization › Role & Permissions.")
+
+
+def _pickable(db: Session, user: User, rows: list[dict]) -> list[dict]:
+    """Only the people the user's roles let them pick (milestone owners or task assignees) —
+    the same rules the write routes enforce, so the list never offers someone a save would refuse."""
+    sets = [assignee_rules.allowed_ids(db, user, key) for key in (MS_RULE_KEY, TASK_RULE_KEY)]
+    if any(a is None for a in sets):
+        return rows
+    allowed = set().union(*sets)
+    return [r for r in rows if r["id"] in allowed]
 
 
 # ── Schemas ────────────────────────────────────────────────────────────
@@ -847,15 +886,18 @@ async def one_task(task_id: int, db: Session = Depends(get_db), user: User = Dep
 
 @ongoing_router.get("/people")
 async def all_people(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    """Everyone a milestone owner can give a sub-task to (any active user)."""
+    """Everyone a milestone owner can give a sub-task to (active users the caller's role lets them pick).
+    Open to people who work with milestones / tasks (_is_task_participant), not to every login."""
+    _require_task_participant(db, user)
     users = db.query(User).filter(User.is_active.is_(True)).all()
     users.sort(key=lambda u: (u.name or u.email or "").lower())
-    return [{"id": u.id, "name": wf.user_label(u), "designation": u.designation, "department": u.department} for u in users]
+    return _pickable(db, user, [{"id": u.id, "name": wf.user_label(u), "designation": u.designation, "department": u.department} for u in users])
 
 
 @ongoing_router.get("/departments/{department_id}/people")
 async def department_people(department_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """A department's people (heads first) — whom a milestone can be given to."""
+    _require_task_participant(db, user)
     dept = db.get(Department, department_id)
     if not dept:
         raise HTTPException(status_code=404, detail=f"Department #{department_id} not found")
@@ -863,7 +905,7 @@ async def department_people(department_id: int, db: Session = Depends(get_db), u
     ids = wf.department_member_ids(db, dept)
     users = db.query(User).filter(User.id.in_(ids), User.is_active.is_(True)).all() if ids else []
     users.sort(key=lambda u: (u.id not in heads, (u.name or u.email or "").lower()))
-    return [{"id": u.id, "name": wf.user_label(u), "designation": u.designation, "is_head": u.id in heads} for u in users]
+    return _pickable(db, user, [{"id": u.id, "name": wf.user_label(u), "designation": u.designation, "is_head": u.id in heads} for u in users])
 
 
 @ongoing_router.post("/tasks/{task_id}/status", response_model=DeptTaskOut)

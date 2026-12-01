@@ -270,6 +270,20 @@ def build_issue_slip(db: Session, issue) -> bytes:
     wb = load_template(SLIP_TEMPLATE)
     ws = wb.worksheets[0]
     ws.oddFooter.center.text = "Page &P of &N"
+    rows = _slip_rows(db, issue)
+    # The owner's sheet has wrap + side borders on Material Location / SIGN only from row 17 on —
+    # give every line row the same look (row 20 = a full middle row).
+    for r in range(8, 20):
+        for c in (10, 11):
+            ws.cell(r, c)._style = copy.copy(ws.cell(20, c)._style)
+    _fill_grid(ws, 8, 21, rows, date_cols={2}, style_row=20)
+    # No "(No. MI-…, Issued to: …)" after the heading — the owner's form has neither (2026-11-19).
+    return to_bytes(wb)
+
+
+def _slip_rows(db: Session, issue) -> list[list]:
+    """One slip row per issue line: Sr, Date, Description, -, -, Qty required, UOM,
+    Qty issued, UOM, Material location, Sign (template columns A..K)."""
     items = _items(db, [l.item_id for l in issue.items])
     bins = _bins(db, [l.bin_id for l in issue.items])
     location = db.get(StoreLocation, issue.location_id)
@@ -290,14 +304,116 @@ def build_issue_slip(db: Session, issue) -> bytes:
         where = " / ".join(x for x in (location.name if location else None, b.code if b else None) if x)
         rows.append([n, issue.issue_date, desc, None, None, _qty(requested.get(line.item_id, line.quantity)), uom,
                      _qty(line.quantity), uom, where, None])
-    # The owner's sheet has wrap + side borders on Material Location / SIGN only from row 17 on —
-    # give every line row the same look (row 20 = a full middle row).
-    for r in range(8, 20):
-        for c in (10, 11):
-            ws.cell(r, c)._style = copy.copy(ws.cell(20, c)._style)
-    _fill_grid(ws, 8, 21, rows, date_cols={2}, style_row=20)
-    # No "(No. MI-…, Issued to: …)" after the heading — the owner's form has neither (2026-11-19).
-    return to_bytes(wb)
+    return rows
+
+
+def build_issue_slip_pdf(db: Session, issue) -> bytes:
+    """The same F/STR/04 Store Requisition Slip as a print-ready A4 landscape PDF
+    (the page's Print Slip sends it straight to the printer). Logo, format box and
+    signature images are taken from the owner's Excel template so both stay alike."""
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4, landscape
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.platypus import Image as PdfImage
+    from reportlab.platypus import LongTable, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+    ws = load_template(SLIP_TEMPLATE).worksheets[0]
+    # Template pictures by anchor: (0,0) logo; row 23 = the Prepared By / Approved By signatures.
+    pics: dict[tuple[int, int], tuple[bytes, float, float]] = {}
+    for im in ws._images:
+        a = im.anchor._from
+        pics[(a.col, a.row)] = (im._data(), float(im.width), float(im.height))
+
+    def pic(key: tuple[int, int], max_w: float, max_h: float):
+        if key not in pics:
+            return ""
+        data, w, h = pics[key]
+        scale = min(max_w / w, max_h / h, 1.0) if w and h else 1.0
+        return PdfImage(io.BytesIO(data), width=w * scale, height=h * scale)
+
+    page_w, page_h = landscape(A4)
+    margin = 10 * mm
+    width = page_w - 2 * margin
+    cell = ParagraphStyle("cell", fontName="Helvetica", fontSize=8.5, leading=10.5)
+    cell_c = ParagraphStyle("cellc", parent=cell, alignment=1)
+    head = ParagraphStyle("head", parent=cell, fontName="Helvetica-Bold", alignment=1)
+    grid = colors.black
+
+    # Header block: logo | company name | format box (4 rows).
+    fmt_rows = [["Format No :", "F/STR/04"], ["Effective Date :", str(ws["K2"].value or "").strip()],
+                ["Rev. No :", str(ws["K3"].value or "").strip()], ["Rev Date :", str(ws["K4"].value or "").strip()]]
+    fmt = Table(fmt_rows, colWidths=[32 * mm, 30 * mm], rowHeights=6 * mm)
+    fmt.setStyle(TableStyle([("FONT", (0, 0), (-1, -1), "Helvetica", 8.5), ("GRID", (0, 0), (-1, -1), 0.6, grid),
+                             ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
+    company = str(ws["D1"].value or "Premnath Engineering Works").strip()
+    header = Table([[pic((0, 0), 60 * mm, 20 * mm),
+                     Paragraph(company, ParagraphStyle("co", fontName="Helvetica-Bold", fontSize=16, alignment=1)), fmt]],
+                   colWidths=[70 * mm, width - 70 * mm - 62 * mm, 62 * mm], rowHeights=24 * mm)
+    header.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.6, grid), ("LINEAFTER", (0, 0), (1, 0), 0.6, grid),
+                                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("ALIGN", (0, 0), (0, 0), "CENTER"),
+                                ("LEFTPADDING", (2, 0), (2, 0), 0), ("RIGHTPADDING", (2, 0), (2, 0), 0),
+                                ("TOPPADDING", (2, 0), (2, 0), 0), ("BOTTOMPADDING", (2, 0), (2, 0), 0)]))
+    title = Table([["STORE REQUISITION  SLIP"]], colWidths=[width], rowHeights=8 * mm)
+    title.setStyle(TableStyle([("FONT", (0, 0), (-1, -1), "Helvetica-Bold", 11), ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+                               ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("BOX", (0, 0), (-1, -1), 0.6, grid)]))
+
+    # Line grid: Sr | Date | Description | Qty req | UOM | Qty issue | UOM | Location | Sign.
+    fr = [0.05, 0.09, 0.34, 0.09, 0.06, 0.09, 0.06, 0.12, 0.10]
+    col_w = [width * f for f in fr]
+    data: list[list] = [
+        [Paragraph("Sr. No.", head), Paragraph("Date", head), Paragraph("DESCRIPTION OF MATERIAL", head),
+         Paragraph("REQUEST BY DEPTT", head), "", Paragraph("ISSUE BY STORE", head), "",
+         Paragraph("Material Location", head), Paragraph("SIGN.", head)],
+        ["", "", "", Paragraph("QTY. REQUIRED", head), Paragraph("UOM", head), Paragraph("QTY ISSUE", head),
+         Paragraph("UOM", head), "", ""],
+    ]
+
+    def txt(v) -> str:
+        if v is None:
+            return ""
+        if isinstance(v, (date, datetime)):
+            return f"{v:%d-%m-%Y}"
+        return str(v)
+
+    for r in _slip_rows(db, issue):
+        sr, d, desc, _, _, q_req, u1, q_iss, u2, where, _sign = r
+        data.append([Paragraph(txt(sr), cell_c), Paragraph(txt(d), cell_c), Paragraph(txt(desc), cell),
+                     Paragraph(txt(q_req), cell_c), Paragraph(txt(u1), cell_c), Paragraph(txt(q_iss), cell_c),
+                     Paragraph(txt(u2), cell_c), Paragraph(txt(where), cell), ""])
+    # Keep the paper form's look: at least 12 line rows, blank ones for hand entries (one A4 page).
+    while len(data) < 2 + 12:
+        data.append([""] * 9)
+    lines = LongTable(data, colWidths=col_w, repeatRows=2, minRowHeights=[0, 0] + [6.5 * mm] * (len(data) - 2))
+    lines.setStyle(TableStyle([
+        ("GRID", (0, 0), (-1, -1), 0.6, grid), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("BACKGROUND", (0, 0), (-1, 1), colors.HexColor("#f2f2f2")),
+        ("SPAN", (0, 0), (0, 1)), ("SPAN", (1, 0), (1, 1)), ("SPAN", (2, 0), (2, 1)),
+        ("SPAN", (3, 0), (4, 0)), ("SPAN", (5, 0), (6, 0)), ("SPAN", (7, 0), (7, 1)), ("SPAN", (8, 0), (8, 1)),
+    ]))
+
+    sign_style = ParagraphStyle("sign", parent=cell, fontName="Helvetica-Bold", fontSize=9.5)
+    signs = Table([[Paragraph("Deptt. Head Signature", sign_style),
+                    Paragraph("Authorised Signatory", ParagraphStyle("sr", parent=sign_style, alignment=2))],
+                   [Table([[Paragraph("Prepared By -", sign_style), pic((1, 23), 70 * mm, 18 * mm)]],
+                          colWidths=[30 * mm, None]),
+                    Table([[Paragraph("Approved By -", sign_style), pic((6, 23), 60 * mm, 18 * mm)]],
+                          colWidths=[30 * mm, None])]],
+                  colWidths=[width * 0.55, width * 0.45], rowHeights=[12 * mm, 20 * mm])
+    signs.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.6, grid), ("LINEABOVE", (0, 1), (-1, 1), 0.6, grid),
+                               ("LINEAFTER", (0, 1), (0, 1), 0.6, grid), ("VALIGN", (0, 0), (-1, 0), "BOTTOM"),
+                               ("VALIGN", (0, 1), (-1, 1), "MIDDLE")]))
+
+    def footer(canvas, doc_):
+        canvas.setFont("Helvetica", 8)
+        canvas.drawCentredString(page_w / 2, 6 * mm, f"Page {doc_.page}")
+
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=landscape(A4), leftMargin=margin, rightMargin=margin,
+                            topMargin=margin, bottomMargin=12 * mm,
+                            title=f"Store Requisition Slip {issue.issue_number}", author=company)
+    doc.build([header, title, lines, Spacer(1, 0), signs], onFirstPage=footer, onLaterPages=footer)
+    return buf.getvalue()
 
 
 # ───────────────────────────── F/STR/05 issue register ─────────────────────────────

@@ -1,10 +1,17 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import Link from 'next/link'
 import { useAuth } from '@/hooks/useAuth'
 import ModuleCard from '@/components/ModuleCard'
-import { BRAND, TEXT, GLASS } from '@/lib/theme'
-import { Briefcase, Flask, Users, ShoppingCart, FileText, Storefront, ShieldCheck, Factory, Wrench, PenNib, Lightning, Drop, Kanban, CurrencyInr, Buildings, IdentificationCard } from '@phosphor-icons/react'
+import NotificationBell from '@/components/erp/NotificationBell'
+import { approvalsApi, pmOngoingApi } from '@/lib/api'
+import { homeApi, HomeSummary } from '@/lib/homeApi'
+import type { ApprovalRequestInfo, PmDeptTask } from '@/types'
+import { extractErrorMessages } from '@/lib/validation'
+import { formatDate } from '@/lib/format'
+import { BRAND, TEXT, GLASS, SHADOWS, BORDER, DANGER } from '@/lib/theme'
+import { CheckCircle, Briefcase, Flask, Users, ShoppingCart, FileText, Storefront, ShieldCheck, Factory, Wrench, PenNib, Lightning, Drop, Kanban, CurrencyInr, Buildings, IdentificationCard } from '@phosphor-icons/react'
 
 const WrenchIcon = <Briefcase size={20} />
 const CalculatorIcon = <Flask size={20} />
@@ -179,7 +186,7 @@ const modules = [
     tagColor: '#4338ca',
   },
   {
-    title: 'Finance & Accounting',
+    title: 'Finance & Accounts',
     app: 'accounts' as const,
     description: 'GL, journal entries, accounts payable/receivable, period close, banking, and financial reports.',
     icon: FinanceIcon,
@@ -229,6 +236,43 @@ const adminModule = {
   tagColor: '#334155',
 }
 
+// One line per module for the compact home cards (the full description stays as the hover title).
+const SHORT: Record<string, string> = {
+  'Service Module': 'Machines, service requests, contracts',
+  'R&D': 'Requirements, prototypes, engineering tools',
+  CRM: 'Organizations, inquiries, tenders, follow-ups',
+  Procurement: 'Requisitions, vendors, RFQs, orders',
+  'Store & Inventory': 'Items, stock, issues, transfers',
+  Quality: 'Incoming inspection of purchased items',
+  Production: 'BOM, work orders, shop floor',
+  Maintenance: 'Plant equipment, breakdowns, spares',
+  Design: 'Drawings, revisions, change notices',
+  Electrical: 'RRV electrical jobs, wiring, testing',
+  'Hydraulic & Pneumatic': 'Systems, circuits, calculations',
+  'Project Management': 'Projects, milestones, my tasks',
+  'Finance & Accounts': 'Ledger, payables, receivables, banking',
+  'HR & Administration': 'Leave, attendance, claims, assets',
+  Organization: 'Company, users, roles, approval workflows',
+}
+
+const panelStyle: React.CSSProperties = {
+  borderRadius: 16, background: GLASS.card, backdropFilter: GLASS.blur, WebkitBackdropFilter: GLASS.blur,
+  border: `1px solid ${GLASS.border}`, boxShadow: SHADOWS.glass(), padding: 16, minWidth: 0,
+}
+const sectionLabel: React.CSSProperties = { fontSize: 11, fontWeight: 600, letterSpacing: '.08em', color: TEXT.muted, margin: 0 }
+const rowLink: React.CSSProperties = {
+  display: 'flex', alignItems: 'center', gap: 10, padding: '9px 10px', borderRadius: 10, textDecoration: 'none', color: TEXT.body,
+}
+const ACTION_ROWS = 5
+// Up to 50 notifications in a scroll box; about six rows are visible at once.
+
+function daysLate(due?: string | null): number {
+  if (!due) return 0
+  const d = new Date(`${due.slice(0, 10)}T00:00:00`)
+  const t = new Date(); t.setHours(0, 0, 0, 0)
+  return Math.round((t.getTime() - d.getTime()) / 86400000)
+}
+
 export default function DashboardPage() {
   const { user } = useAuth()
 
@@ -239,6 +283,43 @@ export default function DashboardPage() {
     month: 'long',
     day: 'numeric',
   })
+
+  // Each block loads on its own: one failing never blanks the others.
+  const [approvals, setApprovals] = useState<ApprovalRequestInfo[] | null>(null)
+  const [approvalsErr, setApprovalsErr] = useState('')
+  const [tasks, setTasks] = useState<PmDeptTask[] | null>(null)
+  const [tasksErr, setTasksErr] = useState('')
+  const [summary, setSummary] = useState<HomeSummary | null>(null)
+  const [summaryErr, setSummaryErr] = useState('')
+
+  const userId = user?.id
+  useEffect(() => {
+    if (!userId) return
+    const msg = (what: string) => (e: unknown) =>
+      extractErrorMessages(e, `Could not load ${what} — reload the page; if it keeps failing, tell your administrator the server may be down.`).join(' ')
+    approvalsApi.inbox().then((r) => { setApprovals(r); setApprovalsErr('') }).catch((e) => setApprovalsErr(msg('your approvals')(e)))
+    pmOngoingApi.my().then((r) => { setTasks(r); setTasksErr('') }).catch((e) => setTasksErr(msg('your tasks')(e)))
+    homeApi.summary().then((r) => { setSummary(r); setSummaryErr('') }).catch((e) => setSummaryErr(msg('the summary cards')(e)))
+  }, [userId])
+
+  const openTasks = useMemo(() => {
+    // My own work only (My Tasks tabs "Given to me" + "My tasks in others' milestones");
+    // milestones I gave to someone else are their work, not mine.
+    const rows = (tasks ?? []).filter((t) => t.mine || (t.has_my_subtask && !t.given_by_me))
+    rows.sort((a, b) => Number(b.is_overdue) - Number(a.is_overdue) || (a.due_date || '9999').localeCompare(b.due_date || '9999'))
+    return rows
+  }, [tasks])
+  const overdueTasks = openTasks.filter((t) => t.is_overdue).length
+
+  const kpis: { key: string; label: string; count: number | null; hint: string; href: string }[] = [
+    { key: 'approvals', label: 'Approvals waiting', count: approvals ? approvals.length : null, hint: approvalsErr ? 'Could not load — see below' : 'Waiting for your decision', href: '/dashboard/approvals' },
+    { key: 'tasks', label: 'My open tasks', count: tasks ? openTasks.length : null, hint: tasksErr ? 'Could not load — see below' : overdueTasks ? `${overdueTasks} overdue` : 'None overdue', href: '/dashboard/projects/my-tasks' },
+    ...(summary?.cards ?? []).map((c) => ({ key: c.key, label: c.label, count: c.count, hint: c.hint, href: c.href })),
+  ]
+
+  const allClear = !approvalsErr && !tasksErr && approvals?.length === 0 && tasks !== null && openTasks.length === 0
+  const actionApprovals = (approvals ?? []).slice(0, ACTION_ROWS)
+  const actionTasks = openTasks.slice(0, ACTION_ROWS)
 
   const byApp = (app: string) => {
     return modules.find((m) => m.app === app && user?.apps?.includes(app))
@@ -256,15 +337,106 @@ export default function DashboardPage() {
     .filter((m) => !!m)
 
   return (
-    <div>
-      <h1 style={{ fontSize: 30, fontWeight: 700, color: TEXT.heading, margin: '0 0 6px' }}>
-        {greeting}{user?.name ? `, ${user.name.split(' ')[0]}` : ''}
-      </h1>
-      <p style={{ fontSize: 14, color: TEXT.muted, margin: '0 0 28px' }}>{today}</p>
-
-      <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: '.08em', color: TEXT.muted, marginBottom: 14 }}>
-        YOUR APPLICATIONS
+    <div style={{ paddingBottom: 32 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 20 }}>
+        <div style={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 14, rowGap: 2, minWidth: 0 }}>
+          <h1 style={{ fontSize: 26, fontWeight: 700, lineHeight: 1.2, color: TEXT.heading, margin: 0 }}>
+            {greeting}{user?.name ? `, ${user.name.split(' ')[0]}` : ''}
+          </h1>
+          <span style={{ fontSize: 14, color: TEXT.muted }}>{today}</span>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', padding: '4px 6px', borderRadius: 999, background: GLASS.card, border: `1px solid ${GLASS.border}`, boxShadow: SHADOWS.glass() }}>
+          <NotificationBell />
+        </div>
       </div>
+
+      {/* KPI strip: every card opens its list already filtered to the same rows. */}
+      <div className="home-kpis" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12, marginBottom: 18 }}>
+        {kpis.map((k) => (
+          <Link key={k.key} href={k.href} className="home-kpi" aria-label={`${k.label}: ${k.count ?? 'not loaded'}. ${k.hint}. Open the list`}
+            style={{ ...panelStyle, padding: '12px 14px', textDecoration: 'none', display: 'block' }}>
+            <div style={{ fontSize: 12.5, fontWeight: 600, color: TEXT.secondary }}>{k.label}</div>
+            <div style={{ fontSize: 26, fontWeight: 700, lineHeight: 1.2, color: k.count ? BRAND.primaryActive : TEXT.heading, margin: '2px 0' }}>
+              {k.count ?? (k.hint.startsWith('Could not') ? '!' : <span className="home-skel" style={{ display: 'inline-block', width: 44, height: 24, verticalAlign: 'middle' }} />)}
+            </div>
+            <div style={{ fontSize: 12, color: k.key === 'tasks' && overdueTasks ? DANGER.primary : TEXT.muted }}>{k.hint}</div>
+          </Link>
+        ))}
+      </div>
+      {(summaryErr || (summary?.unavailable.length ?? 0) > 0) && (
+        <p role="alert" style={{ fontSize: 12.5, color: DANGER.text, margin: '-8px 0 16px' }}>
+          {summaryErr || 'Some summary cards could not be counted just now (the error is logged on the server) — reload the page; if they stay missing, tell your administrator.'}
+        </p>
+      )}
+
+      <div className="home-cols" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 16, marginBottom: 26 }}>
+        <section style={{ ...panelStyle, display: 'flex', flexDirection: 'column' }} aria-labelledby="home-action-h">
+          <h2 id="home-action-h" style={{ ...sectionLabel, marginBottom: 10 }}>NEEDS YOUR ACTION</h2>
+          {allClear ? (
+            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', gap: 6, padding: '24px 12px' }}>
+              <CheckCircle size={36} weight="duotone" color="#16A34A" aria-hidden />
+              <div style={{ fontSize: 15, fontWeight: 700, color: TEXT.heading }}>You&apos;re all caught up</div>
+              <div style={{ fontSize: 12.5, color: TEXT.muted }}>No approvals are waiting for you and you have no open tasks.</div>
+            </div>
+          ) : <>
+
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '4px 0 4px' }}>
+            <span style={{ fontSize: 13, fontWeight: 700, color: TEXT.heading }}>Approvals{approvals ? ` (${approvals.length})` : ''}</span>
+            {approvals && approvals.length > ACTION_ROWS && <Link href="/dashboard/approvals" style={{ fontSize: 12.5, fontWeight: 600, color: BRAND.primaryActive, textDecoration: 'none' }}>View all →</Link>}
+          </div>
+          {approvalsErr ? <p role="alert" style={{ fontSize: 12.5, color: DANGER.text, margin: '4px 0 10px' }}>{approvalsErr}</p>
+            : approvals === null ? <SkeletonRows n={2} />
+            : approvals.length === 0 ? <p style={{ fontSize: 12.5, color: TEXT.muted, margin: '4px 0 10px' }}>Nothing is waiting for your approval.</p>
+            : <div style={{ marginBottom: 10 }}>{actionApprovals.map((a) => (
+              <Link key={a.id} href={a.url || '/dashboard/approvals'} className="home-row" style={rowLink}>
+                <span style={{ fontSize: 11, fontWeight: 600, color: BRAND.primaryActive, background: BRAND.primarySoft, border: `1px solid ${BRAND.primaryBorder}`, borderRadius: 999, padding: '1px 8px', whiteSpace: 'nowrap' }}>{a.type_label}</span>
+                <span style={{ flex: 1, minWidth: 0, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {a.reference ? <b>{a.reference}</b> : null}{a.reference ? ' · ' : ''}{a.title}
+                </span>
+                <span className="home-meta" style={{ fontSize: 12, color: TEXT.muted, whiteSpace: 'nowrap' }}>{a.requester_name ? `${a.requester_name} · ` : ''}{formatDate(a.submitted_at)}</span>
+              </Link>
+            ))}</div>}
+
+          <div style={{ borderTop: `1px solid ${BORDER.light}`, margin: '4px 0 6px' }} />
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '4px 0 4px' }}>
+            <span style={{ fontSize: 13, fontWeight: 700, color: TEXT.heading }}>My tasks{tasks ? ` (${openTasks.length})` : ''}</span>
+            {openTasks.length > 0 && <Link href="/dashboard/projects/my-tasks" style={{ fontSize: 12.5, fontWeight: 600, color: BRAND.primaryActive, textDecoration: 'none' }}>View all →</Link>}
+          </div>
+          {tasksErr ? <p role="alert" style={{ fontSize: 12.5, color: DANGER.text, margin: '4px 0' }}>{tasksErr}</p>
+            : tasks === null ? <SkeletonRows n={3} />
+            : openTasks.length === 0 ? <p style={{ fontSize: 12.5, color: TEXT.muted, margin: '4px 0' }}>No open tasks with you.</p>
+            : actionTasks.map((t) => {
+              const late = t.is_overdue ? daysLate(t.due_date) : 0
+              return (
+                <Link key={t.id} href="/dashboard/projects/my-tasks" className="home-row" style={rowLink}>
+                  <span style={{ fontSize: 12, fontWeight: 600, color: TEXT.secondary, whiteSpace: 'nowrap' }}>{t.project_code || 'Project'}</span>
+                  <span style={{ flex: 1, minWidth: 0, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.title}</span>
+                  <span style={{ fontSize: 12, whiteSpace: 'nowrap', fontWeight: t.is_overdue ? 600 : 400, color: t.is_overdue ? DANGER.primary : TEXT.muted }}>
+                    {t.due_date ? (t.is_overdue ? `${late > 0 ? `${late}d overdue` : 'Overdue'} · ${formatDate(t.due_date)}` : `Due ${formatDate(t.due_date)}`) : 'No due date'}
+                  </span>
+                </Link>
+              )
+            })}
+          </>}
+        </section>
+
+      </div>
+
+      <style jsx>{`
+        :global(.home-kpi), :global(.home-row) { transition: background .15s, transform .15s; }
+        :global(.home-kpi:hover) { transform: translateY(-2px); }
+        :global(.home-row:hover) { background: rgba(255,122,69,0.08) !important; }
+        :global(.home-kpi:focus-visible), :global(.home-row:focus-visible) { outline: 2px solid ${BRAND.primary}; outline-offset: 2px; }
+        @media (max-width: 900px) { :global(.home-cols) { grid-template-columns: minmax(0, 1fr) !important; } }
+        @media (max-width: 600px) { :global(.home-meta) { display: none; } }
+        :global(.home-skel) { border-radius: 6px; background: linear-gradient(90deg, rgba(15,23,42,.06) 25%, rgba(15,23,42,.12) 50%, rgba(15,23,42,.06) 75%); background-size: 200% 100%; animation: home-shimmer 1.2s linear infinite; }
+        @keyframes home-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+        @media (prefers-reduced-motion: reduce) { :global(.home-skel) { animation: none; } }
+      `}</style>
+
+      <h2 style={{ ...sectionLabel, marginBottom: 12 }}>
+        YOUR APPLICATIONS
+      </h2>
 
       {/* Shared goo filter for ModuleCard's hover blob effect — defined once
           here since all cards reference the same filter id. */}
@@ -285,9 +457,9 @@ export default function DashboardPage() {
         </div>
       )}
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))', gap: 12 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(max(240px, calc((100% - 48px) / 5)), 1fr))', gap: 12 }}>
         {liveModules.map((module, index) => (
-          <ModuleCard key={module.title} {...module} index={index} />
+          <ModuleCard key={module.title} {...module} description={SHORT[module.title] || module.description} fullDescription={module.description} compact index={index} />
         ))}
       </div>
 
@@ -297,13 +469,24 @@ export default function DashboardPage() {
             style={{ display: 'block', background: 'none', border: 'none', cursor: 'pointer', padding: 0, fontSize: 11, fontWeight: 600, letterSpacing: '.08em', color: '#475569', margin: '32px 0 14px' }}>
             {showUpcoming ? '▾' : '▸'} COMING SOON ({upcomingModules.length})
           </button>
-          {showUpcoming && <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))', gap: 12 }}>
+          {showUpcoming && <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(max(240px, calc((100% - 48px) / 5)), 1fr))', gap: 12 }}>
             {upcomingModules.map((module, index) => (
-              <ModuleCard key={module.title} {...module} index={liveModules.length + index} />
+              <ModuleCard key={module.title} {...module} description={SHORT[module.title] || module.description} fullDescription={module.description} compact index={liveModules.length + index} />
             ))}
           </div>}
         </>
       )}
+    </div>
+  )
+}
+
+/** Shimmer placeholders while a block loads (same look in every block). */
+function SkeletonRows({ n, tall = false }: { n: number; tall?: boolean }) {
+  return (
+    <div aria-busy="true" aria-label="Loading" style={{ display: 'grid', gap: 8, padding: '4px 10px 10px' }}>
+      {Array.from({ length: n }, (_, i) => (
+        <span key={i} className="home-skel" style={{ display: 'block', height: tall ? 34 : 18, width: `${92 - i * 9}%` }} />
+      ))}
     </div>
   )
 }

@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { managedDocumentsApi as api } from '@/lib/api'
 import { formatDateTime } from '@/lib/format'
@@ -8,6 +8,8 @@ import { extractErrorMessages } from '@/lib/validation'
 import { ManagedDocumentChanges, ManagedDocumentState } from '@/types'
 import MessageDialog from '@/components/erp/MessageDialog'
 import { smallSecondaryBtnStyle, primaryBtnStyle } from '@/components/shared/ui'
+import AnchoredPopover from '@/components/shared/AnchoredPopover'
+import { Z } from '@/lib/theme'
 
 const smallBtn: React.CSSProperties = smallSecondaryBtnStyle
 
@@ -227,37 +229,35 @@ function WordIcon() {
   )
 }
 
-// A button that opens a small action menu. The menu is portalled to <body> with
-// fixed positioning so glass cards (backdrop-filter) and scrolling dialogs don't clip it.
+// A button that opens a small action menu. The menu is the shared AnchoredPopover (portaled, fixed): it opens above the
+// button when there is no room below (a quotation's Word button near the bottom of the screen was cut off, 2026-11-30)
+// and scrolls on a very short screen.
 function MenuButton({ label, title, disabled, items }: { label: string; title?: string; disabled: boolean; items: { label: string; hint: string; onClick: () => void }[] }) {
-  const [pos, setPos] = useState<{ top: number; left: number } | null>(null)
-  const toggle = (e: React.MouseEvent<HTMLButtonElement>) => {
-    if (pos) { setPos(null); return }
-    const r = e.currentTarget.getBoundingClientRect()
-    setPos({ top: r.bottom + 6, left: Math.min(r.left, window.innerWidth - 270) })
-  }
+  const [open, setOpen] = useState(false)
+  const anchor = useRef<HTMLButtonElement>(null)
   return (
     <>
-      <button type="button" onClick={toggle} disabled={disabled} title={title} style={wordBtn(disabled)}>
+      <button ref={anchor} type="button" onClick={() => setOpen((v) => !v)} disabled={disabled} title={title} aria-haspopup="menu" aria-expanded={open} style={wordBtn(disabled)}>
         <WordIcon />{label}<span style={{ fontSize: 10, marginLeft: 2 }}>▾</span>
       </button>
-      {pos && typeof document !== 'undefined' && createPortal(
-        <>
-          <div onClick={() => setPos(null)} style={{ position: 'fixed', inset: 0, zIndex: 9998 }} />
-          <div role="menu" style={{ position: 'fixed', top: pos.top, left: pos.left, zIndex: 9999, width: 260, padding: 6, borderRadius: 12, background: '#fff', border: '1px solid rgba(0,0,0,0.08)', boxShadow: '0 12px 32px rgba(0,0,0,0.16)' }}>
-            {items.map((it) => (
-              <button key={it.label} type="button" role="menuitem" onClick={() => { setPos(null); it.onClick() }}
-                style={{ display: 'block', width: '100%', textAlign: 'left', padding: '8px 12px', border: 'none', borderRadius: 8, background: 'transparent', cursor: 'pointer' }}
-                onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(0,0,0,0.05)' }}
-                onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent' }}>
-                <span style={{ display: 'block', fontSize: 13, fontWeight: 600, color: '#1f1108' }}>{it.label}</span>
-                {it.hint && <span style={{ display: 'block', fontSize: 11.5, color: '#78716c', marginTop: 2 }}>{it.hint}</span>}
-              </button>
-            ))}
-          </div>
-        </>,
+      {open && typeof document !== 'undefined' && createPortal(
+        <div onClick={() => setOpen(false)} style={{ position: 'fixed', inset: 0, zIndex: Z.popover - 1 }} />,
         document.body,
       )}
+      <AnchoredPopover anchorRef={anchor} open={open} maxHeight={360} minWidth={260}
+        style={{ width: 260, padding: 6, borderRadius: 12, background: '#fff', border: '1px solid rgba(0,0,0,0.08)', boxShadow: '0 12px 32px rgba(0,0,0,0.16)', overflowY: 'auto' }}>
+        <div role="menu">
+          {items.map((it) => (
+            <button key={it.label} type="button" role="menuitem" onClick={() => { setOpen(false); it.onClick() }}
+              style={{ display: 'block', width: '100%', textAlign: 'left', padding: '8px 12px', border: 'none', borderRadius: 8, background: 'transparent', cursor: 'pointer' }}
+              onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(0,0,0,0.05)' }}
+              onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent' }}>
+              <span style={{ display: 'block', fontSize: 13, fontWeight: 600, color: '#1f1108' }}>{it.label}</span>
+              {it.hint && <span style={{ display: 'block', fontSize: 11.5, color: '#78716c', marginTop: 2 }}>{it.hint}</span>}
+            </button>
+          ))}
+        </div>
+      </AnchoredPopover>
     </>
   )
 }

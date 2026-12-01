@@ -17,7 +17,7 @@ def test_every_event_needs_a_declared_permission():
             else:
                 assert spec["access"] in declared, f"{module}.{key} needs {spec['access']}, which is not declared"
             assert set(spec["default_channels"]) <= set(CHANNELS), f"{module}.{key}"
-            assert spec["kind"] in {"approval", "assignment", "reminder", "info"}, f"{module}.{key}"
+            assert spec["kind"] in {"approval", "assignment", "reminder", "info", "security"}, f"{module}.{key}"
 
 
 def test_catalog_lists_every_event():

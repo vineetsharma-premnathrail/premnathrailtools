@@ -1,0 +1,266 @@
+METHOD	PATH	CLASS	reason
+GET	/	PUBLIC	health check / root, no data
+GET	/api/v1/accounts/credit/customers/{customer_id}	OK-INTERNAL	_credit_viewer = Finance Credit Management view or Store Issues view (admins pass); _ensure_credit_customer limits a Store viewer to the open SO's customer / own releases / own plant (data scope)
+GET	/api/v1/accounts/credit/releases	OK-INTERNAL	_credit_viewer = Finance Credit Management view or Store Issues view (admins pass); Store viewers see only releases they requested
+POST	/api/v1/accounts/credit/releases	OK-INTERNAL	_credit_viewer = Finance Credit Management view or Store Issues view (admins pass); _ensure_credit_customer scope check; then central approval engine
+POST	/api/v1/accounts/credit/releases/{release_id}/withdraw	OK-INTERNAL	_credit_viewer = Finance Credit Management view or Store Issues view (admins pass); only the requester (or admin) may withdraw
+GET	/api/v1/accounts/receivables/meta	GAP-FIXED	was get_current_user only; now _receivables_viewer = view on Credit Management / Collections / Disputes or Store Issues (static labels, no data scope needed)
+GET	/api/v1/accounts/settings	OK-INTERNAL	module access (p2p/crm/hr override to tab View); values are the module's own limits/defaults that its forms read (Finance proof rules, Service approval banner); editing is separately gated. Owner decision open: tightening accounts/erp reads to Settings tab View would hide those values from the module forms
+PUT	/api/v1/accounts/settings	OK-INTERNAL	write gate is the settings_editor dependency: module access, then admin or explicit <module>:settings:edit grant (moved from the body into a dependency in phase 5)
+POST	/api/v1/accounts/settings/reset/{key}	OK-INTERNAL	write gate is the settings_editor dependency: module access, then admin or explicit <module>:settings:edit grant (moved from the body into a dependency in phase 5)
+GET	/api/v1/analytics/cockpit	OK-INTERNAL	body: admin, Partner or organization:cockpit:view; KPIs of modules the caller cannot open are restricted
+GET	/api/v1/approvals/decided	SELF-SERVICE	engine.decided_by_me: caller's own decisions
+GET	/api/v1/approvals/email	PUBLIC	email approval link: signed 72 h approval_mail token, confirm page, never GET-approve
+POST	/api/v1/approvals/email	PUBLIC	email approval link: signed 72 h approval_mail token, confirm page, never GET-approve
+GET	/api/v1/approvals/entity/{entity_type}/{entity_id}	OK-INTERNAL	_ensure_can_see_entity_approvals: party to the approval, or module view + record data scope
+GET	/api/v1/approvals/inbox	SELF-SERVICE	engine.inbox: caller's own pending steps
+GET	/api/v1/approvals/mine	SELF-SERVICE	engine.my_requests: caller's own requests
+POST	/api/v1/approvals/requests/{request_id}/cancel	OK-INTERNAL	engine.cancel: requester, admin or Cancel on the document's tab
+POST	/api/v1/approvals/requests/{request_id}/decide	OK-INTERNAL	engine.decide: only the named approver/delegate/escalation; admin is not an approver; four-eyes
+POST	/api/v1/approvals/requests/{request_id}/steps/{step_id}/reassign	OK-INTERNAL	engine.reassign_step: portal admin only, reason required, not own document
+GET	/api/v1/approvals/types	SELF-SERVICE	document-type labels only, for delegation pickers (no records)
+GET	/api/v1/assignee-rules/allowed	SELF-SERVICE	returns what the caller's own roles may pick in one Assign-to field; save is checked server-side
+POST	/api/v1/auth/app-lock/forgot	SELF-SERVICE	mails a temp password to the caller's own address only; resend throttled (429)
+POST	/api/v1/auth/app-lock/heartbeat	SELF-SERVICE	caller's own session idle timer
+POST	/api/v1/auth/app-lock/lock	SELF-SERVICE	locks caller's own session
+POST	/api/v1/auth/app-lock/set	SELF-SERVICE	caller's own app password (current password required to change)
+GET	/api/v1/auth/app-lock/status	SELF-SERVICE	caller's own sign-in session lock state
+POST	/api/v1/auth/app-lock/unlock	SELF-SERVICE	caller's own session; verifies caller's app password
+GET	/api/v1/auth/callback	PUBLIC	sign-in flow: Microsoft redirect/callback (signed state cookie), Teams/mobile token (verified Microsoft JWT), refresh (hashed refresh token), logout
+POST	/api/v1/auth/logout	PUBLIC	sign-in flow: Microsoft redirect/callback (signed state cookie), Teams/mobile token (verified Microsoft JWT), refresh (hashed refresh token), logout
+GET	/api/v1/auth/me	SELF-SERVICE	caller's own profile and access
+GET	/api/v1/auth/microsoft-login	PUBLIC	sign-in flow: Microsoft redirect/callback (signed state cookie), Teams/mobile token (verified Microsoft JWT), refresh (hashed refresh token), logout
+POST	/api/v1/auth/refresh	PUBLIC	sign-in flow: Microsoft redirect/callback (signed state cookie), Teams/mobile token (verified Microsoft JWT), refresh (hashed refresh token), logout
+POST	/api/v1/auth/teams-exchange	PUBLIC	sign-in flow: Microsoft redirect/callback (signed state cookie), Teams/mobile token (verified Microsoft JWT), refresh (hashed refresh token), logout
+POST	/api/v1/auth/teams-token	PUBLIC	sign-in flow: Microsoft redirect/callback (signed state cookie), Teams/mobile token (verified Microsoft JWT), refresh (hashed refresh token), logout
+GET	/api/v1/crm/documents/{document_id}/content	OK-INTERNAL	_ensure_can_open: CRM documents child view + ensure_parent_in_scope; TOR-shared docs need CRM or R&D app + scope / requirement access
+GET	/api/v1/crm/documents/{document_id}/download-url	OK-INTERNAL	same _ensure_can_open as /content
+GET	/api/v1/crm/documents/{document_id}/shared-content	PUBLIC-TOKEN	class 'public' in the inventory: signed, document-scoped, time-limited share token (verify_document_share_token); not changed
+GET	/api/v1/desktop-app	OK-INTERNAL	installer details: any signed-in employee may see them (company app, no business data)
+POST	/api/v1/desktop-app/complete	OK-INTERNAL	_admin dependency: portal admin only
+GET	/api/v1/desktop-app/download-link	OK-INTERNAL	any signed-in employee may download the company Windows app; 1-hour SharePoint link
+POST	/api/v1/desktop-app/upload-session	OK-INTERNAL	_admin dependency: portal admin only
+GET	/api/v1/erp/settings	OK-INTERNAL	module access (p2p/crm/hr override to tab View); values are the module's own limits/defaults that its forms read (Finance proof rules, Service approval banner); editing is separately gated. Owner decision open: tightening accounts/erp reads to Settings tab View would hide those values from the module forms
+PUT	/api/v1/erp/settings	OK-INTERNAL	write gate is the settings_editor dependency: module access, then admin or explicit <module>:settings:edit grant (moved from the body into a dependency in phase 5)
+POST	/api/v1/erp/settings/reset/{key}	OK-INTERNAL	write gate is the settings_editor dependency: module access, then admin or explicit <module>:settings:edit grant (moved from the body into a dependency in phase 5)
+POST	/api/v1/feedback	SELF-SERVICE	any employee may send feedback; author forced to caller; message max 4000; reading is admin-only
+GET	/api/v1/home/summary	SELF-SERVICE	caller's own data / each card gated by its own tab (Phase 5 review)
+GET	/api/v1/managed-documents/{entity_type}/{entity_id}	OK-INTERNAL	_target: module access + adapter view grant + adapter load() record scope
+POST	/api/v1/managed-documents/{entity_type}/{entity_id}	OK-INTERNAL	_target(modify): module access + adapter edit grant + load() record scope
+GET	/api/v1/managed-documents/{entity_type}/{entity_id}/changes	OK-INTERNAL	_target: module access + adapter view grant + adapter load() record scope
+GET	/api/v1/managed-documents/{entity_type}/{entity_id}/docx	OK-INTERNAL	_target: module access + adapter view grant + adapter load() record scope
+POST	/api/v1/managed-documents/{entity_type}/{entity_id}/edit	OK-INTERNAL	_target(modify): module access + adapter edit grant + load() record scope
+POST	/api/v1/managed-documents/{entity_type}/{entity_id}/upload	OK-INTERNAL	_target(modify): module access + adapter edit grant + load() record scope; .docx and 25 MB checked
+GET	/api/v1/mobile-app/latest	OK-INTERNAL	latest active Android version: any signed-in employee / the app
+GET	/api/v1/mobile-app/releases/{release_id}/download	OK-INTERNAL	any employee gets active versions (rate limited per user); withdrawn versions admin only
+GET	/api/v1/modules	SELF-SERVICE	module registry (labels/icons) used to render pickers; inactive modules hidden from non-admins; writes are admin-only
+GET	/api/v1/notifications	SELF-SERVICE	filtered by Notification.user_id == caller
+PATCH	/api/v1/notifications/preferences	SELF-SERVICE	caller's own bell/Teams preference
+PATCH	/api/v1/notifications/read-all	SELF-SERVICE	updates only caller's rows
+GET	/api/v1/notifications/unread-count	SELF-SERVICE	filtered by Notification.user_id == caller
+PATCH	/api/v1/notifications/{notification_id}/read	SELF-SERVICE	matches id AND user_id == caller; others' ids match nothing
+GET	/api/v1/organization/branches	OK-INTERNAL	_branch_reader dependency: Branches/Users View, or Store/Procurement access (picker)
+GET	/api/v1/organization/branches/{branch_id}/user-assignments	OK-INTERNAL	_assignment_access('view') dependency: Branches > Plant > Users or Users > Assignments feature
+POST	/api/v1/organization/branches/{branch_id}/user-assignments	OK-INTERNAL	_assignment_access('edit') dependency + no self / admin-target assignment
+DELETE	/api/v1/organization/branches/{branch_id}/user-assignments/{assignment_id}	OK-INTERNAL	_assignment_access('edit') dependency + no self / admin-target assignment
+PATCH	/api/v1/organization/branches/{branch_id}/user-assignments/{assignment_id}	OK-INTERNAL	_assignment_access('edit') dependency + no self / admin-target assignment
+GET	/api/v1/organization/cost-centers	OK-INTERNAL	_cost_center_reader dependency: Organization > Branches View or Finance access (picker)
+GET	/api/v1/organization/delegations	OK-INTERNAL	body: Organization > Delegations View
+POST	/api/v1/organization/delegations	OK-INTERNAL	own approvals: any employee (self-service); someone else's needs Delegations > Create; cannot name self delegate of another's
+GET	/api/v1/organization/delegations/mine	SELF-SERVICE	only delegations where caller is delegator or delegate
+POST	/api/v1/organization/delegations/{delegation_id}/end	OK-INTERNAL	body: delegator, creator, or Delegations > Edit
+GET	/api/v1/organization/departments	OK-INTERNAL	_department_reader dependency: Department/Branches/Users View, or Store access (picker)
+POST	/api/v1/organization/grc/review-lines/{line_id}/decide	OK-INTERNAL	grc.decide_line: assigned reviewer or Access Reviews editor; never own line; revoke needs reason
+GET	/api/v1/organization/grc/reviews/my-lines	SELF-SERVICE	lines where reviewer_id == caller (a manager recertifies own reports)
+GET	/api/v1/p2p/approval-flow	SELF-SERVICE	read-only 'who approves what' card for the New PR form: needs Procurement app (p2p or purchase) via _procurement_user; shows approver names only, no money or records, so no row scope; the Settings tab itself stays behind Settings view
+GET	/api/v1/p2p/buyer-responsibility	OK-INTERNAL	_viewer = Procurement Settings view
+PUT	/api/v1/p2p/buyer-responsibility	OK-INTERNAL	_editor = Settings view + can_edit_settings; versioned + audited
+GET	/api/v1/p2p/info-records	OK-INTERNAL	_lookup (Vendors/RFQ/PO view or Purchase desk) + Vendors>Item Rates feature view; rates masked by mask_for (sees_prices_strict on vendors/rfq/purchase_orders)
+GET	/api/v1/p2p/info-records/default-price	OK-INTERNAL	_lookup; unit_price masked by mask_for; vendor/item master is shared (no row scope)
+GET	/api/v1/p2p/info-records/for-item	OK-INTERNAL	_lookup; rates masked by mask_for; source list carries no money
+GET	/api/v1/p2p/info-records/item-overview	OK-INTERNAL	_lookup; rates masked by mask_for
+GET	/api/v1/p2p/info-records/price-history	OK-INTERNAL	_lookup; price rows masked by mask_for
+GET	/api/v1/p2p/info-records/source-list	OK-INTERNAL	_lookup + Vendors>Item Rates feature view; no money fields
+DELETE	/api/v1/p2p/info-records/source-list/{entry_id}	OK-INTERNAL	inline: ensure_can_delete (Vendors delete scope) + Vendors>Item Rates delete feature; audited
+GET	/api/v1/p2p/my-lines	OK-INTERNAL	inline: PR tab view + my_lines feature view + scope_prs; other buyers' lines need 'All buyers' lines'; no prices
+GET	/api/v1/p2p/po-desk/handoffs/{handoff_id}	OK-INTERNAL	_desk('view') = view on Procurement > Purchase Orders + requisition data scope (pr_scope_expr / ensure_pr_in_scope: Create holders read all) + mask_for (merged into Purchase Orders 2026-11-27)
+GET	/api/v1/p2p/po-desk/handoffs/{handoff_id}/documents/{shared_id}/content	OK-INTERNAL	Purchase Orders view + 'Vendor papers sent to Accounts' section (or RFQ view + Vendors > Documents) + requisition scope, decided before any lookup + mask_for (merged 2026-11-27)
+POST	/api/v1/p2p/po-desk/handoffs/{handoff_id}/papers-checked	OK-INTERNAL	_desk('create') = Create on Procurement > Purchase Orders (the tick decides) + hand-off checks (new vendor, not withdrawn) + separation of duties (the chooser cannot check) (merged 2026-11-27)
+POST	/api/v1/p2p/po-desk/handoffs/{handoff_id}/upload-po	OK-INTERNAL	_desk('create') + Submit on Purchase Orders + PO document create (as the buyer's Upload PO) + RFQ hand-off checks + separation of duties (merged 2026-11-27)
+POST	/api/v1/p2p/po-desk/purchase-orders/{po_id}/close	OK-INTERNAL	_desk('edit') = Edit on Procurement > Purchase Orders; an Accounts PO skips the data scope only for Create holders (is_po_maker), anyone else needs the PO in their own scope; separation of duties (the chooser cannot close) (merged 2026-11-27)
+POST	/api/v1/p2p/po-desk/purchase-orders/{po_id}/move-to-grn	OK-INTERNAL	_desk('edit') = Edit on Procurement > Purchase Orders; an Accounts PO skips the data scope only for Create holders (is_po_maker), anyone else needs the PO in their own scope; separation of duties (the chooser cannot move-to-grn) (merged 2026-11-27)
+GET	/api/v1/p2p/po-desk/queue	OK-INTERNAL	_desk('view') = view on Procurement > Purchase Orders + requisition data scope (pr_scope_expr / ensure_pr_in_scope: Create holders read all) + mask_for (merged into Purchase Orders 2026-11-27)
+GET	/api/v1/p2p/pre-po-receipts/by-po/{po_id}	OK-INTERNAL	_p2p_tab(purchase_orders, view) + ensure_in_scope(PO); unit_rate masked
+GET	/api/v1/p2p/pre-po-receipts/pending	OK-INTERNAL	_p2p_tab(purchase_orders, view); buyers see every plant by design (documented); unit_rate masked
+POST	/api/v1/p2p/pre-po-receipts/{receipt_id}/attachments	OK-INTERNAL	_p2p_tab(purchase_orders, view) + inline Create/Edit on PO tab + _ensure_receipt_access (Store plant scope or PO scope)
+GET	/api/v1/p2p/pre-po-receipts/{receipt_id}/attachments/{attachment_id}/content	OK-INTERNAL	_p2p_tab(purchase_orders, view) + _ensure_receipt_access (Store plant scope or PO scope)
+POST	/api/v1/p2p/pre-po-receipts/{receipt_id}/create-requisition	OK-INTERNAL	_p2p_tab(purchase_orders, create) + assignee_rules buyer rule
+GET	/api/v1/p2p/purpose-rules	OK-INTERNAL	_viewer = Procurement Settings view
+PUT	/api/v1/p2p/purpose-rules/{purpose}	OK-INTERNAL	_editor = Settings view + can_edit_settings; audited
+POST	/api/v1/p2p/purpose-rules/{purpose}/reset	OK-INTERNAL	_editor = Settings view + can_edit_settings; audited
+GET	/api/v1/p2p/requests	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+GET	/api/v1/p2p/requests/approver-flags	SELF-SERVICE	caller's own data / each card gated by its own tab (Phase 5 review)
+GET	/api/v1/p2p/requests/by-po/{po_id}	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+GET	/api/v1/p2p/requests/export	GAP-FIXED	gate (PR/PO view + PR export) and scope_prs were present; 'PO Value' column was unmasked -> now blank unless sees_prices (Purchase Requisitions or PO tab Prices switch)
+GET	/api/v1/p2p/requests/meta	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+GET	/api/v1/p2p/requests/projects	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+DELETE	/api/v1/p2p/requests/{pr_id}	SELF-SERVICE	caller's own data / each card gated by its own tab (Phase 5 review)
+GET	/api/v1/p2p/requests/{pr_id}	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+PATCH	/api/v1/p2p/requests/{pr_id}	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+PUT	/api/v1/p2p/requests/{pr_id}	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+POST	/api/v1/p2p/requests/{pr_id}/approve	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+POST	/api/v1/p2p/requests/{pr_id}/approve-po	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+POST	/api/v1/p2p/requests/{pr_id}/assign-buyer	FIXED	Procurement Edit-scope check (_may_work_others_pr) + inactive buyer refused (Phase 5 gaps fix)
+POST	/api/v1/p2p/requests/{pr_id}/attachments	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+DELETE	/api/v1/p2p/requests/{pr_id}/attachments/{attachment_id}	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+GET	/api/v1/p2p/requests/{pr_id}/attachments/{attachment_id}/content	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+GET	/api/v1/p2p/requests/{pr_id}/attachments/{attachment_id}/preview	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+GET	/api/v1/p2p/requests/{pr_id}/audit	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+GET	/api/v1/p2p/requests/{pr_id}/audit/{log_id}/document	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+POST	/api/v1/p2p/requests/{pr_id}/cancel	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+POST	/api/v1/p2p/requests/{pr_id}/close	FIXED	Procurement Edit-scope check (_may_work_others_pr) added (Phase 5 gaps fix)
+POST	/api/v1/p2p/requests/{pr_id}/items/{item_id}/issue-from-stock	FIXED	ensure_location_allowed store data-scope check added (Phase 5 gaps fix)
+POST	/api/v1/p2p/requests/{pr_id}/items/{item_id}/send-to-procurement	FIXED	Procurement Edit-scope check or the line's buyer (Phase 5 gaps fix)
+GET	/api/v1/p2p/requests/{pr_id}/items/{item_id}/stock-check	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+POST	/api/v1/p2p/requests/{pr_id}/lines/{item_id}/reassign-buyer	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+POST	/api/v1/p2p/requests/{pr_id}/lines/{item_id}/short-close	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+POST	/api/v1/p2p/requests/{pr_id}/reject	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+POST	/api/v1/p2p/requests/{pr_id}/submit	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+GET	/api/v1/p2p/requests/{pr_id}/tracker	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+GET	/api/v1/p2p/rfqs	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+POST	/api/v1/p2p/rfqs	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+GET	/api/v1/p2p/rfqs/{rfq_id}	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+PATCH	/api/v1/p2p/rfqs/{rfq_id}	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+POST	/api/v1/p2p/rfqs/{rfq_id}/attachments	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+DELETE	/api/v1/p2p/rfqs/{rfq_id}/attachments/{attachment_id}	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+PATCH	/api/v1/p2p/rfqs/{rfq_id}/attachments/{attachment_id}	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+GET	/api/v1/p2p/rfqs/{rfq_id}/attachments/{attachment_id}/content	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+GET	/api/v1/p2p/rfqs/{rfq_id}/attachments/{attachment_id}/preview	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+POST	/api/v1/p2p/rfqs/{rfq_id}/awards	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+POST	/api/v1/p2p/rfqs/{rfq_id}/back-to-quotes	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+GET	/api/v1/p2p/rfqs/{rfq_id}/comparison	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+GET	/api/v1/p2p/rfqs/{rfq_id}/comparison/export	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+POST	/api/v1/p2p/rfqs/{rfq_id}/handoffs/{handoff_id}/resend-mail	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+GET	/api/v1/p2p/rfqs/{rfq_id}/invites	FIXED	vendor_quotes:view gate + quoted_price masked without the RFQ prices switch (Phase 5 gaps fix)
+PUT	/api/v1/p2p/rfqs/{rfq_id}/invites	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+POST	/api/v1/p2p/rfqs/{rfq_id}/invites/add	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+POST	/api/v1/p2p/rfqs/{rfq_id}/invites/remind	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+POST	/api/v1/p2p/rfqs/{rfq_id}/invites/send	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+POST	/api/v1/p2p/rfqs/{rfq_id}/invites/{invite_id}/resend	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+GET	/api/v1/p2p/rfqs/{rfq_id}/line-quotations	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+POST	/api/v1/p2p/rfqs/{rfq_id}/line-quotations	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+PUT	/api/v1/p2p/rfqs/{rfq_id}/line-quotations/{vq_id}	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+GET	/api/v1/p2p/rfqs/{rfq_id}/line-quotations/{vq_id}/files	FIXED	vendor_quotes:view gate added (Phase 5 gaps fix)
+POST	/api/v1/p2p/rfqs/{rfq_id}/line-quotations/{vq_id}/files	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+PATCH	/api/v1/p2p/rfqs/{rfq_id}/lines	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+PUT	/api/v1/p2p/rfqs/{rfq_id}/notify-people	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+PATCH	/api/v1/p2p/rfqs/{rfq_id}/po-draft/{po_id}	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+PATCH	/api/v1/p2p/rfqs/{rfq_id}/po-draft/{po_id}/details	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+POST	/api/v1/p2p/rfqs/{rfq_id}/po-draft/{po_id}/discard	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+POST	/api/v1/p2p/rfqs/{rfq_id}/po-draft/{po_id}/document	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+GET	/api/v1/p2p/rfqs/{rfq_id}/po-draft/{po_id}/document/content	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+POST	/api/v1/p2p/rfqs/{rfq_id}/po-draft/{po_id}/submit	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+GET	/api/v1/p2p/rfqs/{rfq_id}/reopen-requests	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+POST	/api/v1/p2p/rfqs/{rfq_id}/reopen-requests	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+POST	/api/v1/p2p/rfqs/{rfq_id}/reopen-requests/{request_id}/withdraw	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+POST	/api/v1/p2p/rfqs/{rfq_id}/select-vendor-quotation	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+POST	/api/v1/p2p/rfqs/{rfq_id}/send-to-accounts	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+GET	/api/v1/p2p/rfqs/{rfq_id}/send-to-accounts/preview	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+GET	/api/v1/p2p/rfqs/{rfq_id}/split-proposal	FIXED	unit_price/total_value masked without the PO prices switch (Phase 5 gaps fix)
+POST	/api/v1/p2p/rfqs/{rfq_id}/start-commercial-evaluation	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+POST	/api/v1/p2p/rfqs/{rfq_id}/start-technical-evaluation	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+POST	/api/v1/p2p/rfqs/{rfq_id}/submit	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+POST	/api/v1/p2p/rfqs/{rfq_id}/upload-po	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+GET	/api/v1/p2p/rfqs/{rfq_id}/vendor-quotations	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+POST	/api/v1/p2p/rfqs/{rfq_id}/vendor-quotations	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+PATCH	/api/v1/p2p/rfqs/{rfq_id}/vendor-quotations/{vq_id}	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+POST	/api/v1/p2p/rfqs/{rfq_id}/vendor-quotations/{vq_id}/commercial-evaluation	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+POST	/api/v1/p2p/rfqs/{rfq_id}/vendor-quotations/{vq_id}/technical-evaluation	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+GET	/api/v1/p2p/settings	OK-INTERNAL	module access (p2p/crm/hr override to tab View); values are the module's own limits/defaults that its forms read (Finance proof rules, Service approval banner); editing is separately gated. Owner decision open: tightening accounts/erp reads to Settings tab View would hide those values from the module forms
+PUT	/api/v1/p2p/settings	OK-INTERNAL	write gate is the settings_editor dependency: module access, then admin or explicit <module>:settings:edit grant (moved from the body into a dependency in phase 5)
+POST	/api/v1/p2p/settings/reset/{key}	OK-INTERNAL	write gate is the settings_editor dependency: module access, then admin or explicit <module>:settings:edit grant (moved from the body into a dependency in phase 5)
+GET	/api/v1/p2p/tally-po-import/{po_id}/document/content	OK-INTERNAL	inline: PO tab view + po_document feature view + ensure_in_scope(PO)
+GET	/api/v1/p2p/vendors	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+GET	/api/v1/p2p/vendors/for-item	FIXED	item rates kept only for View+Prices on Vendors/RFQ/PO, fail-closed (Phase 5 gaps fix)
+GET	/api/v1/p2p/vendors/meta	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+GET	/api/v1/p2p/vendors/{vendor_id}	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+GET	/api/v1/p2p/vendors/{vendor_id}/catalog	FIXED	item rates kept only for View+Prices on Vendors/RFQ/PO, fail-closed (Phase 5 gaps fix)
+DELETE	/api/v1/p2p/vendors/{vendor_id}/documents/{doc_id}	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+GET	/api/v1/pm-ongoing/departments/{department_id}/people	FIXED	added _require_task_participant + role assign-rule filter (_pickable)
+DELETE	/api/v1/pm-ongoing/files/{document_id}	OK-INTERNAL	uploader or admin only; task_files.delete feature for project-workspace roles; closed tasks keep files
+GET	/api/v1/pm-ongoing/files/{document_id}/content	OK-INTERNAL	_require_see (+ _require_sees_task for sub-task files); task_files.export feature for project-workspace roles
+GET	/api/v1/pm-ongoing/my	SELF-SERVICE	returns only milestones the caller owns, holds a sub-task on, or created; no other user's data
+GET	/api/v1/pm-ongoing/people	FIXED	added _require_task_participant (PM role/management/head/PM/owner/creator/holder) + role assign-rule filter (_pickable)
+DELETE	/api/v1/pm-ongoing/subtasks/{subtask_id}	OK-INTERNAL	creator or task holder; tasks.delete|task_checklist.delete feature for project-workspace roles
+PATCH	/api/v1/pm-ongoing/subtasks/{subtask_id}	OK-INTERNAL	creator (assignee/collaborator: status only); tasks.edit feature for project-workspace roles; assign-to rule
+GET	/api/v1/pm-ongoing/subtasks/{subtask_id}/activity	OK-INTERNAL	_require_see + _require_sees_task (creator/assignee/collaborator); feature views for project-workspace roles
+POST	/api/v1/pm-ongoing/subtasks/{subtask_id}/files	OK-INTERNAL	_require_sees_task + _require_writer; task_files.create feature
+POST	/api/v1/pm-ongoing/subtasks/{subtask_id}/remarks	OK-INTERNAL	_require_sees_task + _require_writer; task_comments.create feature
+POST	/api/v1/pm-ongoing/subtasks/{subtask_id}/status	OK-INTERNAL	holder/owner/can_manage; tasks.edit|task_checklist.edit feature for project-workspace roles
+POST	/api/v1/pm-ongoing/subtasks/{subtask_id}/subtasks	OK-INTERNAL	task holder/owner/can_manage; task_checklist.create feature for project-workspace roles
+GET	/api/v1/pm-ongoing/tasks/{task_id}	OK-INTERNAL	record role (owner, sub-task holder, creator, can_manage) else 403
+GET	/api/v1/pm-ongoing/tasks/{task_id}/activity	OK-INTERNAL	_require_see (owner/holder/creator/manage); task_comments/files/log view features for project-workspace roles
+POST	/api/v1/pm-ongoing/tasks/{task_id}/files	OK-INTERNAL	_require_writer; task_files.create feature for project-workspace roles
+POST	/api/v1/pm-ongoing/tasks/{task_id}/remarks	OK-INTERNAL	_require_writer (manage/owner/holder); task_comments.create feature for project-workspace roles
+POST	/api/v1/pm-ongoing/tasks/{task_id}/status	OK-INTERNAL	owner/PM for start|done, creator for reopen|cancel; milestone_status feature action for project-workspace roles
+POST	/api/v1/pm-ongoing/tasks/{task_id}/subtasks	OK-INTERNAL	owner or can_manage; tasks.create feature for project-workspace roles; assign-to rule
+GET	/api/v1/pm-work/department/milestones	OK-INTERNAL	_work_access(department_work,view); apply_scope + head-of-department check (_scoped_department_ids)
+GET	/api/v1/pm-work/department/projects	OK-INTERNAL	_work_access(my_tasks|department_work,view); rows from _my_milestones: apply_scope + lead/member role
+GET	/api/v1/pm-work/department/tasks	OK-INTERNAL	_work_access(department_work,view); only WBS the caller leads (apply_scope)
+GET	/api/v1/pm-work/department/workload	OK-INTERNAL	_work_access(department_work,view); built on department_tasks (scoped)
+GET	/api/v1/pm-work/departments/{department_id}/people	OK-INTERNAL	_work_access(department_work,view); admin/management, head of that department or its WBS lead only; assign-to rule filter
+DELETE	/api/v1/pm-work/files/{document_id}	FIXED	added ensure_can_delete(projects:documents:delete + uploader) for project-level documents; task/WBS/chat files keep _work_access(edit) + _require_view_doc + uploader/admin
+GET	/api/v1/pm-work/files/{document_id}/content	OK-INTERNAL	_work_access(my_tasks|department_work,view); _require_view_doc: parent WBS/task/chat in scope + role, or Documents view + project scope
+GET	/api/v1/pm-work/me	OK-INTERNAL	_work_access(my_tasks|department_work,view); returns only the caller's own counts and the departments they head
+GET	/api/v1/pm-work/milestones/{milestone_id}	OK-INTERNAL	_work_access(my_tasks|department_work,view); ensure_in_scope(WBS) + _require_view_milestone role
+GET	/api/v1/pm-work/milestones/{milestone_id}/breakdown	OK-INTERNAL	_work_access(department_work,view); ensure_in_scope(WBS) + lead/manage role only
+POST	/api/v1/pm-work/milestones/{milestone_id}/files	OK-INTERNAL	_work_access(department_work,edit); ensure_in_scope(WBS) + require_head
+GET	/api/v1/pm-work/milestones/{milestone_id}/messages	OK-INTERNAL	_work_access(my_tasks|department_work,view); ensure_in_scope(WBS) + _require_view_milestone
+POST	/api/v1/pm-work/milestones/{milestone_id}/messages	OK-INTERNAL	_work_access(my_tasks|department_work,edit); ensure_in_scope(WBS) + _require_view_milestone
+POST	/api/v1/pm-work/milestones/{milestone_id}/my-tasks	OK-INTERNAL	_work_access(my_tasks,edit); ensure_in_scope(WBS) + caller must be on the WBS team or lead
+POST	/api/v1/pm-work/milestones/{milestone_id}/submit	OK-INTERNAL	_work_access(department_work,edit); ensure_in_scope(WBS) + require_head; acceptance goes through the central approval engine
+POST	/api/v1/pm-work/milestones/{milestone_id}/tasks	OK-INTERNAL	_work_access(department_work,edit); ensure_in_scope(WBS) + require_head + project active
+PUT	/api/v1/pm-work/milestones/{milestone_id}/team	OK-INTERNAL	_work_access(department_work,edit); ensure_in_scope(WBS) + lead or can_manage
+GET	/api/v1/pm-work/my-tasks	OK-INTERNAL	_work_access(my_tasks,view); lists only tasks assigned to the caller
+DELETE	/api/v1/pm-work/subtasks/{subtask_id}	OK-INTERNAL	_work_access(my_tasks,edit); ensure_in_scope(parent task) + assignee only
+PATCH	/api/v1/pm-work/subtasks/{subtask_id}	OK-INTERNAL	_work_access(my_tasks,edit); ensure_in_scope(parent task) + assignee only
+DELETE	/api/v1/pm-work/tasks/{task_id}	OK-INTERNAL	_work_access(department_work,edit); ensure_in_scope(task) + require_head
+GET	/api/v1/pm-work/tasks/{task_id}	OK-INTERNAL	_work_access(my_tasks|department_work,view); ensure_in_scope(task) + _require_view_task (assignee/lead/manage/mentioned)
+PATCH	/api/v1/pm-work/tasks/{task_id}	OK-INTERNAL	_work_access(department_work,edit); ensure_in_scope(task) + require_head
+POST	/api/v1/pm-work/tasks/{task_id}/block	OK-INTERNAL	_work_access(my_tasks,edit); ensure_in_scope(task) + assignee only
+POST	/api/v1/pm-work/tasks/{task_id}/cancel	OK-INTERNAL	_work_access(department_work,edit); ensure_in_scope(task) + require_head
+POST	/api/v1/pm-work/tasks/{task_id}/comments	OK-INTERNAL	_work_access(my_tasks|department_work,edit); ensure_in_scope(task) + _require_view_task
+POST	/api/v1/pm-work/tasks/{task_id}/complete	OK-INTERNAL	_work_access(my_tasks,edit); ensure_in_scope(task) + assignee only
+POST	/api/v1/pm-work/tasks/{task_id}/files	OK-INTERNAL	_work_access(my_tasks|department_work,edit); ensure_in_scope(task) + _require_view_task
+POST	/api/v1/pm-work/tasks/{task_id}/reopen	OK-INTERNAL	_work_access(department_work,edit); ensure_in_scope(task) + require_head
+POST	/api/v1/pm-work/tasks/{task_id}/start	OK-INTERNAL	_work_access(my_tasks,edit); ensure_in_scope(task) + assignee only
+POST	/api/v1/pm-work/tasks/{task_id}/subtasks	OK-INTERNAL	_work_access(my_tasks,edit); ensure_in_scope(task) + assignee only
+POST	/api/v1/pm-work/tasks/{task_id}/time	OK-INTERNAL	_work_access(my_tasks,edit); ensure_in_scope(task) + assignee only (own time)
+POST	/api/v1/pm-work/tasks/{task_id}/unblock	OK-INTERNAL	_work_access(my_tasks|department_work,edit); ensure_in_scope(task) + assignee or require_head
+DELETE	/api/v1/pm-work/time/{log_id}	OK-INTERNAL	_work_access(my_tasks,edit); own entry or admin + ensure_in_scope(task)
+POST	/api/v1/presence/heartbeat	OK-INTERNAL	_visible_record: Service/Projects app + record data scope; only sr/project keys
+GET	/api/v1/presence/{resource_type}/{resource_id}	OK-INTERNAL	_visible_record: Service/Projects app + record data scope (in_scope)
+GET	/api/v1/production/ecm/change-notices/{ecn_id}/affected-orders	GAP-FIXED	was 'any Production or Design app'; now Design Change Notices view (+ ensure_in_scope on the ECN) or Production Work Orders view (work orders filtered by Production data scope)
+GET	/api/v1/refs/{ref}	OK-INTERNAL	decodes a signed link only (proves it was not edited); the record's own API checks permission and scope
+GET	/api/v1/reports/{module}	OK-INTERNAL	filters reports by can_perform(view) per tab; 403 when none; money/people columns removed by access_flags
+POST	/api/v1/reports/{module}/dashboard/{page}	OK-INTERNAL	dashboards.build: tab View, money/management switches, viewer data scope
+GET	/api/v1/reports/{module}/dashboard/{page}/export	OK-INTERNAL	dashboards.build(export=True): tab View + Export, scope, audited
+GET	/api/v1/reports/{module}/{report}	OK-INTERNAL	engine.prepare: tab View, money/management switches, data scope
+GET	/api/v1/reports/{module}/{report}/export	OK-INTERNAL	engine.prepare(export=True): tab View + Export, scope, audited
+GET	/api/v1/reports/{module}/{report}/options/{filter_key}	OK-INTERNAL	engine.prepare: tab View + scoped lookup, max 50
+DELETE	/api/v1/sales/{path:path}	PUBLIC	retired Sales module: answers 410 Gone, no data
+GET	/api/v1/sales/{path:path}	PUBLIC	retired Sales module: answers 410 Gone, no data
+PATCH	/api/v1/sales/{path:path}	PUBLIC	retired Sales module: answers 410 Gone, no data
+POST	/api/v1/sales/{path:path}	PUBLIC	retired Sales module: answers 410 Gone, no data
+PUT	/api/v1/sales/{path:path}	PUBLIC	retired Sales module: answers 410 Gone, no data
+GET	/api/v1/store/bin-stock	OK-INTERNAL	_stock_or_bins_viewer (Store Stock or Bins view) + plant scope via visible_location_ids / ensure_location_allowed; no prices
+GET	/api/v1/store/bin-stock/moves	OK-INTERNAL	_stock_or_bins_viewer + plant scope filter on location
+GET	/api/v1/store/material-returns/{return_id}	OK-INTERNAL	inline: named approver/engine party, else Store Returns view + ensure_in_scope (plant data scope)
+POST	/api/v1/store/material-returns/{return_id}/approve	OK-INTERNAL	decided only by a named approver/delegate (engine.decide or legacy step approver); admin never; four-eyes (requester cannot approve)
+POST	/api/v1/store/material-returns/{return_id}/reject	OK-INTERNAL	same as approve: named approver only; reason required
+GET	/api/v1/store/stock-adjustments/approvers	OK-INTERNAL	inline: Store Adjustments Create or Physical Count Submit; returns names/emails of approvers only
+GET	/api/v1/store/uoms	SELF-SERVICE	unit-of-measure master (code + label only); open to any signed-in user because PR requesters hold no Store app; create/edit/delete keep Store > Units of Measure grants; no row scope applies to a shared master
+GET	/api/v1/typing-assist/similar	OK-INTERNAL	service.ensure_kind_allowed: same permission and data scope as the module's own list; limit capped
+GET	/api/v1/typing-assist/vocabulary	OK-INTERNAL	service adds each source only when caller may view that module (tab View + data scope)
+GET	/api/v1/users/directory	OK-INTERNAL	deliberate employee directory for pickers: id, name, email, department, designation, plant, manager flags only (no phone, roles, permissions); active users only
+GET	/health	PUBLIC	health check / root, no data

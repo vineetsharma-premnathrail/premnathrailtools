@@ -104,8 +104,16 @@ def _not_found(e: LookupError):
 
 # ── Meta ─────────────────────────────────────────────────────────────────
 
+def _receivables_viewer(user: User = Depends(get_current_user)) -> User:
+    """The labels lookup is for people who open a receivables screen: 'View' on Credit Management, Collections or
+    Disputes (or Store › Issues, which reads the credit position)."""
+    if is_admin_user(user) or any(can_view_tab(user, "accounts", t) for t in ("credit_management", "collections", "disputes")):
+        return user
+    return _credit_viewer(user)
+
+
 @router.get("/receivables/meta")
-async def receivables_meta(_user: User = Depends(get_current_user)):
+async def receivables_meta(_user: User = Depends(_receivables_viewer)):
     return {"credit_checkpoints": CREDIT_CHECKPOINTS, "note_types": COLLECTION_NOTE_TYPES,
             "dispute_reasons": DISPUTE_REASONS, "dispute_statuses": DISPUTE_STATUSES}
 

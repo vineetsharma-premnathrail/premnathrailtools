@@ -60,6 +60,12 @@ const config: TourConfig = {
       required: true,
     },
     {
+      target: 'rfq-new-copy',
+      title: 'Copy people',
+      purpose: 'Optional. People of any department who should know about this RFQ. When it is sent they get a notification (bell, email and Teams) and can open it to read; they never approve anything.',
+      after: 'The vendors’ email never lists them. You can change the list later from the RFQ page.',
+    },
+    {
       target: 'rfq-new-save',
       title: 'Send RFQ',
       purpose: 'Checks every required field, saves the RFQ, emails it to every picked vendor and locks it.',

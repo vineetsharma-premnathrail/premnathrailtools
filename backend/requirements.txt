@@ -1,14 +1,14 @@
 fastapi==0.165.0
 starlette==1.10.0  # DEP-5: 0.38.6 had 7 advisories; fastapi 0.165 needs starlette>=1.6
 anyio==4.16.0  # starlette dependency; 4.13.0 had PYSEC-2026-4024/4025
-cryptography==50.0.2  # via python-jose/msal; 44.0.3 had 10 advisories
+cryptography==50.0.2  # via PyJWT[crypto]/msal; 44.0.3 had 10 advisories
 uvicorn[standard]==0.30.6
 pydantic==2.12.5
 pydantic-settings==2.7.1
 sqlalchemy==2.0.41
 psycopg[binary]>=3.2.10
 alembic==1.18.1
-python-jose[cryptography]==3.4.0
+PyJWT[crypto]==2.13.0  # replaces python-jose (and its ecdsa dependency): open advisories; msal also needs PyJWT[crypto]<3
 msal==1.39.0
 httpx==0.28.1
 python-multipart==0.0.34

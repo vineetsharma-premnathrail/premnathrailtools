@@ -4,9 +4,10 @@
 // to that record's page. Page URLs carry signed refs (lib/recordRef), so the link is built from the
 // `<key>_ref` the API sends next to the id; when the response has no ref the text stays plain (never a crash).
 // The click does not reach the row (a clickable row keeps working), and ctrl / cmd-click opens a new tab.
-import type { CSSProperties, ReactNode } from 'react'
+import { useState, type CSSProperties, type ReactNode } from 'react'
 import Link from 'next/link'
 import { recordPath } from '@/lib/recordRef'
+import RecordQuickView, { type QuickKind } from '@/components/p2p/RecordQuickView'
 
 /** `base/<ref>` for `row[key]`, or null when the row has no signed ref for it. */
 export function safePath(base: string, row: object | null | undefined, key = 'id'): string | null {
@@ -33,7 +34,20 @@ export default function RecordLink({ base, row, idKey = 'id', children, title, s
   allowed?: boolean
 }) {
   const href = allowed ? safePath(base, row, idKey) : null
+  const [peek, setPeek] = useState(false)
   if (!href) return <>{children}</>
+  // Vendor and requisition open in a side panel on the same page (owner, 2026-12-01), not by leaving the list.
+  const quick: QuickKind | null = base === RECORD_BASE.vendor ? 'vendor' : base === RECORD_BASE.pr ? 'pr' : null
+  const id = quick ? Number((row as Record<string, unknown>)[idKey]) : NaN
+  if (quick && Number.isFinite(id)) {
+    return (
+      <>
+        <button type="button" title={title} onClick={(e) => { e.stopPropagation(); setPeek(true) }}
+          style={{ ...recordLinkStyle, background: 'none', border: 'none', padding: 0, font: 'inherit', textAlign: 'left', ...style }}>{children}</button>
+        {peek && <RecordQuickView kind={quick} id={id} fullHref={href} onClose={() => setPeek(false)} />}
+      </>
+    )
+  }
   return (
     <Link href={href} title={title} onClick={(e) => e.stopPropagation()} style={{ ...recordLinkStyle, ...style }}>{children}</Link>
   )

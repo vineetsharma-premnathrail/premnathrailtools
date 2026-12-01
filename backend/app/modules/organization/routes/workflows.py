@@ -8,6 +8,7 @@ from app.core.data_scope import scoped_models
 from app.core.permission_registry import MODULES, is_admin_user
 from app.core.permissions import require_feature_action, require_tab_action
 from app.core.notification_events import notify_event
+from app.core.events.security_alerts import WORKFLOW_CHANGE, alert_security
 from app.db.session import get_db
 from app.modules.main.models.role import Role
 from app.modules.main.models.user import User
@@ -156,6 +157,57 @@ async def get_workflow(key: str, db: Session = Depends(get_db), _user: User = De
     return {"type": _type_out(db, tt), "workflow": engine.workflow_out(wf)}
 
 
+def _workflow_problems(before: dict, after: dict) -> list[str]:
+    """What a save did to weaken the workflow: stages removed, switched off, self-approval on, safeguards
+    (distinct approvers, permission check) off, and per stage a changed approver rule / people, changed
+    conditions (a stage can be skipped), 'skip if nobody' on, a changed approval mode or escalation.
+    Stage names only - no values."""
+    problems = []
+    gone = [st["name"] for st in before["stages"] if st["name"] not in {x["name"] for x in after["stages"]}]
+    if len(after["stages"]) < len(before["stages"]) or gone:
+        problems.append(f"stages removed ({len(before['stages'])} before, {len(after['stages'])} now"
+                        + (f"; removed: {', '.join(gone)}" if gone else "") + ")")
+    if before["is_active"] and not after["is_active"]:
+        problems.append("approval switched OFF (documents of this type no longer need approval)")
+    if after["allow_self_approval"] and not before["allow_self_approval"]:
+        problems.append("people may now approve their own documents")
+    if before.get("distinct_approvers") and not after.get("distinct_approvers"):
+        problems.append("the same person may now approve more than one stage")
+    if before.get("require_permission") and not after.get("require_permission"):
+        problems.append("approvers no longer need the Approve permission")
+    old_by_name = {st["name"]: st for st in before["stages"]}
+    for st in after["stages"]:
+        old = old_by_name.get(st["name"])
+        if old is None:
+            continue
+        what = []
+        if old["approver_rule"] != st["approver_rule"] or (old["rule_config"] or {}) != (st["rule_config"] or {}):
+            what.append("approver changed")
+        if (old["conditions"] or []) != (st["conditions"] or []):
+            what.append("conditions changed (the stage may be skipped)")
+        if st["skip_if_no_approver"] and not old["skip_if_no_approver"]:
+            what.append("now skipped when nobody can approve")
+        if old["approval_mode"] != st["approval_mode"]:
+            what.append("approval mode changed")
+        if (old["escalate_after_hours"], old["escalation_rule"], old["escalation_config"] or {}) != (
+                st["escalate_after_hours"], st["escalation_rule"], st["escalation_config"] or {}):
+            what.append("escalation changed")
+        if what:
+            problems.append(f"stage '{st['name']}': {', '.join(what)}")
+    return problems
+
+
+def _alert_workflow_weakened(db: Session, actor: User, before: dict, after: dict) -> None:
+    """Alert the admin and Partners when a save weakens or re-points the workflow (see _workflow_problems).
+    A save that only adds stages is not alerted (the audit log still has it)."""
+    problems = _workflow_problems(before, after)
+    if not problems:
+        return
+    alert_security(db, WORKFLOW_CHANGE, f"Approval workflow '{after['name']}' weakened",
+                   f"{actor.name} saved the approval workflow '{after['name']}': {'; '.join(problems)}.",
+                   link=f"/dashboard/organization/workflows/{after['key']}", actor=actor)
+
+
 @router.put("/{key}")
 async def save_workflow(key: str, payload: WorkflowPayload, background_tasks: BackgroundTasks, db: Session = Depends(get_db),
                         actor: User = Depends(_can_edit)):
@@ -170,9 +222,11 @@ async def save_workflow(key: str, payload: WorkflowPayload, background_tasks: Ba
     blocking = [i["message"] for i in engine.check_workflow(db, key, data, actor)["issues"] if i.get("blocking")]
     if blocking:
         raise HTTPException(status_code=422, detail="Not saved — " + " ".join(blocking))
+    before = engine.workflow_out(engine.ensure_workflow(db, key))
     wf = engine.save_workflow(db, key, data, actor)
     _tell_changed(db, background_tasks, key, actor, "saved with new settings" if wf.is_active else "switched off (no approval needed)")
     db.commit()
+    _alert_workflow_weakened(db, actor, before, engine.workflow_out(wf))
     return {"type": _type_out(db, engine.get_type(key)), "workflow": engine.workflow_out(wf)}
 
 
@@ -188,9 +242,16 @@ async def reset_workflow(key: str, background_tasks: BackgroundTasks, db: Sessio
     hits = engine.newly_approver_via_rule(db, key, {"stages": tt.default_stages}, actor)
     if hits:
         raise HTTPException(status_code=422, detail="Not reset — " + " ".join(engine.self_approver_rule_message(i) for i in hits))
+    before = engine.workflow_out(engine.ensure_workflow(db, key))
     wf = engine.reset_workflow(db, key, actor)
     _tell_changed(db, background_tasks, key, actor, "reset to the module default")
     db.commit()
+    after = engine.workflow_out(wf)
+    alert_security(db, WORKFLOW_CHANGE, f"Approval workflow '{wf.name}' reset",
+                   f"{actor.name} reset the approval workflow '{wf.name}' to the module default "
+                   f"({len(before['stages'])} stage(s) before, {len(after['stages'])} now"
+                   f"{'; approval is now OFF' if before['is_active'] and not after['is_active'] else ''}).",
+                   link=f"/dashboard/organization/workflows/{key}", actor=actor)
     return {"type": _type_out(db, engine.get_type(key)), "workflow": engine.workflow_out(wf)}
 
 

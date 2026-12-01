@@ -8,8 +8,8 @@ import { canFeature } from '@/lib/permissions'
 import { canViewTab } from '@/lib/tabAccess'
 import NotificationBell from '@/components/erp/NotificationBell'
 import TourButton from '@/components/tour/TourButton'
-import { useP2PApproverFlags } from '@/components/p2p/useP2PApproverFlags'
 import NavSettingsGear from '@/components/shared/NavSettingsGear'
+import ColumnResize from '@/components/shared/ColumnResize'
 import { ChartBar, CheckCircle, ClipboardText, FileText, Gear, Kanban, ListChecks, PaperPlaneTilt, Truck, User, type Icon } from '@phosphor-icons/react'
 
 // Each tab shows on its own Role & Permissions tick (owner decision 2026-11-14); the
@@ -22,7 +22,7 @@ const TABS = [
   // Vendors come before the RFQ: the RFQ picks its vendors from this master.
   { href: '/dashboard/p2p/vendors', label: 'Vendors', icon: 'users', subtabKey: 'vendors' },
   { href: '/dashboard/p2p/rfq', label: 'R.F.Q', icon: 'send', subtabKey: 'rfq' },
-  // Create PO + PO approval + PO tracking, as views of one tab (2026-10-08).
+  // All POs (tracking + Accounts work on POs sent by the buyers) and Before PO, as views of one tab (2026-11-27).
   { href: '/dashboard/p2p/purchase-orders', label: 'Purchase Orders', icon: 'clipboard', subtabKey: 'purchase_orders' },
   // Vendor + item prices, approved sources, price history (part of the vendor master).
   { href: '/dashboard/p2p/info-records', label: 'Item Rates', icon: 'chart', subtabKey: 'vendors' },
@@ -55,7 +55,6 @@ function TabIcon({ name }: { name: string }) {
 export default function P2PNav() {
   const pathname = usePathname()
   const { user } = useAuth()
-  const approverFlags = useP2PApproverFlags()
   const allowedTabs = TABS.filter((tab) => {
     // Vendors: its own tab, or Finance (one shared vendor master).
     if (tab.href === '/dashboard/p2p/vendors') return canViewTab('p2p', 'vendors', user) || !!user?.apps?.includes('accounts')
@@ -63,8 +62,8 @@ export default function P2PNav() {
     if (tab.href === '/dashboard/p2p/my-lines') return canViewTab('p2p', 'purchase_requisitions', user) && canFeature(user, 'p2p', 'purchase_requisitions', 'my_lines', 'view')
     // Item Rates: Vendors › Item Rates tab › View.
     if (tab.href === '/dashboard/p2p/info-records') return canFeature(user, 'p2p', 'vendors', 'info_records', 'view')
-    // Purchase Orders: its own tab, or a PO approver (their P.O Approval queue lives there).
-    if (tab.href === '/dashboard/p2p/purchase-orders') return canViewTab('p2p', 'purchase_orders', user) || approverFlags.is_po_approver
+    // Purchase Orders (All POs + Before PO; Accounts work on the Sent to Accounts entries happens inside): its own tab.
+    if (tab.href === '/dashboard/p2p/purchase-orders') return canViewTab('p2p', 'purchase_orders', user)
     return canViewTab('p2p', tab.subtabKey, user)
   })
   // Settings sits as a gear next to the bell, not in the tab row (same as R&D).
@@ -76,6 +75,8 @@ export default function P2PNav() {
 
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 24, borderBottom: '1px solid rgba(0,0,0,0.08)' }}>
+      {/* Every Procurement table: drag a header's edge to resize its columns (owner, 2026-12-01). */}
+      <ColumnResize />
       <div className="nav-tabs-scroll" ref={navScrollRef} style={{ display: 'flex', gap: 4, flex: '1 1 auto', minWidth: 0, flexWrap: 'nowrap', overflowX: 'auto' }}>
         {visibleTabs.map((tab) => {
           const isActive = isTabActive(tab.href)

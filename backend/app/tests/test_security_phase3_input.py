@@ -302,9 +302,10 @@ def test_next_config_enforces_low_risk_csp_and_hides_powered_by():
     assert "poweredByHeader: false" in cfg
     for directive in ("object-src 'self' blob:", "base-uri 'self'", "form-action 'self' https://login.microsoftonline.com", "frame-ancestors ${FRAME_ANCESTORS}"):
         assert directive in cfg
-    assert 'key: "Content-Security-Policy-Report-Only"' in cfg
     enforced = cfg.split("const ENFORCED_CSP = [", 1)[1].split("].join", 1)[0]
-    assert "script-src" not in enforced  # script-src is NOT enforced yet (needs nonce + live Teams test)
+    assert "script-src" not in enforced  # script-src lives in src/proxy.ts (nonce), enforced only with CSP_ENFORCE_SCRIPTS=true
+    proxy = (REPO / "frontend" / "src" / "proxy.ts").read_text(encoding="utf-8")
+    assert "Content-Security-Policy-Report-Only" in proxy and "CSP_ENFORCE_SCRIPTS" in proxy and "'strict-dynamic'" in proxy
 
 
 # ---------------------------------------------------------------- INP-6 (remaining routes)

@@ -2,7 +2,7 @@
 
 // Shared by PO Tracking's list and its side detail: row type, stage colours and small cells.
 import { TEXT } from '@/lib/theme'
-import { pillStyle, secondaryBtnStyle } from '@/components/shared/ui'
+import { Pill, pillStyle, secondaryBtnStyle } from '@/components/shared/ui'
 import { Funnel } from '@phosphor-icons/react'
 import { FormSheet, SheetIcon, SHEET, sheetBtn } from '@/components/shared/FormSheet'
 
@@ -55,9 +55,17 @@ export function FiltersSheet({ subtitle, tour, applyTour, onClose, onClear, onAp
   )
 }
 
-/** One row of GET /p2p/po-reports/tracking — one purchase order (a split requisition has several). */
+/** One row of GET /p2p/po-reports/tracking — one purchase order (a split requisition has several), or, with
+ *  kind 'awaiting_po', one vendor the buyer sent to Accounts that has no PO yet (po_* fields are null then). */
 export type TrackRow = {
-  po_id: number; po_id_ref: string; po_number: string; po_date: string; po_status: string
+  kind: 'po' | 'awaiting_po'
+  /** The Sent to Accounts entry this row belongs to (null for a PO made the old way, without Accounts). */
+  handoff_id: number | null; handoff_id_ref: string | null; rfq_number: string | null
+  /** A request to take the vendor back from Accounts is waiting for approval. */
+  reopen_pending: boolean
+  /** Accounts clicked Move to GRN: the store can receive it. */
+  sent_to_store: boolean
+  po_id: number | null; po_id_ref: string | null; po_number: string | null; po_date: string; po_status: string | null
   stage: string; stage_label: string; amendment_no: number
   p2p_request_id: number | null; p2p_request_id_ref: string; p2p_number: string | null; pr_status: string | null
   purpose: string | null; purpose_label: string | null; charged_to: string | null
@@ -69,20 +77,33 @@ export type TrackRow = {
 }
 
 // What each stage means, in the buyer's words (tooltip + tour).
-export const STAGE_ORDER = ['draft', 'in_approval', 'with_vendor', 'partly_received', 'received', 'short_closed', 'closed', 'cancelled'] as const
+/** PO stages that are dead: nothing will come on them and their quantity is open to order again. */
+export const DEAD_PO_STAGES: readonly string[] = ['cancelled', 'rejected']
+export const isDeadPoStage = (stage: string | null | undefined) => !!stage && DEAD_PO_STAGES.includes(stage)
+
+export const STAGE_ORDER = ['awaiting_po', 'draft', 'in_approval', 'approved', 'rejected', 'returned', 'with_vendor', 'partly_received', 'received', 'short_closed', 'closed', 'cancelled'] as const
 export const STAGE_HEX: Record<string, string> = {
-  draft: '#94a3b8', in_approval: '#f59e0b', with_vendor: '#2563eb', partly_received: '#d97706',
-  received: '#16a34a', short_closed: '#7c3aed', closed: '#64748b', cancelled: '#dc2626',
+  awaiting_po: '#0891b2', draft: '#94a3b8', in_approval: '#f59e0b', approved: '#7c3aed', rejected: '#dc2626', returned: '#ea580c', with_vendor: '#2563eb', partly_received: '#d97706',
+  received: '#16a34a', short_closed: '#7c3aed', closed: '#64748b', cancelled: '#94a3b8',
+}
+/** What the Status column says for each stage (the buyer's words; falls back to the server's label). */
+export const STAGE_LABEL: Record<string, string> = {
+  awaiting_po: 'Awaiting PO (with Accounts)', draft: 'Draft', in_approval: 'In approval', approved: 'Approved', rejected: 'Rejected', returned: 'Returned',
+  with_vendor: 'With vendor', partly_received: 'Partly received', received: 'Received (GRN done)', short_closed: 'Short-closed', closed: 'Closed', cancelled: 'Cancelled',
 }
 export const STAGE_HINT: Record<string, string> = {
+  awaiting_po: 'Sent to Accounts by the buyer; Accounts have not uploaded the PO yet.',
   draft: 'Being prepared — not sent for approval yet.',
   in_approval: 'Sent for approval — not an order until its final approval is given.',
-  with_vendor: 'Approved and released — waiting for the vendor to deliver.',
-  partly_received: 'Part of the quantity has been delivered; the balance is still due.',
-  received: 'Everything delivered; the requisition is not closed yet.',
+  approved: 'Approved - Accounts must click Move to GRN before the store can receive it.',
+  rejected: 'Rejected in approval — nothing will come on this PO. The vendor goes back to Accounts for a new PO.',
+  returned: 'Returned for changes in approval — it must be corrected and sent again.',
+  with_vendor: 'Approved and sent to the store — waiting for the vendor to deliver.',
+  partly_received: 'Part of the quantity has been delivered (GRN done for part); the balance is still due.',
+  received: 'Everything delivered (GRN done); the requisition is not closed yet.',
   short_closed: 'Closed with a balance the vendor will not supply — written off.',
   closed: 'Everything delivered and the requisition closed.',
-  cancelled: 'Cancelled or rejected — nothing will come.',
+  cancelled: 'Cancelled — nothing will come.',
 }
 
 export const money = (v: number | null | undefined) => `₹${(v || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`
@@ -92,8 +113,20 @@ export function StageBadge({ stage, label }: { stage: string; label: string }) {
   return (
     <span title={STAGE_HINT[stage]} data-tour="p2p-pot-status-badge"
       style={pillStyle(hex)}>
-      {label}
+      {STAGE_LABEL[stage] || label}
     </span>
+  )
+}
+
+/** The Status cell of the All POs list: the stage badge, where the PO is with the store, and a small "Reopen requested" pill. */
+export function StatusCell({ row }: { row: TrackRow }) {
+  const showStore = row.kind === 'po' && row.handoff_id != null && ['approved', 'with_vendor', 'partly_received', 'received'].includes(row.stage)
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 3 }}>
+      <StageBadge stage={row.stage} label={row.stage_label} />
+      {showStore && <span style={{ fontSize: 11.5, color: row.sent_to_store ? TEXT.muted : '#7c3aed' }}>{row.sent_to_store ? 'Sent to store' : 'Not sent to store yet'}</span>}
+      {row.reopen_pending && <Pill label="Reopen requested" hex="#dc2626" title="A request to take this vendor back from Accounts is waiting for approval." />}
+    </div>
   )
 }
 

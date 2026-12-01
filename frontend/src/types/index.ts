@@ -1547,6 +1547,12 @@ export interface P2PRequestLineItem extends P2POrderProjectLineLink {
   stock_item_id?: number
   item_id?: number | null
   fulfillment_status: 'pending' | 'stock_issued' | 'sent_to_procurement'
+  /** Where the line stands in buying (requisition list only, once approved). */
+  progress_state?: string | null
+  progress_label?: string | null
+  /** RFQ / PO numbers this line is on (requisition list only). */
+  rfq_numbers?: string[]
+  po_numbers?: string[]
   /** Automatic store-stock snapshot — taken at PR creation, refreshed at final approval. */
   stock_status?: 'in_stock' | 'partial' | 'not_in_stock' | 'no_match' | null
   stock_available_qty?: number | null
@@ -1651,6 +1657,13 @@ export interface P2PRequest {
   approval_scheme?: 'engine' | 'settings' | null
   /** The approval engine's live approval of this requisition (PR stage or its PO) for the viewer. */
   engine_approval?: P2PEngineApproval | null
+  /** List only (2026-11-27): one procurement status once approved - PR approved → vendor selected → PO → GRN. */
+  progress_stage?: string | null
+  progress_label?: string | null
+  progress_note?: string | null
+  /** The requisition's RFQs and live POs (list only): numbers, vendor, dates, status — never prices. */
+  rfq_refs?: { rfq_number: string; status: string; created_at?: string | null }[]
+  po_refs?: { po_number: string; status: string; vendor_name?: string | null; po_date?: string | null; expected_delivery?: string | null }[]
   /** Single-PR GET: may the viewer edit header + lines now (until an RFQ is raised)? */
   can_edit?: boolean
   /** Why not, for the requester / Purchase (e.g. "RFQ … has been raised"). */
@@ -1887,6 +1900,174 @@ export interface RFQ {
   buyer_id?: number | null
   buyer_name?: string | null
   items?: RFQLine[]
+  /** 2026-11-26: where the RFQ is after the quotes. null = older RFQ whose PO the buyer uploads the earlier way. */
+  stage?: RFQStage | null
+  stage_label?: string | null
+  /** People copied on the RFQ (told when it is sent; read-only access). */
+  notify_people?: RFQNotifyPerson[]
+  /** One row per vendor sent to Accounts. */
+  handoffs?: RFQHandoff[]
+  reopen_request?: RFQReopenRequest | null
+}
+
+export type RFQStage = 'selection' | 'sent_to_accounts' | 'po_uploaded' | 'released' | 'closed'
+
+export interface RFQNotifyPerson {
+  user_id: number
+  name: string
+  notified_at?: string | null
+}
+
+export type RFQHandoffState = 'awaiting_po' | 'draft' | 'in_approval' | 'approved' | 'released' | 'closed'
+
+export interface RFQHandoff {
+  id: number
+  vendor_quotation_id: number
+  vendor_name: string
+  is_new_vendor: boolean
+  state: RFQHandoffState
+  state_label: string
+  sent_at: string
+  sent_by_name?: string | null
+  po_numbers: string[]
+  /** The buyer's delivery time in days after the PO, filled at Send to Accounts. */
+  delivery_days?: number | null
+  mail_status?: 'sent' | 'partial' | 'failed' | 'links_only' | null
+  mail_error?: string | null
+  withdrawn_at?: string | null
+  reopen_pending: boolean
+}
+
+export interface RFQReopenRequest {
+  id: number
+  status: 'pending' | 'approved' | 'rejected' | 'returned' | 'withdrawn'
+  reason: string
+  requested_by_id?: number | null
+  requested_by_name?: string | null
+  created_at: string
+  decided_at?: string | null
+  decided_summary?: string | null
+  vendor_names?: string[]
+}
+
+export interface VendorDocumentLite {
+  id: number
+  doc_type: string
+  doc_type_label: string
+  file_name: string
+  file_size?: number | null
+  created_at?: string | null
+}
+
+export interface SendToAccountsVendorLine {
+  pr_item_id: number
+  store_item_id: number | null
+  item_code: string | null
+  item_name: string
+  unit: string | null
+  awarded_qty: number
+  on_po_qty: number
+  remaining_qty: number
+  unit_price?: number | null
+  gst_rate?: number | null
+  /** What the line is bought for: the PM project unit, else Project / Inhouse (2026-11-27). */
+  order_project_display?: string | null
+  project_inhouse?: string | null
+  /** Delivery place the requester chose on the requisition line (2026-11-30). */
+  ship_to?: string | null
+}
+
+export interface SendToAccountsVendor {
+  vendor_quotation_id: number
+  vendor_id: number | null
+  vendor_name: string
+  vendor_status?: string | null
+  is_new_vendor: boolean
+  gst_registration_type?: string | null
+  /** Doc types the server requires before sending (e.g. gst_certificate, cancelled_cheque|bank_proof). */
+  required_doc_types: string[]
+  documents: VendorDocumentLite[]
+  lines: SendToAccountsVendorLine[]
+  already_sent: { handoff_id: number; sent_at: string; sent_by_name?: string | null } | null
+}
+
+export interface SendToAccountsPreview {
+  po_desk_users: { id: number; name: string }[]
+  vendors: SendToAccountsVendor[]
+}
+
+export interface SendToAccountsPayload {
+  vendors: { vendor_quotation_id: number; document_ids: number[]; note?: string | null; delivery_days: number }[]
+  note?: string | null
+}
+
+export interface PoDeskQueueRow {
+  handoff_id: number
+  rfq_id: number
+  rfq_number: string
+  p2p_request_id: number
+  p2p_number: string
+  project_label?: string | null
+  buyer_id?: number | null
+  buyer_name?: string | null
+  vendor_id?: number | null
+  vendor_name: string
+  is_new_vendor: boolean
+  sent_at: string
+  sent_by_name?: string | null
+  line_count: number
+  awarded_value?: number | null
+  state: RFQHandoffState | 'withdrawn'
+  state_label: string
+  po_ids: number[]
+  po_numbers: string[]
+  reopen_pending: boolean
+  papers_checked_at?: string | null
+}
+
+export interface PoDeskQueue {
+  rows: PoDeskQueueRow[]
+  total: number
+  counts: Record<'awaiting_po' | 'draft' | 'in_approval' | 'approved' | 'released' | 'closed' | 'reopen_pending', number>
+}
+
+export interface PoDeskSharedDocument {
+  id: number
+  vendor_document_id?: number | null
+  doc_type: string
+  doc_type_label?: string
+  file_name: string
+  file_size?: number | null
+}
+
+export interface PoDeskHandoffDetail {
+  id: number
+  state: RFQHandoffState | 'withdrawn'
+  state_label: string
+  sent_at: string
+  sent_by_name?: string | null
+  note?: string | null
+  /** The buyer's delivery time in days after the PO; the PO's expected delivery = PO date + these days. Null on hand-offs sent before 2026-11-30. */
+  delivery_days?: number | null
+  /** False while a new vendor's "Papers checked" is optional (2026-11-30): Upload PO does not wait for it. */
+  papers_required?: boolean
+  is_new_vendor: boolean
+  mail_status?: string | null
+  mail_error?: string | null
+  withdrawn_at?: string | null
+  withdrawn_reason?: string | null
+  rfq: { id: number; number: string; payment_terms?: string | null; delivery_lead_time?: string | null; late_delivery_clause?: string | null; buyer_id?: number | null; buyer_name?: string | null }
+  pr: { id: number; number: string; purpose?: string | null; project_label?: string | null; requester_name?: string | null; needs_cost_center?: boolean }
+  vendor: { id: number | null; name: string; gstin?: string | null; status?: string | null; is_new: boolean }
+  vendor_quotation_id: number
+  lines: SendToAccountsVendorLine[]
+  documents: PoDeskSharedDocument[]
+  purchase_orders: (P2PPurchaseOrder & { approval?: { status: string; stage?: string | null; waiting_on?: string | null } | null; items: (P2PPurchaseOrder['items'][number] & { received_qty?: number })[] })[]
+  reopen_request?: RFQReopenRequest | null
+  /** New vendor: set when a PO desk user confirmed the GST certificate and bank proof. */
+  papers_checked_at?: string | null
+  papers_checked_by_name?: string | null
+  papers_check_note?: string | null
 }
 
 /** One requisition line on an RFQ. withdrawn_at set = moved to another buyer / taken off. */
@@ -1908,7 +2089,7 @@ export interface TrackerApprovalStep { sequence: number; stage_name: string; app
 export interface TrackerApproval { status: string; submitted_at: string | null; completed_at: string | null; steps: TrackerApprovalStep[] }
 export interface TrackerGrn { grn_id: number; grn_number: string; received_date: string | null; status: string; received_qty: number; accepted_qty: number; rejected_qty: number }
 /** vendor_name is null for people who don't see PO commercials. Cancelled / rejected POs are listed but not counted. */
-export interface TrackerPo { po_id: number; po_number: string; vendor_name: string | null; quantity: number; stage: string; stage_label: string; expected_delivery: string | null; approval: TrackerApproval | null; grns: TrackerGrn[] }
+export interface TrackerPo { po_id: number; po_number: string; vendor_name: string | null; quantity: number; stage: string; stage_label: string; expected_delivery: string | null; late_days?: number; can_change_delivery?: boolean; can_work_terms?: boolean; has_document?: boolean; approved?: boolean; sent_to_vendor_at?: string | null; approval: TrackerApproval | null; grns: TrackerGrn[] }
 export interface TrackerRfq { rfq_id: number; rfq_number: string; status: string; buyer_name: string | null; quote_count: number }
 export interface TrackerLine {
   pr_item_id: number; item_code: string | null; item_name: string; unit: string | null; quantity: number; issued_qty: number
@@ -1974,6 +2155,8 @@ export interface P2PPurchaseOrderItem extends P2POrderProjectLineLink {
   item_id?: number | null
   /** Item category from the Item Master type: stock / service (service entry) / asset (capitalised). */
   category?: 'stock' | 'service' | 'asset'
+  /** Quantity written off when the PO desk closed the PO (not received, will not come). */
+  closed_short_qty?: number
 }
 
 export interface P2PPurchaseOrderItemInput {
@@ -4177,6 +4360,13 @@ export interface P2PPurchaseOrder {
   source?: string | null
   assigned_buyer_id?: number
   assigned_buyer_name?: string
+  /** PO desk (2026-11-26): uploaded by Accounts - the store receives it only after "Move to GRN". */
+  store_release_required?: boolean
+  released_to_store_at?: string | null
+  released_to_store_by_name?: string | null
+  closed_at?: string | null
+  closed_by_name?: string | null
+  close_reason?: string | null
 }
 
 export interface P2PGoodsReceiptItem extends P2POrderProjectLineLink {
@@ -4297,6 +4487,9 @@ export interface P2PReceivablePurchaseOrder {
   pr_delivery_units?: string[]
   pr_inhouse?: boolean
   ship_to_location_id?: number | null
+  /** Plant unit the goods come to (the PO's plant, else its ship-to store's plant) and that store's name. */
+  delivery_unit?: string | null
+  ship_to_store_name?: string | null
   pre_po_store_location_id?: number | null
   status: string
   po_date?: string | null
@@ -10312,6 +10505,14 @@ export interface DiscussionPerson {
 }
 
 /** Procurement → Vendors: a row of the shared vendor master (Finance-owned table). */
+/** One contact person of a vendor (several phones / emails); the first in the list is the main contact. */
+export interface VendorContact {
+  name: string
+  designation?: string | null
+  phones: string[]
+  emails: string[]
+}
+
 export interface ProcurementVendor {
   id: number
   code: string
@@ -10319,6 +10520,8 @@ export interface ProcurementVendor {
   contact_name?: string | null
   contact_phone?: string | null
   contact_email?: string | null
+  /** Every contact person; the first is the main one (copied into contact_name / phone / email). */
+  contacts?: VendorContact[]
   address?: string | null
   city?: string | null
   state?: string | null

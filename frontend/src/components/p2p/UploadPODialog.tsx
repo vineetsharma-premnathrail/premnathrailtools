@@ -13,6 +13,7 @@ import { mmQuotationsApi, Comparison } from '@/lib/mmPurchasingApi'
 import { P2PRequest, RFQ, PrTracker, ProcurementVendor } from '@/types'
 import { FormSheet, SheetColumns, SheetSection, SheetIcon, Req, Optional, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint, FileDropZone } from '@/components/shared/FormSheet'
 import { RowCount } from '@/components/shared/ui'
+import { isDeadPoStage } from '@/components/p2p/POTrackingShared'
 import SearchableSelect from '@/components/erp/SearchableSelect'
 import DateField from '@/components/erp/DateField'
 import DraftBanner from '@/components/shared/DraftBanner'
@@ -77,7 +78,7 @@ export default function UploadPODialog({ rfq, pr, onClose, onUploaded }: {
     const onLiveByVendorLine = new Map<string, number>()  // `${vendor name}:${line}` -> quantity on live POs
     for (const l of tracker?.lines || []) {
       for (const p of l.pos) {
-        if (p.stage === 'cancelled' || p.vendor_name == null) continue
+        if (isDeadPoStage(p.stage) || p.vendor_name == null) continue
         const k = `${p.vendor_name}:${l.pr_item_id}`
         onLiveByVendorLine.set(k, (onLiveByVendorLine.get(k) || 0) + (p.quantity || 0))
       }

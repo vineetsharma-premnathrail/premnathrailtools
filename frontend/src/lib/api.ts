@@ -1306,6 +1306,10 @@ export const p2pApi = {
     return data
   },
   /** Write off a line's not-yet-ordered quantity (all of it when quantity is omitted). */
+  /** New delivery date of an overdue PO on this requisition (its buyer or the Purchase head; reason required). */
+  changePoDeliveryDate: async (id: number, poId: number, payload: { expected_delivery: string; reason: string }) => {
+    const { data } = await apiClient.post(`/p2p/requests/${id}/pos/${poId}/delivery-date`, payload); return data
+  },
   shortCloseLine: async (id: number, itemId: number, payload: { quantity?: number; reason: string }) => {
     const { data } = await apiClient.post(`/p2p/requests/${id}/lines/${itemId}/short-close`, payload)
     return data
@@ -1392,6 +1396,11 @@ export const p2pApi = {
   },
   exportMisReport: async (params: Record<string, unknown> = {}): Promise<Blob> => {
     const { data } = await apiClient.get('/p2p/mis/export', { params, responseType: 'blob' })
+    return data
+  },
+  /** Purchase tracking Excel: one row per requisition line x PO (date_from, date_to, pr_status, line_state, buyer_id, vendor_id). */
+  exportPurchaseTracking: async (params: Record<string, unknown> = {}): Promise<Blob> => {
+    const { data } = await apiClient.get('/p2p/mis/purchase-tracking/export', { params, responseType: 'blob', timeout: 180000 })
     return data
   },
   // Procurement → Settings (company terms, notification rules; approvers live in Organization › Approval Workflows)
@@ -1776,7 +1785,7 @@ export const rfqApi = {
   },
 
   // One RFQ per requisition + buyer. pr_item_ids omitted = the buyer's lines that are ready.
-  create: async (p2pRequestId: number, requiresTechnicalEvaluation: boolean = false, opts: { pr_item_ids?: number[]; buyer_id?: number } = {}) => {
+  create: async (p2pRequestId: number, requiresTechnicalEvaluation: boolean = false, opts: { pr_item_ids?: number[]; buyer_id?: number; notify_user_ids?: number[] } = {}) => {
     const { data } = await apiClient.post('/p2p/rfqs', { p2p_request_id: p2pRequestId, requires_technical_evaluation: requiresTechnicalEvaluation, ...opts })
     return data
   },
@@ -1890,6 +1899,84 @@ export const rfqApi = {
     const { data } = await apiClient.get(`/p2p/rfqs/${rfqId}/po-draft/${poId}/document/content`, { responseType: 'blob' })
     return data
   },
+
+  // ── RFQ copy (CC), Send to Accounts, back to quotes, reopen (2026-11-26) ──
+  /** Replace the people copied on an RFQ (draft or sent; newly added people on a sent RFQ are told at once). */
+  setNotifyPeople: async (id: number, userIds: number[]): Promise<import('@/types').RFQ> => {
+    const { data } = await apiClient.put(`/p2p/rfqs/${id}/notify-people`, { user_ids: userIds })
+    return data
+  },
+  getSendToAccountsPreview: async (id: number): Promise<import('@/types').SendToAccountsPreview> => {
+    const { data } = await apiClient.get(`/p2p/rfqs/${id}/send-to-accounts/preview`)
+    return data
+  },
+  sendToAccounts: async (id: number, body: import('@/types').SendToAccountsPayload): Promise<import('@/types').RFQ & { mail?: { status: string; message: string } }> => {
+    const { data } = await apiClient.post(`/p2p/rfqs/${id}/send-to-accounts`, body)
+    return data
+  },
+  resendHandoffMail: async (id: number, handoffId: number): Promise<{ mail_status: string | null; mail_error: string | null }> => {
+    const { data } = await apiClient.post(`/p2p/rfqs/${id}/handoffs/${handoffId}/resend-mail`)
+    return data
+  },
+  /** Before Send to Accounts: clear the awards (all, or of the given quotes) - no approval. Reason 5+ characters. */
+  backToQuotes: async (id: number, body: { reason: string; vendor_quotation_ids: number[] | null }): Promise<import('@/types').RFQ> => {
+    const { data } = await apiClient.post(`/p2p/rfqs/${id}/back-to-quotes`, body)
+    return data
+  },
+  listReopenRequests: async (id: number): Promise<import('@/types').RFQReopenRequest[]> => {
+    const { data } = await apiClient.get(`/p2p/rfqs/${id}/reopen-requests`)
+    return data
+  },
+  /** Ask to take vendors back from Accounts (needs the PO desk's and the buyer's approval). Reason 10+ characters. */
+  createReopenRequest: async (id: number, body: { vendor_quotation_ids: number[]; reason: string }) => {
+    const { data } = await apiClient.post(`/p2p/rfqs/${id}/reopen-requests`, body)
+    return data
+  },
+  withdrawReopenRequest: async (id: number, requestId: number) => {
+    const { data } = await apiClient.post(`/p2p/rfqs/${id}/reopen-requests/${requestId}/withdraw`)
+    return data
+  },
+}
+
+/** Procurement › PO Desk (Accounts): the queue of vendors sent by buyers, PO upload, Move to GRN, Close PO. */
+export const poDeskApi = {
+  queue: async (params: Record<string, unknown> = {}): Promise<import('@/types').PoDeskQueue> => {
+    const { data } = await apiClient.get('/p2p/po-desk/queue', { params })
+    return data
+  },
+  handoff: async (id: number): Promise<import('@/types').PoDeskHandoffDetail> => {
+    const { data } = await apiClient.get(`/p2p/po-desk/handoffs/${id}`)
+    return data
+  },
+  documentBlob: async (handoffId: number, sharedId: number): Promise<Blob> => {
+    const { data } = await apiClient.get(`/p2p/po-desk/handoffs/${handoffId}/documents/${sharedId}/content`, { responseType: 'blob' })
+    return data
+  },
+  /** Same fields as the buyer's Upload PO; the vendor is fixed to the one the buyer sent. */
+  uploadPO: async (handoffId: number, tallyPoNo: string, details: Record<string, unknown>, file: File): Promise<import('@/types').P2PPurchaseOrder> => {
+    const formData = new FormData()
+    formData.append('tally_po_no', tallyPoNo)
+    formData.append('details', JSON.stringify(details))
+    formData.append('file', file)
+    const { data } = await apiClient.post(`/p2p/po-desk/handoffs/${handoffId}/upload-po`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 120000,
+    })
+    return data
+  },
+  /** New vendor: the PO desk confirms the GST certificate and bank proof were checked against the vendor master. */
+  papersChecked: async (handoffId: number, note?: string): Promise<import('@/types').PoDeskHandoffDetail> => {
+    const { data } = await apiClient.post(`/p2p/po-desk/handoffs/${handoffId}/papers-checked`, { note: note || null })
+    return data
+  },
+  moveToGrn: async (poId: number, note?: string): Promise<import('@/types').P2PPurchaseOrder> => {
+    const { data } = await apiClient.post(`/p2p/po-desk/purchase-orders/${poId}/move-to-grn`, { note: note || null })
+    return data
+  },
+  closePO: async (poId: number, reason: string): Promise<import('@/types').P2PPurchaseOrder & { written_off?: { item_name: string; qty: number; unit: string | null }[] }> => {
+    const { data } = await apiClient.post(`/p2p/po-desk/purchase-orders/${poId}/close`, { reason })
+    return data
+  },
 }
 
 export const itemsApi = {
@@ -1920,6 +2007,28 @@ export const itemsApi = {
 }
 
 export interface PrStockAvailability { store_item_id: number; available_qty: number; locations: { plant: string | null; store: string; available_qty: number }[] }
+
+// PO terms pages (the 2 pages behind the Tally PO) + Send to vendor (owner, 2026-12-01).
+export interface PoTermsField { key: string; label: string; long?: boolean; value: string }
+export interface PoTermsState {
+  po_id: number; po_number: string; vendor_name: string | null; stage: string; stage_label: string
+  has_document: boolean; approved: boolean; sent_to_vendor_at: string | null
+  fields: PoTermsField[]; sections: PoTermsField[]; saved: boolean; updated_by: string | null; updated_at: string | null
+}
+export interface PoVendorMailDraft { to: string[]; cc: string[]; subject: string; body: string; attachment: string; approved: boolean; has_document: boolean; sent_to_vendor_at: string | null }
+export const poTermsApi = {
+  get: async (poId: number): Promise<PoTermsState> => { const { data } = await apiClient.get(`/p2p/purchase-orders/${poId}/terms`); return data },
+  save: async (poId: number, payload: { fields: Record<string, string>; sections: Record<string, string> }): Promise<PoTermsState> => {
+    const { data } = await apiClient.put(`/p2p/purchase-orders/${poId}/terms`, payload); return data
+  },
+  pdf: async (poId: number): Promise<Blob> => {
+    const { data } = await apiClient.get(`/p2p/purchase-orders/${poId}/terms/pdf`, { responseType: 'blob', timeout: 180000 }); return data
+  },
+  mailDraft: async (poId: number): Promise<PoVendorMailDraft> => { const { data } = await apiClient.get(`/p2p/purchase-orders/${poId}/vendor-mail`); return data },
+  sendMail: async (poId: number, payload: { to: string[]; cc: string[]; subject: string; body: string }) => {
+    const { data } = await apiClient.post(`/p2p/purchase-orders/${poId}/vendor-mail`, payload, { timeout: 180000 }); return data
+  },
+}
 
 export const purchaseOrdersApi = {
   list: async (params: Record<string, unknown> = {}) => {
@@ -3420,6 +3529,7 @@ export const rndApi = {
   },
   /** Project Management (All Projects) projects the user may give R&D tasks on. */
   pmProjectOptions: async (q?: string): Promise<{ kind?: 'pm_project' | 'machine'; id: number; project_code: string; name: string; client_name?: string | null; label: string }[]> => { const { data } = await apiClient.get('/rnd/tasks/pm-project-options', { params: q ? { q } : undefined }); return data },
+  pmProjectOptionsEmptyReason: async (): Promise<{ reason: 'no_projects' | 'no_rights' }> => { const { data } = await apiClient.get('/rnd/tasks/pm-project-options/empty-reason'); return data },
   // R&D tasks on a Project Management project — same RndTask shape; task-level actions reuse the project-task methods below.
   pmProjectTaskAccess: async (pmProjectId: number): Promise<{ can_manage: boolean; people: import('@/types').RndPerson[]; team: import('@/types').RndPerson[]; project: { id: number; project_code: string; name: string; client_name: string | null; status: string } }> => { const { data } = await apiClient.get(`/rnd/pm-projects/${pmProjectId}/task-access`); return data },
   listPmProjectTasks: async (pmProjectId: number): Promise<import('@/types').RndTask[]> => { const { data } = await apiClient.get(`/rnd/pm-projects/${pmProjectId}/tasks`); return data },

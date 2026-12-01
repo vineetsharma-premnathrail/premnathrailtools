@@ -45,6 +45,46 @@ const steps: TourStep[] = [
     purpose: 'Older RFQs only (raised with attached quotations): every vendor quotation attached when this RFQ was raised, one card per vendor (L1–L4 Vendor), each with its own document link.',
   },
   {
+    target: 'rfq-detail-stage',
+    title: 'Where the RFQ is',
+    purpose: 'Vendor selection, With Accounts, PO uploaded, Sent to store or Closed. It follows the least advanced vendor, so it moves on only when every awarded vendor has.',
+  },
+  {
+    target: 'rfq-detail-send-accounts-btn',
+    title: 'Send to Accounts',
+    purpose: 'After you award the lines, hand each vendor to Accounts. Pick the vendors, tick the vendor documents Accounts need (a new vendor needs the GST certificate and a cancelled cheque or bank letter; you can upload them here) and add a note.',
+    why: 'Accounts make the PO in Tally, so the buyer no longer uploads it. Accounts get an email from your mailbox, a notification and the entry in Procurement > Purchase Orders.',
+    after: 'The vendor appears under "With Accounts" with its status. The RFQ becomes "With Accounts".',
+  },
+  {
+    target: 'rfq-detail-back-to-quotes-btn',
+    title: 'Back to quotes',
+    purpose: 'Clears the awards of vendors that are not with Accounts yet so you can choose again. It needs a reason but no approval.',
+    after: 'A vendor already with Accounts cannot be taken back here: use Ask to reopen.',
+  },
+  {
+    target: 'rfq-detail-reopen-btn',
+    title: 'Ask to reopen',
+    purpose: 'Take a vendor back from Accounts, even after its PO was uploaded. The PO is cancelled (cancel it in Tally too), the awards are cleared and the RFQ goes back to vendor selection.',
+    why: 'It needs the approval of Accounts and of the RFQ buyer. If goods were received or a bill was booked on the PO it is not possible: Accounts close the PO short instead.',
+  },
+  {
+    target: 'rfq-detail-reopen-banner',
+    title: 'Reopen request waiting',
+    purpose: 'Shown while a request to take a vendor back is waiting for approval. The person who asked can withdraw it. Meanwhile Accounts cannot upload, move or close that vendor’s PO.',
+  },
+  {
+    target: 'rfq-detail-handoffs',
+    title: 'With Accounts',
+    purpose: 'Per vendor sent to Accounts: where it is (waiting for PO, draft, in approval, approved, sent to store, closed), the PO numbers, who sent it and whether the email to Accounts went. Resend email tries again. Accounts users (not the buyer) also see Open in Purchase Orders, which jumps to the entry where they upload the PO.',
+  },
+  {
+    target: 'rfq-detail-copy',
+    title: 'People copied',
+    purpose: 'People told about this RFQ for their information (bell, email and Teams when it was sent). They can open it to read but never approve. The RFQ’s buyer can change the list.',
+    after: 'Vendors never see who is copied.',
+  },
+  {
     target: 'rfq-detail-po-create-btn',
     title: 'Open requisition to upload PO',
     purpose: 'The next step once the quotations are in: make the PO in Tally, then open the requisition and press Upload PO.',

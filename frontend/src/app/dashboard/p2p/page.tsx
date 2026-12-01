@@ -1,47 +1,53 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useRequireApp } from '@/hooks/useAuth'
 import { useCan } from '@/lib/permissions'
 import { p2pApi } from '@/lib/api'
 import { P2PRequest } from '@/types'
 import { TEXT } from '@/lib/theme'
-import { secondaryBtnStyle, pillStyle, StatChip, segmentBtnStyle } from '@/components/shared/ui'
+import { secondaryBtnStyle, StatChip, segmentBtnStyle } from '@/components/shared/ui'
 import P2PNav from '@/components/p2p/P2PNav'
 import P2PRequestList, { P2PListStats } from '@/components/p2p/P2PRequestList'
 import ExportDialog, { ExportItem } from '@/components/erp/ExportDialog'
 import ImportDialog from '@/components/shared/ImportDialog'
 import { useP2PApproverFlags } from '@/components/p2p/useP2PApproverFlags'
 
-type View = 'waiting' | 'approved' | 'rejected' | 'all'
+// Waiting for me, Approved and Rejected segments removed (owner, 2026-12-01): approvals are given from the
+// Approvals page / approval mails, and the status chips + Filters cover approved and rejected requisitions.
+type View = 'approvedByMe' | 'mine' | 'all'
 
 const NEW_BTN: React.CSSProperties = { background: '#ea580c', border: '1px solid #c2410c', color: '#fff', fontSize: 13.5, fontWeight: 600, padding: '10px 14px', borderRadius: 10, cursor: 'pointer', whiteSpace: 'nowrap' }
 
 // Status segments: which statuses each shows (undefined = every requisition the user's data access allows).
 const SEGMENTS: Record<View, { label: string; statuses?: string[]; empty: string }> = {
-  waiting: { label: 'Waiting for me', statuses: ['submitted'], empty: 'Nothing is waiting for your approval.' },
-  approved: { label: 'Approved', statuses: ['approved', 'vendor_quotations', 'technical_evaluation', 'commercial_evaluation', 'vendor_selected', 'po_drafted', 'po_raised', 'po_approved', 'partially_received', 'received', 'closed'], empty: 'No approved requisitions yet.' },
-  rejected: { label: 'Rejected', statuses: ['rejected'], empty: 'No rejected requisitions.' },
+  // Every requisition on which this approver approved their step, in any later status - still waiting on the next
+  // approver, approved, PO, received (owner, 2026-11-30). Without it a PR vanished from the approver's list until the
+  // last approver signed.
+  approvedByMe: { label: 'Approved by me', statuses: undefined, empty: 'You have not approved any requisition yet.' },
+  // Every requisition this user raised, in any status (draft, in approval, returned, approved, ...) - without it a
+  // requester with no All tab could not find a draft or a returned PR in the list (owner, 2026-11-28).
+  mine: { label: 'My requisitions', statuses: undefined, empty: 'You have not raised any requisition yet.' },
   all: { label: 'All', statuses: undefined, empty: 'No Purchase Requisitions yet.' },
 }
 
 // Count chips above the list set the list's Status filter (value 'group:<key>'), the same one as its Filters popup.
 type Chip = 'pending' | 'progress' | 'closed'
 
-// ?view=approvals (old P.R Approval links, notifications) opens Waiting for me; ?view=all / ?bucket=... the matching segment.
+// ?view=all / ?bucket=... opens the matching segment; old Waiting for me / Approved / Rejected links fall back to the default.
 const viewFromUrl = (): View | null => {
   if (typeof window === 'undefined') return null
   const q = new URLSearchParams(window.location.search)
   const v = q.get('view'); const b = q.get('bucket')
-  if (v === 'approvals' || b === 'pending') return 'waiting'
   if (v === 'all' || b === 'all') return 'all'
-  if (b === 'approved' || b === 'rejected') return b
+  if (v === 'mine' || b === 'mine') return 'mine'
+  if (v === 'approved-by-me' || b === 'approved-by-me') return 'approvedByMe'
   return null
 }
 
 export default function P2PHomePage() {
-  const { isAuthorized, isLoading, user } = useRequireApp('p2p')
+  const { isAuthorized, isLoading } = useRequireApp('p2p')
   const router = useRouter()
   const { can, canFeature } = useCan()
   const [requestedView, setView] = useState<View | null>(viewFromUrl)
@@ -57,25 +63,12 @@ export default function P2PHomePage() {
   const canMine = canFeature('p2p', 'purchase_requisitions', 'my_requisitions', 'view')
   const canAll = canFeature('p2p', 'purchase_requisitions', 'all_requisitions', 'view')
   const tabs: [View, string][] = ([
-    ...(canApprove ? ['waiting'] : []),
-    ...(canMine ? ['approved', 'rejected'] : []),
+    ...(canApprove ? ['approvedByMe'] : []),
+    ...(canMine ? ['mine'] : []),
     ...(canAll ? ['all'] : []),
   ] as View[]).map((v) => [v, SEGMENTS[v].label])
   // The asked-for segment if the role allows it, else All, else the first one the role has.
-  const view: View = tabs.some(([v]) => v === requestedView) ? (requestedView as View) : (tabs.some(([v]) => v === 'all') ? 'all' : (tabs[0]?.[0] ?? 'all'))
-  // Count on the Approvals sub-tab: requisitions waiting for this user (same rule as the "Waiting for me" list).
-  const [pendingCount, setPendingCount] = useState<number | null>(null)
-  useEffect(() => {
-    if (!isAuthorized || !canApprove) return
-    let live = true
-    p2pApi.list({ limit: 1000, queue: 'pr-approval' }).then((rows: P2PRequest[]) => {
-      if (!live) return
-      setPendingCount(rows.filter((pr) => pr.status === 'submitted' && (user?.role === 'admin'
-        || (pr.engine_approval ? pr.engine_approval.status === 'pending' && pr.engine_approval.can_decide
-          : !!pr.approvals?.some((a) => a.approver_id === user?.id && !a.approved_at)))).length)
-    }).catch(() => { if (live) setPendingCount(null) })
-    return () => { live = false }
-  }, [isAuthorized, canApprove, user?.id, user?.role])
+  const view: View = tabs.some(([v]) => v === requestedView) ? (requestedView as View) : (tabs.some(([v]) => v === 'all') ? 'all' : tabs.some(([v]) => v === 'mine') ? 'mine' : (tabs[0]?.[0] ?? 'all'))
 
   // Chip click: show that group, click again (or the total) to show all.
   const toggleChip = (c: Chip | null) => setStatusFilter((cur) => (c === null || cur === `group:${c}` ? '' : `group:${c}`))
@@ -98,9 +91,6 @@ export default function P2PHomePage() {
       {tabs.map(([v, label]) => (
         <button key={v} type="button" data-tour={`p2p-view-${v}`} onClick={() => { setStatusFilter(''); setView(v) }} style={{ ...segmentBtnStyle(view === v), whiteSpace: 'nowrap' }}>
           {label}
-          {v === 'waiting' && pendingCount != null && pendingCount > 0 && (
-            <span aria-label={`${pendingCount} waiting for you`} style={{ ...pillStyle('#dc2626'), marginLeft: 6 }}>{pendingCount}</span>
-          )}
         </button>
       ))}
     </>
@@ -132,8 +122,8 @@ export default function P2PHomePage() {
       {tabs.length === 0
         ? <p role="status" style={{ fontSize: 13.5, color: '#78716c' }}>Your role does not show any requisition tab. Ask an administrator to switch one on for your role (Organization › Role &amp; Permissions › Purchase Requisitions).</p>
         : <P2PRequestList key={`${view}-${listKey}`} showFilters mineToggle onStats={setStats} statusFilter={statusFilter} onStatusFilterChange={setStatusFilter}
-            statuses={SEGMENTS[view].statuses} queue={view === 'waiting' ? 'pr-approval' : undefined} context={view === 'waiting' ? 'approval' : undefined}
-            onlyPendingForViewer={view === 'waiting'} toolbarLeft={toolbarLeft} toolbarRight={toolbarRight} emptyLabel={statusFilter ? 'No requisitions match the status filter in this tab. Click the Requisitions count to show all.' : SEGMENTS[view].empty} />}
+            statuses={SEGMENTS[view].statuses} onlyMine={view === 'mine'} queue={view === 'approvedByMe' ? 'pr-approved-by-me' : undefined}
+            toolbarLeft={toolbarLeft} toolbarRight={toolbarRight} emptyLabel={statusFilter ? 'No requisitions match the status filter in this tab. Click the Requisitions count to show all.' : SEGMENTS[view].empty} />}
 
       {exportItems && (
         <ExportDialog onClose={() => setExportItems(null)} filename="purchase_requisitions" noun="requisitions" dateLabel="Request date"

@@ -28,7 +28,7 @@ from urllib.parse import urlparse, unquote
 from fastapi import Request
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
-from jose import JWTError, jwt
+from app.auth.jwt_handler import read_session_claims
 from app.core.config import settings
 from .rate_store import build_rate_store
 from .file_safety import harden_file_response
@@ -266,11 +266,8 @@ def _recent_portal_payload(request: Request) -> dict | None:
         token = auth[7:] if auth.startswith("Bearer ") else ""
     if not token:
         return None
-    try:
-        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=["HS256"], options={"verify_exp": False})
-    except JWTError:
-        return None
-    if payload.get("purpose") or payload.get("sid") in (None, ""):
+    payload = read_session_claims(token, verify_exp=False)
+    if payload is None or payload.get("purpose") or payload.get("sid") in (None, ""):
         return None
     try:
         exp = float(payload.get("exp"))
@@ -382,8 +379,61 @@ def _track_404(ip: str) -> bool:
 # Middleware
 # ─────────────────────────────────────────────────────────────────────────────
 
+HSTS_VALUE = "max-age=31536000; includeSubDomains; preload"
+
+
+def _apply_security_headers(request: Request, response) -> None:
+    """A05 + A02 response headers, set on EVERY response of this middleware: the
+    ones it answers itself (401, 400, 413, 429 ...) as well as the routes' own."""
+    path = request.url.path
+    h = response.headers
+    # nosniff and HSTS on every response, not only file downloads. HSTS is sent
+    # whatever scheme the backend sees: behind Traefik -> Next -> uvicorn it sees
+    # plain http, and browsers ignore the header on an http connection anyway.
+    h["X-Content-Type-Options"] = "nosniff"
+    h["X-XSS-Protection"] = "1; mode=block"
+    h["Strict-Transport-Security"] = HSTS_VALUE
+    h["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    h["Permissions-Policy"] = (
+        "camera=(), microphone=(), geolocation=(), payment=(), "
+        "usb=(), bluetooth=(), accelerometer=(), gyroscope=()"
+    )
+
+    if path == APPROVAL_EMAIL_PATH and "Content-Security-Policy" in h:
+        # An HTML page: keeps the route's own tight CSP (inline styles, own form only).
+        h["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
+        h["Pragma"] = "no-cache"
+    elif path.startswith("/api/"):
+        # Uploaded files: type from the file's extension, never the uploader's
+        # claim, so a file can be shown or saved but never run as a page/script.
+        is_file = harden_file_response(path, h)
+        # sandbox also stops script in a file opened straight from its /api URL;
+        # not on PDFs, because the browser's PDF viewer refuses to run sandboxed.
+        sandbox = is_file and not (h.get("content-type") or "").startswith("application/pdf")
+        h["Content-Security-Policy"] = "default-src 'none'; sandbox" if sandbox else "default-src 'none'"
+        h["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
+        h["Pragma"] = "no-cache"
+    else:
+        h["Content-Security-Policy"] = "default-src 'self'; frame-ancestors 'none'; object-src 'none'"
+
+    h["Cross-Origin-Opener-Policy"] = "same-origin"
+    h["Cross-Origin-Resource-Policy"] = "cross-origin"
+
+    # A02/A05: Remove server fingerprinting
+    for leak_header in ("server", "x-powered-by", "x-aspnet-version", "x-aspnetmvc-version"):
+        if leak_header in h:
+            del h[leak_header]
+
+
 class OWASPMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
+        response = await self._handle(request, call_next)
+        if request.method != "OPTIONS":
+            # Also the early answers (401 / 400 / 429 ...), which used to leave without them.
+            _apply_security_headers(request, response)
+        return response
+
+    async def _handle(self, request: Request, call_next):
         ip = _client_ip(request)
         path = request.url.path
         method = request.method
@@ -644,41 +694,7 @@ class OWASPMiddleware(BaseHTTPMiddleware):
         if duration_ms > SLOW_REQUEST_MS:
             logger.warning("[A09] Slow request | ip=%s method=%s path=%s duration=%dms rid=%s", ip, method, path, duration_ms, request_id)
 
-        # ── A05 + A02: Security response headers ─────────────────────────
-        h = response.headers
-        h["X-Content-Type-Options"] = "nosniff"
-        h["X-XSS-Protection"] = "1; mode=block"
-        h["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains; preload"
-        h["Referrer-Policy"] = "strict-origin-when-cross-origin"
-        h["Permissions-Policy"] = (
-            "camera=(), microphone=(), geolocation=(), payment=(), "
-            "usb=(), bluetooth=(), accelerometer=(), gyroscope=()"
-        )
-
-        if path == APPROVAL_EMAIL_PATH and "Content-Security-Policy" in h:
-            # An HTML page: keeps the route's own tight CSP (inline styles, own form only).
-            h["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
-            h["Pragma"] = "no-cache"
-        elif path.startswith("/api/"):
-            # Uploaded files: type from the file's extension, never the uploader's
-            # claim, so a file can be shown or saved but never run as a page/script.
-            is_file = harden_file_response(path, h)
-            # sandbox also stops script in a file opened straight from its /api URL;
-            # not on PDFs, because the browser's PDF viewer refuses to run sandboxed.
-            sandbox = is_file and not (h.get("content-type") or "").startswith("application/pdf")
-            h["Content-Security-Policy"] = "default-src 'none'; sandbox" if sandbox else "default-src 'none'"
-            h["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
-            h["Pragma"] = "no-cache"
-        else:
-            h["Content-Security-Policy"] = "default-src 'self'; frame-ancestors 'none'; object-src 'none'"
-
-        h["Cross-Origin-Opener-Policy"] = "same-origin"
-        h["Cross-Origin-Resource-Policy"] = "cross-origin"
-        h["X-Request-ID"] = request_id
-
-        # A02/A05: Remove server fingerprinting
-        for leak_header in ("server", "x-powered-by", "x-aspnet-version", "x-aspnetmvc-version"):
-            if leak_header in h:
-                del h[leak_header]
+        # ── A05 + A02: security headers are added by dispatch() ───────────
+        response.headers["X-Request-ID"] = request_id
 
         return response

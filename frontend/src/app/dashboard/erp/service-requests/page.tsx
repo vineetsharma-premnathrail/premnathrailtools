@@ -112,7 +112,12 @@ export default function ServiceRequestsPage() {
   const [overdueOnly, setOverdueOnly] = useState(false)
   // Status picked by clicking a count chip: narrows the loaded rows on screen only (so the other chips keep their counts).
   // The Filter menu shows it as its Status; picking a status there turns it into the normal server-side status filter.
-  const [chipStatus, setChipStatus] = useState('')
+  // Opened from a home-screen card (e.g. ?status=open): start on that status chip.
+  // The page renders nothing until the client-side auth check passes, so reading the URL here can't mismatch the server HTML.
+  const [chipStatus, setChipStatus] = useState(() => {
+    const s = typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('status')
+    return s && s in STATUS_LABELS ? s : ''
+  })
   const [showImport, setShowImport] = useState(false)
   const [showExport, setShowExport] = useState(false)
 

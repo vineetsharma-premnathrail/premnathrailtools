@@ -23,6 +23,7 @@ from app.modules.crm.services import requirement_change, requirement_movement, t
 from app.modules.crm.services.stage_guard import check_stage_move, ensure_deletable
 from app.core.priority import parse_priority, priority_label
 from app.modules.crm.services import opportunity as opp
+from app.modules.crm.services.user_ref import resolve_user_id
 from app.modules.crm.models.activity import Activity
 from app.modules.crm.models.stage_log import CrmStageLog
 from app.modules.crm.models.organization import Organization, OrgContact
@@ -234,6 +235,7 @@ async def create_inquiry(
     _check_probability(data.get("probability"))
     opp.check_lost_code(data.get("lost_reason_code"))
     opp.apply_owners(db, None, data, user)
+    data["followup_assigned_to_id"] = resolve_user_id(db, data.get("followup_assigned_to"))
     opp.ensure_lost_details(data)
     universal_id = _generate_universal_id(db)
     inquiry = Inquiry(**data, universal_id=universal_id, created_by_id=user.id)
@@ -251,7 +253,7 @@ async def create_inquiry(
         db.add(Activity(
             activity_type="Follow-up", org_id=inquiry.org_id, related_module="inquiry", related_id=inquiry.id,
             universal_id=universal_id, next_followup=inquiry.next_followup_date,
-            assigned_to=inquiry.followup_assigned_to, created_by_id=user.id,
+            assigned_to=inquiry.followup_assigned_to, assigned_to_id=inquiry.followup_assigned_to_id, created_by_id=user.id,
         ))
     _write_audit(db, inquiry.id, "created", user, summary=f"Inquiry {universal_id} created by {user.name or user.email}.")
     # Role event (Organization › Roles › Notifications); whoever it reached is left out of the broadcast / rule.
@@ -381,6 +383,8 @@ async def update_inquiry(
     info_new = {f: updates[f] for f in info_changed}
     for field, value in updates.items():
         setattr(inquiry, field, value)
+    if "followup_assigned_to" in updates and ("followup_assigned_to" in info_changed or inquiry.followup_assigned_to_id is None):
+        inquiry.followup_assigned_to_id = resolve_user_id(db, updates["followup_assigned_to"])
 
     # additional_items is a full-replace: whatever the form last submitted becomes
     # the complete list, same as how a quotation's line items are handled on save.

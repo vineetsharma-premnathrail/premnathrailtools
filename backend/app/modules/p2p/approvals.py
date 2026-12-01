@@ -133,6 +133,8 @@ _PO_CONTEXT_FIELDS = {
     "qty_above_requisition": {"label": "Quantity above requisition", "type": "bool"},
     "non_l1_award": {"label": "Vendor is not the lowest quote (L1) on a line", "type": "bool"},
     "single_quotation": {"label": "Single / limited quotation", "type": "bool"},
+    # Accounts PO (2026-11-26): the Tally PO's rate differs from the rate awarded to the vendor on the RFQ.
+    "rate_differs_from_award": {"label": "Rate differs from the award (Accounts upload)", "type": "bool"},
     # The Project Head picked on the PO's requisition (2026-11-19): a PO stage can go to the same person.
     "project_head_id": {"label": "Project head (picked on the requisition)", "type": "user",
                         "missing": "No Project Head is picked on this PO's requisition - edit the requisition, pick the Project Head, then submit the PO again."},
@@ -194,6 +196,26 @@ def _deciding_step(req: ApprovalRequest) -> ApprovalRequestStep | None:
     return max(decided, key=lambda s: (_at(s), s.id or 0)) if decided else None
 
 
+def _purchase_approver_becomes_buyer(db: Session, pr: P2PRequest, actor: User) -> None:
+    """Owner, 2026-11-30: the Purchase team member who gives a requisition its final approval becomes its buyer
+    when it has none yet - the person who accepted it into Procurement works it. Purchase team = Purchase Desk
+    holders (the workflow's "Purchase team" stage). Never replaces a buyer already set, never makes the requester
+    the buyer of their own requisition, and an admin or Partner signing last does not become the buyer. The lines
+    with no buyer of their own follow it in _route_lines_on_approval; "Move to another buyer" still re-assigns."""
+    from app.modules.p2p.routes.p2p_requests import _write_audit, _works_every_pr
+
+    from app.core.permission_registry import is_admin_user
+
+    if (pr.assigned_buyer_id is not None or actor.id == pr.requested_by_id or is_admin_user(actor)
+            or not _works_every_pr(actor)):
+        return
+    pr.assigned_buyer_id = actor.id
+    pr.assignment_date = datetime.now(timezone.utc).date()
+    who = actor.name or actor.email
+    _write_audit(db, pr.id, "buyer_assigned", actor,
+                 summary=f"{who} approved {pr.p2p_number} for the Purchase team and became its buyer.")
+
+
 def _pr_decided(db: Session, req: ApprovalRequest, outcome: str, actor: User) -> None:
     from app.modules.p2p.routes.p2p_requests import _route_lines_on_approval, _write_audit
 
@@ -209,6 +231,7 @@ def _pr_decided(db: Session, req: ApprovalRequest, outcome: str, actor: User) ->
         pr.approved_at = datetime.now(timezone.utc)
         _write_audit(db, pr.id, "approved", actor, summary=f"{pr.p2p_number} got its final approval ({who}).",
                      old_status="submitted", new_status="approved")
+        _purchase_approver_becomes_buyer(db, pr, actor)
         # Stock may have moved since creation — re-check and auto-route the
         # lines (out of stock → procurement; in stock → buyer issues it).
         _route_lines_on_approval(db, pr, actor)
@@ -284,10 +307,38 @@ def _split_po_decided(db: Session, req: ApprovalRequest, outcome: str, actor: Us
         _write_audit(db, pr.id, "po_returned", actor, summary=f"{who} {what} ('{po.po_number}', {pr.p2p_number}).{note}")
     db.flush()
     po_split.rollup_pr_status(db, pr, actor.id, force=True)
+    _after_po_decision_desk(db, po, outcome)
     from app.modules.p2p import notify as p2p_notify
     p2p_notify.po_decided(db, _AfterDecisionTasks(), pr, po, actor, outcome, comment, req.requester_id)
     if outcome != "approved":
         _tell_po_buyer_and_requester(db, pr, po, actor, outcome, comment)
+
+
+def _after_po_decision_desk(db: Session, po: P2PPurchaseOrder, outcome: str) -> None:
+    """Accounts flow (2026-11-26): move the RFQ's stage with the decision and, when the Accounts PO is fully
+    approved, tell the desk users to send it to the store (Move to GRN). Bell + Teams by the channels of the type."""
+    from app.modules.p2p import rfq_handoff
+    from app.modules.p2p.models.rfq import RFQ
+    from app.modules.p2p.models.rfq_handoff import RFQVendorHandoff
+    from app.utils.notifications import notify_user
+
+    rfq = db.get(RFQ, po.rfq_id) if po.rfq_id else None
+    if rfq is not None:
+        rfq_handoff.recompute(db, rfq)
+    if outcome != "approved" or not po.store_release_required:
+        return
+    handoff = None
+    if rfq is not None and po.vendor_quotation_id:
+        handoff = (db.query(RFQVendorHandoff)
+                   .filter(RFQVendorHandoff.rfq_id == rfq.id, RFQVendorHandoff.vendor_quotation_id == po.vendor_quotation_id,
+                           RFQVendorHandoff.withdrawn_at.is_(None)).first())
+    for uid in rfq_handoff.po_desk_user_ids(db):
+        notify_user(db, uid, title=f"PO {po.po_number} approved - send it to the store",
+                    message=(f"PO {po.po_number} ({po.vendor_name or 'vendor'}) is fully approved. Open Procurement > Purchase Orders and click "
+                             "Move to GRN so the store can receive the goods."),
+                    notification_type="p2p_po_desk_po_ready",
+                    entity_type="po_desk_handoff" if handoff is not None else PO_ENTITY,
+                    entity_id=handoff.id if handoff is not None else po.id)
 
 
 def _tell_po_buyer_and_requester(db: Session, pr: P2PRequest, po: P2PPurchaseOrder, actor: User,
@@ -306,7 +357,8 @@ def _tell_po_buyer_and_requester(db: Session, pr: P2PRequest, po: P2PPurchaseOrd
     else:
         what, nxt = "returned for changes", "It is back in draft with its buyer."
     why = f" Reason: {comment}" if comment else ""
-    for uid in {buyer_id, pr.requested_by_id} - {None, actor.id}:
+    # The buyer, the requester and whoever uploaded the PO (the Accounts user, for a PO Accounts made).
+    for uid in {buyer_id, pr.requested_by_id, po.created_by_id} - {None, actor.id}:
         notify_user(db, uid, title=f"PO {po.po_number} {what}",
                     message=f"{who} {what} PO {po.po_number} on {pr.p2p_number}.{why} {nxt}",
                     notification_type="p2p_po_" + ("rejected" if outcome == "rejected" else "returned"),
@@ -516,6 +568,22 @@ def is_single_quotation(db: Session, po: P2PPurchaseOrder) -> bool:
     return any(len(eligible_by_line.get(line, ())) < minimum for line in lines) if lines else len(eligible_by_line) < minimum
 
 
+def rate_differs_lines(db: Session, po: P2PPurchaseOrder) -> int:
+    """How many lines of a PO Accounts uploaded carry a rate other than the one awarded to the vendor on the RFQ (the quote
+    line's rate after discount). Accounts types the Tally rate by hand, so the approver is told when it moved. 0 for any other PO."""
+    if not po.store_release_required:
+        return 0
+    from app.modules.p2p.models.vendor_quotation import VendorQuotationItem
+
+    ids = [i.vendor_quotation_item_id for i in po.items if i.vendor_quotation_item_id]
+    if not ids:
+        return 0
+    awarded = {q.id: (q.unit_price or 0.0) * (1 - (q.discount_pct or 0.0) / 100)
+               for q in db.query(VendorQuotationItem).filter(VendorQuotationItem.id.in_(ids)).all()}
+    return sum(1 for i in po.items if i.vendor_quotation_item_id in awarded
+               and abs((i.unit_price or 0.0) - awarded[i.vendor_quotation_item_id]) > 0.005)
+
+
 def po_risk_flags(db: Session, pr: P2PRequest, po: P2PPurchaseOrder) -> dict:
     """The risk facts a PO approval is judged on: lines above the requisition, lines with a vendor
     that is not L1, single / limited quotation. Each check runs in its own savepoint, and a check that
@@ -533,7 +601,8 @@ def po_risk_flags(db: Session, pr: P2PRequest, po: P2PPurchaseOrder) -> dict:
     raised = _checked(lambda: qty_raised_lines(db, po), len(po.items) or 1)
     not_l1 = _checked(lambda: non_l1_lines(db, pr, po), len(po.items) or 1)
     single = _checked(lambda: is_single_quotation(db, po), True)
-    return {"qty_raised_lines": raised, "non_l1_lines": not_l1, "single_quotation": single}
+    rate = _checked(lambda: rate_differs_lines(db, po), len(po.items) or 1)
+    return {"qty_raised_lines": raised, "non_l1_lines": not_l1, "single_quotation": single, "rate_differs_lines": rate}
 
 
 # ── Submit ───────────────────────────────────────────────────────────────
@@ -565,7 +634,8 @@ def submit_pr(db: Session, pr: P2PRequest, requester: User) -> ApprovalRequest:
 def po_risk_context(po: P2PPurchaseOrder, risk: dict) -> dict:
     """The PO fields of the approval context (see _PO_CONTEXT_FIELDS)."""
     return {"vendor_name": po.vendor_name, "qty_above_requisition": bool(risk["qty_raised_lines"]),
-            "non_l1_award": bool(risk["non_l1_lines"]), "single_quotation": bool(risk["single_quotation"])}
+            "non_l1_award": bool(risk["non_l1_lines"]), "single_quotation": bool(risk["single_quotation"]),
+            "rate_differs_from_award": bool(risk.get("rate_differs_lines"))}
 
 
 def submit_po(db: Session, pr: P2PRequest, po: P2PPurchaseOrder, submitter: User) -> ApprovalRequest:
@@ -586,6 +656,8 @@ def submit_po(db: Session, pr: P2PRequest, po: P2PPurchaseOrder, submitter: User
         title += f" — vendor not L1 on {risk['non_l1_lines']} line(s)"
     if risk["single_quotation"]:
         title += " — single quotation"
+    if risk.get("rate_differs_lines"):
+        title += f" — rate differs from award on {risk['rate_differs_lines']} line(s)"
     req = engine.submit(
         db, PO_KEY, entity_id=po.id, requester=submitter, title=title, reference=po.po_number,
         amount=po.total_value, context={**_pr_context(pr), **po_risk_context(po, risk)},
@@ -727,6 +799,18 @@ def pr_engine_party_pr_ids(user: User):
         .join(ApprovalRequestStep, ApprovalRequestStep.request_id == ApprovalRequest.id)
         .where(ApprovalRequest.entity_type == PR_ENTITY,
                or_(ApprovalRequestStep.approver_id == user.id, ApprovalRequestStep.decided_by_id == user.id))
+    )
+
+
+def pr_engine_approved_by_pr_ids(user: User):
+    """Requisition ids on which the user APPROVED a PR-stage step through the engine (as approver,
+    delegate or escalation target) - the "Approved by me" segment. Rejected / returned steps are not here."""
+    return (
+        select(ApprovalRequest.entity_id)
+        .join(ApprovalRequestStep, ApprovalRequestStep.request_id == ApprovalRequest.id)
+        .where(ApprovalRequest.entity_type == PR_ENTITY,
+               ApprovalRequestStep.decided_by_id == user.id,
+               ApprovalRequestStep.status == "approved")
     )
 
 

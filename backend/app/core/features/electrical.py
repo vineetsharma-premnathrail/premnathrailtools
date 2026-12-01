@@ -56,6 +56,13 @@ register_pickers("electrical", "jobs",
                  ("lead_engineer", "Assign lead engineer", "Who this role may make lead engineer of an RRV electrical job, when creating or editing it."),
                  ("stages", "Assign stages to", "Who this role may make owner of a job stage on the Stages sub-tab."),
                  ("issues", "Assign issues to", "Who this role may assign a troubleshooting issue to, when logging or editing it."))
+register_features(
+    "electrical", "testing",
+    _feature("tester", "Tester", "picker", {"view": "view"},
+             "Only carries the role's 'Assign to' rule for the Tested by picker of a test record. Setting it still needs Create / Edit on Testing."),
+)
+register_pickers("electrical", "testing",
+                 ("tester", "Assign tester", "Who this role may name as the tester of a test record (Tested by)."))
 
 # UI visibility per role (core/visibility.py): what a member of a role sees on
 # the RRV Electrical Jobs screens and the test register / Record Test form.

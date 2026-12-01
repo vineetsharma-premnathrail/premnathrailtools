@@ -17,6 +17,10 @@ interface ModuleCardProps {
   tagBg: string
   tagColor: string
   index?: number
+  /** Home screen: one-line description, shorter card. */
+  compact?: boolean
+  /** Shown as the hover title when `description` is the short one-liner. */
+  fullDescription?: string
 }
 
 // Uiverse-style gooey reveal card (https://uiverse.io) adapted from a
@@ -43,12 +47,12 @@ const VARIANTS = [
   { globW: 48, globH: 58, globTop: 65, globRight: -30 },
 ] as const
 
-export default function ModuleCard({ title, description, icon, href, iconBg, iconColor, index = 0 }: ModuleCardProps) {
+export default function ModuleCard({ title, description, icon, href, iconBg, iconColor, index = 0, compact = false, fullDescription }: ModuleCardProps) {
   const v = VARIANTS[index % VARIANTS.length]
   return (
-    <Link href={href} className="module-card-link" style={{ textDecoration: 'none', display: 'block', height: '100%' }}>
+    <Link href={href} title={fullDescription} className="module-card-link" style={{ textDecoration: 'none', display: 'block', height: '100%' }}>
       <div
-        className="module-card"
+        className={compact ? 'module-card compact' : 'module-card'}
         style={{
           '--accent': iconColor,
           '--accent-bg': iconBg,
@@ -90,6 +94,39 @@ export default function ModuleCard({ title, description, icon, href, iconBg, ico
         }
         .module-card:hover {
           background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 18%, #fff) 0%, #fff 55%);
+        }
+        .module-card.compact {
+          min-height: 0;
+          border: 1px solid #e5e7eb;
+          box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+        }
+        .module-card.compact:hover {
+          box-shadow: 0 6px 18px rgba(15, 23, 42, 0.1);
+        }
+        .module-card.compact .module-card-body {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr) auto;
+          align-items: center;
+          column-gap: 10px;
+          padding: 14px 16px;
+        }
+        .module-card.compact .module-card-head {
+          margin-bottom: 6px;
+          grid-column: 1;
+        }
+        .module-card.compact .module-card-desc {
+          grid-column: 1;
+          margin: 0;
+          -webkit-line-clamp: 2;
+        }
+        .module-card.compact .module-card-arrow {
+          color: #334155;
+          border: 1px solid #e2e8f0;
+          box-shadow: none;
+          grid-column: 2;
+          grid-row: 1 / span 2;
+          margin: 0;
+          align-self: center;
         }
         .module-card:hover {
           transform: translateY(-3px);

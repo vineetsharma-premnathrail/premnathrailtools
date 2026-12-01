@@ -147,9 +147,12 @@ def _deliver(db: Session, users: list[User], title: str, message: str, notificat
         fallback = {"bell", "teams"} if teams else {"bell"}
         channels = {u.id: set(fallback) for u in users}
     for u in users:
-        if not u.notifications_enabled:
+        # kind "security" (core/events/security_alerts.py) can never be silenced: always bell AND Teams,
+        # whatever the role channels, the personal override or "notifications off" say.
+        forced = bool(hit and spec["kind"] == "security")
+        if not u.notifications_enabled and not forced:
             continue
-        chans = channels.get(u.id, set())
+        chans = {"bell", "teams"} | channels.get(u.id, set()) if forced else channels.get(u.id, set())
         if hit and spec["kind"] == "approval":
             chans = chans | {"bell"}  # an approval request can never be switched off completely
         if "bell" in chans:

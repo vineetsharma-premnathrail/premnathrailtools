@@ -12,7 +12,6 @@ import { extractErrorMessages } from '@/lib/validation'
 import { userPoRoles } from '@/lib/p2pRoles'
 import { formatDate } from '@/lib/format'
 import { recordPath } from '@/lib/recordRef'
-import OrderProjectPicker, { OrderProjectValue } from '@/components/sales/ProjectUnitPicker'
 import { RowCount, pillStyle, smallSecondaryBtnStyle, smallDangerBtnStyle, inputStyle, secondaryBtnStyle } from '@/components/shared/ui'
 import FilterMenu from '@/components/shared/FilterMenu'
 import Checkbox from '@/components/Checkbox'
@@ -81,6 +80,13 @@ const STATUS_HEX: Record<string, string> = {
 // A submitted PR where some (but not all) assigned heads have signed off
 // shows its own purple "Partially Approved" state — distinct from blue
 // "Submitted" (nobody's approved yet) and green "Approved" (all done).
+// Once approved, the list shows where procurement stands (owner, 2026-11-27): the least-advanced line decides.
+const PROGRESS_HEX: Record<string, string> = {
+  awaiting_stock_decision: '#64748b', to_quote: '#22c55e', quoting: '#6366f1', awarded: '#0ea5e9',
+  po_in_approval: '#f59e0b', with_vendor: '#2563eb', partly_received: '#d97706', received: '#16a34a',
+  issued_from_stock: '#16a34a', short_closed: '#94a3b8',
+}
+// Per-line state in the opened row: the buying progress once known, otherwise the stock / procurement decision.
 const LINE_FULFILLMENT_LABELS: Record<string, string> = {
   pending: 'Awaiting Decision', stock_issued: 'Issued from Stock', sent_to_procurement: 'In Procurement',
 }
@@ -89,7 +95,10 @@ const LINE_FULFILLMENT_HEX: Record<string, string> = {
 }
 const subTd: React.CSSProperties = { padding: '6px 8px', fontSize: 12.5, color: TEXT.secondary, whiteSpace: 'nowrap' }
 
-function displayStatus(pr: P2PRequest): { label: string; hex: string } {
+function displayStatus(pr: P2PRequest): { label: string; hex: string; title?: string } {
+  if (pr.progress_stage && pr.progress_label) {
+    return { label: pr.progress_label, hex: PROGRESS_HEX[pr.progress_stage] || '#64748b', title: pr.progress_note || undefined }
+  }
   if (pr.status === 'submitted') {
     const assignedCount = pr.approvals?.length
       || [pr.approver_id, pr.project_head_id, pr.plant_head_id].filter((v) => v != null).length
@@ -123,7 +132,8 @@ export default function P2PRequestList({ statuses, emptyLabel, context, queue, o
   const [error, setError] = useState<string | string[]>('')
   const [actionError, setActionError] = useState<string | string[]>('')
   const [approvingId, setApprovingId] = useState<number | null>(null)
-  // Rows opened in place to show their lines without leaving the list.
+  // A row click opens the requisition in place and shows its lines under it (owner, 2026-12-01 — in place of the
+  // right-side panel); the PR number opens the full requisition page.
   const [expanded, setExpanded] = useState<Set<number>>(() => new Set())
   const toggleExpanded = (id: number) => setExpanded((prev) => {
     const next = new Set(prev)
@@ -142,8 +152,8 @@ export default function P2PRequestList({ statuses, emptyLabel, context, queue, o
   const [search, setSearch] = useState('')
   // PR numbers sort ascending by default (app standard); the header toggles it.
   const [sortAsc, setSortAsc] = useState(true)
-  // Project filter (server-side): a whole project or one vehicle / lot.
-  const [opFilter, setOpFilter] = useState<OrderProjectValue | null>(null)
+  // Project filter: only projects that have a requisition in this list (owner, 2026-12-01), not every live project.
+  const [projectFilter, setProjectFilter] = useState('')
   const [mineOnly, setMineOnly] = useState(false)
   const detailHref = (pr: object) => (context ? `${recordPath('/dashboard/p2p', pr)}?from=${context}` : recordPath('/dashboard/p2p', pr))
 
@@ -153,10 +163,7 @@ export default function P2PRequestList({ statuses, emptyLabel, context, queue, o
     setLoading(true)
     setError('')
     try {
-      const opParams = opFilter
-        ? (opFilter.elementId ? { order_project_element_id: opFilter.elementId } : { order_project_id: opFilter.projectId })
-        : {}
-      const data = await p2pApi.list(queue ? { limit: 1000, queue, ...opParams } : { limit: 1000, ...opParams })
+      const data = await p2pApi.list(queue ? { limit: 1000, queue } : { limit: 1000 })
       setPrs(statuses ? data.filter((pr: P2PRequest) => statuses.includes(pr.status)) : data)
     } catch (err) {
       setError(extractErrorMessages(err, 'Failed to load your Procurement requests.'))
@@ -168,7 +175,7 @@ export default function P2PRequestList({ statuses, emptyLabel, context, queue, o
   useEffect(() => {
     Promise.resolve().then(load)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [statuses, queue, opFilter])
+  }, [statuses, queue])
 
   // "Pending" in the P.R Approval queue means pending on THE VIEWER: their
   // own slot unsigned (matrix rows, or the legacy head columns). Admins get
@@ -190,6 +197,9 @@ export default function P2PRequestList({ statuses, emptyLabel, context, queue, o
   const buyerOptions = Array.from(new Map(prs.filter((pr) => pr.assigned_buyer_id != null)
     .map((pr) => [String(pr.assigned_buyer_id), pr.assigned_buyer_name || `User #${pr.assigned_buyer_id}`])).entries())
     .sort((a, b) => a[1].localeCompare(b[1]))
+  const projectOptions = Array.from(new Map(prs.filter((pr) => pr.order_project_id != null)
+    .map((pr) => [String(pr.order_project_id), pr.order_project_number || pr.project_label || `Project #${pr.order_project_id}`])).entries())
+    .sort((a, b) => a[1].localeCompare(b[1], undefined, { numeric: true }))
   const statusOptions = Array.from(new Map(prs.map((pr) => [pr.status, STATUS_LABELS[pr.status] || pr.status])).entries())
     .sort((a, b) => a[1].localeCompare(b[1]))
   const q = search.trim().toLowerCase()
@@ -197,14 +207,15 @@ export default function P2PRequestList({ statuses, emptyLabel, context, queue, o
   const visibleAnyStatus = prs.filter(pendingOnViewer).filter((pr) =>
     ((!onlyMine && !mineOnly) || pr.requested_by_id === user?.id)
     && (!categoryFilter || pr.category_code === categoryFilter)
+    && (!projectFilter || String(pr.order_project_id) === projectFilter)
     && (!q || [pr.p2p_number, pr.category_label, pr.project_label, pr.requested_by_name, pr.assigned_buyer_name].some((x) => (x || '').toLowerCase().includes(q)))
     && (!buyerFilter || (buyerFilter === 'none' ? pr.assigned_buyer_id == null : String(pr.assigned_buyer_id) === buyerFilter)))
   const visiblePrs = visibleAnyStatus.filter((pr) => matchesStatus(pr.status, statusFilter))
     .sort((a, b) => (sortAsc ? 1 : -1) * (a.p2p_number || '').localeCompare(b.p2p_number || '', undefined, { numeric: true }))
-  const filtersActive = !!(categoryFilter || buyerFilter || statusFilter || q || opFilter || mineOnly)
+  const filtersActive = !!(categoryFilter || buyerFilter || statusFilter || q || projectFilter || mineOnly)
   // Filters-popup count (search is outside the popup and not counted).
-  const activeFilterCount = [categoryFilter, buyerFilter, statusFilter].filter(Boolean).length + (opFilter ? 1 : 0) + (mineOnly ? 1 : 0)
-  const clearPopupFilters = () => { setCategoryFilter(''); setBuyerFilter(''); setStatusFilter(''); setOpFilter(null); setMineOnly(false) }
+  const activeFilterCount = [categoryFilter, buyerFilter, statusFilter, projectFilter].filter(Boolean).length + (mineOnly ? 1 : 0)
+  const clearPopupFilters = () => { setCategoryFilter(''); setBuyerFilter(''); setStatusFilter(''); setProjectFilter(''); setMineOnly(false) }
   const statTotal = visibleAnyStatus.length
   const statPending = visibleAnyStatus.filter((pr) => pr.status === 'submitted').length
   const statProgress = visibleAnyStatus.filter((pr) => IN_PROGRESS.includes(pr.status)).length
@@ -325,10 +336,11 @@ export default function P2PRequestList({ statuses, emptyLabel, context, queue, o
                 ] },
                 { key: 'category', label: 'Category', value: categoryFilter, allLabel: 'All categories', options: categoryOptions.map(([code, label]) => ({ value: code, label })) },
                 { key: 'buyer', label: 'Buyer', value: buyerFilter, allLabel: 'All buyers', options: [...buyerOptions.map(([id, name]) => ({ value: id, label: name })), { value: 'none', label: 'No buyer assigned' }] },
+                { key: 'project', label: 'Project', value: projectFilter, allLabel: 'All projects', options: projectOptions.map(([id, label]) => ({ value: id, label })) },
               ]}
-              onChange={(key, v) => { if (key === 'status') setStatusFilter(v); else if (key === 'category') setCategoryFilter(v); else setBuyerFilter(v) }}
+              onChange={(key, v) => { if (key === 'status') setStatusFilter(v); else if (key === 'category') setCategoryFilter(v); else if (key === 'project') setProjectFilter(v); else setBuyerFilter(v) }}
               onClear={clearPopupFilters}
-              extraActive={(opFilter ? 1 : 0) + (mineOnly ? 1 : 0)}
+              extraActive={mineOnly ? 1 : 0}
             >
               {mineToggle && (
                 <label data-tour="p2p-mine-toggle" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600, color: '#57534e', cursor: 'pointer' }}>
@@ -336,10 +348,6 @@ export default function P2PRequestList({ statuses, emptyLabel, context, queue, o
                   Raised by me
                 </label>
               )}
-              <div aria-label="Filter by project" style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 600, color: '#57534e' }}>
-                Project
-                <OrderProjectPicker value={opFilter} onChange={(v) => setOpFilter(v)} requireElement={false} placeholder="All projects" />
-              </div>
             </FilterMenu>
             {activeFilterCount > 0 && <button type="button" onClick={clearPopupFilters} style={secondaryBtnStyle} data-tour="p2p-clear-btn">Clear</button>}
             {toolbarRight}
@@ -406,9 +414,10 @@ export default function P2PRequestList({ statuses, emptyLabel, context, queue, o
                   </td>
                 )}
                 <td style={{ padding: '10px 8px', whiteSpace: 'nowrap' }}>
-                  <span data-tour="p2p-list-status" style={pillStyle(status.hex)}>
+                  <span data-tour="p2p-list-status" title={status.title} style={pillStyle(status.hex)}>
                     {status.label}
                   </span>
+                  {status.title && <span style={{ display: 'block', fontSize: 11, color: TEXT.muted, marginTop: 3 }}>{status.title}</span>}
                 </td>
                 {showPoValue && <td style={{ padding: '10px 8px' }} onClick={(e) => e.stopPropagation()}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 6, whiteSpace: 'nowrap' }}>
@@ -446,7 +455,9 @@ export default function P2PRequestList({ statuses, emptyLabel, context, queue, o
                               <td style={subTd}>{it.category || '—'}</td>
                               <td style={subTd}>{it.buyer_name || pr.assigned_buyer_name || '—'}</td>
                               <td style={subTd}>
-                                <span style={pillStyle(LINE_FULFILLMENT_HEX[it.fulfillment_status] || '#64748b')}>{LINE_FULFILLMENT_LABELS[it.fulfillment_status] || it.fulfillment_status}</span>
+                                {it.progress_state && it.progress_label
+                                  ? <span style={pillStyle(PROGRESS_HEX[it.progress_state] || '#64748b')}>{it.progress_label}</span>
+                                  : <span style={pillStyle(LINE_FULFILLMENT_HEX[it.fulfillment_status] || '#64748b')}>{LINE_FULFILLMENT_LABELS[it.fulfillment_status] || it.fulfillment_status}</span>}
                               </td>
                             </tr>
                           ))}

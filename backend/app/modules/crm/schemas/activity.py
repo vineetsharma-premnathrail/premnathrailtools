@@ -167,6 +167,7 @@ class ActivityResponse(BaseModel):
     activity_date: date | None = None
     next_followup: date | None = None
     assigned_to: str | None = None
+    assigned_to_id: int | None = None
     status: str
     remarks: str | None = None
     action_plan: str | None = None

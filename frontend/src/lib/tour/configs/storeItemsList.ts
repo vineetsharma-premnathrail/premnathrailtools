@@ -52,6 +52,12 @@ const config: TourConfig = {
       purpose: 'Store master data — Item Types, Units of Measure, Categories, Stores, Issue Types, Issue Rules and Plant Access. Set these up once; every item and transaction picks from them.',
     },
     {
+      target: 'items-duplicates-btn',
+      title: 'Find duplicates',
+      purpose: 'One click checks every item and lists groups that look like the same thing: Same name + specification (case, spaces and the size sign *, x, × ignored — "M6*20" = "M6 x 20") and Similar name, same specification (a spelling slip, like TAPER WASHER / TAPPER WASHER). The same name with another size (M6*20 / M6*25), an extra word or MALE / FEMALE is a different item and is not listed.',
+      after: 'Click a count to see only that kind. Open ↗ opens the item in a new tab so you can mark the extra one inactive. The Stock and Movements columns show which item has the history to keep. Nothing is changed by this check.',
+    },
+    {
       target: 'items-export-btn',
       title: 'Export',
       purpose: 'Downloads the Item Master (with the filters you have applied) as an Excel file — useful for review, physical count sheets or sharing with Purchase.',

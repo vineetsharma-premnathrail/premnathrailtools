@@ -7,8 +7,8 @@
 **Prepared by:** Vineet Sharma
 **Project Lead / Product & Technical Owner:** Vineet Sharma
 **Project Sponsor & Final Approver:** Madhav Arora Sir
-**Date:** 31 August 2026
-**Version:** 1.0
+**Date:** 25 November 2026 (v1.0: 31 August 2026)
+**Version:** 1.1
 **Status:** Current
 
 ---
@@ -31,18 +31,27 @@ It records:
 
 # 2. Current Backup State
 
-ERP-PremnathRail currently has **no automated database backup job**.
+Since 30 October 2026 the repository contains an **automated daily backup** in `infra/backup/` (full runbook: `infra/backup/README.md`).
 
-There is currently:
+> **Install status on the production VPS: INSTALLED 2026-11-26.** Scripts in `/opt/premnath-backup`, root cron `30 20 * * *` (VPS is UTC, so 02:00 IST), log `/var/log/premnath-backup.log` with logrotate. First run 2026-11-26 04:42 UTC: database `postgres`, 414 tables, 2.9 MB dump, uploaded to SharePoint `Database Backups/Daily` and verified. Restore rehearsal passed the same day (see section 14).
 
-* No cron-based backup
-* No scheduled backup task
-* No APScheduler backup job
-* No automated cloud backup target
-* No backup rotation mechanism
-* No documented restore-testing process
+What the scripts do:
 
-The existing backup practice is manual.
+```text
+02:00 IST, root cron on the production VPS -> backup.sh
+  pg_dump -Fc inside the Postgres container (+ pg_dumpall --globals-only for roles)
+  -> validate: alembic_version present and >= MIN_TABLES tables (catches an empty / wrong DB)
+  -> GPG AES-256 encrypt, then decrypt-and-compare check
+  -> upload.py: SharePoint <SHAREPOINT_BACKUP_FOLDER>/Daily (+Weekly on Sunday, +Monthly on the 1st)
+     chunked upload, size verified, old copies pruned (Daily 30 / Weekly 12 / Monthly 12)
+  -> local copies older than 7 days deleted, only if their upload was verified
+  any failure -> Teams alert (ALERT_WEBHOOK_URL) + log, local file kept
+restore.sh always restores into a NEW database; it refuses to overwrite the live DB_NAME.
+```
+
+The scripts use the container's own `POSTGRES_USER` / `POSTGRES_PASSWORD` and the ERP app registration from the Dokploy env. No password is stored in the repository.
+
+Manual pre-migration snapshots (below) are still taken before risky migrations, in addition to the daily job.
 
 Backup files are stored under:
 
@@ -63,7 +72,7 @@ The naming pattern is:
 <reason>_<YYYYMMDD>_<HHMMSS>.sql
 ```
 
-These backups represent pre-migration safety snapshots rather than a complete disaster-recovery system.
+These snapshots are migration-safety copies, not disaster recovery.
 
 ---
 
@@ -263,99 +272,78 @@ For risky migrations, the backup should be created immediately before the migrat
 
 # 12. Current Backup Storage
 
-The current repository contains:
+| Copy | Where | Kept |
+| ---- | ----- | ---- |
+| Daily encrypted dump | SharePoint `<SHAREPOINT_BACKUP_FOLDER>/Daily` | 30 |
+| Weekly (Sunday) | SharePoint `.../Weekly` | 12 |
+| Monthly (1st) | SharePoint `.../Monthly` | 12 |
+| Local copy | VPS `/var/backups/premnathrail` | 7 days, deleted only after verified upload |
+| Pre-migration snapshots | `backend/db_backups/` | manual |
 
-```text
-backend/db_backups/
-```
-
-The existing backups demonstrate manual pre-migration backup practice.
-
-This directory should not be considered sufficient disaster-recovery storage.
+Attachments are already in SharePoint (`ERP-media`) and are **not** part of this backup.
 
 ---
 
 # 13. Current Limitations
 
-The current implementation does not provide:
+### Install not confirmed
 
-### Automated Backups
+The repository cannot show whether the scripts are installed and the cron is active on the VPS. See section 14.
 
-No scheduled database backup job currently exists.
+### Encryption key on the same server
 
-### Offsite Backup
+The GPG key is `/root/.premnath-backup.key` on the VPS. If the VPS is lost and no other copy of the key exists, **every encrypted backup is unreadable**. The README asks for a copy in the company password manager; confirm that this copy exists.
 
-No configured:
+### Restore testing is manual
 
-* S3 backup target
-* Cloud backup repository
-* Managed database snapshot policy
+The monthly restore test (`restore.sh` on the newest backup) is written in the README only. Nothing runs or reports it automatically, and no restore rehearsal has been recorded yet.
 
-is documented in the current repository.
+### RTO / RPO not defined
 
-### Retention Policy
+How long a recovery may take (RTO) and how much data may be lost (RPO, at most ~24 h with a daily job) are not yet agreed in `docs/09-operations/disaster-recovery.md`.
 
-There is currently no automated backup rotation or retention policy.
+### Why this matters
 
-### Restore Testing
-
-There is currently no documented or automated periodic restore test.
+Production was found with an empty database twice (2026-10-05 and 2026-10-19). A backup that has never been restored is not yet a proven backup.
 
 ---
 
 # 14. Disaster Recovery Status
 
-Current state:
-
 ```text
-Manual Backup
-     ✓
-
-Pre-Migration Backup
-     ✓
-
-Automated Daily Backup
-     ✗
-
-Offsite Backup
-     ✗
-
-Backup Retention Policy
-     ✗
-
-Automated Restore Testing
-     ✗
+Manual pre-migration backup         ✓
+Automated daily backup (scripts)    ✓ in repo
+Installed + cron on VPS             ✓ 2026-11-26 (cron 30 20 UTC = 02:00 IST)
+Offsite copy (SharePoint)           ✓ first upload verified 2026-11-26
+Retention policy (30/12/12)         ✓ in scripts
+Encryption key copy off the VPS     ? confirm it is in the password manager
+Restore rehearsal done              ✓ 2026-11-26 (SharePoint file → new DB, counts matched)
+Automated restore test              ✗
+RTO / RPO defined                   ✗
 ```
 
-Therefore, the current backup implementation should be considered **development / migration-safety coverage**, not complete disaster-recovery coverage.
+Read-only checks on the VPS to confirm the install:
+
+```bash
+sudo crontab -l                                         # backup.sh line present?
+sudo python3 /opt/premnath-backup/upload.py list Daily  # one file per day in SharePoint?
+tail -n 20 /var/log/premnath-backup.log                 # last run succeeded?
+```
+
+Restore rehearsal 2026-11-26 04:48 UTC: `premnathrail_db_2026-11-26_0442.dump.gpg` downloaded from SharePoint Daily, decrypted and restored into `premnathrail_restored` in about 15 seconds. Restored vs live: alembic `d4e8b2f6a1c9` = `d4e8b2f6a1c9`, tables 414 = 414, users 82 = 82. Test database dropped afterwards.
+
+Note: before 2026-11-26 the scripts were in the repo but never installed, so production had no automatic backup until then.
 
 ---
 
-# 15. Future Backup Architecture
+# 15. Next Steps
 
-If production disaster recovery requirements increase, the backup architecture can evolve toward:
-
-```text
-PostgreSQL
-    │
-    ▼
-Scheduled Backup
-    │
-    ▼
-Encrypted Backup Storage
-    │
-    ├── Local Backup
-    │
-    └── Offsite Backup
-          │
-          ▼
-     Retention Policy
-          │
-          ▼
-    Periodic Restore Test
-```
-
-The implementation of automated backup, offsite storage, retention, and restore testing requires a future approved deployment decision.
+1. Done 2026-11-26: installed, cron added, first backup in SharePoint. Confirmed 2026-11-27: the first automatic cron run (`premnathrail_db_2026-11-26_2030.dump.gpg`) reached SharePoint Daily.
+2. Confirm the GPG key copy is in the company password manager (not only on the VPS).
+3. Done 2026-11-26: first restore rehearsal passed. Repeat monthly.
+4. Agree RTO / RPO in `docs/09-operations/disaster-recovery.md`.
+5. Consider an automatic monthly restore check that alerts on failure.
+6. Done 2026-11-26: failure alerts go to the Teams channel "Backup failure notification" (Workflows webhook, `ALERT_WEBHOOK_URL` in the VPS `.env`); test alert received. Failure email also sent via Graph from the ERP's `SENDER_EMAIL` to `ALERT_EMAILS` (3 recipients, set in the VPS `.env`); the Power Automate Outlook connector is blocked in this tenant, so email is sent by `upload.py` itself. A down VPS cannot alert, so check the newest file in SharePoint Daily once a month.
 
 ---
 
@@ -383,9 +371,9 @@ premnathrail_portal_<YYYYMMDD>_<HHMMSS>.dump
 
 # 17. Backup Verification
 
-Before relying on a backup for recovery, the backup should be verified through an appropriate restore process.
+Every daily run checks the dump itself (alembic_version present, minimum table count) and the encryption (decrypt-and-compare), and verifies the uploaded size.
 
-The current repository does not contain an established automated backup-validation or restore-testing workflow.
+This proves the file is good, not that a recovery works. Only a restore with `restore.sh` into a new database proves that; it prints the alembic revision, table count and user count for the restored copy and the live DB to compare.
 
 ---
 
@@ -491,8 +479,8 @@ Example:
 
 ```text
 v1.0 — Initial backup and restore procedure
-v1.1 — Backup storage update
-v1.2 — Automated backup introduced
+v1.1 — Daily encrypted SharePoint backup scripts (infra/backup/) documented; VPS install not yet confirmed
+v1.2 — VPS install confirmed + first restore rehearsal
 v2.0 — Disaster recovery architecture update
 ```
 
@@ -529,7 +517,7 @@ The latest approved version represents the current operational procedure.
 **Project:** ERP-PremnathRail
 **Organization:** PremnathRail
 **Module:** Deployment
-**Version:** 1.0
+**Version:** 1.1
 **Status:** Current
 **Prepared By:** Vineet Sharma
-**Date:** 31 August 2026
+**Date:** 25 November 2026

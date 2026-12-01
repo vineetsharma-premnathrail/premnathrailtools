@@ -16,6 +16,22 @@ export const DESKTOP_ICON = '/notification-icon.png'
 
 export type DesktopState = 'unsupported' | 'blocked' | 'ask' | 'on' | 'off'
 
+/** Bridge the Windows app (desktop/preload.js, v1.1+) puts on the page; absent in
+ *  a browser, Teams and older Windows app versions, so every call is optional. */
+interface PremnathrailDesktopBridge {
+  /** Bring the app window back (it may be hidden in the tray). */
+  showWindow(): void
+  /** Unread bell count → taskbar badge + tray tooltip. */
+  setUnreadCount(count: number): void
+}
+declare global {
+  interface Window { premnathrailDesktop?: PremnathrailDesktopBridge }
+}
+
+export function desktopBridge(): PremnathrailDesktopBridge | undefined {
+  return typeof window === 'undefined' ? undefined : window.premnathrailDesktop
+}
+
 export function desktopSupported(): boolean {
   return typeof window !== 'undefined' && 'Notification' in window
 }
@@ -62,6 +78,7 @@ export function showDesktopNotification(
   try {
     const note = new Notification(title, { body, tag, icon: DESKTOP_ICON })
     note.onclick = () => {
+      try { desktopBridge()?.showWindow() } catch { /* not the Windows app */ }
       window.focus()
       note.close()
       onClick?.()

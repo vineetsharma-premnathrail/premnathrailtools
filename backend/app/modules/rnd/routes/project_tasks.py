@@ -927,11 +927,15 @@ async def extend_task(task_id: int, reason: str = Form(...), new_due_date: str =
 async def complete_task(task_id: int, remarks: str = Form(...), delay_reason: str | None = Form(None),
                         files: list[UploadFile] | None = File(None),
                         db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    """Assignee completes the task themselves (remarks + files; a delay reason when late)."""
+    """The assignee completes the task (remarks + files; a delay reason when late). Whoever reviews it (its
+    creator, a lead, an admin) may complete it too, with the same checks — owner decision 2026-12-01."""
     task = _task(db, task_id)
     project = _parent_of(db, task, user)
-    _ensure_assignee(task, user, "complete it")
-    _ensure_task_tick(user, "view")
+    if task.assigned_to_id != user.id:
+        _ensure_reviewer(user, project, task, "complete it")
+        ensure_feature_action(user, "rnd", "projects", "tasks", "edit")
+    else:
+        _ensure_task_tick(user, "view")
     if task.status != "open":
         raise HTTPException(status_code=409, detail=f"This task is already {task.status}.")
     remarks = (remarks or "").strip()
@@ -954,6 +958,10 @@ async def complete_task(task_id: int, remarks: str = Form(...), delay_reason: st
     _notify_managers(db, project, task, user, f"Task completed ({project.project_number})",
                      f"{_name(user)} completed \"{task.title}\"" + (" after its due date." if delay_reason else ".") + f" {remarks[:200]}",
                      "rnd_project_task_completed")
+    if task.assigned_to_id and task.assigned_to_id != user.id:   # completed by the giver → the assignee hears of it
+        notify_user(db, task.assigned_to_id, title=f"Task completed ({project.project_number})",
+                    message=f"{_name(user)} completed \"{task.title}\" assigned to you. {remarks[:200]}",
+                    notification_type="rnd_project_task_completed", entity_type=project.entity_type, entity_id=project.id)
     db.commit()
     return _serialize(db, [task])[0]
 

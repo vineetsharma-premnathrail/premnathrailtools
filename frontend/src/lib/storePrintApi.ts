@@ -26,6 +26,28 @@ async function xlsx(path: string, params: Record<string, unknown>, activityLabel
   }
 }
 
+/** Print a PDF Blob at once: load it in a hidden frame and open the browser's print
+ *  dialog on it (a web page can't skip that dialog — the printer is picked there, or
+ *  Chrome/Edge started with --kiosk-printing prints straight to the default printer).
+ *  If the browser can't print from the frame, the PDF opens in a new tab instead. */
+export function printPdfBlob(blob: Blob): void {
+  const url = URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }))
+  const frame = document.createElement('iframe')
+  frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden'
+  frame.src = url
+  const cleanup = () => setTimeout(() => { frame.remove(); URL.revokeObjectURL(url) }, 60000)
+  frame.onload = () => {
+    try {
+      frame.contentWindow?.focus()
+      frame.contentWindow?.print()
+    } catch {
+      window.open(url, '_blank', 'noopener')
+    }
+    cleanup()
+  }
+  document.body.appendChild(frame)
+}
+
 export interface RegisterRange { date_from: string; date_to: string; location_id?: number | null }
 
 const clean = (p: object) => Object.fromEntries(Object.entries(p).filter(([, v]) => v !== '' && v !== null && v !== undefined))
@@ -34,6 +56,9 @@ export const storePrintApi = {
   /** F/STR/04 Store Requisition Slip of one material issue. */
   issueSlip: (issueId: number) =>
     xlsx(`/store/material-issues/${issueId}/print-slip`, {}, 'Preparing requisition slip'),
+  /** The same F/STR/04 slip as a print-ready PDF (Print Slip sends it to the printer). */
+  issueSlipPdf: (issueId: number) =>
+    xlsx(`/store/material-issues/${issueId}/print-slip`, { format: 'pdf' }, 'Preparing requisition slip'),
   /** F/STR/05 Material Issue Register for a date range (optionally one store). */
   issueRegister: (p: RegisterRange) =>
     xlsx('/store/material-issues/print-register', clean(p), 'Preparing issue register'),

@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.core.audit import record_audit
+from app.core.events.security_alerts import ORG_CHANGE, alert_security
 from app.db.session import get_db
 from app.modules.main.models.user import User
 from app.core.permissions import ensure_can_delete, require_tab_action
@@ -35,6 +36,11 @@ def _department_reader(user: User = Depends(get_current_user)) -> User:
         detail="You don't have 'View' permission on Organization › Department. "
                "Ask an admin to add it to one of your roles in Organization › Role & Permissions.",
     )
+
+
+def _user_names(db: Session, ids) -> str:
+    names = dict(db.query(User.id, User.name).filter(User.id.in_(list(ids))).all()) if ids else {}
+    return ", ".join((names.get(i) or f"user {i}") for i in ids) or "nobody"
 
 
 def _all_head_ids(dept: Department) -> list[int]:
@@ -128,6 +134,10 @@ async def create_department(
     db.add(department)
     db.commit()
     db.refresh(department)
+    if head_ids:
+        alert_security(db, ORG_CHANGE, f"Department '{department.name}' created with heads",
+                       f"{_user.name} created department '{department.name}' with head(s): {_user_names(db, head_ids)}.",
+                       link="/dashboard/organization/department", actor=_user)
     return _to_response(department, db)
 
 
@@ -278,6 +288,10 @@ async def set_member_manager(
     )
     db.commit()
     db.refresh(user)
+    alert_security(db, ORG_CHANGE, f"Reporting manager of {user.name or user.email} changed",
+                   f"{_user.name} changed who {user.name or user.email} (department '{department.name}') reports to: "
+                   f"{names.get(new_id) or 'no one'} (was: {names.get(old_id) or 'no one'}). Leave and expense approvals follow this.",
+                   link="/dashboard/organization/department", actor=_user)
     return _member_responses(db, [user], head_ids)[0]
 
 
@@ -340,8 +354,14 @@ async def update_department(
         if error:
             db.rollback()
             raise HTTPException(status_code=400, detail=error)
+    new_head_ids = _all_head_ids(department)
     db.commit()
     db.refresh(department)
+    if set(new_head_ids) != set(old_head_ids):
+        alert_security(db, ORG_CHANGE, f"Heads of department '{department.name}' changed",
+                       f"{_user.name} changed the head(s) of department '{department.name}': {_user_names(db, new_head_ids)} "
+                       f"(was: {_user_names(db, old_head_ids)}). Department-head approvals go to the new head(s).",
+                       link="/dashboard/organization/department", actor=_user)
     return _to_response(department, db)
 
 
@@ -349,7 +369,7 @@ async def update_department(
 async def delete_department(
     department_id: int,
     db: Session = Depends(get_db),
-    _user: User = Depends(get_current_user),
+    _user: User = Depends(require_tab_action("organization", "department", "delete")),
 ):
     department = db.query(Department).filter(Department.id == department_id).first()
     if not department:

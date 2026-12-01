@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from app.core import assignee_rules
 from app.core.data_scope import ensure_can_change
 from app.core import visibility
 from app.core.permission_registry import can_feature, can_view_tab
@@ -39,6 +40,17 @@ _VIEWER = require_app_access(ELECTRICAL_APP)
 _CAN_CREATE = require_job_feature("tests", "create", ("testing", "create"))
 _CAN_EDIT = require_job_feature("tests", "edit", ("testing", "edit"))
 _CAN_DELETE = require_job_feature("tests", "delete", ("testing", "delete"))
+TESTER_RULE = "electrical:testing.tester"  # "Assign to" rule (core/features/electrical.py)
+
+
+def _ensure_tester_rule(db: Session, user: User, person_id: int | None, current_id: int | None = None) -> None:
+    """The role's "Assign tester" rule (security Phase 5) - only when someone new is named,
+    so naming yourself or keeping the current tester never trips it."""
+    if not person_id or person_id == current_id or person_id == user.id:
+        return
+    person = db.query(User).filter(User.id == person_id).first()
+    if person:
+        assignee_rules.ensure_allowed(db, user, TESTER_RULE, person)
 # Role visibility catalogue entry (core/features/electrical.py): test phase / type values per role.
 VISIBILITY_KEY = "electrical:testing"
 
@@ -162,6 +174,7 @@ async def create_test(job_id: int, payload: ElectricalTestCreate, background_tas
             raise HTTPException(status_code=409, detail=f"Test {original.test_number} already has retest {existing.test_number}. Retest that one instead if it failed too.")
         data["phase"] = original.phase
     data["tested_by_id"] = data.get("tested_by_id") or user.id
+    _ensure_tester_rule(db, user, data["tested_by_id"])
     test = ElectricalTest(**data, job_id=job_id, test_number=generate_test_number(db, job_id))
     db.add(test)
     if test.result == "fail":
@@ -184,6 +197,7 @@ async def update_test(test_id: int, payload: ElectricalTestUpdate, db: Session =
     require_working(job, "change its test records")
     updates = payload.model_dump(exclude_unset=True)
     _validate_links(db, job.id, updates)
+    _ensure_tester_rule(db, _perm, updates.get("tested_by_id"), test.tested_by_id)
     for field, val in updates.items():
         setattr(test, field, val)
     db.commit()

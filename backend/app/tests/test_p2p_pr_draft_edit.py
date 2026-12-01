@@ -88,15 +88,19 @@ def test_edit_submitted_pr_withdraws_and_resubmits(client, db):
     assert out["items"][0]["quantity"] == 5
 
 
-def test_edit_approved_pr_goes_back_for_approval(client, db):
+def test_requester_cannot_edit_once_an_approver_has_approved(client, db):
+    """Owner 2026-11-28: the person who raised it edits only until the first approver acts."""
     requester = _requester(db, "edit2@premnathrail.com")
     pr = _create_pr(client, requester)
+    detail = client.get(f"{BASE}/{pr['id']}", headers=auth_header(requester)).json()
+    assert detail["can_edit"] is True  # submitted, nobody has approved yet
     assert _approve_pr(client, pr).json()["status"] == "approved"
     set_pr_workflow(db, [u.id for u in pr["_approvers"].values()], requester)
+    detail = client.get(f"{BASE}/{pr['id']}", headers=auth_header(requester)).json()
+    assert detail["can_edit"] is False and "already approved" in detail["edit_block_reason"]
     r = client.put(f"{BASE}/{pr['id']}", json=_edit_payload(db, pr), headers=auth_header(requester))
-    assert r.status_code == 200, r.text
-    assert r.json()["status"] == "submitted"
-    assert r.json()["approved_at"] is None
+    assert r.status_code == 409
+    assert "already approved" in r.json()["detail"] and "cancel it and raise a new one" in r.json()["detail"]
 
 
 def test_category_locked_after_submit(client, db):
@@ -113,10 +117,12 @@ def test_no_edit_once_rfq_raised(client, db):
     _approve_pr(client, pr)
     db.add(RFQ(rfq_number="RFQ-T-0001", p2p_request_id=pr["id"], status="draft"))
     db.commit()
-    detail = client.get(f"{BASE}/{pr['id']}", headers=auth_header(requester)).json()
+    # The requester is already locked by the approval; Purchase (Edit on requisitions) is locked by the RFQ.
+    buyer = _purchaser(db)
+    detail = client.get(f"{BASE}/{pr['id']}", headers=auth_header(buyer)).json()
     assert detail["can_edit"] is False
     assert "RFQ-T-0001" in detail["edit_block_reason"]
-    r = client.put(f"{BASE}/{pr['id']}", json=_edit_payload(db, pr), headers=auth_header(requester))
+    r = client.put(f"{BASE}/{pr['id']}", json=_edit_payload(db, pr), headers=auth_header(buyer))
     assert r.status_code == 409
     assert "RFQ-T-0001" in r.json()["detail"]
 

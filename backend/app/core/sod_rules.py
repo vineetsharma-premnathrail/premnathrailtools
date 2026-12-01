@@ -38,7 +38,7 @@ SOD_RULES: tuple[SodRule, ...] = (
     SodRule(
         "SOD-02", "Purchase order create + goods receipt post", "high",
         "One person could order material and also confirm it arrived, so a fictitious receipt gets paid.",
-        "Create / edit purchase orders", ("p2p:purchase_orders:create", "p2p:purchase_orders:edit"),
+        "Create / edit purchase orders (incl. the Accounts Upload PO)", ("p2p:purchase_orders:create", "p2p:purchase_orders:edit"),
         "Post / approve GRN", ("store:grn:create", "store:grn:approve"),
     ),
     SodRule(

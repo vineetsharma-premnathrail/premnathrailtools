@@ -14,6 +14,7 @@ import DesktopRefreshButton from '@/components/shared/DesktopRefreshButton'
 import { useRouter } from 'next/navigation'
 import {
   DesktopState, desktopState, setDesktopPref, requestDesktopPermission, lastShownId, setLastShownId, portalInBackground, showDesktopNotification,
+  desktopBridge,
 } from '@/components/erp/desktopNotifications'
 
 // Some notification types need a more specific link than their entity type
@@ -46,6 +47,8 @@ const ENTITY_LINK: Record<string, (ref: string) => string> = {
   job_run: () => '/dashboard/organization/monitor',
   p2p_request: (ref) => `/dashboard/p2p/${ref}?from=approval`,
   p2p_purchase_order: (ref) => `/dashboard/p2p/purchase-orders/${ref}`,
+  rfq: (ref) => `/dashboard/p2p/rfq/${ref}`,
+  po_desk_handoff: (ref) => `/dashboard/p2p/purchase-orders/sent/${ref}`,
   hyd_circuit: (ref) => `/dashboard/hydraulic/circuits/${ref}`,
   hyd_bom: (ref) => `/dashboard/hydraulic/bom/${ref}`,
   hyd_test: (ref) => `/dashboard/hydraulic/testing/${ref}`,
@@ -204,6 +207,15 @@ export default function NotificationBell() {
   // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time client-only check (Notification API)
   useEffect(() => { setDesktop(desktopState()) }, [])
 
+  // Windows app: unread count → taskbar badge and tray tooltip. Only after a
+  // real poll answer: the bell remounts on every page, and its starting 0
+  // would blank the badge for 30 s on each navigation.
+  const [countKnown, setCountKnown] = useState(false)
+  useEffect(() => {
+    if (!countKnown) return
+    try { desktopBridge()?.setUnreadCount(unreadCount) } catch { /* not the Windows app */ }
+  }, [unreadCount, countKnown])
+
   const openFromPopup = (n: Notification) => {
     notificationsApi.markAsRead(n.id).then(refreshCount).catch(() => {})
     let href: string | undefined
@@ -213,14 +225,27 @@ export default function NotificationBell() {
 
   // New unread bells → Windows popups, only while the person is not looking at the portal.
   const popNewBells = async (count: number) => {
-    const firstPoll = lastCountRef.current === null
-    const grew = !firstPoll && count > (lastCountRef.current ?? 0)
+    const prevCount = lastCountRef.current
+    const firstPoll = prevCount === null
+    const grew = !firstPoll && count > (prevCount ?? 0)
     lastCountRef.current = count
     if (desktopState() !== 'on') return
     const last = lastShownId()
     if (!grew && !(firstPoll && (last === null || count > 0))) return
     let list: Notification[]
-    try { list = await notificationsApi.list() } catch { return }
+    try {
+      list = await notificationsApi.list()
+    } catch (err) {
+      // Portal locked (app password): only the count is readable, so say how
+      // many arrived and nothing about them (owner, 2026-11-26).
+      const status = (err as { response?: { status?: number } })?.response?.status
+      if (status === 423 && grew && portalInBackground()) {
+        const added = count - (prevCount ?? 0)
+        showDesktopNotification(added === 1 ? '1 new notification' : `${added} new notifications`,
+          'Unlock the portal with your app password to see them.', `pn-locked-${count}`)
+      }
+      return
+    }
     const maxId = list.reduce((m, n) => Math.max(m, n.id), 0)
     const seen = lastShownId()
     // First run on this device: remember where we are, pop nothing old.
@@ -239,6 +264,7 @@ export default function NotificationBell() {
   const refreshCount = () => {
     notificationsApi.getUnreadCount().then((r) => {
       setUnreadCount(r.count)
+      setCountKnown(true)
       void popNewBells(r.count)
     }).catch(() => {})
   }

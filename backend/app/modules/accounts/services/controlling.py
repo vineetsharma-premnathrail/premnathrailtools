@@ -400,7 +400,9 @@ def io_commitments(db: Session, io_ids: list[int]) -> dict[int, list[dict]]:
     )
     out: dict[int, list[dict]] = {}
     for po in pos:
-        value = _r(sum((i.quantity or 0) * (i.unit_price or 0) for i in po.items))
+        # A PO the PO desk closed short wrote its balance off: that quantity is no longer committed.
+        value = _r(sum(max((i.quantity or 0) - ((i.closed_short_qty or 0) if po.closed_at is not None else 0), 0) * (i.unit_price or 0)
+                       for i in po.items))
         done = _r(invoiced.get(po.id, 0))
         open_value = _r(max(value - done, 0))
         if open_value <= 0:

@@ -72,6 +72,49 @@ register_direct(
     "p2p", "p2p_line_short_closed", "Requisition line short-closed", "The requester and the buyer of the line",
     "a quantity on a requisition line is short-closed and will not be purchased", default_channels=BELL, kind="info",
 )
+register_direct(
+    "p2p", "p2p_po_delivery_redated", "PO delivery date changed", "The requester",
+    "the buyer changes the delivery date of an overdue PO on the requisition", default_channels=BELL, kind="info",
+)
+
+# ── Procurement: RFQ copy, Accounts makes the PO, reopen (2026-11-26) ──────────
+register_direct(
+    "p2p", "rfq_notify", "RFQ sent (you were copied)", "The people the buyer copied on the RFQ",
+    "an RFQ that names you under Notify is sent to the vendors", default_channels=("bell", "email", "teams"), kind="info",
+)
+register_direct(
+    "p2p", "p2p_po_desk_new", "RFQ sent to Accounts - make the PO", "The Accounts users (Procurement settings)",
+    "a buyer sends an RFQ's selected vendor to Accounts to make and upload the PO", default_channels=BELL_TEAMS, kind="assignment",
+)
+register_direct(
+    "p2p", "p2p_po_desk_uploaded", "PO uploaded by Accounts", "The RFQ buyer and the buyer who sent the vendor to Accounts",
+    "Accounts uploads the Tally PO of a vendor the buyer sent to Accounts (the PO goes into approval)",
+    default_channels=("bell", "email", "teams"), kind="info",
+)
+register_direct(
+    "p2p", "p2p_po_desk_po_ready", "PO approved - send it to the store", "The Accounts users",
+    "a PO Accounts uploaded is fully approved and waits for Move to GRN", default_channels=BELL_TEAMS, kind="assignment",
+)
+register_direct(
+    "p2p", "p2p_po_released_to_store", "PO sent to store", "The RFQ buyer and the requester",
+    "Accounts sends an approved PO to the store for goods receipt", default_channels=BELL, kind="info",
+)
+register_direct(
+    "p2p", "p2p_po_closed", "PO closed", "The RFQ buyer and the requester",
+    "Accounts closes a PO (any balance not received is written off)", default_channels=BELL, kind="info",
+)
+register_direct(
+    "p2p", "p2p_rfq_reopen_decided", "RFQ reopen decided", "The person who asked, the RFQ buyer and the Accounts users",
+    "a request to take a vendor back from Accounts is approved or rejected", default_channels=BELL, kind="info",
+)
+register_direct(
+    "p2p", "p2p_po_cancelled_after_approval", "Approved PO cancelled (vendor taken back)", "Every active Partner",
+    "an approved RFQ reopen cancels a purchase order that had all its approvals", default_channels=BELL, kind="info",
+)
+register_direct(
+    "p2p", "p2p_rfq_awards_cleared", "Your awards were taken back", "The RFQ buyer",
+    "someone else takes the awards of your RFQ back to the quotes", default_channels=BELL, kind="info",
+)
 
 # ── Procurement: purchase order approval and receiving ──────────────────────
 register_direct(

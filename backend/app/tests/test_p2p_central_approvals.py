@@ -246,3 +246,55 @@ def test_own_scope_limits_requisitions_but_approvers_still_see_theirs(client, db
     assert r.status_code == 403
     # The approver (also 'own' scope) still opens what they approve.
     assert client.get(f"{BASE}/{other['id']}", headers=_h(team["a1"])).status_code == 200
+
+
+# ── "Approved by me" segment (owner, 2026-11-30) ────────────────────────────
+
+def test_approved_by_me_keeps_a_pr_the_approver_signed(client, db, team):
+    """After a1 approves, the PR leaves a1's "Waiting for me" but must stay findable in "Approved by me" while it
+    waits on a2, and after it is fully approved. a2 (not yet decided) and the requester do not get it there."""
+    pr = _raise(client, team["requester"])
+
+    def ids(user, queue):
+        r = client.get(BASE, params={"queue": queue}, headers=_h(user))
+        assert r.status_code == 200, r.text
+        return {p["id"] for p in r.json()}
+
+    assert pr["id"] not in ids(team["a1"], "pr-approved-by-me")
+    assert client.post(f"{BASE}/{pr['id']}/approve", json={"comment": "ok"}, headers=_h(team["a1"])).status_code == 200
+    assert client.get(f"{BASE}/{pr['id']}", headers=_h(team["requester"])).json()["status"] == "submitted"
+    assert pr["id"] in ids(team["a1"], "pr-approved-by-me")       # still waiting on a2
+    assert pr["id"] not in ids(team["a2"], "pr-approved-by-me")   # a2 has not decided
+    assert pr["id"] not in ids(team["requester"], "pr-approved-by-me")
+    assert client.post(f"{BASE}/{pr['id']}/approve", json={"comment": "ok"}, headers=_h(team["a2"])).status_code == 200
+    assert pr["id"] in ids(team["a1"], "pr-approved-by-me") and pr["id"] in ids(team["a2"], "pr-approved-by-me")
+
+
+def test_approved_by_me_needs_requisition_view(client, db, team):
+    no_view = _user(db, ["p2p:purchase_orders:view"])
+    assert client.get(BASE, params={"queue": "pr-approved-by-me"}, headers=_h(no_view)).status_code == 403
+
+
+def test_rejecting_is_not_approved_by_me(client, db, team):
+    pr = _raise(client, team["requester"])
+    assert client.post(f"{BASE}/{pr['id']}/reject", json={"reason": "Not budgeted"}, headers=_h(team["a1"])).status_code == 200
+    rows = client.get(BASE, params={"queue": "pr-approved-by-me"}, headers=_h(team["a1"])).json()
+    assert pr["id"] not in {p["id"] for p in rows}
+
+
+# ── Purchase team approver becomes the buyer (owner, 2026-11-30) ────────────
+
+def test_purchase_team_final_approver_becomes_buyer(client, db, team):
+    set_pr_workflow(db, [team["a1"].id, team["buyer"].id], team["admin"])
+    pr = _raise(client, team["requester"])
+    for who in ("a1", "buyer"):
+        assert client.post(f"{BASE}/{pr['id']}/approve", json={"comment": "ok"}, headers=_h(team[who])).status_code == 200
+    body = client.get(f"{BASE}/{pr['id']}", headers=_h(team["requester"])).json()
+    assert body["status"] == "approved" and body["assigned_buyer_id"] == team["buyer"].id
+    assert all(line["buyer_id"] == team["buyer"].id for line in body["items"])
+
+
+def test_non_purchase_final_approver_does_not_become_buyer(client, db, team):
+    pr = _approved(client, team)  # a1 + a2: no Purchase Desk
+    body = client.get(f"{BASE}/{pr['id']}", headers=_h(team["requester"])).json()
+    assert body["status"] == "approved" and body["assigned_buyer_id"] is None

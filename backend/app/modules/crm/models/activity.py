@@ -21,6 +21,7 @@ class Activity(Base, TimestampMixin, SoftDeleteMixin):
     activity_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     next_followup: Mapped[date | None] = mapped_column(Date, nullable=True)
     assigned_to: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    assigned_to_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
     status: Mapped[str] = mapped_column(String(20), default="Open", nullable=False)
     remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
     action_plan: Mapped[str | None] = mapped_column(Text, nullable=True)

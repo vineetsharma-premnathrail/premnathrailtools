@@ -48,6 +48,43 @@ STATE_LABELS: dict[str, str] = {
 # Badge of an "awarded" line whose PO was rejected by the approvers (the state stays "awarded").
 PO_REJECTED_LABEL = "Vendor chosen - PO rejected, upload again"
 
+# One status for the whole requisition on the list (owner, 2026-11-27): the least-advanced open line decides,
+# in the requester's words. Lines issued from stock / closed short are done and do not hold the PR back.
+_ROLLUP_ORDER = ("awaiting_stock_decision", "to_quote", "quoting", "awarded", "po_in_approval",
+                 "with_vendor", "partly_received", "received")
+ROLLUP_LABELS: dict[str, str] = {
+    "awaiting_stock_decision": "PR approved - stock check",
+    "to_quote": "PR approved - with buyer",
+    "quoting": "RFQ sent to vendors",
+    "awarded": "Vendor selected",
+    "po_in_approval": "PO in approval",
+    "with_vendor": "PO created - with vendor",
+    "partly_received": "Partly received",
+    "received": "GRN complete",
+    "issued_from_stock": "Issued from stock",
+    "short_closed": "Closed short",
+}
+
+
+def pr_rollup(lines: dict[int, "LineProgress"]) -> tuple[str, str, str | None] | None:
+    """(stage, label, note) of a requisition from its lines' progress, or None when it has no lines."""
+    states = [lp.state for lp in lines.values()]
+    if not states:
+        return None
+    open_states = [s for s in states if s in _ROLLUP_ORDER]
+    if open_states:
+        stage = min(open_states, key=_ROLLUP_ORDER.index)
+    elif "issued_from_stock" in states and all(s == "issued_from_stock" for s in states):
+        stage = "issued_from_stock"
+    else:
+        stage = "short_closed"
+    note = None
+    if len(states) > 1:
+        ordered = sum(s in ("with_vendor", "partly_received", "received") for s in states)
+        received = sum(s == "received" for s in states)
+        note = f"{len(states)} lines: {ordered} ordered, {received} received"
+    return stage, ROLLUP_LABELS[stage], note
+
 
 @dataclass
 class LineProgress:

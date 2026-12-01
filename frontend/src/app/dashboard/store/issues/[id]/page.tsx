@@ -17,8 +17,7 @@ import RecLink, { safePath } from '@/components/store/RecLink'
 import MessageDialog from '@/components/erp/MessageDialog'
 import { extractErrorMessages } from '@/lib/validation'
 import { OrderProjectChip } from '@/components/sales/ProjectUnitPicker'
-import { storePrintApi } from '@/lib/storePrintApi'
-import { downloadBlob } from '@/lib/reports/download'
+import { storePrintApi, printPdfBlob } from '@/lib/storePrintApi'
 
 const linkBtn: React.CSSProperties = { background: 'none', border: 'none', padding: 0, fontSize: 13.5, fontWeight: 600, color: '#2563eb', cursor: 'pointer' }
 const yesNo = (v?: boolean | null) => (v == null ? null : v ? 'Yes' : 'No')
@@ -38,12 +37,12 @@ export default function StoreMaterialIssueDetailPage() {
   const [printing, setPrinting] = useState(false)
   const [printError, setPrintError] = useState('')
 
-  // F/STR/04 Store Requisition Slip (owner's ISO format) as Excel.
+  // F/STR/04 Store Requisition Slip (owner's ISO format) as PDF, straight to the print dialog.
   const printSlip = async () => {
     if (!issue) return
     setPrinting(true)
     try {
-      downloadBlob(await storePrintApi.issueSlip(issue.id), `F-STR-04_Requisition_Slip_${issue.issue_number.replace(/[^A-Za-z0-9_-]+/g, '-')}.xlsx`)
+      printPdfBlob(await storePrintApi.issueSlipPdf(issue.id))
     } catch (err) {
       setPrintError(extractErrorMessages(err, 'The requisition slip could not be prepared — reload the page and try again.').join(' '))
     } finally {

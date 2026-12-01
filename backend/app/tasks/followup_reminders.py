@@ -28,6 +28,9 @@ OVERDUE = "activity_followup_overdue"
 
 
 def _resolve_target_user_id(db, activity: Activity) -> int | None:
+    if getattr(activity, "assigned_to_id", None):  # the person picked by id wins over a same-named colleague
+        match = db.query(User).filter(User.id == activity.assigned_to_id, User.is_active == True).first()  # noqa: E712
+        return match.id if match else activity.created_by_id
     if activity.assigned_to:
         match = db.query(User).filter(
             User.is_active == True,  # noqa: E712

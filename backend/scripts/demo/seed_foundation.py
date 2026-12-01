@@ -81,11 +81,28 @@ PEOPLE = {
     "project_manager": ("project.manager", "Project Manager", "Project Manager", "Project Management", "unit1", ["Project Manager"], {"is_project_manager": True, "is_department_head": True}, True, "partner"),
     "service_head": ("service.head", "Service Head", "Head – Service & Commissioning", "Service & Commissioning", "unit1", ["Service Head"], {"is_department_head": True}, True, "partner"),
     "service_engineer": ("service.engineer", "Service Engineer", "Field Service Engineer", "Service & Commissioning", "unit1", ["Service Engineer"], {}, False, "service_head"),
-    "maintenance_engineer": ("maintenance.engineer", "Maintenance Engineer", "Plant Maintenance Engineer", "Maintenance", "unit1", ["Maintenance Engineer"], {}, False, "production_manager"),
+    "maintenance_head": ("maintenance.head", "Maintenance Head", "Head – Plant Maintenance", "Maintenance", "unit1", ["Maintenance Head"], {"is_department_head": True}, True, "partner"),
+    "maintenance_engineer": ("maintenance.engineer", "Maintenance Engineer", "Plant Maintenance Engineer", "Maintenance", "unit1", ["Maintenance Engineer"], {}, False, "maintenance_head"),
     "hr_manager": ("hr.manager", "HR Manager", "Manager – HR & Admin", "HR & Admin", "unit1", ["HR Manager"], {"is_department_head": True}, True, "partner"),
-    "employee": ("employee", "Employee", "Technician – Assembly", "Production", "unit1", [], {}, False, "production_supervisor"),
-    "accounts_manager": ("accounts.manager", "Accounts Manager", "Finance & Accounts Manager", "Accounts", "unit1", ["Accounts Manager"], {"is_finance_manager": True, "is_department_head": True}, True, "partner"),
+    "employee": ("employee", "Employee", "Technician – Assembly", "Production", "unit1", ["Staff (raise requisitions)"], {}, False, "production_supervisor"),
+    "accounts_manager": ("accounts.manager", "Accounts Manager", "Finance & Accounts Manager", "Accounts", "unit1", ["Accounts Manager", "Accounts - Purchase Orders"], {"is_finance_manager": True, "is_department_head": True}, True, "partner"),
     "accountant": ("accountant", "Accountant", "Accountant", "Accounts", "unit1", ["Accountant"], {}, False, "accounts_manager"),
+    # Owner 2026-11-28: every department has a head AND plain employees; two Partners; enough people for
+    # separation-of-duties tests (a second buyer, a second Accounts user who makes POs).
+    "partner2": ("partner2", "Partner 2", "Partner", None, "unit1", ["Partner (top approver)"], {"is_partner": True}, False, None),
+    "buyer2": ("buyer2", "Buyer 2", "Buyer – Purchase", "Purchase", "unit1", ["Buyer"], {}, False, "purchase_manager"),
+    "accounts_exec": ("accounts.exec", "Accounts Executive", "Executive – Accounts (PO desk)", "Accounts", "unit1", ["Accountant", "Accounts - Purchase Orders"], {}, False, "accounts_manager"),
+    "bd_exec2": ("bd.exec2", "BD Executive 2", "Executive – Business Development", "Business Development", "unit1", ["Sales / BD Executive"], {}, False, "bd_head"),
+    "electrical_engineer": ("electrical.engineer", "Electrical Engineer", "Electrical Engineer", "Electrical", "unit1", ["Electrical Engineer"], {}, False, "electrical_head"),
+    "hydraulic_engineer": ("hydraulic.engineer", "Hydraulic Engineer", "Hydraulics Engineer", "Fluids", "unit1", ["Hydraulic Engineer"], {}, False, "hydraulic_head"),
+    "project_engineer": ("project.engineer", "Project Engineer", "Project Engineer", "Project Management", "unit1", ["Project Engineer"], {}, False, "project_manager"),
+    "hr_executive": ("hr.executive", "HR Executive", "Executive – HR & Admin", "HR & Admin", "unit1", ["HR Executive"], {}, False, "hr_manager"),
+    "store_assistant": ("store.assistant", "Store Assistant", "Store Assistant", "Store & Dispatch", "unit1", ["Staff (raise requisitions)"], {}, False, "store_keeper"),
+    "employee2": ("employee2", "Employee 2", "Welder – Fabrication", "Production", "unit1", ["Staff (raise requisitions)"], {}, False, "production_supervisor"),
+    "quality_inspector2": ("quality.inspector2", "Quality Inspector 2", "QC Inspector", "Quality", "unit1", ["Quality Inspector"], {}, False, "quality_manager"),
+    "service_engineer2": ("service.engineer2", "Service Engineer 2", "Field Service Engineer", "Service & Commissioning", "unit1", ["Service Engineer"], {}, False, "service_head"),
+    "rnd_engineer2": ("rnd.engineer2", "R&D Engineer 2", "R&D Engineer", "R&D", "rdc", ["R&D Engineer"], {}, False, "rnd_head"),
+    "design_engineer2": ("design.engineer2", "Design Engineer 2", "Design Engineer (Electrical)", "Design", "rdc", ["Design Engineer"], {}, False, "design_head"),
 }
 
 EMPLOYEE_ROLE = "Employee self-service"
@@ -124,8 +141,12 @@ def _roles(demo) -> dict[str, list[str]]:
         "Hydraulic Head": ["hydraulic:*:*", pr_raise, item_lookup],
         "Store Keeper": [no_settings(std("store", skip=routine), "store"), P("store", "grn", actions=["view", "create", "edit"]), P("p2p", "purchase_orders", actions=["view"])],
         "Store Manager": ["store:*:*", pr_raise, pr_approve, P("quality", "inspection_lots", actions=["view"])],
-        "Buyer": [std("p2p", skip=routine), P("p2p", "purchase_desk"), item_lookup, P("store", "grn", actions=["view"])],
-        "Purchase Manager": ["p2p:*:*", P("store", "grn", actions=["view"]), item_lookup, P("accounts", "vendors", actions=["view"])],
+        # Buyers only VIEW Purchase Orders since 2026-11-27: Accounts makes, uploads and releases the PO.
+        "Buyer": [[g for g in std("p2p", skip=routine) if not g.startswith("p2p:purchase_orders:") or g.endswith(":view")],
+                  P("p2p", "purchase_desk"), item_lookup, P("store", "grn", actions=["view"])],
+        # The PO workflow's "Purchase head" stage = holders of the explicit "All lines" edit tick (a wildcard does not count).
+        "Purchase Manager": ["p2p:*:*", "p2p:purchase_requisitions.all_lines:view", "p2p:purchase_requisitions.all_lines:edit",
+                             P("store", "grn", actions=["view"]), item_lookup, P("accounts", "vendors", actions=["view"])],
         "Production Supervisor": [std("production", skip=routine), P("store", "issues", actions=["view", "create"]), item_lookup, pr_raise,
                                   P("quality", "in_process_inspection", actions=["view"])],
         "Production Manager": ["production:*:*", P("store", "issues", "returns", "reservations", skip=("delete",)), item_lookup, pr_raise, pr_approve,
@@ -140,6 +161,20 @@ def _roles(demo) -> dict[str, list[str]]:
         "HR Manager": ["hr:*:*", "organization:department:view", "organization:users:view"],
         "Accountant": [no_settings(std("accounts", skip=routine), "accounts"), P("p2p", "vendors", "purchase_orders", actions=["view"]), P("store", "grn", actions=["view"])],
         "Accounts Manager": ["accounts:*:*", P("p2p", "vendors", "purchase_orders", actions=["view"]), P("store", "grn", actions=["view"])],
+        # Accounts make the Tally PO of every vendor a buyer sends (Procurement > Purchase Orders, 2026-11-27):
+        # papers check + Upload PO (create, submit, PO document), Move to GRN / Close PO (edit), vendor papers, prices.
+        "Accounts - Purchase Orders": [P("p2p", "purchase_orders", actions=["view", "create", "edit", "submit"]),
+                                       "p2p:purchase_orders.documents:view", "p2p:purchase_orders.po_document:view",
+                                       "p2p:purchase_orders.po_document:create", "p2p:purchase_orders.prices:view",
+                                       "p2p:purchase_orders.history:view", P("p2p", "vendors", actions=["view"]),
+                                       P("store", "grn", actions=["view"])],
+        # Everyone else who only raises requisitions (owner, 2026-11-28: every department has plain employees).
+        "Staff (raise requisitions)": [pr_raise, item_lookup],
+        "Electrical Engineer": [no_settings(std("electrical", skip=routine), "electrical"), pr_raise, item_lookup],
+        "Hydraulic Engineer": [no_settings(std("hydraulic", skip=routine), "hydraulic"), pr_raise, item_lookup],
+        "Project Engineer": [no_settings(std("projects", skip=routine), "projects"), pr_raise, item_lookup],
+        "HR Executive": [no_settings(std("hr", skip=routine), "hr"), "organization:department:view"],
+        "Maintenance Head": ["maintenance:*:*", P("store", "issues", actions=["view", "create"]), item_lookup, pr_raise, pr_approve],
         # Top approval level: sees every module, may approve / reject anywhere.
         "Partner (top approver)": [[f"{m}:*:view", f"{m}:*:approve", f"{m}:*:reject"] for m in apps] + ["organization:info:view"],
     }
@@ -260,6 +295,12 @@ def seed_people(demo) -> None:
     demo.data["people"] = {k: demo.db.get(User, u.id) for k, u in people.items()}
     demo.data["departments"] = departments
     demo.note("organization", f"{len(people)} demo people with roles, flags, departments and reporting lines")
+
+    # Procurement > Settings > Purchase Orders > Accounts users: who receives "Send to Accounts" and makes the PO.
+    desk = [people[k].id for k in ("accounts_manager", "accounts_exec") if k in people]
+    status, body = demo.try_call("PUT", "/p2p/settings", json={"values": {"po_desk_users": desk}})
+    demo.note("p2p", "Accounts users (make the PO): DEMO Accounts Manager, DEMO Accounts Executive" if status < 400
+              else f"couldn't set the Accounts users: {body.get('detail') if isinstance(body, dict) else body}")
 
 
 # ── Products ──────────────────────────────────────────────────────────────
@@ -428,9 +469,12 @@ def seed_store_masters(demo) -> None:
     status, types = demo.try_call("GET", "/store/doc-types/stock_entry", people["store_manager"])
     if status != 200:
         raise SystemExit(f"Can't read Store stock entry types ({status}): {types}")
+    # Record Stock Entry was removed (2026-10-12): its types can no longer be added, so no opening-stock type.
     if not any(t["label"].lower() == OPENING_TYPE.lower() for t in types):
-        demo.call("POST", "/store/doc-types/stock_entry", people["store_manager"], json={"label": OPENING_TYPE, "stock_effect": "in"})
-    demo.note("store", f"{len(locations)} DEMO stores, {len(categories)} categories, '{OPENING_TYPE}' entry type")
+        s, _ = demo.try_call("POST", "/store/doc-types/stock_entry", people["store_manager"], json={"label": OPENING_TYPE, "stock_effect": "in"})
+        if s == 410:
+            demo.note("store", f"'{OPENING_TYPE}' entry type skipped - stock entries were removed; items start with no stock")
+    demo.note("store", f"{len(locations)} DEMO stores, {len(categories)} categories")
 
 
 def seed_items(demo) -> None:
@@ -465,7 +509,11 @@ def seed_opening_stock(demo) -> None:
 
     manager = demo.data["people"]["store_manager"]
     _s, types = demo.try_call("GET", "/store/doc-types/stock_entry", manager)
-    opening = next(t["value"] for t in types if t["label"].lower() == OPENING_TYPE.lower())
+    opening = next((t["value"] for t in (types if isinstance(types, list) else []) if t["label"].lower() == OPENING_TYPE.lower()), None)
+    if opening is None:  # stock entries were removed (2026-10-12): no opening stock
+        demo.note("store", "opening stock skipped - stock entries were removed")
+        demo.data["opening_entry"] = {}
+        return
     entries = {}
     by_loc: dict[str, list[dict]] = {}
     for it in demo.data["items"].values():
@@ -525,9 +573,9 @@ def seed_customers(demo) -> None:
         row = demo.db.query(Organization).filter(func.lower(Organization.name) == name.lower(), Organization.is_deleted == False).first()  # noqa: E712
         org = demo.call("GET", f"/crm/organizations/{row.id}", bd) if row else demo.call("POST", "/crm/organizations", bd, json={
             "name": name, "org_type": otype, "parent_org": parent, "railway_zone": zone, "division_workshop": division,
-            "address": addr, "country": "India", "state": state, "city": city, "pin_code": pin,
+            "org_scope": "domestic", "address": addr, "country": "India", "state": state, "city": city, "pin_code": pin,
             "gst_number": demo.gstin(st, pan), "official_phone": f"+91 11 4000 {n:04d}",
-            "official_email": f"procurement.{key.replace('_', '')}@example.invalid", "credit_days": 60,
+            "official_email": f"procurement.{key.replace('_', '')}@example.invalid",
         })
         existing = demo.call("GET", f"/crm/organizations/{org['id']}/contacts", bd)
         have = {c["name"] for c in existing}

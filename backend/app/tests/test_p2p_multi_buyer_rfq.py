@@ -39,8 +39,11 @@ def _vendor(db, code, name):
 
 
 @pytest.fixture
-def w(client, db):
-    """An approved requisition with three bought lines: L1 (100, buyer A), L2 (5, buyer B), L3 (10, buyer A)."""
+def w(client, db, monkeypatch):
+    """An approved requisition with three bought lines: L1 (100, buyer A), L2 (5, buyer B), L3 (10, buyer A).
+    RFQs made in these tests follow the older flow (the buyer uploads the PO): no Send to Accounts stage."""
+    from app.modules.p2p.routes import rfq as rfq_routes
+    monkeypatch.setattr(rfq_routes, "NEW_RFQ_STAGE", None)
     items = [master_item(db, f"MB bolt {n}", code=f"MB-{n}", uom="Nos") for n in (1, 2, 3)]
     requester = _requester(db, "mb.req@premnathrail.com")
     pr = _create_pr(client, requester, items=[

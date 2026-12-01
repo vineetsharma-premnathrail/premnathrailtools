@@ -31,6 +31,9 @@ class RFQCreate(BaseModel):
     requires_technical_evaluation: bool = False
     pr_item_ids: list[int] | None = None
     buyer_id: int | None = None
+    # People copied on the RFQ ("CC", 2026-11-26): told once when it is submitted, may open it read-only.
+    # None = leave the list as it is.
+    notify_user_ids: list[int] | None = None
 
 
 class RFQLinesUpdate(BaseModel):
@@ -65,6 +68,39 @@ class RFQUpdate(BaseModel):
     delivery_lead_time: str | None = None
     late_delivery_clause: str | None = None
     requires_technical_evaluation: bool | None = None
+    # People copied on the RFQ (the draft's list; a sent RFQ's list is changed with PUT /notify-people).
+    notify_user_ids: list[int] | None = None
+
+
+class RFQNotifyPeoplePayload(BaseModel):
+    """Replace the people copied on an RFQ with exactly these users."""
+    user_ids: list[int] = Field(default_factory=list)
+
+
+class SendToAccountsVendorPayload(BaseModel):
+    vendor_quotation_id: int
+    # Vendor-master files (GST certificate, cancelled cheque, ...) of THIS vendor to share with the PO desk.
+    document_ids: list[int] = Field(default_factory=list)
+    note: str | None = None
+    # The buyer's delivery time in days after the PO (required at Send; owner, 2026-11-30).
+    delivery_days: int | None = None
+
+
+class SendToAccountsPayload(BaseModel):
+    vendors: list[SendToAccountsVendorPayload] = Field(default_factory=list)
+    note: str | None = None
+
+
+class BackToQuotesPayload(BaseModel):
+    """Clear the awards of an RFQ (all vendors, or only these quotes) before it is sent to Accounts."""
+    reason: str = ""
+    vendor_quotation_ids: list[int] | None = None
+
+
+class ReopenRequestPayload(BaseModel):
+    """Ask to take vendors back from Accounts: the vendors' quotes and why (10+ characters, checked in the route)."""
+    vendor_quotation_ids: list[int] = Field(default_factory=list)
+    reason: str = ""
 
 
 class VendorQuotationCreate(BaseModel):
@@ -125,6 +161,49 @@ class VendorQuotationResponse(BaseModel):
     commercial_evaluated_by_name: str | None = None
 
 
+class RFQNotifyPersonOut(BaseModel):
+    model_config = {"from_attributes": True}
+
+    user_id: int
+    name: str = ""
+    notified_at: datetime | None = None
+
+
+class RFQHandoffOut(BaseModel):
+    """One awarded vendor sent to Accounts. state / state_label / po_numbers are derived from the vendor's live POs
+    (p2p/rfq_handoff.py), never stored."""
+    model_config = {"from_attributes": True}
+
+    id: int
+    vendor_quotation_id: int
+    vendor_name: str
+    is_new_vendor: bool = False
+    state: str = "awaiting_po"
+    state_label: str = ""
+    sent_at: datetime | None = None
+    sent_by_name: str | None = None
+    po_numbers: list[str] = Field(default_factory=list)
+    delivery_days: int | None = None
+    mail_status: str | None = None
+    mail_error: str | None = None
+    withdrawn_at: datetime | None = None
+    reopen_pending: bool = False
+
+
+class RFQReopenRequestOut(BaseModel):
+    model_config = {"from_attributes": True}
+
+    id: int
+    status: str
+    reason: str
+    requested_by_id: int | None = None
+    requested_by_name: str | None = None
+    created_at: datetime | None = None
+    decided_at: datetime | None = None
+    decided_summary: str | None = None
+    vendor_names: list[str] = Field(default_factory=list)
+
+
 class RFQResponse(BaseModel):
     model_config = {"from_attributes": True}
 
@@ -150,6 +229,10 @@ class RFQResponse(BaseModel):
     locked_at: datetime | None = None
     # The buyer who owns this RFQ (None only on old RFQs whose buyer left).
     buyer_id: int | None = None
+    # Where the RFQ is after the quotes (Send to Accounts): selection | sent_to_accounts | po_uploaded |
+    # released | closed. None = older RFQ whose PO the buyer uploads the earlier way.
+    stage: str | None = None
+    stage_label: str | None = None
 
     created_at: datetime | None = None
     updated_at: datetime | None = None
@@ -172,3 +255,18 @@ class RFQResponse(BaseModel):
     # Vendors holding at least one awarded line, and the other vendors who quoted.
     awarded_vendors: list[str] = Field(default_factory=list)
     other_quoted_vendors: list[str] = Field(default_factory=list)
+    # People copied on the RFQ, the vendors sent to Accounts and the pending / last request to take one back.
+    notify_people: list[RFQNotifyPersonOut] = Field(default_factory=list)
+    handoffs: list[RFQHandoffOut] = Field(default_factory=list)
+    reopen_request: RFQReopenRequestOut | None = None
+
+
+class RFQMailOut(BaseModel):
+    """How the mail to the PO desk went: status sent | partial | failed | links_only, and a sentence about it."""
+    status: str | None = None
+    message: str = ""
+
+
+class RFQSendToAccountsResponse(RFQResponse):
+    """The RFQ after Send to Accounts, plus how the mail to the PO desk went (the hand-off stands whatever the mail did)."""
+    mail: RFQMailOut | None = None

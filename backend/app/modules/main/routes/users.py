@@ -22,6 +22,7 @@ from app.modules.main.schemas.user import (
 from app.modules.main.routes.auth import get_current_user
 from app.core.permissions import require_feature_action, require_tab_action
 from app.core.notification_events import notify_event
+from app.core.events.security_alerts import USER_ACCESS, alert_security, security_keys_changed
 from app.core.permission_registry import is_admin_user
 from app.auth.microsoft import list_azure_org_users, get_azure_admin_ids
 from app.modules.main.services.azure_sync import (
@@ -252,6 +253,10 @@ async def update_user_permissions(
         notify_access_changed(db, [target], admin, f"{admin.name} changed your extra permissions.")
     db.commit()
     db.refresh(target)
+    if added or removed:
+        alert_security(db, USER_ACCESS, f"Extra permissions of {target.name} changed",
+                       f"{admin.name} changed the extra permissions of {target.name}: {len(added)} added, {len(removed)} removed.",
+                       link="/dashboard/organization/users", actor=admin)
     return to_response(target, db)
 
 
@@ -311,6 +316,10 @@ async def update_user_roles(
         notify_access_changed(db, [target], admin, f"{admin.name} changed your roles to: {', '.join(after) or 'none'}.")
     db.commit()
     db.refresh(target)
+    if before != after:
+        alert_security(db, USER_ACCESS, f"Roles of {target.name} changed",
+                       f"{admin.name} set the roles of {target.name} to: {', '.join(after) or 'none'} (was: {', '.join(before) or 'none'}).",
+                       link="/dashboard/organization/users", actor=admin)
     return to_response(target, db)
 
 
@@ -354,7 +363,7 @@ async def update_user_data_scopes(
     db: Session = Depends(get_db),
     admin: User = Depends(require_feature_action("organization", "roles", "data_access", "edit")),
 ):
-    from app.core.data_scope import SCOPE_LABELS
+    from app.core.data_scope import SCOPE_LABELS, SCOPE_LEVELS, default_scope
 
     target = db.query(User).filter(User.id == user_id).first()
     if not target:
@@ -385,6 +394,14 @@ async def update_user_data_scopes(
         notify_access_changed(db, [target], admin, f"{admin.name} changed which records you can see (data access).")
     db.commit()
     db.refresh(target)
+    if before != clean:
+        rank = {s: i for i, s in enumerate(SCOPE_LEVELS)}
+        widened = [f"{PERMISSION_MODULES[k]['label']}: {SCOPE_LABELS.get(before.get(k) or default_scope(), before.get(k) or default_scope())} to {SCOPE_LABELS[v]}"
+                   for k, v in clean.items() if rank.get(v, -1) > rank.get(before.get(k) or default_scope(), -1)]
+        alert_security(db, USER_ACCESS, f"Data access of {target.name} changed",
+                       f"{admin.name} changed the personal data access of {target.name}"
+                       + (": WIDENED - " + "; ".join(widened) + "." if widened else " (not wider than before)."),
+                       link="/dashboard/organization/users", actor=admin)
     return _data_scope_rows(target)
 
 
@@ -457,6 +474,11 @@ async def update_user_data_plants(
         from app.modules.main.routes.roles import notify_access_changed
         notify_access_changed(db, [target], admin, f"{admin.name} changed which plants' records you can see (data access).")
     db.commit()
+    if added or removed:
+        alert_security(db, USER_ACCESS, f"Plants of {target.name} changed",
+                       f"{admin.name} changed the plants {target.name} can see under \"Multiple plants\": "
+                       f"{len(added)} added, {len(removed)} removed.",
+                       link="/dashboard/organization/users", actor=admin)
     return _data_plants_out(db, target)
 
 
@@ -510,6 +532,11 @@ async def update_user_notification_overrides(
             old_value=json.dumps(before), new_value=json.dumps(clean), performed_by_id=admin.id,
         ))
     db.commit()
+    if security_keys_changed(before, clean):
+        alert_security(db, USER_ACCESS, f"Security alert settings of {target.name} changed",
+                       f"{admin.name} changed the personal notification channels of {target.name} for security alert types. "
+                       "Security alerts are always delivered by bell and Teams regardless.",
+                       link="/dashboard/organization/users", actor=admin)
     return {"overrides": clean}
 
 
@@ -801,6 +828,12 @@ async def update_user(
 
     db.commit()
     db.refresh(target)
+    power = [k for k in changed if k.startswith("is_")]
+    if power:
+        alert_security(db, USER_ACCESS, f"Approval rights of {target.name} changed",
+                       f"{admin.name} changed the approval flags of {target.name}: "
+                       + ", ".join(f"{k.removeprefix('is_').replace('_', ' ')} {'ON' if after[k] else 'off'}" for k in power) + ".",
+                       link="/dashboard/organization/users", actor=admin)
     return to_response(target, db)
 
 

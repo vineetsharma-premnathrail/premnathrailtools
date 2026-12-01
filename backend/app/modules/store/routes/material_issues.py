@@ -364,16 +364,24 @@ async def print_gate_outward_register(
 @router.get("/{issue_id}/print-slip")
 async def print_issue_slip(
     issue_id: int,
+    format: str = Query("xlsx", pattern="^(xlsx|pdf)$"),
     db: Session = Depends(get_db),
     user: User = Depends(require_tab_action("store", "issues", "print")),
 ):
-    """F/STR/04 Store Requisition Slip of one issue (owner's ISO format) as Excel."""
-    from app.modules.store.services.iso_registers import RegisterError, build_issue_slip, stream_name
+    """F/STR/04 Store Requisition Slip of one issue (owner's ISO format) as Excel,
+    or as a print-ready PDF with format=pdf (the page's Print Slip prints it at once)."""
+    from app.modules.store.services.iso_registers import RegisterError, build_issue_slip, build_issue_slip_pdf, stream_name
     issue = db.query(StoreMaterialIssue).options(selectinload(StoreMaterialIssue.items)).filter(StoreMaterialIssue.id == issue_id).first()
     if not issue:
         raise HTTPException(status_code=404, detail="Material issue not found — it may have been removed. Go back to the Issues list and open it again.")
     ensure_in_scope(db, user, issue)
     try:
+        if format == "pdf":
+            from fastapi.responses import Response
+            pdf = build_issue_slip_pdf(db, issue)
+            name = stream_name("F-STR-04_Requisition_Slip", issue.issue_number).rsplit(".", 1)[0] + ".pdf"
+            return Response(content=pdf, media_type="application/pdf",
+                            headers={"Content-Disposition": f'inline; filename="{name}"'})
         content = build_issue_slip(db, issue)
     except RegisterError as e:
         raise HTTPException(status_code=422, detail=str(e))

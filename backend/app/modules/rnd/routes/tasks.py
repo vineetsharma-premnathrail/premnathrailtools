@@ -178,6 +178,17 @@ async def pm_project_options(q: str | None = None, db: Session = Depends(get_db)
     return out
 
 
+@router.get("/pm-project-options/empty-reason")
+async def pm_project_options_empty_reason(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Why the Project picker of Create Task is empty, so the form states the real reason:
+    "no_projects" = All Projects has no running project and no past machine at all (nobody
+    could pick one); "no_rights" = there are some, but none this user may give R&D tasks on.
+    Only counts are used; no project is revealed."""
+    running = db.query(PmProject.id).filter(PmProject.status.notin_(("closed", "cancelled"))).first() is not None
+    machines = db.query(ErpMachine.id).filter(ErpMachine.is_deleted == False, ErpMachine.pm_project_id.is_(None)).first() is not None  # noqa: E712
+    return {"reason": "no_projects" if not (running or machines) else "no_rights"}
+
+
 def _name_without_po(p: PmProject) -> str:
     """The project name without the customer PO number (owner, 2026-11-17: no PO in this
     picker). Projects made from a Sales Order before that were named "<customer> — <PO>"."""

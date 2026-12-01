@@ -1,0 +1,15 @@
+METHOD	PATH	CLASS	reason/fix
+GET	/api/v1/p2p/rfqs/{rfq_id}/invites	GAP	MEDIUM rfq_invites.py:127 quoted_price unmasked; no vendor_quotes:view. Fix: ensure_feature_action(user,"p2p","rfq","vendor_quotes","view"); return mask_for(user,"rfq",{...})
+GET	/api/v1/p2p/rfqs/{rfq_id}/split-proposal	GAP	MEDIUM mm_quotations.py:401 unit_price/total_value unmasked. Fix: return mask_for(user,"purchase_orders",{...})
+POST	/api/v1/p2p/requests/{pr_id}/items/{item_id}/issue-from-stock	GAP	MEDIUM p2p_requests.py:1932 no store plant/location check. Fix: ensure_location_allowed(db, user, payload.location_id)
+POST	/api/v1/p2p/requests/{pr_id}/assign-buyer	GAP	LOW p2p_requests.py:1666 view scope only (approvers pass). Fix: if not _may_work_others_pr(user, pr): 403; refuse inactive buyer
+POST	/api/v1/p2p/requests/{pr_id}/items/{item_id}/send-to-procurement	GAP	LOW p2p_requests.py:2018 view scope only. Fix: add _may_work_others_pr (or line buyer) check
+POST	/api/v1/p2p/requests/{pr_id}/close	GAP	LOW p2p_requests.py:2121 view scope only. Fix: add _may_work_others_pr check
+GET	/api/v1/p2p/rfqs/{rfq_id}/line-quotations/{vq_id}/files	GAP	LOW rfq_invites.py:220 no vendor_quotes:view (metadata only). Fix: ensure_feature_action(user,"p2p","rfq","vendor_quotes","view")
+GET	/api/v1/p2p/vendors/for-item	GAP	LOW vendors.py:260 fail-open sees_prices for cross-tab callers. Fix: strip unless sees_prices_strict on vendors/rfq/purchase_orders (owner decision 2026-11-14 to confirm)
+GET	/api/v1/p2p/vendors/{vendor_id}/catalog	GAP	LOW vendors.py:597 same fail-open price mask. Fix: as for-item
+GET	/api/v1/p2p/requests/approver-flags	SELF-SERVICE	caller's own approver flags only
+DELETE	/api/v1/p2p/requests/{pr_id}	SELF-SERVICE	_requester_or_purchase; scope; draft only; requester (or admin) only
+GET	/api/v1/home/summary	SELF-SERVICE	each card gated by its tab/feature + apply_scope/scope_filter/plant ids
+*	(other 79 routes in rfq.py, p2p_requests.py, rfq_invites.py, mm_quotations.py, rfq_handoff.py, po_desk.py, vendors.py, pr_lines.py)	OK-INTERNAL	gated through nested dependency factories (_p2p_tab, _requester_or_purchase, _lookup, _desk) + scope + mask_for; full per-route list in the Phase 5 G4 agent report
+NOTE	erp/importing.py:239 xlsx_response	GAP	LOW header row not formula-guarded (vendor names as headers in comparison export). Fix: iterate from min_row=1

@@ -37,19 +37,14 @@ const config: TourConfig = {
       purpose: 'Who approves PRs and POs (a preview — set in Organization › Approval Workflows), the company\'s standard terms & conditions, and which events notify whom.',
     },
     {
-      target: 'p2p-view-waiting',
-      title: 'Waiting for me',
-      purpose: 'Requisitions waiting for your decision, with a red count. Open one and Approve or Reject it. Shown to PR approvers and admins.',
+      target: 'p2p-view-approvedByMe',
+      title: 'Approved by me',
+      purpose: 'Every requisition you approved, whatever happened after: still waiting for the next approver, approved, or already with Procurement. The status shows where it stands now. Shown to PR approvers.',
     },
     {
-      target: 'p2p-view-approved',
-      title: 'Approved',
-      purpose: 'Requisitions that were approved, including everything after approval (RFQ, PO, receiving, closed).',
-    },
-    {
-      target: 'p2p-view-rejected',
-      title: 'Rejected',
-      purpose: 'Requisitions that were turned down. Open one to see the reason.',
+      target: 'p2p-view-mine',
+      title: 'My requisitions',
+      purpose: 'Every requisition you raised, in any status: drafts, ones waiting for approval, ones returned to you for changes, and approved ones. Open a returned one to edit and submit it again.',
     },
     {
       target: 'p2p-view-all',
@@ -100,7 +95,7 @@ const config: TourConfig = {
         { value: 'A buyer name', meaning: 'Only PRs the purchase team has assigned to that buyer to handle.' },
         { value: 'No buyer assigned', meaning: 'PRs the purchase team has not picked up yet — useful to spot requests nobody is working on.' },
         { value: 'Raised by me', meaning: 'Switch on to show only the requisitions you raised yourself.' },
-        { value: 'Project', meaning: 'Only PRs raised for one project or one of its units (vehicles / lots).' },
+        { value: 'Project', meaning: 'Only PRs raised for one project. Lists only the projects that have a requisition.' },
       ],
     },
     {
@@ -127,8 +122,8 @@ const config: TourConfig = {
     },
     {
       target: 'p2p-list-table',
-      title: 'Open a PR',
-      purpose: 'Click a row to open that PR\'s full detail page: approval status, item list, linked RFQ/PO, and any attachments.',
+      title: 'See a PR\'s lines',
+      purpose: 'Click a row to open it in place: its lines appear under it with item, quantity, unit, project, category, buyer and each line\'s own buying status. Click the row again to close it. Click the PR number to open the full requisition (approval, RFQ & PO, history).',
     },
     {
       target: 'p2p-list-approve',

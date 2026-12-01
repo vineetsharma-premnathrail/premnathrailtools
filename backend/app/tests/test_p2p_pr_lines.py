@@ -294,7 +294,7 @@ def test_tracker_of_a_missing_requisition_is_404(client, db):
     assert client.get(f"{BASE}/999999/tracker", headers=_h(w.req)).status_code == 404
 
 
-def test_a_rejected_po_stays_on_the_tracker_as_cancelled(client, db):
+def test_a_rejected_po_stays_on_the_tracker_as_rejected(client, db):
     w = _world(client, db)
     l1 = _line(db, w, w.mat)
     po = _po(db, w, w.a, {l1.id: 10}, "PO-PRL-3")
@@ -303,7 +303,7 @@ def test_a_rejected_po_stays_on_the_tracker_as_cancelled(client, db):
     db.commit()
     line = next(x for x in _tracker(client, w, w.req).json()["lines"] if x["pr_item_id"] == l1.id)
     assert line["ordered_qty"] == 0  # a cancelled PO is no longer ordered
-    assert [(p["po_number"], p["stage"]) for p in line["pos"]] == [("PO-PRL-3", "cancelled")]
+    assert [(p["po_number"], p["stage"]) for p in line["pos"]] == [("PO-PRL-3", "rejected")]  # approval-rejected is its own stage (2026-11-27)
     assert line["pos"][0]["approval"]["status"] == "rejected"
 
 
@@ -737,3 +737,55 @@ def test_close_is_blocked_while_a_po_is_waiting_for_approval(client, db):
     db.commit()
     r = client.post(f"{BASE}/{w.pr_id}/close", json={"reason": "stop here please"}, headers=_h(w.head))
     assert r.status_code == 409 and "PO-PRL-14" in r.json()["detail"]
+
+
+# ═══ Delivery date of an overdue PO (owner, 2026-12-01) ══════════════════════
+
+def _late_po(client, db, w):
+    from datetime import timedelta
+    l1 = _line(db, w, w.mat)
+    rfq = _rfq(db, w, w.a, {l1.id: 10}, f"RFQ-DLV-{next(_seq)}")
+    po = _po(db, w, w.a, {l1.id: 10}, f"PO-DLV-{next(_seq)}", rfq=rfq)
+    _release(db, w, po)
+    po = db.get(P2PPurchaseOrder, po.id)
+    po.expected_delivery = date.today() - timedelta(days=5)
+    db.commit()
+    return po
+
+
+def _redate(client, w, who, po, new, reason="Vendor delayed dispatch"):
+    return client.post(f"{BASE}/{w.pr_id}/pos/{po.id}/delivery-date", json={"expected_delivery": new.isoformat(), "reason": reason}, headers=_h(who))
+
+
+def test_overdue_po_shows_late_and_its_buyer_changes_the_date(client, db):
+    from datetime import timedelta
+    from app.modules.main.models.notification import Notification
+    w = _world(client, db)
+    po = _late_po(client, db, w)
+    row = _tracker(client, w, w.req).json()["lines"][0]["pos"][0]
+    assert row["late_days"] == 5 and row["can_change_delivery"] is False  # the requester only sees it
+    assert _tracker(client, w, w.a).json()["lines"][0]["pos"][0]["can_change_delivery"] is True
+
+    new = date.today() + timedelta(days=7)
+    r = _redate(client, w, w.a, po, new)
+    assert r.status_code == 200, r.text
+    db.expire_all()
+    assert db.get(P2PPurchaseOrder, po.id).expected_delivery == new
+    row = _tracker(client, w, w.req).json()["lines"][0]["pos"][0]
+    assert row["late_days"] == 0 and row["expected_delivery"] == new.isoformat()
+    assert db.query(Notification).filter(Notification.user_id == w.req.id, Notification.notification_type == "p2p_po_delivery_redated").count() == 1
+
+
+def test_redate_errors_say_what_to_do(client, db):
+    from datetime import timedelta
+    w = _world(client, db)
+    po = _late_po(client, db, w)
+    r = _redate(client, w, w.b, po, date.today() + timedelta(days=3))  # another buyer
+    assert r.status_code == 403 and "Purchase head" in r.json()["detail"]
+    r = _redate(client, w, w.a, po, date.today() - timedelta(days=1))
+    assert r.status_code == 422 and "past" in r.json()["detail"]
+    r = _redate(client, w, w.a, po, date.today() + timedelta(days=3), reason="")
+    assert r.status_code == 422
+    assert _redate(client, w, w.head, po, date.today() + timedelta(days=3)).status_code == 200  # the head may
+    r = _redate(client, w, w.a, po, date.today() + timedelta(days=9))  # no longer overdue
+    assert r.status_code == 409 and "not passed yet" in r.json()["detail"]

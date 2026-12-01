@@ -8,7 +8,9 @@ from app.db.mixins import TimestampMixin
 
 if TYPE_CHECKING:
     from app.modules.p2p.models.rfq_attachment import RFQAttachment
+    from app.modules.p2p.models.rfq_handoff import RFQVendorHandoff
     from app.modules.p2p.models.rfq_item import RFQItem
+    from app.modules.p2p.models.rfq_notify_user import RFQNotifyUser
     from app.modules.p2p.models.vendor_quotation import VendorQuotation
 
 # draft: still being filled in, editable by its creator/purchase team.
@@ -16,6 +18,17 @@ if TYPE_CHECKING:
 RFQ_STATUSES = ("draft", "locked")
 
 RFQ_VENDOR_TIERS = ("L1", "L2", "L3", "L4")
+
+# Where a (new-flow) RFQ stands once the buyer has submitted it. NULL = legacy RFQ (the buyer uploads
+# the PO) or Before-PO plumbing. Written only by p2p/rfq_handoff.recompute.
+RFQ_STAGES = ("selection", "sent_to_accounts", "po_uploaded", "released", "closed")
+RFQ_STAGE_LABELS = {
+    "selection": "Vendor selection",
+    "sent_to_accounts": "With Accounts",
+    "po_uploaded": "PO uploaded",
+    "released": "Sent to store",
+    "closed": "Closed",
+}
 
 
 class RFQ(Base, TimestampMixin):
@@ -66,6 +79,8 @@ class RFQ(Base, TimestampMixin):
         Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
     locked_by_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("users.id"), nullable=True)
     locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Send to Accounts progress, see RFQ_STAGES. NULL = legacy RFQ / Before-PO plumbing.
+    stage: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)
 
     attachments: Mapped[list["RFQAttachment"]] = relationship(
         "RFQAttachment", back_populates="rfq", cascade="all, delete-orphan"
@@ -76,4 +91,12 @@ class RFQ(Base, TimestampMixin):
     # The PR lines this RFQ asks quotes for (active line = withdrawn_at IS NULL).
     items: Mapped[list["RFQItem"]] = relationship(
         "RFQItem", back_populates="rfq", cascade="all, delete-orphan", order_by="RFQItem.id"
+    )
+    # People copied on the RFQ ("CC"): told once when it is submitted, may open it read-only.
+    notify_users: Mapped[list["RFQNotifyUser"]] = relationship(
+        "RFQNotifyUser", back_populates="rfq", cascade="all, delete-orphan", order_by="RFQNotifyUser.id"
+    )
+    # One row per vendor sent to Accounts (the PO desk's work queue).
+    handoffs: Mapped[list["RFQVendorHandoff"]] = relationship(
+        "RFQVendorHandoff", back_populates="rfq", cascade="all, delete-orphan", order_by="RFQVendorHandoff.id"
     )

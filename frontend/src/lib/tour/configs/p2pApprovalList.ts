@@ -23,7 +23,7 @@ const config: TourConfig = {
     {
       target: 'p2p-list-table',
       title: 'Purchase Requisition Number / Category / Project / Required Date / Priority / Status',
-      purpose: 'Requisitions in the currently selected bucket, with category, project, required date, priority, and status. Click a row to open the full requisition detail, where Approve/Reject actions are available.',
+      purpose: 'Requisitions in the currently selected bucket, with category, project, required date, priority, and status. Click a row to see the requisition on the right (items, approval, RFQ & PO, timeline); "Open requisition" opens the full page, where Approve/Reject actions are available.',
     },
   ],
 }

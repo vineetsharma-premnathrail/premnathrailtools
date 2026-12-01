@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session, object_session, selectinload
 
 from app.core import assignee_rules
 from app.core.config import settings
+from app.core.permission_registry import can_perform
 from app.core.permissions import ensure_can_delete, ensure_feature_action, ensure_tab_action
 from app.modules.p2p.pricing import mask_for
 from app.db.session import get_db
@@ -24,9 +25,11 @@ from app.modules.p2p.models.purchase_order import P2PPurchaseOrder, P2PPurchaseO
 from app.modules.p2p.item_link import item_category_for
 from app.modules.p2p import po_split
 from app.modules.p2p.line_progress import LineProgress, line_progress
+from app.modules.p2p import rfq_handoff, rfq_notify_people
+from app.modules.p2p.models.rfq_handoff import RFQVendorHandoff
 from app.modules.p2p.schemas.rfq import (
     RFQCreate, RFQLinesUpdate, RFQUpdate, RFQResponse, RFQItemResponse, RFQAttachmentResponse, RFQAttachmentVendorUpdate,
-    VendorQuotationResponse,
+    RFQHandoffOut, RFQNotifyPeoplePayload, RFQNotifyPersonOut, RFQReopenRequestOut, VendorQuotationResponse,
 )
 from app.modules.p2p.schemas.purchase_order import (
     P2PPurchaseOrderCreate, P2PPurchaseOrderDiscardPayload, P2PPurchaseOrderDraftUpdatePayload, P2PPurchaseOrderResponse,
@@ -36,7 +39,7 @@ from app.modules.store.models.location import StoreLocation
 from pydantic import ValidationError
 from app.modules.p2p.service import generate_rfq_number, generate_po_number, compute_line_total
 from app.modules.p2p import approvals as p2p_approvals
-from app.modules.p2p.access import ensure_pr_in_scope, is_pr_approver_party
+from app.modules.p2p.access import ensure_pr_in_scope, is_po_maker, is_pr_approver_party
 from app.core.data_scope import apply_scope, ensure_in_scope
 from app.modules.p2p.settings import get_setting as get_p2p_setting
 from app.modules.accounts.models.vendor import Vendor
@@ -50,6 +53,8 @@ from app.utils.sharepoint import upload_file_to_sharepoint, build_sharepoint_fol
 router = APIRouter(prefix="/p2p/rfqs", tags=["P2P"])
 
 MAX_TALLY_PDF_BYTES = 15 * 1024 * 1024
+# The stage a NEW RFQ starts at (Send to Accounts flow). Tests of the older buyer-uploads-the-PO flow set it to None.
+NEW_RFQ_STAGE: str | None = "selection"
 _EPS = 1e-6
 
 
@@ -74,16 +79,32 @@ def _write_audit(db: Session, rfq_id: int, action: str, user: User, summary: str
     db.add(AuditLog(entity_type="rfq", entity_id=rfq_id, action=action, performed_by_id=user.id, summary=summary))
 
 
-def _get_rfq_or_404(db: Session, rfq_id: int, user: User | None = None) -> RFQ:
+def _cc_may_read(rfq: RFQ, user: User) -> bool:
+    """People copied on a submitted RFQ may open it read-only (rfq_notify_people.py)."""
+    return rfq.status != "draft" and any(row.user_id == user.id for row in rfq.notify_users)
+
+
+def _desk_may_open(db: Session, rfq: RFQ, user: User) -> bool:
+    """The people who make the PO in Accounts (Create on Procurement > Purchase Orders) open an RFQ once a vendor of it was sent to Accounts."""
+    return (is_po_maker(user)
+            and db.query(RFQVendorHandoff.id).filter(RFQVendorHandoff.rfq_id == rfq.id).first() is not None)
+
+
+def _get_rfq_or_404(db: Session, rfq_id: int, user: User | None = None, *, read_only: bool = False, desk_ok: bool = False) -> RFQ:
     """The RFQ (404 if missing); with `user`, also 403 when it is outside
-    their Procurement data scope (p2p/access.py)."""
+    their Procurement data scope (p2p/access.py). read_only=True (GET routes ONLY) lets the people copied on the RFQ
+    and the Accounts PO makers (once a vendor was sent to Accounts) pass the data scope; desk_ok=True lets the PO makers
+    through on the routes the desk works from (its PO drafts) - never an action for a CC person."""
     rfq = db.query(RFQ).options(
         selectinload(RFQ.attachments), selectinload(RFQ.vendor_quotations), selectinload(RFQ.items),
+        selectinload(RFQ.notify_users),
     ).filter(RFQ.id == rfq_id).first()
     if not rfq:
         raise HTTPException(status_code=404, detail="RFQ not found")
     if user is not None:
-        ensure_in_scope(db, user, rfq)
+        passes = (read_only and _cc_may_read(rfq, user)) or ((read_only or desk_ok) and _desk_may_open(db, rfq, user))
+        if not passes:
+            ensure_in_scope(db, user, rfq)
     return rfq
 
 
@@ -123,16 +144,40 @@ def ensure_rfq_owner(db: Session, rfq: RFQ, user: User, action: str = "work on")
         "or ask the Purchase head to move the lines to you."))
 
 
-def ensure_rfq_readable(db: Session, rfq: RFQ, user: User, pr: P2PRequest | None = None) -> None:
+def ensure_po_worker(db: Session, rfq: RFQ, po: P2PPurchaseOrder | None, user: User, action: str = "work on") -> None:
+    """Who may change a PO draft: for a PO Accounts uploaded (store_release_required) only people with Create on
+    Procurement > Purchase Orders; any other PO stays with its RFQ's buyer (ensure_rfq_owner)."""
+    if po is not None and po.store_release_required:
+        if can_perform(user, "p2p", "purchase_orders", "create"):
+            # Separation of duties: whoever chose the vendor (buyer, sender, awarder) does not change the PO the desk made for it.
+            h = None
+            if po.rfq_id and po.vendor_quotation_id:
+                h = (db.query(RFQVendorHandoff).filter(RFQVendorHandoff.rfq_id == po.rfq_id, RFQVendorHandoff.vendor_quotation_id == po.vendor_quotation_id)
+                     .order_by(RFQVendorHandoff.id.desc()).first())
+            if h is not None and rfq_handoff.chose_vendor(db, user, rfq, h):
+                raise HTTPException(status_code=403, detail=rfq_handoff.SOD_UPLOAD_TEXT)
+            return
+        names = ", ".join(u.name or u.email for u in rfq_handoff.po_desk_users(db)) or "the Accounts users named in Procurement > Settings"
+        raise HTTPException(status_code=403, detail=(
+            f"PO {po.po_number} was uploaded by Accounts - only people with Create on Procurement > Purchase Orders change it "
+            f"(Accounts users: {names}). Ask one of them, or ask the admin to give you Create on Procurement > Purchase Orders."))
+    ensure_rfq_owner(db, rfq, user, action)
+
+
+def ensure_rfq_readable(db: Session, rfq: RFQ, user: User, pr: P2PRequest | None = None, *, allow_cc: bool = False) -> None:
     """Who may open an RFQ's detail (its quotes, comparison, invites, files, PO documents) on top of the
     data scope: its own buyer, whoever may work all buyers' lines (Purchase head, admin), and the
     approvers of the requisition / its POs (they sign off on what was bought). Another purchase user
     - even one whose data scope is wide - is told whose RFQ it is. Since 2026-11-18 every buyer
-    (Create on R.F.Q.) sees every RFQ like the Purchase head (po_split.can_see_all_lines)."""
+    (Create on R.F.Q.) sees every RFQ like the Purchase head (po_split.can_see_all_lines).
+    Accounts PO makers read an RFQ once a vendor of it was sent to Accounts; allow_cc=True (the GET routes the copy notice
+    links to) also lets the people copied on a submitted RFQ in."""
     if po_split.can_see_all_lines(user):
         return
     owner_id = rfq.buyer_id or rfq.created_by_id
     if owner_id is None or owner_id == user.id:
+        return
+    if _desk_may_open(db, rfq, user) or (allow_cc and _cc_may_read(rfq, user)):
         return
     if is_pr_approver_party(db, user, pr if pr is not None else db.get(P2PRequest, rfq.p2p_request_id)):
         return
@@ -195,7 +240,9 @@ def _to_vq_response(db: Session, vq: VendorQuotation) -> VendorQuotationResponse
     return resp
 
 
-def _to_response(db: Session, rfq: RFQ, progress_cache: dict[int, dict[int, LineProgress]] | None = None) -> RFQResponse:
+def _to_response(db: Session, rfq: RFQ, progress_cache: dict[int, dict[int, LineProgress]] | None = None,
+                 views: dict[int, dict] | None = None, people_names: dict[int, str] | None = None) -> RFQResponse:
+    """views = rfq_handoff.handoff_views(...) of a whole page (one batch of queries); None = loaded for this RFQ alone."""
     resp = RFQResponse.model_validate(rfq)
     resp.vendor_quotations = [_to_vq_response(db, vq) for vq in rfq.vendor_quotations]
     pr = db.query(P2PRequest).filter(P2PRequest.id == rfq.p2p_request_id).first()
@@ -215,6 +262,11 @@ def _to_response(db: Session, rfq: RFQ, progress_cache: dict[int, dict[int, Line
     resp.awarded_line_count = sum(1 for vq in rfq.vendor_quotations for i in vq.items if i.is_awarded)
     resp.awarded_vendors = [vq.vendor_name for vq in rfq.vendor_quotations if any(i.is_awarded for i in vq.items)]
     resp.other_quoted_vendors = [vq.vendor_name for vq in rfq.vendor_quotations if vq.vendor_name not in resp.awarded_vendors]
+    resp.stage_label = rfq_handoff.stage_label(rfq.stage)
+    resp.notify_people = [RFQNotifyPersonOut(**p) for p in rfq_notify_people.people_out(db, rfq, people_names)]
+    view = (views if views is not None else rfq_handoff.handoff_views(db, [rfq])).get(rfq.id) or {}
+    resp.handoffs = [RFQHandoffOut(**h) for h in view.get("handoffs", [])]
+    resp.reopen_request = RFQReopenRequestOut(**view["reopen_request"]) if view.get("reopen_request") else None
     return resp
 
 
@@ -402,6 +454,7 @@ def create_rfq(
 
     if existing_draft is not None:
         _sync_items(existing_draft, chosen, progress)
+        rfq_notify_people.sync_notify_users(db, existing_draft, payload.notify_user_ids, user)
         db.commit()
         db.refresh(existing_draft)
         return mask_for(user, "rfq", _to_response(db, existing_draft))
@@ -413,10 +466,13 @@ def create_rfq(
         created_by_id=user.id,
         buyer_id=buyer.id,
         requires_technical_evaluation=payload.requires_technical_evaluation,
+        # A new RFQ follows the Send to Accounts flow (p2p/rfq_handoff.py); an older one keeps stage NULL.
+        stage=NEW_RFQ_STAGE,
     )
     db.add(rfq)
     db.flush()
     _sync_items(rfq, chosen, progress)
+    rfq_notify_people.sync_notify_users(db, rfq, payload.notify_user_ids, user)
     names = ", ".join(l.item_name for l in chosen)
     _write_audit(db, rfq.id, "created", user, summary=(
         f"{user.name or user.email} started RFQ '{rfq.rfq_number}' for {pr.p2p_number}"
@@ -482,7 +538,8 @@ async def list_rfqs(
 ):
     # RFQs behind a Before-PO receipt's requisition are internal plumbing (RFQ.source): not in
     # the RFQ lists, but the requisition's own page still finds it (Upload PO needs it).
-    query = apply_scope(db.query(RFQ).options(selectinload(RFQ.attachments), selectinload(RFQ.items)), user, RFQ)
+    query = apply_scope(db.query(RFQ).options(selectinload(RFQ.attachments), selectinload(RFQ.items), selectinload(RFQ.notify_users),
+                                              selectinload(RFQ.handoffs)), user, RFQ)
     if p2p_request_id:
         query = query.filter(RFQ.p2p_request_id == p2p_request_id)
     else:
@@ -491,7 +548,9 @@ async def list_rfqs(
         query = query.filter(RFQ.status == status)
     rfqs = query.order_by(RFQ.created_at.desc()).offset(skip).limit(limit).all()
     cache: dict = {}  # one line-progress query set per requisition, however many of its RFQs are listed
-    out = [_to_response(db, r, cache) for r in rfqs]
+    views = rfq_handoff.handoff_views(db, rfqs)  # the hand-offs of the whole page in a fixed number of queries
+    people = rfq_notify_people.names_of(db, rfqs)
+    out = [_to_response(db, r, cache, views, people) for r in rfqs]
     _blank_unreadable_rows(db, user, rfqs, out)
     return mask_for(user, "rfq", out)
 
@@ -514,6 +573,7 @@ def _blank_unreadable_rows(db: Session, user: User, rfqs: list[RFQ], out: list[R
         if r.p2p_request_id in party:
             continue
         resp.vendor_quotations, resp.attachments = [], []
+        resp.handoffs, resp.reopen_request = [], None
         resp.awarded_vendors, resp.other_quoted_vendors = [], []
         resp.awarded_line_count = resp.invite_count = 0
         resp.comments = resp.single_quotation_reason = resp.terms_conditions = resp.payment_terms = None
@@ -526,8 +586,8 @@ async def get_rfq(
     db: Session = Depends(get_db),
     user: User = Depends(_p2p_tab("rfq", "view")),
 ):
-    rfq = _get_rfq_or_404(db, rfq_id, user)
-    ensure_rfq_readable(db, rfq, user)
+    rfq = _get_rfq_or_404(db, rfq_id, user, read_only=True)  # people copied on it and the Accounts PO makers may read
+    ensure_rfq_readable(db, rfq, user, allow_cc=True)
     return mask_for(user, "rfq", _to_response(db, rfq))
 
 
@@ -542,13 +602,41 @@ async def update_rfq(
     _assert_editable(rfq, user)
 
     updates = payload.model_dump(exclude_unset=True)
+    notify_ids = updates.pop("notify_user_ids", None)  # not a column: the CC list is its own table
     for field, val in updates.items():
         setattr(rfq, field, val)
+    rfq_notify_people.sync_notify_users(db, rfq, notify_ids, user)
+    if notify_ids is not None:
+        updates["notify_user_ids"] = notify_ids  # counts as an update for the audit line below
 
     if updates:
         action = "updated" if rfq.status == "draft" else "admin_edited"
         _write_audit(db, rfq.id, action, user, summary=f"{user.name or user.email} updated RFQ '{rfq.rfq_number}'.")
 
+    db.commit()
+    db.refresh(rfq)
+    return mask_for(user, "rfq", _to_response(db, rfq))
+
+
+@router.put("/{rfq_id}/notify-people", response_model=RFQResponse)
+def set_notify_people(
+    rfq_id: int,
+    payload: RFQNotifyPeoplePayload,
+    db: Session = Depends(get_db),
+    user: User = Depends(_p2p_tab("rfq", "edit")),
+):
+    """Replace the people copied on the RFQ (draft or already sent). On a sent RFQ the people added now are told at
+    once; the buyer's own mailbox never copies them on the vendor mail."""
+    rfq = _get_rfq_or_404(db, rfq_id, user)
+    ensure_rfq_owner(db, rfq, user, "change who is copied on")
+    before = {r.user_id for r in rfq.notify_users}
+    rfq_notify_people.sync_notify_users(db, rfq, payload.user_ids, user)
+    after = {r.user_id for r in rfq.notify_users}
+    if before != after:
+        _write_audit(db, rfq.id, "cc_changed", user,
+                     summary=f"{user.name or user.email} changed who is copied on RFQ '{rfq.rfq_number}' ({len(after)} person(s)).")
+    if rfq.status != "draft":
+        rfq_notify_people.send_pending(db, rfq, user)
     db.commit()
     db.refresh(rfq)
     return mask_for(user, "rfq", _to_response(db, rfq))
@@ -677,8 +765,8 @@ async def delete_rfq_attachment(
 
 def _readable_rfq_attachment(db: Session, rfq_id: int, attachment_id: int, user: User) -> RFQAttachment:
     ensure_feature_action(user, "p2p", "rfq", "vendor_quotes", "view")
-    rfq = _get_rfq_or_404(db, rfq_id, user)  # 404 / data-scope check
-    ensure_rfq_readable(db, rfq, user)
+    rfq = _get_rfq_or_404(db, rfq_id, user, read_only=True)  # 404 / data-scope check (CC people + Accounts PO makers read)
+    ensure_rfq_readable(db, rfq, user, allow_cc=True)
     attachment = db.query(RFQAttachment).filter(
         RFQAttachment.id == attachment_id, RFQAttachment.rfq_id == rfq_id
     ).first()
@@ -806,6 +894,9 @@ async def submit_rfq(
                  old_status=old_status, new_status=pr.status)
 
     db.commit()
+    # The people copied on the RFQ are told (bell + email + Teams); they are never copied on the vendor mail below.
+    if rfq_notify_people.send_pending(db, rfq, user):
+        db.commit()
     if invites:
         # Email every invited vendor now; failures stay on the invite row (Resend).
         from app.modules.p2p.routes.rfq_invites import send_invites
@@ -845,8 +936,8 @@ def list_vendor_quotations(
     """Read-only list of the quotations recorded against this RFQ (old rows and line quotations),
     for the RFQ's own buyer / the Purchase head / anyone whose data scope covers the RFQ."""
     ensure_feature_action(user, "p2p", "rfq", "vendor_quotes", "view")
-    rfq = _get_rfq_or_404(db, rfq_id, user)
-    ensure_rfq_readable(db, rfq, user)
+    rfq = _get_rfq_or_404(db, rfq_id, user, read_only=True)
+    ensure_rfq_readable(db, rfq, user, allow_cc=True)
     return mask_for(user, "rfq", [_to_vq_response(db, vq) for vq in rfq.vendor_quotations])
 
 
@@ -1111,16 +1202,35 @@ async def upload_po(
     its draft and sent again (submit_po_draft)."""
     ensure_tab_action(user, "p2p", "purchase_orders", "submit")  # it goes straight into PO approval
     ensure_feature_action(user, "p2p", "purchase_orders", "po_document", "create")
-    try:
-        data = P2PUploadPOPayload.model_validate_json(details)
-    except ValidationError as e:
-        problems = "; ".join(f"{'.'.join(str(x) for x in err['loc']) or 'details'}: {err['msg']}" for err in e.errors())
-        raise HTTPException(status_code=422, detail=f"The PO details are incomplete — {problems}. Fill them in and upload again.")
+    data = parse_upload_details(details)
     rfq = _get_rfq_or_404(db, rfq_id, user)
     ensure_rfq_owner(db, rfq, user, "upload the PO of")
     pr = db.get(P2PRequest, rfq.p2p_request_id)
     if pr is None:
         raise HTTPException(status_code=404, detail="The requisition of this RFQ was not found — reload the page.")
+    if rfq.stage is not None:
+        raise HTTPException(status_code=409, detail=(
+            "From now on the PO of an RFQ is made by Accounts: award the vendors and click 'Send to Accounts'; Accounts "
+            "uploads the Tally PO. (Only RFQs started before this change still take the buyer's own upload.)"))
+    return await _perform_upload(db, background_tasks, rfq, pr, user, data, tally_po_no, file, desk=False)
+
+
+def parse_upload_details(details: str) -> P2PUploadPOPayload:
+    """The `details` JSON of an Upload PO call, 422 naming every missing / wrong field."""
+    try:
+        return P2PUploadPOPayload.model_validate_json(details)
+    except ValidationError as e:
+        problems = "; ".join(f"{'.'.join(str(x) for x in err['loc']) or 'details'}: {err['msg']}" for err in e.errors())
+        raise HTTPException(status_code=422, detail=f"The PO details are incomplete — {problems}. Fill them in and upload again.")
+
+
+async def _perform_upload(db: Session, background_tasks: BackgroundTasks, rfq: RFQ, pr: P2PRequest, user: User,
+                          data: P2PUploadPOPayload, tally_po_no: str, file: UploadFile, *, desk: bool,
+                          recheck=None) -> P2PPurchaseOrderResponse:
+    """Everything of Upload PO after the caller's own permission and ownership checks. The buyer's route
+    (desk=False) and Accounts' route (desk=True: the PO is flagged store_release_required, so the store receives
+    it only after Move to GRN) share it. `recheck(rfq, pr)` runs under the requisition lock, on the re-read rows, in
+    place of the buyer-ownership check - the desk route re-validates its hand-off there."""
     _ensure_po_uploadable(rfq, pr)
 
     ref = _clean_tally_ref(db, tally_po_no, None)
@@ -1154,7 +1264,10 @@ async def upload_po(
         pr = po_split.lock_pr(db, pr.id)  # FOR UPDATE NOWAIT; 409 when another upload / award is running
         rfq = _reload_rfq(db, rfq.id)
         _ensure_po_uploadable(rfq, pr)
-        ensure_rfq_owner(db, rfq, user, "upload the PO of")
+        if recheck is not None:
+            recheck(rfq, pr)
+        else:
+            ensure_rfq_owner(db, rfq, user, "upload the PO of")
         po_lines, quote = _resolve_upload_lines(db, rfq, pr, user, data)
         po = build_po_draft(db, rfq, pr, user, P2PPurchaseOrderCreate(
             vendor_tier=data.vendor_tier, selection_reason=data.selection_reason,
@@ -1163,6 +1276,8 @@ async def upload_po(
             lines=[(pid, qty) for pid, qty, _ln in po_lines], vendor_quotation=quote)
         po.ship_to_location_id = ship_to.id
         po.plant_branch_id = ship_to.branch_id
+        if desk:
+            po.store_release_required = True  # approved as any PO, but the store receives it after Move to GRN
         if data.cost_center_id:
             from app.modules.p2p.purpose import check_cost_center
             check_cost_center(db, data.cost_center_id)
@@ -1198,6 +1313,10 @@ async def upload_po(
             receipt.status = "po_created"
             receipt.purchase_order_id = po.id
 
+        rfq_handoff.recompute(db, rfq)  # With Accounts -> PO uploaded (only an RFQ that has a stage)
+        if desk:
+            from app.modules.p2p import po_desk
+            po_desk.tell_buyer_po_uploaded(db, rfq, pr, po, user)
         db.commit()
     except Exception as exc:
         db.rollback()
@@ -1346,12 +1465,12 @@ async def update_po_draft(
     db: Session = Depends(get_db),
     user: User = Depends(_p2p_tab("purchase_orders", "edit")),
 ):
-    rfq = _get_rfq_or_404(db, rfq_id, user)
-    ensure_rfq_owner(db, rfq, user, "edit the PO draft of")
+    rfq = _get_rfq_or_404(db, rfq_id, user, desk_ok=True)
     pr = _get_pr_for_rfq(db, rfq)
     po = _po_of_rfq(db, rfq, pr, po_id, with_items=True, user=user)
     if not po:
         raise HTTPException(status_code=404, detail="Draft PO not found")
+    ensure_po_worker(db, rfq, po, user, "edit the PO draft of")
     # A requisition carries several POs, so the PO's own status decides.
     if po.status != "draft" or not po_split.is_procurement_open(pr):
         raise HTTPException(status_code=409, detail="This PO draft is no longer editable")
@@ -1500,12 +1619,12 @@ async def upload_po_document(
     changes); once it is in approval it is locked. The Tally number is kept as
     external_ref and can be used on one live PO only."""
     ensure_feature_action(user, "p2p", "purchase_orders", "po_document", "create")
-    rfq = _get_rfq_or_404(db, rfq_id, user)
-    ensure_rfq_owner(db, rfq, user, "upload the Tally PO of")
+    rfq = _get_rfq_or_404(db, rfq_id, user, desk_ok=True)
     pr = _get_pr_for_rfq(db, rfq)
     po = _po_of_rfq(db, rfq, pr, po_id, user=user)
     if not po:
         raise HTTPException(status_code=404, detail="Draft PO not found — it may have been cancelled; reload the page.")
+    ensure_po_worker(db, rfq, po, user, "upload the Tally PO of")
     if po.status != "draft" or not po_split.is_procurement_open(pr):
         raise HTTPException(status_code=409, detail=f"{po.po_number} is no longer a draft, so its Tally PO can't be changed. Raise a PO amendment if the Tally PO changed.")
     ref = _clean_tally_ref(db, tally_po_no, po.id)
@@ -1534,7 +1653,7 @@ async def get_po_document_content(
     user: User = Depends(_p2p_tab("purchase_orders", "view")),
 ):
     ensure_feature_action(user, "p2p", "purchase_orders", "po_document", "view")
-    rfq = _get_rfq_or_404(db, rfq_id, user)
+    rfq = _get_rfq_or_404(db, rfq_id, user, desk_ok=True)
     pr = _get_pr_for_rfq(db, rfq)
     ensure_rfq_readable(db, rfq, user, pr)
     # The approvers of the requisition / its POs open the Tally PO they sign off on; anyone else must own it.
@@ -1564,12 +1683,12 @@ async def submit_po_draft(
     order" workflow of the central approval engine (Organization › Approval
     Workflows; default: the PO approvers, then any one Partner). Also how a PO
     returned for changes goes back for approval."""
-    rfq = _get_rfq_or_404(db, rfq_id, user)
-    ensure_rfq_owner(db, rfq, user, "send the PO draft of")
+    rfq = _get_rfq_or_404(db, rfq_id, user, desk_ok=True)
     pr = _get_pr_for_rfq(db, rfq)
     po = _po_of_rfq(db, rfq, pr, po_id, with_items=True, user=user)
     if not po:
         raise HTTPException(status_code=404, detail="Draft PO not found")
+    ensure_po_worker(db, rfq, po, user, "send the PO draft of")
 
     po_number = po.po_number
 
@@ -1588,6 +1707,7 @@ async def submit_po_draft(
     if po is None or po.status != "draft" or not po_split.is_procurement_open(pr):
         raise _not_sendable()
     _send_po_for_approval(db, background_tasks, pr, po, user)
+    rfq_handoff.recompute(db, rfq)
     db.commit()
     _queue_po_emails(background_tasks, pr, po)
     db.refresh(po)
@@ -1611,12 +1731,12 @@ def discard_po_draft(
     from app.modules.organization.services import approval_engine as engine
     from app.modules.p2p.pre_po import reopen_receipt_for_cancelled_po
 
-    rfq = _get_rfq_or_404(db, rfq_id, user)
-    ensure_rfq_owner(db, rfq, user, "discard the PO draft of")
+    rfq = _get_rfq_or_404(db, rfq_id, user, desk_ok=True)
     pr = _get_pr_for_rfq(db, rfq)
     po = _po_of_rfq(db, rfq, pr, po_id, user=user)
     if po is None:
         raise HTTPException(status_code=404, detail="Draft PO not found on this RFQ - it may already be discarded; reload the page.")
+    ensure_po_worker(db, rfq, po, user, "discard the PO draft of")
     reason = (payload.reason or "").strip()
     if len(reason) < 5:
         raise HTTPException(status_code=422, detail=f"Write why PO {po.po_number} is discarded (at least 5 characters) - it is kept on the requisition's history.")
@@ -1649,6 +1769,7 @@ def discard_po_draft(
     if po.rfq_id:
         _write_audit(db, po.rfq_id, "po_discarded", user, summary=summary)
     rollup(db, pr, user)
+    rfq_handoff.recompute(db, rfq)  # the vendor waits for a PO again (With Accounts)
 
     # Bell only: the requester, the RFQ's buyer and the buyers of the lines that were on the PO.
     for uid in dict.fromkeys(u for u in [pr.requested_by_id, rfq.buyer_id, *sorted(line_buyers - {None})] if u and u != user.id):

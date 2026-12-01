@@ -10,13 +10,11 @@ These tests verify that:
 """
 
 import time
-import pytest
-from urllib.parse import urlparse, parse_qs
 from unittest.mock import patch, MagicMock
 
-from jose import jwt as jose_jwt
+from app.auth.jwt_handler import decode_token, key_for
+import jwt as pyjwt
 
-from app.core.config import settings
 from app.modules.main.models.user import User
 from app.auth.jwt_handler import create_access_token, verify_access_token
 
@@ -29,9 +27,10 @@ from app.auth.jwt_handler import create_access_token, verify_access_token
 
 
 def state_cookie_value(state: str, next_path: str = "/", expires_in: int = 600, purpose: str = "oauth_state") -> str:
-    return jose_jwt.encode(
+    # The state cookie is signed with its own derived key (jwt_handler.key_for).
+    return pyjwt.encode(
         {"purpose": purpose, "state": state, "next": next_path, "exp": int(time.time()) + expires_in},
-        settings.SECRET_KEY, algorithm="HS256",
+        key_for("oauth_state"), algorithm="HS256",
     )
 
 
@@ -455,14 +454,14 @@ def test_microsoft_login_sets_signed_state_cookie_and_keeps_no_pool(client):
     assert "httponly" in cookie_header
     assert "samesite=lax" in cookie_header
     assert "path=/api/v1/auth" in cookie_header
-    data = jose_jwt.decode(client.cookies.get("oauth_state"), settings.SECRET_KEY, algorithms=["HS256"])
+    data = decode_token(client.cookies.get("oauth_state"), "oauth_state", claim_purpose="oauth_state")
     assert data["next"] == "/dashboard" and data["purpose"] == "oauth_state"
     assert data["state"] in last.headers["location"]
 
 
 def test_microsoft_login_refuses_offsite_next(client):
     response = client.get("/api/v1/auth/microsoft-login?next=//evil.example/x", follow_redirects=False)
-    data = jose_jwt.decode(client.cookies.get("oauth_state"), settings.SECRET_KEY, algorithms=["HS256"])
+    data = decode_token(client.cookies.get("oauth_state"), "oauth_state", claim_purpose="oauth_state")
     assert response.status_code == 302 and data["next"] == "/"
 
 
@@ -484,8 +483,8 @@ def test_callback_rejects_cookie_with_different_state(client):
 
 
 def test_callback_rejects_forged_or_wrong_purpose_cookie(client):
-    forged = jose_jwt.encode({"purpose": "oauth_state", "state": "s", "next": "/", "exp": int(time.time()) + 60},
-                             "not-the-server-key", algorithm="HS256")
+    forged = pyjwt.encode({"purpose": "oauth_state", "state": "s", "next": "/", "exp": int(time.time()) + 60},
+                          "not-the-server-key", algorithm="HS256")
     client.cookies.set("oauth_state", forged, path="/api/v1/auth")
     assert client.get("/api/v1/auth/callback?code=c&state=s", follow_redirects=False).status_code == 400
     client.cookies.set("oauth_state", state_cookie_value("s", purpose="doc_share"), path="/api/v1/auth")

@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.core import visibility
 from app.core.permission_registry import _grants_of, can_feature, feature_id, is_admin_user
+from app.core.events.security_alerts import VENDOR_BANK, alert_security
 from app.core.permissions import require_any_app_access, require_tab_access, require_tab_action, ensure_feature_action, ensure_can_delete
 from app.db.session import get_db
 from app.modules.main.models.user import User
@@ -227,7 +228,8 @@ async def create_vendor(
     data = payload.model_dump()
     clean_referral(db, data)
     _ensure_bank_change_allowed(user, data, None)
-    if _bank_diff(data, None):
+    new_bank_fields = _bank_diff(data, None)
+    if new_bank_fields:
         data["bank_details_changed_at"] = datetime.now(timezone.utc)  # a brand-new vendor: nothing to redirect yet
     # Role-wise visibility (core/features/accounts.py): a GST registration type or status the role
     # may not pick is refused; a role that narrows the registration type must send one (no silent default).
@@ -243,6 +245,12 @@ async def create_vendor(
     write_audit(db, "vendor", vendor.id, "created", user, f"Vendor {vendor.name} ({vendor.code}) added by {user.name or user.email}.")
     db.commit()
     db.refresh(vendor)
+    if new_bank_fields:
+        # A new vendor created with bank details is how a fake vendor gets paid. Field names only, never the number.
+        alert_security(db, VENDOR_BANK, f"New vendor {vendor.name} added with bank details",
+                       f"{user.name or user.email} added vendor {vendor.name} with bank details ({_bank_field_names(new_bank_fields)}). "
+                       "New vendors go live with these details, so check that the vendor is real.",
+                       link="/dashboard/finance/masters", actor=user)
     return _to_response(vendor, db, user)
 
 
@@ -300,6 +308,18 @@ async def update_vendor(
                     f"The old details stay in use until another user with Vendors > Bank details > Edit approves it.")
     db.commit()
     db.refresh(vendor)
+    if bank_diff:
+        # Names and field names only - never the account number.
+        who = user.name or user.email
+        if bank_applied_now:
+            alert_security(db, VENDOR_BANK, f"Bank details entered for vendor {vendor.name}",
+                           f"{who} entered the first bank details ({_bank_field_names(bank_diff)}) for vendor {vendor.name}.",
+                           link="/dashboard/finance/masters", actor=user)
+        else:
+            alert_security(db, VENDOR_BANK, f"Bank change asked for vendor {vendor.name}",
+                           f"{who} asked to change the bank details ({_bank_field_names(bank_diff)}) of vendor {vendor.name}. "
+                           "The old details stay in use until a second person approves it.",
+                           link="/dashboard/finance/masters", actor=user)
     return _to_response(vendor, db, user)
 
 
@@ -346,6 +366,10 @@ async def approve_bank_change(
                 f"asked for by {(by.name or by.email) if by else 'a removed user'}.")
     db.commit()
     db.refresh(vendor)
+    alert_security(db, VENDOR_BANK, f"Bank change approved for vendor {vendor.name}",
+                   f"{user.name or user.email} approved the change to the bank details ({_bank_field_names(changed) or 'no value differed'}) "
+                   f"of vendor {vendor.name}, asked for by {(by.name or by.email) if by else 'a removed user'}. The new details are now in use.",
+                   link="/dashboard/finance/masters", actor=user)
     return _to_response(vendor, db, user)
 
 
@@ -385,6 +409,11 @@ async def reject_bank_change(
                  f"{(by.name or by.email) if by else 'a removed user'}: {reason}"))
     db.commit()
     db.refresh(vendor)
+    alert_security(db, VENDOR_BANK, f"Bank change {'withdrawn' if own else 'rejected'} for vendor {vendor.name}",
+                   (f"{user.name or user.email} withdrew their request to change the bank details of vendor {vendor.name}." if own else
+                    f"{user.name or user.email} rejected the bank-detail change of vendor {vendor.name} asked for by "
+                    f"{(by.name or by.email) if by else 'a removed user'}. The old details stay in use."),
+                   link="/dashboard/finance/masters", actor=user)
     return _to_response(vendor, db, user)
 
 

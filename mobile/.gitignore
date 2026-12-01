@@ -50,3 +50,9 @@ app.*.map.json
 # Local build settings (Azure ids, signature hash) — copy env/dev.example.json
 /env/*.json
 !/env/*.example.json
+
+# Released app files - never in git (published via portal Organization > Mobile App;
+# archived locally in releases/). The signing key lives outside the repo.
+/releases/
+*.apk
+*.aab

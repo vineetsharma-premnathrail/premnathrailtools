@@ -47,6 +47,8 @@ export default function TaskCreateSheet({ onClose, onCreated }: { onClose: () =>
   const [requirements, setRequirements] = useState<RndRequirementRow[] | null>(null)
   const [projects, setProjects] = useState<ProjOption[] | null>(null)
   const [pmProjects, setPmProjects] = useState<PmProjOption[] | null>(null)
+  // Why the All Projects picker is empty: nothing exists yet, or nothing this user may give tasks on.
+  const [pmEmptyReason, setPmEmptyReason] = useState<'no_projects' | 'no_rights' | null>(null)
   const [reqKey, setReqKey] = useState('')
   const [projectId, setProjectId] = useState('')
   const [pmProjectId, setPmProjectId] = useState('')
@@ -92,7 +94,11 @@ export default function TaskCreateSheet({ onClose, onCreated }: { onClose: () =>
     }
     if (type === 'project' && pmProjects === null) {
       rndApi.pmProjectOptions()
-        .then((rows) => setPmProjects((Array.isArray(rows) ? rows : []).slice().sort((a, b) => a.project_code.localeCompare(b.project_code, undefined, { numeric: true }))))
+        .then((rows) => {
+          const list = (Array.isArray(rows) ? rows : []).slice().sort((a, b) => a.project_code.localeCompare(b.project_code, undefined, { numeric: true }))
+          setPmProjects(list)
+          if (!list.length) rndApi.pmProjectOptionsEmptyReason().then((r) => setPmEmptyReason(r.reason)).catch(() => setPmEmptyReason('no_rights'))
+        })
         .catch((err) => { setPmProjects([]); setError(extractErrorMessages(err, 'Could not load the All Projects list. Refresh the page; if it keeps failing, check you can open Project Management › All Projects.')) })
     }
   }, [type, requirements, projects, pmProjects])
@@ -216,7 +222,10 @@ export default function TaskCreateSheet({ onClose, onCreated }: { onClose: () =>
                 <SearchableSelect value={pmProjectId} onChange={(v) => { setPmProjectId(v); setAssignee('') }} options={pmOptions}
                   placeholder={pmProjects === null ? 'Loading projects…' : pmOptions.length ? 'Pick a project by PEW code…' : 'No project you can give tasks on'} />
                 <p style={sheetHint}>Every project in Project Management › All Projects — running projects and past machines — by PEW code. The task stays R&amp;D work — the assignee tracks it in R&amp;D › R&amp;D Tasks.</p>
-                {pmProjects !== null && pmOptions.length === 0 && (
+                {pmProjects !== null && pmOptions.length === 0 && pmEmptyReason === 'no_projects' && (
+                  <p style={{ ...sheetHint, color: '#b45309' }}>Why is this empty? Project Management › All Projects has no running project or past machine yet. Create the project there first (All Projects › New Project); it then appears here.</p>
+                )}
+                {pmProjects !== null && pmOptions.length === 0 && pmEmptyReason === 'no_rights' && (
                   <p style={{ ...sheetHint, color: '#b45309' }}>Why is this empty? R&amp;D tasks on All Projects are given by the R&amp;D head(s) (Organization › Departments), the project&apos;s project manager, or management (Partners, Directors, All Projects › Create) for projects inside their Project Management data access. Ask one of them to give the task.</p>
                 )}
               </div>

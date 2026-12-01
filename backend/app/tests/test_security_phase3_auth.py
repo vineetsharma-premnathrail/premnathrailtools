@@ -4,7 +4,7 @@ AUTH-10 (Teams token must be delegated, scoped, from a known client app),
 AUTH-5 (identity by Microsoft id, never overwritten), AUTH-4 (refresh token
 reuse), AUTH-7 (abuse-check exemption needs a recent token with a sid),
 AUTH-11 (JWKS caching), SEC-9 (Secure cookies in production), SEC-IP (trusted
-peer only), LOG-1/LOG-6 (token redaction), LOG-2 (no Microsoft/jose text to the
+peer only), LOG-1/LOG-6 (token redaction), LOG-2 (no Microsoft/JWT-library text to the
 client), LOG-3 (validation errors log no values).
 """
 import asyncio
@@ -17,11 +17,11 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from fastapi.exceptions import RequestValidationError
-from jose import JWTError, jwt as jose_jwt
+from jwt import InvalidTokenError
 from pydantic import BaseModel, ValidationError
 from starlette.requests import Request
 
-from app.auth.jwt_handler import create_access_token, create_refresh_token
+from app.auth.jwt_handler import create_access_token, create_refresh_token, verify_access_token
 from app.core.config import Settings, settings
 from app.middleware import log_redaction
 from app.middleware.error_handler import validation_error_handler
@@ -40,9 +40,9 @@ TEAMS_URL = "/api/v1/auth/teams-token"
 # ── helpers ──────────────────────────────────────────────────────────────────
 
 def _teams_login(client, claims, token=None, jwks_response=None):
-    """POST /auth/teams-token with jose's decode patched to return `claims`."""
+    """POST /auth/teams-token with the Microsoft token check patched to return `claims`."""
     auth_module._jwks_cache.clear()
-    with patch("app.modules.main.routes.auth.jose_jwt.decode") as mock_decode, \
+    with patch("app.modules.main.routes.auth._verify_microsoft_token") as mock_decode, \
          patch("app.modules.main.routes.auth.httpx.AsyncClient") as mock_httpx:
         mock_decode.return_value = claims
         mock_httpx.return_value.__aenter__.return_value.get.return_value = jwks_response or keys_response()
@@ -133,9 +133,9 @@ def test_teams_login_refuses_token_without_email(client, db, azure):
     assert db.query(User).count() == 0
 
 
-def test_teams_login_failure_messages_do_not_echo_jose_text(client, db, azure):
+def test_teams_login_failure_messages_do_not_echo_library_text(client, db, azure):
     auth_module._jwks_cache.clear()
-    with patch("app.modules.main.routes.auth.jose_jwt.decode", side_effect=JWTError("Signature verification failed SECRET-DETAIL")), \
+    with patch("app.modules.main.routes.auth._verify_microsoft_token", side_effect=InvalidTokenError("Signature verification failed SECRET-DETAIL")), \
          patch("app.modules.main.routes.auth.httpx.AsyncClient") as mock_httpx:
         mock_httpx.return_value.__aenter__.return_value.get.return_value = keys_response()
         r = client.post(TEAMS_URL, json={"token": make_teams_token()})
@@ -151,7 +151,7 @@ def test_sign_in_finds_user_by_azure_id_before_email(client, db, azure):
     r = _teams_login(client, {**TEAMS_CLAIMS, "preferred_username": "renamed@premnathrail.com"})
     assert r.status_code == 200
     assert db.query(User).count() == 1
-    sid = jose_jwt.decode(r.json()["access_token"], settings.SECRET_KEY, algorithms=["HS256"])
+    sid = verify_access_token(r.json()["access_token"])
     assert sid["sub"] == str(existing.id)
 
 
@@ -374,7 +374,7 @@ def test_unknown_kid_refetches_once(client, db, azure):
         calls.append(1)
         return MagicMock(status_code=200, json=lambda: {"keys": [{"kid": "new-key"}]})
 
-    with patch("app.modules.main.routes.auth.jose_jwt.decode", return_value=dict(TEAMS_CLAIMS)), \
+    with patch("app.modules.main.routes.auth._verify_microsoft_token", return_value=dict(TEAMS_CLAIMS)), \
          patch("app.modules.main.routes.auth.httpx.AsyncClient") as mock_httpx:
         mock_httpx.return_value.__aenter__.return_value.get = get
         r = client.post(TEAMS_URL, json={"token": token})

@@ -99,6 +99,20 @@ def test_forgot_emails_a_one_time_temp_password_to_reset_with(client, db, mail):
     assert client.post(f"{LOCK}/unlock", json={"password": "Bogie#77"}, headers=h).json()["state"] == "unlocked"
 
 
+def test_locked_session_still_reads_the_unread_count_but_nothing_else(client, db):
+    """Windows app tray: "N new notifications" on a locked portal, no titles."""
+    _u, s, h = _signed_in(db, "lock9@premnathrail.com")
+    assert client.get(PROTECTED, headers=h).status_code == 423  # new sign-in starts locked
+    r = client.get("/api/v1/notifications/unread-count", headers=h)
+    assert r.status_code == 200 and r.json() == {"count": 0}
+    assert client.get("/api/v1/notifications", headers=h).status_code == 423  # titles stay locked
+    assert client.patch("/api/v1/notifications/read-all", headers=h).status_code == 423
+    # polling the count with the activity header never records activity
+    client.get("/api/v1/notifications/unread-count", headers={**h, **ACTIVE})
+    db.refresh(s)
+    assert s.app_activity_at is None and s.app_lock_state == "locked"
+
+
 def test_idle_time_locks_and_background_polling_does_not_count(client, db):
     _u, s, h = _signed_in(db, "lock4@premnathrail.com")
     client.post(f"{LOCK}/set", json={"new_password": "Rail@26"}, headers=h)

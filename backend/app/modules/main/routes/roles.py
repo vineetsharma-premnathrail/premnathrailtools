@@ -15,6 +15,7 @@ from app.core.data_scope import SCOPE_LABELS, SCOPE_LEVELS, default_scope
 from app.core.permissions import ensure_can_delete, ensure_feature_action, require_feature_action, require_tab_action
 from app.core.permission_registry import can_feature
 from app.core.notification_events import notify_event
+from app.core.events.security_alerts import ROLE_CHANGE, alert_security, security_keys_changed
 from app.db.session import get_db
 from app.modules.main.models.audit_log import AuditLog
 from app.modules.main.models.role import Role, user_roles
@@ -251,6 +252,19 @@ def _audit(db: Session, actor: User, role: Role, action: str, summary: str, old=
     ))
 
 
+def _widened_scopes(old: dict[str, str], new: dict[str, str]) -> list[str]:
+    """Modules whose data access this change makes WIDER (a new scope counts as wider than the default own + assigned)."""
+    rank = {s: i for i, s in enumerate(SCOPE_LEVELS)}
+    out = []
+    for key, level in (new or {}).items():
+        before = (old or {}).get(key) or default_scope()
+        if rank.get(level, -1) > rank.get(before, -1):
+            mk, _, kind = key.partition(":")
+            label = MODULES[mk]["label"] if mk in MODULES else mk
+            out.append(f"{label}{' (edit)' if kind == 'edit' else ''}: {SCOPE_LABELS.get(before, before)} to {SCOPE_LABELS.get(level, level)}")
+    return out
+
+
 @router.get("/catalog")
 async def get_catalog(_user: User = Depends(_can_view)):
     """Every module, its tabs (with group headings) and the actions each tab
@@ -326,6 +340,15 @@ async def create_role(payload: RolePayload, db: Session = Depends(get_db), actor
                 "assignee_rules": role.assignee_rules, "visibility_rules": role.visibility_rules})
     db.commit()
     db.refresh(role)
+    if security_keys_changed({}, role.notification_events):
+        alert_security(db, ROLE_CHANGE, f"Security alert settings of role '{role.name}' set",
+                       f"{actor.name} set channels for security alert types on the new role '{role.name}'. "
+                       "Security alerts are always delivered by bell and Teams regardless.",
+                       link="/dashboard/organization/roles", actor=actor)
+    alert_security(db, ROLE_CHANGE, f"Role '{role.name}' created",
+                   f"{actor.name} created the role '{role.name}' with {len(role.permissions or [])} permission(s)"
+                   + (" and it applies to everyone." if role.is_default else "."),
+                   link="/dashboard/organization/roles", actor=actor)
     return _role_out(role, 0)
 
 
@@ -391,6 +414,31 @@ async def update_role(role_id: int, payload: RolePayload, background_tasks: Back
                                                            f" ({', '.join(changed)})"),
                old={k: old[k] for k in changed}, new={k: new[k] for k in changed})
     db.commit()
+    if access_changed:
+        parts = []
+        if added or removed:
+            parts.append(f"{len(added)} permission(s) added, {len(removed)} removed")
+        widened = _widened_scopes(old["data_scopes"], new["data_scopes"])
+        if widened:
+            parts.append("data access WIDENED - " + "; ".join(widened))
+        elif "data_scopes" in access_changed:
+            parts.append("data access changed")
+        if "is_default" in access_changed:
+            parts.append("now applies to everyone" if role.is_default else "no longer applies to everyone")
+        if "is_active" in access_changed:
+            parts.append("switched on" if role.is_active else "switched off")
+        for k, label in (("assignee_rules", "assign-to rules"), ("visibility_rules", "visibility rules")):
+            if k in access_changed:
+                parts.append(f"{label} changed")
+        alert_security(db, ROLE_CHANGE, f"Role '{role.name}' changed",
+                       f"{actor.name} changed the role '{role.name}': {'; '.join(parts)}.",
+                       link="/dashboard/organization/roles", actor=actor)
+    silenced = security_keys_changed(old["notification_events"], new["notification_events"])
+    if silenced:
+        alert_security(db, ROLE_CHANGE, f"Security alert settings of role '{role.name}' changed",
+                       f"{actor.name} changed the notification channels of {len(silenced)} security alert type(s) on the role "
+                       f"'{role.name}'. Security alerts are always delivered by bell and Teams regardless.",
+                       link="/dashboard/organization/roles", actor=actor)
     out = await get_role(role.id, db, actor)
     # Old ids of matrix rows that no longer exist, removed on this save (the editor lists them in its Saved notice).
     out["dropped_permissions"] = dropped
@@ -416,6 +464,9 @@ async def copy_role(role_id: int, payload: RoleCopyPayload, db: Session = Depend
                 "visibility_rules": role.visibility_rules})
     db.commit()
     db.refresh(role)
+    alert_security(db, ROLE_CHANGE, f"Role '{role.name}' created",
+                   f"{actor.name} created the role '{role.name}' as a copy of '{source.name}' ({len(role.permissions or [])} permission(s)).",
+                   link="/dashboard/organization/roles", actor=actor)
     return _role_out(role, 0)
 
 
@@ -432,8 +483,12 @@ async def delete_role(role_id: int, db: Session = Depends(get_db), actor: User =
                    "this role), or mark the role inactive instead.",
         )
     _audit(db, actor, role, "deleted", f"{actor.name} deleted role '{role.name}'", old={"permissions": role.permissions})
+    role_name, grant_count = role.name, len(role.permissions or [])
     db.delete(role)
     db.commit()
+    alert_security(db, ROLE_CHANGE, f"Role '{role_name}' deleted",
+                   f"{actor.name} deleted the role '{role_name}' ({grant_count} permission(s)).",
+                   link="/dashboard/organization/roles", actor=actor)
     return {"ok": True}
 
 
@@ -497,4 +552,10 @@ async def set_role_members(role_id: int, payload: RoleMembersPayload, background
         notify_access_changed(db, added, actor, f"{actor.name} gave you the role '{role.name}'.")
         notify_access_changed(db, removed, actor, f"{actor.name} removed the role '{role.name}' from you.")
     db.commit()
+    if added or removed:
+        alert_security(db, ROLE_CHANGE, f"Holders of role '{role.name}' changed",
+                       f"{actor.name} changed who holds the role '{role.name}': added "
+                       f"{', '.join(u.name or u.email for u in added) or 'nobody'}; removed "
+                       f"{', '.join(u.name or u.email for u in removed) or 'nobody'}.",
+                       link="/dashboard/organization/roles", actor=actor)
     return await get_role(role.id, db, actor)

@@ -180,9 +180,11 @@ def test_pr_import_and_export(client, db):
     assert r.status_code == 200, r.text
     sheet = load_workbook(io.BytesIO(r.content)).active
     header = [c.value for c in sheet[1]]
-    assert header[11:13] == ["Item Code", "Item"]
-    rows = list(sheet.iter_rows(min_row=2, values_only=True))
-    assert sorted((row[11], row[12], row[15]) for row in rows) == [
+    col = {h: i for i, h in enumerate(header)}
+    assert {"Item Code", "Item", "Unit", "Approvers", "Vendor"} <= set(col)
+    # One requisition row, then its line rows (2026-12-01 layout): only the line rows carry an item.
+    rows = [r for r in sheet.iter_rows(min_row=2, values_only=True) if r[col["Item"]]]
+    assert sorted((row[col["Item Code"]], row[col["Item"]], row[col["Unit"]]) for row in rows) == [
         ("RM-ANGLE-01", "MS angle", "KG"), ("RM-PLATE-01", "MS plate", "KG")]
 
 

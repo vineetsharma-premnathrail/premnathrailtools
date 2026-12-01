@@ -1,37 +1,36 @@
 'use client'
 
-// Purchase Orders: approve POs, track their delivery, and see goods the store
-// received Before PO — one tab. POs are not created here (owner, 2026-10-30):
-// the PO is made in Tally and uploaded on its requisition (Upload PO).
+// Purchase Orders (2026-11-27): the one place for POs. "All POs" lists every PO with its status (approved,
+// rejected, returned, in approval, GRN done ...) plus the vendors the buyers sent to Accounts that have no PO
+// yet; a row opens the full PO, and Accounts do their work (papers check, Upload PO, Move to GRN, Close PO)
+// there. "Before PO" = goods the store received before a PO existed. PO approvals are done in My Approvals.
+// POs are not created here (owner, 2026-10-30): the PO is made in Tally and uploaded by Accounts.
 
 import { useState } from 'react'
 import { useAuth } from '@/hooks/useAuth'
 import { useCan } from '@/lib/permissions'
 import { TEXT } from '@/lib/theme'
 import P2PNav from '@/components/p2p/P2PNav'
-import POApprovalQueue from '@/components/p2p/POApprovalQueue'
 import POTrackingList from '@/components/p2p/POTrackingList'
-import { useP2PApproverFlags } from '@/components/p2p/useP2PApproverFlags'
 import BeforePOPendingList from '@/components/p2p/BeforePOPendingList'
 
-type View = 'before_po' | 'approvals' | 'tracking'
+type View = 'all' | 'before_po'
 
 export default function PurchaseOrdersPage() {
   const { user, isLoading } = useAuth()
   const { can } = useCan()
-  // Each view follows its own Purchase Orders tick (2026-11-14): Tracking = View, Before PO = Create.
+  // Each view follows its own Purchase Orders tick (2026-11-14): All POs = View, Before PO = Create.
   const canViewPo = can('p2p', 'purchase_orders', 'view')
   const canCreatePo = can('p2p', 'purchase_orders', 'create')
-  const isApprover = useP2PApproverFlags().is_po_approver
   const views: { key: View; label: string }[] = [
+    ...(canViewPo ? [{ key: 'all' as const, label: 'All POs' }] : []),
     ...(canCreatePo ? [{ key: 'before_po' as const, label: 'Before PO' }] : []),
-    ...(isApprover ? [{ key: 'approvals' as const, label: 'Approvals' }] : []),
-    ...(canViewPo ? [{ key: 'tracking' as const, label: 'Tracking' }] : []),
   ]
   const [picked, setPicked] = useState<View | null>(() => {
     if (typeof window === 'undefined') return null
+    // Old links (?view=approvals / ?view=tracking) land on All POs.
     const v = new URLSearchParams(window.location.search).get('view')
-    return v === 'before_po' || v === 'approvals' || v === 'tracking' ? v : null
+    return v === 'before_po' ? 'before_po' : v === 'approvals' || v === 'tracking' || v === 'all' ? 'all' : null
   })
 
   if (isLoading || !user) return null
@@ -39,7 +38,7 @@ export default function PurchaseOrdersPage() {
     return (
       <div>
         <P2PNav />
-        <p style={{ fontSize: 13, color: TEXT.muted }}>You can&apos;t open Purchase Orders: your role has no &apos;View&apos; on Procurement › Purchase Orders and you are not a PO approver. Ask an admin to add it in Organization › Role &amp; Permissions.</p>
+        <p style={{ fontSize: 13, color: TEXT.muted }}>You can&apos;t open Purchase Orders: your role has no &apos;View&apos; or &apos;Create&apos; on Procurement › Purchase Orders. Ask an admin to add it in Organization › Role &amp; Permissions.</p>
       </div>
     )
   }
@@ -62,8 +61,7 @@ export default function PurchaseOrdersPage() {
       </div>
 
       {view === 'before_po' && <BeforePOPendingList />}
-      {view === 'approvals' && <POApprovalQueue />}
-      {view === 'tracking' && <POTrackingList />}
+      {view === 'all' && <POTrackingList />}
     </div>
   )
 }

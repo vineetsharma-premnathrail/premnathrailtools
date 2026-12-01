@@ -183,7 +183,7 @@ def _po_world(db, team, *, quotes=3, po_to=0, reason=None, qty=4.0, po_qty=None)
 def test_po_to_the_l1_vendor_with_enough_quotes_has_no_risk(db, team):
     pr, po, _ = _po_world(db, team, quotes=3, po_to=0)
     flags = p2p_approvals.po_risk_flags(db, pr, po)
-    assert flags == {"qty_raised_lines": 0, "non_l1_lines": 0, "single_quotation": False}
+    assert flags == {"qty_raised_lines": 0, "non_l1_lines": 0, "single_quotation": False, "rate_differs_lines": 0}
 
 
 def test_po_to_a_vendor_that_is_not_l1_is_flagged(db, team):

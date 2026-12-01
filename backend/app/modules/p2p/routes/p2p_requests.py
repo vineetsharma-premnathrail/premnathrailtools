@@ -448,9 +448,15 @@ def _check_view_access(pr: P2PRequest, user: User) -> None:
     allowed.update(row.user_id for row in pr.notify_users)
     if user.id in allowed:
         return
+    # PO desk (Accounts) users read a requisition once an RFQ of it was sent to Accounts (read only: the
+    # action routes keep their own checks).
+    db = object_session(pr)
+    if db is not None:
+        from app.modules.p2p.access import desk_can_read_pr
+        if desk_can_read_pr(db, user, pr):
+            return
     # Approvers of the requisition or its PO in the approval engine — and
     # their delegates / escalation targets while a step is open.
-    db = object_session(pr)
     if db is not None and (
         db.query(P2PRequest.id).filter(P2PRequest.id == pr.id, P2PRequest.id.in_(p2p_approvals.engine_party_pr_ids(user))).first()
         or p2p_approvals.can_act_now(db, user, pr)
@@ -900,18 +906,47 @@ def _sync_pr_lines(db: Session, pr: P2PRequest, lines: list[tuple], *, draft: bo
     _refresh_stock_snapshot(db, kept)
 
 
+def _first_approver(db: Session, pr: P2PRequest) -> str | None:
+    """Who has already approved the requisition in its current round (engine step or old routing), else None."""
+    if pr.status not in ("submitted", "approved"):
+        return None  # draft / returned: a fresh round, nothing signed yet
+    req = p2p_approvals.pr_request(db, pr.id)
+    if req is not None:
+        # Only decided steps are compared (undecided ones have no date; mixing a sentinel with stored dates
+        # broke on naive vs aware datetimes). Naive dates are read as UTC.
+        decided = [s for s in (req.steps or []) if s.decided_at is not None and s.status == "approved"]
+        for step in sorted(decided, key=lambda s: s.decided_at if s.decided_at.tzinfo else s.decided_at.replace(tzinfo=timezone.utc)):
+            person = db.get(User, step.decided_by_id) if step.decided_by_id else None
+            return (person.name or person.email) if person else "An approver"
+    for a in pr.approvals or []:
+        if a.approved_at is not None:
+            return a.approver_name or "An approver"
+    if pr.project_head_approved_at is not None:
+        return pr.project_head_name or "The project head"
+    return None
+
+
 def _edit_block_reason(db: Session, pr: P2PRequest, user: User) -> str | None:
     """None when `user` may edit the requisition's content now; otherwise the
     reason, worded for the person who asked. Editable by the requester (or
     Purchase with 'Edit') until an RFQ is raised against it."""
     is_requester = pr.requested_by_id == user.id
-    if not (is_requester or user.role == "admin"
-            or (can_perform(user, "p2p", "purchase_requisitions", "edit") and _may_work_others_pr(user, pr))):
+    purchase_editor = user.role == "admin" or (
+        can_perform(user, "p2p", "purchase_requisitions", "edit") and _may_work_others_pr(user, pr))
+    if not (is_requester or purchase_editor):
         return ("Only the person who raised this requisition, or someone with 'Edit' on Procurement › Purchase Requisitions "
                 "whose Edit scope covers it, can edit it.")
     if pr.status not in P2P_EDITABLE_STATUSES:
         return (f"This requisition is {pr.status.replace('_', ' ')}, so it can no longer be edited — a requisition can only be "
                 "changed until an RFQ is raised against it.")
+    # The person who raised it edits it until the first approver acts (owner, 2026-11-28); after that the approvers
+    # have signed what they saw, so a change means cancelling it and raising a new one.
+    # On their OWN requisition even a Purchase user is the requester; Purchase's Edit (until the RFQ) is for others' PRs.
+    if is_requester and user.role != "admin":
+        who = _first_approver(db, pr)
+        if pr.status == "approved" or who:
+            return (f"{who or 'An approver'} has already approved this requisition, so you can no longer edit it. "
+                    "If the requirement has changed, cancel it and raise a new one, or ask the approver to return it to you.")
     rfq = db.query(RFQ.rfq_number).filter(RFQ.p2p_request_id == pr.id).order_by(RFQ.id).first()
     if rfq:
         return (f"RFQ {rfq[0]} has been raised against this requisition, so it can no longer be edited. "
@@ -1071,7 +1106,7 @@ async def stock_availability(
 
 @router.get("", response_model=list[P2PRequestResponse])
 async def list_p2p_requests(
-    queue: str | None = Query(None, pattern="^(pr-approval|po-approval)$"),
+    queue: str | None = Query(None, pattern="^(pr-approval|pr-approved-by-me|po-approval)$"),
     status: str | None = None,
     category_code: str | None = None,
     department: str | None = None,
@@ -1091,7 +1126,7 @@ async def list_p2p_requests(
     # (a PO approver) sees just PO-stage requisitions in the plain list.
     if queue == "po-approval":
         ensure_tab_action(user, "p2p", "purchase_orders", "view")
-    elif queue == "pr-approval":
+    elif queue in ("pr-approval", "pr-approved-by-me"):
         _ensure_pr_view(user)
     query = db.query(P2PRequest).options(
         selectinload(P2PRequest.items).selectinload(P2PRequestItem.attachments),
@@ -1111,6 +1146,17 @@ async def list_p2p_requests(
             | (P2PRequest.project_head_id == user.id)
             | (P2PRequest.plant_head_id == user.id)
             | P2PRequest.id.in_(p2p_approvals.pr_engine_party_pr_ids(user))
+        )
+    elif queue == "pr-approved-by-me":
+        # "Approved by me" (owner, 2026-11-30): every requisition on which the viewer approved their PR step,
+        # whatever happened next - still waiting on the next approver, approved, in sourcing, PO, received.
+        # Without it a PR left "Waiting for me" on approval and showed nowhere until the LAST approver signed.
+        query = query.filter(
+            P2PRequest.approvals.any((P2PRequestApproval.approver_id == user.id) & P2PRequestApproval.approved_at.isnot(None))
+            | ((P2PRequest.approver_id == user.id) & P2PRequest.department_head_approved_at.isnot(None))
+            | ((P2PRequest.project_head_id == user.id) & P2PRequest.project_head_approved_at.isnot(None))
+            | ((P2PRequest.plant_head_id == user.id) & P2PRequest.plant_head_approved_at.isnot(None))
+            | P2PRequest.id.in_(p2p_approvals.pr_engine_approved_by_pr_ids(user))
         )
     elif queue == "po-approval":
         # The P.O Approval queue: ONLY PRs whose PO this viewer is eligible
@@ -1183,7 +1229,67 @@ async def list_p2p_requests(
 
     prs = query.order_by(P2PRequest.created_at.desc()).offset(skip).limit(limit).all()
 
-    return [_to_response(db, pr, user=user) for pr in prs]
+    out = [_to_response(db, pr, user=user) for pr in prs]
+    # One procurement status per approved requisition (owner, 2026-11-27): PR approved -> vendor selected ->
+    # PO -> GRN, from the lines' progress (batched; no prices, nothing the tracker does not already show).
+    working = [pr for pr in prs if pr.status not in _NO_PROGRESS_STATUSES]
+    if working:
+        from app.modules.p2p.line_progress import PO_REJECTED_LABEL, line_progress_many, pr_rollup
+        progress = line_progress_many(db, working)
+        for resp in out:
+            if resp.status in _NO_PROGRESS_STATUSES:
+                continue
+            lines = progress.get(resp.id, {})
+            roll = pr_rollup(lines)
+            if roll:
+                resp.progress_stage, resp.progress_label, resp.progress_note = roll
+            # Each line's own status too, for the list's expanded rows (owner, 2026-11-30).
+            for it in resp.items:
+                lp = lines.get(it.id)
+                if lp:
+                    it.progress_state = lp.state
+                    it.progress_label = PO_REJECTED_LABEL if lp.po_rejected else lp.state_label
+    _attach_buying_refs(db, [resp for resp in out if resp.status != "draft"])
+    return out
+
+
+def _attach_buying_refs(db: Session, resps: list) -> None:
+    """RFQ and PO numbers per requisition and per line, in two batched queries (numbers, vendor, dates, status - no
+    prices). The caller already decided the viewer may see these requisitions."""
+    from app.modules.p2p.models.purchase_order import P2PPurchaseOrderItem
+    from app.modules.p2p.models.rfq_item import RFQItem
+    from app.modules.p2p.schemas.p2p_request import P2PRequestPoRef, P2PRequestRfqRef
+
+    if not resps:
+        return
+    by_id = {r.id: r for r in resps}
+    line_of = {it.id: it for r in resps for it in r.items}
+    rfq_rows = (db.query(RFQ.p2p_request_id, RFQ.rfq_number, RFQ.status, RFQ.created_at, RFQItem.pr_item_id)
+                .outerjoin(RFQItem, (RFQItem.rfq_id == RFQ.id) & RFQItem.withdrawn_at.is_(None))
+                .filter(RFQ.p2p_request_id.in_(by_id)).all())
+    for pr_id, number, status, created_at, pr_item_id in sorted(rfq_rows, key=lambda x: x[1]):
+        refs = by_id[pr_id].rfq_refs
+        if not any(x.rfq_number == number for x in refs):
+            refs.append(P2PRequestRfqRef(rfq_number=number, status=status, created_at=created_at))
+        line = line_of.get(pr_item_id)
+        if line is not None and number not in line.rfq_numbers:
+            line.rfq_numbers.append(number)
+    po_rows = (db.query(P2PPurchaseOrder.p2p_request_id, P2PPurchaseOrder.po_number, P2PPurchaseOrder.status,
+                        P2PPurchaseOrder.vendor_name, P2PPurchaseOrder.po_date, P2PPurchaseOrder.expected_delivery,
+                        P2PPurchaseOrderItem.pr_item_id)
+               .outerjoin(P2PPurchaseOrderItem, P2PPurchaseOrderItem.purchase_order_id == P2PPurchaseOrder.id)
+               .filter(P2PPurchaseOrder.p2p_request_id.in_(by_id), P2PPurchaseOrder.status != "cancelled").all())
+    for pr_id, number, status, vendor, po_date, due, pr_item_id in sorted(po_rows, key=lambda x: x[1]):
+        refs = by_id[pr_id].po_refs
+        if not any(x.po_number == number for x in refs):
+            refs.append(P2PRequestPoRef(po_number=number, status=status, vendor_name=vendor, po_date=po_date, expected_delivery=due))
+        line = line_of.get(pr_item_id)
+        if line is not None and number not in line.po_numbers:
+            line.po_numbers.append(number)
+
+
+# A requisition shows its own status (not the lines' procurement progress) until it is approved, and once closed.
+_NO_PROGRESS_STATUSES = ("draft", "submitted", "returned", "rejected", "cancelled", "closed")
 
 
 @router.get("/approver-flags")
@@ -1658,12 +1764,17 @@ async def assign_buyer(
     _ensure_pr_action(user, "edit")
     ensure_feature_action(user, "p2p", "purchase_requisitions", "buyer", "edit")
     pr = _get_pr_or_404(db, pr_id, user=user)
+    if not _may_work_others_pr(user, pr):
+        raise HTTPException(status_code=403, detail=f"{pr.p2p_number} is outside your Edit scope, so you can't assign its buyer. Ask an admin to widen "
+                                                    "Procurement › Data access › Edit for your role (Organization › Role & Permissions), or ask Purchase.")
     if not po_split.is_procurement_open(pr):
         raise HTTPException(status_code=409, detail=f"A buyer can only be assigned while the PR is with procurement — approved, up to received (current status: {pr.status.replace('_', ' ')}). To move one line to another buyer use 'Move to another buyer' on that line.")
 
     buyer = db.query(User).filter(User.id == payload.assigned_buyer_id).first()
     if not buyer:
         raise HTTPException(status_code=404, detail="Buyer not found")
+    if not buyer.is_active:
+        raise HTTPException(status_code=409, detail=f"{buyer.name or buyer.email} is an inactive user and can't be made the buyer of {pr.p2p_number}. Pick an active user.")
     # The role's assign-to rule (Role & Permissions › Procurement › Purchase Requisitions › Assign buyer).
     if buyer.id != pr.assigned_buyer_id:
         assignee_rules.ensure_allowed(db, user, BUYER_RULE_KEY, buyer)
@@ -1925,6 +2036,8 @@ async def issue_item_from_stock(
         raise HTTPException(status_code=409, detail=f"This item has already been decided ('{item.fulfillment_status}')")
     if not db.query(StoreLocation).filter(StoreLocation.id == payload.location_id).first():
         raise HTTPException(status_code=404, detail="Store location not found")
+    from app.modules.store.services.plant_access import ensure_location_allowed
+    ensure_location_allowed(db, user, payload.location_id)  # stock may only leave a store inside the issuer's Store data scope
 
     store_item = _linked_store_item(db, item)
     if not store_item:
@@ -2013,6 +2126,9 @@ async def send_item_to_procurement(
     if pr.status in _NOT_APPROVED_PR_STATUSES:
         raise HTTPException(status_code=409, detail=f"This decision can only be made on an approved PR (current status: {pr.status})")
     item = _get_pr_item_or_404(pr, item_id)
+    if item.buyer_id != user.id and not _may_work_others_pr(user, pr):
+        raise HTTPException(status_code=403, detail=f"{pr.p2p_number} is outside your Edit scope and '{item.item_name}' isn't your line, so you can't send it to "
+                                                    "procurement. Ask its buyer, or ask an admin to widen Procurement › Data access › Edit for your role.")
     if item.fulfillment_status != "pending":
         raise HTTPException(status_code=409, detail=f"This item has already been decided ('{item.fulfillment_status}')")
 
@@ -2113,6 +2229,9 @@ async def close_p2p_request(
     _ensure_pr_action(user, "edit")
     ensure_feature_action(user, "p2p", "purchase_requisitions", "close", "edit")
     pr = _get_pr_or_404(db, pr_id, user=user)
+    if not _may_work_others_pr(user, pr):
+        raise HTTPException(status_code=403, detail=f"{pr.p2p_number} is outside your Edit scope, so you can't close it. Ask its buyer, or ask an admin to widen "
+                                                    "Procurement › Data access › Edit for your role (Organization › Role & Permissions).")
     reason = ((payload.reason if payload else None) or "").strip()
     if pr.status not in ("received", "partially_received"):
         raise HTTPException(status_code=409, detail=f"Only a received or partially received requisition can be closed (current status: {pr.status.replace('_', ' ')}). Receive the goods against its PO first, or cancel the requisition if nothing will be ordered.")

@@ -13,8 +13,10 @@ team can merge / block the extra ones:
 * same_pan    — one PAN, different GSTINs: usually one company registered in
                 several states, which is allowed — shown for a look only.
 
-Read-only: nothing is changed. Who may open it = who may read the vendor
-master (same rule as the vendor list). Its own prefix, so the path never
+Read-only: nothing is changed. Who may open it = 'View' on Procurement ›
+Vendors (the tool lives on that page; the wider cross-module vendor lookup
+used by the Purchase desk / Accounts is not enough — it lists GSTIN / PAN and
+PO counts of every vendor, so the matrix tick decides). Its own prefix, so the path never
 collides with /p2p/vendors/{vendor_id}."""
 from __future__ import annotations
 
@@ -26,10 +28,10 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.core.permissions import require_tab_access
 from app.db.session import get_db
 from app.modules.accounts.models.vendor import Vendor
 from app.modules.main.models.user import User
-from app.modules.p2p.routes.vendors import _lookup
 
 router = APIRouter(prefix="/p2p/vendor-duplicates", tags=["P2P - Vendors"])
 
@@ -118,7 +120,7 @@ def find_duplicate_groups(db: Session) -> list[dict]:
 
 
 @router.get("")
-def vendor_duplicates(db: Session = Depends(get_db), _user: User = Depends(_lookup)):
+def vendor_duplicates(db: Session = Depends(get_db), _user: User = Depends(require_tab_access("p2p", "vendors"))):
     groups = find_duplicate_groups(db)
     counts = {k: sum(1 for g in groups if g["kind"] == k) for k in ("same_gstin", "same_name", "similar_name", "same_pan")}
     return {"groups": groups, "counts": counts, "vendors_checked": db.query(func.count(Vendor.id)).scalar() or 0}

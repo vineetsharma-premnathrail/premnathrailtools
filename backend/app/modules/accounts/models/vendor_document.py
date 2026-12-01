@@ -11,6 +11,7 @@ VENDOR_DOC_TYPES = {
     "pan": "PAN card",
     "msme": "MSME / Udyam certificate",
     "cancelled_cheque": "Cancelled cheque",
+    "bank_proof": "Bank letter / passbook copy",
     "iso": "ISO / quality certificate",
     "other": "Other",
 }

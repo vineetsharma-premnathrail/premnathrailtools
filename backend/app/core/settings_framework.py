@@ -572,17 +572,20 @@ def make_settings_router(module_key: str, *, app_access_dep: Callable | None = N
 
     router = APIRouter(prefix=f"/{module_key}/settings", tags=["Settings"])
 
-    def _require_editor(user: User) -> None:
+    def settings_editor(user: User = Depends(app_access_dep)) -> User:
+        """Gate of every write: the module's own access check, then admin or an
+        explicit `<module>:settings:edit` grant. A dependency (not a check in the
+        body) so the gate runs before the request body is read."""
         if not can_edit_settings(user, module_key):
             raise HTTPException(status_code=403, detail=_editors_note(get_def(module_key)))
+        return user
 
     @router.get("")
     def read_settings(db: Session = Depends(get_db), user: User = Depends(app_access_dep)):
         return settings_payload(db, module_key, user)
 
     @router.put("")
-    def update_settings(body: dict = Body(...), db: Session = Depends(get_db), user: User = Depends(app_access_dep)):
-        _require_editor(user)
+    def update_settings(body: dict = Body(...), db: Session = Depends(get_db), user: User = Depends(settings_editor)):
         values = body.get("values") if isinstance(body, dict) else None
         if not isinstance(values, dict):
             raise HTTPException(status_code=422, detail="Send the changed settings as {\"values\": {key: value}} — nothing was saved.")
@@ -597,8 +600,7 @@ def make_settings_router(module_key: str, *, app_access_dep: Callable | None = N
         return settings_payload(db, module_key, user)
 
     @router.post("/reset/{key}")
-    def reset_setting(key: str, db: Session = Depends(get_db), user: User = Depends(app_access_dep)):
-        _require_editor(user)
+    def reset_setting(key: str, db: Session = Depends(get_db), user: User = Depends(settings_editor)):
         try:
             reset(db, module_key, key, user)
         except ValueError as exc:

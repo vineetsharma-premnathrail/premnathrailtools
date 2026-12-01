@@ -52,6 +52,12 @@ class P2PRequestItemResponse(BaseModel):
     model_config = {"from_attributes": True}
 
     id: int
+    # Where this line stands in buying (list only, approved requisitions): line_progress state + label.
+    progress_state: str | None = None
+    progress_label: str | None = None
+    # RFQ / PO numbers this line is on (list only; numbers, no prices) so the requester sees how far it got.
+    rfq_numbers: list[str] = Field(default_factory=list)
+    po_numbers: list[str] = Field(default_factory=list)
     store_item_id: int | None = None
     item_code: str | None = None
     item_name: str
@@ -249,6 +255,20 @@ class P2PRequestNotifyPerson(BaseModel):
     notified_at: datetime | None = None
 
 
+class P2PRequestRfqRef(BaseModel):
+    rfq_number: str
+    status: str
+    created_at: datetime | None = None
+
+
+class P2PRequestPoRef(BaseModel):
+    po_number: str
+    status: str
+    vendor_name: str | None = None
+    po_date: date | None = None
+    expected_delivery: date | None = None
+
+
 class P2PRequestResponse(BaseModel):
     model_config = {"from_attributes": True}
 
@@ -369,6 +389,15 @@ class P2PRequestResponse(BaseModel):
     # can_decide, can_stand_in, pr_request_id, po_id. None = no engine request
     # (an item still on the old approval path, or not loaded for this row).
     engine_approval: dict | None = None
+    # One procurement status for the list (2026-11-27), from the lines' progress once the PR is approved:
+    # stage key (line_progress.ROLLUP_LABELS), its label and a "3 lines: 1 ordered, 0 received" note. List only.
+    progress_stage: str | None = None
+    progress_label: str | None = None
+    progress_note: str | None = None
+    # The requisition's RFQs and live POs (list only): numbers, vendor, dates, status - never prices. The requester
+    # sees how far buying got without needing the Purchase Orders tab (owner, 2026-11-30).
+    rfq_refs: list[P2PRequestRfqRef] = Field(default_factory=list)
+    po_refs: list[P2PRequestPoRef] = Field(default_factory=list)
     # Whether the viewer may edit the requisition's content now (single-PR
     # GET only) — and, when not but it's theirs, why (e.g. RFQ started).
     can_edit: bool = False

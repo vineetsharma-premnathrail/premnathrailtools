@@ -1,0 +1,317 @@
+location	schema	field	verdict	reason
+backend/app/modules/accounts/routes/account_setup.py:101	AccountGroupUpdate	-	ok-legit	no sensitive field in the update schema; route has permission + scope gate
+backend/app/modules/accounts/routes/account_setup.py:202	GSTRateUpdate	is_active	ok-legit	sensitive-sounding name is plain data of this record (master/detail), editable under the route's tab edit gate; no state machine involved
+backend/app/modules/accounts/routes/ar_transactions.py:180	ARTransactionEInvoicePayload	ack_no	ok-guarded	schema only carries IRN/e-way/vehicle fields (no amounts); invoice scoped by _load_in_scope; cancelled invoice refused
+backend/app/modules/accounts/routes/ar_transactions.py:180	ARTransactionEInvoicePayload	eway_bill_no	ok-guarded	schema only carries IRN/e-way/vehicle fields (no amounts); invoice scoped by _load_in_scope; cancelled invoice refused
+backend/app/modules/accounts/routes/ar_transactions.py:180	ARTransactionEInvoicePayload	vehicle_no	ok-guarded	schema only carries IRN/e-way/vehicle fields (no amounts); invoice scoped by _load_in_scope; cancelled invoice refused
+backend/app/modules/accounts/routes/asset_accounting.py:158	ITAssetBlockUpdate	is_active	ok-legit	sensitive-sounding name is plain data of this record (master/detail), editable under the route's tab edit gate; no state machine involved
+backend/app/modules/accounts/routes/bank_accounts.py:86	BankAccountUpdate	account_no	ok-legit	status is the active/inactive switch of a master; ledger change refused once vouchers exist; account_no uniqueness checked
+backend/app/modules/accounts/routes/bank_accounts.py:86	BankAccountUpdate	status	ok-legit	status is the active/inactive switch of a master; ledger change refused once vouchers exist; account_no uniqueness checked
+backend/app/modules/accounts/routes/cash_position.py:73	CashForecastItemUpdate	amount	ok-legit	amount is a planned forecast entry (nothing posted); tab edit gate. File is another session's - not edited
+backend/app/modules/accounts/routes/cash_position.py:73	CashForecastItemUpdate	is_active	ok-legit	amount is a planned forecast entry (nothing posted); tab edit gate. File is another session's - not edited
+backend/app/modules/accounts/routes/co_controlling.py:168	CoActivityRatePayload	-	ok-legit	no sensitive field in the update schema; route has permission + scope gate
+backend/app/modules/accounts/routes/co_controlling.py:294	CoCostingSheetRatePayload	branch_id	ok-legit	rate master validated by co_overhead.validate_sheet_rate; branch_id is a master attribute
+backend/app/modules/accounts/routes/fixed_assets.py:56	FixedAssetUpdate	-	ok-guarded	FixedAssetUpdate holds descriptive fields only; cost/dates/method cannot be sent
+backend/app/modules/accounts/routes/fx.py:59	CurrencyUpdate	is_active	ok-legit	sensitive-sounding name is plain data of this record (master/detail), editable under the route's tab edit gate; no state machine involved
+backend/app/modules/accounts/routes/gl_accounts.py:136	GLAccountUpdate	status	ok-guarded	account_type and posting/control flags refused with 409 once the ledger has postings; group/cost-object validated
+backend/app/modules/accounts/routes/internal_orders.py:76	InternalOrderUpdate	status	ok-guarded	status change refused here (exclude status); status moves only by the Start/Complete/Close/Reopen buttons
+backend/app/modules/accounts/routes/journal_entries.py:73	-	-	ok-legit	response builder, not request-driven
+backend/app/modules/accounts/routes/period_close.py:23	-	-	ok-legit	response builder, not request-driven
+backend/app/modules/accounts/routes/profit_centers.py:149	ProfitCenterUpdate	branch_id	ok-legit	master data validated by svc.validate_master; code locked once postings exist
+backend/app/modules/accounts/routes/profit_centers.py:149	ProfitCenterUpdate	status	ok-legit	master data validated by svc.validate_master; code locked once postings exist
+backend/app/modules/accounts/routes/vendors.py:156	-	-	ok-legit	bank change goes to approval (other session's file)
+backend/app/modules/accounts/routes/vendors.py:258	VendorUpdate	state	ok-guarded	bank fields popped and sent through bank-change approval; status checked by role visibility. File is another session's - not edited
+backend/app/modules/accounts/routes/vendors.py:258	VendorUpdate	bank_account_no	ok-guarded	bank fields popped and sent through bank-change approval; status checked by role visibility. File is another session's - not edited
+backend/app/modules/accounts/routes/vendors.py:258	VendorUpdate	udyam_number	ok-guarded	bank fields popped and sent through bank-change approval; status checked by role visibility. File is another session's - not edited
+backend/app/modules/accounts/routes/vendors.py:258	VendorUpdate	status	ok-guarded	bank fields popped and sent through bank-change approval; status checked by role visibility. File is another session's - not edited
+backend/app/modules/accounts/routes/vendors.py:334	BankChangeDecisionPayload	-	ok-legit	no sensitive field in the update schema; route has permission + scope gate
+backend/app/modules/accounts/routes/vendors.py:377	BankChangeDecisionPayload	-	ok-legit	no sensitive field in the update schema; route has permission + scope gate
+backend/app/modules/accounts/services/co_allocation.py:143	-	-	ok-legit	service validates cycle fields first
+backend/app/modules/accounts/services/guarantees.py:167	-	-	ok-legit	explicit allow-list in service (capa _EDIT_FIELDS / complaints _EDITABLE / guarantees _EDITABLE_*); user repository update is dead code (UserService unused by routes)
+backend/app/modules/crm/access.py:254	-	-	ok-legit	response masking
+backend/app/modules/crm/routes/activities.py:206	ActivityUpdate	assigned_to	ok-legit	assigned_to is a free-text name, status is the follow-up's own state; scope + child-action + can_change checked first
+backend/app/modules/crm/routes/activities.py:206	ActivityUpdate	status	ok-legit	assigned_to is a free-text name, status is the follow-up's own state; scope + child-action + can_change checked first
+backend/app/modules/crm/routes/bulk_import.py:222	-	-	ok-legit	no sensitive field in the update schema; route has permission + scope gate
+backend/app/modules/crm/routes/inquiries.py:299	InquiryUpdate	status	ok-guarded	bd_owner/bd_owner_id dropped; status/stage validated, role-visibility checked, stage feature + back-reason enforced, money fields dropped without price view. NOTE: stage follows status without the stage feature (see report)
+backend/app/modules/crm/routes/organizations.py:362	OrganizationUpdate	state	ok-guarded	tax fields validated per scope; Finance-owned fields now gated (see per-field rows)
+backend/app/modules/crm/routes/organizations.py:362	OrganizationUpdate	gst_number	ok-guarded	tax fields validated per scope; Finance-owned fields now gated (see per-field rows)
+backend/app/modules/crm/routes/organizations.py:362	OrganizationUpdate	tax_vat_id	ok-guarded	tax fields validated per scope; Finance-owned fields now gated (see per-field rows)
+backend/app/modules/crm/routes/organizations.py:362	OrganizationUpdate	company_registration_no	ok-guarded	tax fields validated per scope; Finance-owned fields now gated (see per-field rows)
+backend/app/modules/crm/routes/organizations.py:362	OrganizationUpdate	credit_limit	GAP	FIXED 2026-11-27: Finance-owned; a CRM editor could raise the credit limit that blocks invoices. Now needs Accounts > Credit Management > Approve when changed
+backend/app/modules/crm/routes/organizations.py:362	OrganizationUpdate	credit_days	GAP	FIXED 2026-11-27: same as credit_limit
+backend/app/modules/crm/routes/organizations.py:362	OrganizationUpdate	gl_reconciliation_account_id	GAP	FIXED 2026-11-27: customer's receivables ledger; now needs Accounts > Ledgers > Edit when changed
+backend/app/modules/crm/routes/organizations.py:574	OrgContactUpdate	-	ok-legit	no sensitive field in the update schema; route has permission + scope gate
+backend/app/modules/crm/routes/payment_terms.py:41	PaymentTermUpdate	-	ok-legit	no sensitive field in the update schema; route has permission + scope gate
+backend/app/modules/crm/routes/products.py:62	ProductUpdate	model_number	ok-legit	model_number is a product attribute; crm settings edit gate
+backend/app/modules/crm/routes/tenders.py:259	TenderUpdate	tender_number	ok-guarded	bd_owner dropped; status/stage validated + role-visibility + published-details check; tender number duplicate-checked; money dropped without price view
+backend/app/modules/crm/routes/tenders.py:259	TenderUpdate	status	ok-guarded	bd_owner dropped; status/stage validated + role-visibility + published-details check; tender number duplicate-checked; money dropped without price view
+backend/app/modules/crm/routes/tenders.py:259	TenderUpdate	closing_at	ok-guarded	bd_owner dropped; status/stage validated + role-visibility + published-details check; tender number duplicate-checked; money dropped without price view
+backend/app/modules/crm/routes/tenders.py:259	TenderUpdate	decision_by	ok-guarded	bd_owner dropped; status/stage validated + role-visibility + published-details check; tender number duplicate-checked; money dropped without price view
+backend/app/modules/crm/routes/tenders.py:259	TenderUpdate	loi_number	ok-guarded	bd_owner dropped; status/stage validated + role-visibility + published-details check; tender number duplicate-checked; money dropped without price view
+backend/app/modules/crm/routes/workflow.py:589	QuotationUpdate	submitted_date	ok-guarded	finalised quotation locked for everyone; submitted one editable only for tracking fields; creator/owner rule
+backend/app/modules/design/routes/boms.py:600	DesignBomUpdate	owner_id	ok-guarded	owner_id validated + assignee rule; check_bom_edit state gate; links validated
+backend/app/modules/design/routes/boms.py:721	DesignBomRevisionUpdate	-	ok-legit	no sensitive field in the update schema; route has permission + scope gate
+backend/app/modules/design/routes/change_notices.py:394	DesignChangeNoticeUpdate	-	ok-guarded	another session's file; approver validated through the signatories check
+backend/app/modules/design/routes/change_notices.py:693	DesignEcnEffectivityPayload	-	ok-legit	no sensitive field in the update schema; route has permission + scope gate
+backend/app/modules/design/routes/change_requests.py:373	DesignChangeRequestUpdate	-	ok-legit	no sensitive field in the update schema; route has permission + scope gate
+backend/app/modules/design/routes/documents.py:468	DesignDocumentUpdate	department_id	ok-guarded	check_edit_document state gate; owner_id validated + assignee rule; links validated
+backend/app/modules/design/routes/documents.py:468	DesignDocumentUpdate	owner_id	ok-guarded	check_edit_document state gate; owner_id validated + assignee rule; links validated
+backend/app/modules/design/routes/documents.py:468	DesignDocumentUpdate	customer_id	ok-guarded	check_edit_document state gate; owner_id validated + assignee rule; links validated
+backend/app/modules/design/routes/documents.py:468	DesignDocumentUpdate	legacy_number	ok-guarded	check_edit_document state gate; owner_id validated + assignee rule; links validated
+backend/app/modules/design/routes/library.py:94	DesignStandardUpdate	version	ok-legit	version is the standard's own attribute; Design head only
+backend/app/modules/design/routes/library.py:198	DesignApprovedMakeUpdate	part_number	ok-legit	status validated against DESIGN_MAKE_STATUSES; team + feature edit gate
+backend/app/modules/design/routes/library.py:198	DesignApprovedMakeUpdate	status	ok-legit	status validated against DESIGN_MAKE_STATUSES; team + feature edit gate
+backend/app/modules/design/routes/library.py:280	DesignStandardPartCreate	-	ok-legit	no sensitive field in the update schema; route has permission + scope gate
+backend/app/modules/design/routes/library.py:302	DesignStandardPartUpdate	-	ok-legit	no sensitive field in the update schema; route has permission + scope gate
+backend/app/modules/design/routes/requests.py:325	DesignRequestUpdate	customer_id	ok-guarded	ensure_can_change + head-or-raiser rule; lead assignee rule; project links validated
+backend/app/modules/design/routes/revisions.py:91	DesignRevisionUpdate	-	ok-legit	no sensitive field in the update schema; route has permission + scope gate
+backend/app/modules/design/routes/settings.py:95	DesignSettingsUpdate	-	ok-legit	no sensitive field in the update schema; route has permission + scope gate
+backend/app/modules/design/routes/submissions.py:308	DesignCustomerSubmissionUpdate	customer_id	ok-legit	customer name/id validated; feature edit gate + ensure_can_change
+backend/app/modules/electrical/routes/bom.py:203	ElectricalBomItemUpdate	part_number	ok-guarded	selection_status approved needs approver (_require_approver) and goes through the approval engine; procurement status needs a PR; awaiting-approval line locked
+backend/app/modules/electrical/routes/bom.py:203	ElectricalBomItemUpdate	selection_status	ok-guarded	selection_status approved needs approver (_require_approver) and goes through the approval engine; procurement status needs a PR; awaiting-approval line locked
+backend/app/modules/electrical/routes/bom.py:203	ElectricalBomItemUpdate	procurement_status	ok-guarded	selection_status approved needs approver (_require_approver) and goes through the approval engine; procurement status needs a PR; awaiting-approval line locked
+backend/app/modules/electrical/routes/cables.py:105	ElectricalCableUpdate	status	ok-legit	status is the cable's work state; job-scoped (ensure_can_change) and job must be working
+backend/app/modules/electrical/routes/drawings.py:277	ElectricalDrawingUpdate	drawing_number	ok-legit	drawing number checked free within the job; job scope + working-state gate
+backend/app/modules/electrical/routes/issues.py:168	ElectricalIssueUpdate	status	ok-guarded	status validated and open-to-open only; assigned_to_id checked by assignee rule
+backend/app/modules/electrical/routes/issues.py:168	ElectricalIssueUpdate	assigned_to_id	ok-guarded	status validated and open-to-open only; assigned_to_id checked by assignee rule
+backend/app/modules/electrical/routes/jobs.py:79	-	-	ok-legit	response builder
+backend/app/modules/electrical/routes/jobs.py:99	-	-	ok-legit	response builder
+backend/app/modules/electrical/routes/jobs.py:305	ElectricalJobUpdate	vehicle_number	ok-guarded	closed/cancelled job refused; lead engineer by assignee rule; priority visibility; job scope via ensure_can_change
+backend/app/modules/electrical/routes/jobs.py:305	ElectricalJobUpdate	branch_id	ok-guarded	closed/cancelled job refused; lead engineer by assignee rule; priority visibility; job scope via ensure_can_change
+backend/app/modules/electrical/routes/jobs.py:535	ElectricalJobStageUpdate	-	ok-legit	no sensitive field in the update schema; route has permission + scope gate
+backend/app/modules/electrical/routes/panels.py:109	ElectricalPanelUpdate	status	ok-legit	status is the panel's work state; job-scoped
+backend/app/modules/electrical/routes/testing.py:180	ElectricalTestUpdate	tested_by_id	GAP	attribution spoof: a user may name another person as the tester; same on create. Needs an assignee rule in core/features/electrical.py (Manager)
+backend/app/modules/erp/routes/projects.py:608	ProjectUpdate	serial_number	ok-guarded	status validated + role visibility; serial frozen after RRV completion/handover; approval_status not in schema; edit on a rejected machine re-sends it for approval
+backend/app/modules/erp/routes/projects.py:608	ProjectUpdate	engine_number	ok-guarded	status validated + role visibility; serial frozen after RRV completion/handover; approval_status not in schema; edit on a rejected machine re-sends it for approval
+backend/app/modules/erp/routes/projects.py:608	ProjectUpdate	chassis_number	ok-guarded	status validated + role visibility; serial frozen after RRV completion/handover; approval_status not in schema; edit on a rejected machine re-sends it for approval
+backend/app/modules/erp/routes/projects.py:608	ProjectUpdate	status	ok-guarded	status validated + role visibility; serial frozen after RRV completion/handover; approval_status not in schema; edit on a rejected machine re-sends it for approval
+backend/app/modules/erp/routes/projects.py:608	ProjectUpdate	po_number	ok-guarded	status validated + role visibility; serial frozen after RRV completion/handover; approval_status not in schema; edit on a rejected machine re-sends it for approval
+backend/app/modules/erp/routes/projects.py:608	ProjectUpdate	customer_id	ok-guarded	status validated + role visibility; serial frozen after RRV completion/handover; approval_status not in schema; edit on a rejected machine re-sends it for approval
+backend/app/modules/erp/routes/projects.py:608	ProjectUpdate	amc_status	ok-guarded	status validated + role visibility; serial frozen after RRV completion/handover; approval_status not in schema; edit on a rejected machine re-sends it for approval
+backend/app/modules/erp/routes/projects.py:1335	ProjectLetterUpdate	-	ok-legit	no sensitive field in the update schema; route has permission + scope gate
+backend/app/modules/erp/routes/service_contracts.py:173	ServiceContractUpdate	customer_id	ok-guarded	only a draft contract is editable (status != draft refused); status not in schema
+backend/app/modules/erp/routes/service_contracts.py:173	ServiceContractUpdate	customer_po_number	ok-guarded	only a draft contract is editable (status != draft refused); status not in schema
+backend/app/modules/erp/routes/service_requests.py:678	ServiceRequestUpdate	status	ok-guarded	assignee/engineer popped; typed invoice_number/payment_status refused (mirror Finance invoice); cost fields via sr_sensitive; cancel/reopen need reason; invoiced SR locked
+backend/app/modules/erp/routes/service_requests.py:678	ServiceRequestUpdate	assigned_service_person_id	ok-guarded	assignee/engineer popped; typed invoice_number/payment_status refused (mirror Finance invoice); cost fields via sr_sensitive; cancel/reopen need reason; invoiced SR locked
+backend/app/modules/erp/routes/service_requests.py:678	ServiceRequestUpdate	assigned_to_name	ok-guarded	assignee/engineer popped; typed invoice_number/payment_status refused (mirror Finance invoice); cost fields via sr_sensitive; cancel/reopen need reason; invoiced SR locked
+backend/app/modules/erp/routes/service_requests.py:678	ServiceRequestUpdate	tax_percentage	ok-guarded	assignee/engineer popped; typed invoice_number/payment_status refused (mirror Finance invoice); cost fields via sr_sensitive; cancel/reopen need reason; invoiced SR locked
+backend/app/modules/erp/routes/service_requests.py:678	ServiceRequestUpdate	payment_status	ok-guarded	assignee/engineer popped; typed invoice_number/payment_status refused (mirror Finance invoice); cost fields via sr_sensitive; cancel/reopen need reason; invoiced SR locked
+backend/app/modules/erp/routes/service_requests.py:678	ServiceRequestUpdate	invoice_number	ok-guarded	assignee/engineer popped; typed invoice_number/payment_status refused (mirror Finance invoice); cost fields via sr_sensitive; cancel/reopen need reason; invoiced SR locked
+backend/app/modules/erp/routes/service_requests.py:1413	ServiceMaterialUpdate	part_number	ok-guarded	money fields via sr_sensitive; SR must be open for materials; name/part fields locked once raised
+backend/app/modules/erp/routes/service_requests.py:1413	ServiceMaterialUpdate	model_number	ok-guarded	money fields via sr_sensitive; SR must be open for materials; name/part fields locked once raised
+backend/app/modules/erp/routes/service_requests.py:1413	ServiceMaterialUpdate	status	ok-guarded	money fields via sr_sensitive; SR must be open for materials; name/part fields locked once raised
+backend/app/modules/erp/routes/service_visits.py:141	-	-	ok-legit	helper, not request-driven
+backend/app/modules/erp/routes/service_visits.py:236	ServiceVisitPayload	arrive_at	ok-guarded	visit expenses via sr_sensitive; engineer rule; SR unlocked and open
+backend/app/modules/erp/routes/service_visits.py:236	ServiceVisitPayload	depart_at	ok-guarded	visit expenses via sr_sensitive; engineer rule; SR unlocked and open
+backend/app/modules/erp/routes/service_visits.py:236	ServiceVisitPayload	customer_signed_at	ok-guarded	visit expenses via sr_sensitive; engineer rule; SR unlocked and open
+backend/app/modules/erp/schemas/project.py:343	-	-	ok-legit	validator
+backend/app/modules/erp/sensitive.py:38	-	-	ok-legit	response masking
+backend/app/modules/erp/sensitive.py:51	-	-	ok-legit	response masking
+backend/app/modules/hr/routes/assets.py:301	HrAssetUpdate	serial_number	ok-legit	HR asset register edit (hr edit grant); code uniqueness checked
+backend/app/modules/hr/routes/assets.py:301	HrAssetUpdate	invoice_no	ok-legit	HR asset register edit (hr edit grant); code uniqueness checked
+backend/app/modules/hr/routes/assets.py:301	HrAssetUpdate	branch_id	ok-legit	HR asset register edit (hr edit grant); code uniqueness checked
+backend/app/modules/hr/routes/employees.py:329	HrEmployeeSelfUpdate	marital_status	ok-guarded	HrEmployeeSelfUpdate lists 9 personal fields and the route 403s anything outside SELF_EDITABLE_FIELDS
+backend/app/modules/hr/routes/expenses.py:371	HrExpenseClaimItemUpdate	amount	ok-guarded	owner only and only while the claim is editable (draft/rejected); total recomputed server-side
+backend/app/modules/hr/routes/holidays.py:181	HrHolidayUpdate	branch_id	ok-legit	sensitive-sounding name is plain data of this record (master/detail), editable under the route's tab edit gate; no state machine involved
+backend/app/modules/hr/routes/holidays.py:181	HrHolidayUpdate	is_active	ok-legit	sensitive-sounding name is plain data of this record (master/detail), editable under the route's tab edit gate; no state machine involved
+backend/app/modules/hr/routes/leave.py:122	HrLeaveTypeUpdate	is_active	ok-legit	sensitive-sounding name is plain data of this record (master/detail), editable under the route's tab edit gate; no state machine involved
+backend/app/modules/hr/routes/lifecycle.py:455	HrLifecycleEventUpdate	status	ok-guarded	status limited to draft/in_progress; open events only; handover-to self-check
+backend/app/modules/hr/routes/lifecycle.py:636	HrChecklistItemUpdate	owner_user_id	ok-guarded	non-owners limited to status+remarks; owner change by assignee rule; self-completion refused
+backend/app/modules/hr/routes/lifecycle.py:636	HrChecklistItemUpdate	status	ok-guarded	non-owners limited to status+remarks; owner change by assignee rule; self-completion refused
+backend/app/modules/hr/routes/lifecycle.py:753	HrChecklistTemplateUpdate	is_active	ok-legit	sensitive-sounding name is plain data of this record (master/detail), editable under the route's tab edit gate; no state machine involved
+backend/app/modules/hr/routes/masters.py:133	HrGradeUpdate	is_active	ok-legit	sensitive-sounding name is plain data of this record (master/detail), editable under the route's tab edit gate; no state machine involved
+backend/app/modules/hr/routes/masters.py:259	HrDesignationUpdate	department_id	ok-legit	sensitive-sounding name is plain data of this record (master/detail), editable under the route's tab edit gate; no state machine involved
+backend/app/modules/hr/routes/masters.py:259	HrDesignationUpdate	is_active	ok-legit	sensitive-sounding name is plain data of this record (master/detail), editable under the route's tab edit gate; no state machine involved
+backend/app/modules/hr/routes/masters.py:383	HrShiftUpdate	branch_id	ok-legit	sensitive-sounding name is plain data of this record (master/detail), editable under the route's tab edit gate; no state machine involved
+backend/app/modules/hr/routes/masters.py:383	HrShiftUpdate	is_active	ok-legit	sensitive-sounding name is plain data of this record (master/detail), editable under the route's tab edit gate; no state machine involved
+backend/app/modules/hr/routes/org_assignments.py:161	HrAssignmentChangePayload	department_id	ok-guarded	HR assignment grant + visibility; refs validated; baseline slice written for history
+backend/app/modules/hr/routes/org_assignments.py:161	HrAssignmentChangePayload	branch_id	ok-guarded	HR assignment grant + visibility; refs validated; baseline slice written for history
+backend/app/modules/hr/routes/roster.py:130	HrShiftPatternUpdate	branch_id	ok-legit	sensitive-sounding name is plain data of this record (master/detail), editable under the route's tab edit gate; no state machine involved
+backend/app/modules/hr/routes/roster.py:130	HrShiftPatternUpdate	is_active	ok-legit	sensitive-sounding name is plain data of this record (master/detail), editable under the route's tab edit gate; no state machine involved
+backend/app/modules/hr/routes/safety.py:432	HrSafetyIncidentUpdate	branch_id	ok-guarded	_ensure_manage + incident must be open; required fields kept
+backend/app/modules/hr/routes/safety.py:432	HrSafetyIncidentUpdate	department_id	ok-guarded	_ensure_manage + incident must be open; required fields kept
+backend/app/modules/hr/routes/safety.py:432	HrSafetyIncidentUpdate	occurred_at	ok-guarded	_ensure_manage + incident must be open; required fields kept
+backend/app/modules/hr/routes/safety.py:494	HrSafetyPersonPayload	user_id	ok-legit	person row of an open incident, managers/lead only
+backend/app/modules/hr/routes/safety.py:546	HrSafetyIncidentInvestigationPayload	-	ok-guarded	status moved only server-side on complete; managers/lead only; incident must be open and past reported
+backend/app/modules/hr/routes/safety.py:620	HrSafetyActionUpdate	owner_id	ok-guarded	open actions only; owner by CAPA assignee rule
+backend/app/modules/hr/routes/safety.py:692	HrSafetyIncidentStatutoryPayload	-	ok-legit	no sensitive field in the update schema; route has permission + scope gate
+backend/app/modules/hr/routes/travel.py:268	HrTravelRequestUpdate	-	ok-guarded	owner only, pending only; cost/advance/mode frozen once with approvers (route depends on them)
+backend/app/modules/hr/routes/visitors.py:271	HrVisitorUpdate	branch_id	ok-guarded	host-or-reception only; only an expected visitor is editable
+backend/app/modules/hr/routes/visitors.py:271	HrVisitorUpdate	expected_at	ok-guarded	host-or-reception only; only an expected visitor is editable
+backend/app/modules/hr/routes/visitors.py:271	HrVisitorUpdate	vehicle_no	ok-guarded	host-or-reception only; only an expected visitor is editable
+backend/app/modules/hr/routes/visitors.py:271	HrVisitorUpdate	badge_no	ok-guarded	host-or-reception only; only an expected visitor is editable
+backend/app/modules/hr/services/assignments.py:80	-	-	ok-legit	server-built assignment slice
+backend/app/modules/hr/services/assignments.py:125	-	-	ok-legit	server-built from validated profile
+backend/app/modules/hr/services/assignments.py:145	-	-	ok-legit	server-built assignment slice
+backend/app/modules/hr/services/employees.py:434	HrEmployeeProfileUpdate	marital_status	ok-guarded	route refuses self-edit, drops ungranted fields (_drop_ungranted), visibility-checks values, validates portal role (check_role)
+backend/app/modules/hr/services/employees.py:434	HrEmployeeProfileUpdate	department_id	ok-guarded	route refuses self-edit, drops ungranted fields (_drop_ungranted), visibility-checks values, validates portal role (check_role)
+backend/app/modules/hr/services/employees.py:434	HrEmployeeProfileUpdate	branch_id	ok-guarded	route refuses self-edit, drops ungranted fields (_drop_ungranted), visibility-checks values, validates portal role (check_role)
+backend/app/modules/hr/services/employees.py:434	HrEmployeeProfileUpdate	employment_status	ok-guarded	route refuses self-edit, drops ungranted fields (_drop_ungranted), visibility-checks values, validates portal role (check_role)
+backend/app/modules/hr/services/employees.py:434	HrEmployeeProfileUpdate	pan_number	ok-guarded	route refuses self-edit, drops ungranted fields (_drop_ungranted), visibility-checks values, validates portal role (check_role)
+backend/app/modules/hr/services/employees.py:434	HrEmployeeProfileUpdate	uan_number	ok-guarded	route refuses self-edit, drops ungranted fields (_drop_ungranted), visibility-checks values, validates portal role (check_role)
+backend/app/modules/hr/services/employees.py:434	HrEmployeeProfileUpdate	esic_number	ok-guarded	route refuses self-edit, drops ungranted fields (_drop_ungranted), visibility-checks values, validates portal role (check_role)
+backend/app/modules/hr/services/employees.py:434	HrEmployeeProfileUpdate	probation_status	ok-guarded	route refuses self-edit, drops ungranted fields (_drop_ungranted), visibility-checks values, validates portal role (check_role)
+backend/app/modules/hr/services/employees.py:434	HrEmployeeProfileUpdate	safety_induction_status	ok-guarded	route refuses self-edit, drops ungranted fields (_drop_ungranted), visibility-checks values, validates portal role (check_role)
+backend/app/modules/hr/services/employees.py:434	HrEmployeeProfileUpdate	medical_clearance_status	ok-guarded	route refuses self-edit, drops ungranted fields (_drop_ungranted), visibility-checks values, validates portal role (check_role)
+backend/app/modules/hr/services/employees.py:613	-	-	ok-legit	HR create path, server fields
+backend/app/modules/hr/services/lifecycle.py:736	-	-	ok-legit	server-internal handover
+backend/app/modules/hr/services/lifecycle.py:761	-	-	ok-legit	server-internal
+backend/app/modules/hr/services/lifecycle.py:772	-	-	ok-legit	server-internal
+backend/app/modules/hydraulic/routes/boms.py:207	HydBomUpdate	-	ok-legit	no sensitive field in the update schema; route has permission + scope gate
+backend/app/modules/hydraulic/routes/calculations.py:124	HydCalculationUpdate	-	ok-legit	no sensitive field in the update schema; route has permission + scope gate
+backend/app/modules/hydraulic/routes/circuits.py:137	HydCircuitUpdate	drawing_number	ok-guarded	draft circuits only (_require_status)
+backend/app/modules/hydraulic/routes/components.py:119	HydComponentUpdate	status	ok-legit	master edit; unit_cost popped so a blank cannot wipe it
+backend/app/modules/hydraulic/routes/components.py:119	HydComponentUpdate	model_number	ok-legit	master edit; unit_cost popped so a blank cannot wipe it
+backend/app/modules/hydraulic/routes/components.py:119	HydComponentUpdate	part_number	ok-legit	master edit; unit_cost popped so a blank cannot wipe it
+backend/app/modules/hydraulic/routes/systems.py:175	HydSystemUpdate	status	ok-guarded	retired fields popped; owner by assignee rule; scope + can_change checked
+backend/app/modules/hydraulic/routes/systems.py:175	HydSystemUpdate	branch_id	ok-guarded	retired fields popped; owner by assignee rule; scope + can_change checked
+backend/app/modules/hydraulic/routes/systems.py:175	HydSystemUpdate	owner_id	ok-guarded	retired fields popped; owner by assignee rule; scope + can_change checked
+backend/app/modules/hydraulic/routes/testing.py:201	HydTestUpdate	tested_by_id	ok-guarded	completed test refused; tester by check_user + assignee rule; under-review test locked
+backend/app/modules/hydraulic/routes/testing.py:201	HydTestUpdate	witnessed_by	ok-guarded	completed test refused; tester by check_user + assignee rule; under-review test locked
+backend/app/modules/main/models/audit_log.py:93	-	-	ok-legit	audit-log context filler, server values only
+backend/app/modules/main/repositories/user.py:31	-	-	ok-legit	explicit allow-list in service (capa _EDIT_FIELDS / complaints _EDITABLE / guarantees _EDITABLE_*); user repository update is dead code (UserService unused by routes)
+backend/app/modules/main/routes/modules.py:44	ModuleUpdate	is_active	ok-legit	sensitive-sounding name is plain data of this record (master/detail), editable under the route's tab edit gate; no state machine involved
+backend/app/modules/main/routes/users.py:745	UserUpdate	role	ok-guarded	role change refused (admin set on server only); assigned_apps/erp_permissions refused; is_* approval flags need own-access check + security alert. Another agent's file - not edited
+backend/app/modules/main/routes/users.py:745	UserUpdate	assigned_apps	ok-guarded	role change refused (admin set on server only); assigned_apps/erp_permissions refused; is_* approval flags need own-access check + security alert. Another agent's file - not edited
+backend/app/modules/maintenance/routes/assets.py:211	MaintenanceAssetUpdate	branch_id	ok-guarded	status limited to manual statuses and refused while breakdown/under maintenance; meter reading handled separately
+backend/app/modules/maintenance/routes/assets.py:211	MaintenanceAssetUpdate	department_id	ok-guarded	status limited to manual statuses and refused while breakdown/under maintenance; meter reading handled separately
+backend/app/modules/maintenance/routes/assets.py:211	MaintenanceAssetUpdate	serial_number	ok-guarded	status limited to manual statuses and refused while breakdown/under maintenance; meter reading handled separately
+backend/app/modules/maintenance/routes/assets.py:211	MaintenanceAssetUpdate	status	ok-guarded	status limited to manual statuses and refused while breakdown/under maintenance; meter reading handled separately
+backend/app/modules/maintenance/routes/pm_plans.py:416	MaintenancePmPlanUpdate	is_active	ok-legit	schedule edit gate; counter plans keep placeholder date
+backend/app/modules/maintenance/routes/readings.py:128	MeasuringPointPayload	is_active	ok-legit	feature edit gate
+backend/app/modules/maintenance/routes/work_orders.py:326	MaintenanceWorkOrderUpdate	-	ok-guarded	_require_editable; external_cost via maint_sensitive; status not in schema
+backend/app/modules/maintenance/routes/work_orders.py:430	MaintenanceWorkOrderCompletePayload	handed_back_at	ok-guarded	must be in_progress; permits closed; downtime handback validated; status set server-side
+backend/app/modules/maintenance/routes/work_orders.py:607	MaintenanceWorkOrderTaskUpdate	-	ok-guarded	WO must be editable; done_by set server-side
+backend/app/modules/maintenance/sensitive.py:31	-	-	ok-legit	response masking
+backend/app/modules/organization/routes/branch.py:207	BranchUpdate	company_id	ok-legit	company_id/status are branch master attributes (single company); plant-head self-assignment refused. Another agent's file - not edited
+backend/app/modules/organization/routes/branch.py:207	BranchUpdate	status	ok-legit	company_id/status are branch master attributes (single company); plant-head self-assignment refused. Another agent's file - not edited
+backend/app/modules/organization/routes/branch.py:379	BranchAddressUpdate	state	ok-legit	sensitive-sounding name is plain data of this record (master/detail), editable under the route's tab edit gate; no state machine involved
+backend/app/modules/organization/routes/branch.py:379	BranchAddressUpdate	is_active	ok-legit	sensitive-sounding name is plain data of this record (master/detail), editable under the route's tab edit gate; no state machine involved
+backend/app/modules/organization/routes/branch.py:440	BranchUserAssignmentUpdate	user_id	ok-guarded	self-assignment and admin-target refused; duplicate check; security alert. Another agent's file
+backend/app/modules/organization/routes/branch.py:440	BranchUserAssignmentUpdate	department_id	ok-guarded	self-assignment and admin-target refused; duplicate check; security alert. Another agent's file
+backend/app/modules/organization/routes/branch.py:440	BranchUserAssignmentUpdate	role	ok-guarded	self-assignment and admin-target refused; duplicate check; security alert. Another agent's file
+backend/app/modules/organization/routes/branch.py:440	BranchUserAssignmentUpdate	status	ok-guarded	self-assignment and admin-target refused; duplicate check; security alert. Another agent's file
+backend/app/modules/organization/routes/company.py:125	CompanyUpdate	legal_status	ok-legit	company master under organization.info edit. Another agent's file
+backend/app/modules/organization/routes/company.py:125	CompanyUpdate	udyam_registration_no	ok-legit	company master under organization.info edit. Another agent's file
+backend/app/modules/organization/routes/company.py:125	CompanyUpdate	msme_registration_no	ok-legit	company master under organization.info edit. Another agent's file
+backend/app/modules/organization/routes/company.py:125	CompanyUpdate	pf_registration_no	ok-legit	company master under organization.info edit. Another agent's file
+backend/app/modules/organization/routes/company.py:125	CompanyUpdate	esic_registration_no	ok-legit	company master under organization.info edit. Another agent's file
+backend/app/modules/organization/routes/company.py:125	CompanyUpdate	other_registration_number	ok-legit	company master under organization.info edit. Another agent's file
+backend/app/modules/organization/routes/company.py:125	CompanyUpdate	paid_up_capital	ok-legit	company master under organization.info edit. Another agent's file
+backend/app/modules/organization/routes/company.py:125	CompanyUpdate	tax_deductibility	ok-legit	company master under organization.info edit. Another agent's file
+backend/app/modules/organization/routes/company.py:125	CompanyUpdate	tax_registration_status	ok-legit	company master under organization.info edit. Another agent's file
+backend/app/modules/organization/routes/company.py:125	CompanyUpdate	tax_effective_date	ok-legit	company master under organization.info edit. Another agent's file
+backend/app/modules/organization/routes/company.py:125	CompanyUpdate	is_active	ok-legit	company master under organization.info edit. Another agent's file
+backend/app/modules/organization/routes/company.py:247	CompanyAddressUpdate	state	ok-legit	sensitive-sounding name is plain data of this record (master/detail), editable under the route's tab edit gate; no state machine involved
+backend/app/modules/organization/routes/company.py:247	CompanyAddressUpdate	is_active	ok-legit	sensitive-sounding name is plain data of this record (master/detail), editable under the route's tab edit gate; no state machine involved
+backend/app/modules/organization/routes/company.py:296	CompanyContactUpdate	is_active	ok-legit	sensitive-sounding name is plain data of this record (master/detail), editable under the route's tab edit gate; no state machine involved
+backend/app/modules/organization/routes/company.py:423	CompanyFinancialYearUpdate	status	ok-guarded	status validated and checked against the books; change notified. Another agent's file
+backend/app/modules/organization/routes/cost_center.py:80	CostCenterUpdate	branch_id	ok-legit	master under branches edit. Another agent's file
+backend/app/modules/organization/routes/cost_center.py:80	CostCenterUpdate	department_id	ok-legit	master under branches edit. Another agent's file
+backend/app/modules/organization/routes/cost_center.py:80	CostCenterUpdate	status	ok-legit	master under branches edit. Another agent's file
+backend/app/modules/organization/routes/department.py:331	DepartmentUpdate	branch_id	ok-guarded	head/branch changes trigger access refresh/alerts. Another agent's file
+backend/app/modules/organization/services/approval_engine.py:366	-	-	ok-legit	admin workflow editor (organization, another agent's)
+backend/app/modules/p2p/account_assignment.py:111	-	-	ok-legit	account assignment service, validated
+backend/app/modules/p2p/po_amendments.py:244	-	-	ok-legit	PO amendment flow re-approves
+backend/app/modules/p2p/pricing.py:74	-	-	ok-legit	response masking
+backend/app/modules/p2p/routes/info_records.py:117	InfoRecordPayload	vendor_id	ok-legit	sensitive-sounding name is plain data of this record (master/detail), editable under the route's tab edit gate; no state machine involved
+backend/app/modules/p2p/routes/info_records.py:117	InfoRecordPayload	is_active	ok-legit	sensitive-sounding name is plain data of this record (master/detail), editable under the route's tab edit gate; no state machine involved
+backend/app/modules/p2p/routes/info_records.py:139	InfoRecordPayload	vendor_id	ok-guarded	vendor change checked; fixed field allow-list; feature edit gate. Another agent's file
+backend/app/modules/p2p/routes/info_records.py:139	InfoRecordPayload	is_active	ok-guarded	vendor change checked; fixed field allow-list; feature edit gate. Another agent's file
+backend/app/modules/p2p/routes/info_records.py:271	SourceListPayload	vendor_id	ok-legit	sensitive-sounding name is plain data of this record (master/detail), editable under the route's tab edit gate; no state machine involved
+backend/app/modules/p2p/routes/landed_cost.py:97	P2PPOChargePayload	amount	ok-guarded	ensure_charges_editable: refused when PO cancelled/fulfilled or goods already received; planned cost only
+backend/app/modules/p2p/routes/landed_cost.py:97	P2PPOChargePayload	vendor_id	ok-guarded	ensure_charges_editable: refused when PO cancelled/fulfilled or goods already received; planned cost only
+backend/app/modules/p2p/routes/mm_quotations.py:87	LineQuotationCreate	vendor_id	ok-legit	sensitive-sounding name is plain data of this record (master/detail), editable under the route's tab edit gate; no state machine involved
+backend/app/modules/p2p/routes/p2p_requests.py:869	-	-	ok-legit	another session's file; server line sync
+backend/app/modules/p2p/routes/p2p_requests.py:1323	P2PRequestUpdate	-	ok-legit	no sensitive field in the update schema; route has permission + scope gate
+backend/app/modules/p2p/routes/po_amendments.py:39	-	-	ok-legit	helper, not request-driven
+backend/app/modules/p2p/routes/pre_po_receipts.py:78	-	-	ok-legit	no sensitive field in the update schema; route has permission + scope gate
+backend/app/modules/p2p/routes/purchase_orders.py:84	P2PPurchaseOrderUpdate	-	ok-guarded	extra keys refused by name; only delivery fields; non-draft PO refuses changes (amendment re-approves)
+backend/app/modules/p2p/routes/rfq.py:595	RFQUpdate	-	ok-legit	no sensitive field in the update schema; route has permission + scope gate
+backend/app/modules/p2p/routes/rfq.py:701	RFQAttachmentVendorUpdate	vendor_id	ok-legit	sensitive-sounding name is plain data of this record (master/detail), editable under the route's tab edit gate; no state machine involved
+backend/app/modules/p2p/routes/rfq.py:1458	P2PPurchaseOrderDraftUpdatePayload	-	ok-legit	no sensitive field in the update schema; route has permission + scope gate
+backend/app/modules/p2p/routes/vendors.py:381	VendorPayload	state	ok-guarded	blocked vendor can only be unblocked with Accounts > Vendors > Edit; no GL/credit fields in schema. Another session's file
+backend/app/modules/p2p/routes/vendors.py:381	VendorPayload	status	ok-guarded	blocked vendor can only be unblocked with Accounts > Vendors > Edit; no GL/credit fields in schema. Another session's file
+backend/app/modules/p2p/routes/vendors.py:381	VendorPayload	udyam_number	ok-guarded	blocked vendor can only be unblocked with Accounts > Vendors > Edit; no GL/credit fields in schema. Another session's file
+backend/app/modules/p2p/routes/vendors.py:576	-	-	ok-legit	another session's file
+backend/app/modules/production/mrp.py:590	-	-	ok-legit	MRP server-internal
+backend/app/modules/production/routes/boms.py:736	ProductionBomUpdate	change_number	ok-legit	sensitive-sounding name is plain data of this record (master/detail), editable under the route's tab edit gate; no state machine involved
+backend/app/modules/production/routes/mrp.py:302	ProductionPlannedOrderUpdate	-	ok-legit	no sensitive field in the update schema; route has permission + scope gate
+backend/app/modules/production/routes/rrv_builds.py:461	_BuildCreate	customer_po_number	ok-legit	sensitive-sounding name is plain data of this record (master/detail), editable under the route's tab edit gate; no state machine involved
+backend/app/modules/production/routes/rrv_builds.py:461	_BuildCreate	vehicle_serial_number	ok-legit	sensitive-sounding name is plain data of this record (master/detail), editable under the route's tab edit gate; no state machine involved
+backend/app/modules/production/routes/rrv_builds.py:461	_BuildCreate	chassis_number	ok-legit	sensitive-sounding name is plain data of this record (master/detail), editable under the route's tab edit gate; no state machine involved
+backend/app/modules/production/routes/rrv_builds.py:461	_BuildCreate	engine_number	ok-legit	sensitive-sounding name is plain data of this record (master/detail), editable under the route's tab edit gate; no state machine involved
+backend/app/modules/production/routes/rrv_builds.py:461	_BuildCreate	branch_id	ok-legit	sensitive-sounding name is plain data of this record (master/detail), editable under the route's tab edit gate; no state machine involved
+backend/app/modules/production/routes/rrv_builds.py:497	_BuildUpdate	customer_po_number	ok-guarded	handed_over/cancelled refused; completed build limited; handover needs feature grant
+backend/app/modules/production/routes/rrv_builds.py:497	_BuildUpdate	vehicle_serial_number	ok-guarded	handed_over/cancelled refused; completed build limited; handover needs feature grant
+backend/app/modules/production/routes/rrv_builds.py:497	_BuildUpdate	chassis_number	ok-guarded	handed_over/cancelled refused; completed build limited; handover needs feature grant
+backend/app/modules/production/routes/rrv_builds.py:497	_BuildUpdate	engine_number	ok-guarded	handed_over/cancelled refused; completed build limited; handover needs feature grant
+backend/app/modules/production/routes/rrv_builds.py:497	_BuildUpdate	branch_id	ok-guarded	handed_over/cancelled refused; completed build limited; handover needs feature grant
+backend/app/modules/production/routes/rrv_builds.py:683	-	-	ok-legit	no sensitive field in the update schema; route has permission + scope gate
+backend/app/modules/production/routes/rrv_builds.py:726	ProductionRrvStageUpdatePayload	-	ok-legit	no sensitive field in the update schema; route has permission + scope gate
+backend/app/modules/production/routes/work_orders.py:417	ProductionWorkOrderUpdate	branch_id	ok-guarded	only editable statuses; pending release refuses; quantity changes only on draft
+backend/app/modules/production/routes/workstations.py:175	ProductionWorkstationUpdate	branch_id	ok-legit	workstation master; activation re-validated
+backend/app/modules/production/routes/workstations.py:175	ProductionWorkstationUpdate	department_id	ok-legit	workstation master; activation re-validated
+backend/app/modules/production/routes/workstations.py:175	ProductionWorkstationUpdate	status	ok-legit	workstation master; activation re-validated
+backend/app/modules/production/sensitive.py:21	-	-	ok-legit	response masking
+backend/app/modules/products/routes/applications.py:68	ProductApplicationUpdate	is_active	ok-legit	sensitive-sounding name is plain data of this record (master/detail), editable under the route's tab edit gate; no state machine involved
+backend/app/modules/products/routes/price_conditions.py:61	-	-	ok-legit	helper, not request-driven
+backend/app/modules/products/routes/price_conditions.py:213	ProductPriceConditionUpdate	amount	ok-legit	price master (amount is the data); key fields immutable, validated by pricing.validate
+backend/app/modules/products/routes/price_conditions.py:213	ProductPriceConditionUpdate	is_active	ok-legit	price master (amount is the data); key fields immutable, validated by pricing.validate
+backend/app/modules/products/routes/products.py:181	ProductUpdate	model_number	ok-guarded	status/type checked + role visibility; model_number duplicate-checked
+backend/app/modules/products/routes/products.py:181	ProductUpdate	status	ok-guarded	status/type checked + role visibility; model_number duplicate-checked
+backend/app/modules/projects/routes/milestones.py:189	PmMilestoneUpdate	department_id	ok-guarded	achieved/cancelled refused; date changes need reason; project must be editable
+backend/app/modules/projects/routes/project.py:416	PmProjectUpdate	-	ok-legit	no sensitive field in the update schema; route has permission + scope gate
+backend/app/modules/projects/routes/project_tasks.py:749	DeptTaskEdit	department_id	ok-guarded	creator rule, open project, status applied through _apply_ms_status. Another agent's file
+backend/app/modules/projects/routes/project_tasks.py:749	DeptTaskEdit	status	ok-guarded	creator rule, open project, status applied through _apply_ms_status. Another agent's file
+backend/app/modules/projects/routes/project_tasks.py:1077	SubtaskEdit	status	ok-guarded	doer limited to status; creator edits rest; open tasks only. Another agent's file
+backend/app/modules/projects/routes/work.py:508	PmTaskUpdatePayload	-	ok-legit	no sensitive field in the update schema; route has permission + scope gate
+backend/app/modules/projects/routes/work.py:980	PmSubtaskUpdate	status	ok-guarded	status limited to todo/done. Another agent's file
+backend/app/modules/projects/views.py:93	-	-	ok-legit	response builder
+backend/app/modules/projects/views.py:361	-	-	ok-legit	read-only report
+backend/app/modules/quality/routes/gauges.py:175	QualityGaugeUpdate	serial_number	ok-guarded	status validated; out_of_calibration cannot be set active directly
+backend/app/modules/quality/routes/gauges.py:175	QualityGaugeUpdate	status	ok-guarded	status validated; out_of_calibration cannot be set active directly
+backend/app/modules/quality/routes/inspection_calls.py:56	-	-	ok-legit	helper, not request-driven
+backend/app/modules/quality/routes/inspection_plans.py:141	QualityInspectionPlanCreate	-	ok-legit	no sensitive field in the update schema; route has permission + scope gate
+backend/app/modules/quality/routes/inspection_plans.py:180	QualityInspectionPlanUpdate	-	ok-legit	no sensitive field in the update schema; route has permission + scope gate
+backend/app/modules/quality/routes/inspections.py:153	QualityInspectionUpdate	batch_number	ok-legit	recording results IS the decision on this tab (edit grant per inspection type); a decided inspection is locked to remarks only
+backend/app/modules/quality/routes/inspections.py:153	QualityInspectionUpdate	vendor_id	ok-legit	recording results IS the decision on this tab (edit grant per inspection type); a decided inspection is locked to remarks only
+backend/app/modules/quality/routes/inspections.py:153	QualityInspectionUpdate	status	ok-legit	recording results IS the decision on this tab (edit grant per inspection type); a decided inspection is locked to remarks only
+backend/app/modules/quality/routes/masters.py:137	QualityCharacteristicUpdate	is_active	ok-guarded	standard characteristics cannot be renamed/deactivated
+backend/app/modules/quality/routes/masters.py:180	QualityDefectCodeUpdate	is_active	ok-legit	sensitive-sounding name is plain data of this record (master/detail), editable under the route's tab edit gate; no state machine involved
+backend/app/modules/quality/routes/masters.py:223	QualityDispositionCodeUpdate	is_active	ok-legit	sensitive-sounding name is plain data of this record (master/detail), editable under the route's tab edit gate; no state machine involved
+backend/app/modules/quality/routes/masters.py:273	QualityMasterValueUpdate	is_active	ok-legit	sensitive-sounding name is plain data of this record (master/detail), editable under the route's tab edit gate; no state machine involved
+backend/app/modules/quality/routes/ncr.py:47	-	-	ok-legit	response builder, not request-driven
+backend/app/modules/quality/routes/ncr.py:171	QualityNcrUpdate	-	ok-legit	no sensitive field in the update schema; route has permission + scope gate
+backend/app/modules/quality/routes/standards.py:102	QualityStandardUpdate	status	ok-legit	status validated against QUALITY_STANDARD_STATUSES; tab edit gate
+backend/app/modules/quality/services/capa.py:321	-	-	ok-legit	explicit allow-list in service (capa _EDIT_FIELDS / complaints _EDITABLE / guarantees _EDITABLE_*); user repository update is dead code (UserService unused by routes)
+backend/app/modules/quality/services/complaints.py:150	-	-	ok-legit	explicit allow-list in service (capa _EDIT_FIELDS / complaints _EDITABLE / guarantees _EDITABLE_*); user repository update is dead code (UserService unused by routes)
+backend/app/modules/rnd/routes/projects.py:139	-	-	ok-legit	response builder, not request-driven
+backend/app/modules/rnd/routes/projects.py:341	RndProjectUpdate	status	ok-guarded	status validated, lead/team pickable rule, origin resolved server-side, can_change scope
+backend/app/modules/rnd/routes/projects.py:500	RndFeasibilityStudyUpdate	-	ok-guarded	Go/No-Go recommendation change needs approve grant and stamps reviewed_by server-side
+backend/app/modules/rnd/routes/technical_offers.py:205	TechnicalOfferUpdate	-	ok-legit	no sensitive field in the update schema; route has permission + scope gate
+backend/app/modules/rnd/tools/qmax/validation.py:7	QmaxInput	-	ok-legit	no sensitive field in the update schema; route has permission + scope gate
+backend/app/modules/rnd/tools/vehicle_performance/validation.py:6	VehiclePerformanceInput	doc_no	ok-legit	sensitive-sounding name is plain data of this record (master/detail), editable under the route's tab edit gate; no state machine involved
+backend/app/modules/rnd/tools/vehicle_performance/validation.py:6	VehiclePerformanceInput	made_by	ok-legit	sensitive-sounding name is plain data of this record (master/detail), editable under the route's tab edit gate; no state machine involved
+backend/app/modules/rnd/tools/vehicle_performance/validation.py:6	VehiclePerformanceInput	checked_by	ok-legit	sensitive-sounding name is plain data of this record (master/detail), editable under the route's tab edit gate; no state machine involved
+backend/app/modules/rnd/tools/vehicle_performance/validation.py:6	VehiclePerformanceInput	approved_by	ok-legit	sensitive-sounding name is plain data of this record (master/detail), editable under the route's tab edit gate; no state machine involved
+backend/app/modules/store/routes/bins.py:113	StoreBinUpdate	is_active	ok-legit	sensitive-sounding name is plain data of this record (master/detail), editable under the route's tab edit gate; no state machine involved
+backend/app/modules/store/routes/categories.py:99	StoreItemCategoryUpdate	is_active	ok-guarded	ledgers validated (check_item_ledger) and top-level only; item_type inherited
+backend/app/modules/store/routes/doc_types.py:294	DocTypeIn	is_active	ok-guarded	retired kinds 410; fixed kinds refused; last active type cannot be switched off
+backend/app/modules/store/routes/item_plants.py:102	StoreItemPlantsUpdatePayload	-	ok-legit	no sensitive field in the update schema; route has permission + scope gate
+backend/app/modules/store/routes/items.py:553	StoreItemUpdate	manufacturer_part_number	ok-legit	status validated against STORE_ITEM_STATUSES; item_type visibility; store.items edit gate. File is another session's - not edited
+backend/app/modules/store/routes/items.py:553	StoreItemUpdate	part_number	ok-legit	status validated against STORE_ITEM_STATUSES; item_type visibility; store.items edit gate. File is another session's - not edited
+backend/app/modules/store/routes/items.py:553	StoreItemUpdate	status	ok-legit	status validated against STORE_ITEM_STATUSES; item_type visibility; store.items edit gate. File is another session's - not edited
+backend/app/modules/store/routes/locations.py:89	StoreLocationUpdate	branch_id	ok-guarded	branch_id/manager change admin-only for restricted users; self-manager refused
+backend/app/modules/store/routes/locations.py:89	StoreLocationUpdate	status	ok-guarded	branch_id/manager change admin-only for restricted users; self-manager refused
+backend/app/modules/store/routes/locations.py:89	StoreLocationUpdate	is_active	ok-guarded	branch_id/manager change admin-only for restricted users; self-manager refused
+backend/app/modules/store/routes/material_issues.py:406	StoreMaterialIssueCreate	requested_by_id	ok-guarded	requested_by_id/vendor/customer validated; issue type visibility; location allowed check. Another session's file
+backend/app/modules/store/routes/material_issues.py:406	StoreMaterialIssueCreate	department_id	ok-guarded	requested_by_id/vendor/customer validated; issue type visibility; location allowed check. Another session's file
+backend/app/modules/store/routes/material_issues.py:406	StoreMaterialIssueCreate	challan_number	ok-guarded	requested_by_id/vendor/customer validated; issue type visibility; location allowed check. Another session's file
+backend/app/modules/store/routes/material_issues.py:406	StoreMaterialIssueCreate	vendor_id	ok-guarded	requested_by_id/vendor/customer validated; issue type visibility; location allowed check. Another session's file
+backend/app/modules/store/routes/material_issues.py:406	StoreMaterialIssueCreate	customer_id	ok-guarded	requested_by_id/vendor/customer validated; issue type visibility; location allowed check. Another session's file
+backend/app/modules/store/routes/material_issues.py:406	StoreMaterialIssueCreate	vehicle_number	ok-guarded	requested_by_id/vendor/customer validated; issue type visibility; location allowed check. Another session's file
+backend/app/modules/store/routes/material_issues.py:406	StoreMaterialIssueCreate	lr_number	ok-guarded	requested_by_id/vendor/customer validated; issue type visibility; location allowed check. Another session's file
+backend/app/modules/store/services/serials.py:70	-	-	ok-legit	stock serial move, server values
+backend/app/modules/store/services/stock_ledger.py:117	-	-	ok-legit	ledger posting, server values
+backend/app/tasks/erp_sla_reminders.py:47	-	-	ok-legit	background job, server values

@@ -1,6 +1,10 @@
 #!/bin/sh
 set -e
 
+# Production must never come up on an empty / wrong database (2026-10-05, 2026-10-19).
+echo "[entrypoint] checking the database holds the portal data..."
+(cd /app/backend && python -m app.cli.check_db)
+
 echo "[entrypoint] applying database migrations..."
 (cd /app/backend && alembic upgrade head)
 

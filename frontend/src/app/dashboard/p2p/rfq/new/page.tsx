@@ -18,6 +18,7 @@ import InvalidRecordLink from '@/components/erp/InvalidRecordLink'
 import { chipBtnStyle } from '@/components/shared/ui'
 import { useFormDraft } from '@/lib/formDraft'
 import DraftBanner from '@/components/shared/DraftBanner'
+import NotifyPeopleField from '@/components/p2p/NotifyPeopleField'
 
 const textArea: React.CSSProperties = { ...sheetInput, minHeight: 60, resize: 'vertical' }
 
@@ -66,6 +67,8 @@ export default function NewRfqPage() {
   const [lateDeliveryClause, setLateDeliveryClause] = useState('')
   const [inviteMessage, setInviteMessage] = useState('')
   const [requiresTechnicalEvaluation] = useState(false)
+  // Copy (2026-11-26): people told about this RFQ for their information when it is sent; they may open it read-only.
+  const [notifyIds, setNotifyIds] = useState<number[]>([])
 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | string[]>('')
@@ -74,8 +77,9 @@ export default function NewRfqPage() {
   // form, and until the settings default quote date is in (else an untouched form looks changed).
   const [settingsReady, setSettingsReady] = useState(false)
   const draft = useFormDraft(initialPrId || !settingsReady ? null : 'p2p-rfq-new',
-    { prId, pickedIds, unticked, claimed, quoteDueDate, singleQuotationReason, lateDeliveryClause, inviteMessage },
+    { prId, pickedIds, unticked, claimed, quoteDueDate, singleQuotationReason, lateDeliveryClause, inviteMessage, notifyIds },
     (d) => {
+      setNotifyIds(Array.isArray(d.notifyIds) ? d.notifyIds : [])
       setPrId(d.prId || ''); setPickedIds(Array.isArray(d.pickedIds) ? d.pickedIds : [])
       setUnticked(Array.isArray(d.unticked) ? d.unticked : [])
       setClaimed(Array.isArray(d.claimed) ? d.claimed : [])
@@ -220,7 +224,7 @@ export default function NewRfqPage() {
     try {
       // The server reuses this buyer's open draft on the requisition (and replaces its lines with the
       // ticked ones), so a retry after a failed send never leaves a second RFQ.
-      const rfq = await rfqApi.create(Number(prId), requiresTechnicalEvaluation, { pr_item_ids: chosenLines.map((l) => l.it.id) })
+      const rfq = await rfqApi.create(Number(prId), requiresTechnicalEvaluation, { pr_item_ids: chosenLines.map((l) => l.it.id), notify_user_ids: notifyIds })
       const reason = limitedQuotation ? singleQuotationReason.trim() : ''
       await rfqApi.update(rfq.id, {
         single_quotation_reason: reason || null,
@@ -244,7 +248,7 @@ export default function NewRfqPage() {
   }
 
   return (
-    <FormPage nav={<P2PNav />} icon="send" title="Raise RFQ" subtitle="Pick the vendors to ask, set the quote-by date and terms — the RFQ is emailed to each vendor."
+    <FormPage fill nav={<P2PNav />} icon="send" title="Raise RFQ" subtitle="Pick the vendors to ask, set the quote-by date and terms — the RFQ is emailed to each vendor."
       onBack={() => router.push('/dashboard/p2p/rfq')} backTour="rfq-new-back"
       footer={<>
         <span style={{ marginRight: 'auto', display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: '#92400e' }}>
@@ -383,6 +387,10 @@ export default function NewRfqPage() {
                   placeholder="e.g. Proprietary item — only the OEM supplies it" />
               </div>
             )}
+          </SheetSection>
+          <SheetSection icon="users" title="4. Copy people">
+            <label style={sheetLabel}>Copy <Optional /></label>
+            <NotifyPeopleField tour="rfq-new-copy" value={notifyIds} onChange={setNotifyIds} excludeIds={user?.id ? [user.id] : []} disabled={busy} />
           </SheetSection>
         </>}
       />

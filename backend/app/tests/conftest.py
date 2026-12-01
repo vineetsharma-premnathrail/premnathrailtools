@@ -134,14 +134,40 @@ engine = create_engine(
 TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 
+_schema_tables = 0  # how many tables the in-memory schema was built with
+_tables: list = []  # every table, emptied after each test
+
+
+def _ensure_schema() -> None:
+    """Build the schema once per test process (it used to be built and dropped for
+    every test: ~1.1 s x 3500 tests). Built again only when a test module has
+    registered more models since (create_all skips the tables that exist)."""
+    global _schema_tables, _tables
+    if len(Base.metadata.tables) != _schema_tables:
+        Base.metadata.create_all(bind=engine)
+        _schema_tables = len(Base.metadata.tables)
+        _tables = list(Base.metadata.tables.values())
+
+
+def _empty_all_tables() -> None:
+    """Delete every row so the next test starts from an empty database, as it did
+    when the schema was dropped. Foreign keys off: rows go in any order."""
+    with engine.begin() as conn:
+        conn.exec_driver_sql("PRAGMA foreign_keys=OFF")
+        for table in _tables:
+            conn.execute(table.delete())
+        if conn.exec_driver_sql("SELECT 1 FROM sqlite_master WHERE name='sqlite_sequence'").first():
+            conn.exec_driver_sql("DELETE FROM sqlite_sequence")
+
+
 @pytest.fixture(scope="function")
 def db():
-    """Create test database and tables, then clean up after."""
-    Base.metadata.create_all(bind=engine)
+    """An empty test database for each test (schema kept, rows deleted after)."""
+    _ensure_schema()
     session = TestingSessionLocal()
     yield session
     session.close()
-    Base.metadata.drop_all(bind=engine)
+    _empty_all_tables()
 
 
 @pytest.fixture(scope="function")

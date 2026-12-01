@@ -59,6 +59,9 @@ from app.modules.p2p.models.p2p_request_notify_user import P2PRequestNotifyUser 
 from app.modules.p2p.models.purchase_order import P2PPurchaseOrder, P2PPurchaseOrderItem
 from app.modules.p2p.models.rfq import RFQ
 from app.modules.p2p.models.rfq_item import RFQItem  # noqa: F401
+from app.modules.p2p.models.rfq_notify_user import RFQNotifyUser  # noqa: F401
+from app.modules.p2p.models.rfq_handoff import RFQVendorHandoff, RFQSharedDocument  # noqa: F401
+from app.modules.p2p.models.rfq_reopen_request import RFQReopenRequest  # noqa: F401
 from app.modules.p2p.models.rfq_attachment import RFQAttachment
 from app.modules.p2p.models.rfq_invite import RFQVendorInvite
 from app.modules.p2p.models.vendor_quotation import VendorQuotation

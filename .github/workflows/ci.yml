@@ -1,0 +1,184 @@
+# Checks every push to main (and every pull request) before it may reach production.
+#
+# Today Dokploy deploys on every push by itself, so these checks run alongside
+# that deploy and only REPORT. To make them a real gate:
+#   1. Dokploy > Settings > Profile > API/CLI: generate an API key.
+#      Dokploy > the portal application: note its application id, then turn "Autodeploy" OFF.
+#   2. GitHub > repo Settings > Secrets and variables > Actions > three secrets:
+#      DOKPLOY_URL (the Dokploy panel address), DOKPLOY_API_KEY, DOKPLOY_APP_ID.
+# From then on the `deploy` job below calls Dokploy only when every check is green.
+# Do both steps together: secrets set + Autodeploy still ON = two deploys per push.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  pull-requests: read   # paths-filter reads a pull request's changed files
+
+jobs:
+  # Only check what changed: a frontend-only push skips the backend tests, a docs-only
+  # push skips every check. A manual run (workflow_dispatch) checks everything.
+  changes:
+    name: What changed
+    runs-on: ubuntu-latest
+    outputs:
+      backend: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.backend == 'true' }}
+      frontend: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.frontend == 'true' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            backend:
+              - 'backend/**'
+              - 'Dockerfile'
+              - 'docker-entrypoint.sh'
+              - '.github/workflows/**'
+            frontend:
+              - 'frontend/**'
+              - 'Dockerfile'
+              - '.github/workflows/**'
+
+  backend:
+    name: Backend (Python 3.12 lint + tests)
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      # Most tests use in-memory SQLite; test_gl_posting_concurrency_pg.py needs a real
+      # Postgres server (it makes its own throw-away databases) and is skipped without one.
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U ci" --health-interval 5s --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      ENVIRONMENT: development
+      PGPASS: ci   # throw-away CI container, not a real credential
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"   # same as production (Dockerfile python:3.12-slim)
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install
+        run: pip install -r requirements.txt pytest pytest-asyncio pytest-xdist ruff
+      - name: Point the app at the CI Postgres
+        run: echo "DATABASE_URL=postgresql://ci:${PGPASS}@localhost:5432/ci" >> "$GITHUB_ENV"
+      - name: Undefined names (missing imports that only break on Python 3.12)
+        run: ruff check --select F821 --target-version py312 app alembic
+      - name: App imports on Python 3.12
+        run: python -c "import app.main; print('app.main imports ok')"
+      - name: Exactly one Alembic head
+        run: |
+          alembic heads
+          test "$(alembic heads | grep -c '(head)')" = "1" || { echo "::error::Alembic has more than one head - chain the newest migration onto the other head."; exit 1; }
+      - name: Tests
+        # Every test builds and drops the whole schema (conftest `db`), so the suite is slow
+        # on one CPU; -n auto spreads it over the runner's CPUs (each worker has its own
+        # in-memory database). --durations lists the slowest tests to speed up next.
+        run: python -m pytest app/tests -q -p no:cacheprovider -n auto --durations=15
+
+  migrations:
+    name: Migrations on a fresh PostgreSQL
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U ci" --health-interval 5s --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install
+        run: pip install -r requirements.txt
+      - name: alembic upgrade head (what the container runs on start)
+        run: |
+          # Throw-away CI container, not a real credential.
+          export DATABASE_URL="postgresql://ci:${PGPASS}@localhost:5432/ci"
+          alembic upgrade head
+        env:
+          PGPASS: ci
+
+  frontend:
+    name: Frontend (types, UI rules, build)
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22   # same as production (Dockerfile node:22-alpine)
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - name: TypeScript
+        run: npx tsc --noEmit
+      - name: UI rules (npm run test:ui)
+        run: npm run test:ui
+      - name: Production build
+        run: npm run build
+
+  deploy:
+    name: Deploy (only when every check passed)
+    needs: [changes, backend, migrations, frontend]
+    # Skipped checks (nothing changed on that side) do not block; a failed or cancelled one does.
+    if: >-
+      always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+      && needs.changes.result == 'success'
+      && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call Dokploy
+        env:
+          DOKPLOY_URL: ${{ secrets.DOKPLOY_URL }}
+          DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
+          DOKPLOY_APP_ID: ${{ secrets.DOKPLOY_APP_ID }}
+        run: |
+          if [ -z "$DOKPLOY_URL" ] || [ -z "$DOKPLOY_API_KEY" ] || [ -z "$DOKPLOY_APP_ID" ]; then
+            echo "::notice::Dokploy secrets are not set - Dokploy's own Autodeploy is deploying this push (see the top of ci.yml)."
+            exit 0
+          fi
+          curl -fsS -X POST "${DOKPLOY_URL%/}/api/application.deploy" \
+            -H "accept: application/json" -H "Content-Type: application/json" -H "x-api-key: $DOKPLOY_API_KEY" \
+            -d "{\"applicationId\": \"$DOKPLOY_APP_ID\"}" -o /dev/null
+          echo "Dokploy deploy started."

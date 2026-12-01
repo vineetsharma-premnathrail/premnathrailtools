@@ -16,21 +16,24 @@ from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, selectinload
 
 from app.core import visibility
+from app.core.permission_registry import can_view_tab
 from app.core.permissions import ensure_tab_action, require_app_access, require_tab_action
 from app.core.import_limits import read_import_upload
 from app.db.session import get_db
 from app.modules.erp.importing import (
     check_date_range, check_rows, csv_template, in_range, norm_header, parse_date, parse_export_ids, parse_number, read_rows,
-    text, xlsx_response,
+    text,
 )
-from app.core.priority import map_legacy_priority, priority_label
+from app.core.priority import map_legacy_priority
 from app.modules.main.models.user import User
+from app.modules.p2p.pricing import sees_prices
 from app.modules.store.models.item import StoreItem
 from app.modules.p2p.models.p2p_request import (
     P2P_CATEGORIES, P2P_PROJECT_TYPES, P2P_REQUIREMENT_TYPES, P2PRequest,
 )
 from app.modules.p2p.models.p2p_request_approval import P2PRequestApproval
 from app.modules.p2p.access import scope_prs
+from app.modules.p2p.pr_export import build_requisitions_xlsx
 from app.modules.p2p.approvals import engine_party_pr_ids
 from app.modules.p2p.routes.p2p_requests import (
     _is_po_approver, _requester_or_purchase, _sees_every_pr, create_p2p_request,
@@ -80,24 +83,13 @@ def export_requisitions(
             like = f"%{like_escape(search.strip())}%"
             q = q.filter(or_(P2PRequest.p2p_number.ilike(like, escape="\\"), P2PRequest.project_label.ilike(like, escape="\\"), P2PRequest.department.ilike(like, escape="\\")))
         prs = [p for p in q.all() if in_range(p.request_date, date_from, date_to)]
-    prs.sort(key=lambda p: p.p2p_number, reverse=True)
-    users = {u.id: u.name or u.email for u in db.query(User).filter(User.id.in_({p.requested_by_id for p in prs if p.requested_by_id})).all()} if prs else {}
-    headers = ["PR No.", "Request Date", "Status", "Category", "Project Type", "Project", "Department", "Requested By", "Priority",
-               "Required By", "Requirement Type", "Item Code", "Item", "Make", "Part Code", "Unit", "Quantity", "Project / Inhouse",
-               "Item Category", "Ship To", "Line Status", "PO No.", "PO Value", "Remarks"]
-    rows = []
-    for p in prs:
-        base = [p.p2p_number, p.request_date or "", p.status, P2P_CATEGORIES.get(p.category_code, p.category_code), p.project_type or "",
-                p.project_label or "", p.department or "", users.get(p.requested_by_id, ""), priority_label(p.priority), p.required_date or "",
-                p.requirement_type or ""]
-        tail = [p.po_number or "", p.po_value if p.po_value is not None else "", p.remarks or ""]
-        for it in p.items or [None]:
-            if it is None:
-                rows.append(base + [""] * 10 + tail)
-            else:
-                rows.append(base + [it.item_code or "", it.item_name, it.make or "", it.part_code or "", it.unit or "", it.quantity, it.project_inhouse or "",
-                                    it.category or "", it.ship_to or "", it.fulfillment_status] + tail)
-    return xlsx_response("Requisitions", headers, rows, "purchase_requisitions.xlsx")
+    # PR numbers ascending (app standard for coded lists).
+    prs.sort(key=lambda p: p.p2p_number)
+    # Prices (PO rate / value) only for a caller who holds the Prices switch (same rule as the requisition page, which uses
+    # Purchase Requisitions, or Purchase Orders for a caller who only reaches requisitions through that tab).
+    show_prices = sees_prices(user, "purchase_requisitions" if can_view_tab(user, "p2p", "purchase_requisitions") else "purchase_orders")
+    # One row per requisition with all its details, its lines grouped under it (p2p/pr_export.py, owner 2026-12-01).
+    return build_requisitions_xlsx(db, prs, show_prices)
 
 
 IMPORT_COLUMNS = [

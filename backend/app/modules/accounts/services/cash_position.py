@@ -219,7 +219,9 @@ def get_cash_position(db: Session, *, weeks: int = 13, as_of: date | None = None
             .filter(VendorInvoice.purchase_order_id.in_([p.id for p in pos]), VendorInvoice.status != "cancelled")
             .group_by(VendorInvoice.purchase_order_id).all())
         for po in pos:
-            value = sum(float(i.quantity or 0) * float(i.unit_price or 0) * (1 + float(i.tax_rate or 0) / 100) for i in po.items)
+            # A PO the PO desk closed short wrote its balance off: that quantity is no longer committed.
+            value = sum(max(float(i.quantity or 0) - (float(i.closed_short_qty or 0) if po.closed_at is not None else 0.0), 0.0)
+                        * float(i.unit_price or 0) * (1 + float(i.tax_rate or 0) / 100) for i in po.items)
             open_value = _r(value - float(invoiced.get(po.id, 0) or 0))
             if open_value <= 0:
                 continue

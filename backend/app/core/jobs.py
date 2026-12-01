@@ -21,6 +21,8 @@ from datetime import datetime, timezone
 
 logger = logging.getLogger(__name__)
 
+MISFIRE_GRACE_SECONDS = 3600
+
 JOB_INFO: dict[str, dict] = {
     "approval_escalations": {"label": "Approval escalations", "idempotent": True},
     "activity_followup_reminders": {"label": "CRM follow-up reminders", "idempotent": True},
@@ -213,8 +215,62 @@ def instrument_scheduler(scheduler) -> None:
     for job in scheduler.get_jobs():
         func = getattr(job.func, "__wrapped__", None) or job.func
         _FUNCS[job.id] = func
-        job.modify(func=_wrap(job.id, func))
+        # A deploy/restart that spans a run time used to drop that run silently (APScheduler's
+        # default grace is 1 second). Now a run missed by up to an hour still happens once after
+        # start (coalesce = several missed runs become one), never two at a time. Every job is
+        # safe to run late: reminders de-duplicate per recipient/day, the rest are repeatable.
+        job.modify(func=_wrap(job.id, func), misfire_grace_time=MISFIRE_GRACE_SECONDS, coalesce=True, max_instances=1)
     _SCHEDULER = scheduler
+    try:
+        schedule_missed_runs(scheduler)
+    except Exception:  # noqa: BLE001 — a catch-up problem must never stop the app starting
+        logger.exception("Could not check for job runs missed during the restart")
+
+
+def last_due_time(trigger, now: datetime, window_seconds: int = MISFIRE_GRACE_SECONDS) -> datetime | None:
+    """The latest time in (now - window, now] at which `trigger` should have fired, or None."""
+    from datetime import timedelta
+    t = trigger.get_next_fire_time(None, now - timedelta(seconds=window_seconds))
+    last = None
+    while t is not None and t <= now:
+        last = t
+        t = trigger.get_next_fire_time(t, t + timedelta(microseconds=1))
+    return last
+
+
+def schedule_missed_runs(scheduler, now: datetime | None = None) -> list[str]:
+    """The scheduler keeps its jobs in memory, so a deploy/restart across a job's run time
+    loses that run without trace. On start, a job that was due in the last hour but has no
+    JobRun since then is run once, a minute after start (the app is up by then). Returns
+    the job ids scheduled (for tests/log)."""
+    from datetime import timedelta
+    from apscheduler.triggers.date import DateTrigger
+    from app.modules.main.models.grc import JobRun
+
+    now = now or datetime.now(timezone.utc)
+    due: dict[str, datetime] = {}
+    for job in scheduler.get_jobs():
+        if job.id.endswith("__catchup") or job.id not in _FUNCS:
+            continue
+        when = last_due_time(job.trigger, now.astimezone(job.trigger.timezone) if getattr(job.trigger, "timezone", None) else now)
+        if when is not None:
+            due[job.id] = when
+    if not due:
+        return []
+    db = _session()
+    try:
+        missed = []
+        for job_id, when in due.items():
+            ran = db.query(JobRun.id).filter(JobRun.job_id == job_id, JobRun.started_at >= when).first()
+            if ran is None:
+                missed.append(job_id)
+    finally:
+        db.close()
+    for job_id in missed:
+        scheduler.add_job(run_tracked, DateTrigger(run_date=now + timedelta(seconds=60)), args=[job_id, _FUNCS[job_id]],
+                          id=f"{job_id}__catchup", replace_existing=True, misfire_grace_time=MISFIRE_GRACE_SECONDS)
+        logger.warning("Job %s missed its run during the restart; running it once now", job_id)
+    return missed
 
 
 def register_func(job_id: str, func) -> None:
@@ -226,6 +282,8 @@ def job_list() -> list[dict]:
     jobs = {}
     if _SCHEDULER is not None:
         for j in _SCHEDULER.get_jobs():
+            if j.id.endswith("__catchup"):
+                continue
             jobs[j.id] = {"next_run_at": getattr(j, "next_run_time", None), "schedule": str(j.trigger), "paused": getattr(j, "next_run_time", 1) is None}
     out = []
     for job_id in sorted(set(_FUNCS) | set(jobs)):

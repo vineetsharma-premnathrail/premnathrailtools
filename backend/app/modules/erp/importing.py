@@ -236,7 +236,7 @@ def xlsx_response(sheet: str, headers: list[str], rows: list[list], filename: st
     for i, h in enumerate(headers, start=1):
         width = widths[i - 1] if widths and i <= len(widths) else max(12, min(40, len(h) + 4))
         ws.column_dimensions[get_column_letter(i)].width = width
-    for col in ws.iter_cols(min_row=2):
+    for col in ws.iter_cols(min_row=1):  # the header row too (vendor names can be headers)
         for cell in col:
             if isinstance(cell.value, (date, datetime)):
                 cell.number_format = "DD-MM-YYYY"

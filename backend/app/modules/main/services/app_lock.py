@@ -41,6 +41,11 @@ _PBKDF2_ITERATIONS = 260_000
 # Routes a locked session may still call: sign-in/out, refresh, /auth/me and
 # the app-lock routes themselves.
 _OPEN_PREFIX = "/api/v1/auth/"
+# The unread bell COUNT (a number, no titles) also stays readable while locked:
+# the Windows app keeps running in the tray and shows "N new notifications —
+# unlock to see them" on a locked portal (owner, 2026-11-26). Titles and the
+# list stay behind the lock. Never records activity, so it can't keep a session open.
+_OPEN_WHILE_LOCKED = frozenset({("GET", "/api/v1/notifications/unread-count")})
 # The frontend sends this header only while the person is really using the
 # page (mouse / keys in the last minute) — background polling (the bell)
 # must not keep an unattended laptop unlocked.
@@ -106,6 +111,8 @@ def enforce(request: Request, db: Session, user: User, session: UserSession) -> 
     if not pol["enabled"]:
         return
     if request.url.path.startswith(_OPEN_PREFIX):
+        return
+    if (request.method, request.url.path.rstrip("/")) in _OPEN_WHILE_LOCKED:
         return
     state = session_state(db, session, pol)
     if state != UNLOCKED:

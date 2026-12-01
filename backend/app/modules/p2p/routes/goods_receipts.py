@@ -1,8 +1,10 @@
 from datetime import date, datetime, timezone
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from sqlalchemy import or_
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.data_scope import apply_scope, ensure_in_scope
+from app.core.permission_registry import can_perform
 from app.core.permissions import ensure_feature_action, ensure_tab_action, require_any_app_access
 import app.modules.p2p.access  # noqa: F401 — registers the data scopes (GRN: Store module scope)
 from app.db.session import get_db
@@ -62,9 +64,35 @@ _RECEIVABLE_PO_STATUSES = ("issued", "acknowledged", "partially_fulfilled")
 _PO_APPROVED_PR_STATUSES = ("po_approved", "partially_received")
 
 
+def _po_desk_names(db: Session) -> str:
+    """The Accounts users to ask ("Procurement > Settings > Accounts users", active ones only), for the
+    store-release message. Never raises; falls back to a plain pointer when none are picked."""
+    try:
+        from app.modules.p2p.settings import get_setting
+        ids = [int(i) for i in (get_setting(db, "po_desk_users") or []) if str(i).isdigit()]
+    except Exception:  # the setting may not exist on an older install — the message still works without names
+        ids = []
+    users = db.query(User).filter(User.id.in_(ids), User.is_active == True).all() if ids else []  # noqa: E712
+    users = [u for u in users if can_perform(u, "p2p", "purchase_orders", "create")]  # same rule as the Accounts list itself
+    return ", ".join(sorted(u.name or u.email for u in users)) or "Accounts"
+
+
+def _store_release_block_reason(db: Session, po: P2PPurchaseOrder) -> str | None:
+    """A PO uploaded by Accounts is received only after Accounts has clicked 'Move to GRN'."""
+    if po.store_release_required and po.released_to_store_at is None:
+        return (f"PO '{po.po_number}' is approved but Accounts has not sent it to the store yet - ask Accounts "
+                f"({_po_desk_names(db)}) to click 'Move to GRN' in Procurement > Purchase Orders.")
+    return None
+
+
 def _po_approval_block_reason(db: Session, po: P2PPurchaseOrder) -> str | None:
-    """Why goods can't be received against this PO yet, or None if they
-    can. Checks the PO approval (engine status, or the old Purchase Head /
+    """Why goods can't be received against this PO yet, or None if they can: its approval first, then
+    (POs Accounts uploaded only) whether Accounts has moved it to the store."""
+    return _approval_block_reason(db, po) or _store_release_block_reason(db, po)
+
+
+def _approval_block_reason(db: Session, po: P2PPurchaseOrder) -> str | None:
+    """Checks the PO approval (engine status, or the old Purchase Head /
     Director / Partner stamps of POs approved before it),
     not just a status string, and refuses a PO with no parent PR at all —
     such a PO never went through any approval chain."""
@@ -308,7 +336,10 @@ def _sync_po_and_pr_status(db: Session, po: P2PPurchaseOrder, user_id: int) -> N
         accepted_by_item[po_item_id] = accepted_by_item.get(po_item_id, 0) + qty
     accepted_total = sum(accepted_by_item.values())
 
-    if accepted_total <= 0:
+    if po.closed_at is not None and po.status != "cancelled":
+        # Closed by Accounts (balance written off): a reversed GRN or a return never reopens it.
+        po.status = "fulfilled"
+    elif accepted_total <= 0:
         po.status = "issued" if po.status not in ("draft", "cancelled") else po.status
     elif ordered_total and accepted_total < ordered_total:
         po.status = "partially_fulfilled"
@@ -407,7 +438,10 @@ async def list_pending_purchase_orders(
     "start a new GRN" picker on the frontend. Store-only users see only POs for their plant's stores
     (the PO's ship-to store, on the header or any line, or the store a Before-PO receipt holds its goods in)."""
     pos = db.query(P2PPurchaseOrder).options(selectinload(P2PPurchaseOrder.items).selectinload(P2PPurchaseOrderItem.store_item)).filter(
-        P2PPurchaseOrder.status.in_(_RECEIVABLE_PO_STATUSES)
+        P2PPurchaseOrder.status.in_(_RECEIVABLE_PO_STATUSES),
+        # A PO Accounts uploaded shows here only once Accounts has moved it to the store ('Move to GRN').
+        or_(P2PPurchaseOrder.store_release_required.is_(False), P2PPurchaseOrder.released_to_store_at.is_not(None)),
+        P2PPurchaseOrder.closed_at.is_(None),
     ).order_by(P2PPurchaseOrder.po_date.desc()).all()
     # One query each instead of one per PO: requisitions, their requesters, Before-PO receipts (+ lots), projects.
     po_ids = [po.id for po in pos]
@@ -432,6 +466,13 @@ async def list_pending_purchase_orders(
             p = db.get(PmProject, pid)
             projects[pid] = {"code": p.project_code, "name": p.name} if p is not None else None
         return projects[pid]
+
+    # Unit (plant) the goods come to (owner, 2026-12-01): the PO's plant, else the plant of its ship-to store.
+    from app.modules.organization.models.branch import Branch
+    store_ids = {po.ship_to_location_id for po in pos} | {i.ship_to_location_id for po in pos for i in po.items}
+    stores = {s_.id: s_ for s_ in db.query(StoreLocation).filter(StoreLocation.id.in_((store_ids - {None}) or {-1})).all()}
+    branch_ids = {po.plant_branch_id for po in pos} | {s_.branch_id for s_ in stores.values()}
+    branches = dict(db.query(Branch.id, Branch.name).filter(Branch.id.in_((branch_ids - {None}) or {-1})).all())
 
     result = []
     for po in pos:
@@ -479,6 +520,10 @@ async def list_pending_purchase_orders(
                 and all((li.project_inhouse or "").lower() == "inhouse" for li in lines),
             # Store the PO asks the goods to be delivered to — pre-fills the receiving store.
             "ship_to_location_id": ship_to,
+            "ship_to_store_name": stores[ship_to].name if ship_to in stores else None,
+            "delivery_unit": branches.get(po.plant_branch_id)
+                or (branches.get(stores[ship_to].branch_id) if ship_to in stores else None)
+                or (", ".join(ship_units) if ship_units else None),
             # The store the Before-PO receipt holds its goods in, while some of them are still to be settled: the GRN
             # must be received into it, so the form pre-fills it.
             "pre_po_store_location_id": bpo.store_location_id if bpo is not None and pre_po_left else None,
@@ -689,6 +734,12 @@ async def create_goods_receipt(
     ).with_for_update().first()
     if not po:
         raise HTTPException(status_code=404, detail="Purchase order not found")
+    if po.closed_at is not None:
+        closer = db.get(User, po.closed_by_id) if po.closed_by_id else None
+        raise HTTPException(status_code=409, detail=(
+            f"PO {po.po_number} was closed by {(closer.name or closer.email) if closer else 'Accounts'} on {po.closed_at:%d-%m-%Y}"
+            f"{f' ({po.close_reason})' if po.close_reason else ''} - nothing more can be received on it; "
+            "raise a new requisition if the goods are still needed."))
     # Every GRN posts stock at once (SAP 101), so it must name the store the
     # goods physically went into — no store = no stock, which is never right.
     if not payload.store_location_id:

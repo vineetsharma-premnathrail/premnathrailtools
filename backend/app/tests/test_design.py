@@ -404,7 +404,7 @@ def test_ecn_flow_through_implementation(client, db, team):
     assert r.status_code == 200 and r.json()["status"] == "approved"
     assert client.get(f"{API}/documents/{doc['id']}", headers=auth(team["author"])).json()["open_ecns"][0]["id"] == ecn["id"]
 
-    r = client.post(f"{API}/change-notices/{ecn['id']}/implement", headers=h)
+    r = client.post(f"{API}/change-notices/{ecn['id']}/implement", headers=auth(team["approver"]))  # the creator can't confirm their own ECN
     assert r.status_code == 409 and doc["doc_number"] in r.json()["detail"] and "no revision raised yet" in r.json()["detail"]
 
     detail = client.post(f"{API}/documents/{doc['id']}/revisions", json={
@@ -413,11 +413,11 @@ def test_ecn_flow_through_implementation(client, db, team):
     }, headers=auth(team["author"])).json()
     r1 = rev(detail, "R1")
     assert r1["ecn_number"] == ecn["ecn_number"]
-    r = client.post(f"{API}/change-notices/{ecn['id']}/implement", headers=h)
+    r = client.post(f"{API}/change-notices/{ecn['id']}/implement", headers=auth(team["approver"]))  # the creator can't confirm their own ECN
     assert r.status_code == 409 and "R1 is draft" in r.json()["detail"]
 
     release(client, team, r1["id"])
-    r = client.post(f"{API}/change-notices/{ecn['id']}/implement", headers=h)
+    r = client.post(f"{API}/change-notices/{ecn['id']}/implement", headers=auth(team["approver"]))  # the creator can't confirm their own ECN
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["status"] == "implemented"

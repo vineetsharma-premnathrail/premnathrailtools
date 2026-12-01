@@ -1,7 +1,7 @@
 from __future__ import annotations
 from datetime import date, datetime
 from typing import TYPE_CHECKING
-from sqlalchemy import String, Integer, Float, Date, DateTime, Text, ForeignKey, Index
+from sqlalchemy import JSON, String, Integer, Float, Boolean, Date, DateTime, Text, ForeignKey, Index
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base
 from app.db.mixins import TimestampMixin
@@ -85,6 +85,12 @@ class P2PPurchaseOrder(Base, TimestampMixin):
     document_sharepoint_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     document_uploaded_by_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     document_uploaded_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # The two terms pages sent behind the Tally PO (p2p/po_terms.py, owner 2026-12-01): this PO's own field values and
+    # page-3 text ({"fields": {...}, "sections": {...}, "updated_by", "updated_at", "docx_item_id"}); NULL = the
+    # Procurement > Settings template. sent_to_vendor_* = when the buyer last mailed the PO to the vendor.
+    terms_pages: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    sent_to_vendor_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    sent_to_vendor_by_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
 
     # ME21N (2026-10-14): one approved PR can be split into several POs by
     # vendor — each PO names its receiving plant and ship-to store, and the
@@ -105,6 +111,19 @@ class P2PPurchaseOrder(Base, TimestampMixin):
     # per (source, external_ref).
     source: Mapped[str | None] = mapped_column(String(20), nullable=True)
     external_ref: Mapped[str | None] = mapped_column(String(100), nullable=True)
+
+    # PO desk (Accounts) flow: a PO uploaded by the PO desk is approved as before but reaches the
+    # store only when the desk clicks "Move to GRN" (store_release_required, released_to_store_*).
+    # Legacy / Tally-import / Before-PO POs keep False and are released by approval alone.
+    store_release_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    released_to_store_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    released_to_store_by_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    # Close PO (short-close): the unreceived balance is written off (item.closed_short_qty) and the
+    # PO becomes "fulfilled"; the PR line is not reopened.
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    closed_by_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    close_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     __table_args__ = (Index("uq_p2p_purchase_orders_source_external_ref", "source", "external_ref", unique=True),)
 
     p2p_request: Mapped["P2PRequest | None"] = relationship("P2PRequest")
@@ -153,6 +172,8 @@ class P2PPurchaseOrderItem(Base, TimestampMixin, OrderProjectLineMixin):
     vendor_quotation_item_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("p2p_vendor_quotation_items.id"), nullable=True)
     price_source: Mapped[str | None] = mapped_column(String(20), nullable=True)
     price_override_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Quantity written off when the PO was closed short (ordered - accepted received); 0 otherwise.
+    closed_short_qty: Mapped[float] = mapped_column(Float, nullable=False, default=0, server_default="0")
 
     # PM project link (2026-10-17): the vehicle / lot of the build-to-order
     # project this line is bought for — copied from its PR line (p2p/order_project_links.py).

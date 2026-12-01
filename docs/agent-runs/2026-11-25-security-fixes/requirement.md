@@ -42,3 +42,24 @@ Source: SECURITY_REPORT_2026-11-26.md (repo root, untracked). Agents:
 | F Infra | INF-2 Dockerfile, INF-3 desktop, ops runbook for LOG-5/SEC-B/SEC-8/SEC-HIST-2 |
 | later | DEP-5 FastAPI/Starlette upgrade after the wave (full-suite run) |
 Not touched (other sessions' files): BIZ-10 PR PATCH (p2p_requests.py), AZB-14 issue slip (iso_registers.py), P2P-N1 (pr_notify_people.py), INF-1 (.github/ci.yml), SEC-2 (.gitignore). SEC-K key separation skipped (would break live links/sessions).
+
+## Phase 4 (owner: "enhance security", 2026-11-27) - no migrations (other session's head a5c7e9b1d3f6 is uncommitted)
+| Agent | Work |
+|---|---|
+| A | python-jose -> PyJWT (removes python-jose/ecdsa advisories); per-purpose derived signing keys with legacy-verify grace (SEC-K) |
+| B | Security alerts to admin + Partners (bell+Teams): role/permission/admin changes, vendor bank change requested/approved, dept/plant head + plant assignment changes, workflow switched off/edited; ECN raiser cannot mark implemented |
+| C | CSP script-src nonce via Next proxy, behind CSP_ENFORCE_SCRIPTS flag (default off = report-only with nonce); owner tests in Teams then flips |
+Skipped: share-link revocation + CRM id columns (need migrations), requirements hash lock (deploy risk), quality picker (shared lookup).
+
+## Phase 5 (owner: "every gate locked, full security", 2026-11-27)
+Inventory (FastAPI 0.165 routes incl. _IncludedRouter): 2144 routes = 1876 permission-gated, 252 login-only (deps), 16 public (all intentional: auth flow, approval email token, share token, health, retired /sales).
+Script: scratchpad routes_inv.py (copied into the guard test later).
+Agents: G1 PM/projects; G2 core+main+organization login-only; G3 accounts/store/production/crm + free p2p files; G4 review-only P2P files owned by another session; G5 mass-assignment sweep.
+Then Manager adds a permanent route-gate test (every route = permission dep OR allowlisted public/self-service with reason).
+
+## Phase 6 (owner: "fix all security issues first", 2026-11-27)
+Owner decisions:
+- Orphaned RFQ CC / Send to Accounts / PO desk work (migration a5c7e9b1d3f6 + p2p files, last edited 2026-11-26 by a finished session) ships together with these fixes.
+- CRM stage: "whoever created it can change anything" - keep as is (Edit scope decides; Stage tick stays an optional extra). No stage enforcement change.
+- Share-link revoke: not now.
+Agents: P2P 9 KNOWN-GAPs (small anchored edits in the orphaned files); CRM id columns migration (on a5c7e9b1d3f6) + id-based scope wiring.

@@ -39,6 +39,35 @@ def _write_audit(db: Session, org_id: int, action: str, user: User, summary: str
     db.add(AuditLog(entity_type="organization", entity_id=org_id, action=action, performed_by_id=user.id, summary=summary))
 
 
+# Finance-owned customer fields. A CRM user who may edit an organization must not be able to
+# raise the credit limit that blocks their own invoices, or re-point the receivables ledger the
+# customer's postings land on (mass-assignment review, 2026-11-27). Changing them takes the
+# Accounts grant that owns the decision; an unchanged value sent back by a form is ignored.
+_FINANCE_ORG_FIELDS = {
+    "credit_limit": ("accounts", "credit_management", "approve", "Credit limit", "Accounts > Credit Management > Approve"),
+    "credit_days": ("accounts", "credit_management", "approve", "Credit days", "Accounts > Credit Management > Approve"),
+    "gl_reconciliation_account_id": ("accounts", "ledgers", "edit", "Receivables ledger", "Accounts > Ledgers > Edit"),
+}
+
+
+def _ensure_finance_fields(user: User, sent: dict, current: Organization | None) -> None:
+    """403 with the real reason when `sent` changes a Finance-owned field the user has no Accounts grant for."""
+    denied: dict[str, str] = {}
+    for field, (module_key, tab_key, action, label, grant) in _FINANCE_ORG_FIELDS.items():
+        if field not in sent:
+            continue
+        before = getattr(current, field, None) if current is not None else None
+        if sent[field] == before or (sent[field] in (None, "") and before is None):
+            continue
+        if not can_perform(user, module_key, tab_key, action):
+            denied[label] = grant
+    if denied:
+        grants = " / ".join(sorted(set(denied.values())))
+        raise HTTPException(status_code=403, detail=(
+            f"{', '.join(denied)} can only be changed by Finance ({grants}). "
+            "Leave these fields out of this save, or ask someone from Finance to set them."))
+
+
 def _is_creator_or_admin(record, user: User) -> bool:
     """Delete rule for a contact (company rule: only its creator or an admin deletes)."""
     return user.role == "admin" or record.created_by_id == user.id
@@ -260,6 +289,7 @@ async def create_organization(
         if email_clash:
             raise HTTPException(status_code=409, detail="Official Email is already used by another customer organization")
 
+    _ensure_finance_fields(user, payload.model_dump(), None)
     org = Organization(**payload.model_dump(), org_code=generate_org_code(db), created_by_id=user.id)
     if org.org_scope == "domestic":
         apply_tax_ids(org)  # PAN / GST state code from the GSTIN (customer master)
@@ -351,6 +381,7 @@ async def update_organization(
                 f"A customer organization named '{name_clash.name}' already exists ({name_clash.org_code or f'#{name_clash.id}'}) — "
                 f"pick a different name, or use that customer organization instead."))
     updates = payload.model_dump(exclude_unset=True)
+    _ensure_finance_fields(user, updates, org)
     if "org_scope" in updates and not updates["org_scope"]:
         raise HTTPException(status_code=422, detail="Organization Scope can't be empty. Choose Domestic or International, or leave it unchanged.")
     new_scope = updates.get("org_scope") or org.org_scope

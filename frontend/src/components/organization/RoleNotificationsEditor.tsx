@@ -21,7 +21,7 @@ export interface NotificationEventSpec {
   trigger: string
   /** permission id a member needs to receive it (null for a direct notification) */
   access: string | null
-  kind: 'approval' | 'assignment' | 'reminder' | 'info'
+  kind: 'approval' | 'assignment' | 'reminder' | 'info' | 'security'
   default_channels: string[]
   /** direct = the code names the person (assignee, requester …), the role only picks channels;
    * watchers = role members are told about everyone's records */
@@ -40,6 +40,7 @@ const KIND: Record<string, { text: string; c: string; bg: string }> = {
   assignment: { text: 'Assignment', c: '#1d4ed8', bg: '#dbeafe' },
   reminder: { text: 'Reminder', c: '#7c3aed', bg: '#ede9fe' },
   info: { text: 'Information', c: '#475569', bg: '#f1f5f9' },
+  security: { text: 'Security alert', c: '#b91c1c', bg: '#fee2e2' },
 }
 
 interface Props {
@@ -173,6 +174,11 @@ export default function RoleNotificationsEditor({ catalog, registry, permissions
                             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                               <span style={{ fontWeight: 600, color: SHEET.INK }}>{e.label}</span>
                               <span style={{ ...pillStyle(kind.c), background: kind.bg, fontSize: 10.5, padding: '1px 7px' }}>{kind.text}</span>
+                              {e.kind === 'security' && (
+                                <span title="Security alerts always reach the admin and every Partner by bell and Teams; settings here cannot turn them off." style={{ fontSize: 11, color: '#b91c1c' }}>
+                                  Always on (bell + Teams) for the admin and Partners
+                                </span>
+                              )}
                               {!readOnly && !direct && !cur.length && !own && (
                                 <button type="button" onClick={() => setEvent(key, e.default_channels)} style={{ fontSize: 11.5, fontWeight: 600, color: SHEET.BLUE, background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}>
                                   + Subscribe

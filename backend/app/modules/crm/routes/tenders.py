@@ -196,6 +196,7 @@ async def create_tender(
     _check_doc_date(data["tender_date"])
     # The BD owner is always the person who logs the tender — not picked on the form.
     data["bd_owner"] = user.name or user.email
+    data["bd_owner_id"] = user.id  # the data scope matches the BD owner by id, not by name
     tender = Tender(**data, universal_id=universal_id, created_by_id=user.id)
     db.add(tender)
     db.flush()

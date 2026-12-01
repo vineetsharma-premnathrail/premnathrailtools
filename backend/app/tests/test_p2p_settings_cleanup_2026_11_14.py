@@ -9,10 +9,15 @@ from app.modules.main.models.notification import Notification
 from app.tests.test_p2p_requests import auth_header, make_user
 
 
-def test_procurement_settings_have_only_terms_and_rfq(client, db):
+def test_procurement_settings_have_only_terms_rfq_and_the_accounts_users(client, db):
     admin = make_user(db, "clean.admin@premnathrail.com", role="admin")
     body = client.get("/api/v1/p2p/settings", headers=auth_header(admin)).json()
-    assert {g["key"] for g in body["groups"]} == {"terms", "rfq"}
+    # po_terms = the two terms pages sent behind the Tally PO (owner, 2026-12-01).
+    assert {g["key"] for g in body["groups"]} == {"terms", "rfq", "purchase_orders", "po_terms"}
+    assert "PO desk" not in str(body["groups"]) and "PO desk" not in str(body["specs"])
+    # The saved list keeps its key (so the people already picked stay), now labelled for what it does.
+    accounts = next(s for s in body["specs"] if s["key"] == "po_desk_users")
+    assert accounts["group"] == "purchase_orders" and accounts["label"] == "Accounts users (make the PO)"
     keys = {s["key"] for s in body["specs"]}
     assert not [k for k in keys if k.startswith("notify_") or k.startswith("invoice_")]
 

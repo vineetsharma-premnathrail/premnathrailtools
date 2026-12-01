@@ -63,7 +63,19 @@ register_features(
              "The side-by-side quotation comparison and its Excel export."),
     _feature("award", "Award / split award", "action", {"view": "view", "edit": "edit"},
              "Select the winning vendor quotation, or award lines to several vendors."),
+    _feature("send_to_accounts", "Send to Accounts", "action", {"view": "view", "edit": "edit"},
+             "Send the awarded vendors of an RFQ to Accounts with the vendor's files, and take awards back before that."),
+    _feature("reopen", "Ask to reopen after Send to Accounts", "action", {"view": "view", "create": "edit"},
+             "Ask to take a vendor back from Accounts (its PO is cancelled if nothing was received or billed). "
+             "Needs an Accounts user (Procurement > Settings) and the RFQ's buyer to approve."),
     _feature("prices", "Prices & rates", "sensitive", {"view": "view"}, _PRICES_HINT),
+)
+
+register_features(
+    "p2p", "mis",
+    _feature("purchase_tracking", "Purchase tracking Excel", "action", {"view": "view", "export": "export"},
+             "Excel of every requisition line: RFQ, vendor, rates, PO, approvals, goods receipt. "
+             "Prices follow each tab's Prices switch."),
 )
 
 register_features(
@@ -82,6 +94,12 @@ register_features(
              "Link an older PO line to its Item Master item so goods can be received against it."),
     _feature("history", "PO history", "section", {"view": "view"},
              "The PO's receipt / invoice / change history."),
+    # Accounts (2026-11-27, was PO Desk): the GST certificate, bank proof and other files the buyer shared when sending
+    # the vendor to Accounts. Explicit tick only (identity / bank papers): View on the tab alone never opens them, so a
+    # Purchase Orders viewer does not see them. Off = the file names are hidden and the files can't be opened from the entry.
+    _feature("documents", "Vendor papers sent to Accounts", "section", {"view": None},
+             "GST certificate, bank proof and other files the buyer sent with the RFQ when the vendor was sent to Accounts. "
+             "Only ticking it on a role grants it (the Accounts role has it)."),
     _feature("prices", "Prices & rates", "sensitive", {"view": "view"}, _PRICES_HINT),
 )
 

@@ -28,6 +28,7 @@ from app.modules.p2p.models.rfq import RFQ
 from app.modules.p2p.models.rfq_attachment import RFQAttachment
 from app.modules.p2p.models.rfq_invite import RFQVendorInvite
 from app.modules.p2p.models.vendor_quotation import VendorQuotation
+from app.modules.p2p.pricing import mask_for
 from app.modules.p2p.rfq_mail import send_invite
 from app.modules.p2p.routes.rfq import (
     _assert_editable, _get_rfq_or_404, _p2p_tab, _write_audit, ensure_rfq_owner, ensure_rfq_readable,
@@ -126,9 +127,9 @@ async def send_invites(db: Session, rfq: RFQ, invites: list[RFQVendorInvite], us
 
 @router.get("/{rfq_id}/invites")
 def list_invites(rfq_id: int, db: Session = Depends(get_db), user: User = Depends(_p2p_tab("rfq", "view"))):
-    rfq = _get_rfq_or_404(db, rfq_id, user)
-    ensure_rfq_readable(db, rfq, user)
-    return {"quote_due_date": rfq.quote_due_date, "invite_message": rfq.invite_message, "invites": _rows(db, rfq)}
+    rfq = _get_rfq_or_404(db, rfq_id, user, read_only=True)  # people copied on the RFQ and the PO desk read too
+    ensure_rfq_readable(db, rfq, user, allow_cc=True)
+    return mask_for(user, "rfq", {"quote_due_date": rfq.quote_due_date, "invite_message": rfq.invite_message, "invites": _rows(db, rfq)})
 
 
 @router.put("/{rfq_id}/invites")
@@ -219,8 +220,9 @@ def _vq_or_404(db: Session, rfq: RFQ, vq_id: int) -> VendorQuotation:
 
 @router.get("/{rfq_id}/line-quotations/{vq_id}/files", response_model=list[RFQAttachmentResponse])
 def list_quote_files(rfq_id: int, vq_id: int, db: Session = Depends(get_db), user: User = Depends(_p2p_tab("rfq", "view"))):
-    rfq = _get_rfq_or_404(db, rfq_id, user)
-    ensure_rfq_readable(db, rfq, user)
+    ensure_feature_action(user, "p2p", "rfq", "vendor_quotes", "view")
+    rfq = _get_rfq_or_404(db, rfq_id, user, read_only=True)
+    ensure_rfq_readable(db, rfq, user, allow_cc=True)
     _vq_or_404(db, rfq, vq_id)
     return db.query(RFQAttachment).filter(RFQAttachment.rfq_id == rfq.id, RFQAttachment.vendor_quotation_id == vq_id).all()
 

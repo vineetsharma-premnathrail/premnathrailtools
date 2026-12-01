@@ -64,6 +64,9 @@ from app.modules.p2p.models.p2p_request_notify_user import P2PRequestNotifyUser 
 from app.modules.p2p.models.purchase_order import P2PPurchaseOrder, P2PPurchaseOrderItem
 from app.modules.p2p.models.rfq import RFQ
 from app.modules.p2p.models.rfq_item import RFQItem  # noqa: F401
+from app.modules.p2p.models.rfq_notify_user import RFQNotifyUser  # noqa: F401
+from app.modules.p2p.models.rfq_handoff import RFQVendorHandoff, RFQSharedDocument  # noqa: F401
+from app.modules.p2p.models.rfq_reopen_request import RFQReopenRequest  # noqa: F401
 from app.modules.p2p.models.rfq_attachment import RFQAttachment
 from app.modules.p2p.models.rfq_invite import RFQVendorInvite
 from app.modules.p2p.models.vendor_quotation import VendorQuotation
@@ -262,6 +265,7 @@ from app.modules.main.routes import basis as basis_routes
 from app.modules.main.routes import analytics as analytics_routes
 from app.modules.main.routes import refs as refs_routes
 from app.modules.main.routes import notifications as notifications_routes
+from app.modules.main.routes import home as home_routes
 from app.modules.main.routes import feedback as feedback_routes
 from app.modules.main.routes import modules as modules_routes
 from app.modules.main.routes import presence as presence_routes
@@ -320,6 +324,9 @@ from app.modules.p2p.routes import pre_po_receipts as p2p_pre_po_receipts_routes
 from app.modules.store.routes import pre_po_receipts as store_pre_po_receipts_routes
 from app.modules.p2p.routes import mm_quotations as p2p_mm_quotations_routes
 from app.modules.p2p.routes import rfq_invites as p2p_rfq_invites_routes
+from app.modules.p2p.routes import rfq_handoff as p2p_rfq_handoff_routes
+from app.modules.p2p.routes import po_desk as p2p_po_desk_routes
+from app.modules.p2p.routes import po_terms as p2p_po_terms_routes
 from app.modules.p2p.routes import po_amendments as p2p_po_amendments_routes
 from app.modules.p2p.routes import tally_po_import as p2p_tally_po_import_routes
 from app.modules.p2p.routes import info_records as p2p_info_records_routes
@@ -639,6 +646,9 @@ app.include_router(p2p_pre_po_receipts_routes.router, prefix="/api/v1")
 app.include_router(store_pre_po_receipts_routes.router, prefix="/api/v1")
 app.include_router(p2p_mm_quotations_routes.router, prefix="/api/v1")
 app.include_router(p2p_rfq_invites_routes.router, prefix="/api/v1")
+app.include_router(p2p_rfq_handoff_routes.router, prefix="/api/v1")
+app.include_router(p2p_po_desk_routes.router, prefix="/api/v1")
+app.include_router(p2p_po_terms_routes.router, prefix="/api/v1")  # PO terms pages + Send to vendor (2026-12-01)
 app.include_router(p2p_po_amendments_routes.router, prefix="/api/v1")
 app.include_router(p2p_tally_po_import_routes.router, prefix="/api/v1")
 app.include_router(p2p_info_records_routes.router, prefix="/api/v1")
@@ -789,6 +799,7 @@ app.include_router(crm_quotation_status_routes.router, prefix="/api/v1")
 app.include_router(crm_opportunity_routes.router, prefix="/api/v1")
 app.include_router(crm_library_routes.router, prefix="/api/v1")
 app.include_router(notifications_routes.router, prefix="/api/v1")
+app.include_router(home_routes.router, prefix="/api/v1")
 app.include_router(feedback_routes.router, prefix="/api/v1")
 app.include_router(modules_routes.router, prefix="/api/v1")
 app.include_router(presence_routes.router, prefix="/api/v1")

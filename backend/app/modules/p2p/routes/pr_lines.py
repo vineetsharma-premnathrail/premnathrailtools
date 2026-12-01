@@ -16,7 +16,7 @@ Rules shared by all three:
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func
@@ -29,7 +29,7 @@ from app.db.session import get_db
 from app.modules.main.models.user import User
 from app.modules.organization.models.approval import ApprovalRequest
 from app.modules.p2p import approvals as p2p_approvals
-from app.modules.p2p import po_split
+from app.modules.p2p import po_split, po_terms, rfq_handoff
 from app.modules.p2p.line_progress import LineProgress, _legacy_line_map, line_progress
 from app.modules.p2p.models.goods_receipt import P2PGoodsReceipt
 from app.modules.p2p.models.p2p_request import P2P_ROLE_LABELS, P2PRequest
@@ -52,6 +52,7 @@ from app.modules.p2p.routes.p2p_requests import (
 )
 from app.modules.p2p.schemas.p2p_request import P2PRequestResponse
 from app.modules.p2p.schemas.pr_lines import (
+    DeliveryDatePayload,
     PrTrackerResponse,
     ReassignBuyerPayload,
     ShortClosePayload,
@@ -216,13 +217,22 @@ def reassign_line_buyer(
     head = _who(user)
     now = datetime.now(timezone.utc)
 
-    # 1. The line's new buyer.
-    item.buyer_id = new_buyer.id
-
-    # 2. The old buyer's RFQ line(s) on this requisition are withdrawn, with the reason, not deleted.
+    # The old buyer's RFQ line(s) on this requisition are withdrawn below. A vendor of such an RFQ that is already with
+    # Accounts keeps its awards (the PO desk is working from them): taking the line away is 'Ask to reopen' first.
     rfq_rows = (db.query(RFQItem, RFQ).join(RFQ, RFQ.id == RFQItem.rfq_id)
                 .filter(RFQItem.pr_item_id == item.id, RFQItem.withdrawn_at.is_(None), RFQ.p2p_request_id == pr.id).all())
     moved_rfqs = [(ri, rfq) for ri, rfq in rfq_rows if rfq.source != "before_po" and rfq.buyer_id != new_buyer.id]
+    for _ri, rfq in moved_rfqs:
+        awarded_quotes = {vq_id for (vq_id,) in db.query(VendorQuotationItem.vendor_quotation_id)
+                          .join(VendorQuotation, VendorQuotation.id == VendorQuotationItem.vendor_quotation_id)
+                          .filter(VendorQuotation.rfq_id == rfq.id, VendorQuotationItem.pr_item_id == item.id,
+                                  VendorQuotationItem.awarded_qty > 0).all()}
+        rfq_handoff.ensure_no_live_handoff(db, rfq.id, awarded_quotes, f"move '{item.item_name}' to another buyer")
+
+    # 1. The line's new buyer.
+    item.buyer_id = new_buyer.id
+
+    # 2. The old buyer's RFQ line(s) are withdrawn, with the reason, not deleted.
     why = f"Moved to {names.get(new_buyer.id, new_buyer.email)} by {head}: {reason}"
     for ri, _rfq in moved_rfqs:
         ri.withdrawn_at = now
@@ -258,6 +268,8 @@ def reassign_line_buyer(
                  + (f" Withdrawn from RFQ {', '.join(rfq.rfq_number for _, rfq in moved_rfqs)}." if moved_rfqs else "")
                  + (f" Cleared awards: {'; '.join(cleared)}." if cleared else "")).replace("  ", " "))
     po_split.rollup_pr_status(db, pr, user.id, force=True)
+    for _ri, rfq in moved_rfqs:
+        rfq_handoff.recompute(db, rfq)  # an award taken back puts the RFQ back at Vendor selection
 
     # Bell only: old buyer, new buyer, requester.
     msg = (f"'{item.item_name}' on PR '{pr.p2p_number}' ({moved_qty:g} {item.unit or ''} not yet ordered) was moved from "
@@ -321,6 +333,21 @@ def short_close_line(
 
     now = datetime.now(timezone.utc)
     new_buy = round(prog.buy_qty - qty, 6)
+    # Awards that would be trimmed belong to vendors; one already with Accounts keeps its awards (Ask to reopen first).
+    probe = (db.query(VendorQuotationItem, VendorQuotation)
+             .join(VendorQuotation, VendorQuotation.id == VendorQuotationItem.vendor_quotation_id)
+             .filter(VendorQuotation.p2p_request_id == pr.id, VendorQuotationItem.pr_item_id == item.id,
+                     VendorQuotationItem.awarded_qty > 0).order_by(VendorQuotationItem.id.desc()).all())
+    over = round(sum(v.awarded_qty or 0.0 for v, _ in probe) - new_buy, 6)
+    if over > _EPS:
+        placed = _live_po_qty_by_vqi(db, [v.id for v, _ in probe])
+        for vqi, vq in probe:
+            if over <= _EPS:
+                break
+            can_cut = min(over, (vqi.awarded_qty or 0.0) - placed.get(vqi.id, 0.0))
+            if can_cut > _EPS:
+                rfq_handoff.ensure_no_live_handoff(db, vq.rfq_id, [vq.id], f"short-close '{item.item_name}'")
+                over = round(over - can_cut, 6)
     item.short_closed_qty = round((item.short_closed_qty or 0.0) + qty, 6)
     item.short_closed_reason = f"{item.short_closed_reason}; {reason}" if item.short_closed_reason else reason
     item.short_closed_by_id = user.id
@@ -328,6 +355,7 @@ def short_close_line(
 
     # Awards above what is still to buy are trimmed (never below what is already on a PO).
     trimmed: list[str] = []
+    trimmed_rfqs: set[int] = set()
     vqis = (db.query(VendorQuotationItem, VendorQuotation)
             .join(VendorQuotation, VendorQuotation.id == VendorQuotationItem.vendor_quotation_id)
             .filter(VendorQuotation.p2p_request_id == pr.id, VendorQuotationItem.pr_item_id == item.id,
@@ -348,6 +376,7 @@ def short_close_line(
                 vqi.award_reason = None
             excess = round(excess - cut, 6)
             trimmed.append(f"{cut:g} less awarded to {vq.vendor_name}")
+            trimmed_rfqs.add(vq.rfq_id)
             _write_audit(db, pr.id, "award_trimmed", user,
                          summary=f"The award of '{item.item_name}' to {vq.vendor_name} was reduced by {cut:g} because {qty:g} "
                                  f"{item.unit or ''} was short-closed. {reason}".replace("  ", " "))
@@ -359,6 +388,10 @@ def short_close_line(
                  f"{new_buy:g} left to buy): {reason}" + (f" Awards adjusted: {'; '.join(trimmed)}." if trimmed else "")).replace("  ", " "))
     old_status = pr.status
     po_split.rollup_pr_status(db, pr, user.id, force=True)
+    for rfq_id in trimmed_rfqs:
+        rfq_row = db.get(RFQ, rfq_id)
+        if rfq_row is not None:
+            rfq_handoff.recompute(db, rfq_row)
     auto_closed = pr.status == "closed" and old_status != "closed"
 
     msg = (f"{qty:g} {item.unit or ''} of '{item.item_name}' on your PR '{pr.p2p_number}' will not be purchased "
@@ -373,6 +406,87 @@ def short_close_line(
     db.commit()
     db.refresh(pr)
     return _to_response(db, pr, user=user)
+
+
+# ── Delivery date (owner, 2026-12-01) ─────────────────────────────────────
+# The PO's delivery date shows on every line of the requisition. Once it has passed and goods are still awaited,
+# the PO's buyer (or the Purchase head) sets the new date the vendor gives, with a reason; no approval, but the old
+# date, new date, reason and who changed it go into the requisition history and the requester is told.
+_AWAITED_STAGES = ("with_vendor", "partly_received")
+
+
+def _late_days(po: P2PPurchaseOrder, stage: str) -> int:
+    if stage not in _AWAITED_STAGES or not po.expected_delivery:
+        return 0
+    return max((date.today() - po.expected_delivery).days, 0)
+
+
+def _po_buyer(po: P2PPurchaseOrder, rfq_buyer: dict) -> int | None:
+    return (rfq_buyer.get(po.rfq_id) if po.rfq_id else None) or po.created_by_id
+
+
+def _may_redate(user: User, po: P2PPurchaseOrder, stage: str, rfq_buyer: dict) -> bool:
+    if _late_days(po, stage) <= 0:
+        return False
+    head = user.role == "admin" or can_feature(user, "p2p", "purchase_requisitions", "all_lines", "edit")
+    return head or user.id == _po_buyer(po, rfq_buyer)
+
+
+def _redate_gate(user: User = Depends(_requester_or_purchase)) -> User:
+    """Requisition access; the PO's buyer / Purchase head rule, the overdue check and the data scope are inside."""
+    return user
+
+
+@router.post("/{pr_id}/pos/{po_id}/delivery-date")
+def change_delivery_date(
+    pr_id: int,
+    po_id: int,
+    payload: DeliveryDatePayload,
+    db: Session = Depends(get_db),
+    user: User = Depends(_redate_gate),
+):
+    ensure_tab_action(user, "p2p", "purchase_requisitions", "view")
+    pr = _get_pr_or_404(db, pr_id, user=user)  # data scope
+    po = db.get(P2PPurchaseOrder, po_id)
+    item_ids = [i.id for i in pr.items]
+    on_pr = po is not None and (po.p2p_request_id == pr.id or (item_ids and db.query(P2PPurchaseOrderItem.id).filter(
+        P2PPurchaseOrderItem.purchase_order_id == po.id, P2PPurchaseOrderItem.pr_item_id.in_(item_ids)).first() is not None))
+    if not on_pr:
+        raise HTTPException(status_code=404, detail=f"That purchase order is not on {pr.p2p_number}. Refresh the page.")
+    info = load_infos(db, [po]).get(po.id)
+    stage = info.stage if info is not None else "draft"
+    rfq_buyer = {po.rfq_id: b or c for b, c in db.query(RFQ.buyer_id, RFQ.created_by_id).filter(RFQ.id == po.rfq_id).all()} if po.rfq_id else {}
+    if stage not in _AWAITED_STAGES:
+        raise HTTPException(status_code=409, detail=(
+            f"PO {po.po_number} is {STAGES.get(stage, stage).lower()}, so its delivery date can't be changed here - "
+            "only a PO that is with the vendor (goods still awaited) can be re-dated."))
+    if not po.expected_delivery or po.expected_delivery >= date.today():
+        when = po.expected_delivery.strftime("%d/%m/%Y") if po.expected_delivery else "not set"
+        raise HTTPException(status_code=409, detail=(
+            f"PO {po.po_number}'s delivery date ({when}) has not passed yet. It can be changed here once it is overdue; "
+            "before that, change it with a PO amendment."))
+    if not _may_redate(user, po, stage, rfq_buyer):
+        buyer = _names(db, [_po_buyer(po, rfq_buyer)]).get(_po_buyer(po, rfq_buyer) or 0, "the PO's buyer")
+        raise HTTPException(status_code=403, detail=(
+            f"Only {buyer} (the buyer of PO {po.po_number}) or the Purchase head can change its delivery date. Ask them to update it."))
+    if payload.expected_delivery < date.today():
+        raise HTTPException(status_code=422, detail="The new delivery date is in the past. Enter today or a later date - the date the vendor now promises.")
+    reason = _clean_reason(payload.reason, "changing the delivery date")
+    old = po.expected_delivery
+    po.expected_delivery = payload.expected_delivery
+    # Lines that carried the old (passed) date move with it; a line with its own later date keeps it.
+    for li in db.query(P2PPurchaseOrderItem).filter(P2PPurchaseOrderItem.purchase_order_id == po.id).all():
+        if li.delivery_date is None or li.delivery_date <= old:
+            li.delivery_date = payload.expected_delivery
+    new_txt, old_txt = payload.expected_delivery.strftime("%d/%m/%Y"), old.strftime("%d/%m/%Y")
+    _write_audit(db, pr.id, "po_delivery_redated", user,
+                 summary=f"{_who(user)} changed the delivery date of PO {po.po_number} from {old_txt} to {new_txt}: {reason}")
+    if pr.requested_by_id and pr.requested_by_id != user.id:
+        _bell(db, [pr.requested_by_id], actor=user, title="New delivery date for your requisition",
+              message=f"PO {po.po_number} on your PR '{pr.p2p_number}' is now expected on {new_txt} (was {old_txt}). Reason: {reason}",
+              notification_type="p2p_po_delivery_redated", pr=pr)
+    db.commit()
+    return {"po_id": po.id, "expected_delivery": po.expected_delivery.isoformat()}
 
 
 # ── Tracker ──────────────────────────────────────────────────────────────
@@ -567,7 +681,10 @@ def get_tracker(
             po_out.append(TrackerPo(
                 po_id=po.id, po_number=po.po_number, vendor_name=po.vendor_name if sees_po(po) else None,
                 quantity=sum(x.quantity or 0.0 for x in po_items), stage=stage, stage_label=STAGES.get(stage, stage),
-                expected_delivery=po.expected_delivery, approval=po_approval(po), grns=grns))
+                expected_delivery=po.expected_delivery, late_days=_late_days(po, stage), can_change_delivery=_may_redate(user, po, stage, rfq_buyer),
+                can_work_terms=po_terms.may_edit(user, po, _po_buyer(po, rfq_buyer)), has_document=po_terms.has_document(po),
+                approved=po_terms.is_approved(stage), sent_to_vendor_at=po.sent_to_vendor_at,
+                approval=po_approval(po), grns=grns))
         buyer_id = po_split.effective_buyer_id(it, pr)
         lines.append(TrackerLine(
             pr_item_id=it.id, item_code=it.item_code, item_name=it.item_name, unit=it.unit, quantity=it.quantity or 0.0,

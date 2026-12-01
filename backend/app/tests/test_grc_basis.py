@@ -71,6 +71,15 @@ def test_sod_conflict_detection():
     assert [x["rule_id"] for x in c] == ["SOD-03"] and c[0]["risk"] == "high"
 
 
+def test_sod_02_covers_the_accounts_po_upload():
+    """Accounts makes POs through Procurement > Purchase Orders > Create (Upload PO), so holding it together with Post / approve GRN is the
+    SOD-02 conflict; there is no separate PO Desk permission any more."""
+    c = conflicts_in({"p2p:purchase_orders:create", "store:grn:create"})
+    assert [x["rule_id"] for x in c] == ["SOD-02"]
+    assert conflicts_in({"p2p:purchase_orders:view", "store:grn:create"}) == []
+    assert not [p for r in SOD_RULES for p in (*r.side_a, *r.side_b) if p.startswith("p2p:po_desk")]
+
+
 def test_assigning_high_risk_role_needs_mitigation_reason(client, db):
     admin = _user(db, "admin@premnathrail.com", role="admin")
     target = _user(db, "clerk@premnathrail.com")

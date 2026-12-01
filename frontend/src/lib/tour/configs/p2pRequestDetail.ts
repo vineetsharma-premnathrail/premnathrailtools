@@ -25,9 +25,14 @@ const config: TourConfig = {
       purpose: 'Returns to the Purchase Requisitions list.',
     },
     {
+      target: 'pr-detail-tabs',
+      title: 'Sections',
+      purpose: 'The requisition is split into tabs: Details, Approval, Items, Procurement (RFQs, POs, goods received), Attachments and History. Click a tab to see that part. A tab with nothing in it is not shown.',
+    },
+    {
       target: 'pr-detail-request-info',
       title: 'Request Details',
-      purpose: 'Department, requester, request/required dates, requirement type, priority, assigned buyer, and remarks — everything entered when this requisition was raised.',
+      purpose: 'Purpose, what it is charged to, requester, buyer, request and required dates, and remarks — everything entered when this requisition was raised.',
     },
     {
       target: 'pr-detail-tracker',

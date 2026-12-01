@@ -1,0 +1,56 @@
+GET	/api/v1/pm-ongoing/departments/{department_id}/people	FIXED	added _require_task_participant + role assign-rule filter (_pickable)
+DELETE	/api/v1/pm-ongoing/files/{document_id}	OK-INTERNAL	uploader or admin only; task_files.delete feature for project-workspace roles; closed tasks keep files
+GET	/api/v1/pm-ongoing/files/{document_id}/content	OK-INTERNAL	_require_see (+ _require_sees_task for sub-task files); task_files.export feature for project-workspace roles
+GET	/api/v1/pm-ongoing/my	SELF-SERVICE	returns only milestones the caller owns, holds a sub-task on, or created; no other user's data
+GET	/api/v1/pm-ongoing/people	FIXED	added _require_task_participant (PM role/management/head/PM/owner/creator/holder) + role assign-rule filter (_pickable)
+DELETE	/api/v1/pm-ongoing/subtasks/{subtask_id}	OK-INTERNAL	creator or task holder; tasks.delete|task_checklist.delete feature for project-workspace roles
+PATCH	/api/v1/pm-ongoing/subtasks/{subtask_id}	OK-INTERNAL	creator (assignee/collaborator: status only); tasks.edit feature for project-workspace roles; assign-to rule
+GET	/api/v1/pm-ongoing/subtasks/{subtask_id}/activity	OK-INTERNAL	_require_see + _require_sees_task (creator/assignee/collaborator); feature views for project-workspace roles
+POST	/api/v1/pm-ongoing/subtasks/{subtask_id}/files	OK-INTERNAL	_require_sees_task + _require_writer; task_files.create feature
+POST	/api/v1/pm-ongoing/subtasks/{subtask_id}/remarks	OK-INTERNAL	_require_sees_task + _require_writer; task_comments.create feature
+POST	/api/v1/pm-ongoing/subtasks/{subtask_id}/status	OK-INTERNAL	holder/owner/can_manage; tasks.edit|task_checklist.edit feature for project-workspace roles
+POST	/api/v1/pm-ongoing/subtasks/{subtask_id}/subtasks	OK-INTERNAL	task holder/owner/can_manage; task_checklist.create feature for project-workspace roles
+GET	/api/v1/pm-ongoing/tasks/{task_id}	OK-INTERNAL	record role (owner, sub-task holder, creator, can_manage) else 403
+GET	/api/v1/pm-ongoing/tasks/{task_id}/activity	OK-INTERNAL	_require_see (owner/holder/creator/manage); task_comments/files/log view features for project-workspace roles
+POST	/api/v1/pm-ongoing/tasks/{task_id}/files	OK-INTERNAL	_require_writer; task_files.create feature for project-workspace roles
+POST	/api/v1/pm-ongoing/tasks/{task_id}/remarks	OK-INTERNAL	_require_writer (manage/owner/holder); task_comments.create feature for project-workspace roles
+POST	/api/v1/pm-ongoing/tasks/{task_id}/status	OK-INTERNAL	owner/PM for start|done, creator for reopen|cancel; milestone_status feature action for project-workspace roles
+POST	/api/v1/pm-ongoing/tasks/{task_id}/subtasks	OK-INTERNAL	owner or can_manage; tasks.create feature for project-workspace roles; assign-to rule
+GET	/api/v1/pm-work/department/milestones	OK-INTERNAL	_work_access(department_work,view); apply_scope + head-of-department check (_scoped_department_ids)
+GET	/api/v1/pm-work/department/projects	OK-INTERNAL	_work_access(my_tasks|department_work,view); rows from _my_milestones: apply_scope + lead/member role
+GET	/api/v1/pm-work/department/tasks	OK-INTERNAL	_work_access(department_work,view); only WBS the caller leads (apply_scope)
+GET	/api/v1/pm-work/department/workload	OK-INTERNAL	_work_access(department_work,view); built on department_tasks (scoped)
+GET	/api/v1/pm-work/departments/{department_id}/people	OK-INTERNAL	_work_access(department_work,view); admin/management, head of that department or its WBS lead only; assign-to rule filter
+DELETE	/api/v1/pm-work/files/{document_id}	FIXED	added ensure_can_delete(projects:documents:delete + uploader) for project-level documents; task/WBS/chat files keep _work_access(edit) + _require_view_doc + uploader/admin
+GET	/api/v1/pm-work/files/{document_id}/content	OK-INTERNAL	_work_access(my_tasks|department_work,view); _require_view_doc: parent WBS/task/chat in scope + role, or Documents view + project scope
+GET	/api/v1/pm-work/me	OK-INTERNAL	_work_access(my_tasks|department_work,view); returns only the caller's own counts and the departments they head
+GET	/api/v1/pm-work/milestones/{milestone_id}	OK-INTERNAL	_work_access(my_tasks|department_work,view); ensure_in_scope(WBS) + _require_view_milestone role
+GET	/api/v1/pm-work/milestones/{milestone_id}/breakdown	OK-INTERNAL	_work_access(department_work,view); ensure_in_scope(WBS) + lead/manage role only
+POST	/api/v1/pm-work/milestones/{milestone_id}/files	OK-INTERNAL	_work_access(department_work,edit); ensure_in_scope(WBS) + require_head
+GET	/api/v1/pm-work/milestones/{milestone_id}/messages	OK-INTERNAL	_work_access(my_tasks|department_work,view); ensure_in_scope(WBS) + _require_view_milestone
+POST	/api/v1/pm-work/milestones/{milestone_id}/messages	OK-INTERNAL	_work_access(my_tasks|department_work,edit); ensure_in_scope(WBS) + _require_view_milestone
+POST	/api/v1/pm-work/milestones/{milestone_id}/my-tasks	OK-INTERNAL	_work_access(my_tasks,edit); ensure_in_scope(WBS) + caller must be on the WBS team or lead
+POST	/api/v1/pm-work/milestones/{milestone_id}/submit	OK-INTERNAL	_work_access(department_work,edit); ensure_in_scope(WBS) + require_head; acceptance goes through the central approval engine
+POST	/api/v1/pm-work/milestones/{milestone_id}/tasks	OK-INTERNAL	_work_access(department_work,edit); ensure_in_scope(WBS) + require_head + project active
+PUT	/api/v1/pm-work/milestones/{milestone_id}/team	OK-INTERNAL	_work_access(department_work,edit); ensure_in_scope(WBS) + lead or can_manage
+GET	/api/v1/pm-work/my-tasks	OK-INTERNAL	_work_access(my_tasks,view); lists only tasks assigned to the caller
+DELETE	/api/v1/pm-work/subtasks/{subtask_id}	OK-INTERNAL	_work_access(my_tasks,edit); ensure_in_scope(parent task) + assignee only
+PATCH	/api/v1/pm-work/subtasks/{subtask_id}	OK-INTERNAL	_work_access(my_tasks,edit); ensure_in_scope(parent task) + assignee only
+DELETE	/api/v1/pm-work/tasks/{task_id}	OK-INTERNAL	_work_access(department_work,edit); ensure_in_scope(task) + require_head
+GET	/api/v1/pm-work/tasks/{task_id}	OK-INTERNAL	_work_access(my_tasks|department_work,view); ensure_in_scope(task) + _require_view_task (assignee/lead/manage/mentioned)
+PATCH	/api/v1/pm-work/tasks/{task_id}	OK-INTERNAL	_work_access(department_work,edit); ensure_in_scope(task) + require_head
+POST	/api/v1/pm-work/tasks/{task_id}/block	OK-INTERNAL	_work_access(my_tasks,edit); ensure_in_scope(task) + assignee only
+POST	/api/v1/pm-work/tasks/{task_id}/cancel	OK-INTERNAL	_work_access(department_work,edit); ensure_in_scope(task) + require_head
+POST	/api/v1/pm-work/tasks/{task_id}/comments	OK-INTERNAL	_work_access(my_tasks|department_work,edit); ensure_in_scope(task) + _require_view_task
+POST	/api/v1/pm-work/tasks/{task_id}/complete	OK-INTERNAL	_work_access(my_tasks,edit); ensure_in_scope(task) + assignee only
+POST	/api/v1/pm-work/tasks/{task_id}/files	OK-INTERNAL	_work_access(my_tasks|department_work,edit); ensure_in_scope(task) + _require_view_task
+POST	/api/v1/pm-work/tasks/{task_id}/reopen	OK-INTERNAL	_work_access(department_work,edit); ensure_in_scope(task) + require_head
+POST	/api/v1/pm-work/tasks/{task_id}/start	OK-INTERNAL	_work_access(my_tasks,edit); ensure_in_scope(task) + assignee only
+POST	/api/v1/pm-work/tasks/{task_id}/subtasks	OK-INTERNAL	_work_access(my_tasks,edit); ensure_in_scope(task) + assignee only
+POST	/api/v1/pm-work/tasks/{task_id}/time	OK-INTERNAL	_work_access(my_tasks,edit); ensure_in_scope(task) + assignee only (own time)
+POST	/api/v1/pm-work/tasks/{task_id}/unblock	OK-INTERNAL	_work_access(my_tasks|department_work,edit); ensure_in_scope(task) + assignee or require_head
+DELETE	/api/v1/pm-work/time/{log_id}	OK-INTERNAL	_work_access(my_tasks,edit); own entry or admin + ensure_in_scope(task)
+GET	/api/v1/projects/{project_id}/project-tasks	OK-INTERNAL	require_feature_action(projects overview.milestones view) + _project_or_404 ensure_in_scope
+POST	/api/v1/projects/{project_id}/project-tasks	OK-INTERNAL	require_feature_action(projects overview.milestones create) + _project_or_404 ensure_in_scope + wf.require_manage
+DELETE	/api/v1/projects/{project_id}/project-tasks/{task_id}	OK-INTERNAL	require_feature_action(projects overview.milestones delete) + _project_or_404 ensure_in_scope + creator rule
+PATCH	/api/v1/projects/{project_id}/project-tasks/{task_id}	OK-INTERNAL	require_feature_action(projects overview.milestones edit) + _project_or_404 ensure_in_scope + creator rule

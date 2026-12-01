@@ -46,6 +46,8 @@ class P2PPurchaseOrderItemResponse(BaseModel):
     # Draft POs only: the least the line may be ordered for = what its requisition
     # still asks for, less other live POs of the same line (it can only be raised).
     min_quantity: float | None = None
+    # Quantity written off when the PO was closed short (Close PO at the PO desk); 0 otherwise.
+    closed_short_qty: float = 0
 
     @model_validator(mode="wrap")
     @classmethod
@@ -154,6 +156,25 @@ class P2PPurchaseOrderResponse(BaseModel):
     model_config = {"from_attributes": True}
     lock_version: int | None = None  # SM12 optimistic lock — echo back as X-Lock-Version
 
+    @model_validator(mode="wrap")
+    @classmethod
+    def _fill_desk_names(cls, data, handler):
+        """released_to_store_by_name / closed_by_name from the user rows (any route building this response). One small query,
+        and only for a PO that was moved to the store or closed - a list of such POs pays one query each; a plain PO none."""
+        obj = handler(data)
+        if not isinstance(data, BaseModel) and hasattr(data, "released_to_store_by_id"):
+            ids = {i for i in (data.released_to_store_by_id, data.closed_by_id) if i}
+            if ids:
+                from sqlalchemy.orm import object_session
+
+                from app.modules.main.models.user import User
+                db = object_session(data)
+                if db is not None:
+                    names = {u.id: (u.name or u.email) for u in db.query(User).filter(User.id.in_(ids)).all()}
+                    obj.released_to_store_by_name = names.get(data.released_to_store_by_id)
+                    obj.closed_by_name = names.get(data.closed_by_id)
+        return obj
+
     id: int
     po_number: str
     p2p_request_id: int | None = None
@@ -182,6 +203,16 @@ class P2PPurchaseOrderResponse(BaseModel):
     created_at: datetime | None = None
     updated_at: datetime | None = None
     items: list[P2PPurchaseOrderItemResponse] = Field(default_factory=list)
+    # PO desk (Accounts, 2026-11-26): a PO the PO desk uploaded reaches the store only after "Move to GRN";
+    # "Close PO" writes the unreceived balance off (closed_short_qty on its lines).
+    store_release_required: bool = False
+    released_to_store_at: datetime | None = None
+    released_to_store_by_id: int | None = None
+    released_to_store_by_name: str | None = None
+    closed_at: datetime | None = None
+    closed_by_id: int | None = None
+    closed_by_name: str | None = None
+    close_reason: str | None = None
 
     document_filename: str | None = None
     document_content_type: str | None = None

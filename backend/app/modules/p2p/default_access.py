@@ -87,14 +87,16 @@ PURCHASER = [
     *_feat("rfq", "comparison", "view", "export"),
     *_feat("rfq", "award", "view", "edit"),
     *_feat("rfq", "prices", "view"),
-    *_tab("purchase_orders", "view", "create", "edit", "submit", "export", "print"),
-    *_feat("purchase_orders", "po_document", "view", "create"),
+    # Purchase Orders are view-only for buyers since 2026-11-27 (owner): Accounts makes the PO (see PO_DESK below), buyers send the
+    # awarded vendors to Accounts from the RFQ and follow the PO here.
+    *_tab("purchase_orders", "view", "export", "print"),
+    *_feat("purchase_orders", "po_document", "view"),
     *_feat("purchase_orders", "prices", "view"),
     *_feat("purchase_orders", "history", "view"),
-    *_feat("purchase_orders", "amendments", "view", "create"),
-    *_feat("purchase_orders", "delivery_costs", "view", "create", "edit"),
+    *_feat("purchase_orders", "amendments", "view"),
+    *_feat("purchase_orders", "delivery_costs", "view"),
     *_feat("purchase_orders", "service_entries", "view"),
-    *_feat("purchase_orders", "link_item", "view", "edit"),
+    *_feat("purchase_orders", "link_item", "view"),
     *_tab("vendors", "view", "create", "edit", "export"),
     *_feat("vendors", "documents", "view", "create"),
     *_feat("vendors", "catalog", "view", "create", "edit", "export"),
@@ -236,3 +238,61 @@ def apply_default_procurement_access(conn) -> dict:
     for key in WORKFLOWS:
         _set_workflow(conn, key)
     return {"roles": ids, "added": added}
+
+
+# ---------------------------------------------------------------------------------------------
+# Accounts (makes the PO) - added 2026-11-26 with Send to Accounts; since 2026-11-27 it works inside Procurement >
+# Purchase Orders (there is no separate PO Desk permission any more). Insert-if-absent only: unlike the four roles
+# above, an existing Accounts role or "p2p.rfq_reopen" workflow was edited by the admin and is never overwritten.
+# ---------------------------------------------------------------------------------------------
+PO_DESK_ROLE_NAME = "Accounts - Purchase Orders"
+PO_DESK_ROLE_OLD_NAME = "PO Desk (Accounts)"  # the name it was first seeded under (a database that already has it keeps it)
+PO_DESK_ROLE_DESCRIPTION = ("Accounts staff who receive awarded vendors from Purchase, upload the Tally PO, "
+                            "move approved POs to the store and close POs short (Procurement > Purchase Orders).")
+PO_DESK = [
+    # create = papers check + Upload PO, edit = Move to GRN + Close PO
+    *_tab("purchase_orders", "view", "create", "edit", "submit"),
+    *_feat("purchase_orders", "documents", "view"),
+    *_feat("purchase_orders", "po_document", "view", "create"),
+    *_feat("purchase_orders", "prices", "view"),
+    *_feat("purchase_orders", "history", "view"),
+    "store:grn:view",  # the PO page's Receipts tab lists the goods receipts of the PO (routes/goods_receipts.py)
+    *_tab("rfq", "view"),
+    *_feat("rfq", "comparison", "view"),
+    *_feat("rfq", "prices", "view"),
+    *_tab("vendors", "view"),
+    *_feat("vendors", "documents", "view"),
+]
+RFQ_REOPEN_KEY = "p2p.rfq_reopen"
+RFQ_REOPEN_NAME = "RFQ reopen after Send to Accounts"
+# name, approver rule, rule_config, skip_if_no_approver. The engine context supplies the two fields
+# (empty = the requester is that party, so the stage is skipped as their own agreement).
+RFQ_REOPEN_STAGES = [
+    ("Accounts users (make the PO)", "record_field", {"field": "po_desk_user_ids"}, True),
+    ("RFQ buyer", "record_field", {"field": "rfq_buyer_id"}, True),
+]
+
+
+def apply_po_desk_defaults(conn) -> dict:
+    """Create the "Accounts - Purchase Orders" role (no members) and the p2p.rfq_reopen workflow when absent.
+    Idempotent; an existing role or workflow is left exactly as the admin has it."""
+    created = {"role": False, "workflow": False}
+    role_id = conn.execute(sa.select(_roles.c.id).where(
+        sa.func.lower(_roles.c.name).in_([PO_DESK_ROLE_NAME.lower(), PO_DESK_ROLE_OLD_NAME.lower()]))).scalar()
+    if role_id is None:
+        conn.execute(sa.insert(_roles).values(
+            name=PO_DESK_ROLE_NAME, description=PO_DESK_ROLE_DESCRIPTION, permissions=list(PO_DESK),
+            data_scopes={P: "assigned"}, is_system=False, is_default=False, is_active=True))
+        created["role"] = True
+
+    wf_id = conn.execute(sa.select(_wf.c.id).where(_wf.c.key == RFQ_REOPEN_KEY)).scalar()
+    if wf_id is None:
+        wf_id = conn.execute(sa.insert(_wf).values(
+            key=RFQ_REOPEN_KEY, module_key=P, name=RFQ_REOPEN_NAME, is_active=True, allow_self_approval=False,
+            distinct_approvers=False, require_permission=False).returning(_wf.c.id)).scalar_one()
+        conn.execute(sa.insert(_stages), [
+            {"workflow_id": wf_id, "sequence": i + 1, "name": s_name, "approver_rule": rule, "rule_config": cfg,
+             "approval_mode": "any", "conditions": [], "skip_if_no_approver": skip, "escalation_config": {}}
+            for i, (s_name, rule, cfg, skip) in enumerate(RFQ_REOPEN_STAGES)])
+        created["workflow"] = True
+    return created

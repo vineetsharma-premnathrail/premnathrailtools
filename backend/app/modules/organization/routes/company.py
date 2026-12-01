@@ -215,6 +215,13 @@ async def set_partners(payload: PartnersUpdate, background_tasks: BackgroundTask
                              "Final approvals, escalations and signatories follow the new list.",
                      entity_type="company", entity_id=company.id if company else None, actor=user)
     db.commit()
+    if added or removed:
+        # Security alert to the admin and every Partner (the new list), names only.
+        from app.core.events.security_alerts import USER_ACCESS, alert_security
+
+        alert_security(db, USER_ACCESS, "Company Partners changed",
+                       f"{user.name or user.email} {' and '.join(parts)} as Partner (the top approval level).",
+                       link="/dashboard/organization/info", actor=user, extra_recipients=removed)
     return _partner_rows(db)
 
 

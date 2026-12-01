@@ -52,7 +52,8 @@ def test_groups_same_name_similar_name_gstin_and_pan(db):
 def test_endpoint_needs_vendor_read_access(client, db):
     _v(db, "V010", "Delta Castings")
     _v(db, "V011", "Delta Castings Pvt Ltd")
-    reader = make_user(db, "dup.reader@premnathrail.com", assigned_apps=("purchase",))
+    # Phase 5 (every gate locked): the Vendors tab's View decides - the Purchase desk lookup alone no longer opens it.
+    reader = make_user(db, "dup.reader@premnathrail.com", assigned_apps=("p2p",))
     r = client.get(URL, headers=auth_header(reader))
     assert r.status_code == 200, r.text
     body = r.json()

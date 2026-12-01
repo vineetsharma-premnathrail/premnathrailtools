@@ -43,7 +43,8 @@ def register_event(module: str, key: str, label: str, trigger: str, access: tupl
     access: (tab, action) or (tab, feature, action) — what a member must hold
     to receive it (they must be able to act on / open what it is about).
     kind: "approval" | "assignment" | "reminder" | "info" — shown in the role
-    editor so admins see which events need action."""
+    editor so admins see which events need action. (A direct notification may
+    also be kind "security": always delivered by bell and Teams, never silenced.)"""
     assert module in MODULES, module
     assert "." not in key and key, key
     if len(access) == 2:

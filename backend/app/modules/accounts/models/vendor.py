@@ -1,6 +1,6 @@
 from __future__ import annotations
 from datetime import date, datetime
-from sqlalchemy import Date, DateTime, String, Integer, ForeignKey, Text, event, func, select
+from sqlalchemy import JSON, Date, DateTime, String, Integer, ForeignKey, Text, event, func, select
 from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base
 from app.db.mixins import TimestampMixin
@@ -36,6 +36,11 @@ class Vendor(Base, TimestampMixin):
     contact_name: Mapped[str | None] = mapped_column(String(150), nullable=True)
     contact_phone: Mapped[str | None] = mapped_column(String(30), nullable=True)
     contact_email: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    # Every contact person of the vendor (owner, 2026-12-01), each with several phones and emails:
+    # [{"name", "designation", "phones": [...], "emails": [...]}]. The first one is the main contact and is copied into
+    # contact_name / contact_phone / contact_email above, which RFQ / PO mails, exports and Finance keep reading.
+    # NULL = a vendor saved before this field (its contact_* columns are its only contact). See services/vendor_contacts.py.
+    contacts: Mapped[list | None] = mapped_column(JSON, nullable=True)
 
     bank_name: Mapped[str | None] = mapped_column(String(150), nullable=True)
     bank_account_no: Mapped[str | None] = mapped_column(String(50), nullable=True)
@@ -130,3 +135,15 @@ def _gstin_unique_on_update(_mapper, connection, target: "Vendor") -> None:
     hist = inspect(target).attrs.gstin.history
     old = hist.deleted[0] if hist.deleted else None
     _ensure_gstin_free(connection, target, changed=hist.has_changes() and _gstin_key(old) != _gstin_key(target.gstin))
+
+
+# Finance › Vendors and the Excel import still write contact_name / contact_phone / contact_email only: keep the first
+# entry of `contacts` in step with them so the two never disagree.
+@event.listens_for(Vendor, "before_update")
+def _contacts_follow_main_contact(_mapper, _connection, target: "Vendor") -> None:
+    from sqlalchemy import inspect
+    from app.modules.accounts.services.vendor_contacts import main_contact_changed_alone
+    state = inspect(target)
+    legacy = any(state.attrs[k].history.has_changes() for k in ("contact_name", "contact_phone", "contact_email"))
+    if legacy and not state.attrs.contacts.history.has_changes():
+        main_contact_changed_alone(target)
