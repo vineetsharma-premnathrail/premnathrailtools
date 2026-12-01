@@ -217,21 +217,17 @@ export default function MyLinesPage() {
       )}
       {notice && <div role="status" style={okBox}>{notice}</div>}
 
-      {/* Stage chips with counts: click one to filter, click it again to clear. */}
+      {/* Only the All count (owner, 2026-12-01): the per-stage chips (Waiting for stock check, RFQ not sent, ...)
+          were removed; each line still shows its stage in the table. */}
       <div data-tour="my-lines-stages" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
         <button type="button" onClick={() => { setState(''); setSkip(0) }} style={chipBtnStyle(!state)}>All {countTotal}</button>
-        {STATE_ORDER.filter((s) => counts[s] || state === s).map((s) => (
-          <button key={s} type="button" onClick={() => { setState(state === s ? '' : s); setSkip(0) }} style={chipBtnStyle(state === s)} aria-pressed={state === s}>
-            {STATE_LABEL[s] || s} {counts[s] ?? 0}
-          </button>
-        ))}
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16, flexWrap: 'wrap' }}>
         <button type="button" data-tour="my-lines-urgent" onClick={() => { setUrgentOnly(!urgentOnly); setSkip(0) }} aria-pressed={urgentOnly} style={chipBtnStyle(urgentOnly)}>Urgent only</button>
         <button type="button" data-tour="my-lines-overdue" onClick={() => { setOverdueOnly(!overdueOnly); setSkip(0) }} aria-pressed={overdueOnly} style={chipBtnStyle(overdueOnly)}
           title="Open lines whose requisition is past its required date">Overdue</button>
-        {(urgentOnly || overdueOnly) && <span style={{ fontSize: 12, color: TEXT.muted }}>Stage counts above are for {[urgentOnly && 'urgent', overdueOnly && 'overdue'].filter(Boolean).join(' and ')} lines only.</span>}
+        {(urgentOnly || overdueOnly) && <span style={{ fontSize: 12, color: TEXT.muted }}>The count above is for {[urgentOnly && 'urgent', overdueOnly && 'overdue'].filter(Boolean).join(' and ')} lines only.</span>}
         <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
           <input value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search lines" data-tour="my-lines-search"
             placeholder="PR no., item code or name, project..." style={{ ...inputStyle, width: 280, maxWidth: '100%' }} />
