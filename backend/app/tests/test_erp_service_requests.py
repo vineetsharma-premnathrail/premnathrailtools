@@ -331,7 +331,16 @@ def test_attachments_require_sharepoint_config(client, db, monkeypatch):
     assert response.status_code == 503
 
 
-def test_creator_engineer_can_upload_attachment(client, db):
+def test_creator_engineer_can_upload_attachment(client, db, monkeypatch):
+    # No real SharePoint call (CI has no Graph credentials): a configured site and a stand-in upload.
+    from app.core.config import settings
+    from app.modules.erp.routes import service_requests as sr_routes
+
+    async def fake_upload(site_id, folder_path, f):
+        return {"name": f.filename, "size": 21, "path": f"{folder_path}/{f.filename}", "webUrl": None}
+    monkeypatch.setattr(settings, "SHAREPOINT_SITE_ID", "test-site")
+    monkeypatch.setattr(sr_routes, "upload_file_to_sharepoint", fake_upload)
+
     user = make_user(db, "erp12b@premnathrail.com", erp_permissions=["sr_create"])
     project = make_project(db, "SN-SR-010B")
     sr = client.post(

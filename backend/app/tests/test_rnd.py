@@ -9,6 +9,10 @@ The tools themselves do no DB access — every route requires only
 `require_app_access("rnd")`. History is the only part that touches the
 database, and is shared across all seven tools via `tool_name`.
 """
+import shutil
+
+import pytest
+
 from app.modules.main.models.user import User
 from app.modules.rnd.models.calculation_history import CalculationHistory
 from app.auth.jwt_handler import create_access_token
@@ -76,6 +80,8 @@ def test_braking_calculate_returns_rows_and_summary(client, db):
     assert "gbr" in body and "max_force" in body
 
 
+# The PDF needs a LaTeX compiler: the production image installs TeX Live (Dockerfile); CI's runner has none.
+@pytest.mark.skipif(not (shutil.which("pdflatex") or shutil.which("xelatex")), reason="no LaTeX compiler (pdflatex / xelatex) on this machine")
 def test_braking_pdf_report_generates_a_real_pdf(client, db):
     user = make_user(db, "braking-pdf@premnathrail.com")
     response = client.post(

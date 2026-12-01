@@ -73,6 +73,11 @@ jobs:
     env:
       ENVIRONMENT: development
       PGPASS: ci   # throw-away CI container, not a real credential
+      # Placeholders so the sign-in / Teams tests reach their own checks instead of "not configured" (503).
+      # "common" is Microsoft's public multi-tenant authority; the client id is all zeros. Not real values.
+      AZURE_TENANT_ID: common
+      AZURE_CLIENT_ID: 00000000-0000-0000-0000-000000000000
+      AZURE_CLIENT_SECRET: ci-placeholder
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

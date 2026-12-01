@@ -108,6 +108,7 @@ DELETE	/api/v1/p2p/requests/{pr_id}	SELF-SERVICE	caller's own data / each card g
 GET	/api/v1/p2p/requests/{pr_id}	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
 PATCH	/api/v1/p2p/requests/{pr_id}	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
 PUT	/api/v1/p2p/requests/{pr_id}	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
+PUT	/api/v1/p2p/requests/{pr_id}/project-head	OK-INTERNAL	_requester_or_purchase + data scope + _check_view_access; requester or Purchase Orders > Edit checked inside (2026-12-01)
 POST	/api/v1/p2p/requests/{pr_id}/approve	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
 POST	/api/v1/p2p/requests/{pr_id}/approve-po	OK-INTERNAL	nested P2P gate (_p2p_tab / _requester_or_purchase / _lookup / _desk) + data scope + mask_for (Phase 5 review)
 POST	/api/v1/p2p/requests/{pr_id}/assign-buyer	FIXED	Procurement Edit-scope check (_may_work_others_pr) + inactive buyer refused (Phase 5 gaps fix)

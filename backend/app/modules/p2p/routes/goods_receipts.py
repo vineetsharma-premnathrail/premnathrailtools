@@ -483,8 +483,8 @@ async def list_pending_purchase_orders(
         bpo = receipts.get(po.id)
         ship_to = po.ship_to_location_id or next((i.ship_to_location_id for i in po.items if i.ship_to_location_id), None)
         if scope is not None:
-            stores = {po.ship_to_location_id, *(i.ship_to_location_id for i in po.items), bpo.store_location_id if bpo else None} - {None}
-            if not stores & scope:
+            po_stores = {po.ship_to_location_id, *(i.ship_to_location_id for i in po.items), bpo.store_location_id if bpo else None} - {None}
+            if not po_stores & scope:
                 continue  # another plant's PO: Store → Plant Access applies to store-only users
         pr = prs.get(po.p2p_request_id) if po.p2p_request_id else None
         received = _received_by_po_item(db, po.id)
