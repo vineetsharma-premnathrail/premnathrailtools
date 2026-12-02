@@ -410,12 +410,15 @@ function FileStage({ file, getBlob, getPreviewUrl, downloadBtn }: {
         if (!cancelled) setView({ kind: 'frame', url: getUrl })
       } catch (err) {
         if (cancelled) return
-        const reason = (await blobErrorMessage(err, '')).replace(/\.$/, '')
+        let reason = (await blobErrorMessage(err, '')).replace(/\.$/, '')
         if (!isNativeImage(file) && (NATIVE_VIDEO.includes(ext) || ext === 'pdf')) {
           try {
             const v = await fromBytes()
             if (!cancelled && v) { setView(v); return }
-          } catch { /* report below */ }
+          } catch (bytesErr) {
+            // The file itself could not be fetched: that is the real reason, not the missing online-viewer link.
+            reason = (await blobErrorMessage(bytesErr, reason)).replace(/\.$/, '')
+          }
         }
         // Any other file that is really text (ASCII DXF, logs, unknown config files): show its text.
         if (!file.size || file.size <= TEXT_SNIFF_MAX) {

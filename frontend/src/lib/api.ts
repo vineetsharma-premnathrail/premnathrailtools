@@ -1904,7 +1904,8 @@ export const rfqApi = {
 
   /** withTerms=false: the bare uploaded Tally PO file (what Accounts uploaded), without the two terms pages. */
   getPoDocumentBlob: async (rfqId: number, poId: number, withTerms = true): Promise<Blob> => {
-    const { data } = await apiClient.get(`/p2p/rfqs/${rfqId}/po-draft/${poId}/document/content`, { responseType: 'blob', params: withTerms ? undefined : { with_terms: false } })
+    // Joining the terms pages (and, once approved, stamp + signature) takes ~10-15 s - past the global 10 s timeout.
+    const { data } = await apiClient.get(`/p2p/rfqs/${rfqId}/po-draft/${poId}/document/content`, { responseType: 'blob', params: withTerms ? undefined : { with_terms: false }, timeout: 120000 })
     return data
   },
 
