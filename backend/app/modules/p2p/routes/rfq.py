@@ -329,15 +329,9 @@ def _classify_line(db: Session, item: P2PRequestItem, pr: P2PRequest, buyer: Use
         return "ok", ""
     # No buyer yet, or another buyer's line: any buyer may put it on their RFQ and so takes it over
     # (owner, 2026-12-02: the buyer who approved the PR and every other buyer may raise the RFQ).
-    # A line already on another live RFQ stays 'busy' above.
-    if po_split.can_claim_line(user):
-        return "claim", ""
-    if owner is None:
-        return "nobuyer", (f"'{name}' has no buyer yet, and only a buyer can put it on an RFQ. Ask an admin to give you "
-                           "the Purchase Desk and Create on Procurement > R.F.Q.")
-    who = _user_label(db, owner) or f"user #{owner}"
-    return "other", (f"'{name}' is bought by {who}. Ask {who} to raise the RFQ, or ask an admin to give you "
-                     "the Purchase Desk and Create on Procurement > R.F.Q.")
+    # A line already on another live RFQ stays 'busy' above. Whoever may raise an RFQ (Create on
+    # Procurement > R.F.Q., checked by the route) may take the line - no separate Purchase Desk grant.
+    return "claim", ""
 
 
 def _choose_lines(db: Session, pr: P2PRequest, buyer: User, user: User, pr_item_ids: list[int] | None,
