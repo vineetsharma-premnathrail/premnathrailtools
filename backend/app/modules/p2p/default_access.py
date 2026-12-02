@@ -119,8 +119,8 @@ ROLES = {
     "requester": ("PR Requester", "Every employee: raise and track own purchase requisitions.", REQUESTER, "assigned", True),
     "approver": ("Procurement – Approver", "Department heads, project heads and partners: open and decide the requisitions "
                  "and POs routed to them, with PO values and the quotation comparison.", APPROVER, "assigned", False),
-    "purchaser": ("Purchaser", "Buyers: every requisition, RFQs, vendor quotes, PO upload and vendors.", PURCHASER, "organization", False),
-    "purchase_head": ("Purchase Head", "Purchaser + every buyer's lines: re-assign buyers, award, upload POs and short-close.",
+    "purchaser": ("Purchaser", "Purchasers: every requisition, RFQs, vendor quotes, PO upload and vendors.", PURCHASER, "organization", False),
+    "purchase_head": ("Purchase Head", "Purchaser + every purchaser's lines: re-assign purchasers, award, upload POs and short-close.",
                       PURCHASE_HEAD, "organization", False),
 }
 # Older names of the same roles on production, renamed on the way.
@@ -269,7 +269,7 @@ RFQ_REOPEN_NAME = "RFQ reopen after Send to Accounts"
 # (empty = the requester is that party, so the stage is skipped as their own agreement).
 RFQ_REOPEN_STAGES = [
     ("Accounts users (make the PO)", "record_field", {"field": "po_desk_user_ids"}, True),
-    ("RFQ buyer", "record_field", {"field": "rfq_buyer_id"}, True),
+    ("RFQ purchaser", "record_field", {"field": "rfq_buyer_id"}, True),
 ]
 
 

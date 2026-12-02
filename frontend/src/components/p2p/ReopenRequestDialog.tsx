@@ -56,7 +56,7 @@ export default function ReopenRequestDialog({ rfqId, rfqNumber, vendors, onClose
         <SheetError error={error} />
         <div style={{ padding: '10px 12px', marginBottom: 16, borderRadius: 10, background: '#fffbeb', border: '1px solid rgba(217,119,6,0.3)', fontSize: 12.5, color: '#92400e' }}>
           <b>What happens if it is approved:</b> the vendor&apos;s PO is <b>cancelled</b> (cancel it in Tally too), the awards are cleared and the RFQ goes back to vendor selection.
-          It needs the approval of the <b>Accounts</b> and of the <b>RFQ&apos;s buyer</b>. If goods were already received or a bill was booked on the PO, it cannot be taken back — Accounts close the PO short instead.
+          It needs the approval of the <b>Accounts</b> and of the <b>RFQ&apos;s purchaser</b>. If goods were already received or a bill was booked on the PO, it cannot be taken back — Accounts close the PO short instead.
         </div>
         <SheetSection icon="building" title="Vendors to take back">
           {vendors.length === 0 && <p style={{ fontSize: 13, color: SHEET.MUTED, margin: 0 }}>No vendor is with Accounts on this RFQ.</p>}

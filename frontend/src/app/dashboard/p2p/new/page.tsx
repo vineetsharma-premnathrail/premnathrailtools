@@ -519,7 +519,7 @@ export default function NewP2PRequestPage() {
       if (!m && !it.store_item_id) {
         const name = (it.item_name || '').trim()
         const spec = (it.specification || '').trim()
-        if (!(lineFilters[i]?.category || '').trim()) { fail(`Line ${i + 1}: type the category (e.g. Hydraulics, Electrical) — it decides which buyer gets this line.`, `pr-line-${i + 1}-item`); return }
+        if (!(lineFilters[i]?.category || '').trim()) { fail(`Line ${i + 1}: type the category (e.g. Hydraulics, Electrical) — it decides which purchaser gets this line.`, `pr-line-${i + 1}-item`); return }
         if (!name) { fail(`Line ${i + 1}: type the item name.`, `pr-line-${i + 1}-item`); return }
         if (!it.unit) { fail(`Line ${i + 1} (${name}): type the unit (UOM) — NOS, KG, MTR…`, `pr-line-${i + 1}-item`); return }
         const full = spec ? `${name}${MANUAL_SEP}${spec}` : name
@@ -1009,7 +1009,7 @@ export default function NewP2PRequestPage() {
         <VisSection vis={vis} k="remarks" frame={{ minWidth: 0, padding: '20px 24px' }}>
           <SheetSection icon="chat" title="Remarks" extra={<Optional />}>
             <textarea data-tour="pr-new-remarks" aria-label="Remarks" style={{ ...inputStyle, minHeight: 72, resize: 'vertical' }} value={remarks} onChange={(e) => setRemarks(e.target.value)}
-              placeholder="Why it is needed, references, anything the buyer should know…" />
+              placeholder="Why it is needed, references, anything the purchaser should know…" />
           </SheetSection>
         </VisSection>
       </div>}

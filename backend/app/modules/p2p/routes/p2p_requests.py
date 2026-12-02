@@ -474,7 +474,7 @@ def _check_reject_approved_access(pr: P2PRequest, user: User) -> None:
     if not _may_work_others_pr(user, pr):
         raise HTTPException(
             status_code=403,
-            detail=f"{pr.p2p_number} is approved and outside your Edit scope, so you can't reject it. Ask its buyer, or ask an "
+            detail=f"{pr.p2p_number} is approved and outside your Edit scope, so you can't reject it. Ask its purchaser, or ask an "
                    "admin to widen the Edit scope of your role for Procurement (Organization › Role & Permissions › Data access › Edit).",
         )
 
@@ -952,7 +952,7 @@ def _edit_block_reason(db: Session, pr: P2PRequest, user: User) -> str | None:
     rfq = db.query(RFQ.rfq_number).filter(RFQ.p2p_request_id == pr.id).order_by(RFQ.id).first()
     if rfq:
         return (f"RFQ {rfq[0]} has been raised against this requisition, so it can no longer be edited. "
-                "If the requirement has changed, ask the buyer to cancel this requisition and raise a new one.")
+                "If the requirement has changed, ask the purchaser to cancel this requisition and raise a new one.")
     po = db.query(P2PPurchaseOrder.po_number).filter(
         P2PPurchaseOrder.p2p_request_id == pr.id, P2PPurchaseOrder.status != "cancelled").first()
     if po:
@@ -960,7 +960,7 @@ def _edit_block_reason(db: Session, pr: P2PRequest, user: User) -> str | None:
     issued = [i for i in pr.items if i.fulfillment_status == "stock_issued"]
     if issued:
         return (f"Store has already issued {', '.join(i.item_name for i in issued[:3])} from stock against this requisition, "
-                "so it can no longer be edited. Ask the buyer to cancel it and raise a new one if the requirement changed.")
+                "so it can no longer be edited. Ask the purchaser to cancel it and raise a new one if the requirement changed.")
     sr = db.query(ServiceMaterial.id).filter(ServiceMaterial.pr_id == pr.id).first()
     if sr:
         return ("This requisition was raised from a Service Request's Materials tab — change the materials there "
@@ -1737,14 +1737,14 @@ async def cancel_p2p_request(
     pr = _get_pr_or_404(db, pr_id, user=user)
     if pr.requested_by_id != user.id and not _may_work_others_pr(user, pr):
         raise HTTPException(status_code=403, detail=f"{pr.p2p_number} was raised by someone else and is outside your Edit scope, so you "
-                                                    "can only cancel your own requisitions. Ask its requester or buyer, or ask an admin to "
+                                                    "can only cancel your own requisitions. Ask its requester or purchaser, or ask an admin to "
                                                     "widen the Edit scope of your role for Procurement (Organization › Role & Permissions › Data access › Edit).")
     if pr.status in ("closed", "rejected", "cancelled"):
         raise HTTPException(status_code=409, detail=f"This requisition is already {pr.status} — there is nothing left to cancel.")
     in_approval = _pos_in_approval(db, pr)
     if pr.status == "po_raised" or in_approval:
         which = f" ({', '.join(in_approval)})" if in_approval else ""
-        raise HTTPException(status_code=409, detail=f"A PO of this requisition{which} is awaiting approval — ask a PO approver to reject it (or the buyer to withdraw it) instead of cancelling the requisition.")
+        raise HTTPException(status_code=409, detail=f"A PO of this requisition{which} is awaiting approval — ask a PO approver to reject it (or the purchaser to withdraw it) instead of cancelling the requisition.")
     if pr.status == "partially_received":
         raise HTTPException(status_code=409, detail="Part of this order has already been received, so the requisition can't be cancelled. If the vendor won't supply the balance, Purchase can short-close it: Close Requisition with a reason.")
     if pr.status == "received":
@@ -1755,7 +1755,7 @@ async def cancel_p2p_request(
         # against it; the PO is cancelled together with the requisition.
         if not (user.role == "admin" or can_perform(user, "p2p", "purchase_orders", "cancel")):
             raise HTTPException(status_code=403, detail="The PO for this requisition is approved and with the vendor, so cancelling the requisition also cancels "
-                                                        "the PO — that needs 'Cancel' on Procurement › Purchase Orders. Ask the buyer to cancel it, or ask "
+                                                        "the PO — that needs 'Cancel' on Procurement › Purchase Orders. Ask the purchaser to cancel it, or ask "
                                                         f"an admin for that permission. {GRANT_HINT}")
         if not (payload.reason or "").strip():
             raise HTTPException(status_code=400, detail="Give a reason for cancelling: the PO is already approved and with the vendor, and the reason is recorded on the PO and the requisition history.")
@@ -1819,16 +1819,16 @@ async def assign_buyer(
     ensure_feature_action(user, "p2p", "purchase_requisitions", "buyer", "edit")
     pr = _get_pr_or_404(db, pr_id, user=user)
     if not _may_work_others_pr(user, pr):
-        raise HTTPException(status_code=403, detail=f"{pr.p2p_number} is outside your Edit scope, so you can't assign its buyer. Ask an admin to widen "
+        raise HTTPException(status_code=403, detail=f"{pr.p2p_number} is outside your Edit scope, so you can't assign its purchaser. Ask an admin to widen "
                                                     "Procurement › Data access › Edit for your role (Organization › Role & Permissions), or ask Purchase.")
     if not po_split.is_procurement_open(pr):
-        raise HTTPException(status_code=409, detail=f"A buyer can only be assigned while the PR is with procurement — approved, up to received (current status: {pr.status.replace('_', ' ')}). To move one line to another buyer use 'Move to another buyer' on that line.")
+        raise HTTPException(status_code=409, detail=f"A purchaser can only be assigned while the PR is with procurement — approved, up to received (current status: {pr.status.replace('_', ' ')}). To move one line to another purchaser use 'Move to another purchaser' on that line.")
 
     buyer = db.query(User).filter(User.id == payload.assigned_buyer_id).first()
     if not buyer:
-        raise HTTPException(status_code=404, detail="Buyer not found")
+        raise HTTPException(status_code=404, detail="Purchaser not found")
     if not buyer.is_active:
-        raise HTTPException(status_code=409, detail=f"{buyer.name or buyer.email} is an inactive user and can't be made the buyer of {pr.p2p_number}. Pick an active user.")
+        raise HTTPException(status_code=409, detail=f"{buyer.name or buyer.email} is an inactive user and can't be made the purchaser of {pr.p2p_number}. Pick an active user.")
     # The role's assign-to rule (Role & Permissions › Procurement › Purchase Requisitions › Assign buyer).
     if buyer.id != pr.assigned_buyer_id:
         assignee_rules.ensure_allowed(db, user, BUYER_RULE_KEY, buyer)
@@ -1839,12 +1839,12 @@ async def assign_buyer(
         if line.buyer_id is None:
             line.buyer_id = buyer.id
     _write_audit(db, pr.id, "buyer_assigned", user,
-                 summary=f"{user.name or user.email} assigned {buyer.name or buyer.email} as buyer for {pr.p2p_number}.")
+                 summary=f"{user.name or user.email} assigned {buyer.name or buyer.email} as purchaser for {pr.p2p_number}.")
 
     notify_user(
         db, user_id=buyer.id,
-        title="Assigned as Buyer",
-        message=f"You have been assigned as the buyer for PR '{pr.p2p_number}'.",
+        title="Assigned as Purchaser",
+        message=f"You have been assigned as the purchaser for PR '{pr.p2p_number}'.",
         notification_type="p2p_request_buyer_assigned", entity_type="p2p_request", entity_id=pr.id,
     )
     from app.modules.p2p import notify as p2p_notify
@@ -1978,9 +1978,9 @@ def _route_lines_on_approval(db: Session, pr: P2PRequest, user: User) -> None:
         notify_user(
             db, user_id=buyer_id,
             title="PR Approved — Lines For You",
-            message=(f"PR '{pr.p2p_number}' is approved. {summary}. You are the buyer of {len(mine)} line(s): "
+            message=(f"PR '{pr.p2p_number}' is approved. {summary}. You are the purchaser of {len(mine)} line(s): "
                      f"{', '.join(mine[:5])}{' and more' if len(mine) > 5 else ''}. "
-                     f"The RFQ for the requisition is raised by its main buyer ({p2p_notify._buyer_name(db, pr)})."),
+                     f"The RFQ for the requisition is raised by its main purchaser ({p2p_notify._buyer_name(db, pr)})."),
             notification_type="p2p_stock_routing", entity_type="p2p_request", entity_id=pr.id,
         )
 
@@ -2182,7 +2182,7 @@ async def send_item_to_procurement(
     item = _get_pr_item_or_404(pr, item_id)
     if item.buyer_id != user.id and not _may_work_others_pr(user, pr):
         raise HTTPException(status_code=403, detail=f"{pr.p2p_number} is outside your Edit scope and '{item.item_name}' isn't your line, so you can't send it to "
-                                                    "procurement. Ask its buyer, or ask an admin to widen Procurement › Data access › Edit for your role.")
+                                                    "procurement. Ask its purchaser, or ask an admin to widen Procurement › Data access › Edit for your role.")
     if item.fulfillment_status != "pending":
         raise HTTPException(status_code=409, detail=f"This item has already been decided ('{item.fulfillment_status}')")
 
@@ -2284,7 +2284,7 @@ async def close_p2p_request(
     ensure_feature_action(user, "p2p", "purchase_requisitions", "close", "edit")
     pr = _get_pr_or_404(db, pr_id, user=user)
     if not _may_work_others_pr(user, pr):
-        raise HTTPException(status_code=403, detail=f"{pr.p2p_number} is outside your Edit scope, so you can't close it. Ask its buyer, or ask an admin to widen "
+        raise HTTPException(status_code=403, detail=f"{pr.p2p_number} is outside your Edit scope, so you can't close it. Ask its purchaser, or ask an admin to widen "
                                                     "Procurement › Data access › Edit for your role (Organization › Role & Permissions).")
     reason = ((payload.reason if payload else None) or "").strip()
     if pr.status not in ("received", "partially_received"):

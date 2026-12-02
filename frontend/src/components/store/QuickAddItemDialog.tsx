@@ -86,7 +86,7 @@ export default function QuickAddItemDialog({ initialName, initialType, initialCa
   const save = async () => {
     setError('')
     if (!form.itemType) { setError('Pick the item type.'); return }
-    if (!form.category) { setError('Pick the category — it decides which buyer handles this item on a requisition and how it is reported.'); return }
+    if (!form.category) { setError('Pick the category — it decides which purchaser handles this item on a requisition and how it is reported.'); return }
     if (!form.name.trim()) { setError('Type the item name.'); return }
     if (!form.uom) { setError('Pick the unit of measure the goods are counted in (NOS, KG, MTR…).'); return }
     setBusy(true)

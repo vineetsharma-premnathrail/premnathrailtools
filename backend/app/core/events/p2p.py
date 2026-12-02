@@ -42,12 +42,12 @@ register_event(
 # ── Assignments ──────────────────────────────────────────────────────────────
 register_event(
     "p2p", "pr_to_procurement", "Requisition lines sent to procurement",
-    "requisition lines need buying (approved and not in stock, or sent to procurement by the buyer)", ("purchase_requisitions", "edit"),
+    "requisition lines need buying (approved and not in stock, or sent to procurement by the purchaser)", ("purchase_requisitions", "edit"),
     kind="assignment",
 )
 register_event(
-    "p2p", "buyer_assigned", "Buyer assigned to a requisition",
-    "a buyer is assigned to (or changed on) an approved requisition", ("purchase_requisitions", "buyer", "view"),
+    "p2p", "buyer_assigned", "Purchaser assigned to a requisition",
+    "a purchaser is assigned to (or changed on) an approved requisition", ("purchase_requisitions", "buyer", "view"),
     kind="assignment",
 )
 register_event(

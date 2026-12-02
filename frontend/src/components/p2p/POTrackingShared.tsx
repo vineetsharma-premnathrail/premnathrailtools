@@ -88,13 +88,13 @@ export const STAGE_HEX: Record<string, string> = {
 }
 /** What the Status column says for each stage (the buyer's words; falls back to the server's label). */
 export const STAGE_LABEL: Record<string, string> = {
-  awaiting_po: 'Awaiting PO (with Accounts)', reupload: 'Returned - Accounts to upload a corrected Tally PO', buyer_terms: "Waiting for buyer's terms", draft: 'Draft', in_approval: 'In approval', approved: 'Approved', rejected: 'Rejected', returned: 'Returned',
+  awaiting_po: 'Awaiting PO (with Accounts)', reupload: 'Returned - Accounts to upload a corrected Tally PO', buyer_terms: "Waiting for purchaser's terms", draft: 'Draft', in_approval: 'In approval', approved: 'Approved', rejected: 'Rejected', returned: 'Returned',
   with_vendor: 'With vendor', partly_received: 'Partly received', received: 'Received (GRN done)', short_closed: 'Short-closed', closed: 'Closed', cancelled: 'Cancelled',
 }
 export const STAGE_HINT: Record<string, string> = {
-  awaiting_po: 'Sent to Accounts by the buyer; Accounts have not uploaded the PO yet.',
-  reupload: 'An approver found a mistake in the Tally PO itself. Accounts upload a corrected Tally PO; it then goes back to the buyer for the terms pages.',
-  buyer_terms: 'Accounts uploaded the Tally PO. The buyer adds the terms pages; saving them sends the PO for approval.',
+  awaiting_po: 'Sent to Accounts by the purchaser; Accounts have not uploaded the PO yet.',
+  reupload: 'An approver found a mistake in the Tally PO itself. Accounts upload a corrected Tally PO; it then goes back to the purchaser for the terms pages.',
+  buyer_terms: 'Accounts uploaded the Tally PO. The purchaser adds the terms pages; saving them sends the PO for approval.',
   draft: 'Being prepared — not sent for approval yet.',
   in_approval: 'Sent for approval — not an order until its final approval is given.',
   approved: 'Approved - Accounts must click Move to GRN before the store can receive it.',

@@ -32,19 +32,19 @@ const config: TourConfig = {
     {
       target: 'pr-detail-request-info',
       title: 'Request Details',
-      purpose: 'Purpose, what it is charged to, requester, buyer, request and required dates, and remarks — everything entered when this requisition was raised.',
+      purpose: 'Purpose, what it is charged to, requester, purchaser, request and required dates, and remarks — everything entered when this requisition was raised.',
     },
     {
       target: 'pr-detail-tracker',
       title: 'Procurement progress',
-      purpose: 'Where every line of this requisition is, for the requester and every buyer: who approved the requisition, then per line the buyer, the RFQ, the PO and who approved it and when, the goods received (GRN), and the quantities requested, ordered, received and still pending. Click the arrow on a line to see each PO of that line with its approval steps and goods received. A line shown "Over-ordered" has more on POs than the requisition needs.',
-      why: 'Requesters no longer have to ask the buyer where their material is. Prices are not shown here.',
+      purpose: 'Where every line of this requisition is, for the requester and every purchaser: who approved the requisition, then per line the purchaser, the RFQ, the PO and who approved it and when, the goods received (GRN), and the quantities requested, ordered, received and still pending. Click the arrow on a line to see each PO of that line with its approval steps and goods received. A line shown "Over-ordered" has more on POs than the requisition needs.',
+      why: 'Requesters no longer have to ask the purchaser where their material is. Prices are not shown here.',
     },
     {
       target: 'pr-tracker-add-terms',
       title: 'Add terms pages',
-      purpose: 'Shown to the buyer when Accounts have uploaded the Tally PO: it waits for you. Opens the two terms pages (commercial terms; force majeure, cancellation, acceptance and general terms) with Payment terms and Delivery already filled from the vendor’s quote and the delivery days. Save & send for approval stores them and sends the PO to the approvers.',
-      why: 'The terms lock once sent, so what the approvers approve is exactly what goes to the vendor. Save keeps a draft without sending. If the buyer is away, the Purchase head can do this step.',
+      purpose: 'Shown to the purchaser when Accounts have uploaded the Tally PO: it waits for you. Opens the two terms pages (commercial terms; force majeure, cancellation, acceptance and general terms) with Payment terms and Delivery already filled from the vendor’s quote and the delivery days. Save & send for approval stores them and sends the PO to the approvers.',
+      why: 'The terms lock once sent, so what the approvers approve is exactly what goes to the vendor. Save keeps a draft without sending. If the purchaser is away, the Purchase head can do this step.',
       after: 'The PO moves to In approval. If an approver returns it, the reason (PO mistake or PR mistake) tells who fixes what.',
     },
     {
@@ -56,17 +56,17 @@ const config: TourConfig = {
       target: 'pr-detail-open-rfq',
       title: 'Open RFQ',
       purpose: 'Once an RFQ is raised on this requisition, a button for it appears at the top of the page. Open takes you to the RFQ to record quotes and award lines.',
-      why: 'One requisition can have several buyers (by item type). Each buyer quotes and orders only their own lines, so one buyer never blocks another.',
+      why: 'One requisition can have several purchasers (by item type). Each purchaser quotes and orders only their own lines, so one purchaser never blocks another.',
     },
     {
       target: 'pr-detail-raise-rfq',
       title: 'Raise RFQ',
-      purpose: 'Opens the RFQ form for this requisition. You pick which of your own lines go on it (all ready lines are ticked); lines that wait for the stock check or belong to another buyer are not offered.',
+      purpose: 'Opens the RFQ form for this requisition. You pick which of your own lines go on it (all ready lines are ticked); lines that wait for the stock check or belong to another purchaser are not offered.',
     },
     {
       target: 'pr-detail-upload-po',
       title: 'Upload PO',
-      purpose: 'On an RFQ that has been sent to vendors, the buyer who owns it (or the Purchase head) uploads the PO made in Tally. One upload is one vendor: pick the vendor, tick the lines it supplies and lower a quantity if less is ordered, then enter the Tally PO number, the PDF, the delivery store and each line’s price. Each PO goes for its own approval. Repeat for the next vendor.',
+      purpose: 'On an RFQ that has been sent to vendors, the purchaser who owns it (or the Purchase head) uploads the PO made in Tally. One upload is one vendor: pick the vendor, tick the lines it supplies and lower a quantity if less is ordered, then enter the Tally PO number, the PDF, the delivery store and each line’s price. Each PO goes for its own approval. Repeat for the next vendor.',
       why: 'Splitting by vendor and quantity lets one RFQ end in several POs, and the tracker follows each one.',
     },
     {

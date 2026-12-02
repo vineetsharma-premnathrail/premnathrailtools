@@ -111,7 +111,7 @@ async def desk_document(handoff_id: int, shared_id: int, db: Session = Depends(g
     vd = db.get(VendorDocument, doc.vendor_document_id) if doc.vendor_document_id else None
     if vd is None or not vd.sharepoint_path:
         raise HTTPException(status_code=404, detail=(
-            f"'{doc.file_name}' was removed from the vendor master after it was shared. Ask the buyer to upload it again on the vendor "
+            f"'{doc.file_name}' was removed from the vendor master after it was shared. Ask the purchaser to upload it again on the vendor "
             "(Procurement > Vendors > Documents)."))
     if not settings.SHAREPOINT_SITE_ID:
         raise HTTPException(status_code=503, detail="File storage (SharePoint) isn't configured on the server - ask IT to set SHAREPOINT_SITE_ID.")
@@ -150,7 +150,7 @@ async def desk_upload_po(
     po_desk.ensure_can_upload(db, h.id, rfq, user)
     if data.vendor_id or data.vendor_tier:
         raise HTTPException(status_code=422, detail=(
-            f"The vendor of this PO is {h.vendor_name}, the one the buyer sent to Accounts - don't pick another vendor here. "
+            f"The vendor of this PO is {h.vendor_name}, the one the purchaser sent to Accounts - don't pick another vendor here. "
             "Send the PO details without vendor_id / vendor_tier."))
     if data.vendor_quotation_id is not None and data.vendor_quotation_id != h.vendor_quotation_id:
         raise HTTPException(status_code=422, detail=(

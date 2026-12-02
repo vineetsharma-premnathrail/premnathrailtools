@@ -217,10 +217,10 @@ export default function RfqDetailPage() {
   const iAskedReopen = !!reopenPending && ((reopenPending.requested_by_id != null && reopenPending.requested_by_id === user?.id)
     || (reopenPending.requested_by_id == null && !!user?.name && reopenPending.requested_by_name === user.name))
   const sendReason = !canFeature('p2p', 'rfq', 'send_to_accounts', 'edit') ? "Sending to Accounts needs Edit on Procurement › R.F.Q › Send to Accounts for PO. Ask an admin to add it to your role in Organization › Role & Permissions."
-    : !ownerOrHead ? `Only ${rfq.buyer_name || 'the RFQ\'s buyer'} or the Purchase head can send this RFQ to Accounts.`
+    : !ownerOrHead ? `Only ${rfq.buyer_name || 'the RFQ\'s purchaser'} or the Purchase head can send this RFQ to Accounts.`
     : reopenPending ? 'A request to take a vendor back from Accounts is waiting for approval; wait for the decision or withdraw it first.' : ''
   const backReason = !canFeature('p2p', 'rfq', 'award', 'edit') ? "Going back to quotes needs Edit on Procurement › R.F.Q › Award. Ask an admin to add it to your role in Organization › Role & Permissions."
-    : !ownerOrHead ? `Only ${rfq.buyer_name || 'the RFQ\'s buyer'} or the Purchase head can change the awards.` : ''
+    : !ownerOrHead ? `Only ${rfq.buyer_name || 'the RFQ\'s purchaser'} or the Purchase head can change the awards.` : ''
   const canAskReopen = liveHandoffs.length > 0 && !reopenPending && ((ownerOrHead && canFeature('p2p', 'rfq', 'reopen', 'create')) || can('p2p', 'purchase_orders', 'edit'))
   const canResendMail = canEditRfq && ownerOrHead
   // Once awards are saved the quoting is over (owner, 2026-12-01): emails, invites, quotes and the comparison are locked until Back to quotes.
@@ -356,9 +356,9 @@ export default function RfqDetailPage() {
               ? `Emailed to ${inviteList.length} vendor${inviteList.length === 1 ? '' : 's'} for their quotes.`
               : 'Vendor quotations (L1 = lowest) are attached below.'}
           meta={<>
-            {closedNoLines ? <Pill label="Closed - no lines left" hex="#64748b" title="Every line moved to another buyer or was written off. The quotes stay readable." /> : <Pill label={RFQ_STATUS_LABELS[rfq.status] ?? rfq.status} hex={statusColor} />}
+            {closedNoLines ? <Pill label="Closed - no lines left" hex="#64748b" title="Every line moved to another purchaser or was written off. The quotes stay readable." /> : <Pill label={RFQ_STATUS_LABELS[rfq.status] ?? rfq.status} hex={statusColor} />}
             {staged && rfq.status === 'locked' && <span data-tour="rfq-detail-stage"><Pill label={rfq.stage_label || rfq.stage} hex={STAGE_HEX[rfq.stage as string] || '#64748b'} title="Where this RFQ is: vendor selection, with Accounts, PO uploaded, sent to the store, or closed." /></span>}
-            <span>· Buyer <strong style={{ color: TEXT.heading }}>{rfq.buyer_name || '—'}</strong></span>
+            <span>· Purchaser <strong style={{ color: TEXT.heading }}>{rfq.buyer_name || '—'}</strong></span>
             <span>· Created {formatDateTime(rfq.created_at)} by <strong style={{ color: TEXT.heading }}>{rfq.created_by_name || '—'}</strong></span>
             {rfq.locked_at && <span>· Locked {formatDateTime(rfq.locked_at)}</span>}
           </>}
@@ -401,12 +401,12 @@ export default function RfqDetailPage() {
             <p style={{ fontSize: 12.5, color: TEXT.muted, margin: 0 }}>
               {isDraft
                 ? 'Vendors quote only these lines. Add or take off lines until the RFQ is sent; after that its lines are fixed.'
-                : 'Vendors quoted only these lines. Lines moved to another buyer or written off stay listed in grey.'}
+                : 'Vendors quoted only these lines. Lines moved to another purchaser or written off stay listed in grey.'}
             </p>
           </div>
           {isDraft && (canChangeLines
             ? <button type="button" data-tour="rfq-detail-add-lines" disabled={lineBusy} onClick={() => setAddOpen(true)} style={{ ...smallSecondaryBtnStyle, opacity: lineBusy ? 0.6 : 1 }}>+ Add lines</button>
-            : <span style={{ fontSize: 12.5, color: TEXT.muted }}>{canEditRfq ? `Only ${rfq.buyer_name || 'the buyer'} or the Purchase head can change these lines.` : 'Changing lines needs Edit access on Procurement › R.F.Q.'}</span>)}
+            : <span style={{ fontSize: 12.5, color: TEXT.muted }}>{canEditRfq ? `Only ${rfq.buyer_name || 'the purchaser'} or the Purchase head can change these lines.` : 'Changing lines needs Edit access on Procurement › R.F.Q.'}</span>)}
         </div>
         {allLines.length === 0 ? (
           <p style={{ fontSize: 13, color: TEXT.muted, margin: 0 }}>
@@ -465,7 +465,7 @@ export default function RfqDetailPage() {
         <ReopenRequestDialog rfqId={rfq.id} rfqNumber={rfq.rfq_number}
           vendors={liveHandoffs.map((h) => ({ vendor_quotation_id: h.vendor_quotation_id, vendor_name: h.vendor_name, po_numbers: h.po_numbers }))}
           onClose={() => setReopenOpen(false)}
-          onDone={() => { setReopenOpen(false); setStageNotice({ ok: true, text: 'Your request was sent. Accounts and the RFQ\'s buyer have been asked to approve it; you will be told when it is decided.' }); load() }} />
+          onDone={() => { setReopenOpen(false); setStageNotice({ ok: true, text: 'Your request was sent. Accounts and the RFQ\'s purchaser have been asked to approve it; you will be told when it is decided.' }); load() }} />
       )}
       <ConfirmDialog open={withdrawOpen} title="Withdraw the request?" danger={false} confirmLabel="Withdraw request"
         message="The request to take the vendor back from Accounts is cancelled and nothing changes on the RFQ. You can ask again later."
@@ -565,7 +565,7 @@ export default function RfqDetailPage() {
                           <div style={{ display: 'inline-flex', gap: 12, alignItems: 'center' }}>
                             <button type="button" onClick={() => router.push(recordPath('/dashboard/p2p/purchase-orders/open', po))} style={linkBtn}>Open</button>
                             {po.status === 'draft' && (po.store_release_required || po.waiting_on) && (
-                              <span style={{ fontSize: 12, color: TEXT.muted, whiteSpace: 'normal', maxWidth: 260, textAlign: 'left' }}>The buyer sends this PO for approval from Add terms pages.</span>
+                              <span style={{ fontSize: 12, color: TEXT.muted, whiteSpace: 'normal', maxWidth: 260, textAlign: 'left' }}>The purchaser sends this PO for approval from Add terms pages.</span>
                             )}
                             {po.status === 'draft' && canSendDraft && !po.store_release_required && !po.waiting_on && (
                               <button type="button" data-tour="rfq-detail-send-po-draft" style={linkBtn}
@@ -591,7 +591,7 @@ export default function RfqDetailPage() {
           )}
 
           {closedNoLines ? (
-            <p style={{ fontSize: 13, color: TEXT.secondary, margin: 0 }}>This RFQ has no lines left: they moved to another buyer or were written off. The quotes stay readable; nothing more can be awarded or ordered here.</p>
+            <p style={{ fontSize: 13, color: TEXT.secondary, margin: 0 }}>This RFQ has no lines left: they moved to another purchaser or were written off. The quotes stay readable; nothing more can be awarded or ordered here.</p>
           ) : !anyOpen && allLines.length > 0 ? (
             <p style={{ fontSize: 13, color: TEXT.secondary, margin: 0 }}>Every line of this RFQ is on a PO or short-closed, so nothing is left to order here.</p>
           ) : (
@@ -631,7 +631,7 @@ export default function RfqDetailPage() {
                 )}
                 {liveHandoffs.length > 0 && (
                   <button type="button" data-tour="rfq-detail-reopen-btn" disabled={!canAskReopen || busy}
-                    title={canAskReopen ? 'Ask to take a vendor back from Accounts (needs Accounts and the buyer to approve)' : reopenPending ? 'A request is already waiting for approval' : "Asking to reopen needs Create on Procurement › R.F.Q › Reopen (RFQ's buyer or the Purchase head) or Edit on Purchase Orders"}
+                    title={canAskReopen ? 'Ask to take a vendor back from Accounts (needs Accounts and the purchaser to approve)' : reopenPending ? 'A request is already waiting for approval' : "Asking to reopen needs Create on Procurement › R.F.Q › Reopen (RFQ's purchaser or the Purchase head) or Edit on Purchase Orders"}
                     onClick={() => { setStageNotice(null); setReopenOpen(true) }} style={{ ...ghostBtn, opacity: !canAskReopen || busy ? 0.55 : 1, cursor: !canAskReopen || busy ? 'not-allowed' : 'pointer' }}>Ask to reopen</button>
                 )}
               </div>
@@ -905,7 +905,7 @@ function AddLinesSheet({ rfq, currentIds, onClose, onSaved }: {
   }
 
   return (
-    <FormSheet width={600} icon="list" title="Add lines to this RFQ" subtitle={`${rfq.rfq_number} · ${rfq.p2p_number || 'requisition'}${rfq.buyer_name ? ` · buyer ${rfq.buyer_name}` : ''}`}
+    <FormSheet width={600} icon="list" title="Add lines to this RFQ" subtitle={`${rfq.rfq_number} · ${rfq.p2p_number || 'requisition'}${rfq.buyer_name ? ` · purchaser ${rfq.buyer_name}` : ''}`}
       onClose={close} busy={busy}
       footer={<>
         <button type="button" onClick={close} disabled={busy} style={sheetBtn('secondary', SHEET.INK, busy)}>Cancel</button>
@@ -918,7 +918,7 @@ function AddLinesSheet({ rfq, currentIds, onClose, onSaved }: {
         <SheetSection icon="list" title="Lines you can add">
           {rows === null && <p style={{ fontSize: 13, color: SHEET.MUTED, margin: 0 }}>Loading lines…</p>}
           {rows !== null && eligible.length === 0 && (
-            <p style={{ fontSize: 13, color: SHEET.MUTED, margin: 0 }}>No other line of this requisition is ready for an RFQ with this buyer. A line is ready when its stock check is done, it has not been ordered and it is on no other RFQ.</p>
+            <p style={{ fontSize: 13, color: SHEET.MUTED, margin: 0 }}>No other line of this requisition is ready for an RFQ with this purchaser. A line is ready when its stock check is done, it has not been ordered and it is on no other RFQ.</p>
           )}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             {eligible.map((r) => (

@@ -324,7 +324,7 @@ class _PoTrackingListState extends State<PoTrackingList> {
             onChanged: (o) => setS(() => vendor = o?.value),
           ),
           AppSelect<int>(
-            label: 'Buyer',
+            label: 'Purchaser',
             value: buyer,
             options: [for (final b in _buyers) Option(jInt(b, 'id')!, jStr(b, 'name') ?? '')],
             onChanged: (o) => setS(() => buyer = o?.value),
@@ -417,7 +417,7 @@ class _PoTrackingListState extends State<PoTrackingList> {
                 'Delivered',
                 '${pct.round()}% · ${r['ordered_qty'] != null && r['delivered_qty'] != null ? '${fmtQty(r['delivered_qty'])} / ${fmtQty(r['ordered_qty'])} ${jStr(r, 'unit') ?? ''}' : '${r['lines_complete']} of ${r['lines']} lines'}'
               ),
-            if (jStr(r, 'buyer_name') != null) ('Buyer', '${r['buyer_name']}'),
+            if (jStr(r, 'buyer_name') != null) ('Purchaser', '${r['buyer_name']}'),
             if (r['total_value'] != null) ('Value', money(r['total_value'])),
             if (r['last_activity'] != null) ('Last activity', fmtDate(r['last_activity'])),
           ],

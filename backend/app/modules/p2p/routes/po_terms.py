@@ -77,8 +77,8 @@ def _load(db: Session, po_id: int, user: User, *, read_only: bool = False, appro
         _get_pr_or_404(db, po.p2p_request_id, user=user)
     if not approver and not po_terms.may_work(user, po, buyer_id):
         raise HTTPException(status_code=403, detail=(
-            f"Only the buyer of PO {po.po_number}, the Purchase head, Accounts (Create or Edit on Procurement > Purchase Orders) or an approver "
-            "of this PO can open its terms pages. Ask the buyer or the Purchase head."))
+            f"Only the purchaser of PO {po.po_number}, the Purchase head, Accounts (Create or Edit on Procurement > Purchase Orders) or an approver "
+            "of this PO can open its terms pages. Ask the purchaser or the Purchase head."))
     info = load_infos(db, [po]).get(po.id)
     return po, (info.stage if info is not None else "draft"), buyer_id
 
@@ -93,8 +93,8 @@ def _state(db: Session, po: P2PPurchaseOrder, stage: str, user: User, buyer_id: 
     waiting_on = getattr(po, "waiting_on", None)
     reason = po_terms.locked_reason(po, stage)
     if reason is None and not allowed:
-        who = (rfq_handoff.user_label(db, buyer_id) if buyer_id else None) or "the PO's buyer"
-        reason = (f"Only {who} (the buyer of this PO) or the Purchase head can change these terms. "
+        who = (rfq_handoff.user_label(db, buyer_id) if buyer_id else None) or "the PO's purchaser"
+        reason = (f"Only {who} (the purchaser of this PO) or the Purchase head can change these terms. "
                   "You can read them, download the PO with its terms and send it to the vendor once it is approved.")
     if reason is None and allowed and state_ok and waiting_on == "buyer_terms" and not po_terms.can_send_for_approval(user):
         reason = po_terms.NO_SEND_RIGHT  # may change the terms, but not send the PO for approval
@@ -128,10 +128,10 @@ def _ensure_may_edit_terms(db: Session, po: P2PPurchaseOrder, stage: str, user: 
     """403 unless the viewer is the PO's buyer / Purchase head / admin; 409 (with the reason) unless the PO is in the state that
     takes terms (a draft the buyer works). Accounts may read the terms, never change them."""
     if not po_terms.may_edit_terms(user, po, buyer_id):
-        who = (rfq_handoff.user_label(db, buyer_id) if buyer_id else None) or "the buyer of this PO"
+        who = (rfq_handoff.user_label(db, buyer_id) if buyer_id else None) or "the purchaser of this PO"
         raise HTTPException(status_code=403, detail=(
-            f"Only {who} (the buyer of PO {po.po_number}) or the Purchase head can {what}. Accounts upload the Tally PO; the buyer adds "
-            "the terms pages. Ask the buyer, or ask the Purchase head if the buyer is away."))
+            f"Only {who} (the purchaser of PO {po.po_number}) or the Purchase head can {what}. Accounts upload the Tally PO; the purchaser adds "
+            "the terms pages. Ask the purchaser, or ask the Purchase head if the purchaser is away."))
     reason = po_terms.locked_reason(po, stage)
     if reason is not None:
         raise HTTPException(status_code=409, detail=reason)
@@ -179,7 +179,7 @@ async def submit_terms(po_id: int, payload: TermsPayload, background_tasks: Back
     fields, sections = po_terms.clean_payload(payload.fields, payload.sections)
     if getattr(po, "waiting_on", None) != "buyer_terms":
         raise HTTPException(status_code=409, detail=(
-            f"PO {po.po_number} is not waiting for its terms pages (a PO the buyer drafted is sent with 'Send for approval' on the PO draft). "
+            f"PO {po.po_number} is not waiting for its terms pages (a PO the purchaser drafted is sent with 'Send for approval' on the PO draft). "
             "Reload the page to see where it stands."))
     # The Tally PDF the approvers will see is fingerprinted (SHA-256) and the fingerprint frozen with the terms: a file swapped after
     # approval is never stamped or mailed. Read before the lock - no await may sit between the lock and the commit.

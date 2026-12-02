@@ -61,7 +61,7 @@ function Body({ target, onClose, onDone }: { target: DiscardPoDraftTarget; onClo
             The quantity on this draft goes back to open, so you can upload a new PO for it. The Tally PO number can be used again.
             A PO that is in approval or already released cannot be discarded here.
           </div>
-          <SheetField label="Reason" required hint="At least 5 characters. It is saved in the requisition history and sent to the requester and the buyers of these lines.">
+          <SheetField label="Reason" required hint="At least 5 characters. It is saved in the requisition history and sent to the requester and the purchasers of these lines.">
             <textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={3} placeholder="e.g. Vendor changed the price; a new PO will be made in Tally"
               style={{ ...sheetInput, minHeight: 72, resize: 'vertical' }} autoFocus />
           </SheetField>

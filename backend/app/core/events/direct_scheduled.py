@@ -147,13 +147,13 @@ register_direct(
 # ── Procurement (p2p) ────────────────────────────────────────────────────────
 register_direct(
     "p2p", "po_overdue", "Purchase order delivery overdue",
-    "The PO's buyer",
+    "The PO's purchaser",
     "a purchase order has passed its expected delivery date without being received",
     default_channels=("bell", "teams"), kind="reminder",
 )
 register_direct(
     "p2p", "rfq_quotes_due", "Quote-by date passed",
-    "The RFQ's buyer (or its creator)",
+    "The RFQ's purchaser (or its creator)",
     "the quote-by date of an RFQ has passed and quotes may still be outstanding",
     default_channels=("bell", "teams"), kind="reminder",
 )

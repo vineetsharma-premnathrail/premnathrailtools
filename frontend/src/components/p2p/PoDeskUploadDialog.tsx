@@ -133,12 +133,12 @@ export default function PoDeskUploadDialog({ handoff, onClose, onUploaded }: {
 
   return (
     <FormSheet icon="upload" title="Upload PO" tour="po-sent-upload-sheet" onSubmit={upload}
-      subtitle={`${handoff.pr.number} · ${handoff.rfq.number} · ${handoff.vendor.name} — attach the PO made in Tally; it goes to the buyer for the terms pages, then for approval.`}
+      subtitle={`${handoff.pr.number} · ${handoff.rfq.number} · ${handoff.vendor.name} — attach the PO made in Tally; it goes to the purchaser for the terms pages, then for approval.`}
       onClose={close} busy={busy}
       footer={<>
         <button type="button" onClick={close} disabled={busy} style={sheetBtn('secondary', SHEET.INK, busy)}>Cancel</button>
         <button type="submit" disabled={busy} data-tour="po-sent-upload-submit" style={sheetBtn('primary', SHEET.BLUE, busy)}>
-          <SheetIcon name="upload" size={16} />{busy ? 'Uploading…' : 'Upload & send to buyer'}
+          <SheetIcon name="upload" size={16} />{busy ? 'Uploading…' : 'Upload & send to purchaser'}
         </button>
       </>}>
       <div style={{ padding: '0 24px' }}><DraftBanner draft={draft} /></div>
@@ -155,7 +155,7 @@ export default function PoDeskUploadDialog({ handoff, onClose, onUploaded }: {
           </SheetSection>
           <SheetSection icon="building" title="2. Vendor">
             <p style={{ fontSize: 13.5, fontWeight: 600, color: SHEET.INK, margin: 0 }}>{handoff.vendor.name}</p>
-            <p style={sheetHint}>The buyer sent this vendor, so the PO is made for it. Other vendors of the RFQ have their own Sent to Accounts entry in Purchase Orders.</p>
+            <p style={sheetHint}>The purchaser sent this vendor, so the PO is made for it. Other vendors of the RFQ have their own Sent to Accounts entry in Purchase Orders.</p>
           </SheetSection>
         </>}
         right={<>
@@ -171,7 +171,7 @@ export default function PoDeskUploadDialog({ handoff, onClose, onUploaded }: {
                 <p style={{ fontSize: 13.5, fontWeight: 600, color: SHEET.INK, margin: '4px 0 0' }}>
                   {handoff.delivery_days} day{handoff.delivery_days === 1 ? '' : 's'} after the PO — {formatDate(addDays(handoff.delivery_days))} if the PO is uploaded today
                 </p>
-                <p style={sheetHint}>Filled by the buyer{handoff.rfq.buyer_name ? ` (${handoff.rfq.buyer_name})` : ''} when sending this vendor. To change it, ask the buyer.</p>
+                <p style={sheetHint}>Filled by the purchaser{handoff.rfq.buyer_name ? ` (${handoff.rfq.buyer_name})` : ''} when sending this vendor. To change it, ask the purchaser.</p>
               </> : <>
                 <label style={sheetLabel}>Expected delivery <Optional /></label>
                 <DateField value={expected} onChange={setExpected} />
@@ -237,7 +237,7 @@ export default function PoDeskUploadDialog({ handoff, onClose, onUploaded }: {
               </div>
             )}
             <p style={{ ...sheetHint, fontWeight: 600, color: SHEET.INK }}>PO value (incl. tax): ₹{total.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
-            <p style={sheetHint}>The boxes start with the vendor&apos;s quoted rate and GST; change them to match the Tally PO. Lower a quantity to order less than is left (the rest can go on another PO). Un-tick a line to leave it off this PO. The PO goes to the buyer, who adds the terms pages; saving them sends it to the PO approvers, then a Director. The store receives it only after you click Move to GRN.</p>
+            <p style={sheetHint}>The boxes start with the vendor&apos;s quoted rate and GST; change them to match the Tally PO. Lower a quantity to order less than is left (the rest can go on another PO). Un-tick a line to leave it off this PO. The PO goes to the purchaser, who adds the terms pages; saving them sends it to the PO approvers, then a Director. The store receives it only after you click Move to GRN.</p>
           </SheetSection>
         </div>
       </div>

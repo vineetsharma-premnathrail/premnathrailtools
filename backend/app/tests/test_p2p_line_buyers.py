@@ -225,4 +225,4 @@ def test_assign_buyer_works_at_any_procurement_stage_and_fills_open_lines(client
     row.status = "closed"
     db.commit()
     r = client.post(f"{BASE}/{pr['id']}/assign-buyer", json={"assigned_buyer_id": b.id}, headers=auth_header(head))
-    assert r.status_code == 409 and "with procurement" in r.json()["detail"] and "Move to another buyer" in r.json()["detail"]
+    assert r.status_code == 409 and "with procurement" in r.json()["detail"] and "Move to another purchaser" in r.json()["detail"]

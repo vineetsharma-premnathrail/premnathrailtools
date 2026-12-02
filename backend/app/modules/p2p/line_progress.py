@@ -35,7 +35,7 @@ _DECIDED = ("passed", "failed", "partial")
 STATE_LABELS: dict[str, str] = {
     "awaiting_stock_decision": "Waiting for stock check",
     "issued_from_stock": "Issued from stock",
-    "to_quote": "With buyer - RFQ not sent yet",
+    "to_quote": "With purchaser - RFQ not sent yet",
     "quoting": "Waiting for vendor quotes",
     "awarded": "Vendor chosen - PO to upload",
     "po_in_approval": "PO in approval",
@@ -54,7 +54,7 @@ _ROLLUP_ORDER = ("awaiting_stock_decision", "to_quote", "quoting", "awarded", "p
                  "with_vendor", "partly_received", "received")
 ROLLUP_LABELS: dict[str, str] = {
     "awaiting_stock_decision": "PR approved - stock check",
-    "to_quote": "PR approved - with buyer",
+    "to_quote": "PR approved - with purchaser",
     "quoting": "RFQ sent to vendors",
     "awarded": "Vendor selected",
     "po_in_approval": "PO in approval",

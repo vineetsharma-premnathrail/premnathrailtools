@@ -53,7 +53,7 @@ const steps: TourStep[] = [
     target: 'rfq-detail-send-accounts-btn',
     title: 'Send to Accounts for PO',
     purpose: 'After you award the lines, hand each vendor to Accounts. Pick the vendors, tick the vendor documents Accounts need (a new vendor needs the GST certificate and a cancelled cheque or bank letter; you can upload them here) and add a note.',
-    why: 'Accounts make the PO in Tally, so the buyer no longer uploads it. Accounts get an email from your mailbox, a notification and the entry in Procurement > Purchase Orders.',
+    why: 'Accounts make the PO in Tally, so the purchaser no longer uploads it. Accounts get an email from your mailbox, a notification and the entry in Procurement > Purchase Orders.',
     after: 'The vendor appears under "With Accounts" with its status. The RFQ becomes "With Accounts".',
   },
   {
@@ -66,7 +66,7 @@ const steps: TourStep[] = [
     target: 'rfq-detail-reopen-btn',
     title: 'Ask to reopen',
     purpose: 'Take a vendor back from Accounts, even after its PO was uploaded. The PO is cancelled (cancel it in Tally too), the awards are cleared and the RFQ goes back to vendor selection.',
-    why: 'It needs the approval of Accounts and of the RFQ buyer. If goods were received or a bill was booked on the PO it is not possible: Accounts close the PO short instead.',
+    why: 'It needs the approval of Accounts and of the RFQ purchaser. If goods were received or a bill was booked on the PO it is not possible: Accounts close the PO short instead.',
   },
   {
     target: 'rfq-detail-reopen-banner',
@@ -76,12 +76,12 @@ const steps: TourStep[] = [
   {
     target: 'rfq-detail-handoffs',
     title: 'With Accounts',
-    purpose: 'Per vendor sent to Accounts: where it is (waiting for PO, draft, in approval, approved, sent to store, closed), the PO numbers, who sent it and whether the email to Accounts went. Resend email tries again. Accounts users (not the buyer) also see Open in Purchase Orders, which jumps to the entry where they upload the PO.',
+    purpose: 'Per vendor sent to Accounts: where it is (waiting for PO, draft, in approval, approved, sent to store, closed), the PO numbers, who sent it and whether the email to Accounts went. Resend email tries again. Accounts users (not the purchaser) also see Open in Purchase Orders, which jumps to the entry where they upload the PO.',
   },
   {
     target: 'rfq-detail-copy',
     title: 'People copied',
-    purpose: 'People told about this RFQ for their information (bell, email and Teams when it was sent). They can open it to read but never approve. The RFQ’s buyer can change the list.',
+    purpose: 'People told about this RFQ for their information (bell, email and Teams when it was sent). They can open it to read but never approve. The RFQ’s purchaser can change the list.',
     after: 'Vendors never see who is copied.',
   },
   {

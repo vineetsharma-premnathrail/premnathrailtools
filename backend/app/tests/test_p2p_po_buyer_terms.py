@@ -103,7 +103,7 @@ def test_terms_submit_by_buyer_starts_approval_and_freezes_terms(client, db):
     w = _waiting(client, db, "sb")
     d = _terms(client, w).json()
     assert d["waiting_on"] == "buyer_terms" and d["can_edit"] is True and d["can_submit"] is True and d["locked_reason"] is None
-    assert d["stage"] == "buyer_terms" and d["stage_label"] == "Waiting for buyer's terms"
+    assert d["stage"] == "buyer_terms" and d["stage_label"] == "Waiting for purchaser's terms"
     # No approval exists yet.
     assert engine.latest_request(db, PO_ENTITY, w["po_id"]) is None
     r = submit_terms(client, w, w["po_id"], fields={"freight": "Paid by vendor"}, sections={"acceptance": "Sign and return in 3 days."})
@@ -178,7 +178,7 @@ def test_terms_locked_in_approval_and_after_and_not_editable_by_accounts_in_any_
 def test_submit_po_draft_refuses_a_po_accounts_uploaded(client, db):
     w = _waiting(client, db, "sd")
     r = client.post(f"{RFQS}/{w['rfq_id']}/po-draft/{w['po_id']}/submit", headers=h(w["d1"]))
-    assert r.status_code == 409 and "Add terms pages" in r.json()["detail"] and "its buyer sends it for approval" in r.json()["detail"]
+    assert r.status_code == 409 and "Add terms pages" in r.json()["detail"] and "its purchaser sends it for approval" in r.json()["detail"]
     assert engine.latest_request(db, PO_ENTITY, w["po_id"]) is None
 
 

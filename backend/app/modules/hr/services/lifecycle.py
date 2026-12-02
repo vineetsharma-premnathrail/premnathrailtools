@@ -416,16 +416,16 @@ def compute_impact(db: Session, event: HrLifecycleEvent) -> dict[str, Any]:
     if own_p2p:
         warnings.append(
             f"{len(own_p2p)} purchase requisition(s) raised by this person are still open. They are not cancelled — "
-            "the buyer and approvers carry on; ask the department to take them over."
+            "the purchaser and approvers carry on; ask the department to take them over."
         )
 
     duties = buyer_duties(db, uid) if user else {"categories": []}
     owns = [f"the {c} category" for c in duties["categories"]]
     if owns:
         warnings.append(
-            f"{user.name or user.email} is the buyer of {', '.join(owns)} — pick another buyer for these categories in "
-            "Procurement › Settings › Buyer responsibility before they leave. "
-            "Until then new requisition lines for these categories get no buyer and Purchase must assign them by hand."
+            f"{user.name or user.email} is the purchaser of {', '.join(owns)} — pick another purchaser for these categories in "
+            "Procurement › Settings › Purchaser responsibility before they leave. "
+            "Until then new requisition lines for these categories get no purchaser and Purchase must assign them by hand."
         )
 
     needs_handover = bool(reportees or depts or hr_approvals or workflow_approvals or p2p or buyer_rows or other_items or templates)
@@ -898,7 +898,7 @@ def complete_exit(db: Session, event: HrLifecycleEvent, payload, actor: User) ->
             ("direct_reportees", "direct reportee(s)"), ("departments_headed", "department head slot(s)"),
             ("pending_hr_approvals", "pending HR approval(s)"), ("pending_workflow_approvals", "open approval step(s) in other modules"),
             ("pending_p2p_approvals", "pending P2P approval(s)"),
-            ("p2p_buyer_requests", "open PR(s) as buyer"), ("checklist_items_owned", "checklist task(s) on other events"),
+            ("p2p_buyer_requests", "open PR(s) as purchaser"), ("checklist_items_owned", "checklist task(s) on other events"),
             ("templates_owned", "checklist template(s) as default owner"),
         ):
             if impact[key]:
@@ -978,21 +978,21 @@ def complete_exit(db: Session, event: HrLifecycleEvent, payload, actor: User) ->
         for pr in db.query(P2PRequest).filter(P2PRequest.assigned_buyer_id == user.id, P2PRequest.status.notin_(P2P_CLOSED_STATUSES)).all():
             record_audit(
                 db, entity_type="p2p_request", entity_id=pr.id, action="update", module_key=MODULE_KEY,
-                summary=f"Buyer on {pr.p2p_number} reassigned from leaver {user_label(user)} to {user_label(handover)} ({event.event_no})",
+                summary=f"Purchaser on {pr.p2p_number} reassigned from leaver {user_label(user)} to {user_label(handover)} ({event.event_no})",
                 old_value={"assigned_buyer_id": user.id}, new_value={"assigned_buyer_id": handover.id}, user_id=actor.id,
             )
             pr.assigned_buyer_id = handover.id
-            p2p_changes.append(f"{pr.p2p_number}: buyer → {user_label(handover)}")
+            p2p_changes.append(f"{pr.p2p_number}: purchaser → {user_label(handover)}")
         # Lines bought by the leaver on open requisitions (line buyers, 2026-10-27).
         for line, pr in (db.query(P2PRequestItem, P2PRequest).join(P2PRequest, P2PRequest.id == P2PRequestItem.p2p_request_id)
                          .filter(P2PRequestItem.buyer_id == user.id, P2PRequest.status.notin_(P2P_CLOSED_STATUSES)).all()):
             record_audit(
                 db, entity_type="p2p_request", entity_id=pr.id, action="update", module_key=MODULE_KEY,
-                summary=f"Buyer of line {line.item_name} on {pr.p2p_number} reassigned from leaver {user_label(user)} to {user_label(handover)} ({event.event_no})",
+                summary=f"Purchaser of line {line.item_name} on {pr.p2p_number} reassigned from leaver {user_label(user)} to {user_label(handover)} ({event.event_no})",
                 old_value={"line_id": line.id, "buyer_id": user.id}, new_value={"line_id": line.id, "buyer_id": handover.id}, user_id=actor.id,
             )
             line.buyer_id = handover.id
-            p2p_changes.append(f"{pr.p2p_number} line {line.item_name}: buyer → {user_label(handover)}")
+            p2p_changes.append(f"{pr.p2p_number} line {line.item_name}: purchaser → {user_label(handover)}")
         # RFQs the leaver owns on open requisitions (multi-buyer split): the new buyer must be able to open,
         # chase and award them, so the RFQ's buyer moves with the lines.
         for rfq, pr in (db.query(RFQ, P2PRequest).join(P2PRequest, P2PRequest.id == RFQ.p2p_request_id)
@@ -1000,13 +1000,13 @@ def complete_exit(db: Session, event: HrLifecycleEvent, payload, actor: User) ->
                                 P2PRequest.status.notin_(P2P_CLOSED_STATUSES)).all()):
             record_audit(
                 db, entity_type="p2p_request", entity_id=pr.id, action="update", module_key=MODULE_KEY,
-                summary=f"Buyer of RFQ {rfq.rfq_number} on {pr.p2p_number} reassigned from leaver {user_label(user)} to {user_label(handover)} ({event.event_no})",
+                summary=f"Purchaser of RFQ {rfq.rfq_number} on {pr.p2p_number} reassigned from leaver {user_label(user)} to {user_label(handover)} ({event.event_no})",
                 old_value={"rfq_id": rfq.id, "buyer_id": user.id}, new_value={"rfq_id": rfq.id, "buyer_id": handover.id}, user_id=actor.id,
             )
             rfq.buyer_id = handover.id
-            p2p_changes.append(f"{pr.p2p_number} RFQ {rfq.rfq_number}: buyer → {user_label(handover)}")
+            p2p_changes.append(f"{pr.p2p_number} RFQ {rfq.rfq_number}: purchaser → {user_label(handover)}")
     if p2p_changes:
-        changes.append(f"{len(p2p_changes)} P2P approval/buyer assignment(s) reassigned")
+        changes.append(f"{len(p2p_changes)} P2P approval/purchaser assignment(s) reassigned")
     summary["p2p"] = p2p_changes
 
     # 5. Checklist tasks on other events + template default owner

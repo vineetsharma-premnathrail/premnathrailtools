@@ -61,7 +61,7 @@ STATE_LABELS = {
     "awaiting_po": "Waiting for the PO",
     "reupload": "Returned - upload a corrected Tally PO",
     "draft": "PO draft",
-    "buyer_terms": "Waiting for the buyer's terms pages",
+    "buyer_terms": "Waiting for the purchaser's terms pages",
     "in_approval": "PO in approval",
     "approved": "Approved - not yet sent to store",
     "released": "Sent to store",
@@ -217,10 +217,10 @@ def live_handoff(db: Session, rfq_id: int, vendor_quotation_id: int) -> RFQVendo
 
 def live_handoff_error(db: Session, h: RFQVendorHandoff, what: str) -> HTTPException:
     """409 for an action on a vendor that is already with Accounts, pointing at the way back."""
-    who = user_label(db, h.sent_by_id) or "the buyer"
+    who = user_label(db, h.sent_by_id) or "the purchaser"
     return HTTPException(status_code=409, detail=(
         f"{h.vendor_name} is already with Accounts (sent {h.sent_at:%d-%m-%Y} by {who}), so you can't {what}. "
-        "Use 'Ask to reopen' on the RFQ to take it back - it needs Accounts' and the buyer's approval."))
+        "Use 'Ask to reopen' on the RFQ to take it back - it needs Accounts' and the purchaser's approval."))
 
 
 def ensure_no_live_handoff(db: Session, rfq_id: int, vendor_quotation_ids, what: str) -> None:
@@ -601,9 +601,9 @@ def build_desk_email(rfq: RFQ, pr: P2PRequest, h: RFQVendorHandoff, vq: VendorQu
     pay = (vq.payment_terms if vq is not None and vq.payment_terms else None) or rfq.payment_terms
     delivery = (vq.delivery_time if vq is not None and vq.delivery_time else None) or rfq.delivery_lead_time
     due = f"{h.delivery_days} day(s) after the PO date" if h.delivery_days is not None else None
-    for label, value in (("Delivery (from the buyer)", due), ("Payment terms", pay), ("Delivery", delivery),
+    for label, value in (("Delivery (from the purchaser)", due), ("Payment terms", pay), ("Delivery", delivery),
                          ("Late delivery clause", rfq.late_delivery_clause),
-                         ("Note from the buyer", h.note)):
+                         ("Note from the purchaser", h.note)):
         if value:
             terms.append(f"<p style='margin:10px 0 0;font-size:13px'><strong>{label}:</strong> "
                          f"<span style='white-space:pre-wrap'>{e(value)}</span></p>")
@@ -673,7 +673,7 @@ async def send_desk_mail(db: Session, rfq: RFQ, pr: P2PRequest, h: RFQVendorHand
         db.commit()
         return h.mail_status, h.mail_error
     if not (sender.email or "").strip():
-        h.mail_status, h.mail_error = "failed", ("The mail goes from the buyer's own mailbox, but this user has no email in the portal - "
+        h.mail_status, h.mail_error = "failed", ("The mail goes from the purchaser's own mailbox, but this user has no email in the portal - "
                                                  "add it under Organization > Users, then use Resend mail.")
         db.commit()
         return h.mail_status, h.mail_error

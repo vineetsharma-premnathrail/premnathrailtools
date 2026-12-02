@@ -37,12 +37,12 @@ register_features(
              "The Purchase Order card on a requisition (vendor, PO lines, PO document) for the people who buy or approve it."),
     _feature("fulfilment", "Stock check & issue from stock", "action", {"view": "view", "create": "view", "edit": "edit"},
              "See each line's store-stock check, issue lines from stock (only the PR's Store Manager or an admin can) and send lines to procurement (Purchase team)."),
-    _feature("buyer", "Assign buyer", "action", {"edit": "edit", "view": "view"},
-             "Assign or change the Purchase-team buyer of an approved requisition, or move one line's not-yet-ordered quantity to another buyer."),
+    _feature("buyer", "Assign purchaser", "action", {"edit": "edit", "view": "view"},
+             "Assign or change the Purchase-team purchaser of an approved requisition, or move one line's not-yet-ordered quantity to another purchaser."),
     _feature("my_lines", "My Lines tab", "subtab", {"view": "view"},
              "The My Lines tab of Procurement (Purchase team): requisition lines this person buys — to quote, ordered, waiting for goods."),
-    _feature("all_lines", "All buyers' lines (purchase head)", "action", {"view": None, "edit": None},
-             "See and work every buyer's lines: raise RFQs, award, upload POs and short-close lines bought by someone else. "
+    _feature("all_lines", "All purchasers' lines (purchase head)", "action", {"view": None, "edit": None},
+             "See and work every purchaser's lines: raise RFQs, award, upload POs and short-close lines bought by someone else. "
              "Only ticking it on a role grants it."),
     _feature("attachments", "Attachments", "section", {"view": "view", "create": "view", "delete": "delete"},
              "See, upload and remove supporting files. Uploading still needs Create (own PR) or Edit; removing only your own files."),
@@ -67,7 +67,7 @@ register_features(
              "Send the awarded vendors of an RFQ to Accounts with the vendor's files, and take awards back before that."),
     _feature("reopen", "Ask to reopen after Send to Accounts for PO", "action", {"view": "view", "create": "edit"},
              "Ask to take a vendor back from Accounts (its PO is cancelled if nothing was received or billed). "
-             "Needs an Accounts user (Procurement > Settings) and the RFQ's buyer to approve."),
+             "Needs an Accounts user (Procurement > Settings) and the RFQ's purchaser to approve."),
     _feature("prices", "Prices & rates", "sensitive", {"view": "view"}, _PRICES_HINT),
 )
 
@@ -98,7 +98,7 @@ register_features(
     # the vendor to Accounts. Explicit tick only (identity / bank papers): View on the tab alone never opens them, so a
     # Purchase Orders viewer does not see them. Off = the file names are hidden and the files can't be opened from the entry.
     _feature("documents", "Vendor papers sent to Accounts", "section", {"view": None},
-             "GST certificate, bank proof and other files the buyer sent with the RFQ when the vendor was sent to Accounts. "
+             "GST certificate, bank proof and other files the purchaser sent with the RFQ when the vendor was sent to Accounts. "
              "Only ticking it on a role grants it (the Accounts role has it)."),
     _feature("prices", "Prices & rates", "sensitive", {"view": "view"}, _PRICES_HINT),
 )
@@ -120,7 +120,7 @@ register_features(
 # comes from Settings (Buyer responsibility, by Item Master category), not a pick, so it is not
 # checked; PR / PO approvers are fixed in Settings and never take a rule.
 register_pickers("p2p", "purchase_requisitions",
-                 ("buyer", "Assign buyer to", "Who this role may assign (or re-assign) as the buyer of an approved requisition."))
+                 ("buyer", "Assign purchaser to", "Who this role may assign (or re-assign) as the purchaser of an approved requisition."))
 
 # UI visibility per role (core/visibility.py): what a member of a role sees on the
 # New / Edit requisition form and the requisitions list. Purpose and priority
@@ -143,7 +143,7 @@ register_visibility(
         # (Purchase order block, Attachments, Audit history) still decide who may see the data at all.
         ("detail_header", "Request summary",
          "Number, purpose, status, priority, requester and what it is charged to.", True, "detail"),
-        ("detail_people_dates", "People & dates", "Requested by, buyer, request date and required-by date.", False, "detail"),
+        ("detail_people_dates", "People & dates", "Requested by, purchaser, request date and required-by date.", False, "detail"),
         ("detail_remarks", "Remarks", "The requester's remarks shown under the summary.", False, "detail"),
         ("detail_approval_flow", "Approval flow",
          "Who has to approve and who already did. Hiding it only removes the card; approvers still decide from My Approvals.",
@@ -178,6 +178,6 @@ register_visibility(
         ("form_items", "Item lines on the form", {"make": "Make", "part_code": "Part Code", "uom": "UOM",
                                                   "in_stock": "In Stock", "ship_to": "Ship To"}, "form"),
         ("detail_lines", "Item lines on the requisition page",
-         {"make": "Make", "part_code": "Part Code", "uom": "UOM", "in_stock": "Stock", "ship_to": "Ship To", "buyer": "Buyer"}, "detail"),
+         {"make": "Make", "part_code": "Part Code", "uom": "UOM", "in_stock": "Stock", "ship_to": "Ship To", "buyer": "Purchaser"}, "detail"),
     ),
 )

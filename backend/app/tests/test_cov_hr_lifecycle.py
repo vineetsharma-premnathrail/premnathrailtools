@@ -432,5 +432,5 @@ def test_exit_impact_warns_when_leaver_is_a_buyer(client, db, leaver_world):
     ev = raise_exit(client, w)
     impact = client.get(f"{LC}/events/{ev['id']}/exit-impact", headers=hdr(w["hr"])).json()
     assert impact["auto_buyer_categories"] == ["Electrical"]
-    warn = next(x for x in impact["warnings"] if "buyer of" in x)
-    assert "the Electrical category" in warn and "default buyer" not in warn and "Buyer responsibility" in warn
+    warn = next(x for x in impact["warnings"] if "purchaser of" in x)
+    assert "the Electrical category" in warn and "default purchaser" not in warn and "Purchaser responsibility" in warn

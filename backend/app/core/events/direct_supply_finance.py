@@ -46,54 +46,54 @@ register_direct(
 
 # ── Procurement: buyers (work handed to a person) ───────────────────────────
 register_direct(
-    "p2p", "p2p_request_buyer_assigned", "Assigned as buyer", "The buyer assigned to the requisition",
-    "a requisition is assigned to the buyer", default_channels=BELL_TEAMS, kind="assignment",
+    "p2p", "p2p_request_buyer_assigned", "Assigned as purchaser", "The purchaser assigned to the requisition",
+    "a requisition is assigned to the purchaser", default_channels=BELL_TEAMS, kind="assignment",
 )
 register_direct(
-    "p2p", "p2p_stock_routing", "Requisition approved, stock check result", "The main buyer and the buyer of each line",
+    "p2p", "p2p_stock_routing", "Requisition approved, stock check result", "The main purchaser and the purchaser of each line",
     "an approved requisition has been checked against store stock and routed to purchase or to store issue",
     default_channels=BELL_TEAMS, kind="assignment",
 )
 register_direct(
-    "p2p", "rfq_raised_for_buyer", "RFQ raised for you", "The buyer of the lines",
-    "a department head starts an RFQ on behalf of the buyer", default_channels=BELL_TEAMS, kind="assignment",
+    "p2p", "rfq_raised_for_buyer", "RFQ raised for you", "The purchaser of the lines",
+    "a department head starts an RFQ on behalf of the purchaser", default_channels=BELL_TEAMS, kind="assignment",
 )
 register_direct(
-    "p2p", "p2p_ev_pre_po_receipt_recorded", "Material received before PO (buyer)", "The buyer of the received items",
-    "Store receives material before a purchase order exists and the buyer has to create the PO",
+    "p2p", "p2p_ev_pre_po_receipt_recorded", "Material received before PO (purchaser)", "The purchaser of the received items",
+    "Store receives material before a purchase order exists and the purchaser has to create the PO",
     default_channels=BELL_TEAMS, kind="assignment",
 )
 register_direct(
-    "p2p", "p2p_line_buyer_reassigned", "Line moved to another buyer",
-    "The old buyer, the new buyer and the requester",
-    "a requisition line is moved from one buyer to another", default_channels=BELL, kind="info",
+    "p2p", "p2p_line_buyer_reassigned", "Line moved to another purchaser",
+    "The old purchaser, the new purchaser and the requester",
+    "a requisition line is moved from one purchaser to another", default_channels=BELL, kind="info",
 )
 register_direct(
-    "p2p", "p2p_line_short_closed", "Requisition line short-closed", "The requester and the buyer of the line",
+    "p2p", "p2p_line_short_closed", "Requisition line short-closed", "The requester and the purchaser of the line",
     "a quantity on a requisition line is short-closed and will not be purchased", default_channels=BELL, kind="info",
 )
 register_direct(
     "p2p", "p2p_po_delivery_redated", "PO delivery date changed", "The requester",
-    "the buyer changes the delivery date of an overdue PO on the requisition", default_channels=BELL, kind="info",
+    "the purchaser changes the delivery date of an overdue PO on the requisition", default_channels=BELL, kind="info",
 )
 
 # ── Procurement: RFQ copy, Accounts makes the PO, reopen (2026-11-26) ──────────
 register_direct(
-    "p2p", "rfq_notify", "RFQ sent (you were copied)", "The people the buyer copied on the RFQ",
+    "p2p", "rfq_notify", "RFQ sent (you were copied)", "The people the purchaser copied on the RFQ",
     "an RFQ that names you under Notify is sent to the vendors", default_channels=("bell", "email", "teams"), kind="info",
 )
 register_direct(
     "p2p", "p2p_po_desk_new", "RFQ sent to Accounts - make the PO", "The Accounts users (Procurement settings)",
-    "a buyer sends an RFQ's selected vendor to Accounts to make and upload the PO", default_channels=BELL_TEAMS, kind="assignment",
+    "a purchaser sends an RFQ's selected vendor to Accounts to make and upload the PO", default_channels=BELL_TEAMS, kind="assignment",
 )
 register_direct(
-    "p2p", "p2p_po_desk_uploaded", "PO uploaded - add the terms pages", "The PO's buyer (the RFQ buyer or whoever sent the vendor to Accounts); a copy to anyone else who sent the vendor",
-    "Accounts uploads the Tally PO, or a corrected one after a return; the PO then waits for the buyer to add the terms pages and send it for approval",
+    "p2p", "p2p_po_desk_uploaded", "PO uploaded - add the terms pages", "The PO's purchaser (the RFQ purchaser or whoever sent the vendor to Accounts); a copy to anyone else who sent the vendor",
+    "Accounts uploads the Tally PO, or a corrected one after a return; the PO then waits for the purchaser to add the terms pages and send it for approval",
     default_channels=("bell", "email", "teams"), kind="assignment",
 )
 register_direct(
-    "p2p", "p2p_po_terms_waiting_head", "PO waiting for its terms pages - no buyer on the RFQ", "The Purchase head",
-    "Accounts uploads a Tally PO and its RFQ has no buyer on record, so nobody was asked to add the terms pages",
+    "p2p", "p2p_po_terms_waiting_head", "PO waiting for its terms pages - no purchaser on the RFQ", "The Purchase head",
+    "Accounts uploads a Tally PO and its RFQ has no purchaser on record, so nobody was asked to add the terms pages",
     default_channels=BELL_TEAMS, kind="assignment",
 )
 register_direct(
@@ -106,15 +106,15 @@ register_direct(
     "a PO Accounts uploaded is fully approved and waits for Move to GRN", default_channels=BELL_TEAMS, kind="assignment",
 )
 register_direct(
-    "p2p", "p2p_po_released_to_store", "PO sent to store", "The RFQ buyer and the requester",
+    "p2p", "p2p_po_released_to_store", "PO sent to store", "The RFQ purchaser and the requester",
     "Accounts sends an approved PO to the store for goods receipt", default_channels=BELL, kind="info",
 )
 register_direct(
-    "p2p", "p2p_po_closed", "PO closed", "The RFQ buyer and the requester",
+    "p2p", "p2p_po_closed", "PO closed", "The RFQ purchaser and the requester",
     "Accounts closes a PO (any balance not received is written off)", default_channels=BELL, kind="info",
 )
 register_direct(
-    "p2p", "p2p_rfq_reopen_decided", "RFQ reopen decided", "The person who asked, the RFQ buyer and the Accounts users",
+    "p2p", "p2p_rfq_reopen_decided", "RFQ reopen decided", "The person who asked, the RFQ purchaser and the Accounts users",
     "a request to take a vendor back from Accounts is approved or rejected", default_channels=BELL, kind="info",
 )
 register_direct(
@@ -122,7 +122,7 @@ register_direct(
     "an approved RFQ reopen cancels a purchase order that had all its approvals", default_channels=BELL, kind="info",
 )
 register_direct(
-    "p2p", "p2p_rfq_awards_cleared", "Your awards were taken back", "The RFQ buyer",
+    "p2p", "p2p_rfq_awards_cleared", "Your awards were taken back", "The RFQ purchaser",
     "someone else takes the awards of your RFQ back to the quotes", default_channels=BELL, kind="info",
 )
 
@@ -137,17 +137,17 @@ register_direct(
     "the purchase order has all its approvals and is active", default_channels=BELL, kind="info",
 )
 register_direct(
-    "p2p", "p2p_po_rejected", "Purchase order rejected", "The PO buyer and the requester",
+    "p2p", "p2p_po_rejected", "Purchase order rejected", "The PO purchaser and the requester",
     "an approver rejects the purchase order (the reason is in the message)", default_channels=BELL, kind="info",
 )
 register_direct(
-    "p2p", "p2p_po_returned", "Purchase order returned for changes", "The PO buyer and the requester",
+    "p2p", "p2p_po_returned", "Purchase order returned for changes", "The PO purchaser and the requester",
     "an approver returns the purchase order for changes (the reason is in the message)",
     default_channels=BELL, kind="info",
 )
 register_direct(
     "p2p", "p2p_po_discarded", "Draft purchase order discarded",
-    "The requester, the RFQ buyer and the buyers of the lines on the PO",
+    "The requester, the RFQ purchaser and the purchasers of the lines on the PO",
     "a draft purchase order is discarded and its quantity is open to order again", default_channels=BELL, kind="info",
 )
 register_direct(

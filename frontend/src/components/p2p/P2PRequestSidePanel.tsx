@@ -168,7 +168,7 @@ export default function P2PRequestSidePanel({ pr, status, progressHex, narrow, d
           <>
             <h3 style={{ fontSize: 13, fontWeight: 700, color: TEXT.heading, margin: '0 0 6px' }}>RFQ</h3>
             {rfqs.length === 0
-              ? <p style={{ ...note, marginBottom: 16 }}>{pr.status === 'approved' || pr.status === 'po_raised' ? 'No RFQ yet — the buyer has not asked vendors for quotes.' : 'No RFQ — quotes are asked for once the requisition is approved.'}</p>
+              ? <p style={{ ...note, marginBottom: 16 }}>{pr.status === 'approved' || pr.status === 'po_raised' ? 'No RFQ yet — the purchaser has not asked vendors for quotes.' : 'No RFQ — quotes are asked for once the requisition is approved.'}</p>
               : (
                 <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: 16 }}>
                   <thead><tr><th style={th}>RFQ<RowCount count={rfqs.length} /></th><th style={th}>Started</th><th style={th}>Status</th></tr></thead>

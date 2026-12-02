@@ -18,8 +18,8 @@ from app.modules.p2p import buyer_responsibility as br
 router = APIRouter(prefix="/p2p/buyer-responsibility", tags=["P2P"])
 
 _EDITORS_NOTE = ("Only admins or users granted Settings → Edit in the Procurement permission matrix can change "
-                 "buyer responsibility — ask an admin.")
-_CONCURRENT = "Someone else just changed buyer responsibility — reload and make your change again."
+                 "purchaser responsibility — ask an admin.")
+_CONCURRENT = "Someone else just changed purchaser responsibility — reload and make your change again."
 
 
 def _viewer(user: User = Depends(get_current_user)) -> User:

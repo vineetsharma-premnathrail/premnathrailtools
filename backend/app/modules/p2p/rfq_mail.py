@@ -94,7 +94,7 @@ def build_rfq_email(rfq: RFQ, pr: P2PRequest, buyer: User | None, contact_name: 
   </div>
   <div style="padding:28px">{body}</div>
   <div style="background:#f8fafc;padding:14px 28px;border-top:1px solid #e2e8f0">
-    <p style="font-size:11px;color:#94a3b8;margin:0;text-align:center">Reply to this email — it reaches our buyer directly.</p>
+    <p style="font-size:11px;color:#94a3b8;margin:0;text-align:center">Reply to this email — it reaches our purchaser directly.</p>
   </div>
 </div></body></html>"""
     return subject, html
@@ -107,7 +107,7 @@ async def send_invite(db: Session, rfq: RFQ, pr: P2PRequest, invite: RFQVendorIn
         return False, (f"{invite.vendor_name} has no email in the vendor master — add it under Procurement › Vendors, "
                        "then use Resend.")
     if buyer is None or not (buyer.email or "").strip():
-        return False, ("The RFQ is sent from the buyer's own mailbox, but this user has no email in the portal — "
+        return False, ("The RFQ is sent from the purchaser's own mailbox, but this user has no email in the portal — "
                        "add it under Organization › Users, then use Resend.")
     vendor = db.get(Vendor, invite.vendor_id)
     subject, html = build_rfq_email(rfq, pr, buyer, contact_name, reminder, vendor.terms_conditions if vendor else None)

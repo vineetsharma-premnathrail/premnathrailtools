@@ -16,7 +16,7 @@ def test_no_lines_gives_nothing():
 
 
 def test_single_line_follows_its_stage_without_a_note():
-    assert _roll("to_quote") == ("to_quote", "PR approved - with buyer", None)
+    assert _roll("to_quote") == ("to_quote", "PR approved - with purchaser", None)
     assert _roll("awarded")[1] == "Vendor selected"
     assert _roll("with_vendor")[1] == "PO created - with vendor"
     assert _roll("received")[1] == "GRN complete"

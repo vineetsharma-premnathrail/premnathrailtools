@@ -69,7 +69,7 @@ const config: TourConfig = {
       required: true,
       validExample: 'Hydraulics · Socket M/F · 3/8 BSP, 350 bar',
       why: 'Store gives the typed item an Item Master code when the goods arrive (GRN), so stock is still kept against an Item Master item.',
-      after: 'For now no buyer is put on a line automatically — Purchase assigns the buyer by hand. The buyer of every line is shown on the requisition page.',
+      after: 'For now no purchaser is put on a line automatically — Purchase assigns the purchaser by hand. The purchaser of every line is shown on the requisition page.',
     },
     {
       target: 'pr-new-item-make',
@@ -104,7 +104,7 @@ const config: TourConfig = {
     {
       target: 'pr-new-item-files',
       title: 'Files',
-      purpose: 'Attach a drawing, photo or datasheet of this one item: click to pick several files at once, or drag files from your computer and drop them on this cell (up to 10 files per line). Click again to add more. They are saved against the line, so the buyer sees which file belongs to which item.',
+      purpose: 'Attach a drawing, photo or datasheet of this one item: click to pick several files at once, or drag files from your computer and drop them on this cell (up to 10 files per line). Click again to add more. They are saved against the line, so the purchaser sees which file belongs to which item.',
       required: false,
     },
     {

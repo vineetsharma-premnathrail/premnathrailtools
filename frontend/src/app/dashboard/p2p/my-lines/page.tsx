@@ -175,10 +175,10 @@ export default function MyLinesPage() {
   const counts = data?.counts ?? {}
   const countTotal = Object.values(counts).reduce((a, b) => a + b, 0)
   const buyerOptions = useMemo(() => [
-    { value: '', label: 'All buyers' }, { value: '0', label: 'Unassigned (no buyer yet)' },
+    { value: '', label: 'All purchasers' }, { value: '0', label: 'Unassigned (no purchaser yet)' },
     ...Object.entries(buyerNames).sort((a, b) => a[1].localeCompare(b[1])).map(([id, name]) => ({ value: id, label: name })),
   ], [buyerNames])
-  const columns = isHead ? [...COLUMNS_BASE, 'Buyer', ''] : [...COLUMNS_BASE, '']
+  const columns = isHead ? [...COLUMNS_BASE, 'Purchaser', ''] : [...COLUMNS_BASE, '']
   const filtered = !!(state || query || urgentOnly || overdueOnly || buyer)
   const reset = () => { setState(''); setSearch(''); setQuery(''); setUrgentOnly(false); setOverdueOnly(false); setBuyer(''); setSkip(0) }
   const today = todayIso()
@@ -207,7 +207,7 @@ export default function MyLinesPage() {
           <h1 style={{ fontSize: 24, fontWeight: 700, color: TEXT.heading, margin: 0 }}>My Lines</h1>
           <p style={{ fontSize: 13, color: TEXT.secondary, margin: '4px 0 0' }}>
             {isHead
-              ? 'Requisition lines of every buyer, and lines that have no buyer yet. One row per requisition, item category and buyer; open a row to see its lines. Lines of one requisition go on one RFQ; lines of different requisitions cannot share an RFQ.'
+              ? 'Requisition lines of every purchaser, and lines that have no purchaser yet. One row per requisition, item category and purchaser; open a row to see its lines. Lines of one requisition go on one RFQ; lines of different requisitions cannot share an RFQ.'
               : 'Requisition lines you buy: what is still to quote, to order, or waiting for goods. One row per requisition and item category; open a row to see its lines. Lines of different requisitions cannot share an RFQ.'}
           </p>
         </div>
@@ -238,7 +238,7 @@ export default function MyLinesPage() {
           {isHead && (
             <FilterMenu
               tourId="my-lines-buyer"
-              fields={[{ key: 'buyer', label: 'Buyer', value: buyer, allLabel: 'All buyers', options: buyerOptions.filter((o) => o.value !== '') }]}
+              fields={[{ key: 'buyer', label: 'Purchaser', value: buyer, allLabel: 'All purchasers', options: buyerOptions.filter((o) => o.value !== '') }]}
               onChange={(_k, v) => { setBuyer(v); setSkip(0) }}
               onClear={() => { setBuyer(''); setSkip(0) }}
             />
@@ -265,7 +265,7 @@ export default function MyLinesPage() {
                 {filtered
                   ? 'No line matches these filters. '
                   : isHead
-                    ? 'No requisition line is waiting for a buyer. Lines appear here once a requisition is approved and sent to procurement. '
+                    ? 'No requisition line is waiting for a purchaser. Lines appear here once a requisition is approved and sent to procurement. '
                     : 'No line is assigned to you. Lines appear here when an approved requisition has an item you buy; if you expected one, ask the Purchase head. '}
                 {filtered && <button type="button" onClick={reset} style={{ background: 'none', border: 'none', paddingBlock: 0, paddingInline: 0, font: 'inherit', color: '#c2410c', fontWeight: 600, cursor: 'pointer', textDecoration: 'underline' }}>Clear filters</button>}
               </td></tr>
@@ -304,7 +304,7 @@ export default function MyLinesPage() {
                     </td>
                     <td style={{ ...tdStyle, whiteSpace: 'nowrap' }}><div style={{ display: 'inline-flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
                         {g.states.map((st) => <Pill key={st} label={STATE_LABEL[st] || st} hex={STATE_HEX[st] || '#64748b'} />)}
-                        {g.po_rejected && <Pill label="PO rejected — upload again" hex="#d97706" title="The PO made for a line here was rejected in approval. The vendor stays chosen; the buyer uploads a corrected PO." />}
+                        {g.po_rejected && <Pill label="PO rejected — upload again" hex="#d97706" title="The PO made for a line here was rejected in approval. The vendor stays chosen; the purchaser uploads a corrected PO." />}
                       </div>
                     </td>
                     <td style={numTdStyle} title={g.buy_qty == null ? mixedTitle : undefined}>{g.buy_qty == null ? items(n) : `${fmtQty(g.buy_qty)} ${g.unit || ''}`}</td>
@@ -315,7 +315,7 @@ export default function MyLinesPage() {
                         <span key={q.id}>{i > 0 && ', '}
                           {groupMine || canWorkAll
                             ? <Link href={recordPath('/dashboard/p2p/rfq', q)} style={{ color: '#2563eb', textDecoration: 'none' }} title={`RFQ ${RFQ_STATUS[q.status] || q.status}`}>{q.rfq_number}</Link>
-                            : <span title={`RFQ ${RFQ_STATUS[q.status] || q.status} — it belongs to ${g.buyer_name || 'another buyer'}`}>{q.rfq_number}</span>}
+                            : <span title={`RFQ ${RFQ_STATUS[q.status] || q.status} — it belongs to ${g.buyer_name || 'another purchaser'}`}>{q.rfq_number}</span>}
                         </span>
                       )) : <span style={{ color: TEXT.muted }}>—</span>}
                     </td>
@@ -352,7 +352,7 @@ export default function MyLinesPage() {
                         <td style={tdStyle} />
                         <td style={{ ...tdStyle, whiteSpace: 'nowrap' }}><div style={{ display: 'inline-flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
                             <Pill label={l.state_label} hex={STATE_HEX[l.state] || '#64748b'} />
-                            {l.po_rejected && <Pill label="PO rejected — upload again" hex="#d97706" title="The PO made for this line was rejected in approval. The vendor stays chosen; the buyer uploads a corrected PO." />}
+                            {l.po_rejected && <Pill label="PO rejected — upload again" hex="#d97706" title="The PO made for this line was rejected in approval. The vendor stays chosen; the purchaser uploads a corrected PO." />}
                           </div>
                         </td>
                         <td style={numTdStyle}>{fmtQty(l.buy_qty)} {l.unit || ''}</td>
@@ -369,7 +369,7 @@ export default function MyLinesPage() {
                         <td style={{ ...tdStyle, whiteSpace: 'nowrap' }}>
                           <div style={{ display: 'inline-flex', gap: 6 }}>
                             {youCanMove && <button type="button" data-tour="my-lines-reassign" style={smallSecondaryBtnStyle} onClick={() => setMoving(l)}
-                              title="Move the not-yet-ordered quantity of this line to another buyer">Reassign</button>}
+                              title="Move the not-yet-ordered quantity of this line to another purchaser">Reassign</button>}
                             {youCanClose && <button type="button" data-tour="my-lines-short-close" style={smallSecondaryBtnStyle} onClick={() => setClosing(l)}
                               title="Write off the not-yet-ordered quantity of this line">Short-close</button>}
                           </div>
@@ -394,7 +394,7 @@ export default function MyLinesPage() {
 
       <ReassignLineDialog open={!!moving} prId={moving?.p2p_request_id ?? 0}
         line={moving ? { pr_item_id: moving.pr_item_id, item_name: moving.item_name, unit: moving.unit, open_to_order: moving.open_to_order, buyer_id: moving.buyer_id } : null}
-        onClose={() => setMoving(null)} onDone={() => after(`${moving?.item_name ?? 'The line'} moved to its new buyer. The old buyer, the new buyer and the requester have been told.`)} />
+        onClose={() => setMoving(null)} onDone={() => after(`${moving?.item_name ?? 'The line'} moved to its new purchaser. The old purchaser, the new purchaser and the requester have been told.`)} />
       <ShortCloseLineDialog open={!!closing} prId={closing?.p2p_request_id ?? 0}
         line={closing ? { pr_item_id: closing.pr_item_id, item_name: closing.item_name, unit: closing.unit, open_to_order: closing.open_to_order, buyer_id: closing.buyer_id } : null}
         onClose={() => setClosing(null)} onDone={() => after(`${closing?.item_name ?? 'The line'} short-closed. The requester has been told.`)} />

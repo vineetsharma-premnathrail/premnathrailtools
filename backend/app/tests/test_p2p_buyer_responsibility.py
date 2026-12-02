@@ -97,7 +97,7 @@ def test_category_with_two_buyers_is_refused_naming_both(client, db):
     ele = _cat(db, "Electrical", "ELE", "material")
     r = _put(client, admin, [{"user_id": m.id, "category_ids": [ele.id]}, {"user_id": s.id, "category_ids": [ele.id]}])
     assert r.status_code == 422
-    assert r.json()["detail"] == "Electrical is with both manish and suraj — keep it with one buyer."
+    assert r.json()["detail"] == "Electrical is with both manish and suraj — keep it with one purchaser."
     assert client.get(URL, headers=auth_header(admin)).json()["buyers"] == []  # nothing saved
 
 
@@ -294,5 +294,5 @@ def test_stale_editor_is_refused_with_409(client, db):
     assert _put(client, admin, [{"user_id": b.id, "category_ids": [ele.id]}]).status_code == 200
     r = client.put(URL, json={"buyers": [{"user_id": a.id, "category_ids": [ele.id]}], "version": first["version"]}, headers=auth_header(admin))
     assert r.status_code == 409
-    assert r.json()["detail"] == "Someone else just changed buyer responsibility — reload and make your change again."
+    assert r.json()["detail"] == "Someone else just changed purchaser responsibility — reload and make your change again."
     assert client.get(URL, headers=auth_header(admin)).json()["buyers"][0]["user_id"] == b.id

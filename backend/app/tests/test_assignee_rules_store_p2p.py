@@ -63,7 +63,7 @@ def test_assign_buyer_rule(client, db):
     _approve_pr(client, pr)
 
     r = client.post(f"{PR_BASE}/{pr['id']}/assign-buyer", json={"assigned_buyer_id": outsider.id}, headers=auth_header(manager))
-    assert r.status_code == 403 and "Assign buyer to" in r.json()["detail"]
+    assert r.status_code == 403 and "Assign purchaser to" in r.json()["detail"]
     r = client.post(f"{PR_BASE}/{pr['id']}/assign-buyer", json={"assigned_buyer_id": allowed.id}, headers=auth_header(manager))
     assert r.status_code == 200, r.text
     assert r.json()["assigned_buyer_id"] == allowed.id

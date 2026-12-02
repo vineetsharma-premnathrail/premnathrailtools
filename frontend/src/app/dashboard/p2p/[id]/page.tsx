@@ -137,7 +137,7 @@ function historyDays(history: AuditEntry[], prNumber: string) {
     // (its lines are already in "took the line ..." or in the RFQ itself).
     if (actor) text = text.replace(new RegExp(`\\s+for ${actor.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=[\\s:.,]|$)`, 'g'), '')
     text = text
-      .replace(/^took '([^']+)' \(no buyer yet\)\s+while raising an RFQ\.?$/i, "took the line '$1' (it had no buyer)")
+      .replace(/^took '([^']+)' \(no buyer yet\)\s+while raising an RFQ\.?$/i, "took the line '$1' (it had no purchaser)")
       .replace(/^started RFQ '([^']+)'(:.*)?$/i, 'started RFQ $1')
     // A failed email: one short sentence; the mail server's wording goes behind "Details".
     let detail = ''
@@ -768,7 +768,7 @@ export default function MyP2PRequestDetailPage() {
         <VisSection vis={vis} k="detail_people_dates">
         <DetailGroup title="People & dates" last={!pr.remarks}>
           <DetailRow label="Requested by">{pr.requested_by_name ? `${pr.requested_by_name}${pr.department ? ` · ${pr.department}` : ''}` : null}</DetailRow>
-          <DetailRow label={lineBuyers.length > 1 ? 'Buyers' : 'Buyer'}>{lineBuyers.length > 1 ? lineBuyers.join(', ') : pr.assigned_buyer_name || null}</DetailRow>
+          <DetailRow label={lineBuyers.length > 1 ? 'Purchasers' : 'Purchaser'}>{lineBuyers.length > 1 ? lineBuyers.join(', ') : pr.assigned_buyer_name || null}</DetailRow>
           <DetailRow label="Request date">{formatDate(pr.request_date)}</DetailRow>
           <DetailRow label="Required by">{pr.required_date ? formatDate(pr.required_date) : null}</DetailRow>
           {/* People the requester asked to be told (for information, not approvers) — 2026-11-23. */}
@@ -854,7 +854,7 @@ export default function MyP2PRequestDetailPage() {
             <tr>
               {/* Order set by the owner (2026-12-02): SL, item, qty, UOM, part code, make, project, files (icons only), buyer,
                  then ship to, category, stock and status. Keys in LINE_COLUMNS follow the header labels. */}
-              {['SL', 'Item Description', 'Qty', 'UOM', 'Part Code', 'Make', 'Project / Inhouse', 'Attachments', 'Buyer', 'Ship To', 'Category', 'Stock', 'Fulfillment'].map((h, i) => {
+              {['SL', 'Item Description', 'Qty', 'UOM', 'Part Code', 'Make', 'Project / Inhouse', 'Attachments', 'Purchaser', 'Ship To', 'Category', 'Stock', 'Fulfillment'].map((h, i) => {
                 // Columns a role may hide (VisTh here, VisTd in the rows, same keys).
                 const col = LINE_COLUMNS[h]
                 return col
@@ -1090,7 +1090,7 @@ export default function MyP2PRequestDetailPage() {
       {seePoBlock && !vis.preview && trackerPoList.length > allPos.length && (
         <div data-tour="pr-detail-po-list-requester" style={sectionStyle}>
           <h2 style={{ fontSize: 15, fontWeight: 700, color: TEXT.heading, margin: '0 0 4px' }}>Purchase orders of this requisition</h2>
-          <p style={{ fontSize: 12.5, color: TEXT.muted, margin: '0 0 14px' }}>{trackerPoList.length} purchase order{trackerPoList.length === 1 ? '' : 's'}. Each is approved on its own; the amounts are shown only to the approvers, the buyer and Accounts.</p>
+          <p style={{ fontSize: 12.5, color: TEXT.muted, margin: '0 0 14px' }}>{trackerPoList.length} purchase order{trackerPoList.length === 1 ? '' : 's'}. Each is approved on its own; the amounts are shown only to the approvers, the purchaser and Accounts.</p>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             {trackerPoList.map((x) => {
               const a = x.approval
@@ -1147,7 +1147,7 @@ export default function MyP2PRequestDetailPage() {
           {(canSendDraftPo || canDiscardPo) && draftPoRfq && (
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 14, fontSize: 12.5, color: TEXT.secondary }}>
               {draftPoFromAccounts
-                ? <span>The buyer sends this PO for approval from Add terms pages. Discard only if the PO is no longer wanted - it cancels the PO and its quantity goes back to open.</span>
+                ? <span>The purchaser sends this PO for approval from Add terms pages. Discard only if the PO is no longer wanted - it cancels the PO and its quantity goes back to open.</span>
                 : <span>This PO is a draft (not sent for approval). To send it again after changes, use Edit &amp; send for approval. Discard only if the PO is no longer wanted - it cancels the PO and its quantity goes back to open.</span>}
               <div style={{ display: 'inline-flex', gap: 8, flexWrap: 'wrap' }}>
                 {canSendDraftPo && (
@@ -1275,7 +1275,7 @@ export default function MyP2PRequestDetailPage() {
           {poViaEngine && po.status !== 'cancelled' && (
             <div data-tour="pr-detail-po-approval" style={{ marginTop: 16 }}>
               <ApprovalPanel key={po.id} entityType="p2p_purchase_order" entityId={po.id} onChanged={load}
-                forbiddenNote="Waiting for approval. The approvers, amount and comments are shown only to this PO's approvers, its buyer and Accounts."
+                forbiddenNote="Waiting for approval. The approvers, amount and comments are shown only to this PO's approvers, its purchaser and Accounts."
                 forbiddenContent={(() => {
                   // The requester sees whose approval the PO is at (owner, 2026-12-02): stages and names from the tracker, no amount or comments.
                   const a = trackerApprovals[po.id]
@@ -1285,7 +1285,7 @@ export default function MyP2PRequestDetailPage() {
                     <div>
                       <p style={{ fontSize: 13, color: TEXT.body, margin: '0 0 10px' }}>
                         {a.status === 'approved' ? 'Approved.' : a.status === 'rejected' ? 'Rejected in approval.' : a.status === 'returned' ? 'Returned for changes.' : waiting.length ? <>Waiting for <b>{waiting.join(' / ')}</b>.</> : 'Waiting for approval.'}
-                        <span style={{ color: TEXT.muted }}> The amount and comments are shown only to the approvers, the buyer and Accounts.</span>
+                        <span style={{ color: TEXT.muted }}> The amount and comments are shown only to the approvers, the purchaser and Accounts.</span>
                       </p>
                       <ApprovalStages compact steps={a.steps.map((x) => ({ ...x, comment: null }))} />
                     </div>
@@ -1326,7 +1326,7 @@ export default function MyP2PRequestDetailPage() {
                     </p>
                   )}
                   <ApprovalPanel entityType="p2p_purchase_order" entityId={id} onChanged={load}
-                    forbiddenNote="Waiting for approval. The approvers, amount and comments are shown only to this PO's approvers, its buyer and Accounts."
+                    forbiddenNote="Waiting for approval. The approvers, amount and comments are shown only to this PO's approvers, its purchaser and Accounts."
                     title={shown.length > 1 ? `PO Approval — ${label || `PO ${i + 1} of ${shown.length}`}` : 'PO Approval'} />
                 </Fragment>
               )

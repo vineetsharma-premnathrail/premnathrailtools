@@ -99,7 +99,7 @@ export default function RecordQuickView({ kind, id, fullHref, onClose }: { kind:
               <DetailRow label="Purpose">{pr.purpose ? PURPOSE[pr.purpose] || words(pr.purpose) : null}</DetailRow>
               <DetailRow label="Charged to">{pr.rnd_project_label || pr.project_label || null}</DetailRow>
               <DetailRow label="Requested by">{pr.requested_by_name ? `${pr.requested_by_name}${pr.department ? ` · ${pr.department}` : ''}` : null}</DetailRow>
-              <DetailRow label="Buyer">{pr.assigned_buyer_name || null}</DetailRow>
+              <DetailRow label="Purchaser">{pr.assigned_buyer_name || null}</DetailRow>
               <DetailRow label="Request date">{formatDate(pr.request_date)}</DetailRow>
               <DetailRow label="Required by">{pr.required_date ? formatDate(pr.required_date) : null}</DetailRow>
             </DetailGroup>

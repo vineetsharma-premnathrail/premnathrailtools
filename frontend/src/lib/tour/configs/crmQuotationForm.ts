@@ -77,10 +77,10 @@ const config: TourConfig = {
       title: 'GST Type',
       purpose: 'Only shown for Domestic quotations. Determines whether tax splits into CGST+SGST or is charged as a single IGST.',
       options: [
-        { value: 'CGST + SGST (Intra-state)', meaning: 'Buyer is in the same state as your registered GST — tax splits into two equal halves.' },
-        { value: 'IGST (Inter-state)', meaning: 'Buyer is in a different state — single combined tax line.' },
+        { value: 'CGST + SGST (Intra-state)', meaning: 'Purchaser is in the same state as your registered GST — tax splits into two equal halves.' },
+        { value: 'IGST (Inter-state)', meaning: 'Purchaser is in a different state — single combined tax line.' },
       ],
-      why: 'Wrong selection here does not block saving, but produces an incorrectly split tax on the printed PDF — check the buyer\'s state before choosing.',
+      why: 'Wrong selection here does not block saving, but produces an incorrectly split tax on the printed PDF — check the purchaser\'s state before choosing.',
     },
     {
       target: 'quot-pricing-mode',

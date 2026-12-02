@@ -86,7 +86,7 @@ const config: TourConfig = {
       target: 'item-gst',
       title: 'GST rate',
       purpose: 'The GST % for this item, from Finance\'s GST rate master.',
-      why: 'Defaults the tax on PO and invoice lines so the buyer does not type it every time.',
+      why: 'Defaults the tax on PO and invoice lines so the purchaser does not type it every time.',
     },
     {
       target: 'item-purchase-gl',

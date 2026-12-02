@@ -95,8 +95,8 @@ def _chunks(ids: list[int]):
 
 @router.get("", response_model=MyLinesResponse)
 def my_lines(
-    buyer_id: int | None = Query(None, description="Another buyer's id (0 = lines with no buyer); needs All buyers' lines"),
-    all_buyers: bool = Query(False, alias="all", description="Every buyer's lines; needs All buyers' lines"),
+    buyer_id: int | None = Query(None, description="Another purchaser's id (0 = lines with no purchaser); needs All purchasers' lines"),
+    all_buyers: bool = Query(False, alias="all", description="Every purchaser's lines; needs All purchasers' lines"),
     state: str | None = Query(None, description="Only lines in this state (see counts)"),
     search: str | None = Query(None, description="Requisition number, item code or name, charged-to"),
     p2p_request_id: int | None = Query(None),
@@ -113,8 +113,8 @@ def my_lines(
     if other and not _can_see_all_lines(user):
         raise HTTPException(
             status_code=403,
-            detail="You can see only your own lines. Another buyer's lines, all lines and the unassigned ones need "
-                   f"'All buyers' lines (purchase head)' on Procurement > Purchase Requisitions. {GRANT_HINT}")
+            detail="You can see only your own lines. Another purchaser's lines, all lines and the unassigned ones need "
+                   f"'All purchasers' lines (purchase head)' on Procurement > Purchase Requisitions. {GRANT_HINT}")
     target = None if all_buyers else (user.id if buyer_id is None else buyer_id)  # None = every buyer, 0 = unassigned
 
     q = scope_prs(db.query(P2PRequest), db, user).filter(P2PRequest.status.in_(po_split.PROCUREMENT_OPEN_STATUSES))

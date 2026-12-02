@@ -30,7 +30,6 @@ import { extractErrorMessages } from '@/lib/validation'
 import { formatDate, formatDateTime } from '@/lib/format'
 import { useRecordId } from '@/lib/recordRef'
 import { purposeLabel } from '@/lib/p2pPurpose'
-import { downloadBlob } from '@/lib/reports/download'
 
 const sectionStyle: React.CSSProperties = {
   borderRadius: 18, background: GLASS.card, backdropFilter: GLASS.blur, WebkitBackdropFilter: GLASS.blur,
@@ -67,7 +66,6 @@ export default function SentToAccountsEntryPage() {
   const [loadError, setLoadError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
-  const [docBusy, setDocBusy] = useState<number | null>(null)  // PO whose uploaded Tally file is being fetched
   const [uploadOpen, setUploadOpen] = useState(false)
   const [moveTarget, setMoveTarget] = useState<DeskPo | null>(null)
   const [closeTarget, setCloseTarget] = useState<DeskPo | null>(null)
@@ -95,28 +93,6 @@ export default function SentToAccountsEntryPage() {
   if (isLoading || !isAuthorized) return null
   if (linkError) return (<div><P2PNav /><InvalidRecordLink message={linkError} listHref="/dashboard/p2p/purchase-orders" listLabel="Back to Purchase Orders" /></div>)
   if (!canView) return (<div><P2PNav /><p style={{ fontSize: 13, color: '#b91c1c' }}>You don&apos;t have &apos;View&apos; permission on Procurement › Purchase Orders. Ask an admin to add it to one of your roles in Organization › Role &amp; Permissions.</p></div>)
-
-  // View / download the Tally PO file Accounts uploaded (bare file, no terms pages).
-  const openPoDoc = async (po: { id: number; po_number: string; rfq_id?: number | null; document_filename?: string | null }, mode: 'view' | 'download') => {
-    if (!h) return
-    const tab = mode === 'view' ? window.open('', '_blank') : null
-    setDocBusy(po.id)
-    try {
-      const blob = await rfqApi.getPoDocumentBlob(po.rfq_id ?? h.rfq.id, po.id, false)
-      if (mode === 'view') {
-        const url = URL.createObjectURL(blob)
-        if (tab) tab.location.href = url; else window.open(url, '_blank')
-        setTimeout(() => URL.revokeObjectURL(url), 60000)
-      } else {
-        downloadBlob(blob, po.document_filename || `${po.po_number.replace(/\//g, '-')}.pdf`)
-      }
-    } catch (err) {
-      tab?.close()
-      setError(extractErrorMessages(err, `The Tally PO of ${po.po_number} could not be opened. Reload the page and try again; if it keeps failing, the file may be missing - upload it again.`))
-    } finally {
-      setDocBusy(null)
-    }
-  }
 
   const backBtn = <button type="button" data-tour="po-sent-detail-back" onClick={() => router.push('/dashboard/p2p/purchase-orders')} style={secondaryBtnStyle}>← Back</button>
   if (loading) return <div><P2PNav /><p style={{ fontSize: 13, color: TEXT.secondary }}>Loading…</p></div>
@@ -162,7 +138,7 @@ export default function SentToAccountsEntryPage() {
     setBusy(true)
     try {
       await poDeskApi.moveToGrn(po.id)
-      setNotice(`PO ${po.po_number} was moved to GRN: the store can now receive it. The buyer and the requester were told.`)
+      setNotice(`PO ${po.po_number} was moved to GRN: the store can now receive it. The purchaser and the requester were told.`)
       await load(true)
     } catch (err) {
       setError(extractErrorMessages(err, `Could not move PO ${po.po_number} to GRN.`))
@@ -212,7 +188,7 @@ export default function SentToAccountsEntryPage() {
 
       <MessageDialog open={!!error} variant="error" title="Cannot Complete" message={error} onClose={() => setError('')} />
       <ConfirmDialog open={!!moveTarget} danger={false} title="Move to GRN?" confirmLabel="Move to GRN"
-        message={moveTarget ? `PO ${moveTarget.po_number} is approved. After this the store can receive the goods against it, and the buyer and the requester are told. This cannot be undone.` : ''}
+        message={moveTarget ? `PO ${moveTarget.po_number} is approved. After this the store can receive the goods against it, and the purchaser and the requester are told. This cannot be undone.` : ''}
         onConfirm={doMove} onCancel={() => setMoveTarget(null)} />
       <ConfirmDialog open={withdrawOpen} title="Withdraw the request?" danger={false} confirmLabel="Withdraw request"
         message="The request to take this vendor back from Accounts is cancelled and nothing changes. You can ask again later."
@@ -221,7 +197,7 @@ export default function SentToAccountsEntryPage() {
       {notice && <div role="status" style={{ padding: '10px 14px', marginBottom: 16, borderRadius: 10, background: 'rgba(22,163,74,0.08)', border: '1px solid rgba(22,163,74,0.25)', color: '#166534', fontSize: 13 }}>{notice}</div>}
       {withdrawn && (
         <div role="status" style={{ padding: '10px 14px', marginBottom: 16, borderRadius: 10, background: '#f1f5f9', border: '1px solid #cbd5e1', color: '#334155', fontSize: 13 }}>
-          This vendor was taken back from Accounts on {formatDate(h.withdrawn_at)}{h.withdrawn_reason ? `: ${h.withdrawn_reason}` : ''}. Nothing more can be done here; if the buyer sends it again it appears as a new entry.
+          This vendor was taken back from Accounts on {formatDate(h.withdrawn_at)}{h.withdrawn_reason ? `: ${h.withdrawn_reason}` : ''}. Nothing more can be done here; if the purchaser sends it again it appears as a new entry.
         </div>
       )}
       {reopenPending && !withdrawn && (
@@ -245,7 +221,7 @@ export default function SentToAccountsEntryPage() {
       <DetailCard tour="po-sent-detail-meta">
         <DetailSummary
           title={`${h.rfq.number} · ${h.vendor.name}`}
-          text={`Sent to Accounts by ${h.sent_by_name || 'the buyer'} on ${formatDateTime(h.sent_at)}. Make the PO in Tally for the lines below and upload it here.`}
+          text={`Sent to Accounts by ${h.sent_by_name || 'the purchaser'} on ${formatDateTime(h.sent_at)}. Make the PO in Tally for the lines below and upload it here.`}
           meta={<>
             <Pill label={withdrawn ? 'Taken back' : h.state_label} hex={HANDOFF_STATE_HEX[withdrawn ? 'withdrawn' : h.state] || '#64748b'} />
             {h.vendor.is_new && <Pill label="New vendor" hex="#d97706" title="No PO was ever made with this vendor; check the shared documents before you set it up." />}
@@ -258,7 +234,7 @@ export default function SentToAccountsEntryPage() {
           <DetailRow label="Purpose">{purposeLabel(h.pr.purpose)}</DetailRow>
           <DetailRow label="Project / charged to">{h.pr.project_label}</DetailRow>
           <DetailRow label="Requester">{h.pr.requester_name}</DetailRow>
-          <DetailRow label="Buyer">{h.rfq.buyer_name}</DetailRow>
+          <DetailRow label="Purchaser">{h.rfq.buyer_name}</DetailRow>
           {h.pr.needs_cost_center && <DetailRow label="Cost centre">Not named on the requisition: pick one when you upload the PO.</DetailRow>}
         </DetailGroup>
         <DetailGroup title="Vendor">
@@ -278,13 +254,13 @@ export default function SentToAccountsEntryPage() {
         <DetailGroup title="Terms from the RFQ" last={!h.note}>
           <DetailRow label="Payment terms">{h.rfq.payment_terms}</DetailRow>
           {h.delivery_days != null && (
-            <DetailRow label="Delivery (from the buyer)">{`${h.delivery_days} day${h.delivery_days === 1 ? '' : 's'} after the PO date`}</DetailRow>
+            <DetailRow label="Delivery (from the purchaser)">{`${h.delivery_days} day${h.delivery_days === 1 ? '' : 's'} after the PO date`}</DetailRow>
           )}
           <DetailRow label="Delivery lead time">{h.rfq.delivery_lead_time}</DetailRow>
           <DetailRow label="Late delivery clause">{h.rfq.late_delivery_clause}</DetailRow>
         </DetailGroup>
         {h.note && (
-          <DetailGroup title="Note from the buyer" last>
+          <DetailGroup title="Note from the purchaser" last>
             <DetailRow label="Note">{h.note}</DetailRow>
           </DetailGroup>
         )}
@@ -297,7 +273,7 @@ export default function SentToAccountsEntryPage() {
           <h2 style={{ fontSize: 15, fontWeight: 700, color: TEXT.heading, margin: '0 0 6px' }}>Next step</h2>
           <p style={{ fontSize: 13, color: TEXT.secondary, margin: '0 0 12px' }}>
             {remaining
-              ? 'Make the PO in Tally for this vendor, then Upload PO: it goes to the buyer, who adds the terms pages and sends it to the PO approvers and a Director. When it is approved, click Move to GRN so the store can receive it.'
+              ? 'Make the PO in Tally for this vendor, then Upload PO: it goes to the purchaser, who adds the terms pages and sends it to the PO approvers and a Director. When it is approved, click Move to GRN so the store can receive it.'
               : 'Every awarded quantity is on a PO. When a PO is approved, click Move to GRN so the store can receive it. A PO that will not be received in full can be closed short.'}
           </p>
           {/* Papers are optional (owner, 2026-12-02: remove the banner); it shows again only if they are made compulsory. */}
@@ -323,7 +299,7 @@ export default function SentToAccountsEntryPage() {
             )}
             {canAskReopen && (
               <button type="button" data-tour="po-sent-reopen-btn" disabled={busy} onClick={() => { setNotice(''); setReopenOpen(true) }}
-                title="Ask to take this vendor back from Accounts (needs Accounts and the RFQ's buyer to approve)" style={secondaryBtnStyle}>Ask to reopen</button>
+                title="Ask to take this vendor back from Accounts (needs Accounts and the RFQ's purchaser to approve)" style={secondaryBtnStyle}>Ask to reopen</button>
             )}
           </div>
           {uploadReason && remaining && <p style={{ fontSize: 12, color: TEXT.muted, margin: '8px 0 0' }}>Upload PO: {uploadReason}</p>}
@@ -363,10 +339,10 @@ export default function SentToAccountsEntryPage() {
 
       {tab === 'documents' && seeDocs && (
         <div data-tour="po-sent-documents" style={sectionStyle}>
-          <h2 style={{ fontSize: 15, fontWeight: 700, color: TEXT.heading, margin: '0 0 6px' }}>Documents shared by the buyer</h2>
+          <h2 style={{ fontSize: 15, fontWeight: 700, color: TEXT.heading, margin: '0 0 6px' }}>Documents shared by the purchaser</h2>
           <p style={{ fontSize: 12.5, color: TEXT.muted, margin: '0 0 12px' }}>Vendor papers from the vendor master (GST certificate, bank proof and so on) for setting the vendor up in Tally.</p>
           {h.documents.length === 0
-            ? <p style={{ fontSize: 13, color: TEXT.secondary, margin: 0 }}>{h.vendor.is_new ? 'The buyer shared no document for this new vendor. Ask the buyer to send the GST certificate and a cancelled cheque or bank letter.' : 'The buyer shared no document; the vendor is already known to Accounts.'}</p>
+            ? <p style={{ fontSize: 13, color: TEXT.secondary, margin: 0 }}>{h.vendor.is_new ? 'The purchaser shared no document for this new vendor. Ask the purchaser to send the GST certificate and a cancelled cheque or bank letter.' : 'The purchaser shared no document; the vendor is already known to Accounts.'}</p>
             : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {h.documents.map((d) => (
@@ -395,7 +371,7 @@ export default function SentToAccountsEntryPage() {
                 {pos.map((po) => {
                   const approvedPo = isApproved(po, h.state)
                   const waiting = po.status !== 'cancelled' && !approvedPo && !['partially_fulfilled', 'fulfilled'].includes(po.status)
-                  const st = waiting && po.waiting_on === 'buyer_terms' ? { label: "Waiting for buyer's terms", hex: '#f59e0b' }
+                  const st = waiting && po.waiting_on === 'buyer_terms' ? { label: "Waiting for purchaser's terms", hex: '#f59e0b' }
                     : waiting && po.waiting_on === 'accounts_reupload' ? { label: 'Returned - Accounts to upload a corrected Tally PO', hex: '#f59e0b' }
                     : waiting ? { label: waitingText(po), hex: po.approval && ['rejected', 'returned'].includes(po.approval.status) ? '#dc2626' : '#2563eb' }
                     : isRejectedPo(po) ? { label: 'Rejected in approval', hex: '#dc2626' }
@@ -424,7 +400,7 @@ export default function SentToAccountsEntryPage() {
                         {po.status !== 'cancelled' && po.waiting_on === 'accounts_reupload' && canCreate && canEdit && (
                           <div style={{ marginBottom: 6 }}>
                             <button type="button" data-tour="po-sent-reupload-btn" disabled={busy || !!reopenPending} onClick={() => { setNotice(''); setReuploadTarget(po) }}
-                              title={reopenPending ? 'A request to take this vendor back is waiting for approval; wait for the decision first.' : 'Upload the corrected Tally PO (number and PDF); the PO then goes to the buyer for the terms pages'}
+                              title={reopenPending ? 'A request to take this vendor back is waiting for approval; wait for the decision first.' : 'Upload the corrected Tally PO (number and PDF); the PO then goes to the purchaser for the terms pages'}
                               style={{ ...smallPrimaryBtnStyle, opacity: busy || reopenPending ? 0.55 : 1, cursor: busy || reopenPending ? 'not-allowed' : 'pointer' }}>Upload corrected Tally PO</button>
                           </div>
                         )}
@@ -432,11 +408,9 @@ export default function SentToAccountsEntryPage() {
                             on this Accounts page only the RFQ's buyer sees them. */}
                         {/* Accounts open / download the Tally PO they uploaded (owner, 2026-12-02); the bare file, no terms pages. */}
                         {po.status !== 'cancelled' && !(user?.id != null && user.id === h.rfq.buyer_id) && (
-                          <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', marginBottom: 6 }}>
-                            <button type="button" disabled={docBusy === po.id} onClick={() => openPoDoc(po, 'view')} style={smallSecondaryBtnStyle}
-                              title="Open the Tally PO you uploaded in a new tab">View PO</button>
-                            <button type="button" disabled={docBusy === po.id} onClick={() => openPoDoc(po, 'download')} style={smallSecondaryBtnStyle}
-                              title="Download the Tally PO you uploaded">{docBusy === po.id ? 'Preparing…' : 'Download PO'}</button>
+                          <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 6 }}>
+                            <FileViewDownload hideName file={{ id: po.id, filename: po.document_filename || `${po.po_number.replace(/\//g, '-')}.pdf` }}
+                              getBlob={() => rfqApi.getPoDocumentBlob(po.rfq_id ?? h.rfq.id, po.id, false)} />
                           </div>
                         )}
                         {po.status !== 'cancelled' && user?.id != null && user.id === h.rfq.buyer_id && (
@@ -459,12 +433,12 @@ export default function SentToAccountsEntryPage() {
 
       {uploadOpen && (
         <PoDeskUploadDialog handoff={h} onClose={() => setUploadOpen(false)}
-          onUploaded={() => { setUploadOpen(false); setTabPick('orders'); setNotice("The PO was uploaded. It now goes to the buyer, who adds the terms pages; saving them sends it for approval. When it is approved, come back here and click Move to GRN."); load(true) }} />
+          onUploaded={() => { setUploadOpen(false); setTabPick('orders'); setNotice("The PO was uploaded. It now goes to the purchaser, who adds the terms pages; saving them sends it for approval. When it is approved, come back here and click Move to GRN."); load(true) }} />
       )}
       {reuploadTarget && (
         <ReuploadTallyPoDialog poId={reuploadTarget.id} rfqId={reuploadTarget.rfq_id ?? h.rfq.id} poNumber={reuploadTarget.po_number} currentTallyNo={reuploadTarget.external_ref}
           onClose={() => setReuploadTarget(null)}
-          onDone={() => { const po = reuploadTarget; setReuploadTarget(null); setTabPick('orders'); setNotice(`The corrected Tally PO was uploaded for ${po.po_number}. It now goes to the buyer, who adds the terms pages; saving them sends it for approval.`); load(true) }} />
+          onDone={() => { const po = reuploadTarget; setReuploadTarget(null); setTabPick('orders'); setNotice(`The corrected Tally PO was uploaded for ${po.po_number}. It now goes to the purchaser, who adds the terms pages; saving them sends it for approval.`); load(true) }} />
       )}
       {closeTarget && (
         <ClosePoDialog po={closeTarget} onClose={() => setCloseTarget(null)}
@@ -483,7 +457,7 @@ export default function SentToAccountsEntryPage() {
         <ReopenRequestDialog rfqId={h.rfq.id} rfqNumber={h.rfq.number}
           vendors={[{ vendor_quotation_id: h.vendor_quotation_id, vendor_name: h.vendor.name, po_numbers: livePos.map((p) => p.po_number) }]}
           onClose={() => setReopenOpen(false)}
-          onDone={() => { setReopenOpen(false); setNotice("Your request was sent. The RFQ's buyer has been asked to approve it (your own approval counts as given); you will be told when it is decided."); load(true) }} />
+          onDone={() => { setReopenOpen(false); setNotice("Your request was sent. The RFQ's purchaser has been asked to approve it (your own approval counts as given); you will be told when it is decided."); load(true) }} />
       )}
     </div>
   )

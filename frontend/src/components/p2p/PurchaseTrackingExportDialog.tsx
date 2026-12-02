@@ -105,9 +105,9 @@ export default function PurchaseTrackingExportDialog({ onClose }: { onClose: () 
           <label style={sheetLabel}>Requisition status</label>
           <SearchableSelect value={status} onChange={setStatus} ariaLabel="Requisition status" placeholder="All statuses"
             options={[{ value: '', label: 'All statuses' }, ...PR_STATUSES]} />
-          <label style={{ ...sheetLabel, marginTop: 12 }}>Buyer</label>
-          <SearchableSelect value={buyerId} onChange={setBuyerId} ariaLabel="Buyer" placeholder="All buyers"
-            options={[{ value: '', label: 'All buyers' }, ...people.map((u) => ({ value: String(u.id), label: u.name, description: u.department || undefined }))]} />
+          <label style={{ ...sheetLabel, marginTop: 12 }}>Purchaser</label>
+          <SearchableSelect value={buyerId} onChange={setBuyerId} ariaLabel="Purchaser" placeholder="All purchasers"
+            options={[{ value: '', label: 'All purchasers' }, ...people.map((u) => ({ value: String(u.id), label: u.name, description: u.department || undefined }))]} />
           <label style={{ ...sheetLabel, marginTop: 12 }}>Vendor</label>
           <SearchableSelect value={vendorId} onChange={setVendorId} ariaLabel="Vendor" placeholder="All vendors"
             options={[{ value: '', label: 'All vendors' }, ...vendors.map((v) => ({ value: String(v.id), label: v.code ? `${v.name} (${v.code})` : v.name }))]} />

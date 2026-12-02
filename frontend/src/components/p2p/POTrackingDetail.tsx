@@ -179,7 +179,7 @@ export default function POTrackingDetail({ row, narrow, onClose, onChanged }: {
           {/* Returned for a mistake in the Tally PO (2026-12-02): Accounts upload the corrected one; the PO number stays. */}
           {row.stage === 'reupload' && canReupload && (
             <button type="button" data-tour="p2p-pot-reupload" disabled={!po?.rfq_id} onClick={() => setReuploadOpen(true)} style={{ ...smallPrimaryBtnStyle, opacity: po?.rfq_id ? 1 : 0.55, cursor: po?.rfq_id ? 'pointer' : 'not-allowed' }}
-              title={po?.rfq_id ? 'Upload the corrected Tally PO (number and PDF); the PO then goes to the buyer for the terms pages' : poError || 'Loading the PO…'}>Upload corrected Tally PO</button>
+              title={po?.rfq_id ? 'Upload the corrected Tally PO (number and PDF); the PO then goes to the purchaser for the terms pages' : poError || 'Loading the PO…'}>Upload corrected Tally PO</button>
           )}
         </div>
         <div role="tablist" aria-label="Purchase order details" style={{ display: 'flex', flexWrap: 'wrap', gap: 2, borderBottom: `1px solid ${BORDER.light}` }}>
@@ -264,8 +264,8 @@ export default function POTrackingDetail({ row, narrow, onClose, onChanged }: {
           row.stage === 'buyer_terms' || row.stage === 'reupload'
             ? <>
                 <p style={note}>{row.stage === 'buyer_terms'
-                  ? "Waiting for the buyer's terms pages — saving them sends this PO for approval."
-                  : 'Returned in approval for a mistake in the Tally PO — Accounts upload a corrected one, then the buyer checks the terms pages.'}</p>
+                  ? "Waiting for the purchaser's terms pages — saving them sends this PO for approval."
+                  : 'Returned in approval for a mistake in the Tally PO — Accounts upload a corrected one, then the purchaser checks the terms pages.'}</p>
                 <ApprovalPanel entityType="p2p_purchase_order" entityId={poId} title={`Earlier approval of ${poNumber}`} />
               </>
           : row.stage === 'draft'

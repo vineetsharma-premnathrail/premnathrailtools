@@ -247,7 +247,7 @@ export default function CompletionPanel({
                 <ImpactGroup title="Pending HR approvals" count={impact.pending_hr_approvals.length} tone="move">
                   {impact.pending_hr_approvals.map((a) => <div key={`${a.kind}-${a.id}`}>• {a.label} {a.ref}{a.requester_name ? ` — ${a.requester_name}` : ''}</div>)}
                 </ImpactGroup>
-                <ImpactGroup title="Open PRs as buyer" count={impact.p2p_buyer_requests.length} tone="move">
+                <ImpactGroup title="Open PRs as purchaser" count={impact.p2p_buyer_requests.length} tone="move">
                   {impact.p2p_buyer_requests.map((p) => <div key={p.id}>• {p.p2p_number} ({p.status.replace(/_/g, ' ')})</div>)}
                 </ImpactGroup>
                 <ImpactGroup title="Tasks on other checklists" count={impact.checklist_items_owned.length + impact.templates_owned.length} tone="move">

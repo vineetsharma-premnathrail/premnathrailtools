@@ -223,9 +223,9 @@ def locked_reason(po: P2PPurchaseOrder, stage: str) -> str | None:
     if po.status == "draft":
         if getattr(po, "waiting_on", None) == "accounts_reupload":
             return (f"PO {po.po_number} was returned because the Tally PO itself is wrong. Accounts upload a corrected Tally PO first; "
-                    "the terms pages open for the buyer again after that.")
+                    "the terms pages open for the purchaser again after that.")
         return (f"PO {po.po_number} is not waiting for its terms pages. They can be changed once Accounts have uploaded the Tally PO "
-                "and it waits for the buyer.")
+                "and it waits for the purchaser.")
     return (f"Terms of PO {po.po_number} are locked - it is {STAGES.get(stage, stage).lower()}. "
             "What the approvers approve is what goes to the vendor.")
 

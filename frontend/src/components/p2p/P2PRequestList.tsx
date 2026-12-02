@@ -301,7 +301,7 @@ export default function P2PRequestList({ statuses, emptyLabel, context, queue, o
         const color = approving ? '#16a34a' : '#dc2626'
         const submit = () => {
           const v = decisionText.trim()
-          if (!v) { setDecisionError(approving ? 'Write a comment — it is recorded on the approval trail.' : 'Write the reason for rejecting — it is sent to the buyer.'); return }
+          if (!v) { setDecisionError(approving ? 'Write a comment — it is recorded on the approval trail.' : 'Write the reason for rejecting — it is sent to the purchaser.'); return }
           if (approving) confirmApprovePo(v); else confirmRejectPo(v)
         }
         return (
@@ -317,7 +317,7 @@ export default function P2PRequestList({ statuses, emptyLabel, context, queue, o
               <label style={sheetLabel}>{approving ? 'Comment' : 'Reason for rejecting'} <Req /></label>
               <textarea style={{ ...sheetInput, minHeight: 80, resize: 'vertical' }} value={decisionText} onChange={(e) => setDecisionText(e.target.value)} autoFocus
                 placeholder={approving ? 'e.g. Rates checked against the last PO — OK' : 'e.g. L2 is cheaper for the same make — re-check the award'} />
-              <p style={sheetHint}>{approving ? 'Your comment is recorded on the approval trail.' : 'The reason is sent to the buyer and recorded on the approval trail.'}</p>
+              <p style={sheetHint}>{approving ? 'Your comment is recorded on the approval trail.' : 'The reason is sent to the purchaser and recorded on the approval trail.'}</p>
             </div>
           </FormSheet>
         )
@@ -335,7 +335,7 @@ export default function P2PRequestList({ statuses, emptyLabel, context, queue, o
                   ...statusOptions.map(([code, label]) => ({ value: code, label })),
                 ] },
                 { key: 'category', label: 'Category', value: categoryFilter, allLabel: 'All categories', options: categoryOptions.map(([code, label]) => ({ value: code, label })) },
-                { key: 'buyer', label: 'Buyer', value: buyerFilter, allLabel: 'All buyers', options: [...buyerOptions.map(([id, name]) => ({ value: id, label: name })), { value: 'none', label: 'No buyer assigned' }] },
+                { key: 'buyer', label: 'Purchaser', value: buyerFilter, allLabel: 'All purchasers', options: [...buyerOptions.map(([id, name]) => ({ value: id, label: name })), { value: 'none', label: 'No purchaser assigned' }] },
                 { key: 'project', label: 'Project', value: projectFilter, allLabel: 'All projects', options: projectOptions.map(([id, label]) => ({ value: id, label })) },
               ]}
               onChange={(key, v) => { if (key === 'status') setStatusFilter(v); else if (key === 'category') setCategoryFilter(v); else if (key === 'project') setProjectFilter(v); else setBuyerFilter(v) }}
@@ -439,7 +439,7 @@ export default function P2PRequestList({ statuses, emptyLabel, context, queue, o
                       <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                         <thead>
                           <tr>
-                            {['SL', 'Item', 'Qty', 'UOM', 'Project / Inhouse', 'Category', 'Buyer', 'Fulfillment'].map((h) => (
+                            {['SL', 'Item', 'Qty', 'UOM', 'Project / Inhouse', 'Category', 'Purchaser', 'Fulfillment'].map((h) => (
                               <th key={h} style={{ textAlign: h === 'Qty' ? 'right' : 'left', padding: '6px 8px', fontSize: 10.5, fontWeight: 600, letterSpacing: '.05em', textTransform: 'uppercase', color: TEXT.muted, whiteSpace: 'nowrap' }}>{h}{h === 'SL' && <RowCount count={lines.length} />}</th>
                             ))}
                           </tr>

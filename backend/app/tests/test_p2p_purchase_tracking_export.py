@@ -156,7 +156,7 @@ def test_summary_sheet_counts_lines_not_rows(client, db, world):
     assert cells["With RFQ"] == 2 and cells["PO approved"] == 1  # lines A and B have an RFQ; only line A has an approved PO
     assert cells["Closed short"] == 0
     texts = {c.value for r in ws.iter_rows() for c in r if isinstance(c.value, str)}
-    assert {"By line status", "By buyer"} <= texts
+    assert {"By line status", "By purchaser"} <= texts
 
 
 # ── prices ──────────────────────────────────────────────────────────────────

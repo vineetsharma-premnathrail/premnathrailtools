@@ -14,19 +14,19 @@ const base = {
 
 export const sampleRows = [
   { ...base, id: -1, p2p_number: 'P2P-2026-0001', purpose: 'customer_order', project_label: 'PEW-78 — Sample machine', priority: 'standard' },
-  { ...base, id: -2, p2p_number: 'P2P-2026-0002', purpose: 'stock', project_label: '', priority: 'urgent', status: 'approved', assigned_buyer_name: 'Sample buyer' },
+  { ...base, id: -2, p2p_number: 'P2P-2026-0002', purpose: 'stock', project_label: '', priority: 'urgent', status: 'approved', assigned_buyer_name: 'Sample purchaser' },
   { ...base, id: -3, p2p_number: 'P2P-2026-0003', purpose: 'department', project_label: '', priority: 'standard', status: 'received' },
 ] as unknown as P2PRequest[]
 
 /** A requisition with two lines, an attachment and a history, for the requisition page preview. */
 export const sampleRequisition = {
   ...base, id: -1, p2p_number: 'P2P-2026-0001', purpose: 'customer_order', project_label: 'PEW-78 — Sample machine', priority: 'standard',
-  assigned_buyer_name: 'Sample buyer',
+  assigned_buyer_name: 'Sample purchaser',
   items: [
     { id: -11, item_code: '0101', item_name: 'Hydraulic hose 1/2 in', make: 'Sample make', part_code: 'HH-12', unit: 'Nos', quantity: 4, project_inhouse: 'Project',
-      category: 'Hydraulic', buyer_name: 'Sample buyer', ship_to: 'Main plant (P1)', stock_status: 'partial', stock_available_qty: 2, fulfillment_status: 'pending', attachments: [] },
+      category: 'Hydraulic', buyer_name: 'Sample purchaser', ship_to: 'Main plant (P1)', stock_status: 'partial', stock_available_qty: 2, fulfillment_status: 'pending', attachments: [] },
     { id: -12, item_code: '0102', item_name: 'Bearing 6205', make: 'Sample make', part_code: 'BR-6205', unit: 'Nos', quantity: 10, project_inhouse: 'Inhouse',
-      category: 'Mechanical', buyer_name: 'Sample buyer', ship_to: 'Main plant (P1)', stock_status: 'in_stock', fulfillment_status: 'pending', attachments: [] },
+      category: 'Mechanical', buyer_name: 'Sample purchaser', ship_to: 'Main plant (P1)', stock_status: 'in_stock', fulfillment_status: 'pending', attachments: [] },
   ],
   attachments: [{ id: -21, filename: 'specification.pdf', doc_type: 'Specification' }],
 } as unknown as P2PRequest & { items: unknown[]; attachments: unknown[] }

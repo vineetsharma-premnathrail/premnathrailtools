@@ -34,7 +34,7 @@ class BuyerResponsibilityConflict(Exception):
     """Someone else saved buyer responsibility after this editor loaded it."""
 
     def __init__(self) -> None:
-        super().__init__("Someone else just changed buyer responsibility — reload and make your change again.")
+        super().__init__("Someone else just changed purchaser responsibility — reload and make your change again.")
 
 
 # ------------------------------------------------------------------ storage
@@ -208,19 +208,19 @@ def validate(db: Session, body: Any) -> dict[int, int]:
     """Body {"buyers": [{"user_id", "category_ids"}]} -> clean category_id -> user_id.
     Raises BuyerResponsibilityError (message = reason + how to fix) and saves nothing."""
     if not isinstance(body, dict) or not isinstance(body.get("buyers"), list):
-        raise BuyerResponsibilityError('Send the buyers as {"buyers": [{"user_id": 1, "category_ids": [2, 3]}]} — '
+        raise BuyerResponsibilityError('Send the purchasers as {"buyers": [{"user_id": 1, "category_ids": [2, 3]}]} — '
                                        "check the request body.")
     per_buyer: dict[int, list[int]] = {}
     for n, entry in enumerate(body["buyers"], start=1):
         if not isinstance(entry, dict) or "user_id" not in entry:
-            raise BuyerResponsibilityError(f"Buyer row {n} has no user_id — pick the buyer for each row.")
-        uid = _int(entry["user_id"], f"Buyer row {n}: user_id")
+            raise BuyerResponsibilityError(f"Purchaser row {n} has no user_id — pick the purchaser for each row.")
+        uid = _int(entry["user_id"], f"Purchaser row {n}: user_id")
         cids = entry.get("category_ids") or []
         if not isinstance(cids, list):
-            raise BuyerResponsibilityError(f"Buyer row {n}: category_ids must be a list of category numbers.")
+            raise BuyerResponsibilityError(f"Purchaser row {n}: category_ids must be a list of category numbers.")
         bucket = per_buyer.setdefault(uid, [])
         for c in cids:
-            cid = _int(c, f"Buyer row {n}: category")
+            cid = _int(c, f"Purchaser row {n}: category")
             if cid not in bucket:
                 bucket.append(cid)
 
@@ -228,12 +228,12 @@ def validate(db: Session, body: Any) -> dict[int, int]:
     for uid in per_buyer:
         u = users.get(uid)
         if u is None:
-            raise BuyerResponsibilityError(f"User #{uid} does not exist — pick the buyer from the list.")
+            raise BuyerResponsibilityError(f"User #{uid} does not exist — pick the purchaser from the list.")
         if not u.is_active:
-            raise BuyerResponsibilityError(f"{u.name} is deactivated — pick an active buyer, or reactivate them in Users first.")
+            raise BuyerResponsibilityError(f"{u.name} is deactivated — pick an active purchaser, or reactivate them in Users first.")
         if not is_buyer(u):
             raise BuyerResponsibilityError(
-                f"{u.name} has no access to Procurement or Purchase — pick a buyer who does, or give them the module in Users first.")
+                f"{u.name} has no access to Procurement or Purchase — pick a purchaser who does, or give them the module in Users first.")
 
     all_ids = sorted({cid for ids in per_buyer.values() for cid in ids})
     cats = {c.id: c for c in db.query(StoreItemCategory).filter(StoreItemCategory.id.in_(all_ids)).all()} if all_ids else {}
@@ -247,13 +247,13 @@ def validate(db: Session, body: Any) -> dict[int, int]:
                     f"Category #{cid} (given to {who}) does not exist — reload the page and pick from the category list.")
             if c.parent_id is not None:
                 raise BuyerResponsibilityError(
-                    f"{c.name} ({c.code}) is a sub-category — a buyer is picked for the main category above it. Remove it from {who}.")
+                    f"{c.name} ({c.code}) is a sub-category — a purchaser is picked for the main category above it. Remove it from {who}.")
             if not c.is_active:
                 raise BuyerResponsibilityError(
                     f"{c.name} ({c.code}) is inactive — remove it from {who}, or make the category active again in the Store item categories.")
             if cid in clean:
                 other = users[clean[cid]].name
-                raise BuyerResponsibilityError(f"{c.name} is with both {other} and {who} — keep it with one buyer.")
+                raise BuyerResponsibilityError(f"{c.name} is with both {other} and {who} — keep it with one purchaser.")
             clean[cid] = uid
     return clean
 
@@ -294,12 +294,12 @@ def save(db: Session, user: User, clean: dict[int, int], expected_version: str |
     changes = []
     for cid in sorted(set(old) | set(clean), key=lambda i: (cat_names.get(i) or "").lower()):
         if old.get(cid) != clean.get(cid):
-            was = user_names.get(old.get(cid)) if old.get(cid) else "no buyer"
-            now = user_names.get(clean.get(cid)) if clean.get(cid) else "no buyer"
+            was = user_names.get(old.get(cid)) if old.get(cid) else "no purchaser"
+            now = user_names.get(clean.get(cid)) if clean.get(cid) else "no purchaser"
             changes.append(f"{cat_names.get(cid, f'category #{cid}')}: {was} -> {now}")
     db.add(AuditLog(
         entity_type="module_setting", entity_id=row.id, action="updated", field_name=MAP_KEY,
         old_value=json.dumps(_jsonable(old), ensure_ascii=False), new_value=json.dumps(new_json, ensure_ascii=False),
-        summary=f"Buyer responsibility changed: {'; '.join(changes)}"[:900],
+        summary=f"Purchaser responsibility changed: {'; '.join(changes)}"[:900],
         performed_by_id=getattr(user, "id", None), module_key="p2p", subtab_key="settings"))
     return True

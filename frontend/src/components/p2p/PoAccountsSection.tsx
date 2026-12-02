@@ -82,7 +82,7 @@ export default function PoAccountsSection({ handoffId, handoffRef, poId, onChang
     setBusy(true)
     try {
       await poDeskApi.moveToGrn(po.id)
-      setNotice(`PO ${po.po_number} was moved to GRN: the store can now receive it. The buyer and the requester were told.`)
+      setNotice(`PO ${po.po_number} was moved to GRN: the store can now receive it. The purchaser and the requester were told.`)
       await load()
       onChanged()
     } catch (err) {
@@ -108,7 +108,7 @@ export default function PoAccountsSection({ handoffId, handoffRef, poId, onChang
     <div data-tour="p2p-pot-accounts">
       <MessageDialog open={!!error} variant="error" title="Cannot Complete" message={error} onClose={() => setError('')} />
       <ConfirmDialog open={moveOpen} danger={false} title="Move to GRN?" confirmLabel="Move to GRN"
-        message={po ? `PO ${po.po_number} is approved. After this the store can receive the goods against it, and the buyer and the requester are told. This cannot be undone.` : ''}
+        message={po ? `PO ${po.po_number} is approved. After this the store can receive the goods against it, and the purchaser and the requester are told. This cannot be undone.` : ''}
         onConfirm={doMove} onCancel={() => setMoveOpen(false)} />
       <ConfirmDialog open={withdrawOpen} title="Withdraw the request?" danger={false} confirmLabel="Withdraw request"
         message="The request to take this vendor back from Accounts is cancelled and nothing changes. You can ask again later."
@@ -121,7 +121,7 @@ export default function PoAccountsSection({ handoffId, handoffRef, poId, onChang
         {reopenPending && <Pill label="Reopen requested" hex="#dc2626" />}
       </div>
       <p style={{ ...note, marginBottom: 10 }}>
-        Sent to Accounts by {h.sent_by_name || 'the buyer'} on {formatDate(h.sent_at)} · {h.rfq.number}{po?.external_ref ? ` · Tally PO ${po.external_ref}` : ''}
+        Sent to Accounts by {h.sent_by_name || 'the purchaser'} on {formatDate(h.sent_at)} · {h.rfq.number}{po?.external_ref ? ` · Tally PO ${po.external_ref}` : ''}
       </p>
 
       {withdrawn && (
@@ -157,7 +157,7 @@ export default function PoAccountsSection({ handoffId, handoffRef, poId, onChang
               onClick={() => { setNotice(''); setCloseOpen(true) }} style={actionBtn(busy, !!st.closeWhy, true)}>Close PO</button>
           )}
           {canAskReopen && (
-            <button type="button" data-tour="p2p-pot-reopen" disabled={busy} title="Ask to take this vendor back from Accounts (needs Accounts and the RFQ's buyer to approve)"
+            <button type="button" data-tour="p2p-pot-reopen" disabled={busy} title="Ask to take this vendor back from Accounts (needs Accounts and the RFQ's purchaser to approve)"
               onClick={() => { setNotice(''); setReopenOpen(true) }} style={{ ...secondaryBtnStyle, opacity: busy ? 0.6 : 1 }}>Ask to reopen</button>
           )}
         </div>
@@ -187,7 +187,7 @@ export default function PoAccountsSection({ handoffId, handoffRef, poId, onChang
         <ReopenRequestDialog rfqId={h.rfq.id} rfqNumber={h.rfq.number}
           vendors={[{ vendor_quotation_id: h.vendor_quotation_id, vendor_name: h.vendor.name, po_numbers: livePos.map((p) => p.po_number) }]}
           onClose={() => setReopenOpen(false)}
-          onDone={() => { setReopenOpen(false); setNotice("Your request was sent. The RFQ's buyer has been asked to approve it (your own approval counts as given); you will be told when it is decided."); load(); onChanged() }} />
+          onDone={() => { setReopenOpen(false); setNotice("Your request was sent. The RFQ's purchaser has been asked to approve it (your own approval counts as given); you will be told when it is decided."); load(); onChanged() }} />
       )}
     </div>
   )

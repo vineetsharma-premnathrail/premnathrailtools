@@ -703,7 +703,7 @@ class _RfqDetailScreenState extends State<RfqDetailScreen> {
       title: 'Add lines to this RFQ',
       saveLabel: 'Add',
       builder: (ctx, setS) => [
-        Hint('${rfq['rfq_number']} · ${rfq['p2p_number'] ?? 'requisition'}${jStr(rfq, 'buyer_name') != null ? ' · buyer ${rfq['buyer_name']}' : ''}'),
+        Hint('${rfq['rfq_number']} · ${rfq['p2p_number'] ?? 'requisition'}${jStr(rfq, 'buyer_name') != null ? ' · purchaser ${rfq['buyer_name']}' : ''}'),
         if (eligible.isEmpty)
           const Hint('No other line of this requisition is ready for an RFQ with this buyer. A line is ready when its stock check is done, it has not been ordered and it is on no other RFQ.'),
         CheckList<int>(
@@ -811,7 +811,7 @@ class _RfqDetailScreenState extends State<RfqDetailScreen> {
             const SizedBox(height: 6),
             Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
               closedNoLines ? const Pill('Closed - no lines left', Color(0xFF64748B)) : Pill(_rfqLabels[st] ?? st, Color(_rfqHex[st] ?? 0xFF64748B)),
-              Hint('· Buyer ${jStr(rfq, 'buyer_name') ?? '—'}'),
+              Hint('· Purchaser ${jStr(rfq, 'buyer_name') ?? '—'}'),
               Hint('· Created ${fmtDateTime(rfq['created_at'])} by ${jStr(rfq, 'created_by_name') ?? '—'}'),
               if (rfq['locked_at'] != null) Hint('· Locked ${fmtDateTime(rfq['locked_at'])}'),
             ]),
@@ -835,7 +835,7 @@ class _RfqDetailScreenState extends State<RfqDetailScreen> {
                     : 'Vendors quoted only these lines. Lines moved to another buyer or written off stay listed in grey.'),
                 if (isDraft && !canChange)
                   Hint(canEditRfq
-                      ? 'Only ${jStr(rfq, 'buyer_name') ?? 'the buyer'} or the Purchase head can change these lines.'
+                      ? 'Only ${jStr(rfq, 'buyer_name') ?? 'the purchaser'} or the Purchase head can change these lines.'
                       : 'Changing lines needs Edit access on Procurement › R.F.Q.'),
                 const SizedBox(height: 8),
                 if (allLines.isEmpty)

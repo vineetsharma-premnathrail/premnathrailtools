@@ -8,6 +8,6 @@ def management_feature() -> tuple:
 
     return _feature(
         "management", "People & performance", "sensitive", {"view": None},
-        "Per-person figures across the team: engineer / buyer / owner performance tables, grouping and "
+        "Per-person figures across the team: engineer / purchaser / owner performance tables, grouping and "
         "filtering by another person. Without it a user sees only their own figures.",
     )

@@ -37,7 +37,7 @@ const SORT_OPTIONS: { value: SortKey; label: string }[] = [
 ]
 const COLUMNS: { label: string; sort?: SortKey; compactHide?: boolean; cut?: boolean }[] = [
   { label: 'PO', sort: 'code' }, { label: 'PO date', sort: 'date' }, { label: 'Status', sort: 'stage' }, { label: 'Vendor', sort: 'vendor', cut: true }, { label: 'Requisition' },
-  { label: 'Charged to', compactHide: true, cut: true }, { label: 'Buyer', compactHide: true, cut: true }, { label: 'Delivery', sort: 'due' }, { label: 'Delivered', sort: 'progress' },
+  { label: 'Charged to', compactHide: true, cut: true }, { label: 'Purchaser', compactHide: true, cut: true }, { label: 'Delivery', sort: 'due' }, { label: 'Delivered', sort: 'progress' },
   { label: 'Value', sort: 'value', compactHide: true }, { label: 'Last activity', compactHide: true },
 ]
 
@@ -113,7 +113,7 @@ export default function POTrackingList({ lead }: { lead?: React.ReactNode }) {
   const loadFilters = useCallback(() => {
     setFiltersError('')
     poReportsApi.trackingFilters().then((o) => { setVendors(o.vendors); setBuyers(o.buyers) })
-      .catch((err) => setFiltersError(extractErrorMessages(err, 'Could not load the vendor and buyer lists.').join(' ')))
+      .catch((err) => setFiltersError(extractErrorMessages(err, 'Could not load the vendor and purchaser lists.').join(' ')))
   }, [])
   useEffect(() => { loadFilters() }, [loadFilters])
 
@@ -196,7 +196,7 @@ export default function POTrackingList({ lead }: { lead?: React.ReactNode }) {
     <div>
       {filtersError && (
         <div role="alert" style={{ padding: '10px 14px', marginBottom: 16, borderRadius: 10, background: 'rgba(220,38,38,0.08)', border: '1px solid rgba(220,38,38,0.2)', color: '#b91c1c', fontSize: 13, display: 'flex', gap: 12, alignItems: 'center', justifyContent: 'space-between' }}>
-          <span>{filtersError} The Vendor and Buyer filters are empty until it loads.</span>
+          <span>{filtersError} The Vendor and Purchaser filters are empty until it loads.</span>
           <button type="button" onClick={loadFilters} style={smallSecondaryBtnStyle}>Try again</button>
         </div>
       )}
@@ -229,7 +229,7 @@ export default function POTrackingList({ lead }: { lead?: React.ReactNode }) {
               { key: 'stage', label: 'Status', value: stage, allLabel: 'All statuses', options: STAGE_ORDER.map((s) => ({ value: s, label: stageLabel(s) })) },
               { key: 'delivery', label: 'Delivery', value: overdueOnly ? 'overdue' : dueSoonOnly ? 'due_soon' : '', allLabel: 'Any delivery date', options: [{ value: 'overdue', label: 'Overdue' }, { value: 'due_soon', label: `Due in ${data?.due_soon_days ?? 7} days` }] },
               { key: 'vendor', label: 'Vendor', value: vendorId, allLabel: 'All vendors', options: vendors.map((v) => ({ value: String(v.id), label: v.name })) },
-              { key: 'buyer', label: 'Buyer', value: buyerId, allLabel: 'All buyers', options: buyers.map((b) => ({ value: String(b.id), label: b.name })) },
+              { key: 'buyer', label: 'Purchaser', value: buyerId, allLabel: 'All purchasers', options: buyers.map((b) => ({ value: String(b.id), label: b.name })) },
               { key: 'sort', label: 'Sort by', value: sort, defaultValue: 'code', allLabel: SORT_OPTIONS[0].label, options: SORT_OPTIONS.slice(1).map((o) => ({ value: o.value, label: o.label })) },
             ]}
             onChange={(key, v) => {
@@ -289,7 +289,7 @@ export default function POTrackingList({ lead }: { lead?: React.ReactNode }) {
                 {loading && !data && <tr><td colSpan={columns.length} role="status" style={{ ...td, textAlign: 'center', padding: 28 }}>Loading…</td></tr>}
                 {!loading && !error && rows.length === 0 && (
                   <tr><td colSpan={columns.length} style={{ ...td, textAlign: 'center', padding: 28 }}>
-                    {filtered ? 'No purchase order matches these filters. ' : 'No purchase orders yet — a vendor appears here once a buyer sends it to Accounts, and its PO once Accounts upload it. '}
+                    {filtered ? 'No purchase order matches these filters. ' : 'No purchase orders yet — a vendor appears here once a purchaser sends it to Accounts, and its PO once Accounts upload it. '}
                     {filtered && <button type="button" onClick={reset} style={{ background: 'none', border: 'none', paddingBlock: 0, paddingInline: 0, font: 'inherit', color: '#c2410c', fontWeight: 600, cursor: 'pointer', textDecoration: 'underline' }}>Clear filters</button>}
                   </td></tr>
                 )}
@@ -307,7 +307,7 @@ export default function POTrackingList({ lead }: { lead?: React.ReactNode }) {
                         {r.amendment_no > 0 && <span style={{ marginLeft: 6 }}><Pill label={`Rev ${r.amendment_no}`} hex="#78716c" title={`Amended ${r.amendment_no} time(s) after release`} /></span>}
                         {r.rfq_number && <div style={{ fontSize: 11.5, fontWeight: 500, color: TEXT.muted }}>RFQ {r.rfq_number}</div>}
                       </td>
-                      <td style={{ ...td, whiteSpace: 'nowrap' }} title={awaiting ? 'Date the buyer sent this vendor to Accounts' : undefined}>{r.po_date ? formatDate(r.po_date) : '—'}</td>
+                      <td style={{ ...td, whiteSpace: 'nowrap' }} title={awaiting ? 'Date the purchaser sent this vendor to Accounts' : undefined}>{r.po_date ? formatDate(r.po_date) : '—'}</td>
                       <td style={{ ...td, whiteSpace: 'nowrap' }}><StatusCell row={r} /></td>
                       <td style={{ ...td, whiteSpace: 'nowrap' }} title={r.vendor_name || undefined}>
                         {/* Plain text in the list: the vendor and the requisition open from inside the PO (owner, 2026-12-02). */}

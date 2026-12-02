@@ -84,7 +84,7 @@ def manual_line(db: Session, line, label: str) -> SimpleNamespace:
     # takes that category's exact name and type (so its buyer gets the line);
     # any other text is kept as typed and Purchase assigns the buyer by hand.
     if not category:
-        raise HTTPException(status_code=422, detail=f"{who}: type the category (e.g. Hydraulics, Electrical) — it decides which buyer gets this line.")
+        raise HTTPException(status_code=422, detail=f"{who}: type the category (e.g. Hydraulics, Electrical) — it decides which purchaser gets this line.")
     if len(category) > 100:
         raise HTTPException(status_code=422, detail=f"{who}: the category is {len(category)} characters — keep it within 100.")
     cat = (db.query(StoreItemCategory)

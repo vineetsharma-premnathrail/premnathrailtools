@@ -32,7 +32,7 @@ Future<bool> reassignLine(BuildContext context, int prId, LineRef line) async {
       Text('This moves ${fmtQty(line.openToOrder)} $unit not yet ordered; quantity already on POs stays with its buyer. '
           "The old buyer's RFQ line is taken off, and awards without a PO are cleared. Their quotes stay as history."),
       AppSelect<int>(
-        label: 'Move to buyer',
+        label: 'Move to purchaser',
         required: true,
         value: buyerId,
         valueLabel: buyerName,

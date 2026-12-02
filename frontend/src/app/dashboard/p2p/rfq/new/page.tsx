@@ -204,7 +204,7 @@ export default function NewRfqPage() {
       const buyerId = it.buyer_id ?? selectedPr?.assigned_buyer_id
       const open = row ? row.open_to_order : Math.max(0, it.quantity - (it.issued_qty || 0) - (it.short_closed_qty || 0))
       // Another buyer's line: any buyer may still put it on their RFQ, and sending it makes it theirs (owner, 2026-12-02).
-      const otherBuyer = buyerId && buyerId !== user?.id ? (it.buyer_name || selectedPr?.assigned_buyer_name || 'another buyer') : null
+      const otherBuyer = buyerId && buyerId !== user?.id ? (it.buyer_name || selectedPr?.assigned_buyer_name || 'another purchaser') : null
       let why: string | null = null
       if (it.fulfillment_status === 'pending') why = 'Waiting for the stock check'
       else if (!(open > 0)) why = 'Nothing left to order'
@@ -230,7 +230,7 @@ export default function NewRfqPage() {
   const validate = (): string | null => {
     if (!prId) return 'Select the Purchase Requisition this RFQ is for.'
     if (loadingPr || !selectedPr) return 'The requisition is still loading. Wait a moment and send again.'
-    if (!readyLines.length) return 'No line of this requisition is ready for you to quote. See the reasons under Lines for this RFQ; lines still waiting for the stock check, or bought by another buyer, cannot go on your RFQ.'
+    if (!readyLines.length) return 'No line of this requisition is ready for you to quote. See the reasons under Lines for this RFQ; lines still waiting for the stock check, or bought by another purchaser, cannot go on your RFQ.'
     if (!chosenLines.length) return 'Tick at least one line for this RFQ.'
     if (!picked.length) return 'Pick at least one vendor to ask for a quotation (add new vendors in Procurement › Vendors).'
     if (missingEmail.length) return `No email in the vendor master for ${missingEmail.map((v) => v.name).join(', ')} — add it under Procurement › Vendors, or remove ${missingEmail.length === 1 ? 'that vendor' : 'those vendors'} from this RFQ.`
@@ -364,7 +364,7 @@ export default function NewRfqPage() {
               )}
             </div>
             {!initialPrId && prListError && <p style={{ ...sheetHint, color: '#b91c1c' }}>{prListError}</p>}
-            {!initialPrId && !prListError && prOptions.length === 0 && <p style={sheetHint}>No requisition line is waiting for an RFQ. Lines appear here once a requisition is approved and its stock check is done — from every buyer, and the lines nobody buys yet.</p>}
+            {!initialPrId && !prListError && prOptions.length === 0 && <p style={sheetHint}>No requisition line is waiting for an RFQ. Lines appear here once a requisition is approved and its stock check is done — from every purchaser, and the lines nobody buys yet.</p>}
             {prLoadError && <p style={{ ...sheetHint, color: '#b91c1c' }}>{prLoadError}</p>}
             {selectedPr && <p style={sheetHint}>{selectedPr.project_label || 'No project specified'}</p>}
             {selectedPr && (

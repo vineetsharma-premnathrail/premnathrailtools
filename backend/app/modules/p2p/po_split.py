@@ -113,7 +113,7 @@ def lock_pr(db: Session, pr_id: int) -> P2PRequest:
     except OperationalError:
         db.rollback()
         raise HTTPException(status_code=409, detail=(
-            "Another buyer is changing this requisition right now (quotes, awards, a PO upload or a line move). "
+            "Another purchaser is changing this requisition right now (quotes, awards, a PO upload or a line move). "
             "Wait a few seconds, reload the page to see their change, then try again."))
     if pr is None:
         raise HTTPException(status_code=404, detail="That requisition no longer exists — go back to Procurement > Requisitions and pick another.")

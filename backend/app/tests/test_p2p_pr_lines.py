@@ -80,9 +80,9 @@ def _world(client, db, *, approve=True):
     w = World()
     w.admin = _user(db, role="admin")
     w.req = _user(db, REQUESTER, name="Rita Requester")
-    w.a = _user(db, BUYER, name="Anil Buyer")
-    w.b = _user(db, BUYER, name="Bhavna Buyer")
-    w.c = _user(db, BUYER, name="Chetan Buyer")
+    w.a = _user(db, BUYER, name="Anil Purchaser")
+    w.b = _user(db, BUYER, name="Bhavna Purchaser")
+    w.c = _user(db, BUYER, name="Chetan Purchaser")
     w.head = _user(db, HEAD, name="Hari Head")
     w.appr = _user(db, VIEW_BOTH, name="Asha Approver")
     w.po_appr = _user(db, VIEW_BOTH, name="Pooja PO Approver")
@@ -331,7 +331,7 @@ def test_head_reassigns_the_unordered_quantity_and_the_old_buyer_is_blocked(clie
 
     db.expire_all()
     ri = db.query(RFQItem).filter(RFQItem.rfq_id == rfq.id).one()
-    assert ri.withdrawn_at is not None and "Moved to Chetan Buyer by Hari Head" in ri.withdrawn_reason
+    assert ri.withdrawn_at is not None and "Moved to Chetan Purchaser by Hari Head" in ri.withdrawn_reason
     assert "Anil is on leave" in ri.withdrawn_reason
     vqi = db.query(VendorQuotationItem).one()
     assert vqi.awarded_qty == 0 and not vqi.is_awarded  # the award with no PO is cleared
@@ -345,14 +345,14 @@ def test_head_reassigns_the_unordered_quantity_and_the_old_buyer_is_blocked(clie
 
     # The old buyer can no longer work the line.
     r = client.post(f"{BASE}/{w.pr_id}/lines/{l1.id}/short-close", json={"reason": "Not needed any more"}, headers=_h(w.a))
-    assert r.status_code == 403 and "Chetan Buyer" in r.json()["detail"] and "reassign" in r.json()["detail"].lower()
+    assert r.status_code == 403 and "Chetan Purchaser" in r.json()["detail"] and "reassign" in r.json()["detail"].lower()
     mine = client.get(MY_LINES, headers=_h(w.a)).json()
     assert [row["pr_item_id"] for row in mine["rows"]] == []
     theirs = client.get(MY_LINES, headers=_h(w.c)).json()
     assert [row["pr_item_id"] for row in theirs["rows"]] == [l1.id]
     # The tracker follows the buyer.
     line = next(x for x in _tracker(client, w, w.req).json()["lines"] if x["pr_item_id"] == l1.id)
-    assert line["buyer_name"] == "Chetan Buyer"
+    assert line["buyer_name"] == "Chetan Purchaser"
 
 
 def test_reassign_keeps_quantity_already_on_a_po_with_its_buyer(client, db):
@@ -377,10 +377,10 @@ def test_reassign_errors_say_what_to_do(client, db):
     r = _reassign(client, w, w.head, l1, w.c, reason="  ")
     assert r.status_code == 422 and "reason" in r.json()["detail"].lower() and "5 characters" in r.json()["detail"]
     r = _reassign(client, w, w.head, l1, None)
-    assert r.status_code == 422 and "Pick the buyer" in r.json()["detail"]
+    assert r.status_code == 422 and "Pick the purchaser" in r.json()["detail"]
     # Already the buyer.
     r = _reassign(client, w, w.head, l1, w.a)
-    assert r.status_code == 409 and "already the buyer" in r.json()["detail"]
+    assert r.status_code == 409 and "already the purchaser" in r.json()["detail"]
     # A user with no Procurement access cannot be made the buyer.
     nobody = _user(db, ["store:items:view"], name="Nina Nobody")
     r = _reassign(client, w, w.head, l1, nobody)
@@ -441,7 +441,7 @@ def test_reassign_follows_the_assign_to_rule_of_the_heads_role(client, db):
     ruled.roles = [role]
     db.commit()
     r = _reassign(client, w, ruled, l1, w.c)
-    assert r.status_code == 403 and "Chetan Buyer" in r.json()["detail"]
+    assert r.status_code == 403 and "Chetan Purchaser" in r.json()["detail"]
 
 
 # ═══ Short-close one line ════════════════════════════════════════════════════
@@ -488,7 +488,7 @@ def test_short_close_errors(client, db):
     assert r.status_code == 422
     # Another buyer's line.
     r = _short(client, w, w.b, l1)
-    assert r.status_code == 403 and "Anil Buyer" in r.json()["detail"] and "Purchase head" in r.json()["detail"]
+    assert r.status_code == 403 and "Anil Purchaser" in r.json()["detail"] and "Purchase head" in r.json()["detail"]
     # A line that is not on this requisition.
     assert client.post(f"{BASE}/{w.pr_id}/lines/999999/short-close", json={"reason": "Not needed at all"}, headers=_h(w.a)).status_code == 404
     # The requester (no line, no close grant of a buyer).
@@ -559,7 +559,7 @@ def test_my_lines_other_buyer_and_all_need_the_head_grant(client, db):
     w = _world(client, db)
     l1, l2 = _line(db, w, w.mat), _line(db, w, w.svc)
     r = client.get(MY_LINES, params={"buyer_id": w.b.id}, headers=_h(w.a))
-    assert r.status_code == 403 and "All buyers" in r.json()["detail"]
+    assert r.status_code == 403 and "All purchasers" in r.json()["detail"]
     assert client.get(MY_LINES, params={"all": "true"}, headers=_h(w.a)).status_code == 403
     assert client.get(MY_LINES, params={"buyer_id": 0}, headers=_h(w.a)).status_code == 403
     # Asking for yourself by id is fine.
@@ -632,7 +632,7 @@ def test_my_lines_hides_requisitions_that_are_not_with_procurement_and_finished_
 
 def test_my_lines_respects_the_data_scope(client, db):
     _world(client, db)
-    role = Role(name="Buyer own-scope PRL", permissions=BUYER, data_scopes={"p2p": "own"})
+    role = Role(name="Purchaser own-scope PRL", permissions=BUYER, data_scopes={"p2p": "own"})
     db.add(role)
     db.commit()
     narrow = _user(db, [])

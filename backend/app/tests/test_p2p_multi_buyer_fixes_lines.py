@@ -53,10 +53,10 @@ def hr_clock(monkeypatch):
 def test_buyer_with_edit_and_assign_but_no_all_lines_cannot_reassign(client, db):
     w = _world(client, db)
     l1 = _line(db, w, w.mat)
-    mid = _user(db, ASSIGNER_NO_ALL_LINES, name="Mid Buyer")
+    mid = _user(db, ASSIGNER_NO_ALL_LINES, name="Mid Purchaser")
     r = _reassign(client, w, mid, l1, w.c)
     assert r.status_code == 403, r.text
-    assert "Purchase head" in r.json()["detail"] and "All buyers' lines" in r.json()["detail"]
+    assert "Purchase head" in r.json()["detail"] and "All purchasers' lines" in r.json()["detail"]
     assert _line(db, w, w.mat).buyer_id == w.a.id  # nothing moved
 
 
@@ -64,7 +64,7 @@ def test_a_buyer_cannot_pull_another_buyers_line_to_themselves_but_the_head_may(
     w = _world(client, db)
     l1 = _line(db, w, w.mat)
     # Bhavna (line 2's buyer, with PR Edit + Assign buyer) tries to take Anil's line.
-    sneaky = _user(db, ASSIGNER_NO_ALL_LINES, name="Sneaky Buyer")
+    sneaky = _user(db, ASSIGNER_NO_ALL_LINES, name="Sneaky Purchaser")
     r = _reassign(client, w, sneaky, l1, sneaky)
     assert r.status_code == 403, r.text
     assert _line(db, w, w.mat).buyer_id == w.a.id
@@ -79,7 +79,7 @@ def test_reassign_target_can_not_be_the_requester(client, db):
     l1 = _line(db, w, w.mat)
     r = _reassign(client, w, w.head, l1, w.req)
     assert r.status_code == 422, r.text
-    assert r.json()["detail"] == ("The requester can't be the buyer of their own requisition — "
+    assert r.json()["detail"] == ("The requester can't be the purchaser of their own requisition — "
                                   "pick someone from the Purchase team.")
     assert _line(db, w, w.mat).buyer_id == w.a.id
 

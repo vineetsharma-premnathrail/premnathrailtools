@@ -123,7 +123,7 @@ def back_to_quotes(rfq_id: int, payload: BackToQuotesPayload, db: Session = Depe
         h = rfq_handoff.live_handoff(db, rfq.id, vq.id)
         if h is not None:
             raise HTTPException(status_code=409, detail=(
-                f"{vq.vendor_name} is already with Accounts - use 'Ask to reopen' (needs Accounts' and the buyer's approval)."))
+                f"{vq.vendor_name} is already with Accounts - use 'Ask to reopen' (needs Accounts' and the purchaser's approval)."))
     on_po = rfq_handoff.live_po_qty_by_quote_line(db, [qi.id for vq in targets for qi in vq.items])
     for vq in targets:
         placed = sum(on_po.get(qi.id, 0.0) for qi in vq.items)

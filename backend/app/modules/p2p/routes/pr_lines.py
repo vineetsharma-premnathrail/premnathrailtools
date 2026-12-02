@@ -171,37 +171,37 @@ def reassign_line_buyer(
     if not po_split.can_work_all_lines(user):
         raise HTTPException(
             status_code=403,
-            detail="Moving a line from one buyer to another is for the Purchase head. You can work only your own lines; "
-                   "ask the Purchase head to move it, or ask an admin to give you 'All buyers' lines' (Edit) on "
+            detail="Moving a line from one purchaser to another is for the Purchase head. You can work only your own lines; "
+                   "ask the Purchase head to move it, or ask an admin to give you 'All purchasers' lines' (Edit) on "
                    f"Procurement > Purchase Requisitions. {GRANT_HINT}")
     pr = _get_pr_or_404(db, pr_id, user=user)  # data scope
-    _ensure_open(pr, "move a line to another buyer")
+    _ensure_open(pr, "move a line to another purchaser")
     if payload.buyer_id is None:
-        raise HTTPException(status_code=422, detail="Pick the buyer who should take this line over (the 'Move to buyer' list).")
-    reason = _clean_reason(payload.reason, "moving this line to another buyer")
+        raise HTTPException(status_code=422, detail="Pick the purchaser who should take this line over (the 'Move to purchaser' list).")
+    reason = _clean_reason(payload.reason, "moving this line to another purchaser")
     new_buyer = db.query(User).filter(User.id == payload.buyer_id, User.is_active == True).first()  # noqa: E712
     if new_buyer is None:
-        raise HTTPException(status_code=404, detail=f"User #{payload.buyer_id} is not an active user, so they can't be made the buyer. Pick someone from the buyer list.")
+        raise HTTPException(status_code=404, detail=f"User #{payload.buyer_id} is not an active user, so they can't be made the purchaser. Pick someone from the purchaser list.")
     if new_buyer.id == pr.requested_by_id:
         raise HTTPException(
             status_code=422,
-            detail="The requester can't be the buyer of their own requisition — pick someone from the Purchase team.")
+            detail="The requester can't be the purchaser of their own requisition — pick someone from the Purchase team.")
     if not can_view_tab(new_buyer, "p2p", "purchase_requisitions") or not (
             _works_every_pr(new_buyer) or can_feature(new_buyer, "p2p", "purchase_requisitions", "my_lines", "view")):
         raise HTTPException(
             status_code=409,
             detail=f"{_who(new_buyer)} can't work requisition lines (they need 'View' on Procurement > Purchase Requisitions "
                    "and its My Lines tab), so they could not open or work this line. "
-                   "Pick another buyer, or ask an admin to give them those permissions first.")
+                   "Pick another purchaser, or ask an admin to give them those permissions first.")
     # The role's assign-to rule (Role & Permissions > Procurement > Purchase Requisitions > Assign buyer).
     assignee_rules.ensure_allowed(db, user, BUYER_RULE_KEY, new_buyer)
 
     pr = po_split.lock_pr(db, pr_id)  # one at a time on this requisition; reads fresh rows
-    _ensure_open(pr, "move a line to another buyer")
+    _ensure_open(pr, "move a line to another purchaser")
     item = _line_or_404(pr, item_id)
     old_id = po_split.effective_buyer_id(item, pr)
     if old_id == new_buyer.id:
-        raise HTTPException(status_code=409, detail=f"{_who(new_buyer)} is already the buyer of '{item.item_name}'. Pick a different buyer.")
+        raise HTTPException(status_code=409, detail=f"{_who(new_buyer)} is already the purchaser of '{item.item_name}'. Pick a different purchaser.")
     prog = line_progress(db, pr)[item.id]
     if prog.open_to_order <= _EPS:
         on = _po_numbers_for_line(db, pr, item)
@@ -209,7 +209,7 @@ def reassign_line_buyer(
         raise HTTPException(
             status_code=409,
             detail=f"All {prog.buy_qty:g} {item.unit or ''} of '{item.item_name}' are {where}. There is nothing left to reassign. "
-                   "Quantity on a PO stays with that PO's buyer.".replace("  ", " "))
+                   "Quantity on a PO stays with that PO's purchaser.".replace("  ", " "))
 
     moved_qty = prog.open_to_order
     names = _names(db, [old_id, new_buyer.id, pr.requested_by_id])
@@ -227,7 +227,7 @@ def reassign_line_buyer(
                           .join(VendorQuotation, VendorQuotation.id == VendorQuotationItem.vendor_quotation_id)
                           .filter(VendorQuotation.rfq_id == rfq.id, VendorQuotationItem.pr_item_id == item.id,
                                   VendorQuotationItem.awarded_qty > 0).all()}
-        rfq_handoff.ensure_no_live_handoff(db, rfq.id, awarded_quotes, f"move '{item.item_name}' to another buyer")
+        rfq_handoff.ensure_no_live_handoff(db, rfq.id, awarded_quotes, f"move '{item.item_name}' to another purchaser")
 
     # 1. The line's new buyer.
     item.buyer_id = new_buyer.id
@@ -274,11 +274,11 @@ def reassign_line_buyer(
     # Bell only: old buyer, new buyer, requester.
     msg = (f"'{item.item_name}' on PR '{pr.p2p_number}' ({moved_qty:g} {item.unit or ''} not yet ordered) was moved from "
            f"{old_name} to {names.get(new_buyer.id, new_buyer.email)} by {head}. Reason: {reason}").replace("  ", " ")
-    _bell(db, [old_id], actor=user, title="Line moved to another buyer", message=msg,
+    _bell(db, [old_id], actor=user, title="Line moved to another purchaser", message=msg,
           notification_type="p2p_line_buyer_reassigned", pr=pr)
     _bell(db, [new_buyer.id], actor=user, title="A requisition line was assigned to you", message=msg,
           notification_type="p2p_line_buyer_reassigned", pr=pr)
-    _bell(db, [pr.requested_by_id], actor=user, title="Buyer changed on your requisition", message=msg,
+    _bell(db, [pr.requested_by_id], actor=user, title="Purchaser changed on your requisition", message=msg,
           notification_type="p2p_line_buyer_reassigned", pr=pr)
     db.commit()
     db.refresh(pr)
@@ -311,7 +311,7 @@ def short_close_line(
     item = _line_or_404(pr, item_id)
     if not _can_work_line(user, item, pr):
         buyer_id = po_split.effective_buyer_id(item, pr)
-        buyer = _names(db, [buyer_id]).get(buyer_id, "another buyer") if buyer_id else "nobody yet"
+        buyer = _names(db, [buyer_id]).get(buyer_id, "another purchaser") if buyer_id else "nobody yet"
         raise HTTPException(
             status_code=403,
             detail=f"'{item.item_name}' is assigned to {buyer}. Ask the Purchase head to reassign it, or ask {buyer} to short-close it.")
@@ -465,9 +465,9 @@ def change_delivery_date(
             f"PO {po.po_number} is {STAGES.get(stage, stage).lower()}, so its delivery date can't be changed here - "
             "only a PO that is with the vendor (goods still awaited) can be re-dated."))
     if not _may_redate(user, po, stage, rfq_buyer):
-        buyer = _names(db, [_po_buyer(po, rfq_buyer)]).get(_po_buyer(po, rfq_buyer) or 0, "the PO's buyer")
+        buyer = _names(db, [_po_buyer(po, rfq_buyer)]).get(_po_buyer(po, rfq_buyer) or 0, "the PO's purchaser")
         raise HTTPException(status_code=403, detail=(
-            f"Only {buyer} (the buyer of PO {po.po_number}) or the Purchase head can change its delivery date. Ask them to update it."))
+            f"Only {buyer} (the purchaser of PO {po.po_number}) or the Purchase head can change its delivery date. Ask them to update it."))
     if payload.expected_delivery < date.today():
         raise HTTPException(status_code=422, detail="The new delivery date is in the past. Enter today or a later date - the date the vendor now promises.")
     reason = _clean_reason(payload.reason, "changing the delivery date")

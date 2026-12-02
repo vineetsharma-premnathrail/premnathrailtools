@@ -126,13 +126,13 @@ def request_reopen(db: Session, rfq: RFQ, user: User, vendor_quotation_ids: list
     owns, desk = can_ask(db, rfq, user)
     if not (owns or desk):
         raise HTTPException(status_code=403, detail=(
-            "Only the RFQ's buyer (with 'Ask to reopen after Send to Accounts' on R.F.Q), the Purchase head, or Accounts "
+            "Only the RFQ's purchaser (with 'Ask to reopen after Send to Accounts' on R.F.Q), the Purchase head, or Accounts "
             "(Edit on Procurement > Purchase Orders) can ask to take a vendor back from Accounts. "
             "Ask one of them, or ask an admin for the permission."))
     reason = (reason or "").strip()
     if len(reason) < MIN_REASON:
         raise HTTPException(status_code=422, detail=(
-            f"Write why the vendor is taken back from Accounts (at least {MIN_REASON} characters) - Accounts and the buyer read it to decide."))
+            f"Write why the vendor is taken back from Accounts (at least {MIN_REASON} characters) - Accounts and the purchaser read it to decide."))
     ids = list(dict.fromkeys(vendor_quotation_ids or []))
     if not ids:
         raise HTTPException(status_code=422, detail="Pick at least one vendor to take back from Accounts.")
@@ -161,8 +161,8 @@ def request_reopen(db: Session, rfq: RFQ, user: User, vendor_quotation_ids: list
     buyer = db.get(User, rfq.buyer_id) if rfq.buyer_id else None
     if buyer is None or not buyer.is_active:
         raise HTTPException(status_code=409, detail=(
-            f"The buyer of RFQ {rfq.rfq_number} is no longer active, so nobody can approve the request for the buyer. "
-            "Ask the Purchase head to move the RFQ's lines to a buyer who is, then ask again."))
+            f"The purchaser of RFQ {rfq.rfq_number} is no longer active, so nobody can approve the request for the purchaser. "
+            "Ask the Purchase head to move the RFQ's lines to a purchaser who is, then ask again."))
     wf = engine.ensure_workflow(db, REOPEN_KEY)
     if not wf.is_active:
         raise HTTPException(status_code=409, detail=(
@@ -174,11 +174,11 @@ def request_reopen(db: Session, rfq: RFQ, user: User, vendor_quotation_ids: list
     desk_approvers = [i for i in desk_ids if i != buyer.id]
     if not in_desk and not desk_approvers:
         raise HTTPException(status_code=409, detail=(
-            f"The only Accounts user is {buyer.name or buyer.email}, the buyer of RFQ {rfq.rfq_number}, and one person can't approve both "
+            f"The only Accounts user is {buyer.name or buyer.email}, the purchaser of RFQ {rfq.rfq_number}, and one person can't approve both "
             "stages. Ask the admin to add another Accounts user in Procurement > Settings (gear) > Accounts users (make the PO)."))
     if in_desk and is_buyer:
         raise HTTPException(status_code=409, detail=(
-            "You are both the RFQ's buyer and an Accounts user, so there is nobody left to approve this request. Ask another Accounts user "
+            "You are both the RFQ's purchaser and an Accounts user, so there is nobody left to approve this request. Ask another Accounts user "
             "to ask for it, or ask the Purchase head."))
     names = ", ".join(h.vendor_name for h in handoffs)
     req_row = RFQReopenRequest(rfq_id=rfq.id, reason=reason, status="pending", requested_by_id=user.id)
@@ -195,7 +195,7 @@ def request_reopen(db: Session, rfq: RFQ, user: User, vendor_quotation_ids: list
     req_row.approval_request_id = approval.id
     if approval.status != "pending":  # no stage applied: never approved without an approver
         raise HTTPException(status_code=409, detail=(
-            "Nobody could be found to approve this request (the Accounts and the buyer stages both skipped). Check the Accounts users in "
+            "Nobody could be found to approve this request (the Accounts and the purchaser stages both skipped). Check the Accounts users in "
             "Procurement > Settings and the workflow 'RFQ reopen after Send to Accounts' in Organization > Approval Workflows."))
     rfq_handoff.audit(db, rfq, "reopen_requested", user,
                       f"{user.name or user.email} asked to take {names} back from Accounts on RFQ '{rfq.rfq_number}': {reason}")
@@ -347,19 +347,19 @@ register_transaction(TransactionType(
     key=REOPEN_KEY, module_key="p2p", subtab_key="rfq", label="RFQ reopen after Send to Accounts",
     entity_type=REOPEN_ENTITY, url="/dashboard/p2p/rfq/{id}",
     description="A request to take an awarded vendor back from Accounts after Send to Accounts (its PO, if any, is cancelled and its "
-                "awards cleared). Default: Accounts, then the RFQ's buyer; the person who asks is one of the two, so that stage is "
+                "awards cleared). Default: Accounts, then the RFQ's purchaser; the person who asks is one of the two, so that stage is "
                 "skipped.",
     context_fields={
         "po_desk_user_ids": {"label": "Accounts users", "type": "user",
                              "missing": "The person asking is an Accounts user, so the Accounts stage is their own agreement."},
-        "rfq_buyer_id": {"label": "RFQ buyer", "type": "user",
-                         "missing": "The person asking is the RFQ's buyer, so the buyer stage is their own agreement."},
+        "rfq_buyer_id": {"label": "RFQ purchaser", "type": "user",
+                         "missing": "The person asking is the RFQ's purchaser, so the purchaser stage is their own agreement."},
         "vendor_name": {"label": "Vendor(s) taken back", "type": "text"},
         "has_po": {"label": "A PO was already made", "type": "bool"},
     },
     default_stages=[
         StageDef("Accounts", "record_field", {"field": "po_desk_user_ids"}, skip_if_no_approver=True),
-        StageDef("RFQ buyer", "record_field", {"field": "rfq_buyer_id"}, skip_if_no_approver=True),
+        StageDef("RFQ purchaser", "record_field", {"field": "rfq_buyer_id"}, skip_if_no_approver=True),
     ],
     require_permission=False, allow_self_approval=False, distinct_approvers=False,
     comment_required_on_approve=True,

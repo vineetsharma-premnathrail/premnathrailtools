@@ -37,8 +37,8 @@ const config: TourConfig = {
     {
       target: 'p2p-mis-tracking-btn',
       title: 'Purchase tracking Excel',
-      purpose: 'Opens a form to download an Excel with one row per requisition line and PO: buyer, RFQ, vendor, PO and its approval, when it went to the store, GRN, balance, closed-short quantity and days in the current stage.',
-      whatToEnter: 'The dates the requisitions were created (default the last 90 days, at most 366 days), and optionally a status, buyer or vendor.',
+      purpose: 'Opens a form to download an Excel with one row per requisition line and PO: purchaser, RFQ, vendor, PO and its approval, when it went to the store, GRN, balance, closed-short quantity and days in the current stage.',
+      whatToEnter: 'The dates the requisitions were created (default the last 90 days, at most 366 days), and optionally a status, purchaser or vendor.',
       why: 'Lets Purchase and Accounts see where every requisition line is stuck without opening each one.',
       after: 'Prices appear only if your role may see them. The file is named purchase-tracking_<from>_<to>.xlsx.',
     },

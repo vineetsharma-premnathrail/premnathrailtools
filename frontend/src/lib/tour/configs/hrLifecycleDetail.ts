@@ -211,7 +211,7 @@ const config: TourConfig = {
     {
       target: 'hr-lcd-impact',
       title: 'Impact preview',
-      purpose: 'Everything this employee still holds: pending checklist items, unreturned assets, direct reportees, department-head slots, pending P2P and HR approvals, open PRs as buyer, approval roles, and their own open requests.',
+      purpose: 'Everything this employee still holds: pending checklist items, unreturned assets, direct reportees, department-head slots, pending P2P and HR approvals, open PRs as purchaser, approval roles, and their own open requests.',
       why: 'Red boxes block an exit. Blue boxes are moved to the handover person when you complete. This prevents approvals from getting stuck with someone who has left.',
     },
     {

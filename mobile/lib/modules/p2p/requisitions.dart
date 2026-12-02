@@ -373,7 +373,7 @@ class _PrListState extends State<PrList> {
           onChanged: (o) => setS(() => category = o?.value ?? ''),
         ),
         AppSelect<String>(
-          label: 'Buyer',
+          label: 'Purchaser',
           value: buyer.isEmpty ? null : buyer,
           options: [...sorted(buyers), const Option('none', 'No buyer assigned')],
           onChanged: (o) => setS(() => buyer = o?.value ?? ''),

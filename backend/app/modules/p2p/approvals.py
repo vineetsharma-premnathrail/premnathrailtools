@@ -72,11 +72,11 @@ PO_RETURN_REASONS: dict[str, tuple[str, str]] = {
     "po_mistake": (
         "PO mistake - Accounts upload a corrected Tally PO",
         "The Tally PO itself is wrong (price, quantity, vendor or PO number). It goes back to Accounts to upload a corrected "
-        "Tally PO, then to the buyer to check the terms pages, and approval starts again."),
+        "Tally PO, then to the purchaser to check the terms pages, and approval starts again."),
     "pr_mistake": (
-        "PR mistake - the buyer fixes and resubmits, same Tally PO",
+        "PR mistake - the purchaser fixes and resubmits, same Tally PO",
         "The requisition side is wrong (for example the Project Head). The Tally PO stays as it is; once the requisition is fixed "
-        "the buyer may adjust the terms pages and sends the PO for approval again."),
+        "the purchaser may adjust the terms pages and sends the PO for approval again."),
 }
 
 
@@ -227,7 +227,7 @@ def _purchase_approver_becomes_buyer(db: Session, pr: P2PRequest, actor: User) -
     pr.assignment_date = datetime.now(timezone.utc).date()
     who = actor.name or actor.email
     _write_audit(db, pr.id, "buyer_assigned", actor,
-                 summary=f"{who} approved {pr.p2p_number} for the Purchase team and became its buyer.")
+                 summary=f"{who} approved {pr.p2p_number} for the Purchase team and became its purchaser.")
 
 
 def _pr_decided(db: Session, req: ApprovalRequest, outcome: str, actor: User) -> None:
@@ -404,20 +404,20 @@ def _tell_po_buyer_and_requester(db: Session, pr: P2PRequest, po: P2PPurchaseOrd
     reason_label = engine.return_reason_label(engine.get_type(PO_KEY), reason)
     why = (f" Reason: {reason_label}." if reason_label else "") + (f" Comment: {comment}" if comment else "")
     if outcome == "rejected":
-        what, nxt = "rejected", "It is cancelled; its quantity is back with the buyer to upload a PO again or pick another vendor."
+        what, nxt = "rejected", "It is cancelled; its quantity is back with the purchaser to upload a PO again or pick another vendor."
     elif outcome == "returned":
         what = "returned for changes"
         if not accounts_po:
-            nxt = "It is back in draft with its buyer."
+            nxt = "It is back in draft with its purchaser."
         elif reason == "po_mistake":
-            nxt = "The Tally PO itself is wrong: Accounts will upload a corrected Tally PO, then the buyer checks the terms pages again and sends it for approval."
+            nxt = "The Tally PO itself is wrong: Accounts will upload a corrected Tally PO, then the purchaser checks the terms pages again and sends it for approval."
         else:
-            nxt = ("It is back with the buyer: the Tally PO stays, the terms pages can be changed again, and the buyer sends it for approval "
+            nxt = ("It is back with the purchaser: the Tally PO stays, the terms pages can be changed again, and the purchaser sends it for approval "
                    "again from 'Add terms pages'.")
     else:  # withdrawn
         what = "withdrawn from approval"
-        nxt = ("It is back with the buyer: the terms pages can be changed again, and the buyer sends it for approval again from 'Add terms pages'."
-               if accounts_po else "It is back in draft with its buyer.")
+        nxt = ("It is back with the purchaser: the terms pages can be changed again, and the purchaser sends it for approval again from 'Add terms pages'."
+               if accounts_po else "It is back in draft with its purchaser.")
     asked = set()
     if accounts_po and outcome != "rejected" and reason == "po_mistake":
         handoff = _desk_handoff_of(db, po)

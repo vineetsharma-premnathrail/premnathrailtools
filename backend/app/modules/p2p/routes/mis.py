@@ -565,7 +565,7 @@ async def export_mis_report(
     label_colors = {status_label[k]: v for k, v in _STATUS_COLORS.items()}
     pr_headers = [
         "PR Number", "Request Date", "Required Date", "Project Type", "Project", "Category", "Department",
-        "Requested By", "Buyer", "Priority", "Status", "Items", "PR Approvers", "PO Approvers",
+        "Requested By", "Purchaser", "Priority", "Status", "Items", "PR Approvers", "PO Approvers",
         "PO Number", "Vendor", "PO Value" if sees_po_price else "PO Value (hidden - no price access)", "Documents", "PR Link",
     ]
     pr_rows = [
@@ -608,7 +608,7 @@ async def export_mis_report(
         for pr in report_prs for n, i in enumerate(pr.items, start=1)
     ]
     _write_sheet(wb, "PR Items", subtitle, [
-        "PR Number", "Request Date", "Project", "Category", "Requested By", "Buyer", "Line",
+        "PR Number", "Request Date", "Project", "Category", "Requested By", "Purchaser", "Line",
         "Item", "Make", "Part Code", "UOM", "Qty", "Project/Inhouse", "Line Status", "PR Status",
     ], item_rows, badge_cols={"PR Status": label_colors})
 
@@ -694,7 +694,7 @@ async def export_purchase_tracking(
     date_to: date | None = Query(None, description="Last requisition date (default: today)"),
     pr_status: str | None = Query(None, description="Only requisitions with this status"),
     line_state: str | None = Query(None, description="Only lines at this line status"),
-    buyer_id: int | None = Query(None, description="Only this buyer's lines"),
+    buyer_id: int | None = Query(None, description="Only this purchaser's lines"),
     vendor_id: int | None = Query(None, description="Only lines bought from this vendor"),
     db: Session = Depends(get_db),
     user: User = Depends(_require_mis_access),

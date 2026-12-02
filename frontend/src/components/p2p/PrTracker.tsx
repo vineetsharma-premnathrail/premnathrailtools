@@ -81,7 +81,7 @@ function safePath(base: string, row: object, key: string): string | null {
 function approvalText(a: TrackerApproval | null, stage?: string): string {
   if (stage === 'cancelled') return 'Cancelled'
   if (stage === 'rejected' && !a) return 'Rejected in approval'
-  if (stage === 'buyer_terms') return "Waiting for the buyer's terms pages - then it goes for approval"
+  if (stage === 'buyer_terms') return "Waiting for the purchaser's terms pages - then it goes for approval"
   if (stage === 'reupload') return 'Returned - Accounts to upload a corrected Tally PO'
   if (!a) return stage === 'draft' ? 'Not sent for approval yet' : '—'
   const decided = a.steps.filter((s) => s.decided_at).sort((x, y) => (x.decided_at || '').localeCompare(y.decided_at || ''))
@@ -157,7 +157,7 @@ function PoDetail({ po, prId, onChanged }: { po: TrackerPo; prId: number; onChan
           {po.stage === 'buyer_terms'
             ? (po.can_submit_terms
                 ? <button type="button" data-tour="pr-tracker-add-terms" onClick={() => setTermsOpen(true)} style={smallPrimaryBtnStyle} title="Accounts uploaded the Tally PO. Add the two terms pages; saving them sends the PO for approval.">Add terms pages</button>
-                : <span style={{ fontSize: 12.5, color: '#b45309', fontWeight: 600 }}>Waiting for the buyer&apos;s terms pages</span>)
+                : <span style={{ fontSize: 12.5, color: '#b45309', fontWeight: 600 }}>Waiting for the purchaser&apos;s terms pages</span>)
             : <button type="button" onClick={() => setTermsOpen(true)} style={smallSecondaryBtnStyle}>{po.can_edit_terms === false ? 'Terms pages' : 'PO terms pages'}</button>}
           <button type="button" disabled={!po.has_document || pdfBusy} onClick={downloadPdf} style={{ ...smallSecondaryBtnStyle, opacity: !po.has_document || pdfBusy ? 0.55 : 1 }}
             title={po.has_document ? 'The Tally PO with the two terms pages, as one PDF' : 'Accounts have not uploaded the Tally PO yet'}>{pdfBusy ? 'Preparing…' : 'Download PO + terms (PDF)'}</button>
@@ -199,7 +199,7 @@ function RfqLinks({ line, linkable }: { line: TrackerLine; linkable: boolean }) 
       {line.rfqs.map((r) => {
         const href = linkable ? safePath('/dashboard/p2p/rfq', r, 'rfq_id') : null
         return (
-          <span key={r.rfq_id} title={`${r.buyer_name ? `Buyer ${r.buyer_name} · ` : ''}${r.quote_count} quote${r.quote_count === 1 ? '' : 's'} in`} style={{ whiteSpace: 'nowrap' }}>
+          <span key={r.rfq_id} title={`${r.buyer_name ? `Purchaser ${r.buyer_name} · ` : ''}${r.quote_count} quote${r.quote_count === 1 ? '' : 's'} in`} style={{ whiteSpace: 'nowrap' }}>
             {href ? <Link href={href} style={{ color: '#2563eb', textDecoration: 'none', fontWeight: 600 }}>{r.rfq_number}</Link> : <b>{r.rfq_number}</b>}
             <span style={{ ...muted, fontSize: 11.5 }}> · {r.status === 'draft' ? 'draft' : r.status === 'cancelled' ? 'cancelled' : `${r.quote_count} quote${r.quote_count === 1 ? '' : 's'}`}</span>
           </span>
@@ -259,8 +259,8 @@ function StageCell({ line }: { line: TrackerLine }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
       <Pill label={line.state_label} hex={STATE_HEX[line.state] || '#64748b'} />
-      {line.po_rejected && <Pill label="PO rejected — upload again" hex={AMBER} title="The PO made for this line was rejected in approval. The vendor stays chosen; the buyer uploads a corrected PO." />}
-      {line.over_ordered && <Pill label="Over-ordered" hex={AMBER} title="More is on POs than the requisition needs. Check the PO quantities with the buyer." />}
+      {line.po_rejected && <Pill label="PO rejected — upload again" hex={AMBER} title="The PO made for this line was rejected in approval. The vendor stays chosen; the purchaser uploads a corrected PO." />}
+      {line.over_ordered && <Pill label="Over-ordered" hex={AMBER} title="More is on POs than the requisition needs. Check the PO quantities with the purchaser." />}
     </div>
   )
 }
@@ -365,7 +365,7 @@ export default function PrTracker({ prId, refreshKey, rfqLinkable, meId, canReas
                     <StageCell line={l} />
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px 12px', fontSize: 12.5 }}>
-                    <div><p style={eyebrow}>Buyer</p>{l.buyer_name || '—'}</div>
+                    <div><p style={eyebrow}>Purchaser</p>{l.buyer_name || '—'}</div>
                     <div><p style={eyebrow}>RFQ</p><RfqLinks line={l} linkable={rfqLinkable && (allLines || seeAll || l.buyer_id === meId)} /></div>
                     <div><p style={eyebrow}>PO</p><PoCell line={l} /></div>
                     <div><p style={eyebrow}>Goods received (GRN)</p><GrnCell line={l} /></div>
@@ -395,7 +395,7 @@ export default function PrTracker({ prId, refreshKey, rfqLinkable, meId, canReas
                     <th style={{ ...thStyle, width: 32 }} aria-label="Expand" />
                     <th style={thStyle}>SL<RowCount count={lines.length} /></th>
                     <th style={thStyle}>Item</th>
-                    <th style={thStyle}>Buyer</th>
+                    <th style={thStyle}>Purchaser</th>
                     <th style={thStyle}>Stage</th>
                     <th style={thStyle}>RFQ</th>
                     <th style={thStyle}>PO</th>

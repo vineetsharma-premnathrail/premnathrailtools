@@ -44,7 +44,7 @@ const config: TourConfig = {
         { value: 'Accessory / Hardware', meaning: 'Glands, ties, DIN rail, ferrules.' },
         { value: 'Other', meaning: 'Anything that fits nowhere else.' },
       ],
-      why: 'Category groups the BOM and the cross-job Purchase Requirements list, so the buyer can buy similar parts together.',
+      why: 'Category groups the BOM and the cross-job Purchase Requirements list, so the purchaser can buy similar parts together.',
     },
     {
       target: 'elec-bom-store-item',
@@ -195,7 +195,7 @@ const config: TourConfig = {
       title: 'Link PR',
       purpose: 'Connects this line to an existing purchase requisition — pick it from the list of live PRs (Electrical ones first).',
       after: 'A To Buy / In Stock line moves to PR Raised, and the PR\'s status is shown under the badge from then on.',
-      why: 'The link lets the engineer see purchase progress without phoning the buyer.',
+      why: 'The link lets the engineer see purchase progress without phoning the purchaser.',
     },
     {
       target: 'elec-bom-unlink-pr-btn',

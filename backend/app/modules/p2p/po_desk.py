@@ -202,7 +202,7 @@ def ensure_can_upload(db: Session, handoff_id: int, rfq: RFQ, user: User) -> RFQ
     if h.withdrawn_at is not None:
         raise HTTPException(status_code=409, detail=(
             f"{h.vendor_name} was taken back from Accounts ({h.withdrawn_reason or 'reopened'}), so no PO can be uploaded for it. "
-            "If the buyer sends the vendor to Accounts again it comes back to the queue."))
+            "If the purchaser sends the vendor to Accounts again it comes back to the queue."))
     if h.reopen_request_id is not None:
         req = db.get(RFQReopenRequest, h.reopen_request_id)
         if req is not None and req.status == "pending":
@@ -275,7 +275,7 @@ def _approval_waiting_text(db: Session, po: P2PPurchaseOrder) -> str:
         if getattr(po, "waiting_on", None) == "accounts_reupload":
             return "it was returned as a PO mistake - upload a corrected Tally PO first"
         if getattr(po, "waiting_on", None) == "buyer_terms":
-            return "it is waiting for the buyer to add the terms pages and send it for approval"
+            return "it is waiting for the purchaser to add the terms pages and send it for approval"
         return "it is still a draft - send it for approval first"
     if waiting:
         return f"stage '{waiting[0][1]}', waiting on {', '.join(u.name or u.email for u, _s in waiting)}"
@@ -304,17 +304,17 @@ def tell_buyer_po_uploaded(db: Session, rfq: RFQ, pr: P2PRequest, po: P2PPurchas
                         message=(f"{base} It waits for you: open the PO, click 'Add terms pages', check the two terms pages and Save - "
                                  "it then goes for approval."),
                         notification_type="p2p_po_desk_uploaded", entity_type=PO_ENTITY, entity_id=po.id)
-        buyer_name = rfq_handoff.user_label(db, buyer_id) or "the buyer"
+        buyer_name = rfq_handoff.user_label(db, buyer_id) or "the purchaser"
         for uid in _handoff_senders(rfq, po) - {None, user.id, buyer_id}:
-            notify_user(db, uid, title=f"PO {po.po_number} uploaded - the buyer adds the terms pages",
+            notify_user(db, uid, title=f"PO {po.po_number} uploaded - the purchaser adds the terms pages",
                         message=f"{base} {buyer_name} adds the terms pages and sends it for approval.",
                         notification_type="p2p_po_desk_uploaded", entity_type=PO_ENTITY, entity_id=po.id)
         return
     for head in po_terms.purchase_head_users(db):
         if head.id == user.id:
             continue
-        notify_user(db, head.id, title=f"PO {po.po_number} needs its terms pages - no buyer on the RFQ",
-                    message=(f"{base} RFQ {rfq.rfq_number} has no buyer on record, so nobody was asked to add the terms pages. "
+        notify_user(db, head.id, title=f"PO {po.po_number} needs its terms pages - no purchaser on the RFQ",
+                    message=(f"{base} RFQ {rfq.rfq_number} has no purchaser on record, so nobody was asked to add the terms pages. "
                              "Open the PO, click 'Add terms pages' and Save to send it for approval."),
                     notification_type="p2p_po_terms_waiting_head", entity_type=PO_ENTITY, entity_id=po.id)
 
@@ -388,7 +388,7 @@ def close_po(db: Session, po_id: int, user: User, reason: str) -> tuple[P2PPurch
         raise HTTPException(status_code=409, detail=f"PO {po.po_number} is cancelled - there is nothing to close.")
     if not po.store_release_required:
         raise HTTPException(status_code=409, detail=(
-            f"PO {po.po_number} was not uploaded by Accounts, so it is not closed here. Its buyer short-closes the requisition line "
+            f"PO {po.po_number} was not uploaded by Accounts, so it is not closed here. Its purchaser short-closes the requisition line "
             "(Purchase Requisitions > the line > Short-close) or closes the requisition when the vendor will not supply the balance."))
     if po.closed_at is not None:
         raise HTTPException(status_code=409, detail=f"PO {po.po_number} was already closed on {po.closed_at:%d-%m-%Y}.")
@@ -397,7 +397,7 @@ def close_po(db: Session, po_id: int, user: User, reason: str) -> tuple[P2PPurch
             f"PO {po.po_number} is not approved yet ({_approval_waiting_text(db, po)}), so it can't be closed. Discard it instead if it is not needed."))
     if po.store_release_required and po.released_to_store_at is None:
         raise HTTPException(status_code=409, detail=(
-            f"PO {po.po_number} is approved but not yet sent to the store. Click Move to GRN first (or ask the buyer to take the vendor back)."))
+            f"PO {po.po_number} is approved but not yet sent to the store. Click Move to GRN first (or ask the purchaser to take the vendor back)."))
     ensure_no_reopen_pending(db, po)
     open_grn = _open_grn(db, po)
     if open_grn:

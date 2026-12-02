@@ -153,7 +153,7 @@ export default function P2PRfqPage() {
           <thead>
             <tr style={{ background: `${BRAND.primary}0d` }}>
               {/* PR first, then RFQ, where it stands (PO made or not), buyer, vendor (owner, 2026-12-02). */}
-              {['PR No.', 'RFQ No.', 'Status', 'Buyer', 'Vendor', 'Created On', ''].map((h, i) => <th key={h || 'action'} data-fit-min={60} style={thStyle}>{h}{i === 0 && <RowCount count={shownPending.length + shownRfqs.length} />}</th>)}
+              {['PR No.', 'RFQ No.', 'Status', 'Purchaser', 'Vendor', 'Created On', ''].map((h, i) => <th key={h || 'action'} data-fit-min={60} style={thStyle}>{h}{i === 0 && <RowCount count={shownPending.length + shownRfqs.length} />}</th>)}
             </tr>
           </thead>
           <tbody>
@@ -201,7 +201,7 @@ export default function P2PRfqPage() {
                 <tr>
                   <td colSpan={7} style={{ padding: '4px 16px 14px 34px', background: 'rgba(255,122,69,0.03)' }}>
                     {lines.length === 0
-                      ? <p style={{ fontSize: 12.5, color: TEXT.muted, margin: '6px 0 0' }}>{(rfq.items || []).length ? 'No lines left: they moved to another buyer or were written off.' : 'Older RFQ: it covers the whole requisition.'}</p>
+                      ? <p style={{ fontSize: 12.5, color: TEXT.muted, margin: '6px 0 0' }}>{(rfq.items || []).length ? 'No lines left: they moved to another purchaser or were written off.' : 'Older RFQ: it covers the whole requisition.'}</p>
                       : (
                         <table style={{ width: '100%', borderCollapse: 'collapse', marginTop: 4 }}>
                           <thead><tr>{['Item', 'Qty', 'Not yet ordered'].map((h, i) => <th key={h} style={{ ...thStyle, background: 'transparent', textAlign: i ? 'right' : 'left' }}>{h}{i === 0 && <RowCount count={lines.length} />}</th>)}</tr></thead>

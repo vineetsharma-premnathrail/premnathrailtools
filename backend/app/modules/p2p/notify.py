@@ -97,7 +97,7 @@ def pr_to_procurement(db: Session, background_tasks, pr: P2PRequest, actor: User
         db, background_tasks, "p2p", "pr_to_procurement",
         title=f"{pr.p2p_number}: {len(lines)} line(s) to buy",
         message=f"Purchase requisition {_pr_label(pr)} has {len(lines)} line(s) to procure: {names}. "
-                f"Buyer: {_buyer_name(db, pr)}. Raise the RFQ from the requisition.",
+                f"Purchaser: {_buyer_name(db, pr)}. Raise the RFQ from the requisition.",
         entity_type=PR_ENTITY, entity_id=pr.id, actor=actor, can_open=pr_opener(db, pr),
         skip_user_ids={pr.assigned_buyer_id} - {None},
     )
@@ -111,8 +111,8 @@ def _buyer_name(db: Session, pr: P2PRequest) -> str:
 def buyer_assigned(db: Session, background_tasks, pr: P2PRequest, actor: User) -> None:
     notify_event(
         db, background_tasks, "p2p", "buyer_assigned",
-        title=f"Buyer assigned to {pr.p2p_number}",
-        message=f"{_who(actor)} assigned {_buyer_name(db, pr)} as the buyer of purchase requisition {_pr_label(pr)}.",
+        title=f"Purchaser assigned to {pr.p2p_number}",
+        message=f"{_who(actor)} assigned {_buyer_name(db, pr)} as the purchaser of purchase requisition {_pr_label(pr)}.",
         entity_type=PR_ENTITY, entity_id=pr.id, actor=actor, can_open=pr_opener(db, pr),
         skip_user_ids={pr.assigned_buyer_id} - {None},
     )

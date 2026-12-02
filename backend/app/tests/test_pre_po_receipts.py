@@ -241,14 +241,14 @@ def test_create_po_needs_the_buyer_rule(client, db):
     v, item = _vendor(db, "V-BPO7"), master_item(db, "Clip BPO", code="BPO-7", uom="Nos")
     rid = client.post(STORE, json=_body(v, item), headers=auth_header(keeper)).json()["id"]
     outsider = _purchaser(db, "bpo.buyer7@premnathrail.com")
-    role = Role(name="Not a buyer", permissions=["p2p:purchase_requisitions:view", "p2p:purchase_orders:view", "p2p:purchase_orders:create"],
+    role = Role(name="Not a purchaser", permissions=["p2p:purchase_requisitions:view", "p2p:purchase_orders:view", "p2p:purchase_orders:create"],
                 assignee_rules={"p2p:purchase_requisitions.buyer": {"mode": "custom", "users": [keeper.id]}})
     db.add(role)
     db.commit()
     outsider.roles = [role]
     db.commit()
     r = client.post(f"{PROC}/{rid}/create-requisition", headers=auth_header(outsider))
-    assert r.status_code == 403 and "Assign buyer to" in r.json()["detail"]
+    assert r.status_code == 403 and "Assign purchaser to" in r.json()["detail"]
     db.expire_all()
     assert db.get(StorePrePoReceipt, rid).status == "pending_po"
 

@@ -162,7 +162,7 @@ class _MyLinesTabState extends State<MyLinesTab> {
               SizedBox(
                 width: 220,
                 child: AppSelect<String>(
-                  label: 'Buyer',
+                  label: 'Purchaser',
                   value: _buyer.isEmpty ? null : _buyer,
                   options: [
                     const Option('0', 'Unassigned (no buyer yet)'),
@@ -257,7 +257,7 @@ class _MyLinesTabState extends State<MyLinesTab> {
                   MiniField('Required by', req == null ? '—' : '${fmtDate(req)}${late ? ' · late' : ''}'),
                   MiniField('Priority', priorityLabel(r['priority'])),
                   MiniField('Requester', jStr(r, 'requester_name')),
-                  if (_isHead) MiniField('Buyer', jStr(r, 'buyer_name') ?? 'Unassigned'),
+                  if (_isHead) MiniField('Purchaser', jStr(r, 'buyer_name') ?? 'Unassigned'),
                   MiniField(
                       'RFQ',
                       rfqs.isEmpty

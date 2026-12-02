@@ -55,7 +55,7 @@ def test_the_desk_upload_queues_no_approval_mail_and_lands_in_the_waiting_stage_
         assert db.get(RFQ, w["rfq_id"]).stage == "po_uploaded"
         q = client.get(f"{DESK}/queue", headers=h(w["d2"])).json()
         assert q["rows"][0]["state"] == "buyer_terms" and q["counts"].get("buyer_terms") == 1
-        assert _terms(client, w).json()["stage_label"] == STAGES["buyer_terms"] == "Waiting for buyer's terms"
+        assert _terms(client, w).json()["stage_label"] == STAGES["buyer_terms"] == "Waiting for purchaser's terms"
         # the approvers got no bell either: nothing to decide yet
         assert db.query(Notification).filter(Notification.user_id == w["approver"].id).count() == 0
         # the buyer's Save is what sends the approval mail, exactly once
@@ -209,7 +209,7 @@ def test_send_to_vendor_is_refused_in_every_real_stage_before_approval_and_allow
 
     w = _waiting(client, db, "sv2")
     r = _vendor_mail(client, w)  # waiting for the buyer's terms
-    assert r.status_code == 409 and "after its final approval" in r.json()["detail"] and "waiting for buyer" in r.json()["detail"].lower(), r.text
+    assert r.status_code == 409 and "after its final approval" in r.json()["detail"] and "waiting for purchaser" in r.json()["detail"].lower(), r.text
     assert submit_terms(client, w, w["po_id"]).status_code == 200
     r = _vendor_mail(client, w)  # in approval
     assert r.status_code == 409 and "in approval" in r.json()["detail"].lower(), r.text

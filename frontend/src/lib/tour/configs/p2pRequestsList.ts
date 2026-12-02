@@ -80,20 +80,20 @@ const config: TourConfig = {
     {
       target: 'p2p-list-search',
       title: 'Search',
-      purpose: 'Type a PR number, category, project, requester or buyer — the list narrows as you type.',
+      purpose: 'Type a PR number, category, project, requester or purchaser — the list narrows as you type.',
     },
     {
       target: 'p2p-filter-btn',
       title: 'Filter',
-      purpose: 'Opens the Filter panel (status, category, buyer, project, Raised by me). Choices apply at once; the button shows how many filters are on, and "Clear filters" removes them.',
+      purpose: 'Opens the Filter panel (status, category, purchaser, project, Raised by me). Choices apply at once; the button shows how many filters are on, and "Clear filters" removes them.',
       required: false,
       options: [
         { value: 'Status', meaning: 'Only PRs in one status, for example Pending Approval or PO Raised.' },
         { value: 'All categories', meaning: 'No category filter — every PR is shown.' },
         { value: 'A category (e.g. Raw Material)', meaning: 'Only PRs raised under that purchase category.' },
-        { value: 'All buyers', meaning: 'No buyer filter.' },
-        { value: 'A buyer name', meaning: 'Only PRs the purchase team has assigned to that buyer to handle.' },
-        { value: 'No buyer assigned', meaning: 'PRs the purchase team has not picked up yet — useful to spot requests nobody is working on.' },
+        { value: 'All purchasers', meaning: 'No purchaser filter.' },
+        { value: 'A purchaser name', meaning: 'Only PRs the purchase team has assigned to that purchaser to handle.' },
+        { value: 'No purchaser assigned', meaning: 'PRs the purchase team has not picked up yet — useful to spot requests nobody is working on.' },
         { value: 'Raised by me', meaning: 'Switch on to show only the requisitions you raised yourself.' },
         { value: 'Project', meaning: 'Only PRs raised for one project. Lists only the projects that have a requisition.' },
       ],
@@ -123,7 +123,7 @@ const config: TourConfig = {
     {
       target: 'p2p-list-table',
       title: 'See a PR\'s lines',
-      purpose: 'Click a row to open it in place: its lines appear under it with item, quantity, unit, project, category, buyer and each line\'s own buying status. Click the row again to close it. Click the PR number to open the full requisition (approval, RFQ & PO, history).',
+      purpose: 'Click a row to open it in place: its lines appear under it with item, quantity, unit, project, category, purchaser and each line\'s own buying status. Click the row again to close it. Click the PR number to open the full requisition (approval, RFQ & PO, history).',
     },
     {
       target: 'p2p-list-approve',
@@ -133,7 +133,7 @@ const config: TourConfig = {
     {
       target: 'p2p-list-reject',
       title: 'Reject (PO)',
-      purpose: 'Rejects the waiting Purchase Order. You can type a reason so the buyer knows what to fix.',
+      purpose: 'Rejects the waiting Purchase Order. You can type a reason so the purchaser knows what to fix.',
     },
   ],
 }

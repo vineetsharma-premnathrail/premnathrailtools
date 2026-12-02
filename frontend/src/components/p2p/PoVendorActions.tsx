@@ -80,7 +80,7 @@ export default function PoVendorActions({ poId, poNumber, refreshKey, onSent, on
         title={noDoc ? 'Accounts have not uploaded the Tally PO yet' : !state.approved ? `Can be sent after the PO is approved (now: ${state.stage_label})` : 'Mail the PO with its terms pages to the vendor'}
         style={{ ...smallSecondaryBtnStyle, opacity: cantSend ? 0.55 : 1 }}>Send to vendor</button>
       {state.sent_to_vendor_at && <span style={{ fontSize: 12, color: TEXT.muted }}>Sent to vendor {formatDateTime(state.sent_to_vendor_at)}</span>}
-      {waitingBuyer && <span style={{ fontSize: 12, color: '#b45309' }}>{state.can_submit ? 'Waiting for your terms pages - then the PO goes for approval' : "Waiting for the buyer's terms pages"}</span>}
+      {waitingBuyer && <span style={{ fontSize: 12, color: '#b45309' }}>{state.can_submit ? 'Waiting for your terms pages - then the PO goes for approval' : "Waiting for the purchaser's terms pages"}</span>}
       {!noDoc && !state.approved && !waitingBuyer && <span style={{ fontSize: 12, color: TEXT.muted }}>Send to vendor opens after approval</span>}
       {!noDoc && state.approved && state.signature?.signed_by && <span style={{ fontSize: 12, color: '#15803d' }}>Signed by {state.signature.signed_by}</span>}
       {!noDoc && state.approved && state.signature?.note && <span style={{ fontSize: 12, color: '#b45309' }}>{state.signature.note}</span>}

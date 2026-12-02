@@ -10,7 +10,7 @@ const vendor = (i: number, extra: Partial<Vendor>): Vendor => ({
   id: -i, code: `V-00${i}`, name: `Sample Vendor ${i}`, gstin: null, pan: null, gst_registration_type: 'unregistered',
   address: `${i} Sample Road`, city: 'Pune', state: 'Maharashtra', pin_code: '411001', contact_name: 'Sample Contact',
   contact_phone: '+91 00000 00000', contact_email: `vendor.${i}@example.invalid`, payment_days: 30 * i, status: 'active',
-  created_by_name: 'Sample Buyer', referred_by_label: 'Direct (no referral)', created_at: '2026-11-01T09:00:00', ...extra,
+  created_by_name: 'Sample Purchaser', referred_by_label: 'Direct (no referral)', created_at: '2026-11-01T09:00:00', ...extra,
 })
 
 /** Three rows for the Vendors list preview. */

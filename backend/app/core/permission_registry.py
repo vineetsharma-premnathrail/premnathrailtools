@@ -108,7 +108,7 @@ MODULES: dict[str, dict] = {
         # just own / assigned ones (owner, 2026-11-14). It no longer opens any
         # tab — Vendors, R.F.Q, Purchase Orders, M.I.S follow their own ticks.
         # Still gives the internal "purchase" app (User.get_apps). Never granted by a wildcard.
-        ("purchase_desk", "Purchase Desk (buyer — sees and works every requisition, not only own / assigned)", V),
+        ("purchase_desk", "Purchase Desk (purchaser — sees and works every requisition, not only own / assigned)", V),
         ("settings", "Settings", SETTINGS),
     ),
     "rnd": _module(

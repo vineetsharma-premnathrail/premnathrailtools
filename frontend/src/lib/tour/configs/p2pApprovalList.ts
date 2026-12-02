@@ -12,12 +12,12 @@ const config: TourConfig = {
     {
       target: 'p2p-list-search',
       title: 'Search',
-      purpose: 'Type a PR number, category, project, requester or buyer to narrow the list.',
+      purpose: 'Type a PR number, category, project, requester or purchaser to narrow the list.',
     },
     {
       target: 'p2p-filter-btn',
       title: 'Filter',
-      purpose: 'Opens the Filter panel: status, category, buyer and project. Choices apply at once; the button shows how many are on and "Clear filters" removes them.',
+      purpose: 'Opens the Filter panel: status, category, purchaser and project. Choices apply at once; the button shows how many are on and "Clear filters" removes them.',
       required: false,
     },
     {

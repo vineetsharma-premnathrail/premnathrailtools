@@ -8,7 +8,7 @@ const config: TourConfig = {
       target: 'electrical-nav-cart',
       title: 'Purchase Req.',
       purpose: 'BOM components across every RRV job that still need buying — the Purchase Requirement stage, seen for all jobs at once.',
-      why: 'The buyer and the electrical lead can see in one list what is still unbought, instead of opening each job.',
+      why: 'The purchaser and the electrical lead can see in one list what is still unbought, instead of opening each job.',
     },
     {
       target: 'elec-pur-search',

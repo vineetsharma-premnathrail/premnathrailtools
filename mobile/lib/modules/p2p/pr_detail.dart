@@ -382,7 +382,7 @@ class _PrDetailScreenState extends State<PrDetailScreen> {
                 if (pr['priority'] != null)
                   Pill('${priorityLabel(pr['priority'])} priority', isUrgent(pr['priority']) ? const Color(0xFFDC2626) : const Color(0xFF64748B)),
                 Hint('Raised ${fmtDate(pr['request_date'])}'),
-                if (jStr(pr, 'assigned_buyer_name') != null) Hint('· Buyer ${pr['assigned_buyer_name']}'),
+                if (jStr(pr, 'assigned_buyer_name') != null) Hint('· Purchaser ${pr['assigned_buyer_name']}'),
               ]),
               const Divider(height: 24),
               const Caps('What it is for'),
@@ -399,7 +399,7 @@ class _PrDetailScreenState extends State<PrDetailScreen> {
               const Caps('People & dates'),
               FieldRow('Requested by',
                   jStr(pr, 'requested_by_name') == null ? null : '${pr['requested_by_name']}${jStr(pr, 'department') != null ? ' · ${pr['department']}' : ''}'),
-              FieldRow(lineBuyers.length > 1 ? 'Buyers' : 'Buyer', lineBuyers.length > 1 ? lineBuyers.join(', ') : jStr(pr, 'assigned_buyer_name')),
+              FieldRow(lineBuyers.length > 1 ? 'Purchasers' : 'Purchaser', lineBuyers.length > 1 ? lineBuyers.join(', ') : jStr(pr, 'assigned_buyer_name')),
               FieldRow('Request date', fmtDate(pr['request_date'])),
               FieldRow('Required by', pr['required_date'] == null ? null : fmtDate(pr['required_date'])),
               if (jStr(pr, 'remarks') != null) FieldRow('Remarks', pr['remarks']),
@@ -532,7 +532,7 @@ class _PrDetailScreenState extends State<PrDetailScreen> {
         MiniField('Project / Inhouse',
             '${jStr(it, 'project_inhouse') ?? '—'}${jStr(it, 'order_project_number') != null ? '\n${it['order_project_display'] ?? it['order_project_number']}' : ''}'),
         MiniField('Category', jStr(it, 'category')),
-        MiniField('Buyer', jStr(it, 'buyer_name') ?? jStr(pr, 'assigned_buyer_name')),
+        MiniField('Purchaser', jStr(it, 'buyer_name') ?? jStr(pr, 'assigned_buyer_name')),
         MiniField('Ship To', jStr(it, 'ship_to')),
         MiniField(
             'Stock',
@@ -707,7 +707,7 @@ class _PrDetailScreenState extends State<PrDetailScreen> {
         Pill(_rfqLabels[rs] ?? rs, Color(_rfqHex[rs] ?? 0xFF64748B)),
       ]),
       if (!readable) Hint('RFQ of ${who ?? 'another buyer'}'),
-      Text('Buyer: ${who ?? '—'}${mine ? ' (you)' : ''}'),
+      Text('Purchaser: ${who ?? '—'}${mine ? ' (you)' : ''}'),
       const SizedBox(height: 4),
       if (active.isEmpty)
         Hint(its.isNotEmpty ? 'No lines left — moved to another buyer or withdrawn' : 'All lines of the requisition')
@@ -1170,7 +1170,7 @@ class _TrackerSectionState extends State<TrackerSection> {
       ]),
       const SizedBox(height: 8),
       MiniGrid([
-        MiniField('Buyer', jStr(l, 'buyer_name')),
+        MiniField('Purchaser', jStr(l, 'buyer_name')),
         MiniField(
             'RFQ',
             jList(l, 'rfqs').isEmpty

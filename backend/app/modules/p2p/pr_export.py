@@ -27,7 +27,7 @@ from app.modules.p2p.models.purchase_order import P2PPurchaseOrder, P2PPurchaseO
 from app.modules.p2p.models.rfq import RFQ
 
 PR_HEADERS = ["PR No.", "Line", "Request Date", "PR Status", "Purpose", "Charged To", "Department", "Requested By", "Priority",
-              "Required By", "Requirement Type", "Buyer", "Approvers", "Approval Comments", "PR Attachments", "Remarks", "PO Value"]
+              "Required By", "Requirement Type", "Purchaser", "Approvers", "Approval Comments", "PR Attachments", "Remarks", "PO Value"]
 LINE_HEADERS = ["Item Code", "Item", "Make", "Part Code", "Unit", "Quantity", "Project / Inhouse", "Item Category", "Ship To",
                 "Stock", "Line Stage", "Issued from Stock", "Line Attachments", "RFQ No.", "PO No.", "PO Status", "Vendor",
                 "PO Date", "Delivery By", "PO Qty", "Received Qty", "Pending Qty"]

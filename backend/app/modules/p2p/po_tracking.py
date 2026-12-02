@@ -50,7 +50,7 @@ STAGES: dict[str, str] = {
     "awaiting_po": "Awaiting PO (with Accounts)",
     "draft": "Draft",
     "returned": "Returned for changes",
-    "buyer_terms": "Waiting for buyer's terms",
+    "buyer_terms": "Waiting for purchaser's terms",
     "reupload": "Returned - Accounts to upload a corrected Tally PO",
     "in_approval": "In approval",
     "approved": "Approved - not yet sent to store",

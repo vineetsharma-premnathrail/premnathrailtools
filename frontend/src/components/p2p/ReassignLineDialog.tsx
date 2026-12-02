@@ -60,21 +60,21 @@ function Body({ prId, line, onClose, onDone }: { prId: number; line: ReassignLin
   const close = () => { if (!busy) onClose() }
   const reasonOk = reason.trim().length >= 5
   const save = async () => {
-    if (!buyerId) { setError('Pick the buyer who should take this line over.'); return }
-    if (!reasonOk) { setError('Write why the line is moving (at least 5 characters), so the old buyer and the requester can see the reason.'); return }
+    if (!buyerId) { setError('Pick the purchaser who should take this line over.'); return }
+    if (!reasonOk) { setError('Write why the line is moving (at least 5 characters), so the old purchaser and the requester can see the reason.'); return }
     setBusy(true); setError('')
     try {
       await p2pApi.reassignLineBuyer(prId, line.pr_item_id, { buyer_id: Number(buyerId), reason: reason.trim() })
       onDone()
     } catch (err) {
-      setError(extractErrorMessages(err, 'Could not move the line to the other buyer.').join(' '))
+      setError(extractErrorMessages(err, 'Could not move the line to the other purchaser.').join(' '))
       setBusy(false)
     }
   }
 
   const unit = line.unit || ''
   return (
-    <FormSheet width={560} icon="user" title="Move line to another buyer" subtitle={line.item_name}
+    <FormSheet width={560} icon="user" title="Move line to another purchaser" subtitle={line.item_name}
       onClose={close} busy={busy} onSubmit={save}
       footer={<>
         <button type="button" onClick={close} disabled={busy} style={sheetBtn('secondary', SHEET.INK, busy)}>Cancel</button>
@@ -82,16 +82,16 @@ function Body({ prId, line, onClose, onDone }: { prId: number; line: ReassignLin
       </>}>
       <div style={{ padding: '20px 24px' }}>
         <SheetError error={error} />
-        <SheetSection icon="user" title="New buyer">
+        <SheetSection icon="user" title="New purchaser">
           <p style={{ fontSize: 13, color: SHEET.BODY, margin: '0 0 14px' }}>
-            This moves <b>{fmtQty(line.open_to_order)} {unit}</b> not yet ordered; quantity already on POs stays with its buyer.
-            The old buyer&apos;s RFQ line is taken off, and awards without a PO are cleared. Their quotes stay as history.
+            This moves <b>{fmtQty(line.open_to_order)} {unit}</b> not yet ordered; quantity already on POs stays with its purchaser.
+            The old purchaser&apos;s RFQ line is taken off, and awards without a PO are cleared. Their quotes stay as history.
           </p>
-          <SheetField label="Move to buyer" required>
+          <SheetField label="Move to purchaser" required>
             <SearchableSelect value={buyerId} onChange={setBuyerId} options={options} disabled={people === null}
-              placeholder={people === null ? 'Loading people…' : options.length ? 'Search a buyer…' : 'No one else can take this line'} />
+              placeholder={people === null ? 'Loading people…' : options.length ? 'Search a purchaser…' : 'No one else can take this line'} />
           </SheetField>
-          <SheetField label="Reason" required style={{ marginTop: 14 }} hint="At least 5 characters. It is saved in the requisition history and sent with the notice to the old buyer and the requester.">
+          <SheetField label="Reason" required style={{ marginTop: 14 }} hint="At least 5 characters. It is saved in the requisition history and sent with the notice to the old purchaser and the requester.">
             <textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={3} placeholder="e.g. Rahul is on leave; this vendor is handled by Anita"
               style={{ ...sheetInput, minHeight: 72, resize: 'vertical' }} />
           </SheetField>

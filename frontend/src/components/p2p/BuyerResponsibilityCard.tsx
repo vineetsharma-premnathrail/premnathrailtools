@@ -119,16 +119,16 @@ function BuyerRow({ row, data, rows, canEdit, onPatch, onRemove }: {
   rows.forEach((r) => { if (r.key !== row.key && r.user_id != null) r.category_ids.forEach((c) => takenBy.set(c, nameOf(r.user_id as number))) })
   const toggle = (id: number) => onPatch({ category_ids: sortIds(row.category_ids.includes(id) ? row.category_ids.filter((x) => x !== id) : [...row.category_ids, id]) })
   const chips = row.category_ids.map((id) => byId.get(id)).filter((c): c is BuyerResponsibilityCategory => !!c)
-  const buyerName = row.user_id != null ? nameOf(row.user_id) : 'this buyer'
+  const buyerName = row.user_id != null ? nameOf(row.user_id) : 'this purchaser'
   return (
     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'flex-start', padding: '10px 0', borderTop: `1px solid ${SHEET.LINE}` }}>
       <div style={{ flex: '0 1 220px', minWidth: 180 }}>
         <SearchableSelect value={row.user_id != null ? String(row.user_id) : ''} onChange={(v) => onPatch({ user_id: v ? Number(v) : null })}
-          options={buyerOpts} placeholder="Select buyer" disabled={!canEdit} ariaLabel="Buyer" />
+          options={buyerOpts} placeholder="Select purchaser" disabled={!canEdit} ariaLabel="Purchaser" />
       </div>
       <div style={{ flex: '1 1 260px', minWidth: 0, display: 'flex', gap: 6, alignItems: 'flex-start' }}>
         <div style={{ flex: 1, minWidth: 0, display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', minHeight: CONTROL.height }}>
-          {chips.length === 0 && <span style={{ fontSize: 12.5, color: SHEET.MUTED }}>{row.user_id != null ? 'No categories yet. Use + to add some.' : 'Pick a buyer, then add categories.'}</span>}
+          {chips.length === 0 && <span style={{ fontSize: 12.5, color: SHEET.MUTED }}>{row.user_id != null ? 'No categories yet. Use + to add some.' : 'Pick a purchaser, then add categories.'}</span>}
           {chips.map((c) => (
             <span key={c.id} title={catLabel(c)} style={{ ...pillStyle(SHEET.BLUE), gap: 6, padding: '4px 6px 4px 10px', fontSize: 12.5, fontWeight: 600, maxWidth: '100%' }}>
               <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.name} ({c.code})</span>
@@ -141,7 +141,7 @@ function BuyerRow({ row, data, rows, canEdit, onPatch, onRemove }: {
         </div>
         {canEdit && (
           <>
-            <button ref={plusRef} type="button" aria-label={`Add categories for ${buyerName}`} title={row.user_id == null ? 'Pick a buyer first.' : 'Add categories'}
+            <button ref={plusRef} type="button" aria-label={`Add categories for ${buyerName}`} title={row.user_id == null ? 'Pick a purchaser first.' : 'Add categories'}
               disabled={row.user_id == null} aria-expanded={open} onClick={() => setOpen((o) => !o)} style={squareBtn(SHEET.BLUE, row.user_id == null)}>
               <SheetIcon name="plus" size={15} />
             </button>
@@ -150,7 +150,7 @@ function BuyerRow({ row, data, rows, canEdit, onPatch, onRemove }: {
         )}
       </div>
       {canEdit && (
-        <button type="button" aria-label={`Remove ${buyerName} from this list`} title="Remove this buyer's row" onClick={onRemove} style={squareBtn('#DC2626')}>
+        <button type="button" aria-label={`Remove ${buyerName} from this list`} title="Remove this purchaser's row" onClick={onRemove} style={squareBtn('#DC2626')}>
           <SheetIcon name="trash" size={15} />
         </button>
       )}
@@ -173,7 +173,7 @@ export default function BuyerResponsibilityCard() {
     setLoadError('')
     fetchBuyerResponsibility().then(apply).catch((err) => {
       if ((err as { response?: { status?: number } })?.response?.status === 403) { setNoAccess(true); return }
-      setLoadError(extractErrorMessages(err, 'Could not load the buyer responsibility list.').join(' '))
+      setLoadError(extractErrorMessages(err, 'Could not load the purchaser responsibility list.').join(' '))
     })
   }
   useEffect(() => { load() }, [])
@@ -187,12 +187,12 @@ export default function BuyerResponsibilityCard() {
   }, [data, rows])
 
   const save = async () => {
-    if (rows.some((r) => r.user_id == null)) { setError(['Pick a buyer for every row, or remove the row that has none.']); return }
+    if (rows.some((r) => r.user_id == null)) { setError(['Pick a purchaser for every row, or remove the row that has none.']); return }
     setBusy(true); setError([]); setSaved(false)
     try {
       apply(await putBuyerResponsibility(rows.filter((r) => r.category_ids.length > 0).map((r) => ({ user_id: r.user_id as number, category_ids: r.category_ids })), data?.version))
       setSaved(true)
-    } catch (err) { setError(extractErrorMessages(err, 'Could not save the buyer responsibility list.')) }
+    } catch (err) { setError(extractErrorMessages(err, 'Could not save the purchaser responsibility list.')) }
     finally { setBusy(false) }
   }
 
@@ -202,9 +202,9 @@ export default function BuyerResponsibilityCard() {
 
   return (
     <div data-tour="p2p-buyer-responsibility" style={{ borderRadius: 18, background: GLASS.card, backdropFilter: GLASS.blur, WebkitBackdropFilter: GLASS.blur, border: `1px solid ${GLASS.border}`, boxShadow: SHADOWS.glass(), padding: 20, marginBottom: 20 }}>
-      <h2 style={{ fontSize: 15, fontWeight: 700, color: TEXT.heading, margin: '0 0 4px' }}>Buyer responsibility</h2>
+      <h2 style={{ fontSize: 15, fontWeight: 700, color: TEXT.heading, margin: '0 0 4px' }}>Purchaser responsibility</h2>
       <p style={{ fontSize: 12.5, color: TEXT.muted, margin: '0 0 12px' }}>
-        Each Item Master category goes to one buyer. A requisition line goes to the buyer of its item&apos;s category. If the category has no buyer, the line gets no buyer and Purchase has to assign it by hand — so give every category a buyer.
+        Each Item Master category goes to one purchaser. A requisition line goes to the purchaser of its item&apos;s category. If the category has no purchaser, the line gets no purchaser and Purchase has to assign it by hand — so give every category a purchaser.
         {data && !canEdit ? ' You can view this list but not change it. Ask an admin for edit access to Procurement settings.' : ''}
       </p>
       {loadError && (
@@ -222,7 +222,7 @@ export default function BuyerResponsibilityCard() {
       {data && (
         <>
           <div style={{ background: '#fff', border: `1px solid ${SHEET.LINE}`, borderRadius: 10, padding: '0 12px' }}>
-            {rows.length === 0 && <p style={{ fontSize: 13, color: SHEET.MUTED, margin: 0, padding: '12px 0' }}>No buyer has categories yet.{canEdit ? ' Use Add buyer to start.' : ''}</p>}
+            {rows.length === 0 && <p style={{ fontSize: 13, color: SHEET.MUTED, margin: 0, padding: '12px 0' }}>No purchaser has categories yet.{canEdit ? ' Use Add purchaser to start.' : ''}</p>}
             {rows.map((r, i) => (
               <div key={r.key} style={i === 0 ? { marginTop: -1 } : undefined}>
                 <BuyerRow row={r} data={data} rows={rows} canEdit={canEdit}
@@ -233,13 +233,13 @@ export default function BuyerResponsibilityCard() {
 
           <div data-tour="p2p-buyer-responsibility-unassigned" style={{ marginTop: 12 }}>
             <div style={{ fontSize: 12.5, fontWeight: 700, color: unassigned.length ? WARN : TEXT.secondary, marginBottom: unassigned.length ? 6 : 0 }}>
-              Categories without a buyer ({unassigned.length})
-              {unassigned.length === 0 && <span style={{ fontWeight: 400, color: TEXT.muted }}> — every category has a buyer.</span>}
+              Categories without a purchaser ({unassigned.length})
+              {unassigned.length === 0 && <span style={{ fontWeight: 400, color: TEXT.muted }}> — every category has a purchaser.</span>}
             </div>
             {unassigned.length > 0 && (
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                 {unassigned.map((c) => (
-                  <span key={c.id} title={`${catLabel(c)} — has no buyer, so its requisition lines get no buyer until Purchase assigns one by hand.`} style={{ ...pillStyle('#d97706'), padding: '4px 10px', fontSize: 12.5, fontWeight: 600 }}>{c.name} ({c.code})</span>
+                  <span key={c.id} title={`${catLabel(c)} — has no purchaser, so its requisition lines get no purchaser until Purchase assigns one by hand.`} style={{ ...pillStyle('#d97706'), padding: '4px 10px', fontSize: 12.5, fontWeight: 600 }}>{c.name} ({c.code})</span>
                 ))}
               </div>
             )}
@@ -247,12 +247,12 @@ export default function BuyerResponsibilityCard() {
 
           {canEdit && (
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 14 }}>
-              <button type="button" aria-label="Add buyer" title={canAdd ? 'Add a buyer' : 'Every eligible buyer is already in the list.'} disabled={!canAdd}
+              <button type="button" aria-label="Add purchaser" title={canAdd ? 'Add a purchaser' : 'Every eligible purchaser is already in the list.'} disabled={!canAdd}
                 onClick={() => { setSaved(false); setRows((rs) => [...rs, { key: nextKey.current++, user_id: null, category_ids: [] }]) }}
                 style={{ ...squareBtn(SHEET.BLUE, !canAdd), alignSelf: 'center' }}>
                 <SheetIcon name="plus" size={15} />
               </button>
-              <span style={{ fontSize: 12.5, color: SHEET.MUTED }}>Add buyer</span>
+              <span style={{ fontSize: 12.5, color: SHEET.MUTED }}>Add purchaser</span>
               <span style={{ flex: 1 }} />
               {saved && !dirty && <span role="status" style={{ fontSize: 12.5, color: '#15803d', fontWeight: 600 }}>Saved</span>}
               <button type="button" disabled={busy || !dirty} style={sheetBtn('secondary', SHEET.INK, busy || !dirty)} onClick={() => { setError([]); setSaved(false); setRows(rowsOf(data)) }}>Cancel</button>

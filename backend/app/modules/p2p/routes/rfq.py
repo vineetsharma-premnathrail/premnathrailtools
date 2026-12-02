@@ -315,7 +315,7 @@ def _classify_line(db: Session, item: P2PRequestItem, pr: P2PRequest, buyer: Use
         return "gone", f"'{name}' has nothing left to order on {pr.p2p_number} - it is already on POs or short-closed."
     other = on_other.get(item.id)
     if other is not None:
-        who = _user_label(db, other.buyer_id) or "another buyer"
+        who = _user_label(db, other.buyer_id) or "another purchaser"
         return "busy", (f"'{name}' is already on RFQ {other.rfq_number} ({who}). Quote it there, or ask {who} to take it "
                         "off that RFQ first.")
     owner = po_split.effective_buyer_id(item, pr)
@@ -361,14 +361,14 @@ def _choose_lines(db: Session, pr: P2PRequest, buyer: User, user: User, pr_item_
         who = buyer.name or buyer.email
         parts = []
         for code, label in (("wait", "waiting for the stock check"), ("busy", "already on another RFQ"),
-                            ("nobuyer", "without a buyer"), ("other", "bought by other buyers")):
+                            ("nobuyer", "without a purchaser"), ("other", "bought by other purchasers")):
             names = [f"'{i.item_name}'" for i in pr.items if verdict[i.id][0] == code]
             if names:
                 parts.append(f"{', '.join(names)} {label}")
         fixes = {"wait": "Decide the stock check on the waiting lines (issue from stock or send to procurement).",
                  "busy": "Quote those lines on the RFQ they are already on.",
-                 "nobuyer": "A buyer (Create on Procurement > R.F.Q.) takes the lines without one by ticking them on their RFQ.",
-                 "other": "Ask the Purchase head to reassign them to you, or ask their buyer to raise the RFQ."}
+                 "nobuyer": "A purchaser (Create on Procurement > R.F.Q.) takes the lines without one by ticking them on their RFQ.",
+                 "other": "Ask the Purchase head to reassign them to you, or ask their purchaser to raise the RFQ."}
         hints = [fixes[c] for c in ("wait", "busy", "nobuyer", "other") if any(verdict[i.id][0] == c for i in pr.items)]
         fix = (" ".join(hints) if parts else
                f"Every line of {pr.p2p_number} is issued from stock, already ordered or short-closed, so no RFQ is needed.")
@@ -398,7 +398,7 @@ def _claim_lines(db: Session, pr: P2PRequest, lines: list[P2PRequestItem], buyer
     for line in lines:
         before = po_split.effective_buyer_id(line, pr)
         line.buyer_id = buyer.id
-        was = f"from {_user_label(db, before) or f'user #{before}'}" if before else "(no buyer yet)"
+        was = f"from {_user_label(db, before) or f'user #{before}'}" if before else "(no purchaser yet)"
         _write_pr_audit(db, pr.id, "line_buyer_claimed", user,
                         summary=f"{user.name or user.email} took '{line.item_name}' {was} for {buyer.name or buyer.email} while raising an RFQ.")
     # A requisition with no main buyer gets the first buyer who raises an RFQ on it (its Details tab shows them).
@@ -412,11 +412,11 @@ def _resolve_buyer(db: Session, user: User, buyer_id: int | None) -> User:
         return user
     if not po_split.can_work_all_lines(user):
         raise HTTPException(status_code=403, detail=(
-            "Only the Purchase head can raise an RFQ for another buyer. Raise it for your own lines, "
+            "Only the Purchase head can raise an RFQ for another purchaser. Raise it for your own lines, "
             "or ask the Purchase head to do it."))
     buyer = db.get(User, buyer_id)
     if buyer is None or not buyer.is_active:
-        raise HTTPException(status_code=422, detail=f"Buyer #{buyer_id} doesn't exist or is inactive - pick another buyer.")
+        raise HTTPException(status_code=422, detail=f"Purchaser #{buyer_id} doesn't exist or is inactive - pick another purchaser.")
     assignee_rules.ensure_allowed(db, user, BUYER_RULE_KEY, buyer)
     return buyer
 
@@ -503,14 +503,14 @@ def set_rfq_lines(
     if rfq.status != "draft":
         raise HTTPException(status_code=409, detail=(
             f"RFQ {rfq.rfq_number} is already submitted, so its lines are fixed. To quote another line, raise a new RFQ for it; "
-            "to move a line to another buyer ask the Purchase head."))
+            "to move a line to another purchaser ask the Purchase head."))
     pr = po_split.lock_pr(db, rfq.p2p_request_id)
     if not po_split.is_procurement_open(pr):
         raise HTTPException(status_code=409, detail=f"{pr.p2p_number} is {pr.status.replace('_', ' ')} - RFQ lines can't be changed now.")
     rfq = _reload_rfq(db, rfq.id)
     buyer = db.get(User, rfq.buyer_id) if rfq.buyer_id else user
     if buyer is None:
-        raise HTTPException(status_code=409, detail=f"The buyer of RFQ {rfq.rfq_number} no longer exists - ask the Purchase head to raise a new RFQ.")
+        raise HTTPException(status_code=409, detail=f"The purchaser of RFQ {rfq.rfq_number} no longer exists - ask the Purchase head to raise a new RFQ.")
     chosen, to_claim, progress = _choose_lines(db, pr, buyer, user, list(payload.pr_item_ids), rfq.id) if payload.pr_item_ids else ([], [], line_progress(db, pr))
     _claim_lines(db, pr, to_claim, buyer, user)
     before = {i.item_name for i in pr.items if i.id in {r.pr_item_id for r in rfq.items}}
@@ -1207,7 +1207,7 @@ async def upload_po(
     if rfq.stage is not None:
         raise HTTPException(status_code=409, detail=(
             "From now on the PO of an RFQ is made by Accounts: award the vendors and click 'Send to Accounts'; Accounts "
-            "uploads the Tally PO. (Only RFQs started before this change still take the buyer's own upload.)"))
+            "uploads the Tally PO. (Only RFQs started before this change still take the purchaser's own upload.)"))
     return await _perform_upload(db, background_tasks, rfq, pr, user, data, tally_po_no, file, desk=False)
 
 
@@ -1303,7 +1303,7 @@ async def _perform_upload(db: Session, background_tasks: BackgroundTasks, rfq: R
             po.waiting_on = "buyer_terms"
             _write_pr_audit(db, pr.id, "po_uploaded_for_terms", user,
                             summary=f"{user.name or user.email} (Accounts) uploaded Tally PO {ref} as '{po.po_number}' for {pr.p2p_number}; "
-                                    "it waits for the buyer to add the terms pages and send it for approval.")
+                                    "it waits for the purchaser to add the terms pages and send it for approval.")
             rollup(db, pr, user)  # the requisition shows a PO draft
         else:
             _send_po_for_approval(db, background_tasks, pr, po, user)
@@ -1675,7 +1675,7 @@ async def upload_po_document(
         po.revision = (po.revision or 0) + 1
         _write_pr_audit(db, pr.id, "po_reuploaded", user,
                         summary=f"{user.name or user.email} (Accounts) uploaded the corrected Tally PO {ref} for '{po.po_number}'; "
-                                "it waits for the buyer to check the terms pages and send it for approval again.")
+                                "it waits for the purchaser to check the terms pages and send it for approval again.")
         rollup(db, pr, user)
         rfq_handoff.recompute(db, rfq)
         from app.modules.p2p import po_desk
@@ -1763,9 +1763,9 @@ async def submit_po_draft(
         raise _not_sendable()
     if po.store_release_required:
         raise HTTPException(status_code=409, detail=(
-            f"PO {po_number} was uploaded by Accounts - its buyer sends it for approval from 'Add terms pages' "
+            f"PO {po_number} was uploaded by Accounts - its purchaser sends it for approval from 'Add terms pages' "
             "(Procurement > the requisition's tracker or All POs > the PO > Add terms pages), after checking the two terms pages. "
-            "Ask the buyer, or the Purchase head if the buyer is away."))
+            "Ask the purchaser, or the Purchase head if the purchaser is away."))
     pr = po_split.lock_pr(db, pr.id)
     # Another request (a second click, the approver's return) may have changed the PO while we waited for the lock.
     db.expire(po)

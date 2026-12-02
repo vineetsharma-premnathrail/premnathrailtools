@@ -82,7 +82,7 @@ PO_VALUE = "PO line value (excl. GST)"
 def _headers(see_quoted: bool, see_po: bool) -> list[str]:
     return [
         "PR no.", "PR date", "Required by", "Requester", "Department", "Purpose", "Project / charged to", "Line #",
-        "Item code", "Item", "Qty", "Unit", "Line status", "Buyer", "PR approval status", "PR approvers",
+        "Item code", "Item", "Qty", "Unit", "Line status", "Purchaser", "PR approval status", "PR approvers",
         "RFQ", "RFQ no.", "RFQ stage", "Sent to Accounts", "Vendor",
         QUOTED_RATE if see_quoted else QUOTED_RATE + _HIDDEN,
         "PO no.", "Tally PO no.", "PO date", "PO qty",
@@ -330,7 +330,7 @@ def _po_approval_status(po: P2PPurchaseOrder, info: PoInfo, req: ApprovalRequest
 def _rfq_stage_label(rfq: RFQ) -> str:
     if rfq.stage:
         return RFQ_STAGE_LABELS.get(rfq.stage, rfq.stage)
-    return "Draft" if rfq.status == "draft" else "Legacy RFQ (buyer uploads the PO)"
+    return "Draft" if rfq.status == "draft" else "Legacy RFQ (purchaser uploads the PO)"
 
 
 @dataclass
@@ -497,7 +497,7 @@ def _summary_tables(ws, start_row: int, by_status: list[tuple[str, int]], by_buy
     from app.modules.p2p.routes.mis import _BRAND, _CELL_BORDER, _HEADER_FONT, _argb
 
     fill = PatternFill(start_color=_argb(_BRAND), end_color=_argb(_BRAND), fill_type="solid")
-    for col, (title, label_head), data in ((1, ("By line status", "Line status"), by_status), (4, ("By buyer", "Buyer"), by_buyer)):
+    for col, (title, label_head), data in ((1, ("By line status", "Line status"), by_status), (4, ("By purchaser", "Purchaser"), by_buyer)):
         ws.cell(row=start_row - 1, column=col, value=title).font = Font(bold=True, size=12)
         for c, label in enumerate((label_head, "Lines"), start=col):
             cell = ws.cell(row=start_row, column=c, value=label)
@@ -548,7 +548,7 @@ def build_workbook(
     if len(rows) > MAX_ROWS:
         raise HTTPException(status_code=422, detail=(
             f"{len(rows):,} rows match - one purchase tracking Excel holds at most {MAX_ROWS:,}. "
-            "Pick a shorter date range, or narrow it with a buyer, vendor, requisition status or line status, and download again."))
+            "Pick a shorter date range, or narrow it with a purchaser, vendor, requisition status or line status, and download again."))
 
     headers = _headers(see_quoted, see_po)
     subtitle = (f"Requisitions raised {rdates.fmt(start)} to {rdates.fmt(end)} - {len(rows):,} rows (one per requisition line x PO) - "

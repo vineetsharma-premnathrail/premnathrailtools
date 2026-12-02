@@ -65,7 +65,7 @@ export default function ReuploadTallyPoDialog({ poId, rfqId, poNumber, currentTa
       footer={<>
         <button type="button" onClick={close} disabled={busy} style={sheetBtn('secondary', SHEET.INK, busy)}>Cancel</button>
         <button type="submit" disabled={busy} data-tour="po-reupload-submit" style={sheetBtn('primary', SHEET.BLUE, busy)}>
-          <SheetIcon name="upload" size={16} />{busy ? 'Uploading…' : 'Upload & send to buyer'}
+          <SheetIcon name="upload" size={16} />{busy ? 'Uploading…' : 'Upload & send to purchaser'}
         </button>
       </>}>
       <div style={{ padding: '20px 24px' }}>
@@ -82,7 +82,7 @@ export default function ReuploadTallyPoDialog({ poId, rfqId, poNumber, currentTa
           <label style={sheetLabel}>Corrected Tally PO print (PDF) <Req /></label>
           <FileDropZone files={files} onChange={setFiles} accept=".pdf,application/pdf" max={1} hint="PDF only · up to 15 MB" tour="po-reupload-file" />
         </div>
-        <p style={sheetHint}>Fix wrong prices or quantities on the PO lines first if needed; the PO number stays the same. After upload the PO goes to the buyer for the terms pages.</p>
+        <p style={sheetHint}>Fix wrong prices or quantities on the PO lines first if needed; the PO number stays the same. After upload the PO goes to the purchaser for the terms pages.</p>
       </div>
     </FormSheet>
   )
