@@ -30,6 +30,7 @@ import { extractErrorMessages } from '@/lib/validation'
 import { formatDate, formatDateTime } from '@/lib/format'
 import { useRecordId } from '@/lib/recordRef'
 import { purposeLabel } from '@/lib/p2pPurpose'
+import { downloadBlob } from '@/lib/reports/download'
 
 const sectionStyle: React.CSSProperties = {
   borderRadius: 18, background: GLASS.card, backdropFilter: GLASS.blur, WebkitBackdropFilter: GLASS.blur,
@@ -66,6 +67,7 @@ export default function SentToAccountsEntryPage() {
   const [loadError, setLoadError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
+  const [docBusy, setDocBusy] = useState<number | null>(null)  // PO whose uploaded Tally file is being fetched
   const [uploadOpen, setUploadOpen] = useState(false)
   const [moveTarget, setMoveTarget] = useState<DeskPo | null>(null)
   const [closeTarget, setCloseTarget] = useState<DeskPo | null>(null)
@@ -93,6 +95,28 @@ export default function SentToAccountsEntryPage() {
   if (isLoading || !isAuthorized) return null
   if (linkError) return (<div><P2PNav /><InvalidRecordLink message={linkError} listHref="/dashboard/p2p/purchase-orders" listLabel="Back to Purchase Orders" /></div>)
   if (!canView) return (<div><P2PNav /><p style={{ fontSize: 13, color: '#b91c1c' }}>You don&apos;t have &apos;View&apos; permission on Procurement › Purchase Orders. Ask an admin to add it to one of your roles in Organization › Role &amp; Permissions.</p></div>)
+
+  // View / download the Tally PO file Accounts uploaded (bare file, no terms pages).
+  const openPoDoc = async (po: { id: number; po_number: string; rfq_id?: number | null; document_filename?: string | null }, mode: 'view' | 'download') => {
+    if (!h) return
+    const tab = mode === 'view' ? window.open('', '_blank') : null
+    setDocBusy(po.id)
+    try {
+      const blob = await rfqApi.getPoDocumentBlob(po.rfq_id ?? h.rfq.id, po.id, false)
+      if (mode === 'view') {
+        const url = URL.createObjectURL(blob)
+        if (tab) tab.location.href = url; else window.open(url, '_blank')
+        setTimeout(() => URL.revokeObjectURL(url), 60000)
+      } else {
+        downloadBlob(blob, po.document_filename || `${po.po_number.replace(/\//g, '-')}.pdf`)
+      }
+    } catch (err) {
+      tab?.close()
+      setError(extractErrorMessages(err, `The Tally PO of ${po.po_number} could not be opened. Reload the page and try again; if it keeps failing, the file may be missing - upload it again.`))
+    } finally {
+      setDocBusy(null)
+    }
+  }
 
   const backBtn = <button type="button" data-tour="po-sent-detail-back" onClick={() => router.push('/dashboard/p2p/purchase-orders')} style={secondaryBtnStyle}>← Back</button>
   if (loading) return <div><P2PNav /><p style={{ fontSize: 13, color: TEXT.secondary }}>Loading…</p></div>
@@ -276,7 +300,8 @@ export default function SentToAccountsEntryPage() {
               ? 'Make the PO in Tally for this vendor, then Upload PO: it goes to the buyer, who adds the terms pages and sends it to the PO approvers and a Director. When it is approved, click Move to GRN so the store can receive it.'
               : 'Every awarded quantity is on a PO. When a PO is approved, click Move to GRN so the store can receive it. A PO that will not be received in full can be closed short.'}
           </p>
-          {newVendor && (
+          {/* Papers are optional (owner, 2026-12-02: remove the banner); it shows again only if they are made compulsory. */}
+          {newVendor && papersRequired && (
             <div data-tour="po-sent-papers" style={{ padding: '10px 12px', marginBottom: 12, borderRadius: 10, fontSize: 12.5, display: 'flex', gap: 12, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap',
               background: papersDone ? '#f0fdf4' : '#fffbeb', border: `1px solid ${papersDone ? 'rgba(22,163,74,0.3)' : 'rgba(217,119,6,0.35)'}`, color: papersDone ? '#166534' : '#92400e' }}>
               <span style={{ flex: '1 1 320px', minWidth: 0 }}>
@@ -403,7 +428,18 @@ export default function SentToAccountsEntryPage() {
                               style={{ ...smallPrimaryBtnStyle, opacity: busy || reopenPending ? 0.55 : 1, cursor: busy || reopenPending ? 'not-allowed' : 'pointer' }}>Upload corrected Tally PO</button>
                           </div>
                         )}
-                        {po.status !== 'cancelled' && (
+                        {/* Terms pages / Download PO + terms / Send to vendor are the buyer's work, not Accounts' (owner, 2026-12-02):
+                            on this Accounts page only the RFQ's buyer sees them. */}
+                        {/* Accounts open / download the Tally PO they uploaded (owner, 2026-12-02); the bare file, no terms pages. */}
+                        {po.status !== 'cancelled' && !(user?.id != null && user.id === h.rfq.buyer_id) && (
+                          <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', marginBottom: 6 }}>
+                            <button type="button" disabled={docBusy === po.id} onClick={() => openPoDoc(po, 'view')} style={smallSecondaryBtnStyle}
+                              title="Open the Tally PO you uploaded in a new tab">View PO</button>
+                            <button type="button" disabled={docBusy === po.id} onClick={() => openPoDoc(po, 'download')} style={smallSecondaryBtnStyle}
+                              title="Download the Tally PO you uploaded">{docBusy === po.id ? 'Preparing…' : 'Download PO'}</button>
+                          </div>
+                        )}
+                        {po.status !== 'cancelled' && user?.id != null && user.id === h.rfq.buyer_id && (
                           <div style={{ marginBottom: 6 }}>
                             <PoVendorActions poId={po.id} poNumber={po.po_number} refreshKey={`${po.status}-${h.state}-${po.waiting_on || ''}`} onChanged={() => load(true)} justify="flex-end" />
                           </div>
