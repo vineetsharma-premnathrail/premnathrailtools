@@ -325,16 +325,19 @@ def _classify_line(db: Session, item: P2PRequestItem, pr: P2PRequest, buyer: Use
         return "busy", (f"'{name}' is already on RFQ {other.rfq_number} ({who}). Quote it there, or ask {who} to take it "
                         "off that RFQ first.")
     owner = po_split.effective_buyer_id(item, pr)
+    if owner == buyer.id:
+        return "ok", ""
+    # No buyer yet, or another buyer's line: any buyer may put it on their RFQ and so takes it over
+    # (owner, 2026-12-02: the buyer who approved the PR and every other buyer may raise the RFQ).
+    # A line already on another live RFQ stays 'busy' above.
+    if po_split.can_claim_line(user):
+        return "claim", ""
     if owner is None:
-        # No buyer yet: the buyer who puts it on their RFQ takes it (owner, 2026-11-18).
-        if po_split.can_claim_line(user):
-            return "claim", ""
-        return "nobuyer", f"'{name}' has no buyer yet. A buyer takes it by ticking it on their RFQ."
-    if owner != buyer.id:
-        who = _user_label(db, owner) or f"user #{owner}"
-        return "other", (f"'{name}' is assigned to {who}. Ask the Purchase head to reassign it, "
-                         f"or ask {who} to raise the RFQ.")
-    return "ok", ""
+        return "nobuyer", (f"'{name}' has no buyer yet, and only a buyer can put it on an RFQ. Ask an admin to give you "
+                           "the Purchase Desk and Create on Procurement > R.F.Q.")
+    who = _user_label(db, owner) or f"user #{owner}"
+    return "other", (f"'{name}' is bought by {who}. Ask {who} to raise the RFQ, or ask an admin to give you "
+                     "the Purchase Desk and Create on Procurement > R.F.Q.")
 
 
 def _choose_lines(db: Session, pr: P2PRequest, buyer: User, user: User, pr_item_ids: list[int] | None,
@@ -405,9 +408,15 @@ def _sync_items(rfq: RFQ, chosen: list[P2PRequestItem], progress: dict[int, Line
 
 def _claim_lines(db: Session, pr: P2PRequest, lines: list[P2PRequestItem], buyer: User, user: User) -> None:
     for line in lines:
+        before = po_split.effective_buyer_id(line, pr)
         line.buyer_id = buyer.id
+        was = f"from {_user_label(db, before) or f'user #{before}'}" if before else "(no buyer yet)"
         _write_pr_audit(db, pr.id, "line_buyer_claimed", user,
-                        summary=f"{user.name or user.email} took '{line.item_name}' (no buyer yet) for {buyer.name or buyer.email} while raising an RFQ.")
+                        summary=f"{user.name or user.email} took '{line.item_name}' {was} for {buyer.name or buyer.email} while raising an RFQ.")
+    # A requisition with no main buyer gets the first buyer who raises an RFQ on it (its Details tab shows them).
+    if lines and pr.assigned_buyer_id is None:
+        pr.assigned_buyer_id = buyer.id
+        pr.assignment_date = date.today()
 
 
 def _resolve_buyer(db: Session, user: User, buyer_id: int | None) -> User:

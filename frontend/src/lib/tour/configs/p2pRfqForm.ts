@@ -14,9 +14,9 @@ const config: TourConfig = {
     {
       target: 'rfq-new-lines',
       title: 'Lines for this RFQ',
-      purpose: 'The requisition lines this RFQ asks vendors to quote. Your own lines are ticked; lines of other buyers, lines waiting for the stock check or already on an RFQ are shown greyed with the reason.',
+      purpose: 'The requisition lines this RFQ asks vendors to quote. Every open line is ticked, including lines of other buyers and lines with no buyer; sending the RFQ makes them yours. Lines waiting for the stock check or already on an RFQ are shown greyed with the reason.',
       required: true,
-      why: 'One requisition can be bought by several buyers — each buyer raises an RFQ for their own lines, so vendors only see what they are asked for.',
+      why: 'Any buyer may raise the RFQ for any open line, so a requisition is never stuck waiting for a buyer to be assigned; untick the lines you are not buying.',
     },
     {
       target: 'rfq-vendors',

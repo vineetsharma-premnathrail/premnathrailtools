@@ -48,9 +48,6 @@ export default function NewRfqPage() {
   const [loadingPr, setLoadingPr] = useState(false)
   const [prLoadError, setPrLoadError] = useState('')
   const [unticked, setUnticked] = useState<number[]>([])  // lines the buyer took off this RFQ (all ready lines start ticked)
-  // Lines with no buyer start unticked: the buyer decides they are theirs by ticking them (owner, 2026-11-18);
-  // sending the RFQ makes them that buyer's lines.
-  const [claimed, setClaimed] = useState<number[]>([])
   const [prId, setPrId] = useState('')
   useEffect(() => { if (linkedPrId) setPrId(String(linkedPrId)) }, [linkedPrId])
 
@@ -77,12 +74,11 @@ export default function NewRfqPage() {
   // form, and until the settings default quote date is in (else an untouched form looks changed).
   const [settingsReady, setSettingsReady] = useState(false)
   const draft = useFormDraft(initialPrId || !settingsReady ? null : 'p2p-rfq-new',
-    { prId, pickedIds, unticked, claimed, quoteDueDate, singleQuotationReason, lateDeliveryClause, inviteMessage, notifyIds },
+    { prId, pickedIds, unticked, quoteDueDate, singleQuotationReason, lateDeliveryClause, inviteMessage, notifyIds },
     (d) => {
       setNotifyIds(Array.isArray(d.notifyIds) ? d.notifyIds : [])
       setPrId(d.prId || ''); setPickedIds(Array.isArray(d.pickedIds) ? d.pickedIds : [])
       setUnticked(Array.isArray(d.unticked) ? d.unticked : [])
-      setClaimed(Array.isArray(d.claimed) ? d.claimed : [])
       if (d.quoteDueDate) { dueDateTouched.current = true; setQuoteDueDate(d.quoteDueDate) }
       setSingleQuotationReason(d.singleQuotationReason || ''); setLateDeliveryClause(d.lateDeliveryClause || ''); setInviteMessage(d.inviteMessage || '')
     })
@@ -95,8 +91,8 @@ export default function NewRfqPage() {
       Promise.resolve().then(() => setPrListError("The requisitions you can quote come from your My Lines, and your role has no 'View' on Procurement › Purchase Requisitions › My Lines. Ask an admin to add it in Organization › Role & Permissions."))
     } else Promise.all([
       p2pApi.myLines({ limit: 500 }),
-      // Lines nobody buys yet: any buyer may take them on their RFQ (2026-11-18).
-      p2pApi.myLines({ buyer_id: 0, limit: 500 }).catch(() => ({ rows: [] as MyLineRow[] })),
+      // Every buyer's open lines and the lines nobody buys yet: any buyer may take them on their RFQ (owner, 2026-12-02).
+      p2pApi.myLines({ all: true, limit: 500 }).catch(() => ({ rows: [] as MyLineRow[] })),
     ]).then(([mine, unassigned]) => {
       const byPr = new Map<number, { id: number; p2p_number: string; purpose_label: string | null; lines: number }>()
       for (const r of [...mine.rows, ...unassigned.rows]) {
@@ -125,8 +121,8 @@ export default function NewRfqPage() {
       p2pApi.get(Number(prId)),
       holdsMyLines ? Promise.all([
         p2pApi.myLines({ p2p_request_id: Number(prId), limit: 500 }),
-        p2pApi.myLines({ p2p_request_id: Number(prId), buyer_id: 0, limit: 500 }).catch(() => ({ rows: [] as MyLineRow[] })),
-      ]).then(([a, b]) => [...a.rows, ...b.rows]).catch(() => null) : Promise.resolve(null),
+        p2pApi.myLines({ p2p_request_id: Number(prId), all: true, limit: 500 }).catch(() => ({ rows: [] as MyLineRow[] })),
+      ]).then(([a, b]) => [...new Map([...a.rows, ...b.rows].map((r) => [r.pr_item_id, r])).values()]).catch(() => null) : Promise.resolve(null),
     ]).then(([pr, rows]) => {
       if (cancelled) return
       setSelectedPr(pr); setLineRows(rows)
@@ -140,7 +136,7 @@ export default function NewRfqPage() {
   useEffect(() => {
     const pr = selectedPr
     // Matched by Item Master id (info records), never by item name.
-    const buyLines = (pr?.items || []).filter((it) => it.fulfillment_status === 'sent_to_procurement' && it.store_item_id && [user?.id, null, undefined].includes(it.buyer_id ?? pr?.assigned_buyer_id)).slice(0, 8)
+    const buyLines = (pr?.items || []).filter((it) => it.fulfillment_status === 'sent_to_procurement' && it.store_item_id).slice(0, 8)
     const names = buyLines.map((it) => it.item_name)
     if (!names.length) { Promise.resolve().then(() => setSuggestions([])); return }
     let cancelled = false
@@ -177,18 +173,18 @@ export default function NewRfqPage() {
       const row = rowById.get(it.id)
       const buyerId = it.buyer_id ?? selectedPr?.assigned_buyer_id
       const open = row ? row.open_to_order : Math.max(0, it.quantity - (it.issued_qty || 0) - (it.short_closed_qty || 0))
-      const claim = !buyerId  // nobody buys it yet: this buyer may take it
+      // Another buyer's line: any buyer may still put it on their RFQ, and sending it makes it theirs (owner, 2026-12-02).
+      const otherBuyer = buyerId && buyerId !== user?.id ? (it.buyer_name || selectedPr?.assigned_buyer_name || 'another buyer') : null
       let why: string | null = null
       if (it.fulfillment_status === 'pending') why = 'Waiting for the stock check'
-      else if (!claim && buyerId !== user?.id) why = `Bought by ${it.buyer_name || selectedPr?.assigned_buyer_name || 'another buyer'}`
       else if (!(open > 0)) why = 'Nothing left to order'
       else if (row && row.state !== 'to_quote') why = row.state_label
-      return { it, open, why, claim }
+      return { it, open, why, otherBuyer }
     })
   const readyLines = lineList.filter((l) => !l.why)
-  const isTicked = (l: { it: { id: number }; claim: boolean }) => (l.claim ? claimed.includes(l.it.id) : !unticked.includes(l.it.id))
+  const isTicked = (l: { it: { id: number } }) => !unticked.includes(l.it.id)
   const chosenLines = readyLines.filter(isTicked)
-  const toggleLine = (id: number, claim = false) => (claim ? setClaimed : setUnticked)((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]))
+  const toggleLine = (id: number) => setUnticked((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]))
   const picked = pickedIds
     .map((id) => vendorMaster.find((v) => v.id === id))
     .filter((v): v is ProcurementVendor => !!v)
@@ -278,20 +274,20 @@ export default function NewRfqPage() {
               )}
             </div>
             {!initialPrId && prListError && <p style={{ ...sheetHint, color: '#b91c1c' }}>{prListError}</p>}
-            {!initialPrId && !prListError && prOptions.length === 0 && <p style={sheetHint}>No requisition line is waiting for an RFQ. Lines appear here once a requisition is approved and its stock check is done — your own lines and the lines nobody buys yet.</p>}
+            {!initialPrId && !prListError && prOptions.length === 0 && <p style={sheetHint}>No requisition line is waiting for an RFQ. Lines appear here once a requisition is approved and its stock check is done — from every buyer, and the lines nobody buys yet.</p>}
             {prLoadError && <p style={{ ...sheetHint, color: '#b91c1c' }}>{prLoadError}</p>}
             {selectedPr && <p style={sheetHint}>{selectedPr.project_label || 'No project specified'}</p>}
             {selectedPr && (
               <div data-tour="rfq-new-lines" style={{ marginTop: 12, padding: '10px 12px', borderRadius: 10, background: SHEET.SOFT, border: `1px solid ${SHEET.LINE}` }}>
                 <p style={{ fontSize: 11, fontWeight: 700, letterSpacing: '.05em', textTransform: 'uppercase', color: SHEET.MUTED, margin: '0 0 6px' }}>Lines for this RFQ</p>
                 {lineList.length === 0 && <p style={{ fontSize: 13, color: SHEET.BODY, margin: 0 }}>This requisition has no lines to buy.</p>}
-                {readyLines.map((l) => { const { it, open, claim } = l; return (
+                {readyLines.map((l) => { const { it, open, otherBuyer } = l; return (
                   <label key={it.id} style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 13, color: SHEET.BODY, margin: '0 0 6px', cursor: busy ? 'default' : 'pointer' }}>
-                    <input type="checkbox" disabled={busy} checked={isTicked(l)} onChange={() => toggleLine(it.id, claim)} style={{ marginTop: 3 }} />
+                    <input type="checkbox" disabled={busy} checked={isTicked(l)} onChange={() => toggleLine(it.id)} style={{ marginTop: 3 }} />
                     <span>
                       {it.item_code && <strong>{it.item_code} — </strong>}{it.item_name} — <strong>{open.toLocaleString('en-IN', { maximumFractionDigits: 3 })} {it.unit || ''}</strong>
                       {it.category && <span style={{ color: SHEET.MUTED }}> · {it.category}</span>}
-                      {claim && <span style={{ display: 'block', fontSize: 12, color: '#b45309' }}>No buyer yet — tick it if you buy this; sending the RFQ makes it your line.</span>}
+                      {otherBuyer && <span style={{ display: 'block', fontSize: 12, color: SHEET.MUTED }}>Now with {otherBuyer} — sending this RFQ moves the line to you.</span>}
                       {((it.issued_qty || 0) > 0 || (it.short_closed_qty || 0) > 0) && (
                         <span style={{ color: SHEET.MUTED }}> (of {it.quantity}{(it.issued_qty || 0) > 0 ? `; ${it.issued_qty} issued from stock` : ''}{(it.short_closed_qty || 0) > 0 ? `; ${it.short_closed_qty} written off` : ''})</span>
                       )}
@@ -303,7 +299,7 @@ export default function NewRfqPage() {
                     {it.item_code && `${it.item_code} — `}{it.item_name}: {why}
                   </p>
                 ))}
-                {readyLines.length > 0 && <p style={{ ...sheetHint, margin: '6px 0 0' }}>Only the ticked lines go on this RFQ. Other buyers raise their own RFQ for their lines.</p>}
+                {readyLines.length > 0 && <p style={{ ...sheetHint, margin: '6px 0 0' }}>Only the ticked lines go on this RFQ.</p>}
               </div>
             )}
             {loadingPr && <p style={sheetHint}>Loading the requisition…</p>}

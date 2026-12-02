@@ -180,17 +180,23 @@ def test_a_line_waiting_for_the_stock_check_never_blocks_the_others(client, db, 
     assert none.status_code == 409 and "waiting for the stock check" in none.json()["detail"]
 
 
-def test_a_buyer_cannot_take_another_buyers_line_and_the_head_can_raise_for_a_buyer(client, db, w):
-    wrong = _create(client, w["b"], w, pr_item_ids=[w["l1"]])
-    assert wrong.status_code == 403 and "assigned to" in wrong.json()["detail"] and w["a"].name in wrong.json()["detail"]
-    assert "Purchase head" in wrong.json()["detail"]
-    # A buyer cannot raise it for somebody else either.
+def test_a_buyer_may_take_another_buyers_line_and_the_head_can_raise_for_a_buyer(client, db, w):
+    # Owner, 2026-12-02: any buyer may put another buyer's line on their own RFQ; sending it moves the line to them.
+    took = _create(client, w["b"], w, pr_item_ids=[w["l1"]])
+    assert took.status_code == 200, took.text
+    db.expire_all()
+    assert next(i for i in db.get(P2PRequest, w["pr_id"]).items if i.id == w["l1"]).buyer_id == w["b"].id
+    db.query(RFQItem).delete()
+    db.query(RFQ).filter(RFQ.p2p_request_id == w["pr_id"]).delete()
+    db.query(AuditLog).filter_by(entity_type="rfq").delete()
+    db.commit()
+    # A buyer cannot raise it for somebody else.
     other = _create(client, w["b"], w, buyer_id=w["a"].id)
     assert other.status_code == 403 and "Only the Purchase head" in other.json()["detail"]
     # The head raises it for buyer B: B is the buyer, the audit names the head.
     r = _create(client, w["head"], w, buyer_id=w["b"].id)
     assert r.status_code == 200, r.text
-    assert r.json()["buyer_id"] == w["b"].id and r.json()["created_by_id"] == w["head"].id and _line_ids(r.json()) == [w["l2"]]
+    assert r.json()["buyer_id"] == w["b"].id and r.json()["created_by_id"] == w["head"].id and _line_ids(r.json()) == sorted([w["l1"], w["l2"]])
     log = db.query(AuditLog).filter_by(entity_type="rfq", entity_id=r.json()["id"], action="created").one()
     assert w["head"].name in log.summary and "on behalf of" in log.summary
     # A line nobody buys: the buyer decides it is theirs by putting it on their RFQ (owner, 2026-11-18).
