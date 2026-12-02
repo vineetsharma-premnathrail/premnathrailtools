@@ -195,7 +195,7 @@ export default function NcrDetailPage() {
           </div>
         )}
         {ncr.disposition_type === 'scrap' && ncr.scrap_value_limit != null && (
-          <p style={{ fontSize: 12, color: TEXT.muted, margin: 0 }}>Scrap above ₹{ncr.scrap_value_limit.toLocaleString('en-IN')} also needs a Partner&apos;s approval (limit set in Organization › Approval Workflows › NCR disposition).</p>
+          <p style={{ fontSize: 12, color: TEXT.muted, margin: 0 }}>Scrap above ₹{ncr.scrap_value_limit.toLocaleString('en-IN')} also needs a Director&apos;s approval (limit set in Organization › Approval Workflows › NCR disposition).</p>
         )}
         {active.length > 0 && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>

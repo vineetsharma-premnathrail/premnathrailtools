@@ -22,7 +22,7 @@ def set_po_workflow(db, approver_ids, actor, partner=False, mode="all"):
         stages.append({"name": "PO approvers", "approver_rule": "specific_users",
                        "rule_config": {"user_ids": list(approver_ids)}, "approval_mode": mode})
     if partner:
-        stages.append({"name": "Partner (final approval)", "approver_rule": "partner"})
+        stages.append({"name": "Director (final approval)", "approver_rule": "partner"})
     engine.save_workflow(db, PO_KEY, {"stages": stages}, actor)
     db.commit()
 

@@ -6,9 +6,9 @@ import { useAuth } from '@/hooks/useAuth'
 import { useCan } from '@/lib/permissions'
 import FileViewDownload from '@/components/shared/FileViewDownload'
 
-import { p2pApi, rfqApi, purchaseOrdersApi, storeApi } from '@/lib/api'
+import { p2pApi, rfqApi, purchaseOrdersApi, storeApi, approvalsApi } from '@/lib/api'
 import { formatDate, formatDateTime } from '@/lib/format'
-import { P2PRequest, RFQ, P2PPurchaseOrder, P2PRequestItemStockCheck, StoreItem } from '@/types'
+import { P2PRequest, RFQ, P2PPurchaseOrder, P2PRequestItemStockCheck, StoreItem, TrackerApproval, TrackerPo } from '@/types'
 import SearchableSelect from '@/components/erp/SearchableSelect'
 import { itemOptionDetail } from '@/lib/itemOptions'
 import Select from '@/components/shared/Select'
@@ -21,10 +21,13 @@ import { secondaryBtnStyle, primaryBtnStyle, dangerBtnStyle, smallPrimaryBtnStyl
 import P2PNav from '@/components/p2p/P2PNav'
 import ApprovalPanel from '@/components/shared/ApprovalPanel'
 import ServiceEntriesPanel from '@/components/p2p/ServiceEntriesPanel'
-import PoDeliveryCostsPanel from '@/components/p2p/PoDeliveryCostsPanel'
+import ChangeDeliveryDialog from '@/components/p2p/ChangeDeliveryDialog'
+import PoVendorActions from '@/components/p2p/PoVendorActions'
+import AnchoredPopover from '@/components/shared/AnchoredPopover'
 import UploadPODialog from '@/components/p2p/UploadPODialog'
 import DiscardPoDraftDialog, { DiscardPoDraftTarget } from '@/components/p2p/DiscardPoDraftDialog'
 import PrTracker from '@/components/p2p/PrTracker'
+import ApprovalStages from '@/components/shared/ApprovalStages'
 import RecordLink, { RECORD_BASE } from '@/components/p2p/RecordLink'
 import { useVisibility } from '@/lib/visibility'
 import { VisSection, VisTd, VisTh } from '@/lib/visibilityComponents'
@@ -34,7 +37,7 @@ import { OrderProjectChip } from '@/components/sales/ProjectUnitPicker'
 import InvalidRecordLink from '@/components/erp/InvalidRecordLink'
 import { FormSheet, SheetIcon, SheetIconName, Optional, Req, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
 import { purposeLabel } from '@/lib/p2pPurpose'
-import ProjectHeadPicker, { PROJECT_HEAD_PURPOSES } from '@/components/p2p/ProjectHeadPicker'
+import { PROJECT_HEAD_PURPOSES } from '@/components/p2p/ProjectHeadPicker'
 
 const FULFILLMENT_LABELS: Record<string, string> = {
   pending: 'Awaiting Decision', stock_issued: 'Issued from Stock', sent_to_procurement: 'In Procurement',
@@ -87,8 +90,6 @@ function pendingPoIdsOf(pr: { engine_approval?: unknown }): number[] {
 }
 // Requisition statuses at which procurement (RFQ, awards, PO upload) is open.
 const PROCUREMENT_OPEN = ['approved', 'vendor_quotations', 'technical_evaluation', 'commercial_evaluation', 'vendor_selected', 'po_drafted', 'po_raised', 'po_approved', 'partially_received']
-const RFQ_STATUS_LABELS: Record<string, string> = { draft: 'Draft', locked: 'Sent to vendors', cancelled: 'Cancelled' }
-const RFQ_STATUS_HEX: Record<string, string> = { draft: '#64748b', locked: '#6366f1', cancelled: '#94a3b8' }
 
 const money = (v?: number | null) => (v == null ? '—' : `₹ ${v.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`)
 
@@ -108,7 +109,7 @@ function displayStatus(pr: P2PRequest): { label: string; hex: string } {
 }
 
 
-type DetailTab = 'details' | 'approval' | 'items' | 'procurement' | 'attachments' | 'history'
+type DetailTab = 'details' | 'items' | 'procurement' | 'history'
 
 // History tab (owner, 2026-12-01): grouped by day, time on each line, the person in bold, the requisition's own
 // number dropped (the page is that requisition), and the engine's "cancelled the approval" line hidden when the same
@@ -122,7 +123,7 @@ function historyDays(history: AuditEntry[], prNumber: string) {
     .replace(new RegExp(`\\b${esc}\\b`, 'g'), 'the requisition')
     .replace(/\s+\./g, '.').replace(/\.\./g, '.').replace(/\.\s+(instead|Comment)\b/g, (_m, w: string) => (w === 'instead' ? ' instead' : '. Comment')).trim()
   const withdrawn = new Set(history.filter((h) => /withdrew it from approval/i.test(h.summary || '')).map((h) => `${h.performed_at}|${h.performed_by}`))
-  const days: { date: string; time: (h: AuditEntry) => string; rows: { h: AuditEntry; actor: string; text: string }[] }[] = []
+  const days: { date: string; time: (h: AuditEntry) => string; rows: { h: AuditEntry; actor: string; text: string; detail: string }[] }[] = []
   const time = (h: AuditEntry) => (h.performed_at ? new Date(h.performed_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '')
   for (const h of history) {
     const raw = h.summary || `${h.performed_by}: ${h.action.replace(/_/g, ' ')}`
@@ -132,12 +133,75 @@ function historyDays(history: AuditEntry[], prNumber: string) {
     if (h.performed_by && text.startsWith(`${h.performed_by} `)) { actor = h.performed_by; text = text.slice(h.performed_by.length + 1) }
     else if (h.performed_by && text.startsWith(`${h.performed_by}: `)) { actor = h.performed_by; text = text.slice(h.performed_by.length + 2) }
     if (!actor) text = text.charAt(0).toUpperCase() + text.slice(1)
+    // Plainer wording (owner, 2026-12-02): no "for <the same person>", and an RFQ start names the RFQ only
+    // (its lines are already in "took the line ..." or in the RFQ itself).
+    if (actor) text = text.replace(new RegExp(`\\s+for ${actor.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=[\\s:.,]|$)`, 'g'), '')
+    text = text
+      .replace(/^took '([^']+)' \(no buyer yet\)\s+while raising an RFQ\.?$/i, "took the line '$1' (it had no buyer)")
+      .replace(/^started RFQ '([^']+)'(:.*)?$/i, 'started RFQ $1')
+    // A failed email: one short sentence; the mail server's wording goes behind "Details".
+    let detail = ''
+    if (/nobody could be mailed|Mail error|failed:/i.test(text)) {
+      const cut = text.indexOf(': ')
+      detail = cut > 0 ? text.slice(cut + 2) : text
+      text = `${(cut > 0 ? text.slice(0, cut) : text).replace(/^mailed\b/, 'tried to email')} - the email did not go (mail setup problem). The work itself was saved.`
+    }
     const date = h.performed_at ? formatDate(h.performed_at) : 'Date not recorded'
     const last = days[days.length - 1]
-    if (last && last.date === date) last.rows.push({ h, actor, text })
-    else days.push({ date, time, rows: [{ h, actor, text }] })
+    const row = { h, actor, text, detail }
+    // The same person uploading files several times in the same minute reads as one entry.
+    const prev = last && last.date === date ? last.rows[last.rows.length - 1] : null
+    const files = /^uploaded (\d+) file\(s\) to the requisition\.?$/i
+    if (prev && files.test(prev.text) && files.test(text) && prev.actor === actor && time(prev.h) === time(h)) {
+      const n = Number(prev.text.match(files)?.[1] || 0) + Number(text.match(files)?.[1] || 0)
+      prev.text = `uploaded ${n} file(s) to the requisition.`
+      continue
+    }
+    if (last && last.date === date) last.rows.push(row)
+    else days.push({ date, time, rows: [row] })
   }
   return days
+}
+
+type HistoryRow = { h: AuditEntry; actor: string; text: string; detail: string; date: string; time: string; parts?: string[] }
+type FlowStep = { key: string; title: string; rows: HistoryRow[]; when: string; problem: boolean }
+const FLOW_STEPS: { key: string; title: string }[] = [
+  { key: 'raised', title: 'Requisition raised' }, { key: 'approval', title: 'Requisition approval' }, { key: 'stock', title: 'Store stock check' },
+  { key: 'rfq', title: 'RFQ and vendor quotes' }, { key: 'accounts', title: 'Sent to Accounts for PO' }, { key: 'po', title: 'PO and its approval' },
+  { key: 'grn', title: 'Goods received' }, { key: 'closed', title: 'Closed' },
+]
+/** Which stage of the flow an entry belongs to, from its wording (first match wins). */
+function flowStepOf(text: string): string {
+  if (/PR approval email|approved the requisition|final approval|returned the requisition|rejected the requisition|withdrew it from approval|cancelled the approval/i.test(text)) return 'approval'
+  if (/\bGRN\b|goods (were )?received|Move to GRN|moved .* to GRN/i.test(text)) return 'grn'
+  if (/to Accounts|mailed Accounts|email Accounts|papers of new vendor/i.test(text)) return 'accounts'
+  if (/\bPO\b|Tally PO|now po /i.test(text)) return 'po'
+  if (/stock check|issued from stock|store[- ]stock/i.test(text)) return 'stock'
+  if (/\bRFQ\b|quote|awarded|vendor quotations|^took the line/i.test(text)) return 'rfq'
+  if (/\bclosed\b|short-closed|cancelled the requisition/i.test(text)) return 'closed'
+  return 'raised'
+}
+function historyFlow(history: AuditEntry[], prNumber: string): FlowStep[] {
+  const rows: HistoryRow[] = []
+  for (const d of historyDays(history, prNumber)) for (const r of d.rows) rows.push({ ...r, date: d.date, time: d.time(r.h) })
+  rows.reverse()  // oldest first inside each step
+  return FLOW_STEPS.map((st) => {
+    // One person doing several things in the same minute reads as one sentence (owner, 2026-12-02):
+    // "raised the requisition, submitted it for approval and uploaded 3 file(s)". A row with a PO PDF stays on its own.
+    const mine: HistoryRow[] = []
+    for (const r of rows.filter((x) => flowStepOf(x.text) === st.key)) {
+      const prev = mine[mine.length - 1]
+      if (prev && r.actor && prev.actor === r.actor && prev.date === r.date && prev.time === r.time && !prev.h.document_name && !r.h.document_name) {
+        const parts = [...(prev.parts || [prev.text]), r.text]
+        const clean = parts.map((t) => t.replace(/\.\s*$/, '').replace(/^submitted the requisition for approval$/i, 'submitted it for approval'))
+        mine[mine.length - 1] = { ...prev, parts, text: `${clean.slice(0, -1).join(', ')} and ${clean[clean.length - 1]}.`, detail: [prev.detail, r.detail].filter(Boolean).join(' ') }
+      } else mine.push(r)
+    }
+    const first = mine[0]?.date
+    const lastD = mine[mine.length - 1]?.date
+    return { ...st, rows: mine, when: first ? (first === lastD ? first : `${first} - ${lastD}`) : '',
+      problem: mine.some((r) => r.detail) || /rejected|returned/i.test(mine[mine.length - 1]?.text || '') }
+  })
 }
 
 // Item Details columns a role may hide (Role editor > Visibility > Requisition page): header label -> column key.
@@ -200,13 +264,23 @@ export default function MyP2PRequestDetailPage() {
 
   // Every RFQ of this requisition: each buyer raises their own (2026-10-31).
   const [rfqs, setRfqs] = useState<RFQ[]>([])
+  // Per PO: its approval stages from the requester tracker (names and status, no amounts) - shown to people who can't open the PO approval itself.
+  const [trackerApprovals, setTrackerApprovals] = useState<Record<number, TrackerApproval>>({})
+  // Every live PO of the requisition as the tracker shows it - for viewers who can't read the PO list (the requester).
+  const [trackerPoList, setTrackerPoList] = useState<TrackerPo[]>([])
+  // POs of this requisition waiting for this user's own decision (their approval inbox) - tagged "Needs your action".
+  const [myPoActions, setMyPoActions] = useState<number[]>([])
+  const [redatePo, setRedatePo] = useState<{ po_id: number; po_number: string; expected_delivery: string | null } | null>(null)
   const [trackerKey, setTrackerKey] = useState(0)
+  // Lines still waiting for an RFQ (tracker state to_quote); null = tracker not read. 0 hides Raise RFQ (owner, 2026-12-01).
+  const [linesToQuote, setLinesToQuote] = useState<number | null>(null)
   const [loadedPo, setPo] = useState<P2PPurchaseOrder | null>(null)
   // Every live PO of this requisition (a split requisition has several) — `po` is the one shown:
   // the one picked here, else the one the link names (?po=), else the newest.
   const [allPos, setAllPos] = useState<P2PPurchaseOrder[]>([])
   const [pickedPoId, setPickedPoId] = useState<number | null>(null)
-  const po = allPos.find((x) => x.id === (pickedPoId ?? wantedPoId)) ?? loadedPo
+  // Picked PO, else the one named in the link, else one waiting for this user's approval, else the default.
+  const po = allPos.find((x) => x.id === (pickedPoId ?? wantedPoId)) ?? allPos.find((x) => myPoActions.includes(x.id)) ?? loadedPo
 
   const [stockCheckLoading, setStockCheckLoading] = useState<Record<number, boolean>>({})
   const [stockCheckErrors, setStockCheckErrors] = useState<Record<number, string>>({})
@@ -222,9 +296,10 @@ export default function MyP2PRequestDetailPage() {
   const [discardPoTarget, setDiscardPoTarget] = useState<DiscardPoDraftTarget | null>(null)
   const [poNotice, setPoNotice] = useState('')
   // The requisition's timeline; an uploaded Tally PO keeps its own PDF on its entry.
-  // From an approval link the approver lands on the Items they are asked to approve.
+  // From a PR approval link the approver lands on Details first (owner, 2026-12-02); a PO approval link opens Procurement.
   const [lineDelivery, setLineDelivery] = useState<Record<number, { po: string; date: string; late: number }[]>>({})
-  const [tabPick, setTabPick] = useState<DetailTab>(() => (searchParams.get('from') === 'approval' ? 'items' : 'details'))
+  const [tabPick, setTabPick] = useState<DetailTab>(() => (searchParams.get('from') === 'po-approval' || searchParams.get('po') ? 'procurement' : 'details'))
+  const [historyOpen, setHistoryOpen] = useState<string[]>([])  // History flow steps opened to show every entry
   const [history, setHistory] = useState<AuditEntry[]>(vis.preview ? (sampleHistory as AuditEntry[]) : [])
 
   // Purchase Desk is a requisition DATA-SCOPE right only (owner, 2026-11-14): it never gates a button —
@@ -290,6 +365,16 @@ export default function MyP2PRequestDetailPage() {
         dl[ln.pr_item_id] = ln.pos.filter((x) => x.expected_delivery).map((x) => ({ po: x.po_number, date: x.expected_delivery as string, late: x.late_days || 0 }))
       }
       setLineDelivery(dl)
+      const ta: Record<number, TrackerApproval> = {}
+      for (const ln of track?.lines || []) for (const x of ln.pos) if (x.approval) ta[x.po_id] = x.approval
+      setTrackerApprovals(ta)
+      approvalsApi.inbox()
+        .then((rows) => setMyPoActions(rows.filter((r) => r.entity_type === 'p2p_purchase_order').map((r) => r.entity_id)))
+        .catch(() => setMyPoActions([]))
+      const tp = new Map<number, TrackerPo>()
+      for (const ln of track?.lines || []) for (const x of ln.pos) if (x.stage !== 'cancelled' && !tp.has(x.po_id)) tp.set(x.po_id, x)
+      setTrackerPoList([...tp.values()].sort((a, b) => a.po_number.localeCompare(b.po_number, undefined, { numeric: true })))
+      setLinesToQuote(track ? track.lines.filter((ln) => ln.state === 'to_quote').length : null)
       setRfqs([...(rfqList as RFQ[])].sort((a, b) => a.rfq_number.localeCompare(b.rfq_number, undefined, { numeric: true }) || a.id - b.id))
       setTrackerKey((k) => k + 1)
       setHistory([...(audit as AuditEntry[])].reverse())
@@ -431,8 +516,8 @@ export default function MyP2PRequestDetailPage() {
   // any-one-approves panel instead — see the PO Approval section below.
   const poApprovalRoles = [
     { role: 'purchase_head', label: 'Purchase Head', name: pr.purchase_head_approved_by_name, approvedAt: pr.purchase_head_approved_at, comment: pr.purchase_head_comment },
-    { role: 'director', label: 'Director', name: pr.director_approved_by_name, approvedAt: pr.director_approved_at, comment: pr.director_comment },
-    { role: 'partner', label: 'Partner', name: pr.partner_approved_by_name, approvedAt: pr.partner_approved_at, comment: pr.partner_comment },
+    { role: 'director', label: 'Senior manager', name: pr.director_approved_by_name, approvedAt: pr.director_approved_at, comment: pr.director_comment },
+    { role: 'partner', label: 'Director', name: pr.partner_approved_by_name, approvedAt: pr.partner_approved_at, comment: pr.partner_comment },
   ]
   const isMatrixPr = !!pr.project_type
   // The PO Approval panel only appears once the PR has reached the RFQ
@@ -479,7 +564,7 @@ export default function MyP2PRequestDetailPage() {
   const canApprovePo = fromPoApproval && pr.status === 'po_raised' && myPoRoles.length > 0 && !poViaEngine
   // Say why Approve PO is missing instead of silently hiding it.
   const poApproveBlockedReason = poViaEngine || !fromPoApproval || pr.status !== 'po_raised' || canApprovePo ? null
-    : userPoRoles(user, pr).length === 0 ? 'Only the PO approvers picked on this requisition, or a Director, can approve this PO.'
+    : userPoRoles(user, pr).length === 0 ? 'Only the PO approvers picked on this requisition, or a Senior manager, can approve this PO.'
     : 'You have already acted on this PO, or it is no longer pending your approval.'
   const canRejectPo = fromPoApproval && pr.status === 'po_raised' && userPoRoles(user, pr).length > 0 && !poViaEngine
   // Once a PR is approved, the buyer can check store stock per item and
@@ -517,9 +602,9 @@ export default function MyP2PRequestDetailPage() {
   // so Back must return to that queue, not the p2p-gated main list.
   // Sub-tabs (owner, 2026-12-01): one section at a time instead of one long page. A tab with nothing in it is not shown.
   const detailTabs: [DetailTab, string][] = ([
-    ['details', 'Details'], ['approval', 'Approval'], ['items', `Items (${pr.items.length})`],
+    ['details', 'Details'], ['items', `Line items (${pr.items.length})`],
     ...(!isDraft ? [['procurement', 'Procurement']] : []),
-    ...(pr.attachments.length > 0 && seeAttachments ? [['attachments', `Attachments (${pr.attachments.length})`]] : []),
+    // No Attachments tab (owner, 2026-12-02): line files sit in Item Details, requisition files in Details.
     ...(seeHistory && history.length > 0 ? [['history', 'History']] : []),
   ] as [DetailTab, string][])
   const tab: DetailTab = detailTabs.some(([k]) => k === tabPick) ? tabPick : 'details'
@@ -543,7 +628,7 @@ export default function MyP2PRequestDetailPage() {
   // An RFQ with a stage (2026-11-26) hands its vendors to Accounts (Send to Accounts on the RFQ): Accounts upload the PO in Purchase Orders, not the buyer.
   const canUploadOnRfq = (r: RFQ) => canUploadPoRole && r.status === 'locked' && r.stage == null && (allLines || r.buyer_id == null || r.buyer_id === user?.id)
   const canRaiseRfq = procurementOpen && can('p2p', 'rfq', 'create')
-    && pr.items.some((it) => it.fulfillment_status === 'sent_to_procurement')
+    && pr.items.some((it) => it.fulfillment_status === 'sent_to_procurement') && linesToQuote !== 0
   const canOpenRfq = can('p2p', 'rfq', 'view')
   // An RFQ's quotes, comparison and files open for its own buyer (else whoever started it) and the Purchase head;
   // for anyone else the server answers 403, so those buttons and files are not shown (number, status, lines only).
@@ -557,7 +642,9 @@ export default function MyP2PRequestDetailPage() {
   const draftPoRfq = po && po.status === 'draft' && po.rfq_id ? rfqs.find((x) => x.id === po.rfq_id) || null : null
   const canDiscardPo = !!draftPoRfq && can('p2p', 'purchase_orders', 'edit') && rfqIsMine(draftPoRfq) && procurementOpen
   // Edit a draft PO (e.g. returned for changes) and send it for approval again - same people, Submit on Purchase Orders.
-  const canSendDraftPo = !!draftPoRfq && can('p2p', 'purchase_orders', 'submit') && rfqIsMine(draftPoRfq) && procurementOpen
+  // A PO Accounts uploaded (store_release_required / waiting_on) is sent for approval by the buyer from Add terms pages, never from here.
+  const draftPoFromAccounts = !!po && (!!po.store_release_required || !!po.waiting_on)
+  const canSendDraftPo = !!draftPoRfq && !draftPoFromAccounts && can('p2p', 'purchase_orders', 'submit') && rfqIsMine(draftPoRfq) && procurementOpen
   const poLinesTotal = po?.total_value ??(poLines.length ? poLines.reduce((sum, l) => sum + (l.line_total || 0), 0) : pr.po_value ?? null)
 
   const promptMeta: Record<PromptKind, { icon: SheetIconName; color: string; title: string; label: string; placeholder: string; hint?: string; submit: string; busy: string; required: boolean }> = {
@@ -618,6 +705,16 @@ export default function MyP2PRequestDetailPage() {
           {canClose && (
             <button data-tour="pr-detail-close" type="button" disabled={busy} onClick={() => (isShortClose ? openPrompt('short-close') : setConfirmClose(true))} style={primaryBtn}>{isShortClose ? 'Short-close Requisition' : 'Close Requisition'}</button>
           )}
+          {/* Moved on to RFQ: jump straight to it (owner, 2026-12-01). */}
+          {/* One RFQ button; with several RFQs it opens a list of their numbers (owner, 2026-12-02). */}
+          <RfqMenuButton rfqs={rfqs.filter(mayOpenRfq)} onOpen={(r) => router.push(recordPath('/dashboard/p2p/rfq', r))} />
+          {rfqs.filter(canUploadOnRfq).map((r) => (
+            <button key={`up-${r.id}`} data-tour="pr-detail-upload-po" type="button" disabled={busy} onClick={() => setUploadRfq(r)} style={primaryBtn}
+              title={`Upload the Tally PO for ${r.rfq_number}`}>Upload PO{rfqs.length > 1 ? ` · ${r.rfq_number}` : ''}</button>
+          ))}
+          {canRaiseRfq && (
+            <button data-tour="pr-detail-raise-rfq" type="button" disabled={busy} onClick={() => router.push(recordHref('/dashboard/p2p/rfq/new', pr, 'id', undefined, 'pr_id'))} style={primaryBtn}>Raise RFQ</button>
+          )}
           {canCancel && (
             <button data-tour="pr-detail-cancel" type="button" disabled={busy} onClick={() => openPrompt('cancel')} style={dangerBtn}>Cancel Requisition</button>
           )}
@@ -662,10 +759,8 @@ export default function MyP2PRequestDetailPage() {
           <DetailRow label="Charged to">{pr.rnd_project_id ? `R&D project: ${pr.rnd_project_label || `#${pr.rnd_project_id}`}` : (pr.project_label || null)}</DetailRow>
           {pr.order_project_number && <DetailRow label="Project">{pr.order_project_number}</DetailRow>}
           {PROJECT_HEAD_PURPOSES.includes(pr.purpose || '') && (
-            <DetailRow label="Project Head">
-              <ProjectHeadPicker hideLabel tour="pr-detail-project-head" pr={pr} onChanged={load}
-                canChange={!['cancelled', 'closed', 'rejected', 'submitted'].includes(pr.status) && (pr.requested_by_id === user?.id || can('p2p', 'purchase_orders', 'edit'))} />
-            </DetailRow>
+            // Shown only, no Change here (owner, 2026-12-02).
+            <DetailRow label="Project Head">{pr.project_head_name || null}</DetailRow>
           )}
           <DetailRow label="Requirement type">{pr.requirement_type || null}</DetailRow>
         </DetailGroup>
@@ -694,15 +789,16 @@ export default function MyP2PRequestDetailPage() {
       </DetailCard>
       )}
 
-      {tab === 'approval' && (
+      {/* PR approval sits under Details, one tab (owner, 2026-12-02). */}
+      {tab === 'details' && (
       <VisSection vis={vis} k="detail_approval_flow">
       {prViaEngine ? (
         <div data-tour="pr-detail-approval">
-          <ApprovalPanel entityType="p2p_request" entityId={pr.id} onChanged={load} title="Approval" />
+          <ApprovalPanel entityType="p2p_request" entityId={pr.id} onChanged={load} title="PR approval" />
         </div>
       ) : (
       <div data-tour="pr-detail-approval" style={sectionStyle}>
-        <h2 style={{ fontSize: 15, fontWeight: 700, color: TEXT.heading, margin: '0 0 14px' }}>Approval</h2>
+        <h2 style={{ fontSize: 15, fontWeight: 700, color: TEXT.heading, margin: '0 0 14px' }}>PR approval</h2>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 14 }}>
           {approvalRoles.map((r) => {
             const pill = rowPill(r.role, r.approvedAt)
@@ -751,11 +847,14 @@ export default function MyP2PRequestDetailPage() {
             {pr.status === 'submitted' ? ' — re-checked automatically at approval.' : '.'}
           </p>
         )}
-        <div style={{ overflow: 'auto' }}>
-        <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 800 }}>
+        {/* Full text in every cell; a horizontal scroll bar when the columns are wider than the card (owner, 2026-12-02). */}
+        <div data-table-fit="off" style={{ overflowX: 'auto' }}>
+        <table style={{ width: 'max-content', minWidth: '100%', borderCollapse: 'collapse', whiteSpace: 'nowrap' }}>
           <thead>
             <tr>
-              {['SL', 'Item Description', 'Make', 'Part Code', 'UOM', 'Qty', 'Project / Inhouse', 'Category', 'Buyer', 'Ship To', 'Stock', 'Attachments', 'Fulfillment'].map((h, i) => {
+              {/* Order set by the owner (2026-12-02): SL, item, qty, UOM, part code, make, project, files (icons only), buyer,
+                 then ship to, category, stock and status. Keys in LINE_COLUMNS follow the header labels. */}
+              {['SL', 'Item Description', 'Qty', 'UOM', 'Part Code', 'Make', 'Project / Inhouse', 'Attachments', 'Buyer', 'Ship To', 'Category', 'Stock', 'Fulfillment'].map((h, i) => {
                 // Columns a role may hide (VisTh here, VisTd in the rows, same keys).
                 const col = LINE_COLUMNS[h]
                 return col
@@ -775,10 +874,10 @@ export default function MyP2PRequestDetailPage() {
                 <td style={{ ...tdStyle, color: TEXT.secondary }}>{idx + 1}</td>
                 <td style={{ ...tdStyle, minWidth: 200 }}>{it.item_code && <span style={{ fontWeight: 700, color: TEXT.heading }}>
                   <RecordLink base={RECORD_BASE.item} row={it} idKey="store_item_id" allowed={can('store', 'items', 'view')} title="Open the item" style={{ color: TEXT.heading, fontWeight: 700 }}>{it.item_code}</RecordLink> — </span>}{it.item_name}</td>
-                <VisTd vis={vis} table="detail_lines" k="make" style={{ ...tdStyle, color: TEXT.secondary }}>{it.make || '—'}</VisTd>
-                <VisTd vis={vis} table="detail_lines" k="part_code" style={{ ...tdStyle, color: TEXT.secondary }}>{it.part_code || '—'}</VisTd>
-                <VisTd vis={vis} table="detail_lines" k="uom" style={{ ...tdStyle, color: TEXT.secondary }}>{it.unit || '—'}</VisTd>
                 <td style={numTdStyle}>{it.quantity.toLocaleString('en-IN')}</td>
+                <VisTd vis={vis} table="detail_lines" k="uom" style={{ ...tdStyle, color: TEXT.secondary }}>{it.unit || '—'}</VisTd>
+                <VisTd vis={vis} table="detail_lines" k="part_code" style={{ ...tdStyle, color: TEXT.secondary }}>{it.part_code || '—'}</VisTd>
+                <VisTd vis={vis} table="detail_lines" k="make" style={{ ...tdStyle, color: TEXT.secondary }}>{it.make || '—'}</VisTd>
                 <td style={{ ...tdStyle, color: TEXT.secondary }}>
                   {it.project_inhouse === 'Project'
                     ? <span style={{ color: TEXT.heading, fontWeight: 600 }}>{(pr.rnd_project_id ? pr.rnd_project_label : pr.project_label) || 'Project'}</span>
@@ -791,9 +890,19 @@ export default function MyP2PRequestDetailPage() {
                     </div>
                   )}
                 </td>
-                <td style={{ ...tdStyle, color: TEXT.secondary }}>{it.category || '—'}</td>
+                <td style={{ ...tdStyle, fontSize: 12.5 }}>
+                  {(it.attachments.length === 0 || !seeAttachments) && <span style={{ color: TEXT.muted }}>—</span>}
+                  {seeAttachments && it.attachments.map((a) => (
+                    <div key={a.id} title={a.filename}>
+                      <FileViewDownload compact hideName file={a}
+                        getBlob={() => p2pApi.getAttachmentBlob(pr.id, a.id)}
+                        getPreviewUrl={() => p2pApi.previewAttachment(pr.id, a.id)} />
+                    </div>
+                  ))}
+                </td>
                 <VisTd vis={vis} table="detail_lines" k="buyer" style={{ ...tdStyle, color: TEXT.secondary }}>{it.buyer_name || pr.assigned_buyer_name || '—'}</VisTd>
                 <VisTd vis={vis} table="detail_lines" k="ship_to" style={{ ...tdStyle, color: TEXT.secondary }}>{it.ship_to || '—'}</VisTd>
+                <td style={{ ...tdStyle, color: TEXT.secondary }}>{it.category || '—'}</td>
                 <VisTd vis={vis} table="detail_lines" k="in_stock" style={{ ...tdStyle, fontSize: 12.5 }}>
                   {it.stock_status ? (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 3, alignItems: 'flex-start' }}>
@@ -806,16 +915,6 @@ export default function MyP2PRequestDetailPage() {
                     <span style={{ color: TEXT.muted }}>—</span>
                   )}
                 </VisTd>
-                <td style={{ ...tdStyle, fontSize: 12.5 }}>
-                  {(it.attachments.length === 0 || !seeAttachments) && <span style={{ color: TEXT.muted }}>—</span>}
-                  {seeAttachments && it.attachments.map((a) => (
-                    <div key={a.id}>
-                      <FileViewDownload compact file={a}
-                        getBlob={() => p2pApi.getAttachmentBlob(pr.id, a.id)}
-                        getPreviewUrl={() => p2pApi.previewAttachment(pr.id, a.id)} />
-                    </div>
-                  ))}
-                </td>
                 <td style={{ ...tdStyle, fontSize: 12.5 }}>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-start' }}>
                     <Pill label={FULFILLMENT_LABELS[it.fulfillment_status] || it.fulfillment_status} hex={fulfillmentHex} />
@@ -967,85 +1066,7 @@ export default function MyP2PRequestDetailPage() {
       )}
       </VisSection>
 
-      <VisSection vis={vis} k="detail_rfqs">
-      {(rfqs.length > 0 || canRaiseRfq || vis.preview) && (
-        <div data-tour="pr-detail-rfqs" style={sectionStyle}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 14 }}>
-            <div style={{ minWidth: 0 }}>
-              <h2 style={{ fontSize: 15, fontWeight: 700, color: TEXT.heading, margin: 0 }}>RFQs</h2>
-              <p style={{ fontSize: 12, color: TEXT.muted, margin: '2px 0 0' }}>Every buyer raises their own RFQ for the lines they buy, and uploads the POs of that RFQ.</p>
-            </div>
-            {canRaiseRfq && (
-              <button data-tour="pr-detail-raise-rfq" type="button" disabled={busy} onClick={() => router.push(recordHref('/dashboard/p2p/rfq/new', pr, 'id', undefined, 'pr_id'))} style={primaryBtn}>Raise RFQ</button>
-            )}
-          </div>
-          {rfqs.length === 0 ? (
-            <p style={{ fontSize: 13, color: TEXT.secondary, margin: 0 }}>No RFQ has been raised on this requisition yet. A buyer picks their lines and raises one with <b>Raise RFQ</b>.</p>
-          ) : (
-            <div style={{ overflow: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 720 }}>
-                <thead>
-                  <tr>
-                    <th style={thStyle}>RFQ<RowCount count={rfqs.length} /></th>
-                    <th style={thStyle}>Buyer</th>
-                    <th style={thStyle}>Status</th>
-                    <th style={thStyle}>Lines</th>
-                    <th style={thStyle}>Vendors</th>
-                    <th style={thStyle}><span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>Actions</span></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rfqs.map((r) => {
-                    const active = (r.items || []).filter((i) => !i.withdrawn_at)
-                    const moved = (r.items || []).length - active.length
-                    const mine = r.buyer_id != null && r.buyer_id === user?.id
-                    const readable = rfqReadable(r)
-                    return (
-                      <tr key={r.id} onClick={mayOpenRfq(r) ? () => router.push(recordPath('/dashboard/p2p/rfq', r)) : undefined} style={mayOpenRfq(r) ? { cursor: 'pointer' } : undefined}>
-                        <td style={{ ...tdStyle, fontWeight: 700, color: TEXT.heading, whiteSpace: 'nowrap' }}>
-                          <RecordLink base={RECORD_BASE.rfq} row={r} allowed={mayOpenRfq(r)} title={`Open ${r.rfq_number}`} style={{ color: TEXT.heading, fontWeight: 700 }}>{r.rfq_number}</RecordLink>
-                          {!readable && <div style={{ fontSize: 11.5, fontWeight: 400, color: TEXT.muted }}>RFQ of {r.buyer_name || r.created_by_name || 'another buyer'}</div>}
-                        </td>
-                        <td style={{ ...tdStyle, color: TEXT.secondary }}>{r.buyer_name || r.created_by_name || '—'}{mine ? <span style={{ color: TEXT.muted }}> (you)</span> : null}</td>
-                        <td style={tdStyle}><Pill label={RFQ_STATUS_LABELS[r.status] || r.status} hex={RFQ_STATUS_HEX[r.status] || '#64748b'} /></td>
-                        <td style={{ ...tdStyle, minWidth: 220 }}>
-                          {active.length === 0 ? <span style={{ color: TEXT.muted }}>{(r.items || []).length ? 'No lines left — moved to another buyer or withdrawn' : 'All lines of the requisition'}</span> : (
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: 12.5 }}>
-                              {active.map((i) => (
-                                <span key={i.id}>{i.item_code && <b>{i.item_code} — </b>}{i.item_name} <span style={{ color: TEXT.muted }}>× {i.quantity.toLocaleString('en-IN', { maximumFractionDigits: 3 })} {i.unit || ''}</span></span>
-                              ))}
-                              {moved > 0 && <span style={{ color: TEXT.muted }}>{moved} line{moved === 1 ? '' : 's'} moved or withdrawn</span>}
-                            </div>
-                          )}
-                        </td>
-                        <td style={{ ...tdStyle, fontSize: 12.5, color: TEXT.secondary }}>
-                          {!readable ? <span style={{ color: TEXT.muted }}>Quotes are kept by {r.buyer_name || r.created_by_name || 'that buyer'}</span> : <>
-                          {r.status === 'draft' ? 'Not sent yet'
-                            : r.invite_count ? `${r.invite_count} asked${r.awarded_line_count ? ` · ${r.awarded_line_count} line${r.awarded_line_count === 1 ? '' : 's'} awarded` : ''}`
-                            : (r.attachments || []).length ? `${(r.attachments || []).length} quotation file${(r.attachments || []).length === 1 ? '' : 's'}` : '—'}
-                          {(r.awarded_vendors || []).length > 0 && <div style={{ color: TEXT.muted }}>Awarded: {(r.awarded_vendors || []).join(', ')}</div>}
-                          </>}
-                        </td>
-                        <td style={{ ...tdStyle, textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
-                          <div style={{ display: 'inline-flex', gap: 8, flexWrap: 'nowrap' }}>
-                            {mayOpenRfq(r) && (
-                              <button type="button" onClick={() => router.push(recordPath('/dashboard/p2p/rfq', r))} style={smallSecondaryBtnStyle}>Open</button>
-                            )}
-                            {canUploadOnRfq(r) && (
-                              <button data-tour="pr-detail-upload-po" type="button" disabled={busy} onClick={() => setUploadRfq(r)} style={smallPrimaryBtnStyle}>Upload PO</button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      )}
-      </VisSection>
+      {/* RFQs section removed (owner, 2026-12-02): Open RFQ / Raise RFQ / Upload PO sit in the page header. */}
 
       {canFeature('p2p', 'rfq', 'vendor_quotes', 'view') && rfqs.filter((r) => (r.attachments || []).length > 0 && rfqReadable(r)).map((r) => (
         <div key={r.id} data-tour="pr-detail-vendor-quotations" style={sectionStyle}>
@@ -1064,24 +1085,70 @@ export default function MyP2PRequestDetailPage() {
         </div>
       ))}
 
-      {seePoBlock && (po || vis.preview) && (
+      {/* A viewer who can't read the PO list (the requester) still sees every PO of the requisition and where each one's
+          approval is (owner, 2026-12-02): one card per PO from the tracker - number, vendor, stage, delivery, approval steps. */}
+      {seePoBlock && !vis.preview && trackerPoList.length > allPos.length && (
+        <div data-tour="pr-detail-po-list-requester" style={sectionStyle}>
+          <h2 style={{ fontSize: 15, fontWeight: 700, color: TEXT.heading, margin: '0 0 4px' }}>Purchase orders of this requisition</h2>
+          <p style={{ fontSize: 12.5, color: TEXT.muted, margin: '0 0 14px' }}>{trackerPoList.length} purchase order{trackerPoList.length === 1 ? '' : 's'}. Each is approved on its own; the amounts are shown only to the approvers, the buyer and Accounts.</p>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {trackerPoList.map((x) => {
+              const a = x.approval
+              const waiting = a ? Array.from(new Set(a.steps.filter((t) => t.status === 'pending').map((t) => `${t.approver_name || 'approver'} (${t.stage_name})`))) : []
+              return (
+                <div key={x.po_id} style={{ border: `1px solid ${BORDER.normal}`, borderRadius: 12, padding: '12px 14px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 6 }}>
+                    <span style={{ fontSize: 14, fontWeight: 700, color: TEXT.heading }}>{x.po_number}</span>
+                    <Pill label={x.stage_label} hex="#2563eb" />
+                    {myPoActions.includes(x.po_id) && <Pill label="Needs your action" hex="#dc2626" title="This PO is waiting for your approval" />}
+                    {x.vendor_name && <span style={{ fontSize: 12.5, color: TEXT.secondary }}>{x.vendor_name}</span>}
+                    {x.expected_delivery && <span style={{ fontSize: 12.5, color: (x.late_days || 0) > 0 ? '#b91c1c' : TEXT.muted }}>Delivery by {formatDate(x.expected_delivery)}{(x.late_days || 0) > 0 ? ` · late by ${x.late_days} day${x.late_days === 1 ? '' : 's'}` : ''}</span>}
+                  </div>
+                  <p style={{ fontSize: 13, color: TEXT.body, margin: '0 0 8px' }}>
+                    {!a ? 'Not sent for approval yet.'
+                      : a.status === 'approved' ? 'Approved.'
+                      : a.status === 'rejected' ? 'Rejected in approval.'
+                      : a.status === 'returned' ? 'Returned for changes.'
+                      : waiting.length ? <>Waiting for <b>{waiting.join(' / ')}</b>.</> : 'Waiting for approval.'}
+                  </p>
+                  {a && a.steps.length > 0 && <ApprovalStages compact steps={a.steps.map((t) => ({ ...t, comment: null }))} />}
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
+      {seePoBlock && (po || vis.preview) && !(trackerPoList.length > allPos.length) && (
         <VisSection vis={vis} k="detail_purchase_order">
         {po ? (
         <DetailCard tour="pr-detail-po-info">
+          {/* Several POs: the list on the left, the picked PO on the right (owner, 2026-12-02). Stacks on a narrow screen. */}
+          <div style={allPos.length > 1 ? { display: 'flex', gap: 20, alignItems: 'flex-start', flexWrap: 'wrap' } : undefined}>
           {allPos.length > 1 && (
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginBottom: 14 }}>
-              <span style={{ fontSize: 12, color: TEXT.muted }}>This requisition was split into {allPos.length} purchase orders — pick one:</span>
-              {allPos.map((x) => (
-                <button key={x.id} type="button" onClick={() => setPickedPoId(x.id)} style={chipBtnStyle(x.id === po.id)}>
-                  {x.po_number}{x.vendor_name ? ` · ${x.vendor_name}` : ''}
-                </button>
-              ))}
+            <div role="tablist" aria-orientation="vertical" aria-label="Purchase orders of this requisition" data-tour="pr-detail-po-list"
+              style={{ flex: '0 0 240px', display: 'flex', flexDirection: 'column', gap: 8, position: 'sticky', top: 12, paddingRight: 16, borderRight: `1px solid ${BORDER.normal}` }}>
+              <span style={{ fontSize: 12, color: TEXT.muted }}>{allPos.length} purchase orders{myPoActions.some((id) => allPos.some((x) => x.id === id)) ? ` · ${allPos.filter((x) => myPoActions.includes(x.id)).length} need your action` : ''}</span>
+              {[...allPos].sort((a, b) => Number(myPoActions.includes(b.id)) - Number(myPoActions.includes(a.id))).map((x) => {
+                const on = x.id === po.id
+                return (
+                  <button key={x.id} type="button" role="tab" aria-selected={on} onClick={() => setPickedPoId(x.id)}
+                    style={{ ...secondaryBtnStyle, display: 'block', textAlign: 'left', whiteSpace: 'normal', padding: '8px 12px', borderRadius: 10, border: `1px solid ${on ? '#FF7A45' : BORDER.normal}`, background: on ? 'rgba(255,122,69,0.08)' : 'transparent' }}>
+                    <div style={{ fontSize: 13, fontWeight: 700, color: TEXT.heading }}>{x.po_number}</div>
+                    {x.vendor_name && <div style={{ fontSize: 12, color: TEXT.secondary }}>{x.vendor_name}</div>}
+                    {myPoActions.includes(x.id) && <div style={{ marginTop: 4 }}><Pill label="Needs your action" hex="#dc2626" title="This PO is waiting for your approval" /></div>}
+                  </button>
+                )
+              })}
             </div>
           )}
+          <div style={allPos.length > 1 ? { flex: '1 1 480px', minWidth: 0 } : undefined}>
           {poNotice && <div role="status" style={{ padding: '10px 14px', marginBottom: 14, borderRadius: 10, background: 'rgba(22,163,74,0.08)', border: '1px solid rgba(22,163,74,0.25)', color: '#166534', fontSize: 13 }}>{poNotice}</div>}
           {(canSendDraftPo || canDiscardPo) && draftPoRfq && (
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 14, fontSize: 12.5, color: TEXT.secondary }}>
-              <span>This PO is a draft (not sent for approval). To send it again after changes, use Edit &amp; send for approval. Discard only if the PO is no longer wanted - it cancels the PO and its quantity goes back to open.</span>
+              {draftPoFromAccounts
+                ? <span>The buyer sends this PO for approval from Add terms pages. Discard only if the PO is no longer wanted - it cancels the PO and its quantity goes back to open.</span>
+                : <span>This PO is a draft (not sent for approval). To send it again after changes, use Edit &amp; send for approval. Discard only if the PO is no longer wanted - it cancels the PO and its quantity goes back to open.</span>}
               <div style={{ display: 'inline-flex', gap: 8, flexWrap: 'wrap' }}>
                 {canSendDraftPo && (
                   <button type="button" data-tour="pr-detail-send-po-draft" disabled={busy} style={smallPrimaryBtnStyle}
@@ -1104,15 +1171,23 @@ export default function MyP2PRequestDetailPage() {
             </>}
           />
           <DetailGroup>
+            {/* What the PO is for, the Project Head and who asked for it (owner, 2026-12-02) - the approver's first questions. */}
+            <DetailRow label="For project">{pr.rnd_project_id ? `R&D project: ${pr.rnd_project_label || `#${pr.rnd_project_id}`}` : (pr.project_label || null)}</DetailRow>
+            {PROJECT_HEAD_PURPOSES.includes(pr.purpose || '') && <DetailRow label="Project Head">{pr.project_head_name || null}</DetailRow>}
+            <DetailRow label="Requested by">{pr.requested_by_name ? `${pr.requested_by_name}${pr.department ? ` · ${pr.department}` : ''}` : null}</DetailRow>
             <DetailRow label="Vendor">{po.vendor_name ? <RecordLink base={RECORD_BASE.vendor} row={po} idKey="vendor_id" allowed={can('p2p', 'vendors', 'view')} title="Open the vendor">{po.vendor_name}</RecordLink> : null}</DetailRow>
-            <DetailRow label="Expected delivery">{po.expected_delivery ? formatDate(po.expected_delivery) : null}</DetailRow>
-            {po.store_release_required && (
-              <DetailRow label="Sent to store">
-                {po.released_to_store_at
-                  ? `${formatDate(po.released_to_store_at)}${po.released_to_store_by_name ? ` by ${po.released_to_store_by_name}` : ''}`
-                  : po.status === 'cancelled' ? null : 'Not yet — Accounts click Move to GRN once the PO is approved; the store cannot receive it before that.'}
-              </DetailRow>
-            )}
+            <DetailRow label="Expected delivery">
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                {po.expected_delivery ? formatDate(po.expected_delivery) : 'Not set'}
+                {/* The PO's buyer (or the Purchase head) moves the date while the goods are awaited; the server checks again. */}
+                {['issued', 'acknowledged', 'partially_fulfilled'].includes(po.status)
+                  && (allLines || (po.rfq_id != null && (rfqs.find((x) => x.id === po.rfq_id)?.buyer_id ?? rfqs.find((x) => x.id === po.rfq_id)?.created_by_id) === user?.id)) && (
+                  <button type="button" data-tour="pr-detail-po-redate" onClick={() => setRedatePo({ po_id: po.id, po_number: po.po_number, expected_delivery: po.expected_delivery || null })}
+                    style={smallSecondaryBtnStyle}>Change</button>
+                )}
+              </span>
+            </DetailRow>
+            {/* "Sent to store" row removed (owner, 2026-12-02). */}
             {po.closed_at && (
               <DetailRow label="Closed">
                 {`${formatDate(po.closed_at)}${po.closed_by_name ? ` by ${po.closed_by_name}` : ''}${po.close_reason ? ` — ${po.close_reason}` : ''}`}
@@ -1128,6 +1203,14 @@ export default function MyP2PRequestDetailPage() {
                   <FileViewDownload file={{ id: po.id, filename: po.document_filename }}
                     getBlob={() => rfqApi.getPoDocumentBlob((po.rfq_id ?? rfqs[0]?.id) as number, po.id)} />
                 ) : <span style={{ color: TEXT.muted }}>No document attached yet</span>}
+              </DetailRow>
+            )}
+            {/* Send the approved PO to the vendor from the PO itself (owner, 2026-12-02): Terms pages, Download PO + terms,
+                Send to vendor. Shows only for the PO's buyer, the Purchase head and Accounts (it hides itself for anyone else). */}
+            {po.status !== 'cancelled' && (allLines || can('p2p', 'purchase_orders', 'create') || can('p2p', 'purchase_orders', 'edit')
+              || (po.rfq_id != null && (rfqs.find((x) => x.id === po.rfq_id)?.buyer_id ?? rfqs.find((x) => x.id === po.rfq_id)?.created_by_id) === user?.id)) && (
+              <DetailRow label="Send to vendor">
+                <PoVendorActions key={po.id} poId={po.id} poNumber={po.po_number} refreshKey={po.status} onSent={load} onChanged={load} />
               </DetailRow>
             )}
           </DetailGroup>
@@ -1188,6 +1271,35 @@ export default function MyP2PRequestDetailPage() {
               </table>
             </div>
           )}
+          {/* This PO's own approval, delivery costs and service entries, next to the PO they belong to (owner, 2026-12-02). */}
+          {poViaEngine && po.status !== 'cancelled' && (
+            <div data-tour="pr-detail-po-approval" style={{ marginTop: 16 }}>
+              <ApprovalPanel key={po.id} entityType="p2p_purchase_order" entityId={po.id} onChanged={load}
+                forbiddenNote="Waiting for approval. The approvers, amount and comments are shown only to this PO's approvers, its buyer and Accounts."
+                forbiddenContent={(() => {
+                  // The requester sees whose approval the PO is at (owner, 2026-12-02): stages and names from the tracker, no amount or comments.
+                  const a = trackerApprovals[po.id]
+                  if (!a || !a.steps.length) return undefined
+                  const waiting = Array.from(new Set(a.steps.filter((x) => x.status === 'pending').map((x) => `${x.approver_name || 'approver'} (${x.stage_name})`)))
+                  return (
+                    <div>
+                      <p style={{ fontSize: 13, color: TEXT.body, margin: '0 0 10px' }}>
+                        {a.status === 'approved' ? 'Approved.' : a.status === 'rejected' ? 'Rejected in approval.' : a.status === 'returned' ? 'Returned for changes.' : waiting.length ? <>Waiting for <b>{waiting.join(' / ')}</b>.</> : 'Waiting for approval.'}
+                        <span style={{ color: TEXT.muted }}> The amount and comments are shown only to the approvers, the buyer and Accounts.</span>
+                      </p>
+                      <ApprovalStages compact steps={a.steps.map((x) => ({ ...x, comment: null }))} />
+                    </div>
+                  )
+                })()}
+                title={`PO Approval — ${po.po_number}`} />
+            </div>
+          )}
+          {/* Delivery costs are entered with the PO upload, not here (owner, 2026-12-02). */}
+          {canFeature('p2p', 'purchase_orders', 'service_entries', 'view') && poLines.some((l) => l.category === 'service') && (
+            <div style={{ marginTop: 16 }}><ServiceEntriesPanel key={po.id} poId={po.id} poOpen={['issued', 'acknowledged', 'partially_fulfilled'].includes(po.status)} onChanged={load} /></div>
+          )}
+          </div>
+          </div>
         </DetailCard>
         ) : (
           <DetailCard>
@@ -1197,7 +1309,7 @@ export default function MyP2PRequestDetailPage() {
         </VisSection>
       )}
 
-      {poViaEngine && engine?.po_id ? (
+      {poViaEngine && engine?.po_id ? (seePoBlock && po ? null : (
         // One approval card per PO waiting for a decision: each PO is approved or rejected on its own,
         // by its own approvers, and one PO's decision never touches the others.
         <div data-tour="pr-detail-po-approval">
@@ -1221,7 +1333,7 @@ export default function MyP2PRequestDetailPage() {
             })
           })()}
         </div>
-      ) : showPoApproval && (pr.approval_scheme === 'engine' && !poRaised ? (
+      )) : showPoApproval && (pr.approval_scheme === 'engine' && !poRaised ? (
         <div data-tour="pr-detail-po-approval" style={sectionStyle}>
           <h2 style={{ fontSize: 15, fontWeight: 700, color: TEXT.heading, margin: '0 0 8px' }}>PO Approval</h2>
           <p style={{ fontSize: 13.5, color: TEXT.muted, margin: 0 }}>PO not sent for approval yet. It goes through the &ldquo;Purchase order&rdquo; workflow (Organization › Approval Workflows).</p>
@@ -1231,10 +1343,10 @@ export default function MyP2PRequestDetailPage() {
         <h2 style={{ fontSize: 15, fontWeight: 700, color: TEXT.heading, margin: '0 0 14px' }}>PO Approval</h2>
         {isMatrixPr ? (
           !poRaised ? (
-            <p style={{ fontSize: 13.5, color: TEXT.muted, margin: 0 }}>PO not raised yet. It will go to {(pr.po_approval_role_labels || []).join(', ')}; all of them must approve (any one Director).</p>
+            <p style={{ fontSize: 13.5, color: TEXT.muted, margin: 0 }}>PO not raised yet. It will go to {(pr.po_approval_role_labels || []).join(', ')}; all of them must approve (any one Senior manager).</p>
           ) : (
             <div>
-              <p style={{ fontSize: 13.5, color: TEXT.body, margin: '0 0 12px' }}>All of these must approve the PO (any one Director).</p>
+              <p style={{ fontSize: 13.5, color: TEXT.body, margin: '0 0 12px' }}>All of these must approve the PO (any one Senior manager).</p>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 14 }}>
                 {(pr.po_approval_panel || []).map((a) => {
                   const rejectedHere = pr.status === 'rejected' && rejectedByRole === a.role
@@ -1306,22 +1418,17 @@ export default function MyP2PRequestDetailPage() {
       </div>
       ))}
 
-      {po && po.status !== 'cancelled' && canFeature('p2p', 'purchase_orders', 'delivery_costs', 'view') && poLines.some((l) => (l.category || 'stock') === 'stock') && (
-        <PoDeliveryCostsPanel poId={po.id} onChanged={load} />
-      )}
-
-      {po && canFeature('p2p', 'purchase_orders', 'service_entries', 'view') && poLines.some((l) => l.category === 'service') && (
-        <ServiceEntriesPanel poId={po.id} poOpen={['issued', 'acknowledged', 'partially_fulfilled'].includes(po.status)} onChanged={load} />
-      )}
+      {redatePo && pr && <ChangeDeliveryDialog prId={pr.id} po={redatePo} onClose={() => setRedatePo(null)} onDone={() => { setRedatePo(null); setPoNotice(`New delivery date saved for ${redatePo.po_number}. The requester was told.`); load() }} />}
+      {/* Delivery costs and service entries sit inside the picked PO's pane above (owner, 2026-12-02). */}
 
       </>)}
 
-      {tab === 'attachments' && pr.attachments.length > 0 && seeAttachments && (
+      {tab === 'details' && seeAttachments && pr.attachments.some((a) => a.item_id == null) && (
         <VisSection vis={vis} k="detail_attachments">
         <div data-tour="pr-detail-attachments" style={sectionStyle}>
-          <h2 style={{ fontSize: 15, fontWeight: 700, color: TEXT.heading, margin: '0 0 14px' }}>Attachments</h2>
+          <h2 style={{ fontSize: 15, fontWeight: 700, color: TEXT.heading, margin: '0 0 14px' }}>Files of the requisition</h2>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {pr.attachments.map((a) => (
+            {pr.attachments.filter((a) => a.item_id == null).map((a) => (
               <div key={a.id} style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <FileViewDownload file={a}
                   getBlob={() => p2pApi.getAttachmentBlob(pr.id, a.id)}
@@ -1336,30 +1443,66 @@ export default function MyP2PRequestDetailPage() {
 
       {tab === 'history' && seeHistory && history.length > 0 && (
         <VisSection vis={vis} k="detail_history">
+        {/* History as the requisition's flow (owner, 2026-12-02): one step per stage with its date and one line;
+            every entry of a step opens on click. */}
         <div data-tour="pr-detail-history" style={sectionStyle}>
           <h2 style={{ fontSize: 15, fontWeight: 700, color: TEXT.heading, margin: '0 0 14px' }}>History</h2>
-          {historyDays(history, pr.p2p_number).map((day) => (
-            <div key={day.date} style={{ marginBottom: 16 }}>
-              <p style={{ fontSize: 11, fontWeight: 700, letterSpacing: '.05em', textTransform: 'uppercase', color: TEXT.muted, margin: '0 0 8px' }}>{day.date}</p>
-              <ol style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                {day.rows.map(({ h, actor, text }) => (
-                  <li key={h.id} style={{ display: 'flex', gap: 12, fontSize: 13, color: TEXT.body, borderLeft: `2px solid ${h.document_name ? '#2563eb' : BORDER.normal}`, paddingLeft: 12 }}>
-                    <span style={{ flex: 'none', width: 44, color: TEXT.muted, fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>{day.time(h)}</span>
-                    <span style={{ minWidth: 0 }}>
-                      {actor && <strong style={{ color: TEXT.heading, fontWeight: 600 }}>{actor} </strong>}{text}
-                      {h.document_name && seePoDocument && (
-                        <>
-                          {' '}
-                          <FileViewDownload file={{ id: h.id, filename: h.document_name }} label="PO PDF"
-                            getBlob={() => p2pApi.getAuditDocumentBlob(pr.id, h.id)} />
-                        </>
-                      )}
-                    </span>
-                  </li>
-                ))}
-              </ol>
-            </div>
-          ))}
+          <ol style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+            {historyFlow(history, pr.p2p_number).map((st, i, all) => {
+              const done = st.rows.length > 0
+              const open = historyOpen.includes(st.key)
+              // The step's one line = its latest real event; "... email sent to ..." notices only show in the full list.
+              const isNotice = (t: string) => /\bemail\b.*\bsent to\b/i.test(t)
+              const last = [...st.rows].reverse().find((r) => !isNotice(r.text)) || st.rows[st.rows.length - 1]
+              return (
+                <li key={st.key} style={{ display: 'flex', gap: 12 }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', flex: 'none', width: 22 }}>
+                    <span aria-hidden="true" style={{ width: 22, height: 22, borderRadius: 11, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 700,
+                      background: done ? (st.problem ? '#fee2e2' : '#dcfce7') : '#f1f5f9', color: done ? (st.problem ? '#b91c1c' : '#166534') : '#94a3b8' }}>{done ? (st.problem ? '!' : '✓') : i + 1}</span>
+                    {i < all.length - 1 && <span aria-hidden="true" style={{ flex: 1, width: 2, minHeight: 18, background: done ? '#bbf7d0' : BORDER.normal }} />}
+                  </div>
+                  <div style={{ flex: 1, minWidth: 0, paddingBottom: 16 }}>
+                    <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: 14, fontWeight: 700, color: done ? TEXT.heading : TEXT.muted }}>{st.title}</span>
+                      {done && <span style={{ fontSize: 12, color: TEXT.muted }}>{st.when}</span>}
+                    </div>
+                    {done ? (
+                      <>
+                        <p style={{ fontSize: 13, color: TEXT.body, margin: '2px 0 0' }}>{last.actor && <b style={{ fontWeight: 600 }}>{last.actor} </b>}{last.text.length > 160 ? `${last.text.slice(0, 157)}…` : last.text}</p>
+                        {st.rows.length > 1 || last.detail || last.h.document_name || last !== st.rows[st.rows.length - 1] ? (
+                          <button type="button" aria-expanded={open} onClick={() => setHistoryOpen((o) => (o.includes(st.key) ? o.filter((k) => k !== st.key) : [...o, st.key]))}
+                            style={{ background: 'none', border: 'none', padding: 0, marginTop: 4, color: '#2563eb', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}>
+                            {open ? 'Hide details' : `Show all ${st.rows.length} entr${st.rows.length === 1 ? 'y' : 'ies'}`}
+                          </button>
+                        ) : null}
+                        {open && (
+                          <ol style={{ listStyle: 'none', margin: '8px 0 0', padding: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                            {st.rows.map(({ h, actor, text, detail, date, time }) => (
+                              <li key={h.id} style={{ display: 'flex', gap: 10, fontSize: 12.5, color: TEXT.body, borderLeft: `2px solid ${h.document_name ? '#2563eb' : BORDER.normal}`, paddingLeft: 10 }}>
+                                <span style={{ flex: 'none', width: 130, whiteSpace: 'nowrap', color: TEXT.muted, fontVariantNumeric: 'tabular-nums' }}>{date} {time}</span>
+                                <span style={{ minWidth: 0 }}>
+                                  {actor && <strong style={{ color: TEXT.heading, fontWeight: 600 }}>{actor} </strong>}{text}
+                                  {detail && (
+                                    <details style={{ marginTop: 4, fontSize: 12, color: TEXT.muted }}>
+                                      <summary style={{ cursor: 'pointer' }}>Details</summary>
+                                      <span style={{ display: 'block', marginTop: 4, wordBreak: 'break-word' }}>{detail}</span>
+                                    </details>
+                                  )}
+                                  {h.document_name && seePoDocument && (
+                                    <>{' '}<FileViewDownload file={{ id: h.id, filename: h.document_name }} label="PO PDF" getBlob={() => p2pApi.getAuditDocumentBlob(pr.id, h.id)} /></>
+                                  )}
+                                </span>
+                              </li>
+                            ))}
+                          </ol>
+                        )}
+                      </>
+                    ) : <p style={{ fontSize: 12.5, color: TEXT.muted, margin: '2px 0 0' }}>Not reached yet</p>}
+                  </div>
+                </li>
+              )
+            })}
+          </ol>
         </div>
         </VisSection>
       )}
@@ -1428,5 +1571,40 @@ export default function MyP2PRequestDetailPage() {
         onCancel={() => setConfirmProcurementItemId(null)}
       />
     </div>
+  )
+}
+
+/** Header button to the requisition's RFQs: one RFQ opens directly, several open a short list of their numbers. */
+function RfqMenuButton({ rfqs, onOpen }: { rfqs: RFQ[]; onOpen: (r: RFQ) => void }) {
+  const [open, setOpen] = useState(false)
+  const anchor = useRef<HTMLButtonElement>(null)
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Node
+      if (!anchor.current?.contains(t) && !box.current?.contains(t)) setOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [open])
+  if (!rfqs.length) return null
+  if (rfqs.length === 1) {
+    return <button data-tour="pr-detail-open-rfq" type="button" onClick={() => onOpen(rfqs[0])} style={secondaryBtnStyle} title={`Open ${rfqs[0].rfq_number}`}>RFQ</button>
+  }
+  return (
+    <>
+      <button ref={anchor} data-tour="pr-detail-open-rfq" type="button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)} style={secondaryBtnStyle}>RFQ ({rfqs.length}) ▾</button>
+      <AnchoredPopover anchorRef={anchor} open={open} align="right" minWidth={220} boxRef={box}>
+        <div role="menu" style={{ padding: 4 }}>
+          {rfqs.map((r) => (
+            <button key={r.id} type="button" role="menuitem" onClick={() => { setOpen(false); onOpen(r) }}
+              style={{ display: 'block', width: '100%', textAlign: 'left', padding: '8px 12px', border: 'none', background: 'transparent', borderRadius: 8, cursor: 'pointer', fontSize: 13, color: TEXT.heading }}>
+              <b>{r.rfq_number}</b>{r.buyer_name ? <span style={{ color: TEXT.muted }}> · {r.buyer_name}</span> : null}
+            </button>
+          ))}
+        </div>
+      </AnchoredPopover>
+    </>
   )
 }

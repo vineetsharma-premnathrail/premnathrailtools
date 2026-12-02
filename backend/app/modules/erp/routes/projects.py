@@ -769,7 +769,7 @@ async def set_machine_lifecycle_stage(
     if old != stage and lifecycle.stage_index(stage) < lifecycle.stage_index(old):
         from app.modules.projects import workflow as pm_wf
         if not (pm_wf.is_admin(user) or bool(getattr(user, "is_partner", False))):
-            raise HTTPException(status_code=403, detail=f"Only an admin or a Partner can move machine {machine.serial_number} back from "
+            raise HTTPException(status_code=403, detail=f"Only an admin or a Director can move machine {machine.serial_number} back from "
                                                         f"{lifecycle.stage_label(old)} to {lifecycle.stage_label(stage)}.")
         if not reason:
             raise HTTPException(status_code=422, detail=f"Give a reason for moving machine {machine.serial_number} back to "
@@ -1275,10 +1275,10 @@ async def project_letter_defaults(
     Null fields mean "no default" — the dialog then uses the logged-in user."""
     _get_live_project(db, project_id, _user)
     partners = db.query(User).filter(User.is_partner.is_(True), User.is_active.is_(True)).order_by(User.name).all()
-    options = [{"name": p.name or p.email, "designation": "Partner"} for p in partners]
+    options = [{"name": p.name or p.email, "designation": "Director"} for p in partners]
     if partners:
         chosen = next((p for p in partners if p.id == _user.id), partners[0])
-        return {"signatory_name": chosen.name or chosen.email, "signatory_designation": "Partner", "source": "partner", "partners": options}
+        return {"signatory_name": chosen.name or chosen.email, "signatory_designation": "Director", "source": "partner", "partners": options}
     last = db.query(ProjectLetter).filter(
         ProjectLetter.is_deleted == False, ProjectLetter.signatory_name.isnot(None), ProjectLetter.signatory_name != ""  # noqa: E712
     ).order_by(ProjectLetter.id.desc()).first()

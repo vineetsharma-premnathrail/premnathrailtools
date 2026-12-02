@@ -96,7 +96,7 @@ def legacy_is_approver(db: Session, user: User, key: str) -> bool:
 def legacy_approver_names(db: Session, key: str) -> str:
     ids = legacy_approver_ids(db, key)
     if not ids:
-        return "nobody (no approver was named in the old Service settings) — ask an admin to send it for approval again so it goes through the Partners"
+        return "nobody (no approver was named in the old Service settings) — ask an admin to send it for approval again so it goes through the Directors"
     names = [u.name or u.email for u in db.query(User).filter(User.is_active == True, User.id.in_(ids)).all()]  # noqa: E712
     return ", ".join(names) if names else "nobody active (the people named in the old Service settings are deactivated) — ask an admin to send it for approval again"
 
@@ -268,14 +268,14 @@ register_transaction(TransactionType(
     entity_type=MACHINE_ENTITY, url="/dashboard/projects/service-projects/{id}",
     description="A newly registered machine, when Service → Settings › 'New machines need approval' is on. "
                 "Service requests can't be raised on the machine until it is approved.",
-    context_fields={"admin_ids": {"label": "Partners (was: Portal admins)", "type": "user"}},
+    context_fields={"admin_ids": {"label": "Directors (was: Portal admins)", "type": "user"}},
     # Before the engine: Service → Settings 'Machine approvers'. seed_workflow() turns a non-blank
     # old list into a 'Specific users' stage; otherwise the default names the company Partners, never
     # the admins (an admin is not an approver just because they are admin - owner, 2026-11-04). With no
     # Partner set the submit fails with "add partners in Organization › Info › Partners" instead of
     # approving without anyone. `admin_ids` stays a context field only so older stored workflows that
     # still point at it keep resolving.
-    default_stages=[StageDef("Machine approval (Partner)", "partner")],
+    default_stages=[StageDef("Machine approval (Director)", "partner")],
     require_permission=False,  # the Machines tab has no 'approve' action; the stage names the people
     on_decided=_machine_decided,
 ))
@@ -285,9 +285,9 @@ register_transaction(TransactionType(
     entity_type=SR_ENTITY, url="/dashboard/erp/service-requests/{id}",
     description="Closing a service request, when Service → Settings › 'Closing a service request needs approval' is on. "
                 "Approved = the SR closes; rejected / returned = it goes back to In Progress.",
-    context_fields={"admin_ids": {"label": "Partners (was: Portal admins)", "type": "user"}},
+    context_fields={"admin_ids": {"label": "Directors (was: Portal admins)", "type": "user"}},
     # Default names the company Partners, never the admins (owner, 2026-11-04); see the machine type above.
-    default_stages=[StageDef("SR closure approval (Partner)", "partner")],
+    default_stages=[StageDef("SR closure approval (Director)", "partner")],
     require_permission=False,
     on_decided=_sr_closure_decided,
 ))

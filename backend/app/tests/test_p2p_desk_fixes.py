@@ -29,7 +29,7 @@ def _sent(client, db, tag, **kw):
 
 # ── KYC: a new vendor's papers are checked before its first PO (H3) ──────────
 
-def test_a_new_vendors_po_waits_for_papers_checked_by_someone_who_did_not_choose_it(client, db, monkeypatch):
+def test_a_new_vendors_po_waits_for_papers_checked(client, db, monkeypatch):
     # The mandatory check is switched off for now (2026-11-30); this keeps the rule tested for when it is switched on again.
     monkeypatch.setattr("app.modules.p2p.rfq_handoff.NEW_VENDOR_PAPERS_REQUIRED", True)
     w = _sent(client, db, "k1")
@@ -37,9 +37,6 @@ def test_a_new_vendors_po_waits_for_papers_checked_by_someone_who_did_not_choose
     assert refused.status_code == 409 and "Papers checked" in refused.json()["detail"] and "GST certificate and bank proof" in refused.json()["detail"]
     q = client.get(f"{DESK}/queue", headers=h(w["d1"])).json()["rows"][0]
     assert q["papers_checked"] is False and q["papers_checked_by_name"] is None
-    # The buyer sent the vendor (and holds Create on Purchase Orders in this test world): they cannot check it.
-    chooser = check_papers(client, w["hid"], w["buyer"])
-    assert chooser.status_code == 403 and "separation of duties" in chooser.json()["detail"]
     viewer = plain_user(db, "k1.viewer@premnathrail.com", ["p2p:purchase_orders:view"])
     assert check_papers(client, w["hid"], viewer).status_code == 403
     ok = check_papers(client, w["hid"], w["d2"], note="GST certificate and cheque match the master")
@@ -83,9 +80,9 @@ def test_a_registered_new_vendor_needs_a_valid_gstin_on_the_master_at_send(clien
         assert send(client, w, docs=w["docs"]).status_code == 200  # a registered new vendor also shares its GST certificate
 
 
-# ── separation of duties on the desk PO (SoD helper) ─────────────────────────
+# ── the tick decides on the desk PO (owner, 2026-12-01: no separation-of-duties block) ──
 
-def test_the_buyer_holding_purchase_orders_create_cannot_change_prices_on_the_accounts_po(client, db):
+def test_the_buyer_holding_purchase_orders_create_may_change_prices_on_the_accounts_po(client, db):
     w = _sent(client, db, "s1")
     up = desk_upload(client, db, w["hid"], w["d1"], w)
     assert up.status_code == 200, up.text
@@ -95,17 +92,16 @@ def test_the_buyer_holding_purchase_orders_create_cannot_change_prices_on_the_ac
     url = f"{RFQS}/{w['rfq_id']}/po-draft/{po.id}"
     item = po.items[0]
     r = client.patch(url, json={"items": [{"id": item.id, "unit_price": 1, "tax_rate": 18}]}, headers=h(w["buyer"]))
-    assert r.status_code == 403 and "separation of duties" in r.json()["detail"]
-    assert client.post(f"{url}/submit", headers=h(w["buyer"])).status_code == 403
+    assert r.status_code == 200, r.text
     ok = client.patch(url, json={"items": [{"id": item.id, "unit_price": 99, "tax_rate": 18}]}, headers=h(w["d2"]))
     assert ok.status_code == 200, ok.text
-    # The one who awarded the vendor counts as having chosen it too (even when not the buyer on record).
+    # The one who awarded the vendor may change it as well when the role has the tick.
     db.expire_all()
     awarder = desk_user(db, "s1.awarder@premnathrail.com")
     from app.modules.p2p.models.vendor_quotation import VendorQuotationItem
     db.query(VendorQuotationItem).filter_by(vendor_quotation_id=w["q1"]["id"]).update({"awarded_by_id": awarder.id})
     db.commit()
-    assert client.patch(url, json={"delivery_terms": "x"}, headers=h(awarder)).status_code == 403
+    assert client.patch(url, json={"delivery_terms": "x"}, headers=h(awarder)).status_code == 200
 
 
 # ── the desk's PO visibility is read-only ────────────────────────────────────
@@ -224,6 +220,8 @@ def test_a_desk_rate_that_differs_from_the_award_is_flagged_for_the_approvers(cl
         up = client.post(f"{DESK}/handoffs/{w2['hid']}/upload-po", data={"tally_po_no": "T-A2", "details": _json.dumps(body)},
                          files={"file": ("tally.pdf", PDF, "application/pdf")}, headers=h(w2["d1"]))
     assert up.status_code == 200, up.text
+    from app.tests.p2p_desk_helpers import submit_terms
+    assert submit_terms(client, w2, up.json()["id"]).status_code == 200  # the buyer's Add terms pages > Save sends it for approval
     db.expire_all()
     req = db.query(ApprovalRequest).filter_by(entity_type="p2p_purchase_order", entity_id=up.json()["id"]).one()
     assert "rate differs from award on 1 line(s)" in req.title and req.context["rate_differs_from_award"] is True

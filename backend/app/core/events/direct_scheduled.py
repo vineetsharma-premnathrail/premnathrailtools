@@ -191,7 +191,7 @@ register_direct(
 )
 register_direct(
     "projects", "pm_milestone_overdue_escalated", "Milestone overdue, escalated",
-    "Project management (the partners)",
+    "Project management (the directors)",
     "a project milestone is more than 7 days overdue",
     default_channels=("bell", "teams"), kind="reminder",
 )

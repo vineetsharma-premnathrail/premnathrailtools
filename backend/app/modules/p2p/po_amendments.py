@@ -352,11 +352,11 @@ register_transaction(TransactionType(
     key=AMEND_KEY, module_key="p2p", subtab_key="purchase_orders", label="Purchase order amendment",
     entity_type=AMEND_ENTITY, url="/dashboard/p2p/purchase-orders/amendments/{id}",
     description="A change to a released PO (quantity, price, delivery date, added/deleted lines). Seeded from the "
-                "Purchase order workflow: the PO approvers, then any one Partner.",
+                "Purchase order workflow: the PO approvers, then any one Director.",
     # The PO's own fields too: the stages are copied from the PO workflow, so a condition there
     # (department, non-L1 award, single quotation ...) must still be valid on the amendment.
     context_fields={**_PO_CONTEXT_FIELDS, "value_change": {"label": "Value change", "type": "number"}},
-    default_stages=[StageDef("Partner (final approval)", "partner")],
+    default_stages=[StageDef("Director (final approval)", "partner")],
     require_permission=False, allow_self_approval=False, distinct_approvers=True,
     comment_required_on_approve=True,
     on_decided=_decided,

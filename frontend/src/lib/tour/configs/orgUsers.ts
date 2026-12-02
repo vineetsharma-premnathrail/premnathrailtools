@@ -35,7 +35,7 @@ const config: TourConfig = {
     {
       target: 'org-users-approval-cell',
       title: 'Approval Roles',
-      purpose: 'Special approval powers on top of module access, e.g. Director — who can approve documents that need director sign-off.',
+      purpose: 'Special approval powers on top of module access, e.g. Senior manager — who can approve documents that need senior manager sign-off.',
       why: 'Approval rights are kept separate from module access so that seeing a document never automatically means being allowed to approve it.',
     },
     {

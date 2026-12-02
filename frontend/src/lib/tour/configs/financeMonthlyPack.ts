@@ -9,7 +9,7 @@ const config: TourConfig = {
       'fin-subtab-monthly-pack',
       'Monthly Pack',
       'A one-page summary to review at month-end close.',
-      'Partners can check the month in one glance — books balanced, profit, position and who owes what — before the period is locked.',
+      'Directors can check the month in one glance — books balanced, profit, position and who owes what — before the period is locked.',
     ),
     {
       target: 'fin-rep-pack-month',

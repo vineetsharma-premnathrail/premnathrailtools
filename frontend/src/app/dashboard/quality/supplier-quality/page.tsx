@@ -109,7 +109,7 @@ export default function SupplierQualityPage() {
         <p style={{ fontSize: 12.5, color: TEXT.muted, margin: '0 0 12px' }}>
           Monthly score = quality {meta.limits.weights.quality}% (accepted ÷ received) + delivery {meta.limits.weights.delivery}% (GRN on/before PO date)
           + NCR {meta.limits.weights.ncr}% (100 − {meta.ncr_points.minor}/{meta.ncr_points.major}/{meta.ncr_points.critical} per minor/major/critical NCR).
-          Below {meta.limits.watch_below} → On watch (tightened sampling + vendor CAPA); below {meta.limits.block_below} → Blocked after a Partner approves.
+          Below {meta.limits.watch_below} → On watch (tightened sampling + vendor CAPA); below {meta.limits.block_below} → Blocked after a Director approves.
         </p>
       )}
       <div style={{ display: 'flex', gap: 6, marginBottom: 14, flexWrap: 'wrap' }}>
@@ -122,7 +122,7 @@ export default function SupplierQualityPage() {
       {tab === 'vendors' && (
         <div style={tableWrapStyle}>
           <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 900 }}>
-            <thead><tr>{['Vendor', 'Items', 'Trial', 'Approved', 'On watch', 'Blocked', 'Waiting for Partner', 'Last score', 'Vendor CAPA'].map((h, i) => <th key={h} style={thStyle}>{h}{i === 0 && <RowCount count={vendors.length} />}</th>)}</tr></thead>
+            <thead><tr>{['Vendor', 'Items', 'Trial', 'Approved', 'On watch', 'Blocked', 'Waiting for Director', 'Last score', 'Vendor CAPA'].map((h, i) => <th key={h} style={thStyle}>{h}{i === 0 && <RowCount count={vendors.length} />}</th>)}</tr></thead>
             <tbody>
               {vendors.length === 0 ? (
                 <tr><td colSpan={9} style={{ ...tdStyle, textAlign: 'center', color: TEXT.muted }}>No vendors yet — vendors are added automatically when they first supply an inspection-controlled item.</td></tr>
@@ -153,7 +153,7 @@ export default function SupplierQualityPage() {
               {Object.entries(AVL_STATUS_LABELS).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
             </Select>
             <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer' }}>
-              <input type="checkbox" checked={pendingOnly} onChange={(e) => setPendingOnly(e.target.checked)} /> Waiting for a Partner
+              <input type="checkbox" checked={pendingOnly} onChange={(e) => setPendingOnly(e.target.checked)} /> Waiting for a Director
             </label>
           </div>
           <div style={tableWrapStyle}>
@@ -171,7 +171,7 @@ export default function SupplierQualityPage() {
                     <td style={tdStyle}>{a.consecutive_accepted}</td>
                     <td style={tdStyle}>{a.last_score != null ? `${score(a.last_score)} (${a.last_rated_period})` : '—'}</td>
                     <td style={{ ...tdStyle, color: a.expired ? '#DC2626' : undefined }}>{fmtDate(a.valid_until)}{a.expired ? ' · re-evaluate' : ''}</td>
-                    <td style={tdStyle}>{a.pending_action ? `${a.pending_action} (Partner)` : '—'}</td>
+                    <td style={tdStyle}>{a.pending_action ? `${a.pending_action} (Director)` : '—'}</td>
                   </tr>
                 ))}
               </tbody>

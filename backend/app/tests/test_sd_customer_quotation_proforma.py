@@ -119,13 +119,13 @@ def test_discount_and_value_escalate_to_director_and_partner(client, db):
     q = _quote(client, inq, owner, discount=15, discount_type="percent")
     _act(client, inq, q, "submit", owner)
     req = engine.latest_request(db, qs.APPROVAL_ENTITY, q["id"])
-    assert [s.stage_name for s in req.steps] == ["BD Head", "Director"]
+    assert [s.stage_name for s in req.steps] == ["BD Head", "Senior manager"]
 
     big = _quote(client, inq, owner, items=[{**ITEM, "unit_price": 30000000}])
     r = _act(client, inq, big, "submit", owner)
     assert r.status_code == 200, r.text
     req = engine.latest_request(db, qs.APPROVAL_ENTITY, big["id"])
-    assert [s.stage_name for s in req.steps] == ["BD Head", "Director", "Partner"]
+    assert [s.stage_name for s in req.steps] == ["BD Head", "Senior manager", "Director"]
     for u in (head, director, partner):
         assert _act(client, inq, big, "approve", u).status_code == 200
     assert db.get(Quotation, big["id"]).status == "approved"

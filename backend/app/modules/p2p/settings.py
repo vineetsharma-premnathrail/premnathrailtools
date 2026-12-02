@@ -5,34 +5,19 @@ Who approves requisitions and POs is no longer a Procurement setting
 "Purchase order" in Organization › Approval Workflows (app/modules/p2p/approvals.py),
 seeded from the old `pr_approvers` / `po_approvers` values, which stay in
 module_settings only as the seed source and are no longer shown or edited here.
-What remains: the company's standard terms & conditions (printed on POs) and
-RFQ by email. Removed 2026-11-14 (owner): the approval-chain preview card, the
+What remains: RFQ by email, the Accounts users and the PO signature. Removed
+2026-12-02 (owner): "Company terms & conditions" and "PO terms pages" (the PO terms
+pages now start from the standard text in p2p/po_terms.py). Removed 2026-11-14 (owner): the approval-chain preview card, the
 notification rules (who is told is Organization › Roles › Notifications) and the
 invoice match tolerances (moved to Finance › Settings, accounts/settings.py)."""
 from app.core.settings_framework import ModuleSettingsDef, SettingSpec, register_module_settings, get_setting as _get
 
 P2P_SETTING_GROUPS = {
-    "terms": "Company terms & conditions",
     "rfq": "RFQ by email",
     "purchase_orders": "Purchase Orders (Accounts)",
 }
 
-# The company's standing PO Declaration (official Tally PO) — the default for
-# "Standard terms & conditions", printed as the numbered Declaration on every PO.
-DEFAULT_COMPANY_TERMS = [
-    "Please quote the Purchase Order (P.O.) number on all communications, invoices and any other correspondence in connection with this order.",
-    "Payment will be made after 45 days from the date of receipt of supplies unless otherwise specified.",
-    "Supplies received as per the P.O. are subject to acceptance of the goods upon approval and inspection.",
-    "Advance payment received from the Company should be mentioned on the bills, giving details such as cheque no., date and amount.",
-    "Goods are to be delivered within the time specified in the P.O. Failure to deliver within the specified time may lead to "
-    "cancellation of the order and/or purchase of the unfulfilled quantity at the supplier's cost.",
-    "Any litigation arising out of or in connection with this order shall be subject to HARYANA Jurisdiction only.",
-]
-
 _SPECS = [
-    SettingSpec("company_terms", "terms", "Standard terms & conditions", "longtext", "\n".join(DEFAULT_COMPANY_TERMS),
-                help="Write one clause per line. Printed on every new PO (a vendor's own terms are used on the RFQ only, never on the PO). "
-                     "Not entered on the RFQ."),
     SettingSpec("rfq_quote_days", "rfq", "Days vendors get to quote", "int", 3, min=1, max=60,
                 help="The default quote-by date on a new RFQ: today + this many days (the buyer can change it per RFQ). "
                      "Shown in the RFQ email."),
@@ -56,11 +41,11 @@ _SPECS = [
     # module_settings rows are no longer read.
 ]
 
-# The two terms pages added behind every Tally PO (p2p/po_terms.py, owner 2026-12-01).
-from app.modules.p2p.po_terms import GROUP as _PO_TERMS_GROUP, GROUP_LABEL as _PO_TERMS_LABEL, setting_specs as _po_terms_specs  # noqa: E402
+# The approving Partner's signature stamped on the Tally PO (p2p/po_signature.py, owner 2026-12-01).
+from app.modules.p2p.po_signature import GROUP as _PO_SIGN_GROUP, GROUP_LABEL as _PO_SIGN_LABEL, setting_specs as _po_sign_specs  # noqa: E402
 
-P2P_SETTING_GROUPS[_PO_TERMS_GROUP] = _PO_TERMS_LABEL
-_SPECS += _po_terms_specs()
+P2P_SETTING_GROUPS[_PO_SIGN_GROUP] = _PO_SIGN_LABEL
+_SPECS += _po_sign_specs()
 
 register_module_settings(ModuleSettingsDef(
     module_key="p2p", label="Procurement",

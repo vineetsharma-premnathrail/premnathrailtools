@@ -11,9 +11,9 @@ register_features(
         "view": "view", "edit": "edit",
     }, "The Legal & Registration and Tax Configuration tabs of Company Info (CIN, PAN, TAN, GSTIN, "
        "registrations, capital, tax set-up). Without View they are blanked for this role."),
-    _feature("partners", "Partners", "subtab", {
+    _feature("partners", "Directors", "subtab", {
         "view": "view", "edit": "edit",
-    }, "The Partners tab of Company Info — who is a Partner (the top approval level). Edit changes the list "
+    }, "The Directors tab of Company Info — who is a Director (the top approval level). Edit changes the list "
        "(nobody but an admin can add or remove themselves)."),
     _feature("financial_years", "Financial Year", "subtab", {
         "view": "view", "edit": "edit",

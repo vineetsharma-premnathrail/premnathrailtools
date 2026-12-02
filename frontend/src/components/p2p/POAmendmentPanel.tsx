@@ -179,7 +179,7 @@ function AmendDialog({ ctx, onClose, onDone }: { ctx: AmendmentContext; onClose:
 
   return (
     <FormSheet icon="edit" title={`Amend PO ${ctx.po_number} — Amendment ${ctx.amendment_no + 1}`}
-      subtitle={`Nothing changes on the PO until the amendment is approved (PO approvers, then any one Partner). The revised Word PO is then reissued as "Amendment ${ctx.amendment_no + 1}".`}
+      subtitle={`Nothing changes on the PO until the amendment is approved (PO approvers, then any one Director). The revised Word PO is then reissued as "Amendment ${ctx.amendment_no + 1}".`}
       onClose={close} busy={busy}
       footer={<>
         <button type="button" onClick={close} disabled={busy} style={sheetBtn('secondary', SHEET.INK, busy)}>Cancel</button>
@@ -248,7 +248,7 @@ function AmendDialog({ ctx, onClose, onDone }: { ctx: AmendmentContext; onClose:
         }
       />
       <ConfirmDialog open={confirm} title="Send this amendment for approval?"
-        message={`PO ${ctx.po_number} value ${rupees(ctx.total_value)} → ${rupees(newTotal)}. The PO approvers, then any one Partner, approve it; only then is the PO changed.`}
+        message={`PO ${ctx.po_number} value ${rupees(ctx.total_value)} → ${rupees(newTotal)}. The PO approvers, then any one Director, approve it; only then is the PO changed.`}
         onConfirm={submit} onCancel={() => setConfirm(false)} />
     </FormSheet>
   )

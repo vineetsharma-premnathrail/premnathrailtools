@@ -63,9 +63,9 @@ register_features(
              "The side-by-side quotation comparison and its Excel export."),
     _feature("award", "Award / split award", "action", {"view": "view", "edit": "edit"},
              "Select the winning vendor quotation, or award lines to several vendors."),
-    _feature("send_to_accounts", "Send to Accounts", "action", {"view": "view", "edit": "edit"},
+    _feature("send_to_accounts", "Send to Accounts for PO", "action", {"view": "view", "edit": "edit"},
              "Send the awarded vendors of an RFQ to Accounts with the vendor's files, and take awards back before that."),
-    _feature("reopen", "Ask to reopen after Send to Accounts", "action", {"view": "view", "create": "edit"},
+    _feature("reopen", "Ask to reopen after Send to Accounts for PO", "action", {"view": "view", "create": "edit"},
              "Ask to take a vendor back from Accounts (its PO is cancelled if nothing was received or billed). "
              "Needs an Accounts user (Procurement > Settings) and the RFQ's buyer to approve."),
     _feature("prices", "Prices & rates", "sensitive", {"view": "view"}, _PRICES_HINT),

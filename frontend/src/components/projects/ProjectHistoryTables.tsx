@@ -236,7 +236,7 @@ export function PurchasesHistory({ load, reloadKey }: TabProps<PurchaseRow>) {
                       <div key={po.id}>
                         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px 14px', fontSize: 12.5 }}>
                           <span style={{ fontSize: 11, fontWeight: 700, color: '#a8a29e', textTransform: 'uppercase' }}>PO</span>
-                          {linkOr(linkPo, () => recordPath('/dashboard/p2p/purchase-orders', po), po.po_number)}
+                          {linkOr(linkPo, () => recordPath('/dashboard/p2p/purchase-orders/open', po), po.po_number)}
                           <span>{po.vendor_name || '—'}</span>
                           <span style={{ color: '#78716c' }}>{formatDate(po.po_date)}</span>
                           <span style={{ fontVariantNumeric: 'tabular-nums' }}>{inr(po.total_amount)}</span>

@@ -77,7 +77,7 @@ def _setup(client, db):
     db.add_all([ModuleSetting(module_key="p2p", key="pr_approvers", value=[pr_a.id, pr_b.id]),
                 ModuleSetting(module_key="p2p", key="po_approvers", value=[po_a.id])])
     db.commit()
-    r = client.put("/api/v1/p2p/settings", json={"values": {"company_terms": "Prices firm till delivery.\nGST extra."}},
+    r = client.put("/api/v1/p2p/settings", json={"values": {"rfq_quote_days": 5}},
                    headers=_h(admin))
     assert r.status_code == 200, r.text
     return {"admin": admin, "pr": [pr_a, pr_b], "po": [po_a], "partners": [partner1, partner2]}
@@ -212,7 +212,7 @@ def test_upload_po_vendor_choice_and_word_document(client, db):
                           fulfillment_status="sent_to_procurement", buyer_id=buyer.id)
     db.add(line)
     db.flush()
-    # Company terms come from Procurement → Settings (default text here), not from the RFQ.
+    # No company terms setting any more (2026-12-02): the PO record keeps only the RFQ's late delivery clause.
     rfq = RFQ(rfq_number="RFQ-2026-9001", p2p_request_id=pr.id, status="locked", buyer_id=buyer.id, created_by_id=buyer.id,
               late_delivery_clause="0.5% per week of delay, max 10%")
     db.add(rfq)
@@ -234,8 +234,8 @@ def test_upload_po_vendor_choice_and_word_document(client, db):
     assert r.status_code == 200, r.text
     po = r.json()
     assert po["vendor_name"] == "Fast Seals" and po["vendor_id"] == v2.id
-    # The vendor's own terms are for the RFQ email only; the PO carries the company terms.
-    assert "Ex-works Pune" not in (po["terms_conditions"] or "") and "quote the Purchase Order" in (po["terms_conditions"] or "")
+    # The vendor's own terms are for the RFQ email only; no company terms are copied onto the PO.
+    assert "Ex-works Pune" not in (po["terms_conditions"] or "") and "quote the Purchase Order" not in (po["terms_conditions"] or "")
     assert "Late delivery clause:\n0.5% per week of delay, max 10%" in po["terms_conditions"]
     # PO lines are the PR's own lines, priced from the Tally PO (never free-typed).
     assert [(i["item_name"], i["unit_price"], i["price_source"]) for i in po["items"]] == [("O-ring", 50, "manual")]

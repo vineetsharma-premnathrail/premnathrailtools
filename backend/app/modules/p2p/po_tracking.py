@@ -9,6 +9,8 @@ states the backend really has, never an invented one:
     awaiting_po      a vendor sent to Accounts that has no PO yet (not a PO: a row of its own, kind "awaiting_po")
     draft            being prepared by Purchase / Accounts
     returned         the approvers sent the PO back for changes (it is a draft again)
+    buyer_terms      Accounts uploaded the Tally PO; the buyer adds the two terms pages and sends it for approval
+    reupload         the approvers found a mistake in the Tally PO itself: Accounts upload a corrected one
     in_approval      sent for approval, final approval not given yet
     approved         Accounts PO with its final approval, not yet sent to the store
                      ("Move to GRN" pending) — nothing can be received yet
@@ -48,6 +50,8 @@ STAGES: dict[str, str] = {
     "awaiting_po": "Awaiting PO (with Accounts)",
     "draft": "Draft",
     "returned": "Returned for changes",
+    "buyer_terms": "Waiting for buyer's terms",
+    "reupload": "Returned - Accounts to upload a corrected Tally PO",
     "in_approval": "In approval",
     "approved": "Approved - not yet sent to store",
     "with_vendor": "With vendor",
@@ -71,17 +75,23 @@ _CHUNK = 500
 
 
 def stage_of(po_status: str, released: bool, pr_status: str | None, *, store_pending: bool = False,
-             closed: bool = False, short: bool = False, approval: str | None = None) -> str:
+             closed: bool = False, short: bool = False, approval: str | None = None, waiting_on: str | None = None) -> str:
     """The tracking stage from the PO's status, whether it is released and its
     requisition's status.
 
     store_pending: an Accounts PO (store_release_required) that is approved but not yet moved to the store.
     closed / short: Accounts closed the PO (closed_at set); short = it was closed with a written-off balance.
     approval: status of the PO's latest approval request - a cancelled PO whose approval was rejected is "rejected", a draft PO whose
-    approval was returned is "returned"; None / anything else leaves them "cancelled" / "draft"."""
+    approval was returned is "returned"; None / anything else leaves them "cancelled" / "draft".
+    waiting_on: a draft PO that Accounts uploaded waits for 'buyer_terms' (the buyer adds the terms pages) or 'accounts_reupload'
+    (the Tally PO itself was returned as wrong); it is read before "returned"."""
     if po_status == "cancelled":
         return "rejected" if approval == "rejected" else "cancelled"
     if po_status == "draft":
+        if waiting_on == "buyer_terms":
+            return "buyer_terms"
+        if waiting_on == "accounts_reupload":
+            return "reupload"
         return "returned" if approval == "returned" else "draft"
     if not released:
         return "in_approval"
@@ -162,7 +172,8 @@ def load_infos(db: Session, pos: list[P2PPurchaseOrder]) -> dict[int, PoInfo]:
         store_pending = bool(po.store_release_required and po.released_to_store_at is None)
         out[po.id] = PoInfo(po, pr, released, stage_of(
             po.status, released, pr.status if pr else None, store_pending=store_pending,
-            closed=po.closed_at is not None, short=po.id in short_ids, approval=approvals.get(po.id)),
+            closed=po.closed_at is not None, short=po.id in short_ids, approval=approvals.get(po.id),
+            waiting_on=getattr(po, "waiting_on", None)),
             approvals.get(po.id))
     return out
 

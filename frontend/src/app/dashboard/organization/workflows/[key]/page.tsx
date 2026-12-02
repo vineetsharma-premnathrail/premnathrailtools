@@ -48,17 +48,17 @@ const overAmount = (amount: number) => [{ field: 'amount', op: 'gt', value: amou
 const TEMPLATES: Template[] = [
   { id: 'dept', label: 'Department head', help: 'One check by the requester’s department head; escalates to their manager after 48 h.',
     stages: () => [stage('Department head', 'department_head', esc(48, 'approver_manager'))] },
-  { id: 'dept_partner', label: 'Department head, then a Partner above an amount', needsAmount: true,
-    help: 'Every document: department head. Above the amount: also any one Partner.',
-    stages: (a) => [stage('Department head', 'department_head', esc(48, 'approver_manager')), stage('Partner (final approval)', 'partner', { conditions: overAmount(a) })] },
-  { id: 'purchase_partner', label: 'Purchase head, then a Partner above an amount', needsAmount: true,
-    help: 'Every document: anyone flagged Purchase head. Above the amount: also any one Partner. Purchase head escalates to the Partners after 48 h.',
-    stages: (a) => [stage('Purchase head', 'user_flag', { rule_config: { flag: 'is_purchase_head' }, ...esc(48, 'partner') }), stage('Partner (final approval)', 'partner', { conditions: overAmount(a) })] },
+  { id: 'dept_partner', label: 'Department head, then a Director above an amount', needsAmount: true,
+    help: 'Every document: department head. Above the amount: also any one Director.',
+    stages: (a) => [stage('Department head', 'department_head', esc(48, 'approver_manager')), stage('Director (final approval)', 'partner', { conditions: overAmount(a) })] },
+  { id: 'purchase_partner', label: 'Purchase head, then a Director above an amount', needsAmount: true,
+    help: 'Every document: anyone flagged Purchase head. Above the amount: also any one Director. Purchase head escalates to the Directors after 48 h.',
+    stages: (a) => [stage('Purchase head', 'user_flag', { rule_config: { flag: 'is_purchase_head' }, ...esc(48, 'partner') }), stage('Director (final approval)', 'partner', { conditions: overAmount(a) })] },
   { id: 'manager_dept', label: 'Reporting manager, then department head',
     help: 'Two checks on every document: the requester’s manager, then their department head.',
     stages: () => [stage('Reporting manager', 'reporting_manager', esc(48, 'department_head')), stage('Department head', 'department_head', esc(48, 'partner'))] },
-  { id: 'partner', label: 'Any one Partner', help: 'A single final approval by any Partner.',
-    stages: () => [stage('Partner (final approval)', 'partner')] },
+  { id: 'partner', label: 'Any one Director', help: 'A single final approval by any Director.',
+    stages: () => [stage('Director (final approval)', 'partner')] },
 ]
 
 type Preview = { sequence: number; name: string; approval_mode: string; approvers: { id: number; name: string }[]; problem?: string | null; skipped: boolean }[]
@@ -292,7 +292,7 @@ export default function WorkflowEditorPage() {
     setAskTemplate(false)
     if (!wf || !template) return
     const amount = Number(tplAmount)
-    if (template.needsAmount && !(amount > 0)) { setError('Enter the amount (₹) above which the Partner stage applies, e.g. 1000000 for ₹10 lakh.'); return }
+    if (template.needsAmount && !(amount > 0)) { setError('Enter the amount (₹) above which the Director stage applies, e.g. 1000000 for ₹10 lakh.'); return }
     const stages = template.stages(amount)
     // Several stages → each a separate person; four-eyes always on in templates.
     setWf({ ...wf, is_active: true, stages, allow_self_approval: false, distinct_approvers: stages.length > 1 ? true : wf.distinct_approvers })
@@ -352,8 +352,8 @@ export default function WorkflowEditorPage() {
       case 'reporting_manager': return { who: 'the requester’s reporting manager', single: true }
       case 'department_head': return { who: 'the requester’s department head', single: false }
       case 'plant_head': return { who: 'the plant head', single: true }
-      case 'partner': return { who: 'the Partners', single: false }
-      case 'director': return { who: 'the Directors', single: false }
+      case 'partner': return { who: 'the Directors', single: false }
+      case 'director': return { who: 'the Senior managers', single: false }
       case 'user_flag': return { who: `everyone flagged “${meta?.approver_flags[cfg.flag || ''] || 'an approval flag'}”`, single: false }
       case 'specific_users': return { who: (cfg.user_ids || []).map(userName).join(', ') || 'the named users (none picked yet)', single: (cfg.user_ids || []).length === 1 }
       case 'role': return { who: `holders of the role “${meta?.roles.find((r) => r.id === cfg.role_id)?.name || 'not picked yet'}”`, single: false }
@@ -365,7 +365,7 @@ export default function WorkflowEditorPage() {
   const escPlain = (s: ApprovalStageDef) => {
     if (!s.escalate_after_hours) return ''
     const to = s.escalation_rule === 'specific_users' ? (s.escalation_config.user_ids || []).map(userName).join(', ') || 'the picked users'
-      : ({ approver_manager: 'the late approver’s reporting manager', department_head: 'the requester’s department head', partner: 'any Partner', director: 'any Director' } as Record<string, string>)[s.escalation_rule || ''] || 'the escalation contact'
+      : ({ approver_manager: 'the late approver’s reporting manager', department_head: 'the requester’s department head', partner: 'any Director', director: 'any Senior manager' } as Record<string, string>)[s.escalation_rule || ''] || 'the escalation contact'
     return ` If nobody decides within ${s.escalate_after_hours} hours, ${to} can decide it too.`
   }
   const summary: string[] = !wf || !type ? [] : !wf.is_active
@@ -514,7 +514,7 @@ export default function WorkflowEditorPage() {
               </div>
               {template?.needsAmount && (
                 <div style={{ flex: '0 1 170px', minWidth: 150 }}>
-                  <Field label="Partner above (₹)"><input type="number" min={1} style={inputStyle} value={tplAmount} onChange={(e) => setTplAmount(e.target.value)} /></Field>
+                  <Field label="Director above (₹)"><input type="number" min={1} style={inputStyle} value={tplAmount} onChange={(e) => setTplAmount(e.target.value)} /></Field>
                 </div>
               )}
               <button type="button" style={sheetBtn('secondary', undefined, !template)} disabled={!template} onClick={() => setAskTemplate(true)}><SheetIcon name="doc" size={15} />Apply template</button>

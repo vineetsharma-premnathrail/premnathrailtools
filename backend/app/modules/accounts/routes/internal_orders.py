@@ -166,9 +166,9 @@ def _reopen_decided(db: Session, req, outcome: str, actor: User) -> None:
 register_transaction(TransactionType(
     key=KEY_IO_REOPEN, module_key="accounts", subtab_key="internal_orders", label="Reopen closed internal order",
     entity_type=ET_INTERNAL_ORDER, url="/dashboard/finance/masters",
-    description="A closed internal order takes postings again only after a Partner approves reopening it.",
+    description="A closed internal order takes postings again only after a Director approves reopening it.",
     context_fields={"reason": {"label": "Reason", "type": "text"}},
-    default_stages=[StageDef("Partner", "partner")],
+    default_stages=[StageDef("Director", "partner")],
     require_permission=False, allow_self_approval=True, distinct_approvers=False, on_decided=_reopen_decided,
 ))
 
@@ -196,7 +196,7 @@ async def change_internal_order_status(
     reason = (payload.reason or "").strip()
     if io.status == "closed":
         if not reason:
-            raise HTTPException(status_code=400, detail="Give the reason for reopening a closed order — it goes to the Partner who approves it and on the audit trail.")
+            raise HTTPException(status_code=400, detail="Give the reason for reopening a closed order — it goes to the Director who approves it and on the audit trail.")
         req = engine.submit(db, KEY_IO_REOPEN, entity_id=io.id, requester=user, title=f"Reopen internal order {io.code}",
                             reference=io.code, amount=io.budgeted_amount, context={"reason": reason})
         if req.status == "pending" and engine.can_act_on_entity(db, user, ET_INTERNAL_ORDER, io.id):

@@ -32,14 +32,14 @@ function Swatch({ hex }: { hex: string }) {
   )
 }
 
-const TABS = ['Basic', 'Address', 'Legal & Registration', 'Tax Configuration', 'Partners', 'Contacts', 'Financial Year', 'Branding', 'Documents', 'Defaults & Controls'] as const
+const TABS = ['Basic', 'Address', 'Legal & Registration', 'Tax Configuration', 'Directors', 'Contacts', 'Financial Year', 'Branding', 'Documents', 'Defaults & Controls'] as const
 
 const TAB_TOUR_IDS: Record<typeof TABS[number], string> = {
   'Basic': 'org-info-tab-basic',
   'Address': 'org-info-tab-address',
   'Legal & Registration': 'org-info-tab-legal',
   'Tax Configuration': 'org-info-tab-tax',
-  'Partners': 'org-info-tab-partners',
+  'Directors': 'org-info-tab-partners',
   'Contacts': 'org-info-tab-contacts',
   'Financial Year': 'org-info-tab-fy',
   'Branding': 'org-info-tab-branding',
@@ -56,7 +56,7 @@ export default function OrganizationInfoPage() {
   const seeFy = canFeature('organization', 'info', 'financial_years', 'view')
   const seeDocs = canFeature('organization', 'info', 'documents', 'view')
   const seeTab = (t: typeof TABS[number]) => (t === 'Legal & Registration' || t === 'Tax Configuration' ? seeStatutory
-    : t === 'Partners' ? canFeature('organization', 'info', 'partners', 'view')
+    : t === 'Directors' ? canFeature('organization', 'info', 'partners', 'view')
       : t === 'Financial Year' ? seeFy : t === 'Documents' ? seeDocs : true)
   const [company, setCompany] = useState<Company | null>(null)
   const [addresses, setAddresses] = useState<CompanyAddress[]>([])
@@ -283,7 +283,7 @@ export default function OrganizationInfoPage() {
             </div>
           )}
 
-          {tab === 'Partners' && seeTab('Partners') && <CompanyPartnersPanel sectionStyle={{ paddingTop: 14 }} />}
+          {tab === 'Directors' && seeTab('Directors') && <CompanyPartnersPanel sectionStyle={{ paddingTop: 14 }} />}
 
           {tab === 'Contacts' && (
             <div data-tour="org-info-contacts-panel" style={{ paddingTop: 8 }}>

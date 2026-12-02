@@ -87,7 +87,7 @@ def requires_cost_object(posting_type: str, voucher_type: str | None) -> bool:
 def check_internal_order_postable(io: InternalOrder, posting_date: date, where: str) -> None:
     if io.status not in IO_POSTABLE_STATUSES:
         how = ("set it back to In progress under Finance › Masters › Internal Orders" if io.status == "completed"
-               else "a closed order is reopened only with a Partner's approval (Finance › Masters › Internal Orders › Reopen)")
+               else "a closed order is reopened only with a Director's approval (Finance › Masters › Internal Orders › Reopen)")
         raise ValueError(
             f"{where}: internal order {_io_label(io)} is {IO_STATUS_LABELS.get(io.status, io.status)} — no new postings "
             f"are allowed on it. Post to another order, or {how}."

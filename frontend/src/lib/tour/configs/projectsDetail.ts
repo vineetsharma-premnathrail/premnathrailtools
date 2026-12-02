@@ -50,7 +50,7 @@ const config: TourConfig = {
     {
       target: 'pm-ov-stage',
       title: 'Stage',
-      purpose: 'Where the project stands in its life. The project manager or management moves it forward (Move to next stage, or pick a later stage). Only an admin or Partner can move it back, and must give a reason. When every unit is dispatched it moves to Dispatched by itself.',
+      purpose: 'Where the project stands in its life. The project manager or management moves it forward (Move to next stage, or pick a later stage). Only an admin or Director can move it back, and must give a reason. When every unit is dispatched it moves to Dispatched by itself.',
       why: 'Everyone sees at a glance how far the project has got, from design to delivery.',
     },
     {

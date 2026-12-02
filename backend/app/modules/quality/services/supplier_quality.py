@@ -151,7 +151,7 @@ def approve(db: Session, avl: QualityApprovedVendor, *, remarks: str | None, use
         raise SupplierError("Only a Quality head can approve a vendor.", 403)
     if avl.status != "trial":
         raise SupplierError(f"{avl.vendor_name} is '{QUALITY_AVL_STATUS_LABELS[avl.status]}' for this item — only a Trial "
-                            "vendor is approved this way (On watch returns to Approved through its monthly rating; Blocked needs a Partner).")
+                            "vendor is approved this way (On watch returns to Approved through its monthly rating; Blocked needs a Director).")
     item = db.query(StoreItem).filter(StoreItem.id == avl.item_id).first()
     from app.modules.quality.services import first_article
     if item and first_article.applies(db, item, "incoming"):
@@ -241,7 +241,7 @@ def request_block(db: Session, avl: QualityApprovedVendor, *, reason: str | None
     if action == "unblock" and avl.status != "blocked":
         raise SupplierError("Only a blocked vendor can be unblocked.")
     if avl.pending_action:
-        raise SupplierError(f"A {avl.pending_action} request is already waiting for a Partner.")
+        raise SupplierError(f"A {avl.pending_action} request is already waiting for a Director.")
     if not (reason or "").strip():
         raise SupplierError(f"Give the reason for the {action}.", 422)
     avl.pending_action = action
@@ -272,7 +272,7 @@ def decide_pending(db: Session, avl: QualityApprovedVendor, *, approve: bool, re
     """Old 'Partner decision' endpoint: decides the engine request when there
     is one; requests raised before the engine finish on the legacy rule."""
     if not avl.pending_action:
-        raise SupplierError("Nothing is waiting for a Partner's decision on this vendor.")
+        raise SupplierError("Nothing is waiting for a Director's decision on this vendor.")
     from app.modules.organization.services import approval_engine as engine
     from app.modules.quality.services.authz import AVL_ENTITY, pending_request
     req = pending_request(db, AVL_ENTITY, avl.id)
@@ -280,7 +280,7 @@ def decide_pending(db: Session, avl: QualityApprovedVendor, *, approve: bool, re
         engine.decide(db, req.id, user, "approve" if approve else "reject", remarks)
         return avl
     if not access.is_partner(user):
-        raise SupplierError("Blocking / unblocking a vendor is a Partner's decision (Company Info → Partners).", 403)
+        raise SupplierError("Blocking / unblocking a vendor is a Director's decision (Company Info → Directors).", 403)
     note = (remarks or "").strip() or None
     if not approve and not note:
         raise SupplierError("Give the reason for rejecting the request.", 422)
@@ -392,7 +392,7 @@ def blocked_problem(db: Session, item_id: int, vendor_name: str | None) -> str |
         return None
     item_name = db.query(StoreItem.item_name).filter(StoreItem.id == item_id).scalar() or "this item"
     return (f"{avl.vendor_name} is BLOCKED for {item_name} (approved vendor list: {avl.status_reason or 'quality rating'}). "
-            "Material from a blocked vendor can't be accepted — reject the lot (return to vendor), or a Partner must first "
+            "Material from a blocked vendor can't be accepted — reject the lot (return to vendor), or a Director must first "
             "unblock the vendor in Quality → Supplier Quality.")
 
 
@@ -412,7 +412,7 @@ def ensure_po_allowed(db: Session, vendor_name: str | None, item_ids: list[int |
         raise SupplierError(
             f"{rows[0][0].vendor_name} is BLOCKED by Quality for: {', '.join(sorted(n for _, n in rows))}. A purchase order "
             "for these items can't go to this vendor — choose another (approved) vendor, or ask Quality to get the vendor "
-            "unblocked by a Partner (Quality → Supplier Quality).")
+            "unblocked by a Director (Quality → Supplier Quality).")
 
 
 # ---------------------------------------------------------------------------
@@ -555,7 +555,7 @@ def _escalate(db: Session, card: QualitySupplierScorecard, user_id: int | None) 
                                   user=None, action="block")
         title = "Vendor Rating Below Limit"
         msg = (f"{card.vendor_name}: {reason} — "
-               + ("below the Blocked limit; a Partner must approve the block." if band == "blocked" else "now On watch.")
+               + ("below the Blocked limit; a Director must approve the block." if band == "blocked" else "now On watch.")
                + f" Tightened sampling on its lots; vendor CAPA {capa.capa_number}.")
         for uid in {u.id for u in access.quality_heads(db) + access.purchase_contacts(db)}:
             if uid != user_id:

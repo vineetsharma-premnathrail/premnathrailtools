@@ -185,7 +185,7 @@ def test_new_machine_default_workflow_asks_the_partner_and_fails_clearly_without
     # No Partner and no stored workflow: a real reason, not an admin approving or a silent bypass.
     r = client.post(f"{API}/projects", json={"serial_number": "SN-DEF-1"}, headers=h(creator))
     assert r.status_code == 422, r.text
-    assert "Partner" in r.json()["detail"]
+    assert "Director" in r.json()["detail"]
     partner = make_user(db, "svc_partner7@premnathrail.com")
     partner.is_partner = True
     db.commit()

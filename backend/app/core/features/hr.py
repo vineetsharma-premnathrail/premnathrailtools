@@ -53,7 +53,7 @@ register_features(
     _feature("punches", "Biometric punches", "subtab", {"view": "view", "import": "import"},
              "Raw biometric punch log: see punches, import a punch file and evaluate punches into attendance (import)."),
     _feature("periods", "Payroll periods", "subtab", {"view": "view", "create": "export", "cancel": "view", "export": "export"},
-             "Lock a month's attendance for the ADP payroll cut-off (create), unlock it (cancel — Partners only, with a reason) "
+             "Lock a month's attendance for the ADP payroll cut-off (create), unlock it (cancel — Directors only, with a reason) "
              "and download the ADP export of a locked month (export)."),
     _feature("time_evaluation", "Time evaluation page", "subtab", {"view": "view"},
              "The Time evaluation & overtime page (link on Attendance): worked hours per employee and month and the "

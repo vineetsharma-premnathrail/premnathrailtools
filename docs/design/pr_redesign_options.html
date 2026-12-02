@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PR List Redesign</title>
+<style>
+:root{
+  --brand:#FF7A45;--brand-d:#E85A1F;--brand-soft:#FFF4EE;
+  --ink:#0F172A;--text:#1E293B;--muted:#64748B;--faint:#94A3B8;
+  --line:#E5E7EB;--row:#F8FAFC;--bg:#F6F7F9;
+  --red:#DC2626;--amber:#B45309;--green:#15803D;--blue:#1D4ED8;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);font-family:"Segoe UI",Inter,system-ui,sans-serif;font-size:14px;color:var(--text)}
+.wrap{max-width:1180px;margin:0 auto;padding:16px}
+/* module tabs above the header */
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);align-items:center}
+.tabs a{padding:10px 14px;color:var(--muted);text-decoration:none;font-weight:600;font-size:13px;border-bottom:2px solid transparent}
+.tabs a.on{color:var(--brand-d);border-color:var(--brand)}
+.tabs .sp{flex:1}
+.ib{width:34px;height:34px;border:1px solid var(--line);border-radius:8px;background:#fff;display:inline-grid;place-items:center;color:var(--muted)}
+.head{display:flex;align-items:center;gap:10px;margin:18px 0 14px;flex-wrap:wrap}
+.head h1{margin:0;font-size:20px;color:var(--ink);font-weight:700}
+.sp{flex:1}
+.btn{height:34px;padding:0 14px;border-radius:8px;border:1px solid var(--line);background:#fff;color:var(--text);font:inherit;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.btn.pri{background:var(--brand);border-color:var(--brand);color:#fff}
+.btn.sm{height:28px;padding:0 10px;font-size:12.5px}
+.bar{display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap}
+.search{flex:1;min-width:220px;height:34px;border:1px solid var(--line);border-radius:8px;background:#fff;padding:0 12px;display:flex;align-items:center;color:var(--faint)}
+.f{height:34px;padding:0 12px;border-radius:8px;border:1px solid var(--line);background:#fff;font:inherit;font-size:13px;color:var(--text);cursor:pointer}
+.f.on{border-color:var(--brand);background:var(--brand-soft);color:var(--brand-d);font-weight:600}
+.f b{margin-left:4px}
+.box{background:#fff;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+table{width:100%;border-collapse:collapse}
+th{text-align:left;font-size:12px;font-weight:600;color:var(--muted);padding:10px 14px;border-bottom:1px solid var(--line);background:#FAFAFB;white-space:nowrap}
+td{padding:12px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+tr.pr{cursor:pointer}
+tr.pr:hover td{background:#FFFBF8}
+tr.pr.open td{background:var(--brand-soft);border-bottom-color:transparent}
+.no{font-weight:700;color:var(--ink);white-space:nowrap}
+.car{display:inline-block;width:14px;color:var(--faint);transition:transform .15s}
+tr.open .car{transform:rotate(90deg);color:var(--brand-d)}
+.s{font-size:12.5px;color:var(--muted);margin-top:2px}
+.who{font-weight:600;color:var(--ink)}
+.late{color:var(--red);font-weight:600}
+.st{font-weight:600}
+.st.wait{color:var(--amber)}.st.red{color:var(--red)}.st.ok{color:var(--green)}.st.blue{color:var(--blue)}.st.grey{color:var(--muted)}
+/* lines inside a PR */
+tr.lines>td{padding:0 14px 14px 38px;background:var(--brand-soft)}
+.inner{background:#fff;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.inner th{background:#fff;font-size:11.5px;padding:8px 12px}
+.inner td{padding:9px 12px;font-size:13px}
+.inner tr:last-child td{border-bottom:0}
+.inner .ln{color:var(--faint);font-weight:600;width:34px}
+.foot{font-size:12px;color:var(--muted);padding:10px 14px;background:#FAFAFB}
+.note{background:#fff;border:1px dashed #F3B89A;border-radius:10px;padding:12px 16px;margin:18px 0 0;font-size:13px;line-height:1.6;color:var(--text)}
+.note h3{margin:0 0 4px;font-size:14px}
+.note ul{margin:0;padding-left:18px}
+@media (max-width:760px){
+  .hm{display:none}
+  tr.lines>td{padding-left:14px}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <nav class="tabs">
+    <a href="#" class="on">Purchase Requisitions</a>
+    <a href="#">My Lines</a>
+    <a href="#" class="hm">RFQ</a>
+    <a href="#" class="hm">Purchase Orders</a>
+    <a href="#" class="hm">Vendors</a>
+    <span class="sp"></span>
+    <span class="ib" title="Notifications">🔔</span>
+    <span class="ib" title="Settings">⚙</span>
+  </nav>
+
+  <div class="head">
+    <h1>Purchase Requisitions</h1>
+    <span class="sp"></span>
+    <button class="btn">Export</button>
+    <button class="btn pri">+ New PR</button>
+  </div>
+
+  <div class="bar">
+    <div class="search">Search PR no., item, project…</div>
+    <button class="f on" data-f="all">All<b>5</b></button>
+    <button class="f" data-f="me">Waiting on me<b>1</b></button>
+    <button class="f" data-f="late">Late<b>2</b></button>
+    <button class="f">⛃ Filter</button>
+  </div>
+
+  <div class="box">
+    <table>
+      <thead>
+        <tr><th>PR No.</th><th>For</th><th class="hm">Required by</th><th>Now with</th><th>Status</th></tr>
+      </thead>
+      <tbody id="tb"></tbody>
+    </table>
+    <div class="foot">Showing PRs you raised or that are assigned to you. Click a PR to see its lines.</div>
+  </div>
+
+  <div class="note">
+    <h3>How this page works</h3>
+    <ul>
+      <li><b>One row per PR.</b> “Now with” shows who has to act next: the approver while the PR is in approval, otherwise the people holding its lines.</li>
+      <li><b>Click a PR</b> to open its lines. Each line shows its own <b>Now with</b> (buyer / PO approver / vendor / store), its <b>status</b> and <b>for how many days</b>.</li>
+      <li><b>Red</b> means late. Nothing else is coloured.</li>
+      <li>Three quick filters only: All, <b>Waiting on me</b> (I am the approver or buyer), <b>Late</b>. Everything else sits behind Filter.</li>
+    </ul>
+  </div>
+</div>
+
+<script>
+// Sample data — "now" = who must act next on that line, "days" = days in this step.
+const PRS = [
+  { no:'P2P-2026-0136', for:'Project · PEW-82', need:'20 Dec', stage:'approval',
+    now:'Department head', nowSub:'PR approval · 5 h', status:['wait','Waiting for approval'], me:true,
+    lines:[
+      {item:'MS plate 10 mm', qty:'6 Nos', now:'—', st:['grey','Starts after PR approval'], days:''},
+      {item:'MS plate 16 mm', qty:'4 Nos', now:'—', st:['grey','Starts after PR approval'], days:''},
+      {item:'Proximity sensor', qty:'2 Nos', now:'—', st:['grey','8 in store — may be issued'], days:''},
+    ]},
+  { no:'P2P-2026-0138', for:'Project · PEW-82', need:'12 Dec', urgent:true,
+    now:'2 buyers, 1 vendor', nowSub:'4 lines', status:['wait','In purchase'], late:true,
+    lines:[
+      {item:'Cable 4 sq mm, 2-core', qty:'200 m', now:'Vendor', nowSub:'PO-2026-0071', st:['blue','Ordered — due 08 Dec'], days:'2 d'},
+      {item:'Hex bolt M16 × 60', qty:'400 Nos', now:'Buyer — Mechanical', nowSub:'RFQ-2026-0019', st:['wait','Waiting for quotes (2 of 3)'], days:'2 d'},
+      {item:'Welding rod E7018', qty:'50 kg', now:'Buyer — Mechanical', st:['red','RFQ not sent'], days:'3 d', late:true},
+      {item:'Grease EP-2', qty:'10 kg', now:'—', st:['ok','Issued from store'], days:''},
+    ]},
+  { no:'P2P-2026-0139', for:'Maintenance · Workshop', need:'28 Nov', late:true,
+    now:'Buyer — Mechanical', nowSub:'PO rejected', status:['red','PO rejected — upload again'],
+    lines:[
+      {item:'Compressor valve kit', qty:'2 Set', now:'Buyer — Mechanical', nowSub:'PO-2026-0072', st:['red','PO rejected — upload again'], days:'1 d'},
+    ]},
+  { no:'P2P-2026-0140', for:'Store stock · Reorder', need:'20 Dec',
+    now:'You', nowSub:'Returned by Department head', status:['red','Returned — fix and resubmit'],
+    lines:[
+      {item:'Welding wire 1.2 mm', qty:'30 kg', now:'You', st:['grey','Returned with the PR'], days:'2 d'},
+      {item:'Cutting disc 4"', qty:'100 Nos', now:'You', st:['grey','Returned with the PR'], days:'2 d'},
+    ]},
+  { no:'P2P-2026-0141', for:'Service · SR-2026-0031', need:'05 Dec',
+    now:'Vendor', nowSub:'1 line pending', status:['blue','Partly received'],
+    lines:[
+      {item:'Filter element', qty:'10 Nos', now:'Vendor', nowSub:'PO-2026-0069', st:['blue','6 of 10 received'], days:'4 d'},
+      {item:'O-ring set', qty:'20 Nos', now:'—', st:['ok','Received'], days:''},
+      {item:'Seal kit', qty:'5 Nos', now:'—', st:['grey','Closed short — vendor cannot supply'], days:''},
+    ]},
+];
+
+const tb = document.getElementById('tb');
+let filter = 'all';
+function render(){
+  tb.innerHTML = '';
+  PRS.filter(p => filter==='all' || (filter==='me' && p.me) || (filter==='late' && p.late)).forEach(p => {
+    const tr = document.createElement('tr');
+    tr.className = 'pr';
+    tr.innerHTML = `
+      <td><span class="car">▸</span> <span class="no">${p.no}</span>${p.urgent?' <span class="late" style="font-size:12px">Urgent</span>':''}<div class="s" style="margin-left:18px">${p.lines.length} line${p.lines.length>1?'s':''}</div></td>
+      <td>${p.for}</td>
+      <td class="hm ${p.late?'late':''}">${p.need}</td>
+      <td><span class="who">${p.now}</span><div class="s">${p.nowSub||''}</div></td>
+      <td><span class="st ${p.status?p.status[0]:'wait'}">${p.status?p.status[1]:''}</span></td>`;
+    const lr = document.createElement('tr');
+    lr.className = 'lines'; lr.style.display = 'none';
+    lr.innerHTML = `<td colspan="5"><div class="inner"><table>
+      <thead><tr><th class="ln">#</th><th>Item</th><th class="hm">Qty</th><th>Now with</th><th>Status</th><th>Days</th></tr></thead>
+      <tbody>${p.lines.map((l,i)=>`<tr>
+        <td class="ln">${i+1}</td>
+        <td>${l.item}</td>
+        <td class="hm">${l.qty}</td>
+        <td><span class="who">${l.now}</span>${l.nowSub?`<div class="s">${l.nowSub}</div>`:''}</td>
+        <td><span class="st ${l.st[0]}">${l.st[1]}</span></td>
+        <td class="${l.late?'late':''}">${l.days||'—'}</td>
+      </tr>`).join('')}</tbody></table></div></td>`;
+    tr.onclick = () => { const o = lr.style.display==='none'; lr.style.display = o?'':'none'; tr.classList.toggle('open', o); };
+    tb.append(tr, lr);
+  });
+  // open the second PR by default so the line view is visible
+  const first = tb.querySelectorAll('tr.pr')[filter==='all'?1:0]; if (first) first.click();
+}
+document.querySelectorAll('.f[data-f]').forEach(b => b.onclick = () => {
+  filter = b.classList.contains('on') && b.dataset.f!=='all' ? 'all' : b.dataset.f;
+  document.querySelectorAll('.f[data-f]').forEach(x => x.classList.toggle('on', x.dataset.f===filter));
+  render();
+});
+render();
+</script>
+</body>
+</html>

@@ -37,7 +37,7 @@ register_direct(
 # ── HR: safety ───────────────────────────────────────────────────────────────
 register_direct(
     "hr", "hr_safety", "Safety incident and follow-up",
-    "Everyone who edits safety records, the branch head and the partners (serious incidents); "
+    "Everyone who edits safety records, the branch head and the directors (serious incidents); "
     "the investigation lead; the owner of a corrective action",
     "a safety incident is reported, someone is asked to lead its investigation, or a corrective action is assigned to them",
     default_channels=("bell", "teams"), kind="assignment",

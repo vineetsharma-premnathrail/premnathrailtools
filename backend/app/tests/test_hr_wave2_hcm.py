@@ -248,7 +248,7 @@ def test_period_lock_blocks_writes_partner_unlock_and_adp_export(client, db, org
                     headers=hdr(hr))
     assert ok.status_code == 200, ok.text
     no = client.post(f"{HR}/attendance-periods/{pid}/unlock", json={"reason": "late leave"}, headers=hdr(hr))
-    assert no.status_code == 403 and "Partner" in no.json()["detail"]
+    assert no.status_code == 403 and "Director" in no.json()["detail"]
     yes = client.post(f"{HR}/attendance-periods/{pid}/unlock", json={"reason": "Late leave approval"}, headers=hdr(partner))
     assert yes.status_code == 200 and yes.json()["status"] == "open" and len(yes.json()["history"]) == 2
     m2 = client.put(f"{HR}/attendance/entries", json={"user_id": emp.id, "attendance_date": "2026-09-10", "status": "absent"},

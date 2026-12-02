@@ -32,7 +32,7 @@ VENDOR_BANK = "security_vendor_bank"
 ORG_CHANGE = "security_org_change"
 WORKFLOW_CHANGE = "security_workflow_change"
 
-_RECIPIENT = "The portal admin and every Partner"
+_RECIPIENT = "The portal admin and every Director"
 
 register_direct(
     "organization", ROLE_CHANGE, "Security alert: role changed", _RECIPIENT,

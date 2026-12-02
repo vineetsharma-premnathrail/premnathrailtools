@@ -15,12 +15,13 @@ import { formatDate } from '@/lib/format'
 import { extractErrorMessages } from '@/lib/validation'
 import { useCan } from '@/lib/permissions'
 import { recordPath } from '@/lib/recordRef'
-import { RowCount, smallSecondaryBtnStyle, Pill } from '@/components/shared/ui'
+import { RowCount, smallSecondaryBtnStyle, smallPrimaryBtnStyle, Pill } from '@/components/shared/ui'
 import ApprovalPanel from '@/components/shared/ApprovalPanel'
 import ManagedDocumentPanel from '@/components/shared/ManagedDocumentPanel'
 import { StatusCell, TrackRow, money } from '@/components/p2p/POTrackingShared'
 import PoAccountsSection from '@/components/p2p/PoAccountsSection'
 import PoVendorActions from '@/components/p2p/PoVendorActions'
+import ReuploadTallyPoDialog from '@/components/p2p/ReuploadTallyPoDialog'
 import RecordLink, { RECORD_BASE } from '@/components/p2p/RecordLink'
 
 type Tab = 'items' | 'receipts' | 'approval' | 'accounts' | 'documents' | 'timeline'
@@ -67,6 +68,9 @@ export default function POTrackingDetail({ row, narrow, onClose, onChanged }: {
   const [eventsNote, setEventsNote] = useState('')
   const seeDocument = canFeature('p2p', 'purchase_orders', 'po_document', 'view')
   const canOpenGrn = can('store', 'grn', 'view')
+  // A corrected upload replaces the PO's document and lines: needs Create and Edit on Purchase Orders.
+  const canReupload = can('p2p', 'purchase_orders', 'create') && can('p2p', 'purchase_orders', 'edit')
+  const [reuploadOpen, setReuploadOpen] = useState(false)
 
   // The parent mounts this per PO (key = po_id), so every opened row starts clean.
   useEffect(() => {
@@ -90,7 +94,7 @@ export default function POTrackingDetail({ row, narrow, onClose, onChanged }: {
   }, [tab, grns, poId, grnTry])
 
   useEffect(() => {
-    if (tab !== 'approval' || row.stage === 'draft' || hasSteps !== null) return
+    if (tab !== 'approval' || row.stage === 'draft' || row.stage === 'buyer_terms' || row.stage === 'reupload' || hasSteps !== null) return
     let live = true
     approvalsApi.entity('p2p_purchase_order', poId)
       .then((a) => { if (live) setHasSteps([...a.history, ...(a.current ? [a.current] : [])].some((r) => r.steps.length > 0)) })
@@ -171,7 +175,12 @@ export default function POTrackingDetail({ row, narrow, onClose, onChanged }: {
         <div style={{ display: 'flex', gap: 8, margin: '12px 0 4px', flexWrap: 'wrap' }}>
           {reqHref && <button type="button" style={smallSecondaryBtnStyle} onClick={() => router.push(reqHref)}>Open requisition &amp; this PO</button>}
           {/* Uploaded Tally PO: Terms pages, Download PO + terms, Send to vendor (owner, 2026-12-01). */}
-          <PoVendorActions poId={poId} poNumber={poNumber} refreshKey={row.stage} onSent={() => onChanged?.()} />
+          <PoVendorActions poId={poId} poNumber={poNumber} refreshKey={row.stage} onSent={() => onChanged?.()} onChanged={() => onChanged?.()} />
+          {/* Returned for a mistake in the Tally PO (2026-12-02): Accounts upload the corrected one; the PO number stays. */}
+          {row.stage === 'reupload' && canReupload && (
+            <button type="button" data-tour="p2p-pot-reupload" disabled={!po?.rfq_id} onClick={() => setReuploadOpen(true)} style={{ ...smallPrimaryBtnStyle, opacity: po?.rfq_id ? 1 : 0.55, cursor: po?.rfq_id ? 'pointer' : 'not-allowed' }}
+              title={po?.rfq_id ? 'Upload the corrected Tally PO (number and PDF); the PO then goes to the buyer for the terms pages' : poError || 'Loading the PO…'}>Upload corrected Tally PO</button>
+          )}
         </div>
         <div role="tablist" aria-label="Purchase order details" style={{ display: 'flex', flexWrap: 'wrap', gap: 2, borderBottom: `1px solid ${BORDER.light}` }}>
           {tabs.map((t) => (
@@ -252,7 +261,14 @@ export default function POTrackingDetail({ row, narrow, onClose, onChanged }: {
         )}
 
         {tab === 'approval' && (
-          row.stage === 'draft'
+          row.stage === 'buyer_terms' || row.stage === 'reupload'
+            ? <>
+                <p style={note}>{row.stage === 'buyer_terms'
+                  ? "Waiting for the buyer's terms pages — saving them sends this PO for approval."
+                  : 'Returned in approval for a mistake in the Tally PO — Accounts upload a corrected one, then the buyer checks the terms pages.'}</p>
+                <ApprovalPanel entityType="p2p_purchase_order" entityId={poId} title={`Earlier approval of ${poNumber}`} />
+              </>
+          : row.stage === 'draft'
             ? <p style={note}>This PO is still a draft — it has not been sent for approval.</p>
             : <>
                 <ApprovalPanel entityType="p2p_purchase_order" entityId={poId} title={`Approval of ${poNumber}`} />
@@ -288,6 +304,10 @@ export default function POTrackingDetail({ row, narrow, onClose, onChanged }: {
           </>
         )}
       </div>
+      {reuploadOpen && po?.rfq_id && (
+        <ReuploadTallyPoDialog poId={poId} rfqId={po.rfq_id} poNumber={poNumber} currentTallyNo={po.external_ref}
+          onClose={() => setReuploadOpen(false)} onDone={() => { setReuploadOpen(false); onChanged?.() }} />
+      )}
     </div>
   )
 

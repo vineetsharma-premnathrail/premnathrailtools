@@ -264,7 +264,7 @@ function UserDetailsTab({ user, isSelf, onRefresh }: { user: User; isSelf: boole
 // (Organization › Workflows, rule "Users with a flag"). Partner is set only in
 // Company Info › Partners, so it is shown read-only below.
 const APPROVAL_ROLE_FLAGS: { key: string; label: string; hex: string; hint: string }[] = [
-  { key: 'is_director', label: 'Director', hex: '#7c3aed', hint: 'Director stages (e.g. large sales orders) and project management' },
+  { key: 'is_director', label: 'Senior manager', hex: '#7c3aed', hint: 'Senior manager stages (e.g. large sales orders) and project management' },
   { key: 'is_department_head', label: 'Department Head', hex: '#0f766e', hint: 'Flag-based stages and Sales Head fallback. "Department head" stages use the heads set in Organization › Department' },
   { key: 'is_plant_head', label: 'Plant Head', hex: '#0f766e', hint: 'Flag-based stages. "Plant head" stages use the head set on the plant (Organization › Branches)' },
   { key: 'is_project_head', label: 'Project Head', hex: '#0f766e', hint: 'Flag-based approval stages' },
@@ -399,13 +399,13 @@ function RolesPermissionsTab({ user, registry, onRefresh }: { user: User; regist
       <div style={sectionStyle} data-tour="org-user-perm-approval-roles">
         <h2 style={{ fontSize: 14, fontWeight: 700, color: TEXT.heading, margin: '0 0 6px' }}>Approval Roles</h2>
         <p style={{ fontSize: 12, color: TEXT.muted, margin: '0 0 10px' }}>
-          Who approvals are routed to — not a permission. Approval workflows (Organization › Workflows) pick approvers by these flags; hover a flag to see where it is used. Partners are set in Company Info › Partners.
+          Who approvals are routed to — not a permission. Approval workflows (Organization › Workflows) pick approvers by these flags; hover a flag to see where it is used. Directors are set in Company Info › Directors.
         </p>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
           {/* Partner is set only in Company Info › Partners (one place for top authority) — shown here read-only. */}
-          <span data-tour="org-user-partner" title="Set in Organization › Info › Partners"
+          <span data-tour="org-user-partner" title="Set in Organization › Info › Directors"
             style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '9px 14px', borderRadius: 10, border: user.is_partner ? '1px solid #b45309' : `1px solid ${BORDER.normal}`, background: user.is_partner ? 'rgba(180,83,9,0.06)' : '#fff', fontSize: 13, fontWeight: 600, color: TEXT.heading }}>
-            {user.is_partner ? '✓ Partner' : 'Not a Partner'}
+            {user.is_partner ? '✓ Director' : 'Not a Director'}
             <button type="button" onClick={() => router.push('/dashboard/organization/info')} style={{ ...linkBtnStyle, fontSize: 11 }}>change in Company Info →</button>
           </span>
           {APPROVAL_ROLE_FLAGS.map((f) => (

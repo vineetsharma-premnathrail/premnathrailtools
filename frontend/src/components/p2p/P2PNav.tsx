@@ -19,14 +19,14 @@ const TABS = [
   { href: '/dashboard/p2p', label: 'Purchase Requisitions', icon: 'file', subtabKey: 'purchase_requisitions' },
   // The buyer's worklist (requisition lines to quote, order, chase). Shown with Purchase Requisitions › My Lines tab › View.
   { href: '/dashboard/p2p/my-lines', label: 'My Lines', icon: 'list', subtabKey: 'purchase_requisitions' },
-  // Vendors come before the RFQ: the RFQ picks its vendors from this master.
-  { href: '/dashboard/p2p/vendors', label: 'Vendors', icon: 'users', subtabKey: 'vendors' },
   { href: '/dashboard/p2p/rfq', label: 'R.F.Q', icon: 'send', subtabKey: 'rfq' },
   // All POs (tracking + Accounts work on POs sent by the buyers) and Before PO, as views of one tab (2026-11-27).
   { href: '/dashboard/p2p/purchase-orders', label: 'Purchase Orders', icon: 'clipboard', subtabKey: 'purchase_orders' },
   // Vendor + item prices, approved sources, price history (part of the vendor master).
   { href: '/dashboard/p2p/info-records', label: 'Item Rates', icon: 'chart', subtabKey: 'vendors' },
   { href: '/dashboard/p2p/mis', label: 'M.I.S Report', icon: 'chart', subtabKey: 'mis' },
+  // Vendors last in the bar (owner, 2026-12-02): a master looked up less often than the daily work tabs.
+  { href: '/dashboard/p2p/vendors', label: 'Vendors', icon: 'users', subtabKey: 'vendors' },
   // PR approval lives on the Purchase Requisitions page; the project is picked on the PR itself,
   // so there is no Project Work tab here (2026-10-07).
   { href: '/dashboard/p2p/settings', label: 'Settings', icon: 'gear', subtabKey: 'settings' },

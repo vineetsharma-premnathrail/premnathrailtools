@@ -2,7 +2,7 @@
 Procurement > Purchase Orders 2026-11-27). Spec acceptance 3 (Accounts side), 5, 8: Accounts uploads the Tally PO of a vendor the buyer
 sent, the PO goes through the normal PO approval, only then Move to GRN sends it to the store, Close PO writes off the balance;
 authority = the Purchase Orders ticks (view / create / edit) + being on the Accounts users list, the buyer cannot upload the PO of
-their own RFQ (separation of duties), older RFQs keep the buyer's upload."""
+their own RFQ when the role has the tick (no separation-of-duties block since 2026-12-01), older RFQs keep the buyer's upload."""
 from app.modules.main.models.audit_log import AuditLog
 from app.modules.main.models.notification import Notification
 from app.modules.p2p.models.p2p_request import P2PRequest
@@ -110,18 +110,30 @@ def test_the_desk_reads_the_requisition_and_the_rfq_read_only_once_a_vendor_was_
 
 # ── upload ────────────────────────────────────────────────────────────────────
 
-def test_desk_upload_makes_the_po_for_the_handoffs_vendor_and_it_goes_into_approval(client, db):
+def test_desk_upload_makes_the_po_for_the_handoffs_vendor_and_it_waits_for_the_buyers_terms_not_approval(client, db):
+    """Owner, 2026-12-02: Accounts' upload no longer submits the PO. It is a draft that waits for its buyer
+    (waiting_on = buyer_terms); no approval request exists yet and no approver is mailed."""
+    from app.modules.organization.models.approval import ApprovalRequest
+
     w = _sent(client, db, "u1")
-    r = desk_upload(client, db, w["handoff_id"], w["d1"], w, tally="PO/DESK/0001", vendor_quotation_id=w["q1"]["id"])
+    r = desk_upload(client, db, w["handoff_id"], w["d1"], w, tally="PO/DESK/0001", vendor_quotation_id=w["q1"]["id"], terms=False)
     assert r.status_code == 200, r.text
     po = r.json()
-    assert po["status"] == "issued" and po["store_release_required"] is True and po["external_ref"] == "PO/DESK/0001"
+    assert po["status"] == "draft" and po["waiting_on"] == "buyer_terms" and po["store_release_required"] is True and po["external_ref"] == "PO/DESK/0001"
     assert po["vendor_id"] == w["v1"].id and po["rfq_id"] == w["rfq_id"] and po["vendor_quotation_id"] == w["q1"]["id"]
     assert all(i["store_item_id"] for i in po["items"]) and po["total_value"] == round((1000 + 200) * 1.18, 2)
+    assert db.query(ApprovalRequest).filter(ApprovalRequest.entity_id == po["id"], ApprovalRequest.workflow_key == "p2p.purchase_order").count() == 0
     db.expire_all()
     assert db.get(RFQ, w["rfq_id"]).stage == "po_uploaded"
     q = client.get(f"{DESK}/queue", headers=h(w["d2"])).json()
-    assert q["rows"][0]["state"] == "in_approval" and q["rows"][0]["po_numbers"] == [po["po_number"]]
+    assert q["rows"][0]["state"] == "buyer_terms" and q["rows"][0]["po_numbers"] == [po["po_number"]]
+    assert q["counts"]["buyer_terms"] == 1 and q["counts"]["in_approval"] == 0
+    # The buyer's Save sends it for approval.
+    from app.tests.p2p_desk_helpers import submit_terms
+    r = submit_terms(client, w, po["id"])
+    assert r.status_code == 200, r.text
+    q = client.get(f"{DESK}/queue", headers=h(w["d2"])).json()
+    assert q["rows"][0]["state"] == "in_approval" and q["counts"]["buyer_terms"] == 0
     detail = client.get(f"{DESK}/handoffs/{w['handoff_id']}", headers=h(w["d2"])).json()
     item = detail["purchase_orders"][0]["items"][0]
     assert item["received_qty"] == 0 and detail["purchase_orders"][0]["approval"]["status"] == "pending"
@@ -137,7 +149,7 @@ def test_desk_upload_tells_the_buyer_by_bell_email_and_teams_and_not_the_uploade
     got = db.query(Notification).filter_by(user_id=w["buyer"].id, notification_type="p2p_po_desk_uploaded").all()
     assert len(got) == 1
     assert got[0].entity_id == po["id"] and po["po_number"] in got[0].title
-    assert "PO/DESK/0099" in got[0].message and "in approval" in got[0].message
+    assert "add the terms pages" in got[0].title and "PO/DESK/0099" in got[0].message and "Add terms pages" in got[0].message
     assert db.query(Notification).filter_by(user_id=w["d1"].id, notification_type="p2p_po_desk_uploaded").count() == 0
     _key, spec = direct_spec("p2p_po_desk_uploaded")
     assert set(spec["default_channels"]) == {"bell", "email", "teams"}
@@ -154,19 +166,15 @@ def test_vendor_cannot_be_picked_on_the_desk_and_another_quote_is_refused(client
     assert db.query(P2PPurchaseOrder).count() == 0
 
 
-def test_the_buyer_who_chose_the_vendor_cannot_upload_its_po_and_needs_the_create_tick(client, db):
+def test_the_buyer_who_chose_the_vendor_may_upload_its_po_with_the_create_tick(client, db):
     w = _sent(client, db, "u3")
-    buyer_desk = desk_user(db, "u3.buyerdesk@premnathrail.com")
-    set_desk_users(db, [w["d1"], w["d2"], buyer_desk])
-    rfq = db.get(RFQ, w["rfq_id"])
-    rfq.buyer_id = buyer_desk.id
-    db.commit()
-    r = desk_upload(client, db, w["handoff_id"], buyer_desk, w)
-    assert r.status_code == 403 and "separation of duties" in r.json()["detail"]
     view_only = plain_user(db, "u3.viewonly@premnathrail.com", ["p2p:purchase_orders:view"])
     r = desk_upload(client, db, w["handoff_id"], view_only, w)
     assert r.status_code == 403 and "Create" in r.json()["detail"] and "Purchase Orders" in r.json()["detail"]
     assert db.query(P2PPurchaseOrder).count() == 0
+    # The tick decides (owner, 2026-12-01): the RFQ's own buyer, who chose and sent the vendor, uploads it.
+    r = desk_upload(client, db, w["handoff_id"], w["buyer"], w)
+    assert r.status_code == 200, r.text
 
 
 def test_the_ticks_alone_decide_and_the_accounts_users_list_only_says_who_is_told(client, db):
@@ -246,13 +254,12 @@ def test_edit_without_create_cannot_move_or_close_another_users_accounts_po(clie
     assert db.get(P2PPurchaseOrder, pid).released_to_store_at is None and db.get(P2PPurchaseOrder, pid).closed_at is None
 
 
-def test_the_buyer_who_chose_the_vendor_cannot_send_its_po_to_the_store(client, db):
+def test_the_buyer_who_chose_the_vendor_may_send_its_po_to_the_store(client, db):
     w = _uploaded(client, db, "u11", tally="TALLY-U11")
     pid = w["po"]["id"]
     approve_po(client, w, pid)
     r = client.post(f"{DESK}/purchase-orders/{pid}/move-to-grn", json={}, headers=h(w["buyer"]))
-    assert r.status_code == 403 and "separation of duties" in r.json()["detail"] and "send PO" in r.json()["detail"]
-    assert client.post(f"{DESK}/purchase-orders/{pid}/move-to-grn", json={}, headers=h(w["d1"])).status_code == 200
+    assert r.status_code == 200, r.text
 
 
 def test_vendor_papers_need_the_explicit_documents_tick_not_just_view(client, db):

@@ -167,8 +167,12 @@ class PartnersUpdate(BaseModel):
 
 
 def _partner_rows(db: Session) -> list[dict]:
+    from app.modules.organization.models.partner_signature import PartnerSignature
     rows = db.query(User).filter(User.is_partner.is_(True)).order_by(User.name).all()
-    return [{"id": u.id, "name": u.name, "email": u.email, "designation": u.designation, "is_active": u.is_active} for u in rows]
+    sigs = {s.user_id: s for s in db.query(PartnerSignature).filter(PartnerSignature.user_id.in_([u.id for u in rows])).all()} if rows else {}
+    return [{"id": u.id, "name": u.name, "email": u.email, "designation": u.designation, "is_active": u.is_active,
+             "has_signature": u.id in sigs,
+             "signature_uploaded_at": sigs[u.id].uploaded_at.isoformat() if u.id in sigs else None} for u in rows]
 
 
 @router.get("/partners")
@@ -185,7 +189,7 @@ async def set_partners(payload: PartnersUpdate, background_tasks: BackgroundTask
         raise HTTPException(status_code=404, detail=f"User id(s) {sorted(missing)} not found — refresh the page and pick again.")
     inactive = [u.name or u.email for u in users if not u.is_active]
     if inactive:
-        raise HTTPException(status_code=422, detail=f"{', '.join(inactive)} is deactivated (no longer in Azure / exited) and can't be a partner. Remove them from the list.")
+        raise HTTPException(status_code=422, detail=f"{', '.join(inactive)} is deactivated (no longer in Azure / exited) and can't be a director. Remove them from the list.")
     current = db.query(User).filter(User.is_partner.is_(True)).all()
     removed = [u for u in current if u.id not in wanted]
     added = [u for u in users if not u.is_partner]
@@ -194,9 +198,13 @@ async def set_partners(payload: PartnersUpdate, background_tasks: BackgroundTask
     if not is_admin_user(user) and any(u.id == user.id for u in added + removed):
         raise HTTPException(
             status_code=403,
-            detail="You can't add or remove yourself as a Partner — Partner is the top approval level. "
+            detail="You can't add or remove yourself as a Director — Director is the top approval level. "
                    "Ask an admin to make this change.",
         )
+    if removed:
+        # A former Partner's signature is never stamped again: drop it with the Partner flag.
+        from app.modules.organization.models.partner_signature import PartnerSignature
+        db.query(PartnerSignature).filter(PartnerSignature.user_id.in_([u.id for u in removed])).delete(synchronize_session=False)
     for u in removed:
         u.is_partner = False
     for u in added:
@@ -209,9 +217,9 @@ async def set_partners(payload: PartnersUpdate, background_tasks: BackgroundTask
             parts.append("removed " + ", ".join(u.name or u.email for u in removed))
         company = db.query(Company).first()
         db.add(AuditLog(entity_type="company", entity_id=company.id if company else 0, action="partners_updated",
-                        performed_by_id=user.id, summary=f"{user.name or user.email} {' and '.join(parts)} as partner"))
-        notify_event(db, background_tasks, "organization", "partners_changed", title="Company Partners changed",
-                     message=f"{user.name or user.email} {' and '.join(parts)} as Partner (the top approval level). "
+                        performed_by_id=user.id, summary=f"{user.name or user.email} {' and '.join(parts)} as director"))
+        notify_event(db, background_tasks, "organization", "partners_changed", title="Company Directors changed",
+                     message=f"{user.name or user.email} {' and '.join(parts)} as Director (the top approval level). "
                              "Final approvals, escalations and signatories follow the new list.",
                      entity_type="company", entity_id=company.id if company else None, actor=user)
     db.commit()
@@ -219,10 +227,168 @@ async def set_partners(payload: PartnersUpdate, background_tasks: BackgroundTask
         # Security alert to the admin and every Partner (the new list), names only.
         from app.core.events.security_alerts import USER_ACCESS, alert_security
 
-        alert_security(db, USER_ACCESS, "Company Partners changed",
-                       f"{user.name or user.email} {' and '.join(parts)} as Partner (the top approval level).",
+        alert_security(db, USER_ACCESS, "Company Directors changed",
+                       f"{user.name or user.email} {' and '.join(parts)} as Director (the top approval level).",
                        link="/dashboard/organization/info", actor=user, extra_recipients=removed)
     return _partner_rows(db)
+
+
+# ── Partner signatures (owner, 2026-12-01) ──────────────────────────────────
+# Each Partner's signature image, stamped on documents they approve (first: the
+# Tally PO, p2p/po_signature.py). Set by whoever may edit the Partners list; the
+# Partner is alerted on every change, since it is their signature. The image is
+# shown only to those editors and to the Partner themselves.
+
+def _partner_or_404(db: Session, user_id: int) -> User:
+    target = db.get(User, user_id)
+    if target is None or not target.is_partner:
+        raise HTTPException(status_code=404, detail="That person is not a Director any more - refresh the page.")
+    return target
+
+
+def _signature_changed(db: Session, actor: User, target: User, what: str) -> None:
+    company = db.query(Company).first()
+    db.add(AuditLog(entity_type="company", entity_id=company.id if company else 0, action="partner_signature_" + what.split()[0],
+                    performed_by_id=actor.id, summary=f"{actor.name or actor.email} {what} the signature of Director {target.name or target.email}"))
+    db.commit()
+    from app.core.events.security_alerts import USER_ACCESS, alert_security
+    alert_security(db, USER_ACCESS, "Director signature changed",
+                   f"{actor.name or actor.email} {what} the signature of {target.name or target.email}. "
+                   "It is printed on purchase orders this Director approves.",
+                   link="/dashboard/organization/info", actor=actor, extra_recipients=[target])
+
+
+@router.get("/partners/{user_id}/signature")
+async def get_partner_signature(user_id: int, db: Session = Depends(get_db),
+                                user: User = Depends(require_feature_action("organization", "info", "partners", "view"))):
+    from app.modules.organization.models.partner_signature import PartnerSignature
+    if user.id != user_id and not can_feature(user, "organization", "info", "partners", "edit"):
+        raise HTTPException(status_code=403, detail="Only the Director themselves or someone who may edit Directors can see a signature.")
+    _partner_or_404(db, user_id)
+    sig = db.query(PartnerSignature).filter(PartnerSignature.user_id == user_id).first()
+    if sig is None:
+        raise HTTPException(status_code=404, detail="No signature is saved for this Director yet - upload one with 'Add signature'.")
+    return Response(content=sig.image_png, media_type="image/png",
+                    headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Content-Disposition": "inline; filename=\"signature.png\""})
+
+
+@router.put("/partners/{user_id}/signature")
+async def set_partner_signature(user_id: int, file: UploadFile = File(...), db: Session = Depends(get_db),
+                                user: User = Depends(require_feature_action("organization", "info", "partners", "edit"))):
+    from datetime import datetime, timezone
+    from app.modules.organization.models.partner_signature import PartnerSignature
+    from app.utils.pdf_signature import MAX_UPLOAD_BYTES, clean_signature
+    target = _partner_or_404(db, user_id)
+    if not target.is_active:
+        raise HTTPException(status_code=422, detail=f"{target.name or target.email} is deactivated - their signature can't be added.")
+    raw = await file.read(MAX_UPLOAD_BYTES + 1)
+    png, w, h = clean_signature(raw, file.filename or "")
+    sig = db.query(PartnerSignature).filter(PartnerSignature.user_id == user_id).first()
+    replaced = sig is not None
+    if sig is None:
+        sig = PartnerSignature(user_id=user_id)
+        db.add(sig)
+    sig.image_png, sig.width_px, sig.height_px = png, w, h
+    sig.original_filename = (file.filename or "")[:255] or None
+    sig.uploaded_by_id = user.id
+    sig.uploaded_at = datetime.now(timezone.utc)
+    _signature_changed(db, user, target, "replaced" if replaced else "added")
+    return _partner_rows(db)
+
+
+@router.delete("/partners/{user_id}/signature")
+async def delete_partner_signature(user_id: int, db: Session = Depends(get_db),
+                                   user: User = Depends(require_feature_action("organization", "info", "partners", "edit"))):
+    from app.modules.organization.models.partner_signature import PartnerSignature
+    target = _partner_or_404(db, user_id)
+    gone = db.query(PartnerSignature).filter(PartnerSignature.user_id == user_id).delete(synchronize_session=False)
+    if gone:
+        _signature_changed(db, user, target, "removed")
+    return _partner_rows(db)
+
+
+# ── Company stamp (owner, 2026-12-02) ───────────────────────────────────────
+# The company's "approved" stamp, uploaded once. After a PO's final approval it is printed together with the approving Director's
+# signature on every page of the PO (p2p/po_signature.py). Same gate as the Director signatures (Company Info > Directors view / edit),
+# same cleaning of the image, and the same audit line + security alert on every change.
+
+def _stamp_info(db: Session) -> dict:
+    from app.modules.organization.models.company_stamp import CompanyStamp
+    row = (db.query(CompanyStamp.width_px, CompanyStamp.height_px, CompanyStamp.original_filename, CompanyStamp.uploaded_at,
+                    CompanyStamp.uploaded_by_id).order_by(CompanyStamp.id).first())
+    if row is None:
+        return {"has_stamp": False, "width_px": None, "height_px": None, "original_filename": None, "uploaded_at": None,
+                "uploaded_by_id": None, "uploaded_by_name": None}
+    by = db.get(User, row[4]) if row[4] else None
+    return {"has_stamp": True, "width_px": row[0], "height_px": row[1], "original_filename": row[2],
+            "uploaded_at": row[3].isoformat() if row[3] else None, "uploaded_by_id": row[4],
+            "uploaded_by_name": (by.name or by.email) if by is not None else None}
+
+
+def _stamp_changed(db: Session, actor: User, what: str) -> None:
+    company = db.query(Company).first()
+    db.add(AuditLog(entity_type="company", entity_id=company.id if company else 0, action="company_stamp_" + what.split()[0],
+                    performed_by_id=actor.id, summary=f"{actor.name or actor.email} {what} the company stamp"))
+    db.commit()
+    from app.core.events.security_alerts import USER_ACCESS, alert_security
+    alert_security(db, USER_ACCESS, "Company stamp changed",
+                   f"{actor.name or actor.email} {what} the company stamp. It is printed on every page of the purchase orders "
+                   "the Directors approve.", link="/dashboard/organization/info", actor=actor)
+
+
+@router.get("/stamp/info")
+async def get_company_stamp_info(db: Session = Depends(get_db),
+                                 _user: User = Depends(require_feature_action("organization", "info", "partners", "view"))):
+    """{has_stamp, width_px, height_px, original_filename, uploaded_at, uploaded_by_name} - no image."""
+    return _stamp_info(db)
+
+
+@router.get("/stamp")
+async def get_company_stamp(db: Session = Depends(get_db),
+                            _user: User = Depends(require_feature_action("organization", "info", "partners", "edit"))):
+    """The stamp image (PNG, transparent background) for the preview next to 'Upload stamp'. Only whoever may edit the Directors can
+    fetch the picture itself (it is a signing tool); everyone who sees the Directors list gets /stamp/info. 404 with what to do when none is saved."""
+    from app.modules.organization.models.company_stamp import CompanyStamp
+    stamp = db.query(CompanyStamp).order_by(CompanyStamp.id).first()
+    if stamp is None:
+        raise HTTPException(status_code=404, detail="No company stamp is saved yet - upload one with 'Upload stamp' in Organization > Info.")
+    return Response(content=stamp.image_png, media_type="image/png",
+                    headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Content-Disposition": "inline; filename=\"stamp.png\""})
+
+
+@router.put("/stamp")
+async def set_company_stamp(file: UploadFile = File(...), db: Session = Depends(get_db),
+                            user: User = Depends(require_feature_action("organization", "info", "partners", "edit"))):
+    """Upload or replace the company stamp (PNG or JPG up to 2 MB; the white background is made transparent). Returns the stamp's info."""
+    from datetime import datetime, timezone
+    from app.modules.organization.models.company_stamp import CompanyStamp
+    from app.utils.pdf_signature import MAX_UPLOAD_BYTES, clean_signature
+    company = db.query(Company).first()
+    if company is None:
+        raise HTTPException(status_code=404, detail="Set up the company first (Organization > Info > Company), then upload its stamp.")
+    raw = await file.read(MAX_UPLOAD_BYTES + 1)
+    png, w, h = clean_signature(raw, file.filename or "", what="company stamp")
+    stamp = db.query(CompanyStamp).filter(CompanyStamp.company_id == company.id).first()
+    replaced = stamp is not None
+    if stamp is None:
+        stamp = CompanyStamp(company_id=company.id)
+        db.add(stamp)
+    stamp.image_png, stamp.width_px, stamp.height_px = png, w, h
+    stamp.original_filename = (file.filename or "")[:255] or None
+    stamp.uploaded_by_id = user.id
+    stamp.uploaded_at = datetime.now(timezone.utc)
+    _stamp_changed(db, user, "replaced" if replaced else "added")
+    return _stamp_info(db)
+
+
+@router.delete("/stamp")
+async def delete_company_stamp(db: Session = Depends(get_db),
+                               user: User = Depends(require_feature_action("organization", "info", "partners", "edit"))):
+    from app.modules.organization.models.company_stamp import CompanyStamp
+    gone = db.query(CompanyStamp).delete(synchronize_session=False)
+    if gone:
+        _stamp_changed(db, user, "removed")
+    return _stamp_info(db)
 
 
 @router.get("/addresses", response_model=list[CompanyAddressResponse])

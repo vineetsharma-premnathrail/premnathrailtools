@@ -13,7 +13,7 @@ const config: TourConfig = {
     {
       target: 'pm-all-new-btn',
       title: '+ Create Project',
-      purpose: 'Opens the New Project form: a customer order — one form has the project name and the full machine details (identity, client & site, specs, warranty, documents). Prototype / research projects are created in R&D, not here. The button shows only if you may create projects ("All Projects › Create", or Partner / Director).',
+      purpose: 'Opens the New Project form: a customer order — one form has the project name and the full machine details (identity, client & site, specs, warranty, documents). Prototype / research projects are created in R&D, not here. The button shows only if you may create projects ("All Projects › Create", or Director / Senior manager).',
       after: 'New Project opens the New Project form — its own tour explains every field. After saving, open the project to add its milestones.',
     },
     {

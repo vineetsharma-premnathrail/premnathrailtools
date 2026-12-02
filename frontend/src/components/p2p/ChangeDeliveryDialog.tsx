@@ -45,7 +45,9 @@ export default function ChangeDeliveryDialog({ prId, po, onClose, onDone }: { pr
         <SheetError error={error} />
         <SheetSection icon="calendar" title="Delivery date">
           <p style={{ fontSize: 13, color: '#92400e', margin: '0 0 14px' }}>
-            Was due {po.expected_delivery ? formatDate(po.expected_delivery) : '—'} — late by {po.late_days ?? 0} day{(po.late_days ?? 0) === 1 ? '' : 's'}.
+            {(po.late_days ?? 0) > 0
+              ? <>Was due {po.expected_delivery ? formatDate(po.expected_delivery) : '—'} — late by {po.late_days} day{po.late_days === 1 ? '' : 's'}.</>
+              : <>Due {po.expected_delivery ? formatDate(po.expected_delivery) : '—'}.</>}
           </p>
           <SheetField label="New delivery date" required hint="The date the vendor now promises. The late tag counts from this date.">
             <DateField value={date} onChange={setDate} placeholder="Pick a date" style={{ maxWidth: 200 }} />

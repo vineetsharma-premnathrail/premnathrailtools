@@ -6,8 +6,8 @@
 // 3. Award each line BY QUANTITY: a line can be split between vendors (reason when a vendor is not L1).
 // 4. The PO is made in Tally per vendor and uploaded on the requisition (Upload PO) — POs aren't created in the portal.
 
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { useParams, useRouter, useSearchParams } from 'next/navigation'
+import { useCallback, useEffect, useState } from 'react'
+import { useParams, useRouter } from 'next/navigation'
 import { useRequireApp } from '@/hooks/useAuth'
 import { useCan } from '@/lib/permissions'
 import { p2pApi, rfqApi, vendorsApi } from '@/lib/api'
@@ -22,10 +22,8 @@ import SearchableSelect from '@/components/erp/SearchableSelect'
 import DateField from '@/components/erp/DateField'
 import { extractErrorMessages } from '@/lib/validation'
 import { recordPath, useRecordId } from '@/lib/recordRef'
-import { formatDate } from '@/lib/format'
 import InvalidRecordLink from '@/components/erp/InvalidRecordLink'
-import { useEscapeKey } from '@/hooks/useEscapeKey'
-import { FormSheet, SheetSection, SheetIcon, Req, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
+import { SheetSection, Req, SHEET, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
 
 const card: React.CSSProperties = {
   borderRadius: 18, background: GLASS.card, backdropFilter: GLASS.blur, WebkitBackdropFilter: GLASS.blur,
@@ -72,18 +70,18 @@ export default function QuotationComparisonPage() {
   const [cmp, setCmp] = useState<Comparison | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [editing, setEditing] = useState<LineQuotation | 'new' | null>(null)
   // Award draft, keyed by the quote line (vendor_quotation_item_id): quantity typed per vendor cell, and the reason for a non-L1 vendor.
   const [qtys, setQtys] = useState<Record<number, string>>({})
   const [reasons, setReasons] = useState<Record<number, string>>({})
   // Emailed RFQs: who was invited, the vendor's quotation files per recorded quote.
   const [invites, setInvites] = useState<RfqInvites | null>(null)
   const [quoteFiles, setQuoteFiles] = useState<Record<number, RfqQuoteFile[]>>({})
-  const [attachingFor, setAttachingFor] = useState<number | null>(null)
-  const [presetVendorId, setPresetVendorId] = useState('')
-  const searchParams = useSearchParams()
-  const vendorParam = searchParams?.get('vendor') || ''
-  const vendorParamHandled = useRef(false)
+  // The vendor whose quote form is open in "1. Vendor quotes". Closed on every page load; a tab click opens it, clicking it again closes it.
+  const [activeVendor, setActiveVendor] = useState('')
+  const [pickKey, setPickKey] = useState(0)
+  const [savedMsg, setSavedMsg] = useState('')
+  // Comparison grid shown again after every line is awarded ("Change awards").
+  const [showGrid, setShowGrid] = useState(false)
 
   // Saved awards fill the quantity boxes. A line with no award yet gets its whole open quantity on L1 as a starting point
   // (unsaved until "Save awards" is pressed); the buyer edits or splits it.
@@ -128,15 +126,6 @@ export default function QuotationComparisonPage() {
   }, [rfqId, allowCmp])
   useEffect(() => { if (isAuthorized) Promise.resolve().then(load) }, [isAuthorized, load])
 
-  // From the RFQ's "Record quote" (?vendor=<id>): open the dialog for that vendor once, unless they've already quoted.
-  useEffect(() => {
-    if (vendorParamHandled.current || !vendorParam || !rfq || !pr || !cmp) return
-    vendorParamHandled.current = true
-    if (quotes.some((q) => String(q.vendor_id) === vendorParam)) return
-    if (!PROCUREMENT_OPEN.has(pr.status)) return  // closed requisition: quotes are read-only
-    Promise.resolve().then(() => { setPresetVendorId(vendorParam); setEditing('new') })
-  }, [vendorParam, rfq, pr, cmp, quotes])
-
   if (linkError) return (<div><P2PNav /><InvalidRecordLink message={linkError} listHref="/dashboard/p2p/rfq" listLabel="Back to RFQs" /></div>)
   if (isLoading || !isAuthorized) return null
 
@@ -149,7 +138,6 @@ export default function QuotationComparisonPage() {
   const canExport = can('p2p', 'rfq', 'export') && canFeature('p2p', 'rfq', 'comparison', 'export')
     && (canEdit || canFeature('p2p', 'rfq', 'prices', 'view'))
   const canCreatePo = can('p2p', 'purchase_orders', 'create') && prOpen
-  const canAttachQuoteFile = canEdit && (canFeature('p2p', 'rfq', 'vendor_quotes', 'edit') || canFeature('p2p', 'rfq', 'vendor_quotes', 'create'))
   const inviteList = invites?.invites || []
   // Saved awards (from the server) vs the quantities on screen — the PO follows the saved awards.
   const cellsOf = (l: CompareLine) => l.quotes.filter((x): x is CompareCell => !!x)
@@ -158,21 +146,19 @@ export default function QuotationComparisonPage() {
   const lineChanged = (l: CompareLine) => cellsOf(l).some((c) => Math.abs(wantQty(c) - (c.awarded_qty ?? 0)) > EPS)
   const awardedLines = cmp ? cmp.lines.filter((l) => (l.awarded_total ?? 0) > EPS).length : 0
   const awardsUnsaved = !!cmp && cmp.lines.some(lineChanged)
+  // Every line awarded in full (saved on the server) and nothing changed on screen.
+  const allAwarded = !!cmp && cmp.lines.length > 0 && !awardsUnsaved && cmp.lines.every((l) => (l.awarded_total ?? 0) + EPS >= l.quantity)
   const invitedQuoted = inviteList.filter((i) => i.quote_status === 'quoted').length
-  const stillWaiting = inviteList.filter((i) => i.quote_status !== 'quoted')
-
-  const attachQuoteFiles = async (q: LineQuotation, files: File[]) => {
-    if (!rfqId || !files.length) return
-    setAttachingFor(q.id)
-    try {
-      await rfqInvitesApi.uploadQuoteFiles(rfqId, q.id, files)
-      const fs = await rfqInvitesApi.quoteFiles(rfqId, q.id)
-      setQuoteFiles((s) => ({ ...s, [q.id]: fs }))
-      setError('')
-    } catch (err) {
-      setError(`${q.vendor_name}: the quotation file didn't upload — ${extractErrorMessages(err, 'upload failed.').join(' ')}`)
-    } finally { setAttachingFor(null) }
-  }
+  const canEditQuote = canEdit && canFeature('p2p', 'rfq', 'vendor_quotes', 'edit')
+  // One tab per vendor on this RFQ (every invited vendor, plus any vendor already quoted). An old RFQ with nobody
+  // invited also gets a "Pick a vendor" tab, so a quote can still be recorded against the vendor master.
+  const vendorTabs: VendorTab[] = [
+    ...inviteList.map((i) => ({ key: `v${i.vendor_id}`, vendorId: String(i.vendor_id), name: i.vendor_name, status: i.quote_status, quote: quotes.find((q) => q.vendor_id === i.vendor_id) || null })),
+    ...quotes.filter((q) => !inviteList.some((i) => i.vendor_id === q.vendor_id))
+      .map((q) => ({ key: `v${q.vendor_id}`, vendorId: String(q.vendor_id), name: q.vendor_name, status: 'quoted', quote: q })),
+  ]
+  if (inviteList.length === 0 && canRecordQuote) vendorTabs.push({ key: 'pick', vendorId: '', name: 'Pick a vendor', status: 'not quoted', quote: null })
+  const activeTab = activeVendor
 
   const saveAwards = async () => {
     if (!cmp || !rfqId) return
@@ -188,7 +174,7 @@ export default function QuotationComparisonPage() {
     }
     if (!awards.length) { setError('Nothing to save: enter a quantity for at least one vendor on a line, or change an award first.'); return }
     setBusy(true)
-    try { const fresh = await mmQuotationsApi.award(rfqId, awards); setCmp(fresh); seedAwards(fresh); setError('') } catch (err) {
+    try { const fresh = await mmQuotationsApi.award(rfqId, awards); setCmp(fresh); seedAwards(fresh); setShowGrid(false); setError('') } catch (err) {
       setError(extractErrorMessages(err, 'Could not save the awards.').join(' '))
     } finally { setBusy(false) }
   }
@@ -226,66 +212,74 @@ export default function QuotationComparisonPage() {
       {rfq && pr && cmp && (
         <>
           <div style={card}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
-              <h2 style={{ ...h2, margin: 0 }}>1. Vendor quotes</h2>
-              {canRecordQuote && <button type="button" data-tour="rfq-cmp-record-quote" style={primaryBtnStyle} onClick={() => { setPresetVendorId(''); setEditing('new') }}>+ Record a quote</button>}
-            </div>
+            <h2 style={h2}>1. Vendor quotes</h2>
             {inviteList.length > 0 && (
               <div data-tour="rfq-cmp-invite-summary" style={{ fontSize: 12.5, color: TEXT.secondary, margin: '0 0 10px' }}>
                 Quotes recorded: <b style={{ color: TEXT.heading }}>{invitedQuoted} of {inviteList.length}</b> invited vendors · quote by <b style={{ color: TEXT.heading }}>{fmtDay(invites?.quote_due_date)}</b>
-                {stillWaiting.length > 0 && (
-                  <div style={{ marginTop: 4 }}>
-                    Still waiting:{' '}
-                    {stillWaiting.map((w, i) => {
-                      const st = WAIT_STATUS[w.quote_status] || { label: w.quote_status, hex: '#64748b' }
-                      return (
-                        <span key={w.id}>
-                          {i > 0 && ', '}
-                          {canRecordQuote
-                            ? <span style={{ color: '#2563eb', cursor: 'pointer' }} onClick={() => { setPresetVendorId(String(w.vendor_id)); setEditing('new') }}>{w.vendor_name}</span>
-                            : w.vendor_name}
-                          {' '}<span style={{ color: st.hex, fontSize: 11.5 }}>({st.label})</span>
-                        </span>
-                      )
-                    })}
-                  </div>
-                )}
               </div>
             )}
-            {quotes.length === 0 ? <p style={{ fontSize: 13, color: TEXT.muted, margin: 0 }}>No line-level quotes yet. Record each vendor&apos;s quote — the vendor is picked from the vendor master.</p> : (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-                {quotes.map((q) => (
-                  <div key={q.id} style={{ border: `1px solid ${BORDER.normal}`, borderRadius: 12, padding: '10px 12px', minWidth: 220 }}>
-                    <div style={{ fontSize: 13.5, fontWeight: 700 }}>{q.vendor_name}</div>
-                    <div style={{ fontSize: 12, color: TEXT.muted }}>{q.quote_ref || 'no ref'} · {q.items.length} line(s) · {money(q.quoted_price)} excl. GST{q.valid_until ? ` · valid till ${formatDate(q.valid_until)}` : ''}</div>
-                    {(quoteFiles[q.id] || []).map((f) => (
-                      <div key={f.id}>
-                        <FileViewDownload file={f}
-                          getBlob={() => rfqApi.getAttachmentBlob(rfqId as number, f.id)}
-                          getPreviewUrl={() => rfqApi.previewAttachment(rfqId as number, f.id)} />
-                      </div>
-                    ))}
-                    <div style={{ display: 'flex', gap: 12, marginTop: 2 }}>
-                      {canEdit && canFeature('p2p', 'rfq', 'vendor_quotes', 'edit') && <span style={{ fontSize: 12, color: '#2563eb', cursor: 'pointer' }} onClick={() => setEditing(q)}>Edit</span>}
-                      {canAttachQuoteFile && (
-                        <label data-tour="rfq-cmp-attach-pdf" style={{ fontSize: 12, color: '#2563eb', cursor: attachingFor === q.id ? 'wait' : 'pointer' }}>
-                          {attachingFor === q.id ? 'Uploading…' : (quoteFiles[q.id] || []).length ? 'Attach another file' : 'Attach PDF'}
-                          <input type="file" multiple accept={QUOTE_FILE_ACCEPT} disabled={attachingFor !== null} style={{ display: 'none' }}
-                            onChange={(e) => { const fs = Array.from(e.target.files || []); e.target.value = ''; attachQuoteFiles(q, fs) }} />
-                        </label>
-                      )}
-                    </div>
+            {savedMsg && <div role="status" style={{ fontSize: 12.5, color: '#166534', fontWeight: 600, margin: '0 0 10px' }}>✓ {savedMsg}</div>}
+            {vendorTabs.length === 0 ? (
+              <p style={{ fontSize: 13, color: TEXT.muted, margin: 0 }}>No vendors on this RFQ yet. Add the vendors on the RFQ (send it to them) and they show here, one tab each, to record their quotes.</p>
+            ) : (
+              <>
+                <div role="tablist" aria-label="Vendors" data-tour="rfq-cmp-vendor-tabs" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
+                  {vendorTabs.map((t) => {
+                    const on = t.key === activeTab
+                    const st = t.quote ? { label: `quoted ${money(t.quote.quoted_price)}`, hex: '#166534' } : (WAIT_STATUS[t.status] || { label: t.status.replace(/_/g, ' '), hex: '#64748b' })
+                    return (
+                      <button key={t.key} type="button" role="tab" aria-selected={on} aria-expanded={on} onClick={() => { setSavedMsg(''); setActiveVendor(on ? '' : t.key) }}
+                        style={{ ...secondaryBtnStyle, display: 'flex', flexDirection: 'column', alignItems: 'flex-start', justifyContent: 'center', gap: 1, padding: '6px 12px', borderRadius: 10, textAlign: 'left', whiteSpace: 'normal',
+                          border: `1px solid ${on ? '#FF7A45' : BORDER.normal}`, background: on ? 'rgba(255,122,69,0.08)' : 'transparent' }}>
+                        <span style={{ fontSize: 13, fontWeight: 700, color: TEXT.heading }}>{t.name}</span>
+                        <span style={{ fontSize: 11.5, color: st.hex }}>{st.label}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+                {/* Every vendor's form stays mounted, so switching tabs keeps what was typed until it is saved. */}
+                {vendorTabs.map((t) => (
+                  <div key={t.key} role="tabpanel" hidden={t.key !== activeTab}>
+                    <QuoteForm key={t.key === 'pick' ? `pick${pickKey}` : t.key} rfq={rfq} pr={pr} quote={t.quote} vendorId={t.vendorId} vendorName={t.name}
+                      files={t.quote ? quoteFiles[t.quote.id] || [] : []}
+                      readOnly={t.quote ? !canEditQuote : !canRecordQuote}
+                      onSaved={(warning) => { if (t.key === 'pick') setPickKey((k) => k + 1); setActiveVendor(''); setSavedMsg(warning ? '' : `${t.key === 'pick' ? 'Quote' : `${t.name}'s quote`} saved.`); load().then(() => { if (warning) setError(warning) }) }} />
                   </div>
                 ))}
-              </div>
+              </>
             )}
           </div>
 
           <div style={card}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 6 }}>
               <h2 style={{ ...h2, margin: 0 }}>2. Comparison &amp; award</h2>
-              {canExport && <button type="button" style={secondaryBtnStyle} onClick={exportXlsx}>Export Excel</button>}
+              <div style={{ display: 'flex', gap: 8 }}>
+                {canExport && <button type="button" style={secondaryBtnStyle} onClick={exportXlsx}>Export Excel</button>}
+                {allAwarded && <button type="button" data-tour="rfq-cmp-toggle-grid" style={secondaryBtnStyle} onClick={() => setShowGrid((s) => !s)}>{showGrid ? 'Hide comparison' : canAward ? 'Change awards' : 'Show comparison'}</button>}
+              </div>
             </div>
+            {/* Every line fully awarded and saved: the comparison is done, so only the award summary shows (owner, 2026-12-01). */}
+            {allAwarded && !showGrid ? (
+              <div data-tour="rfq-cmp-award-summary">
+                <p style={{ fontSize: 12.5, color: '#166534', fontWeight: 600, margin: '0 0 10px' }}>✓ Every line is awarded and saved.</p>
+                <div style={{ overflow: 'auto', border: `1px solid ${BORDER.normal}`, borderRadius: 10 }}>
+                  <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 520 }}>
+                    <thead><tr><th style={th}>Item <RowCount count={cmp.lines.length} /></th><th style={{ ...th, textAlign: 'right' }}>Quantity</th><th style={th}>Awarded to</th></tr></thead>
+                    <tbody>
+                      {cmp.lines.map((l) => (
+                        <tr key={l.pr_item_id}>
+                          <td style={td}>{l.item_code ? `${l.item_code} · ` : ''}{l.item_name}</td>
+                          <td style={{ ...td, textAlign: 'right', whiteSpace: 'nowrap' }}>{fmtQty(l.quantity)} {l.unit || ''}</td>
+                          <td style={td}>{l.quotes.map((c, i) => c && (c.awarded_qty ?? 0) > EPS
+                            ? <div key={i}>{cmp.vendors[i].vendor_name} — {fmtQty(c.awarded_qty)} {l.unit || ''} at {money(c.landed_unit)} landed{c.rank ? ` (${c.rank})` : ''}</div>
+                            : null)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ) : (<>
             <p style={{ fontSize: 12, color: TEXT.muted, margin: '0 0 10px' }}>{cmp.basis} Best of lines total: <b>{money(cmp.best_of_lines_total)}</b></p>
             <div style={{ overflow: 'auto', maxHeight: 'calc(100vh - 320px)', border: `1px solid ${BORDER.normal}`, borderRadius: 10 }}>
               <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 760 + cmp.vendors.length * 160 }}>
@@ -373,6 +367,7 @@ export default function QuotationComparisonPage() {
               </table>
             </div>
             {canAward && cmp.lines.length > 0 && <button type="button" data-tour="rfq-cmp-save-awards" disabled={busy || !awardsUnsaved} style={{ ...primaryBtnStyle, marginTop: 12, opacity: busy || !awardsUnsaved ? 0.6 : 1 }} onClick={saveAwards}>{busy ? 'Saving…' : 'Save awards'}</button>}
+            </>)}
           </div>
 
           <div style={card}>
@@ -394,10 +389,6 @@ export default function QuotationComparisonPage() {
           </div>
         </>
       )}
-
-      {editing && rfq && pr && <QuoteDialog rfq={rfq} pr={pr} quote={editing === 'new' ? null : editing} presetVendorId={editing === 'new' ? presetVendorId : ''}
-        onClose={() => setEditing(null)}
-        onSaved={(warning) => { setEditing(null); load().then(() => { if (warning) setError(warning) }) }} />}
     </div>
   )
 }
@@ -406,10 +397,14 @@ type QLine = { unit_price: string; discount_pct: string; gst_rate: string; deliv
 /** A requisition line this RFQ asks quotes for, with the quantity asked. */
 type AskLine = { id: number; item_code: string | null; item_name: string; unit: string | null; ask: number }
 
-function QuoteDialog({ rfq, pr, quote, presetVendorId, onClose, onSaved }: {
-  rfq: RFQ; pr: P2PRequest; quote: LineQuotation | null; presetVendorId?: string; onClose: () => void
+/** One vendor tab in "1. Vendor quotes": vendorId '' = the "Pick a vendor" tab of an RFQ nobody was invited to. */
+type VendorTab = { key: string; vendorId: string; name: string; status: string; quote: LineQuotation | null }
+
+/** The quote of one vendor, inline in that vendor's tab (no popup). */
+function QuoteForm({ rfq, pr, quote, vendorId: fixedVendorId, vendorName, files: savedFiles, readOnly, onSaved }: {
+  rfq: RFQ; pr: P2PRequest; quote: LineQuotation | null; vendorId: string; vendorName: string; files: RfqQuoteFile[]; readOnly: boolean
   /** warning = the quote saved but the vendor's file didn't upload. */
-  onSaved: (warning?: string) => void
+  onSaved: (warning: string | undefined, vendorId: number) => void
 }) {
   // Only the lines this RFQ asks for (an RFQ belongs to one buyer and a chosen set of lines). An old RFQ without a line list quotes the whole requisition.
   const rfqLines = (rfq.items || []).filter((i) => !i.withdrawn_at)
@@ -417,9 +412,9 @@ function QuoteDialog({ rfq, pr, quote, presetVendorId, onClose, onSaved }: {
     ? rfqLines.map((i) => ({ id: i.pr_item_id, item_code: i.item_code, item_name: i.item_name || 'Item', unit: i.unit, ask: i.quantity }))
     : (pr.items || []).filter((i) => i.fulfillment_status !== 'stock_issued').map((i) => ({ id: i.id, item_code: i.item_code ?? null, item_name: i.item_name, unit: i.unit ?? null, ask: i.quantity - (i.issued_qty || 0) }))
   const [vendors, setVendors] = useState<Opt[]>([])
-  const [vendorId, setVendorId] = useState(quote?.vendor_id ? String(quote.vendor_id) : (presetVendorId || ''))
+  const pickVendor = !fixedVendorId
+  const [vendorId, setVendorId] = useState(fixedVendorId)
   const [files, setFiles] = useState<File[]>([])
-  const [ref, setRef] = useState(quote?.quote_ref || '')
   const [validUntil, setValidUntil] = useState(quote?.valid_until || '')
   const [freight, setFreight] = useState(quote?.freight_total != null ? String(quote.freight_total) : '')
   const [packing, setPacking] = useState(quote?.packing_total != null ? String(quote.packing_total) : '')
@@ -433,13 +428,13 @@ function QuoteDialog({ rfq, pr, quote, presetVendorId, onClose, onSaved }: {
   })))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const close = () => { if (!busy) onClose() }
-  useEscapeKey(true, close)
+  const [fileKey, setFileKey] = useState(0)
   useEffect(() => {
+    if (!pickVendor || readOnly) return
     vendorsApi.list({ status: 'active' })
       .then((vs) => setVendors(vs.map((v) => ({ value: String(v.id), label: `${v.name}${v.code ? ` (${v.code})` : ''}` }))))
       .catch((err) => { setVendors([]); setError(extractErrorMessages(err, 'Could not load the vendor master.').join(' ')) })
-  }, [])
+  }, [pickVendor, readOnly])
 
   const save = async () => {
     if (!vendorId) { setError('Pick the vendor from the vendor master.'); return }
@@ -460,7 +455,7 @@ function QuoteDialog({ rfq, pr, quote, presetVendorId, onClose, onSaved }: {
       make_offered: lines[i.id].make_offered.trim() || null,
     }))
     if (!items.length) { setError('Enter a unit price for at least one line the vendor quoted (leave a line blank if not quoted).'); return }
-    const payload = { vendor_id: Number(vendorId), quote_ref: ref.trim() || null, valid_until: validUntil || null,
+    const payload = { vendor_id: Number(vendorId), valid_until: validUntil || null,
       freight_total: freight === '' ? null : Number(freight), packing_total: packing === '' ? null : Number(packing), payment_terms: payTerms.trim() || null, items }
     setBusy(true); setError('')
     let vq: LineQuotation
@@ -468,31 +463,30 @@ function QuoteDialog({ rfq, pr, quote, presetVendorId, onClose, onSaved }: {
       vq = quote ? await mmQuotationsApi.replace(rfq.id, quote.id, payload) : await mmQuotationsApi.add(rfq.id, payload)
     } catch (err) { setError(extractErrorMessages(err, 'Could not save the quote.').join(' ')); setBusy(false); return }
     // The quote is saved — a failed upload must not lose it.
+    let warning: string | undefined
     if (files.length) {
       try { await rfqInvitesApi.uploadQuoteFiles(rfq.id, vq.id, files) } catch (err) {
-        onSaved(`Quote saved, but the PDF didn't upload: ${extractErrorMessages(err, 'upload failed.').join(' ')} Attach it again from the quote.`)
-        return
+        warning = `${vq.vendor_name}: quote saved, but the PDF didn't upload: ${extractErrorMessages(err, 'upload failed.').join(' ')} Choose the file again and save.`
       }
     }
-    onSaved()
+    setFiles([]); setFileKey((k) => k + 1); setBusy(false)
+    onSaved(warning, vq.vendor_id ?? Number(vendorId))
   }
 
   const set = (id: number, patch: Partial<QLine>) => setLines((s) => ({ ...s, [id]: { ...s[id], ...patch } }))
 
   return (
-    <FormSheet icon="rupee" title={quote ? `Edit ${quote.vendor_name}'s quote` : 'Record a vendor quote'}
-      subtitle={`${rfq.rfq_number} · price each line the vendor quoted — leave a line blank if it was not quoted.`}
-      onClose={close} busy={busy}
-      footer={<>
-        <button type="button" onClick={close} disabled={busy} style={sheetBtn('secondary', SHEET.INK, busy)}>Cancel</button>
-        <button type="button" onClick={save} disabled={busy} style={sheetBtn('primary', SHEET.BLUE, busy)}><SheetIcon name="check" size={16} />{busy ? 'Saving…' : 'Save quote'}</button>
-      </>}>
-      <div style={{ padding: '20px 24px' }}>
-        {error && <div style={errBox}>{error}</div>}
+    <div style={{ border: `1px solid ${BORDER.normal}`, borderRadius: 12, padding: '14px 16px' }}>
+      <p style={{ fontSize: 12.5, color: TEXT.muted, margin: '0 0 10px' }}>
+        {readOnly
+          ? `${vendorName}'s quote (view only).`
+          : `${quote ? `${vendorName}'s quote — change any value and save again.` : pickVendor ? 'Pick the vendor, then price each line they quoted.' : `Enter ${vendorName}'s prices from their quotation.`} Leave a line blank if it was not quoted.`}
+      </p>
+      {error && <div style={errBox}>{error}</div>}
+      <fieldset disabled={readOnly || busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
         <SheetSection icon="building" title="Vendor & Terms">
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
-            <div style={{ flex: '1 1 260px', maxWidth: 340 }}><label style={sheetLabel}>Vendor <Req /></label><SearchableSelect value={vendorId} onChange={setVendorId} options={vendors} placeholder="Search the vendor master…" /></div>
-            <div style={{ flex: '0 1 160px' }}><label style={sheetLabel}>Quote ref.</label><input value={ref} onChange={(e) => setRef(e.target.value)} style={sheetInput} /></div>
+            {pickVendor && <div style={{ flex: '1 1 260px', maxWidth: 340 }}><label style={sheetLabel}>Vendor <Req /></label><SearchableSelect value={vendorId} onChange={setVendorId} options={vendors} placeholder="Search the vendor master…" /></div>}
             <div style={{ flex: '0 1 160px' }}><label style={sheetLabel}>Valid until</label><DateField value={validUntil} onChange={setValidUntil} /></div>
             <div style={{ flex: '0 1 120px' }}><label style={sheetLabel}>Freight</label><input type="number" min="0" value={freight} onChange={(e) => setFreight(e.target.value)} style={sheetInput} /></div>
             <div style={{ flex: '0 1 120px' }}><label style={sheetLabel}>Packing</label><input type="number" min="0" value={packing} onChange={(e) => setPacking(e.target.value)} style={sheetInput} /></div>
@@ -522,12 +516,27 @@ function QuoteDialog({ rfq, pr, quote, presetVendorId, onClose, onSaved }: {
           <p style={sheetHint}>Prices excl. GST. Landed cost on the comparison adds freight and packing, spread over the quoted lines. Leave &quot;Can supply&quot; empty when the vendor quotes the full quantity asked; enter less when they can only supply part (the rest can be awarded to another vendor).</p>
         </SheetSection>
         <SheetSection icon="clip" title="Vendor's quotation (PDF)">
-          <input data-tour="rfq-cmp-quote-file" type="file" multiple accept={QUOTE_FILE_ACCEPT} disabled={busy}
-            onChange={(e) => setFiles(Array.from(e.target.files || []))} style={{ fontSize: 13 }} />
-          {files.length > 0 && <p style={{ ...sheetHint, color: SHEET.INK }}>{files.map((f) => f.name).join(', ')}</p>}
-          <p style={sheetHint}>Attach the quotation the vendor emailed back{quote ? ' (added to the files already on this quote)' : ''} — it is kept with the quote as proof of the rates.</p>
+          {savedFiles.map((f) => (
+            <div key={f.id}>
+              <FileViewDownload file={f}
+                getBlob={() => rfqApi.getAttachmentBlob(rfq.id, f.id)}
+                getPreviewUrl={() => rfqApi.previewAttachment(rfq.id, f.id)} />
+            </div>
+          ))}
+          {!readOnly && <>
+            <input key={fileKey} data-tour="rfq-cmp-quote-file" type="file" multiple accept={QUOTE_FILE_ACCEPT}
+              onChange={(e) => setFiles(Array.from(e.target.files || []))} style={{ fontSize: 13 }} />
+            {files.length > 0 && <p style={{ ...sheetHint, color: SHEET.INK }}>{files.map((f) => f.name).join(', ')}</p>}
+            <p style={sheetHint}>Attach the quotation the vendor emailed back{savedFiles.length ? ' (added to the files already on this quote)' : ''} — it is kept with the quote as proof of the rates. It uploads when you save.</p>
+          </>}
+          {readOnly && savedFiles.length === 0 && <p style={sheetHint}>No quotation file attached.</p>}
         </SheetSection>
-      </div>
-    </FormSheet>
+      </fieldset>
+      {!readOnly && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 4 }}>
+          <button type="button" data-tour="rfq-cmp-save-quote" onClick={save} disabled={busy} style={{ ...primaryBtnStyle, opacity: busy ? 0.6 : 1 }}>{busy ? 'Saving…' : 'Save quote'}</button>
+        </div>
+      )}
+    </div>
   )
 }

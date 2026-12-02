@@ -154,7 +154,7 @@ def update_line(db: Session, *, proposal_id: int, line_id: int, excluded: bool |
         raise ValueError("That bill is not in this payment run.")
     if excluded is not None:
         if excluded and not (exclusion_reason or "").strip():
-            raise ValueError("Give the reason the bill is left out of the run (e.g. 'quality complaint open', 'hold per Partner').")
+            raise ValueError("Give the reason the bill is left out of the run (e.g. 'quality complaint open', 'hold per Director').")
         if not excluded and line.excluded:
             inv = db.get(VendorInvoice, line.vendor_invoice_id)
             vendor = db.get(Vendor, line.vendor_id)

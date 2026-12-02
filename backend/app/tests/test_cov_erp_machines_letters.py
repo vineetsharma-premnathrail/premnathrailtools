@@ -226,7 +226,7 @@ def test_letter_defaults_prefer_active_partner_then_last_letter(client, db):
     db.commit()
     body = client.get(url, headers=auth(admin)).json()
     assert body["source"] == "partner" and body["signatory_name"] == "Bb Partner"
-    assert body["signatory_designation"] == "Partner"
+    assert body["signatory_designation"] == "Director"
     assert [p["name"] for p in body["partners"]] == ["Bb Partner"]
 
     # A logged-in partner is picked over the alphabetically-first one.

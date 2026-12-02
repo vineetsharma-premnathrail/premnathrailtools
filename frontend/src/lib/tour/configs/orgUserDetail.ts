@@ -58,8 +58,8 @@ const config: TourConfig = {
     {
       target: 'org-user-perm-approval-roles',
       title: 'Approval Roles',
-      purpose: 'Who approvals are routed to — not a permission. Director: every Purchase Order goes to all Directors, any one approving it approves the PO.',
-      why: 'Partners (final/escalation approval) are shown here but set only in Organization > Info > Partners.',
+      purpose: 'Who approvals are routed to — not a permission. Senior manager: every Purchase Order goes to all Senior managers, any one approving it approves the PO.',
+      why: 'Directors (final/escalation approval) are shown here but set only in Organization > Info > Directors.',
     },
     {
       target: 'org-user-extras',

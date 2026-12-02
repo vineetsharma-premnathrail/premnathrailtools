@@ -79,7 +79,7 @@ def test_apply_overwrites_procurement_ticks_adds_users_from_data_and_sets_workfl
     assert pr.is_active and not pr.allow_self_approval and not pr.require_permission
     po = db.query(ApprovalWorkflow).filter_by(key="p2p.purchase_order").one()
     assert [(s.name, s.approver_rule) for s in po.stages] == [
-        ("Purchase head", "permission"), ("Project head", "record_field"), ("Partner (final approval)", "partner")]
+        ("Purchase head", "permission"), ("Project head", "record_field"), ("Director (final approval)", "partner")]
     assert po.distinct_approvers
     # The engine finds the right people for the permission stages: the PR's purchase team is the
     # Purchase Desk, so the Partner whose role has p2p:*:* (and so R.F.Q › Create) is not in it.

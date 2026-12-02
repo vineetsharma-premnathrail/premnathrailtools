@@ -1,0 +1,1001 @@
+﻿id,module,category,language,live,question
+1,Procurement,status,en,yes,where is my PR P2P-2026-0142 stuck
+2,Procurement,status,hinglish,yes,mera PR P2P-2026-0142 kahan atka hai
+3,Procurement,status,hinglish,yes,PR approve hua ya nahi kaise pata chalega
+4,Procurement,status,en,yes,who still has to approve my purchase requisition?
+5,Procurement,status,hinglish,yes,mera PR partially approved dikha raha h iska kya matlab
+6,Procurement,status,en,yes,why does my PR show returned
+7,Procurement,status,hinglish,yes,"PR reject ho gaya kyu, reason kaha dikhega"
+8,Procurement,status,en,yes,has an RFQ been raised for my PR yet
+9,Procurement,status,hinglish,yes,mere PR pe RFQ bana ya abhi pending hai
+10,Procurement,status,en,yes,which vendor got the award for my lines
+11,Procurement,status,hinglish,yes,PO ban gaya kya mere requisition ka
+12,Procurement,status,en,yes,my PO is pending approval with whom
+13,Procurement,status,hinglish,yes,PO approval me kab se pada hai pls check karo
+14,Procurement,status,en,yes,"my PO says rejected - upload again, what happened"
+15,Procurement,status,hinglish,yes,PO vendor ko send hua ki nahi
+16,Procurement,status,en,yes,what is the expected delivery date on my PO
+17,Procurement,status,hinglish,yes,"material kab aayega mera, PO tracking me kaise dekhu"
+18,Procurement,status,en,yes,show me overdue POs
+19,Procurement,status,hinglish,yes,kaunse PO overdue hai jo mere hai
+20,Procurement,status,en,yes,how many PRs are pending approval this month
+21,Procurement,status,hinglish,yes,kitne RFQ pending h abhi
+22,Procurement,status,en,yes,list my open lines as buyer
+23,Procurement,status,hinglish,yes,my lines me kitni lines unassigned hai
+24,Procurement,status,en,yes,which PR lines are past their required date
+25,Procurement,status,hinglish,yes,is PR ki kaunsi line abhi tak order nahi hui
+26,Procurement,status,en,yes,how much qty is left to order on P2P-2026-0098
+27,Procurement,status,hinglish,yes,PO ka maal receive hua ya nahi
+28,Procurement,status,en,yes,has the GRN been done against my PO?
+29,Procurement,status,en,yes,status of the RFQ for PEW-82 lines
+30,Procurement,status,hinglish,yes,PEW-82 ke liye kitne PR raise hue hain
+31,Procurement,status,en,yes,is the reopen request on my RFQ approved yet
+32,Procurement,status,hinglish,yes,"rfq pe reopen requested dikha rha h, kab tak hoga"
+33,Procurement,status,en,yes,how many vendors have sent quotes on my RFQ so far
+34,Procurement,status,hinglish,yes,vendor ne quote bheja ya no quote mark hua
+35,Procurement,status,en,yes,is the Tally PO uploaded on my PR
+36,Procurement,status,hinglish,yes,PO amendment approve hua kya
+37,Procurement,status,en,yes,PO amendment is pending with whom
+38,Procurement,status,hinglish,yes,PO accounts ko bheja gaya ya abhi nahi
+39,Procurement,status,en,yes,was my line short-closed by purchase
+40,Procurement,status,hinglish,yes,meri line written off kyu dikh rahi hai
+41,Procurement,status,en,yes,show POs raised vs PRs approved trend
+42,Procurement,status,hinglish,yes,MIS me PRs by category kahan dikhega
+43,Procurement,status,en,yes,which vendors are blocked right now
+44,Procurement,status,hinglish,yes,ye vendor active hai ya inactive check karo
+45,Procurement,status,en,yes,is my PR still a draft or did it submit
+46,Procurement,status,hinglish,yes,pr submit kiya tha par buyer ke paas gaya ni kya
+47,Procurement,howto,en,yes,how do i raise a purchase requisition
+48,Procurement,howto,hinglish,yes,naya PR kaise banau
+49,Procurement,howto,en,yes,how to resubmit a returned PR
+50,Procurement,howto,hinglish,yes,return hua PR edit karke wapas approval me kaise bheju
+51,Procurement,howto,en,yes,how do i add a project head after the PO approval was returned
+52,Procurement,howto,hinglish,yes,Add Project Head button kahan milega
+53,Procurement,howto,en,yes,how to raise an RFQ from my lines
+54,Procurement,howto,hinglish,yes,rfq me vendors kaise add karu quotation ke liye
+55,Procurement,howto,en,yes,how do i record a vendor quote on an RFQ
+56,Procurement,howto,hinglish,yes,quotes compare karke award kaise kare
+57,Procurement,howto,en,yes,how to award one line to two vendors by quantity
+58,Procurement,howto,hinglish,yes,"award galat ho gaya, wapas kaise lu"
+59,Procurement,howto,en,yes,how to upload a PO on a PR
+60,Procurement,howto,hinglish,yes,Tally PO number aur PDF kahan upload karna hai
+61,Procurement,howto,en,yes,how do I send a PO for approval
+62,Procurement,howto,hinglish,yes,approval ke baad PO vendor ko kaise bheju
+63,Procurement,howto,en,yes,how to change the date on an overdue PO
+64,Procurement,howto,hinglish,yes,overdue PO ka delivery date kaise badlu
+65,Procurement,howto,en,yes,how to amend a PO after it is approved
+66,Procurement,howto,hinglish,yes,PO close kaise karte hai
+67,Procurement,howto,en,yes,how do i add a new vendor
+68,Procurement,howto,hinglish,yes,vendors excel se import kaise kare
+69,Procurement,howto,en,yes,how to find duplicate vendors in the vendor master
+70,Procurement,howto,hinglish,yes,line ko dusre buyer ko reassign kaise karu
+71,Procurement,howto,en,yes,how to short-close a PR line
+72,Procurement,howto,hinglish,yes,PR cancel kaise kare
+73,Procurement,howto,en,yes,how to export the PR list to excel
+74,Procurement,howto,hinglish,yes,PR me kisi ko copy/notify kaise add karu
+75,Procurement,howto,en,yes,how to check store stock before raising a PR
+76,Procurement,howto,hinglish,yes,"item master me item nahi hai, PR me kaise daalu"
+77,Procurement,howto,en,yes,how do i link a PR line to item master
+78,Procurement,howto,hinglish,yes,rfq reopen ke liye request kaise karu
+79,Procurement,howto,en,yes,how to withdraw a reopen request
+80,Procurement,howto,hinglish,yes,PO ke terms pages kaise add kare
+81,Procurement,howto,en,yes,how to download the PO pdf
+82,Procurement,howto,en,yes,how to use raise PR for selected after check stock
+83,Procurement,howto,hinglish,yes,filter laga ke sirf urgent PR kaise dekhu
+84,Procurement,howto,en,yes,how to send PO documents to accounts
+85,Procurement,howto,hinglish,yes,"bina PO ke maal aa gaya, received before PO kaise karu"
+86,Procurement,field,hinglish,yes,PR form me purpose kya select karu
+87,Procurement,field,en,yes,what does Charged To mean on a PR
+88,Procurement,field,hinglish,yes,charged to me kya bharna hai project ke liye
+89,Procurement,field,en,yes,what is requirement type on the PR form
+90,Procurement,field,hinglish,yes,category field ka matlab kya hai PR me
+91,Procurement,field,en,yes,what should i put in Required by
+92,Procurement,field,hinglish,yes,priority me standard ya urgent kab lagaye
+93,Procurement,field,en,yes,what is the Project Head field for
+94,Procurement,field,en,yes,difference between inhouse and project lines on a PR
+95,Procurement,field,hinglish,yes,item type me material consumable service me se kya choose karu
+96,Procurement,field,en,yes,what goes in the Tally PO number field
+97,Procurement,field,hinglish,yes,upload PO me line prices me unit price kya dalna h
+98,Procurement,field,en,yes,what is the late delivery clause on a PO
+99,Procurement,field,hinglish,yes,payment terms aur delivery lead time me kya likhna hai
+100,Procurement,field,en,yes,"reason for single quotation, what should i write"
+101,Procurement,field,hinglish,yes,rfq me note to vendors field me kya likhe
+102,Procurement,field,en,yes,what is MSME category in the vendor form
+103,Procurement,field,hinglish,yes,udyam registration no. vendor ka kahan se milega
+104,Procurement,field,en,yes,what does papers checked mean on a vendor
+105,Procurement,field,hinglish,yes,ship to me plant choose karu ya address type karu
+106,Procurement,field,en,yes,what is the quote by date on an RFQ
+107,Procurement,field,hinglish,yes,left to order column ka matlab kya h
+108,Procurement,field,en,yes,"what does ""Not linked to Item Master"" mean on my line"
+109,Procurement,field,hinglish,yes,part code aur make field zaroori hai kya
+110,Procurement,field,en,yes,what does vendor status blocked mean
+111,Procurement,field,hinglish,yes,reason for the amendment me kya likhu
+112,Procurement,policy,en,yes,who approves a purchase requisition
+113,Procurement,policy,hinglish,yes,PO kaun approve karta hai
+114,Procurement,policy,en,yes,can a PO be approved without the Tally PO number and PDF
+115,Procurement,policy,hinglish,yes,bina approval ke vendor ko PO bhej sakte hai kya
+116,Procurement,policy,en,yes,who decides the buyer for each PR line
+117,Procurement,policy,hinglish,yes,"line pe buyer kaise lagta hai, item category se?"
+118,Procurement,policy,en,yes,can i create a PO directly in the portal without a PR
+119,Procurement,policy,hinglish,yes,stock purpose wale PR me project kyu nahi aata
+120,Procurement,policy,en,yes,why are all lines inhouse when purpose is department
+121,Procurement,policy,en,yes,is a single quotation allowed or do we need more vendors
+122,Procurement,policy,hinglish,yes,overdue PO ka date badalne ke liye approval chahiye kya
+123,Procurement,policy,en,yes,can a store requirement PR have a project head
+124,Procurement,policy,hinglish,yes,ek PR me alag alag category ke items daal sakte h kya
+125,Procurement,policy,en,yes,can two vendors have the same GSTIN
+126,Procurement,policy,hinglish,yes,development purpose me charged to kya hona chahiye
+127,Procurement,policy,en,yes,can i edit a PR after it is approved
+128,Procurement,policy,hinglish,yes,capital purchase ke liye internal order zaroori hai kya
+129,Procurement,policy,en,yes,can i see all PRs or only the ones i raised
+130,Procurement,policy,hinglish,yes,PO amendment ko dubara approval lagta hai kya
+131,Products,status,en,yes,is this product active or phased out
+132,Products,status,hinglish,yes,kaunse products discontinued hai
+133,Products,status,en,yes,list all rail-road vehicle products
+134,Products,status,hinglish,yes,kaunse applications abhi active hai
+135,Products,status,en,yes,which store item is this product linked to
+136,Products,status,hinglish,yes,product 03 ka status kya hai
+137,Products,status,en,yes,how many rail bound vehicle products do we have
+138,Products,status,hinglish,yes,is product ka price abhi valid hai ya expire ho gaya
+139,Products,status,en,yes,is there a discount running for this customer
+140,Products,status,hinglish,yes,product ka warranty kitne mahine ka hai check karo
+141,Products,howto,en,yes,how to add a new product
+142,Products,howto,hinglish,yes,naya application kaise add kare
+143,Products,howto,en,yes,how to link a product to a store item
+144,Products,howto,hinglish,yes,product ki technical specification kaise update karu
+145,Products,howto,en,yes,how do i mark a product as phased out
+146,Products,howto,hinglish,yes,product delete kaise karte hai
+147,Products,howto,en,yes,how do i set a customer specific price
+148,Products,howto,hinglish,yes,freight condition kaise add kare plz
+149,Products,howto,en,yes,how to find a product by its old code
+150,Products,field,en,yes,what is the HSN code field in product
+151,Products,field,hinglish,yes,model number me kya likhna hai
+152,Products,field,hinglish,yes,unit field me default Nos kyu aata hai
+153,Products,field,en,yes,what does product type Application mean
+154,Products,field,hinglish,yes,short description aur description me kya farak h
+155,Products,field,en,yes,"what is valid to on a price, can it be left blank"
+156,Products,policy,en,yes,can i type my own product code
+157,Products,policy,hinglish,yes,phased out product quotation me aa sakta hai kya
+158,Products,policy,en,yes,who can create or edit products
+159,Products,policy,en,yes,can a discontinued product still be serviced
+160,Products,policy,hinglish,yes,application alag se bech sakte h ya product ke saath hi
+161,General,status,en,yes,what approvals are waiting for me
+162,General,status,hinglish,yes,mere pending approvals dikhao
+163,General,status,en,yes,how many approvals are waiting for me today
+164,General,status,hinglish,yes,maine jo submit kiya uska status kya hai
+165,General,status,en,yes,show what i approved last week
+166,General,status,hinglish,yes,meri delegation abhi active hai kya
+167,General,status,hinglish,yes,my submissions me kaunse returned hai
+168,General,status,en,yes,do i have any overdue tasks
+169,General,status,hinglish,yes,dashboard pe approvals waiting kitne dikh rahe hai
+170,General,status,en,yes,did my approval from the email link go through
+171,General,status,hinglish,yes,"email se approve kiya tha, portal me update hua kya"
+172,General,status,en,yes,which of my submissions got rejected
+173,General,status,en,yes,is anything pending with me in procurement
+174,General,status,hinglish,yes,"teams pe approval ka message aaya tha, wo abhi bhi pending h kya"
+175,General,howto,en,yes,how do i delegate my approvals while on leave
+176,General,howto,hinglish,yes,delegation beech me end kaise kare
+177,General,howto,en,yes,how to approve from the email link
+178,General,howto,hinglish,yes,email wale link se reject kaise karu
+179,General,howto,en,yes,how do i login with my microsoft account
+180,General,howto,hinglish,yes,teams ke andar portal kaise kholu
+181,General,howto,en,yes,how to install the android app
+182,General,howto,hinglish,yes,mobile app me login kaise kare
+183,General,howto,en,yes,where do i find purchase requisitions in the menu
+184,General,howto,hinglish,yes,"products kahan milenge, kis module me hai"
+185,General,howto,en,yes,how to open the record from a notification
+186,General,howto,hinglish,yes,"procurement ki settings kaha hai, gear icon wala"
+187,General,field,en,yes,what does Returned mean in my approvals
+188,General,field,hinglish,yes,waiting aur waiting for me me kya farak hai
+189,General,field,en,yes,what is needs your action on the approvals page
+190,General,field,hinglish,yes,decided by me tab me kya dikhta hai
+191,General,field,en,yes,what does cancelled mean on an approval
+192,General,field,hinglish,yes,my delegations tab ka matlab kya hai
+193,General,field,en,yes,what is given to me on the dashboard
+194,General,field,hinglish,yes,"you are all caught up likha aa raha, matlab kuch pending ni?"
+195,General,policy,en,yes,can i approve from the email without logging in
+196,General,policy,hinglish,yes,iphone pe app chalega kya
+197,General,policy,en,yes,do i need to login again every time inside teams
+198,General,policy,hinglish,yes,admin kisi ka bhi approval kar sakta hai kya
+199,General,policy,en,yes,which notifications come on teams and which only on the bell
+200,General,policy,hinglish,yes,delegate karne ke baad mere approvals kaun kar sakta hai
+201,Store,status,en,yes,how much free stock do we have for item code 0142
+202,Store,status,en,yes,which GRNs are still pending quality check
+203,Store,status,en,yes,show me items at or below reorder level
+204,Store,status,en,yes,is transfer STN-2026-0031 still in transit?
+205,Store,status,en,yes,list of before PO receipts where PO is still pending
+206,Store,status,en,yes,which job work challans have crossed the rule 45 limit
+207,Store,status,en,yes,how many material returns are waiting for approval
+208,Store,status,en,yes,stock adjustment pending approval list
+209,Store,status,en,yes,what is the blocked stock for this item and why is it blocked
+210,Store,status,en,yes,show all open reservations for the project
+211,Store,status,en,yes,is the physical count still in counting status or submitted
+212,Store,status,en,yes,which items are with vendors right now for job work
+213,Store,status,en,yes,how much stock is in quality for the bearing item
+214,Store,status,en,yes,which stores are holding stock of item 0087
+215,Store,status,en,yes,show stock movements of this item for last month
+216,Store,status,en,yes,did the PO get created for my before PO receipt yet
+217,Store,status,en,yes,has my material issue been posted
+218,Store,status,en,yes,what is the total stock value of main store
+219,Store,status,en,yes,how do i know if a batch is blocked or active
+220,Store,status,en,yes,where is serial number SN-0412 now - in stock or issued?
+221,Store,status,en,yes,"items marked needs review at inward, where do i see them"
+222,Store,status,hinglish,yes,item 0215 ka stock kitna h main store me
+223,Store,status,hinglish,yes,mera GRN abhi tak quality check me kyu pada hai
+224,Store,status,hinglish,yes,reorder wale items ki list dikhao
+225,Store,status,hinglish,yes,transfer receive hua ya abhi bhi in transit hai
+226,Store,status,hinglish,yes,job work pe gaya maal kab wapas aayega
+227,Store,status,hinglish,yes,meri stock adjustment approve hui ya nahi
+228,Store,status,hinglish,yes,kaun se before po receipt pe abhi PO nahi bana
+229,Store,status,hinglish,yes,return to vendor wala maal gaya kya
+230,Store,status,hinglish,yes,physical count ka status kya chal raha h
+231,Store,status,hinglish,yes,project ke liye kitna stock reserve hai
+232,Store,status,hinglish,yes,bin wise stock dikhao rack A ka
+233,Store,status,hinglish,yes,material return approval me kitne din se pada hai
+234,Store,status,hinglish,yes,is item ka batch blocked kyu dikh raha hai
+235,Store,status,hinglish,yes,vendor ke paas kitna maal pada hai abhi total
+236,Store,status,hinglish,yes,kal kitne issue hue store se
+237,Store,status,hinglish,yes,item ka free stock aur quality stock alag alag dikhao
+238,Store,status,hinglish,yes,partial receipt ke baad PO pe kitna qty pending hai
+239,Store,status,hinglish,yes,serial no wala item kis store me h abhi
+240,Store,status,hinglish,yes,"transfer approve hua kya, dispatch karna h"
+241,Store,status,hinglish,yes,rule 45 limit cross wale challan kitne h
+242,Store,status,hinglish,yes,inactive items ki list chahiye pls
+243,Store,howto,en,yes,how do i create a new item in item master
+244,Store,howto,en,yes,how to record GRN against a PO
+245,Store,howto,en,yes,how to do partial receipt when vendor sends half quantity
+246,Store,howto,en,yes,how do i record material that came before the PO
+247,Store,howto,en,yes,how to issue material for production to a project
+248,Store,howto,en,yes,steps to send material for job work
+249,Store,howto,en,yes,how to receive material back from job work vendor
+250,Store,howto,en,yes,how do i return rejected material to vendor
+251,Store,howto,en,yes,how to transfer stock from one store to another
+252,Store,howto,en,yes,how to start a physical count for one category
+253,Store,howto,en,yes,how do i make a stock adjustment after counting
+254,Store,howto,en,yes,how to reserve stock for a project unit
+255,Store,howto,en,yes,how to print gate inward register for the month
+256,Store,howto,en,yes,how to download the bin card report rack wise
+257,Store,howto,en,yes,how do i add a new unit of measure
+258,Store,howto,en,yes,how to add a new bin or rack in a location
+259,Store,howto,en,yes,how can a department return unused material back to store
+260,Store,howto,en,yes,how to import items from excel
+261,Store,howto,hinglish,yes,naya item kaise banate hai item master me
+262,Store,howto,hinglish,yes,"GRN kaise karu, PO select karna padega kya"
+263,Store,howto,hinglish,yes,before po receipt ka PO baad me kaise link hoga
+264,Store,howto,hinglish,yes,scrap issue kaise karte h
+265,Store,howto,hinglish,yes,"customer ko sample bhejna hai, issue kaise banau"
+266,Store,howto,hinglish,yes,service request ke liye spares site pe kaise bheju
+267,Store,howto,hinglish,yes,stock transfer receive kaise karte hai receiving store me
+268,Store,howto,hinglish,yes,cycle count me blind count kaise chalu kare
+269,Store,howto,hinglish,yes,reservation cancel kaise karu
+270,Store,howto,hinglish,yes,item ki photo kaise upload kare
+271,Store,howto,hinglish,yes,naya store location kaise add kare
+272,Store,howto,hinglish,yes,dispatch ka material issue kaise banta h challan ke saath
+273,Store,howto,hinglish,yes,maintenance ke liye material issue kaise kare machine ke against
+274,Store,howto,hinglish,yes,material issue register kaise nikale
+275,Store,howto,hinglish,yes,job work challan excel me download kaise kare
+276,Store,howto,hinglish,yes,item type naya add karna h settings me kaise
+277,Store,howto,hinglish,yes,testing ke liye material issue kaise karu inspection lot pe
+278,Store,howto,hinglish,yes,template download karke opening stock kaise daale
+279,Store,field,en,yes,what is legacy code in item master
+280,Store,field,en,yes,what should i fill in heat no. on GRN
+281,Store,field,en,yes,what does goods came with mean on the GRN form
+282,Store,field,en,yes,what is purchase lead time field for
+283,Store,field,en,yes,difference between existing qty and counted qty in adjustment
+284,Store,field,en,yes,what to enter in expected return date for job work
+285,Store,field,en,yes,what is the returnable checkbox on customer sample issue
+286,Store,field,en,yes,what does destructive test mean on testing issue
+287,Store,field,en,yes,what is cost share % in job work receipt
+288,Store,field,en,yes,what is the code prefix (2 letters) in item type settings
+289,Store,field,en,yes,what does weighted average mean for item valuation
+290,Store,field,en,yes,what goes in vehicle / transporter field
+291,Store,field,hinglish,yes,TC no. me kya bharna hai
+292,Store,field,hinglish,yes,LR no kya hota hai dispatch issue me
+293,Store,field,hinglish,yes,scrap buyer field khali chhod sakte h kya
+294,Store,field,hinglish,yes,standard cost yahan kya daalna h
+295,Store,field,hinglish,yes,condition field material return me kya select kare
+296,Store,field,hinglish,yes,approver of the differences kya hota h physical count me
+297,Store,field,hinglish,yes,required date reservation me kya likhna hai
+298,Store,field,hinglish,yes,supplier warranty until kab bharna hai
+299,Store,field,hinglish,yes,process field job work me kya options h
+300,Store,field,hinglish,yes,rejection reason me kya dalu GRN pe
+301,Store,field,hinglish,yes,purpose field sample issue me - sample ya trial?
+302,Store,field,hinglish,yes,work order / reference me kya bharna h
+303,Store,policy,en,yes,can an item code be reused after the item is removed
+304,Store,policy,en,yes,does every item need quality check on GRN
+305,Store,policy,en,yes,why is delivery challan mandatory for job work issue
+306,Store,policy,en,yes,can i issue material that is still in quality stock
+307,Store,policy,en,yes,does a before PO receipt add stock immediately
+308,Store,policy,en,yes,what is the rule 45 limit for job work
+309,Store,policy,en,yes,is approval needed for material return
+310,Store,policy,en,yes,will the GRN of the PO post stock again for a before PO receipt
+311,Store,policy,en,yes,who approves stock adjustment
+312,Store,policy,hinglish,yes,item code category wise alag series me hota h kya
+313,Store,policy,hinglish,yes,bina challan ke maal factory se bahar ja sakta h kya
+314,Store,policy,hinglish,yes,scrap issue koi bhi kar sakta h ya manager hi
+315,Store,policy,hinglish,yes,blocked stock issue ho sakta h kya
+316,Store,policy,hinglish,yes,transfer bina approval ke dispatch ho sakta h?
+317,Store,policy,hinglish,yes,physical count chalu ho to us item ka issue ho payega kya
+318,Store,policy,hinglish,yes,"rejected maal ka kya hota h, blocked me jata h kya"
+319,Store,policy,hinglish,yes,same item dobara bana sakte h kya item master me
+320,Store,policy,hinglish,yes,GRN me quality check flag kaun change kar sakta h
+321,Quality,status,en,yes,how many inspection lots are waiting for me
+322,Quality,status,en,yes,which lots are waiting too long for inspection
+323,Quality,status,en,yes,what is the rejection rate this month
+324,Quality,status,en,yes,has lot IL-2026-0045 been decided yet
+325,Quality,status,en,yes,show lots in results recorded status
+326,Quality,status,en,yes,which incoming lots came from before PO receipts
+327,Quality,status,en,yes,show rejected qty this month by vendor
+328,Quality,status,en,yes,is the GRN material still in quality or moved to free
+329,Quality,status,en,yes,show the defect pareto for this quarter
+330,Quality,status,hinglish,yes,meri inspections pending kitni h
+331,Quality,status,hinglish,yes,lot ka decision ho gaya kya
+332,Quality,status,hinglish,yes,incoming inspection me aaj kitne lot aaye
+333,Quality,status,hinglish,yes,is mahine kitne lot decide hue
+334,Quality,status,hinglish,yes,kaun sa lot in inspection me atka hua h
+335,Quality,status,hinglish,yes,vendor wise rejection dikhao
+336,Quality,status,hinglish,yes,partial reject wale lot ka maal blocked me gaya kya
+337,Quality,status,hinglish,yes,cancelled lots ki list chahiye
+338,Quality,status,hinglish,yes,job work se wapas aaya maal ka lot bana kya
+339,Quality,howto,en,yes,how do i record results on an inspection lot
+340,Quality,howto,en,yes,how to make usage decision accept with deviation
+341,Quality,howto,en,yes,how to create a manual inspection lot
+342,Quality,howto,en,yes,how to add a new inspection checklist in masters
+343,Quality,howto,en,yes,how do i attach test certificate to the lot
+344,Quality,howto,en,yes,how to print the inspection report
+345,Quality,howto,en,yes,how to use the sample size calculator
+346,Quality,howto,hinglish,yes,lot ka result kaise daalu
+347,Quality,howto,hinglish,yes,partial reject kaise karte h lot me
+348,Quality,howto,hinglish,yes,naya defect code kaise add kare
+349,Quality,howto,hinglish,yes,inspector ko quality role kaise de
+350,Quality,howto,hinglish,yes,lot cancel kaise kare
+351,Quality,howto,hinglish,yes,checklist ko inactive kaise karte h
+352,Quality,howto,hinglish,yes,MTC upload kaha karna h lot pe
+353,Quality,howto,hinglish,yes,quality reports excel me kaise nikale
+354,Quality,field,en,yes,what is sample size (max) on the lot
+355,Quality,field,en,yes,what does sampling state mean
+356,Quality,field,en,yes,what to fill in deviation field
+357,Quality,field,en,yes,what is lot size
+358,Quality,field,en,yes,what are disposition codes used for
+359,Quality,field,hinglish,yes,reference document me kya bharna h
+360,Quality,field,hinglish,yes,inspection characteristics kya hota h masters me
+361,Quality,field,hinglish,yes,level field sampling me kya h
+362,Quality,field,hinglish,yes,batch / serial yaha kyu maang raha h
+363,Quality,field,hinglish,yes,decided by me kaun aata h
+364,Quality,policy,en,yes,can a lot be edited after decision is made
+365,Quality,policy,en,yes,which lots can be cancelled
+366,Quality,policy,en,yes,does rejected quantity go to blocked stock
+367,Quality,policy,en,yes,can store issue material before the lot is accepted
+368,Quality,policy,hinglish,yes,galat decision ho gaya to lot dobara khol sakte h kya
+369,Quality,policy,hinglish,yes,kaun se items ka incoming inspection hota h
+370,Quality,policy,hinglish,yes,accept with deviation kab use karna chahiye
+371,Production,status,en,no,show open work orders on shop floor
+372,Production,status,en,no,what is production output last 30 days
+373,Production,status,en,no,which work orders have material shortages
+374,Production,status,en,no,status of RRV build for the project
+375,Production,status,hinglish,no,work order kaha tak pahucha
+376,Production,status,hinglish,no,kaun se work order overdue h
+377,Production,status,hinglish,no,scrap kitna hua is mahine production me
+378,Production,howto,en,no,how do i create a work order from BOM
+379,Production,howto,en,no,how to book hours on a work order
+380,Production,howto,en,no,how to run material planning for next month
+381,Production,howto,hinglish,no,BOM kaise banate h production me
+382,Production,howto,hinglish,no,naya workstation kaise add kare
+383,Production,howto,hinglish,no,work order ka output store me kaise receive kare
+384,Production,field,en,no,what is routing in production
+385,Production,field,en,no,what does effectivity mean on BOM
+386,Production,field,hinglish,no,issue materials from me kaunsa store dalna h
+387,Production,field,hinglish,no,workstation me capacity per day kya bharna h
+388,Production,policy,en,no,can a work order start without material issued
+389,Production,policy,hinglish,no,BOM change ke liye approval chahiye kya
+390,Production,policy,hinglish,no,production module live kab hoga
+391,Maintenance,status,en,no,which machines are down right now
+392,Maintenance,status,en,no,show PM overdue list
+393,Maintenance,status,hinglish,no,meri breakdown request ka kya hua
+394,Maintenance,status,hinglish,no,is mahine MTTR kitna h
+395,Maintenance,howto,en,no,how to raise a breakdown request for a machine
+396,Maintenance,howto,en,no,how do i schedule preventive maintenance for an asset
+397,Maintenance,howto,hinglish,no,QR scan karke machine ki request kaise daale
+398,Maintenance,field,en,no,what is downtime in a maintenance work order
+399,Maintenance,field,hinglish,no,critical spare ka tick kab lagana h
+400,Maintenance,policy,hinglish,no,AMC contract expire hone pe reminder aata h kya
+401,CRM,status,en,yes,how many inquiries are still in Requirement Received stage
+402,CRM,status,hinglish,yes,meri kitni inquiries abhi Lead status me padi h
+403,CRM,status,en,yes,show me overdue follow-ups
+404,CRM,status,hinglish,yes,aaj ke due follow ups kaun kaun se hai
+405,CRM,status,en,yes,which tenders have submission date this week
+406,CRM,status,hinglish,yes,kaunse tender abhi Participate Decision stage pe atke hai
+407,CRM,status,en,yes,status of INQ-2026-0045?
+408,CRM,status,hinglish,yes,TND-2026-0012 ka current stage kya hai
+409,CRM,status,en,yes,list quotations awaiting approval
+410,CRM,status,hinglish,yes,mera quotaion abhi tak approve kyu ni hua
+411,CRM,status,en,yes,which quotations expired without customer reply
+412,CRM,status,hinglish,yes,"kitne quotation Sent to customer pe pade h, response nahi aaya"
+413,CRM,status,en,yes,has R&D replied on the requirement i sent for INQ-2026-0045
+414,CRM,status,hinglish,yes,R&D ne meri requirement accept ki ya return kar di?
+415,CRM,status,en,yes,which inquiries are waiting for BD's reply to R&D questions
+416,CRM,status,hinglish,yes,R&D ne jo questions puche the uska reply pending kis kis pe h
+417,CRM,status,en,yes,show inquiries marked Closed - Not Ordered this month
+418,CRM,status,hinglish,yes,is quarter me kitni inquiries Order Received hui
+419,CRM,status,en,yes,tenders where LOA / Order Received is set
+420,CRM,status,hinglish,yes,tender cancelled wale kitne hai is saal
+421,CRM,status,en,yes,which urgent inquiries have no next follow-up date
+422,CRM,status,hinglish,yes,meri urgent inquiries ki list dikhao pls
+423,CRM,status,en,yes,pending tenders count on crm dashboard
+424,CRM,status,hinglish,yes,crm dashboard pe Overdue follow-ups card kya dikha raha h
+425,CRM,status,en,yes,is technical offer received for TND-2026-0012
+426,CRM,status,hinglish,yes,tech offer R&D ne release kiya ki nahi INQ-2026-0031 ka
+427,CRM,status,en,yes,which customer organizations have no inquiry yet
+428,CRM,status,hinglish,yes,ORG-2026-0031 ki saari inquiries aur tenders dikhao
+429,CRM,status,en,yes,open follow-ups assigned to me
+430,CRM,status,hinglish,yes,hold pe kaunse follow up h
+431,CRM,status,en,yes,which quotations are in Negotiating status
+432,CRM,status,hinglish,yes,customer accepted wale quotation kaunse h is mahine
+433,CRM,status,en,yes,was the latest requirement revision sent to R&D for this tender
+434,CRM,status,hinglish,yes,kis inquiry ka requirement change hua aur R&D ko dobara gaya
+435,CRM,status,en,yes,where is the recently viewed tenders list
+436,CRM,status,hinglish,yes,kitni inquiries R&D / Technical Review status me hai abhi
+437,CRM,status,en,yes,which inquiries have expected order date this month
+438,CRM,status,hinglish,yes,"quotation return for changes hua kya, reason kya diya"
+439,CRM,howto,en,yes,how do i create a new inquriy
+440,CRM,howto,hinglish,yes,naya tender kaise add karu
+441,CRM,howto,en,yes,how to add a new customer organization
+442,CRM,howto,hinglish,yes,customer organization me naya contact person kaise jodu
+443,CRM,howto,en,yes,how to send technical requirement to R&D
+444,CRM,howto,hinglish,yes,"requirement R&D ko bhejna h, button kahan h"
+445,CRM,howto,en,yes,how do i move an inquiry stage back
+446,CRM,howto,hinglish,yes,"stage galti se aage kar diya, wapas kaise karu"
+447,CRM,howto,en,yes,how to reopen a closed inquiry
+448,CRM,howto,hinglish,yes,closed not ordered inquiry ko dobara open kaise kare
+449,CRM,howto,en,yes,how do i close an inquiry as not ordered
+450,CRM,howto,hinglish,yes,folow up kaise log karu call ke baad
+451,CRM,howto,en,yes,how to upload client documents on a tender
+452,CRM,howto,hinglish,yes,"document ko R&D ke saath share kaise kare, Share with R&D kahan milega"
+453,CRM,howto,en,yes,how to change the customer requirement after sending it to R&D
+454,CRM,howto,hinglish,yes,"requirement me sirf typo fix karna h, nayi revision banaye bina kaise"
+455,CRM,howto,en,yes,how do i make a quotation from an inquiry
+456,CRM,howto,hinglish,yes,quotation approval ke liye kaise submit kare
+457,CRM,howto,en,yes,how to mark a quotation as sent to customer
+458,CRM,howto,hinglish,yes,"customer ne quotation accept kar liya, record acceptance kaise karu"
+459,CRM,howto,en,yes,how to bulk import organizations and inquiries from csv
+460,CRM,howto,hinglish,yes,bulk import ka csv template kahan se download hoga
+461,CRM,howto,en,yes,how do i export meeting MOM for a follow up
+462,CRM,howto,hinglish,yes,knowledge hub me file kaise upload kare
+463,CRM,howto,en,yes,how to add a new payment term for quotations
+464,CRM,howto,hinglish,yes,document category naya kaise banaye crm settings me
+465,CRM,howto,en,yes,how do i reply to R&D questions on an inquiry
+466,CRM,howto,hinglish,yes,"tender me participate nahi karna, decision kaise record karu"
+467,CRM,howto,en,yes,how to open the technical offer R&D sent
+468,CRM,howto,hinglish,yes,pichle quotation se naya quotation fill kaise kare
+469,CRM,howto,en,yes,how to add another product line in an inquiry
+470,CRM,howto,hinglish,yes,inquiry delete kaise kare galat bani h
+471,CRM,howto,en,yes,how do i see the win loss report
+472,CRM,field,en,yes,what is Organization Scope on the customer form
+473,CRM,field,hinglish,yes,customer organization type me PSU ya Government Department kya select karu
+474,CRM,field,en,yes,"railway zone field is not showing, why"
+475,CRM,field,hinglish,yes,lead source me kya bharna h agar exhibition se aaya
+476,CRM,field,en,yes,what does Customer Requirement Priority urgent mean
+477,CRM,field,hinglish,yes,win probability me kya daalna hai
+478,CRM,field,en,yes,what is Expected value on inquiry
+479,CRM,field,hinglish,yes,Response Due Date ka matlab kya h R&D request me
+480,CRM,field,en,yes,what should i write in How did BD give the details
+481,CRM,field,hinglish,yes,Reason for moving the stage back me kya likhna h
+482,CRM,field,en,yes,which lost reason to pick if competitor got the order
+483,CRM,field,hinglish,yes,tender type aur tender portal me kya bharu
+484,CRM,field,en,yes,what is Internal Tender ID
+485,CRM,field,hinglish,yes,GST state code place of supply kya bharna h
+486,CRM,field,en,yes,difference between Domestic and International quotation type
+487,CRM,field,hinglish,yes,Quote Validity Date khali chhod du to kya hoga
+488,CRM,field,en,yes,what is the Tender closing time field
+489,CRM,field,hinglish,yes,Type of change me kya select karu requirment change karte waqt
+490,CRM,field,en,yes,what goes in Remarks to R&D
+491,CRM,field,hinglish,yes,Division / Workshop field kab bharna h
+492,CRM,field,en,yes,what does Confidential tick do on a document
+493,CRM,field,hinglish,yes,follow up me Related me kya choose karna h
+494,CRM,policy,en,yes,who approves quotations in crm
+495,CRM,policy,hinglish,yes,quotation pe discount diya to director approval lagega kya
+496,CRM,policy,en,yes,when does a quotation need partner approval
+497,CRM,policy,hinglish,yes,bina approval ke quotation kab tak bhej sakte h
+498,CRM,policy,en,yes,can inquiry stage go back after quotation sent
+499,CRM,policy,hinglish,yes,stage peeche karne ke liye reason dena zaroori h kya
+500,CRM,policy,en,yes,can a closed inquiry be reopened
+501,CRM,policy,hinglish,yes,quotation kitne din valid rehta h agar valid until nahi diya
+502,CRM,policy,en,yes,is lost reason mandatory when closing as not ordered
+503,CRM,policy,hinglish,yes,requirement dobara R&D ko kab bhej sakte h
+504,CRM,policy,en,yes,who gets notified when a new inquiry is created
+505,CRM,policy,hinglish,yes,R&D ko document dikhe iske liye share karna padega kya
+506,CRM,policy,en,yes,can R&D see client documents automatically
+507,CRM,policy,hinglish,yes,same email do contacts me daal sakte h kya ek org me
+508,CRM,policy,en,yes,does bulk import send emails to customers
+509,CRM,policy,hinglish,yes,duplicate customer organization ban jaye to kya hota h
+510,CRM,policy,en,yes,why can't i edit an inquiry created by someone else
+511,R&D,status,en,yes,which requirements are waiting for me to accept
+512,R&D,status,hinglish,yes,R&D me kitni requirements submitted pe padi h
+513,R&D,status,en,yes,status of RDR-2026-0017
+514,R&D,status,hinglish,yes,RDR-2026-0021 accept hua ya return
+515,R&D,status,en,yes,my overdue R&D tasks
+516,R&D,status,hinglish,yes,mere open tasks kitne h
+517,R&D,status,en,yes,which tasks have approval pending
+518,R&D,status,hinglish,yes,mujhse kis kis ne approval manga h
+519,R&D,status,en,yes,requirements where BD sent a new revision
+520,R&D,status,hinglish,yes,kis requirement pe BD ka reply pending h
+521,R&D,status,en,yes,which technical offers are released to BD
+522,R&D,status,hinglish,yes,tech offer upload hua ki ni is requirement ka
+523,R&D,status,en,yes,show urgent requirements received this week
+524,R&D,status,hinglish,yes,recently received requirements dikhao
+525,R&D,status,en,yes,tasks where requirement changed since task was created
+526,R&D,status,hinglish,yes,"meri approval request ka kya hua, approve hua?"
+527,R&D,status,en,yes,ongoing prototype projects list
+528,R&D,status,hinglish,yes,research project ka progress kitna h
+529,R&D,status,en,yes,which files are shared with BD for this requirement
+530,R&D,status,hinglish,yes,kaunse requirement responded ho gaye is mahine
+531,R&D,status,en,yes,tasks on hold in R&D
+532,R&D,status,hinglish,yes,machine tasks kaunse pending h
+533,R&D,status,en,yes,project tasks for PEW projects still open
+534,R&D,status,hinglish,yes,awaiting review wale tasks kitne h
+535,R&D,status,en,yes,which requirements are returned to BD
+536,R&D,status,hinglish,yes,cancelled tasks ki list
+537,R&D,status,en,yes,average progress of my team tasks
+538,R&D,status,hinglish,yes,withdrawn requirement kaunse h
+539,R&D,howto,en,yes,how do i accept a requirement from BD
+540,R&D,howto,hinglish,yes,requirement return kaise karu changes ke liye
+541,R&D,howto,en,yes,how to ask BD questions on a requirement
+542,R&D,howto,hinglish,yes,technical offer kaise upload karu
+543,R&D,howto,en,yes,how to release technical offer to BD
+544,R&D,howto,hinglish,yes,"file BD ke saath share kaise karu, Share with BD"
+545,R&D,howto,en,yes,how to stop sharing a file with BD
+546,R&D,howto,hinglish,yes,requirement ka document download kaise kare
+547,R&D,howto,en,yes,how to create a task under a requirement
+548,R&D,howto,hinglish,yes,task complete kaise mark karu
+549,R&D,howto,en,yes,how do i ask for approval on a task
+550,R&D,howto,hinglish,yes,approval request withdraw kaise kare
+551,R&D,howto,en,yes,how to reject an approval request with reason
+552,R&D,howto,hinglish,yes,overdue task ki nayi due date kaise set karu
+553,R&D,howto,en,yes,how to add progress update on a task
+554,R&D,howto,hinglish,yes,naya prototype research project kaise banaye
+555,R&D,howto,en,yes,how to add team members to an R&D project
+556,R&D,howto,hinglish,yes,cancelled task delete kaise kare
+557,R&D,howto,en,yes,how to see what changed between requirement revisions
+558,R&D,howto,hinglish,yes,task reopen kaise kare galti se close ho gaya
+559,R&D,howto,en,yes,how do i upload a test report in R&D documents
+560,R&D,howto,hinglish,yes,requirement pe respond kaise karu CRM ko
+561,R&D,howto,en,yes,which engineering tools are there in R&D
+562,R&D,howto,hinglish,yes,braking calculation ka tool kahan milega
+563,R&D,field,en,yes,what is Proof required on task create
+564,R&D,field,hinglish,yes,Task type me kya choose karu
+565,R&D,field,en,yes,what does Reason for the delay mean on a task
+566,R&D,field,hinglish,yes,New completion date kya bharna h
+567,R&D,field,en,yes,what should i write in What do you need approved
+568,R&D,field,hinglish,yes,Why does this project exist me kya likhe
+569,R&D,field,en,yes,what is Existing project being improved field
+570,R&D,field,hinglish,yes,"document type me Drawing, Specification, Test Report kya choose kare"
+571,R&D,field,en,yes,what is Role on project
+572,R&D,field,hinglish,yes,Questions to BD me kya likhna chahiye
+573,R&D,field,en,yes,priority standard vs urgent which to choose
+574,R&D,field,hinglish,yes,offer date aur version technical offer me kya daalu
+575,R&D,field,en,yes,what does What still needs to be done mean
+576,R&D,field,hinglish,yes,Return for changes me reason kya likhe
+577,R&D,field,en,yes,what is Target End Date on prototype project
+578,R&D,field,hinglish,yes,Finance budget field R&D project me kya h
+579,R&D,policy,en,yes,who can complete an R&D task
+580,R&D,policy,hinglish,yes,task giver bhi complete kar sakta h kya
+581,R&D,policy,en,yes,can i upload tech offer before accepting the requirement
+582,R&D,policy,hinglish,yes,R&D due date kab pause hota h
+583,R&D,policy,en,yes,who receives requirements sent from CRM
+584,R&D,policy,hinglish,yes,overdue task re-date karne ke liye approval chahiye kya
+585,R&D,policy,en,yes,does BD see R&D documents automatically
+586,R&D,policy,hinglish,yes,R&D head kaun set karta h aur kahan
+587,R&D,policy,en,yes,who is in the Technical Offer team
+588,R&D,policy,hinglish,yes,pending approval ke rehte doosri approval maang sakte h kya
+589,R&D,policy,en,yes,are calculator results saved in R&D history
+590,R&D,policy,hinglish,yes,requirement accept karna zaroori h kya kaam shuru karne se pehle
+591,Design,status,en,no,is design module live
+592,Design,status,hinglish,no,BOM ka status kahan dekhu design me
+593,Design,status,en,no,pending design reviews
+594,Design,howto,hinglish,no,design request kaise raise kare
+595,Design,howto,en,no,how do i create an engineering change request
+596,Design,howto,hinglish,no,change notice kaise banaye
+597,Design,howto,en,no,how to upload a drawing in design documents
+598,Design,field,hinglish,no,BOM revision me kya bharna h
+599,Design,field,en,no,what is where used in design
+600,Design,policy,hinglish,no,design me BOM release kaun approve karta h
+601,Project Management,status,en,yes,how many projects are in manufacturing stage right now
+602,Project Management,status,hinglish,yes,PEW-82 abhi kis stage pe hai
+603,Project Management,status,en,yes,which milestones are overdue on PEW-85
+604,Project Management,status,hinglish,yes,mere naam pe kitne milestones pending h
+605,Project Management,status,en,yes,show me my tasks due this week
+606,Project Management,status,hinglish,yes,PEW-79 ka machine dispatch hua ya ni
+607,Project Management,status,en,yes,list projects that are ready for dispatch
+608,Project Management,status,hinglish,yes,kaunse projects on hold pe hai abhi
+609,Project Management,status,en,yes,what is the next milestone for PEW-88?
+610,Project Management,status,hinglish,yes,PEW-90 ka forecast finish kab ka dikha raha hai
+611,Project Management,status,en,yes,how many units of PEW-84 are delivered
+612,Project Management,status,hinglish,yes,assembly stage me kitne projects chal rahe h
+613,Project Management,status,en,yes,which departments are working on PEW-86 now
+614,Project Management,status,hinglish,yes,maine jo milestones diye the unka status kya hai
+615,Project Management,status,en,yes,sub-tasks given to me that are still not started
+616,Project Management,status,hinglish,yes,PEW-81 ki health red kyu dikha rahi hai
+617,Project Management,status,en,yes,projects in commissioning stage list pls
+618,Project Management,status,hinglish,yes,R&D wale tasks PEW-83 pe kitne open hai
+619,Project Management,status,en,yes,is PEW-87 linked to a finance budget
+620,Project Management,status,hinglish,yes,is saal kitne projects cancel hue
+621,Project Management,status,en,yes,show active projects with overdue milestones
+622,Project Management,status,hinglish,yes,department board pe design dept ka kya pending h
+623,Project Management,status,en,yes,which projects were delivered last month
+624,Project Management,status,hinglish,yes,PEW-80 ka handover date kya hai
+625,Project Management,status,en,yes,milestone progress of PEW-89
+626,Project Management,status,hinglish,yes,meri team ke tasks kitne in progress h
+627,Project Management,status,en,yes,what projects are still in planned stage
+628,Project Management,status,hinglish,yes,PEW-91 close hua ki nahi
+629,Project Management,howto,en,yes,how do i create a new project along with its machine
+630,Project Management,howto,hinglish,yes,naya project kaise banaye PM me
+631,Project Management,howto,en,yes,how to add a milestone to a project
+632,Project Management,howto,hinglish,yes,milestone kisi ek bande ko assign kaise karu
+633,Project Management,howto,en,yes,how do i move the project stage to testing
+634,Project Management,howto,hinglish,yes,project ka stage aage kaise badhaye
+635,Project Management,howto,en,yes,how to add units to a project
+636,Project Management,howto,hinglish,yes,task ke andar sub-task kaise add kare
+637,Project Management,howto,en,yes,how can i tick a checklist item done in my task
+638,Project Management,howto,hinglish,yes,"project close kaise karte h, closure note kaha likhna h"
+639,Project Management,howto,en,yes,how to put a project on hold and resume it later
+640,Project Management,howto,hinglish,yes,mileston cancel kaise karu
+641,Project Management,howto,en,yes,how do i upload documents to a project
+642,Project Management,howto,hinglish,yes,task pe remarks aur attachment kaise daale
+643,Project Management,howto,en,yes,how to reopen a task i closed by mistake
+644,Project Management,howto,hinglish,yes,purane machines ka data all projects me import kaise kare
+645,Project Management,howto,en,yes,how do i export the all projects list to excel
+646,Project Management,howto,hinglish,yes,project ki history kaha dekhu
+647,Project Management,howto,en,yes,how to link a finance budget to a project
+648,Project Management,howto,hinglish,yes,project ke machine tab se machine detail kaise khole
+649,Project Management,howto,en,yes,how to see only the milestones given to me
+650,Project Management,howto,hinglish,yes,"project cancel karna hai, kaise karu"
+651,Project Management,howto,en,yes,where do i add more responsible people on a milestone
+652,Project Management,howto,hinglish,yes,final project report kaise download kare
+653,Project Management,field,en,yes,what should i enter in customer PO number on new project
+654,Project Management,field,hinglish,yes,sales order (SO) number wala field compulsory hai kya
+655,Project Management,field,en,yes,what goes in description / scope
+656,Project Management,field,hinglish,yes,project name me kya likhna chahiye
+657,Project Management,field,en,yes,what is the closing date field on the project form
+658,Project Management,field,hinglish,yes,finance budget field me kya select karna h
+659,Project Management,field,en,yes,what does order value (incl. GST) mean on the project
+660,Project Management,field,hinglish,yes,machine ke liye serial number aur model kaha se bharu
+661,Project Management,field,en,yes,what is the classification field on the machine
+662,Project Management,field,hinglish,yes,closure pe lessons learned me kya likhe
+663,Project Management,field,en,yes,"expected completion vs due date on a task, whats the difference"
+664,Project Management,field,hinglish,yes,client company me kya dalna hai agar customer list me nahi h
+665,Project Management,field,en,yes,what is the zone field on the machine details
+666,Project Management,field,hinglish,yes,installed options aur software version bharna zaruri h kya
+667,Project Management,field,en,yes,what does health mean on the project overview
+668,Project Management,field,hinglish,yes,given by aur responsible person me fark kya h
+669,Project Management,policy,en,yes,can a milestone be assigned to more than one person
+670,Project Management,policy,hinglish,yes,kya PM me alag se machine register kar sakte h bina project ke
+671,Project Management,policy,en,yes,who is allowed to change the project stage
+672,Project Management,policy,hinglish,yes,R&D ke tasks PM ke tasks tab me edit kyu nahi ho rahe
+673,Project Management,policy,en,yes,why can't service raise a request on a project that is still in assembly
+674,Project Management,policy,hinglish,yes,sales order se project apne aap banta hai kya
+675,Project Management,policy,en,yes,can the project stage be moved backwards once set
+676,Project Management,policy,hinglish,yes,"PEW number kaun deta h, PEW-64A jaisa khud type kar sakte h kya"
+677,Project Management,policy,en,yes,what happens to the linked machine when the project stage changes
+678,Project Management,policy,hinglish,yes,cancelled project ko wapas open kar sakte h kya
+679,Project Management,policy,en,yes,who can close a project
+680,Project Management,policy,hinglish,yes,"task done kaun mark kar sakta h, sirf assignee ya dene wala bhi"
+681,Service,status,en,yes,how many open service requests are there
+682,Service,status,hinglish,yes,SR-2026-0045 ka status kya hai
+683,Service,status,en,yes,which SRs are pending parts
+684,Service,status,hinglish,yes,mere assigned SR kitne h abhi
+685,Service,status,en,yes,show SRs where the SLA is breached
+686,Service,status,hinglish,yes,kaunse SR review me pade h closure ke liye
+687,Service,status,en,yes,is the machine of PEW-78 still under warranty
+688,Service,status,hinglish,yes,is machine ka AMC kab khatam ho raha h
+689,Service,status,en,yes,which service contracts are expiring this month
+690,Service,status,hinglish,yes,pending approval wale contracts kitne h
+691,Service,status,en,yes,has the material on SR-2026-0031 been issued from store
+692,Service,status,hinglish,yes,SR-2026-0052 ke material ka PR bana ya nahi
+693,Service,status,en,yes,how many urgent SRs are open right now
+694,Service,status,hinglish,yes,is mahine kitne SR close hue
+695,Service,status,en,yes,what is the payment status of SR-2026-0040
+696,Service,status,hinglish,yes,kaunse SR invoiced hai par paid nahi
+697,Service,status,en,yes,visits logged on SR-2026-0038
+698,Service,status,hinglish,yes,"engineer kab attend karega, expected attend date kya h SR-2026-0047 ki"
+699,Service,status,en,yes,SRs at risk of missing response time
+700,Service,status,hinglish,yes,kis machine pe sabse zyada breakdown SR aaye h
+701,Service,status,en,yes,active tickets breakdown by status
+702,Service,status,hinglish,yes,contract ke billing plan me konsa invoice due h
+703,Service,status,en,yes,which machines are under CMC right now
+704,Service,status,hinglish,yes,SR-2026-0029 cancel kyu hua tha
+705,Service,status,en,yes,pending closure approvals on service requests
+706,Service,status,hinglish,yes,kitni machines pending approval pe hai abhi
+707,Service,status,en,yes,service requests on hold list
+708,Service,status,hinglish,yes,is AMC me kitne visits bache h
+709,Service,howto,en,yes,how do i raise a service request for a machine
+710,Service,howto,hinglish,yes,naya SR kaise banaye
+711,Service,howto,en,yes,how to request spares on an SR
+712,Service,howto,hinglish,yes,"SR me material kaise maange, item aur qty dena hai bas?"
+713,Service,howto,en,yes,how do i assign an SR to an engineer
+714,Service,howto,hinglish,yes,SR close kaise kare
+715,Service,howto,en,yes,how to log a visit on a service request
+716,Service,howto,hinglish,yes,visit ka service report download kaise kare
+717,Service,howto,en,yes,how do i create a new AMC contract
+718,Service,howto,hinglish,yes,contract renew kaise karte h
+719,Service,howto,en,yes,how to raise invoice from a service request
+720,Service,howto,hinglish,yes,site se SR pe photo kaise add karu
+721,Service,howto,en,yes,how to import old service requests from excel
+722,Service,howto,hinglish,yes,deleted SR wapas kaise laye recycle bin se
+723,Service,howto,en,yes,how to add a delivery challan for spares sent to site
+724,Service,howto,hinglish,yes,SR status update kaise karte h
+725,Service,howto,en,yes,how do i send a service contract for approval
+726,Service,howto,hinglish,yes,bacha hua material store me return kaise kare
+727,Service,howto,en,yes,how to export service requests to excel
+728,Service,howto,hinglish,yes,servce reports kaha milenge
+729,Service,howto,en,yes,how do i cancel a service contract
+730,Service,howto,hinglish,yes,machine ke liye customer ko letter kaise banaye
+731,Service,howto,en,yes,how to share an SR with specific people
+732,Service,howto,hinglish,yes,sr ka timeline kaha dikhega
+733,Service,field,en,yes,what should i select in service type
+734,Service,field,hinglish,yes,issue title me kya likhna hai
+735,Service,field,en,yes,what is root cause and corrective action in the SR
+736,Service,field,hinglish,yes,preventive recommendation me kya bharna h
+737,Service,field,en,yes,what does machine cover (reported date) mean
+738,Service,field,hinglish,yes,priority level standard ya urgent kab chune
+739,Service,field,en,yes,what is SLA response (h) and SLA resolution (h) on a contract
+740,Service,field,hinglish,yes,override reason kab dena padta h
+741,Service,field,en,yes,what goes in LOA / PO reference on the contract
+742,Service,field,hinglish,yes,contract me billing frequency ke kya options h
+743,Service,field,en,yes,what is required date in the material request
+744,Service,field,hinglish,yes,expected close date kya daalna h
+745,Service,field,en,yes,"difference between AMC, CMC and extended warranty contract type"
+746,Service,field,hinglish,yes,report me customer signed by aur signatory designation kya h
+747,Service,field,en,yes,what is taxable value vs total bill on an SR
+748,Service,field,hinglish,yes,asset / vehicle field me kya likhe
+749,Service,policy,en,yes,can i raise an SR on a machine that is not dispatched yet
+750,Service,policy,hinglish,yes,warranty type SR pe charge laga sakte h kya
+751,Service,policy,en,yes,is an installation and commissioning SR chargeable
+752,Service,policy,hinglish,yes,"material request me store me stock nahi h toh kya hota h, PR apne aap banega?"
+753,Service,policy,en,yes,what is the duplicate rule when importing machines
+754,Service,policy,hinglish,yes,SR import me duplicate kaise pakadta h
+755,Service,policy,en,yes,does closing an SR need approval
+756,Service,policy,hinglish,yes,nayi machine ko SR se pehle approval chahiye kya
+757,Service,policy,en,yes,how long do deleted items stay in the recycle bin
+758,Service,policy,hinglish,yes,jis SR ka material PR pe hai wo delete kyu ni ho raha
+759,Service,policy,en,yes,how is warranty end worked out if the machine has no warranty end date
+760,Service,policy,hinglish,yes,import karte time customer ko email jata h kya
+761,Sales,status,en,no,where have the sales orders gone
+762,Sales,status,hinglish,no,purana sales order SO-2026-0042 ab kaha dikhega
+763,Sales,status,en,no,status of my rental order
+764,Sales,status,hinglish,no,sales order ki billing kitni pending hai
+765,Sales,status,en,no,is the sales module still available
+766,Sales,howto,en,no,how do i create a sales order now
+767,Sales,howto,hinglish,no,rental order kaise banaye
+768,Sales,howto,en,no,how to bill an old sales order
+769,Sales,howto,hinglish,no,product ka price ab kaha set karte h
+770,Sales,howto,en,no,how do i create a project from a sales order
+771,Sales,field,hinglish,no,rental order me rate basis kya hota h
+772,Sales,field,en,no,what is the deposit field on a rental order
+773,Sales,field,hinglish,no,"SO category me new project, service, rental me se kya choose kare"
+774,Sales,policy,en,no,why were sales orders removed
+775,Sales,policy,hinglish,no,rental order pe LD aur warranty lagti h kya
+776,Electrical,status,en,no,open electrical jobs by phase
+777,Electrical,status,hinglish,no,PEW-84 ki electrical testing ka kya status h
+778,Electrical,status,en,no,which electrical jobs have handover due in the next 14 days
+779,Electrical,howto,hinglish,no,electrical BOM kaise banaye
+780,Electrical,howto,en,no,how to upload electrical drawings for approval
+781,Electrical,field,en,no,what to fill in an electrical troubleshooting entry
+782,Electrical,field,hinglish,no,electrical job me phase kya hota hai
+783,Electrical,policy,en,no,is the electrical module live yet
+784,Hydraulic,status,hinglish,no,hydraulic testing kaha tak pahucha
+785,Hydraulic,status,en,no,list hydraulic systems pending testing
+786,Hydraulic,howto,en,no,how to make a hydraulic circuit
+787,Hydraulic,howto,hinglish,no,hydraulic calculation kaha karte h
+788,Hydraulic,howto,en,no,how to add a component in the hydraulic module
+789,Hydraulic,field,hinglish,no,hydraulic bom me kya kya bharna h
+790,Hydraulic,policy,en,no,can we use the hydraulic & pneumatic module now
+791,General,status,en,yes,what approvals are pending with me
+792,General,status,hinglish,yes,mere notifications me kya naya aaya h
+793,General,status,en,yes,where do i see everything pending on me from the home dashboard
+794,General,howto,hinglish,yes,mobile app kaha se download kare
+795,General,howto,en,yes,how do i login on the android app
+796,General,howto,hinglish,yes,kisi module ki settings kaha milti h
+797,General,howto,en,yes,how to see the upcoming modules in the sidebar
+798,General,field,hinglish,yes,priority me standard aur urgent ka matlab kya h
+799,General,policy,en,yes,is there an iphone app
+800,General,policy,hinglish,yes,"link khola toh invalid link aa raha h, kyu"
+801,Finance,status,en,yes,how many journal vouchers are still in draft waiting to be posted
+802,Finance,status,en,yes,which purchase invoices are pending approval right now
+803,Finance,status,en,yes,show me vendor bills due this week
+804,Finance,status,en,yes,is the payment run for this month approved by the partner yet?
+805,Finance,status,en,yes,which customers are on credit hold
+806,Finance,status,en,yes,list overdue sales invoices that are not disputed
+807,Finance,status,en,yes,has last month been closed in period close
+808,Finance,status,en,yes,which bank reconciliations are still open
+809,Finance,status,en,yes,any MSME bills crossing the 45 day limit?
+810,Finance,status,en,yes,"what is the status of my debit note, is it posted"
+811,Finance,status,en,yes,show open disputes on sales invoices
+812,Finance,status,en,yes,which sales invoices dont have an IRN recorded yet
+813,Finance,status,en,yes,is the closing stock valuation for this month posted or still draft
+814,Finance,status,en,yes,how much input credit is carried forward after ITC set-off
+815,Finance,status,en,yes,which customers have broken promises to pay
+816,Finance,status,en,yes,which purchase invoices are stuck on 3-way match mismatch
+817,Finance,status,en,yes,show open advances not yet adjusted against invoices
+818,Finance,status,en,yes,has depreciation been run for this month
+819,Finance,status,hinglish,yes,mere draft journal voucher ka kya status h
+820,Finance,status,hinglish,yes,kaunse vendor bills approval me pending hai
+821,Finance,status,hinglish,yes,is mahine ka GSTR-3B working ready hai kya
+822,Finance,status,hinglish,yes,billing due me kitne invoices pending h
+823,Finance,status,hinglish,yes,payment run abhi kis approver ke paas atka hai
+824,Finance,status,hinglish,yes,kaun se customers ko reminder letter bhejna baaki hai
+825,Finance,status,hinglish,yes,credit note post hua ya abhi draft me hi hai
+826,Finance,status,hinglish,yes,bank change waiting for approval wale vendors kaun se h
+827,Finance,status,hinglish,yes,reversal wala journal approve hua kya
+828,Finance,status,hinglish,yes,trial balance me difference to nahi aa raha check karo
+829,Finance,status,hinglish,yes,kitne cheques issue hue jo bank me abhi clear nahi hue
+830,Finance,status,hinglish,yes,foreign currency bills ka month end revaluation hua ki nahi
+831,Finance,status,hinglish,yes,budget variance report me kaunse cost centre over budget h
+832,Finance,status,hinglish,yes,e-way bill kis invoice pe missing hai batao
+833,Finance,status,hinglish,yes,aging me 90 din se purane payables kaunse h
+834,Finance,status,hinglish,yes,internal order ka actual vs budget dikhao
+835,Finance,status,hinglish,yes,guarantees & emd me kaunsi expire hone wali hai
+836,Finance,howto,en,yes,how do i post a manual journal voucher
+837,Finance,howto,en,yes,how to reverse a posted journal entry
+838,Finance,howto,en,yes,how do I book a vendor bill against a PO
+839,Finance,howto,en,yes,steps to raise a debit note for goods returned
+840,Finance,howto,en,yes,how to issue a credit note for rate difference to customer
+841,Finance,howto,en,yes,how do i record the IRN and ack no after generating e-invoice
+842,Finance,howto,en,yes,how to start a bank reconciliation for a statement date
+843,Finance,howto,en,yes,how do i create a payment run for due vendor bills
+844,Finance,howto,en,yes,how to record a customer receipt against multiple invoices
+845,Finance,howto,en,yes,how to do a contra entry from bank to cash
+846,Finance,howto,en,yes,how do i register a new fixed asset
+847,Finance,howto,en,yes,how to dispose an asset and post the sale
+848,Finance,howto,en,yes,how do I close a month in period close
+849,Finance,howto,en,yes,how to add an exchange rate for USD
+850,Finance,howto,en,yes,how do i run dunning for overdue customers
+851,Finance,howto,hinglish,yes,journal voucher kaise banate hai
+852,Finance,howto,hinglish,yes,opening balances kaise daale pehli baar
+853,Finance,howto,hinglish,yes,naya ledger kaise add karu kis group me
+854,Finance,howto,hinglish,yes,new sub-group kaise banaye account groups me
+855,Finance,howto,hinglish,yes,closing stock valuation month end pe kaise karein
+856,Finance,howto,hinglish,yes,advance ko invoice ke against kaise adjust kare
+857,Finance,howto,hinglish,yes,chhota balance bacha h invoice pe usko write off kaise kare
+858,Finance,howto,hinglish,yes,customer ka dispute kaise raise karte h
+859,Finance,howto,hinglish,yes,promise to pay ka follow up kaise log karu
+860,Finance,howto,hinglish,yes,store se purchase invoice ka draft kaise banaye
+861,Finance,howto,hinglish,yes,ledger statement kisi party ka kaise nikale
+862,Finance,howto,hinglish,yes,closed month ko reopen kaise karte hai
+863,Finance,howto,hinglish,yes,naya gst rate slab kaise add kare
+864,Finance,howto,hinglish,yes,bank account master me naya account kaise banaye
+865,Finance,howto,hinglish,yes,monthly pack report kaise download karu pls
+866,Finance,field,en,yes,what should i put in narration on a journal voucher
+867,Finance,field,en,yes,"what does posting type mean - adjustment, accrual, correction"
+868,Finance,field,en,yes,what is place of supply on sales invoice
+869,Finance,field,en,yes,what is reverse charge (RCM) tick on purchase invoice
+870,Finance,field,en,yes,what is the control account on a ledger
+871,Finance,field,en,yes,what is residual value when registering an asset
+872,Finance,field,en,yes,what goes in put to use date vs purchase date
+873,Finance,field,en,yes,what is the lock date in financial year
+874,Finance,field,en,yes,e-way bill no field how many digits
+875,Finance,field,en,yes,what is cost object required on a ledger
+876,Finance,field,hinglish,yes,round-off field me kya bharna h
+877,Finance,field,hinglish,yes,bank clearing date blank chhod du to kya hoga
+878,Finance,field,hinglish,yes,key date (as of) ka matlab kya hai aging me
+879,Finance,field,hinglish,yes,schedule III head kya select karu ledger ke liye
+880,Finance,field,hinglish,yes,auto-reverses on wala date kab dena chahiye
+881,Finance,field,hinglish,yes,irn field me kitne characters aate h
+882,Finance,field,hinglish,yes,material overhead % aur labour overhead % kahan se lu
+883,Finance,field,hinglish,yes,advance against me kya choose karna h
+884,Finance,field,hinglish,yes,sender cost centre allocation cycle me kya hai
+885,Finance,field,hinglish,yes,customer po no. aur po date sales invoice pe zaroori h kya
+886,Finance,policy,en,yes,can i post my own journal voucher or does someone else have to
+887,Finance,policy,en,yes,why is there no TDS field on vendor bills
+888,Finance,policy,en,yes,do we use perpetual or periodic inventory in finance
+889,Finance,policy,en,yes,who approves a payment run
+890,Finance,policy,en,yes,can a posted voucher be edited
+891,Finance,policy,en,yes,is the voucher numbering reset every financial year
+892,Finance,policy,en,yes,why can't I post a voucher dated before the lock date
+893,Finance,policy,en,yes,when does a customer go on credit hold
+894,Finance,policy,hinglish,yes,ledger settings me role change kiya to purane vouchers bhi badlenge kya
+895,Finance,policy,hinglish,yes,e-invoice portal se direct connect hota h ya sirf IRN daalna hota h
+896,Finance,policy,hinglish,yes,msme vendor ko kitne din me payment karna zaroori h
+897,Finance,policy,hinglish,yes,closed internal order me posting dobara kaise allow hoti h kaun approve karta h
+898,Finance,policy,hinglish,yes,sales invoice ka number kab milta h draft pe ya post pe
+899,Finance,policy,hinglish,yes,sirf draft invoice hi cancel ho sakta h kya
+900,Finance,policy,hinglish,yes,cgst sgst lagega ya igst ye kaise decide hota h
+901,Organization,status,en,yes,which approvals are pending with me across modules
+902,Organization,status,en,yes,"is my access review still open, what lines do i need to decide"
+903,Organization,status,en,yes,who all are active users without any role
+904,Organization,status,en,yes,show live sessions for my account
+905,Organization,status,en,yes,which delegations are active right now
+906,Organization,status,en,yes,which users hold the finance approver role
+907,Organization,status,en,yes,has the latest mobile app version been published
+908,Organization,status,en,yes,show sign-in activity for last week
+909,Organization,status,en,yes,any access risk (SoD) conflicts flagged on roles
+910,Organization,status,en,yes,what approvals does this user take part in
+911,Organization,status,en,yes,which temporary access grants expire this week
+912,Organization,status,hinglish,yes,mera approval kiske paas atka h abhi
+913,Organization,status,hinglish,yes,audit logs me kal kisne role change kiya dekhna h
+914,Organization,status,hinglish,yes,kaunse departments ka reporting manager set nahi h
+915,Organization,status,hinglish,yes,company info me partners set hai ya nahi
+916,Organization,status,hinglish,yes,pichle 30 din me mujhe kaunsa access deny hua
+917,Organization,status,hinglish,yes,PO approval workflow abhi on h ya off
+918,Organization,status,hinglish,yes,kaunse users ka app password lock laga hua h
+919,Organization,status,hinglish,yes,system monitor me koi error to nahi aa raha
+920,Organization,status,hinglish,yes,is branch ka default store kaunsa set h
+921,Organization,status,hinglish,yes,cockpit me kaunse module sabse zyada active h
+922,Organization,howto,en,yes,how do i create a new role and add people to it
+923,Organization,howto,en,yes,how to give a user an extra permission for limited dates
+924,Organization,howto,en,yes,how to set reports to for a department
+925,Organization,howto,en,yes,how do I add a partner in company info
+926,Organization,howto,en,yes,how to set up an approval workflow with two stages
+927,Organization,howto,en,yes,how to delegate my approvals while I am on leave
+928,Organization,howto,en,yes,how to reassign an approver on a stuck document
+929,Organization,howto,en,yes,how do i publish a new apk for the mobile app
+930,Organization,howto,en,yes,how to add a new branch
+931,Organization,howto,hinglish,yes,department me head kaise add kare
+932,Organization,howto,hinglish,yes,role ko notifications kaise set kare teams aur bell ke liye
+933,Organization,howto,hinglish,yes,naya financial year company info me kaise add kare
+934,Organization,howto,hinglish,yes,kisi user ka app password reset kaise kare
+935,Organization,howto,hinglish,yes,workflow ko sample ke saath test kaise karte h
+936,Organization,howto,hinglish,yes,access review kaise start kare managers ke liye
+937,Organization,howto,hinglish,yes,company logo aur letterhead header kaha upload karu
+938,Organization,howto,hinglish,yes,user ko default plant aur default store kaise du
+939,Organization,howto,hinglish,yes,azure sync se department nahi aaya to manually kaise banau
+940,Organization,field,en,yes,what does data scope mean on a role
+941,Organization,field,en,yes,what is escalate after (hours) in a workflow stage
+942,Organization,field,en,yes,what does min supported version code do on mobile app publish
+943,Organization,field,en,yes,what is the reset number series tick on financial year
+944,Organization,field,en,yes,what is the approval flag field in role
+945,Organization,field,en,yes,what does period closing rule mean in company info
+946,Organization,field,hinglish,yes,which records may they change wala option kya h
+947,Organization,field,hinglish,yes,partner above field me kya dalte h workflow me
+948,Organization,field,hinglish,yes,also allow holders of optional ka matlab kya
+949,Organization,field,hinglish,yes,access validity me valid to khali chhod du to?
+950,Organization,field,hinglish,yes,department me branch khali chhodne se kya hota h
+951,Organization,field,hinglish,yes,heads (one or more) me pehla naam primary head banta h kya
+952,Organization,policy,en,yes,can admin approve a PR just because they are admin
+953,Organization,policy,en,yes,"who gives the final approval, partners or admin?"
+954,Organization,policy,en,yes,"if the tab is ticked but the feature isnt, does user get access"
+955,Organization,policy,en,yes,what happens if no approver matches a stage
+956,Organization,policy,en,yes,does the delegate need approve permission too
+957,Organization,policy,hinglish,yes,kya user sirf apne banaye record edit kar sakta h ya sab
+958,Organization,policy,hinglish,yes,data scope set nahi kiya to user ko kaunse records dikhenge
+959,Organization,policy,hinglish,yes,access review me revoke kiya to role turant hat jata h kya
+960,Organization,policy,hinglish,yes,apna access khud change kar sakte h kya
+961,HR,status,en,no,what is my leave balance
+962,HR,status,en,no,is my leave request approved yet
+963,HR,status,en,no,who is on leave today in my team
+964,HR,status,en,no,show my attendance for this month
+965,HR,status,en,no,has my expense claim been paid
+966,HR,status,en,no,which employees have probation ending this month
+967,HR,status,en,no,is my attendance correction request pending with manager
+968,HR,status,hinglish,no,mera travel request approve hua kya
+969,HR,status,hinglish,no,aaj kitne log present h plant me
+970,HR,status,hinglish,no,mere naam pe kaunse company assets issue hue h
+971,HR,status,hinglish,no,is mahine ki attendance lock ho gayi kya payroll ke liye
+972,HR,status,hinglish,no,kis kis ka hr profile abhi bana nahi h
+973,HR,status,hinglish,no,visitors abhi andar kitne h
+974,HR,status,hinglish,no,kaunse employee documents expire hone wale h
+975,HR,howto,en,no,how do i apply for leave
+976,HR,howto,en,no,how to request an attendance correction
+977,HR,howto,en,no,how to submit an expense claim with receipts
+978,HR,howto,en,no,how do I raise a travel request for a site visit
+979,HR,howto,en,no,how to report a near miss safety incident
+980,HR,howto,en,no,how to issue a laptop to an employee
+981,HR,howto,hinglish,no,leave cancel kaise karu jo already apply ki thi
+982,HR,howto,hinglish,no,kisi employee ki taraf se leave kaise apply kare
+983,HR,howto,hinglish,no,holidays agle saal copy kaise kare
+984,HR,howto,hinglish,no,shift roster kaise banate h
+985,HR,howto,hinglish,no,visitor ka entry kaise karte h gate pe
+986,HR,howto,hinglish,no,employee ka exit process kaise start kare
+987,HR,field,en,no,what is worker category on employee
+988,HR,field,en,no,what does overtime eligible mean
+989,HR,field,en,no,what should go in handover to (successor) when someone resigns
+990,HR,field,en,no,what is half days allowed on leave type
+991,HR,field,hinglish,no,uan (pf) field me kya bharna h
+992,HR,field,hinglish,no,weekly off employee profile me kaise choose kare
+993,HR,field,hinglish,no,employment type me kya kya option h
+994,HR,field,hinglish,no,carry forward leave type me kya hota h
+995,HR,policy,en,no,how far back can i request attendance correction
+996,HR,policy,en,no,is salary processed in the portal
+997,HR,policy,en,no,do restricted holidays count as leave
+998,HR,policy,hinglish,no,sandwich rule lagta h kya leave pe
+999,HR,policy,hinglish,no,locked attendance ko unlock kaun kar sakta h
+1000,HR,policy,hinglish,no,leave approve kaun karta h hr ya reporting manager

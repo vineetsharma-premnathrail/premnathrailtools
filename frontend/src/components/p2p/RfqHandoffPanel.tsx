@@ -11,7 +11,7 @@ import { formatDate } from '@/lib/format'
 import { recordPath } from '@/lib/recordRef'
 
 export const HANDOFF_STATE_HEX: Record<RFQHandoffState | 'withdrawn', string> = {
-  awaiting_po: '#d97706', draft: '#64748b', in_approval: '#2563eb', approved: '#7c3aed', released: '#16a34a', closed: '#475569', withdrawn: '#94a3b8',
+  awaiting_po: '#d97706', reupload: '#f59e0b', buyer_terms: '#f59e0b', draft: '#64748b', in_approval: '#2563eb', approved: '#7c3aed', released: '#16a34a', closed: '#475569', withdrawn: '#94a3b8',
 }
 const MAIL_LABEL: Record<string, { label: string; hex: string; title: string }> = {
   sent: { label: 'Email sent', hex: '#16a34a', title: 'Accounts were emailed (with the vendor files attached).' },

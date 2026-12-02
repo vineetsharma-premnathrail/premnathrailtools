@@ -2,12 +2,17 @@
 terms (taxes, freight, payment, delivery, warranty, LD ...), page 3 force majeure, cancellation, acceptance and the
 general terms - added behind the Tally PO that Accounts upload.
 
-* The template lives in Procurement > Settings (group "PO terms pages"); every PO starts from it, with its own PO
-  number, date, delivery date and the RFQ's payment terms filled in.
-* The PO's buyer (or the Purchase head / Accounts) can change any field or text for that PO only (stored on
-  p2p_purchase_orders.terms_pages).
-* "Download PO with terms" = the uploaded Tally PO + these two pages as one PDF. The pages are built as a Word file on
-  the letterhead and turned into PDF by SharePoint (same engine as Word Online).
+* Every PO starts from the standard text below (owner, 2026-12-02: not a Procurement setting any more), with its own
+  PO number, date and, from the awarded quote and the buyer's delivery days, the payment terms and the delivery period.
+* The buyer step (owner, 2026-12-02): Accounts upload the Tally PO, it WAITS for its buyer (waiting_on = buyer_terms); the
+  buyer changes any field or text for that PO only and saves - the terms are then frozen into
+  p2p_purchase_orders.terms_pages and the PO goes for approval. From then on (in approval and after) the terms are locked:
+  what the approvers approve is what goes to the vendor. A PO returned as a PR mistake / withdrawn unlocks them again.
+  Who edits: the PO's buyer, the Purchase head or an admin - never Accounts (they may open, download and mail).
+* "Download PO with terms" = the uploaded Tally PO + these two pages as one PDF (po_terms.final_pdf; once the PO is approved
+  the company stamp and the approving Director's signature are drawn on every page, p2p/po_signature.py). The pages are
+  built as a Word file in the company's own PO format (no letterhead, a thin box per page) and turned into PDF by SharePoint
+  (same engine as Word Online).
 * "Send to vendor" (only once the PO is approved) mails that PDF from the buyer's mailbox after the buyer has seen and,
   if wanted, changed the draft mail.
 """
@@ -15,7 +20,7 @@ from __future__ import annotations
 
 import base64
 import io
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from html import escape
 
 import httpx
@@ -23,24 +28,28 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.permission_registry import can_feature, can_perform
-from app.core.settings_framework import SettingSpec, get_setting
+from app.core.permission_registry import can_perform
 from app.modules.main.models.user import User
 from app.modules.p2p.models.purchase_order import P2PPurchaseOrder
+from app.modules.p2p.po_split import can_work_all_lines
+from app.modules.p2p.po_tracking import RELEASED_STAGES, STAGES
 
-GROUP = "po_terms"
-GROUP_LABEL = "PO terms pages (sent with the PO)"
+# The company's real PO format (owner, 2026-12-02), pages 2 and 3 behind the Tally PO. The order below is the printed order, and
+# the order of the edit popup. Page 2 = "Commercial Terms and Conditions: -" (the fields up to Jurisdiction, a blank line, then Weighment
+# Terms ... Documents, then the sections test_certificates / force_majeure / cancellation / acceptance); page 3 = "General Terms-".
+# Stored terms keep working: the keys never changed meaning, and a key a saved PO lacks (test_certificates) falls back to its default.
 
-# Page 2 - one field each: (key, label, default, long text?)
+# Page 2 - one field each: (key, label, default, long text?). "documents" holds the numbered list printed under
+# "Documents: following documents to be provided at the time of delivery." (one document per line).
 PAGE2_FIELDS: list[tuple[str, str, str, bool]] = [
     ("taxes", "Taxes", "As Applicable", False),
     ("pf_charges", "P&F Charges", "Nil", False),
     ("freight", "Freight", "To Pay Basis", False),
     ("transit_insurance", "Transit Insurance", "", False),
     ("payment_terms", "Payment terms", "", True),
-    ("delivery", "Delivery period / terms", "", False),
-    ("mode_of_despatch", "Mode of Despatch", "By Road", False),
-    ("warranty", "Guarantee / Warranty",
+    ("delivery", "Delivery period/terms", "", False),
+    ("mode_of_despatch", "Mode of Desp", "By Road", False),
+    ("warranty", "Guarantee/Warranty",
      "The Supplier shall be bound to repair/replace free of cost of materials/goods/assets/services processed and supplied by him, "
      "which become defective due to faulty design, material or workmanship or any other reason within 12 months from the date of "
      "completion of final installation & commissioning or 18 months from the date of delivery (unless otherwise mentioned separately) "
@@ -61,17 +70,18 @@ PAGE2_FIELDS: list[tuple[str, str, str, bool]] = [
      "In case it is discovered at any stage that the supplier has failed to supply any item / parts towards the purpose of this order, "
      "the buyer reserves the right to purchase short-supplied goods from other sources at the supplier's cost and risk if the supplier "
      "fails to make good the deficiency immediately on being informed of this.", True),
-    ("documents", "Documents (to be provided at the time of delivery)",
-     "Original tax invoice.\nOriginal for Buyer copy.\nGuarantee / Warranty Certificates (if any).\nL/R Copy (if any).\n"
-     "Test Certificate / Material Test Certificate / Inspection reports must be submitted along with the consignment.\n"
-     "Please send 2 (two) copies of invoices for payment purposes viz. \"Original for buyer\" for claiming GST credit and one extra copy for record.\n"
-     "Please mention purchase / work order no., item code, description, Qty, Unit, HSN / SAC of the item in the invoice.\n"
-     "Unit of measurement in challan / invoice should be strictly as per purchase order / work order.\n"
-     "Please provide a signed copy of Proforma invoice mentioning the HSN code.", True),
+    ("documents", "Documents (to be provided at the time of delivery) - one per line",
+     "Original tax invoice.\nOriginal for Buyer copy.\nGuarantee/Warrantee Certificates (If Any)\nL/R Copy. (If Any)", True),
 ]
 
-# Page 3 - headed blocks, one clause per line: (key, heading, default)
+# Headed blocks, one clause per line: (key, heading in the edit popup, default). The printed title and style of each is in
+# SECTION_PRINT; SECTION_PAGE says which terms page it is printed on. Listed in printed order: the page 2 blocks first.
 PAGE3_SECTIONS: list[tuple[str, str, str]] = [
+    ("test_certificates", "Test certificates and invoice instructions - one per line",
+     "Please send 2 (two) copies of invoices for payment purposes viz. \"Original for buyer\" for claiming GST credit and one extra copy for record.\n"
+     "Please mention purchase /work order no., item code description, Qty, Unit, HSN / SAC of the item in the invoice.\n"
+     "Unit of measurement in challan/invoice should be strictly as per purchase order/work order.\n"
+     "Please provide a signed copy of Performa invoice with mentioning HSN code."),
     ("force_majeure", "Force majeure",
      "The delivery period is subject to force majeure conditions which are beyond the buyer's control and shall include war, war like "
      "operation, strike or lockout at the buyer's or at their sub-suppliers works in India, riots, civil commotion, pestilence, epidemic, "
@@ -81,7 +91,7 @@ PAGE3_SECTIONS: list[tuple[str, str, str]] = [
      "the contractual obligations by the seller is hindered or disturbed by a pandemic or the consequences thereof (such as respective "
      "regulative acts of government, limitations with regard to travel, transport and logistics, closing down of manufacturing "
      "facilities, interruptions of manufacturing chains, etc.), the seller is entitled to declare force majeure as provided in this clause."),
-    ("cancellation", "Cancellation / termination",
+    ("cancellation", "Cancellation / termination - one clause per line",
      "The buyer reserves the right to cancel / terminate this purchase order or any part thereof without assigning any reasons or becoming "
      "liable in any way in such cancellation by giving prior notice to the seller.\n"
      "The buyer shall be entitled to rescind the agreement wholly or in part by a written notice to the seller, if they fail to comply "
@@ -91,7 +101,7 @@ PAGE3_SECTIONS: list[tuple[str, str, str]] = [
      "This order expressly becomes a binding contract of the terms set herein when it is accepted by the seller. The seller shall sign and "
      "return the acceptance copy of the order within 3-7 days of receipt of this purchase order. This order will be considered accepted "
      "by you unconditionally, if not acknowledged within 7 days from the date of order."),
-    ("general_terms", "General terms",
+    ("general_terms", "General Terms (page 3) - one clause per line",
      "Time is the essence of this order and delivery must be made as per delivery schedules unless otherwise deferred by us in writing.\n"
      "In the event the supplier fails to deliver the goods of the ordered quality or delivers different and / or sub-standard make / quality, "
      "the company reserves the right to reject the material and inform the supplier to lift the material from our stores at his own cost. "
@@ -120,60 +130,191 @@ PAGE3_SECTIONS: list[tuple[str, str, str]] = [
      "supplied without a valid purchase order are automatically rejected and are to be collected by the supplier at his own cost."),
 ]
 
+# The terms page each section is printed on (the edit popup shows a section under its page).
+SECTION_PAGE: dict[str, int] = {"test_certificates": 2, "force_majeure": 2, "cancellation": 2, "acceptance": 2, "general_terms": 3}
+# How a section prints: (printed title, style). numbered = the title on its own line, then "01." "02." one clause per line;
+# inline = "Title: text" on one line, long text wrapping under it.
+SECTION_PRINT: dict[str, tuple[str, str]] = {
+    "test_certificates": ("Test Certificate/Material Test Certificate/Inspection reports must be submitted along with consignment.", "numbered"),
+    "force_majeure": ("Force majeure: -", "inline"),
+    "cancellation": ("Cancellation/termination:", "numbered"),
+    "acceptance": ("Acceptance of order:", "inline"),
+    "general_terms": ("", "numbered"),
+}
+# The printed order of page 2: ("field", key) | ("section", key) | ("documents",) | ("blank",); page 3 is the heading + general_terms.
+PAGE2_TITLE = "Commercial Terms and Conditions: -"
+PAGE3_TITLE = "General Terms-"
+DOCUMENTS_INTRO = "following documents to be provided at the time of delivery."
+_FIELDS_BEFORE_BLANK = ("taxes", "pf_charges", "freight", "transit_insurance", "payment_terms", "delivery", "mode_of_despatch", "warranty",
+                        "quality", "inspection", "rejection", "jurisdiction")
+_FIELDS_AFTER_BLANK = ("weighment_terms", "ld_charges", "risk_purchase")
+
+
 # Filled from the PO itself when the PO has no saved terms yet.
 _FROM_PO = {"payment_terms", "delivery"}
 
 
-def setting_specs() -> list[SettingSpec]:
-    """Procurement > Settings: the template of the two pages (one setting per field / block)."""
-    out = [SettingSpec(f"po_terms_{k}", GROUP, label, "longtext" if long else "text", default,
-                       help=("Filled per PO from the RFQ / PO; this text is used only when the PO has none." if k in _FROM_PO
-                             else "Default for every new PO. The buyer can change it on each PO."))
-           for k, label, default, long in PAGE2_FIELDS]
-    out += [SettingSpec(f"po_terms_{k}", GROUP, f"Page 3 - {heading}", "longtext", default,
-                        help="One clause per line. The buyer can change it on each PO.")
-            for k, heading, default in PAGE3_SECTIONS]
-    return out
+_DEFAULTS = {k: d for k, _l, d, _long in PAGE2_FIELDS} | {k: d for k, _h, d in PAGE3_SECTIONS}
 
 
 # ── Who may do what ─────────────────────────────────────────────────────────
 
-_NOT_YET_APPROVED = ("draft", "in_approval", "rejected", "returned", "cancelled", "approved_pending")
-
-
 def po_buyer_id(db: Session, po: P2PPurchaseOrder) -> int | None:
+    """The PO's buyer. A PO Accounts uploaded (store_release_required): the RFQ's buyer, else whoever sent this vendor to
+    Accounts, else whoever started the RFQ - never the Accounts user who uploaded it (po.created_by_id); None when there is
+    nobody. Any other PO: the RFQ's buyer / starter, else who raised the PO."""
     from app.modules.p2p.models.rfq import RFQ
-    if po.rfq_id:
-        row = db.query(RFQ.buyer_id, RFQ.created_by_id).filter(RFQ.id == po.rfq_id).first()
-        if row is not None and (row[0] or row[1]):
-            return row[0] or row[1]
-    return po.created_by_id
+    from app.modules.p2p.models.rfq_handoff import RFQVendorHandoff
+
+    accounts_po = bool(po.store_release_required)
+    row = db.query(RFQ.buyer_id, RFQ.created_by_id).filter(RFQ.id == po.rfq_id).first() if po.rfq_id else None
+    if row is not None and row[0]:
+        return row[0]
+    if accounts_po and po.rfq_id and po.vendor_quotation_id:
+        sent_by = (db.query(RFQVendorHandoff.sent_by_id)
+                   .filter(RFQVendorHandoff.rfq_id == po.rfq_id, RFQVendorHandoff.vendor_quotation_id == po.vendor_quotation_id,
+                           RFQVendorHandoff.sent_by_id.isnot(None))
+                   .order_by(RFQVendorHandoff.withdrawn_at.isnot(None), RFQVendorHandoff.id.desc()).first())
+        if sent_by is not None:
+            return sent_by[0]
+    if row is not None and row[1]:
+        return row[1]
+    return None if accounts_po else po.created_by_id
 
 
-def may_edit(user: User, po: P2PPurchaseOrder, buyer_id: int | None) -> bool:
-    """The PO's buyer, the Purchase head, Accounts (Create / Edit on Purchase Orders) or an admin."""
-    return (user.role == "admin" or user.id == buyer_id
-            or can_feature(user, "p2p", "purchase_requisitions", "all_lines", "edit")
+def may_work(user: User, po: P2PPurchaseOrder, buyer_id: int | None) -> bool:
+    """Who may OPEN the terms pages, download the PO with its terms and send it to the vendor: the PO's buyer, the Purchase
+    head, Accounts (Create / Edit on Purchase Orders) or an admin. Opening is not editing: see may_edit_terms."""
+    return (user.role == "admin" or user.id == buyer_id or can_work_all_lines(user)
             or can_perform(user, "p2p", "purchase_orders", "create") or can_perform(user, "p2p", "purchase_orders", "edit"))
 
 
+def may_edit_terms(user: User, po: P2PPurchaseOrder, buyer_id: int | None) -> bool:
+    """Who may CHANGE the terms and send the PO for approval: the PO's buyer, the Purchase head (All buyers' lines) or an admin.
+    Never Accounts by their Create / Edit on Purchase Orders - the buyer owns the terms."""
+    return user.role == "admin" or (buyer_id is not None and user.id == buyer_id) or can_work_all_lines(user)
+
+
 def is_approved(stage: str) -> bool:
-    return stage not in _NOT_YET_APPROVED
+    """Send to vendor opens only for a PO with its final approval (an Accounts PO still to be moved to the store counts). A
+    list of the allowed stages, so a stage added later never opens it by accident."""
+    return stage in RELEASED_STAGES or stage == "approved"
 
 
 def has_document(po: P2PPurchaseOrder) -> bool:
     return bool(po.document_sharepoint_path)
 
 
+def terms_editable(po: P2PPurchaseOrder) -> bool:
+    """The state half of 'may the terms change now': only while the PO is a draft the buyer works - an Accounts PO waiting for
+    the buyer's terms (waiting_on = buyer_terms), or an older PO the buyer himself drafted. Once the PO is submitted (in approval,
+    approved, with the vendor, cancelled) they are locked."""
+    if po.status != "draft":
+        return False
+    if po.store_release_required:
+        return getattr(po, "waiting_on", None) == "buyer_terms"
+    return True
+
+
+def locked_reason(po: P2PPurchaseOrder, stage: str) -> str | None:
+    """Why the terms can't change now (plain words, with what to do), or None while the state allows it."""
+    if terms_editable(po):
+        return None
+    if po.status == "draft":
+        if getattr(po, "waiting_on", None) == "accounts_reupload":
+            return (f"PO {po.po_number} was returned because the Tally PO itself is wrong. Accounts upload a corrected Tally PO first; "
+                    "the terms pages open for the buyer again after that.")
+        return (f"PO {po.po_number} is not waiting for its terms pages. They can be changed once Accounts have uploaded the Tally PO "
+                "and it waits for the buyer.")
+    return (f"Terms of PO {po.po_number} are locked - it is {STAGES.get(stage, stage).lower()}. "
+            "What the approvers approve is what goes to the vendor.")
+
+
+def can_send_for_approval(user: User) -> bool:
+    """Sending a PO for approval (the buyer's 'Add terms pages' > Save): Edit on Procurement > R.F.Q (the buyers) or Submit on
+    Purchase Orders. Admins hold both."""
+    return can_perform(user, "p2p", "rfq", "edit") or can_perform(user, "p2p", "purchase_orders", "submit")
+
+
+NO_SEND_RIGHT = ("Sending a PO for approval needs Edit on Procurement > R.F.Q (buyers) or Submit on Purchase Orders. "
+                 "Ask an admin to add one of them to your role (Organization > Role & Permissions).")
+
+
+def is_po_approver(db: Session, user: User, po: P2PPurchaseOrder) -> bool:
+    """True when the user is, or was, an approver (or the one who decided a step) of any approval request of this PO: they may READ
+    its terms pages and the PO with its terms - what they sign off on - but never change them."""
+    from app.modules.organization.models.approval import ApprovalRequest, ApprovalRequestStep
+    from app.modules.p2p.approvals import PO_ENTITY
+    return db.query(ApprovalRequestStep.id).join(ApprovalRequest, ApprovalRequest.id == ApprovalRequestStep.request_id).filter(
+        ApprovalRequest.entity_type == PO_ENTITY, ApprovalRequest.entity_id == po.id,
+        (ApprovalRequestStep.approver_id == user.id) | (ApprovalRequestStep.decided_by_id == user.id)).first() is not None
+
+
+def sha256_hex(data: bytes) -> str:
+    import hashlib
+    return hashlib.sha256(data).hexdigest()
+
+
+def freeze_terms(db: Session, po: P2PPurchaseOrder, user: User, tally_sha256: str | None = None, extra: dict | None = None) -> None:
+    """The moment a PO is submitted for approval: every field and section as shown is frozen into the PO, with the SHA-256 of the Tally
+    PDF the approvers see (when known) and who submitted. Flushes nothing; the caller commits. Later changes to the Tally file are
+    detected by `tally_matches` and the approved PO is then never stamped or mailed."""
+    cur = terms_for(db, po)
+    saved = dict(po.terms_pages or {})
+    saved["fields"] = {**cur["fields"], **((extra or {}).get("fields") or {})}
+    saved["sections"] = {**cur["sections"], **((extra or {}).get("sections") or {})}
+    saved["updated_by"] = user.name or user.email
+    saved["updated_at"] = now_iso()
+    if tally_sha256:
+        saved["tally_sha256"] = tally_sha256
+    po.terms_pages = saved
+    po.terms_submitted_at = datetime.now(timezone.utc)
+    po.terms_submitted_by_id = user.id
+
+
+def tally_matches(po: P2PPurchaseOrder, tally_bytes: bytes) -> bool:
+    """False only when a SHA-256 was frozen at submission and the Tally file now is another one. A PO submitted before the hash was
+    kept (none stored) is not blocked."""
+    frozen = (getattr(po, "terms_pages", None) or {}).get("tally_sha256")
+    return not frozen or frozen == sha256_hex(tally_bytes)
+
+
+def purchase_head_users(db: Session) -> list[User]:
+    """The Purchase heads: active people holding All buyers' lines (edit) - told when a PO waits for terms and has no buyer."""
+    return [u for u in db.query(User).filter(User.is_active.is_(True)).order_by(User.name).all()
+            if u.role != "admin" and can_work_all_lines(u)]
+
+
 # ── Values ──────────────────────────────────────────────────────────────────
 
 def _payment_terms_of(db: Session, po: P2PPurchaseOrder) -> str:
+    """The payment terms the awarded vendor quoted, else the RFQ's, else blank."""
     from app.modules.p2p.models.rfq import RFQ
+    from app.modules.p2p.models.vendor_quotation import VendorQuotation
+    if po.vendor_quotation_id:
+        vq = db.get(VendorQuotation, po.vendor_quotation_id)
+        if vq is not None and (vq.payment_terms or "").strip():
+            return vq.payment_terms.strip()
     if po.rfq_id:
         rfq = db.get(RFQ, po.rfq_id)
-        if rfq is not None and rfq.payment_terms:
-            return rfq.payment_terms
+        if rfq is not None and (rfq.payment_terms or "").strip():
+            return rfq.payment_terms.strip()
     return ""
+
+
+def _delivery_of(db: Session, po: P2PPurchaseOrder) -> str:
+    """The delivery period: the buyer's 'Delivery (days after PO)' from Send to Accounts - 'Within N days of the PO date (by
+    dd/mm/yyyy)' - else the PO's expected delivery date, else blank."""
+    from app.modules.p2p.models.rfq_handoff import RFQVendorHandoff
+    if po.rfq_id and po.vendor_quotation_id:
+        h = (db.query(RFQVendorHandoff)
+             .filter(RFQVendorHandoff.rfq_id == po.rfq_id, RFQVendorHandoff.vendor_quotation_id == po.vendor_quotation_id,
+                     RFQVendorHandoff.delivery_days.isnot(None))
+             .order_by(RFQVendorHandoff.withdrawn_at.isnot(None), RFQVendorHandoff.id.desc()).first())
+        if h is not None and po.po_date is not None:
+            by = po.po_date + timedelta(days=h.delivery_days)
+            return f"Within {h.delivery_days} days of the PO date (by {by.strftime('%d/%m/%Y')})"
+    return po.expected_delivery.strftime("%d/%m/%Y") if po.expected_delivery else ""
 
 
 def terms_for(db: Session, po: P2PPurchaseOrder) -> dict:
@@ -184,12 +325,12 @@ def terms_for(db: Session, po: P2PPurchaseOrder) -> dict:
         if k in (saved.get("fields") or {}):
             fields[k] = saved["fields"][k] or ""
         elif k == "payment_terms":
-            fields[k] = _payment_terms_of(db, po) or get_setting(db, "p2p", f"po_terms_{k}") or ""
+            fields[k] = _payment_terms_of(db, po) or _DEFAULTS[k] or ""
         elif k == "delivery":
-            fields[k] = po.expected_delivery.strftime("%d/%m/%Y") if po.expected_delivery else (get_setting(db, "p2p", f"po_terms_{k}") or "")
+            fields[k] = _delivery_of(db, po) or _DEFAULTS[k] or ""
         else:
-            fields[k] = get_setting(db, "p2p", f"po_terms_{k}") or ""
-    sections = {k: ((saved.get("sections") or {}).get(k) if k in (saved.get("sections") or {}) else get_setting(db, "p2p", f"po_terms_{k}")) or ""
+            fields[k] = _DEFAULTS[k] or ""
+    sections = {k: ((saved.get("sections") or {}).get(k) if k in (saved.get("sections") or {}) else _DEFAULTS[k]) or ""
                 for k, _h, _d in PAGE3_SECTIONS}
     return {"fields": fields, "sections": sections, "saved": bool(saved.get("fields") or saved.get("sections")),
             "updated_by": saved.get("updated_by"), "updated_at": saved.get("updated_at")}
@@ -208,72 +349,251 @@ def clean_payload(fields: dict | None, sections: dict | None) -> tuple[dict, dic
 
 # ── Word -> PDF ─────────────────────────────────────────────────────────────
 
-def build_docx(po: P2PPurchaseOrder, terms: dict) -> bytes:
-    from docx.enum.text import WD_BREAK
-    from app.utils.docx_letterhead import ACCENT, MUTED, cell_margins, new_letterhead_document, set_widths, write
+def _lines(text: str) -> list[str]:
+    return [ln.strip() for ln in (text or "").split("\n") if ln.strip()]
 
-    doc = new_letterhead_document()
-    head = f"PO No: {po.po_number}        Date: {po.po_date.strftime('%d/%m/%Y') if po.po_date else ''}"
-    write(doc, head, size=9, bold=True, color=MUTED, after=6)
-    write(doc, "Commercial Terms and Conditions", size=12, bold=True, color=ACCENT, after=6)
+
+def build_docx(po: P2PPurchaseOrder, terms: dict, tally_pages: int = 1, terms_pages: int = 2) -> bytes:
+    """The two terms pages in the company's own PO format (owner, 2026-12-02): plain A4 with NO letterhead, one thin black box
+    (a page border) around each page's content; first line inside the box in bold - "PO No: <Tally PO number>  Date: <PO date>" and,
+    right-aligned, "Page X of Y" (Y = the Tally PO's pages + the terms pages); every field "Label: value" with the label bold and
+    underlined (no grid); numbered lists "01." "02." with a hanging indent. The bottom SIGNOFF_BAND_MM of the box is always kept free
+    (the page's bottom margin carries it, so every page of the file keeps it): after the final approval the company stamp and the
+    approving Director's signature are drawn there (po_signature.terms_signoff_spot) - the pages break at the same place before and
+    after the approval. tally_pages / terms_pages feed the "Page X of Y" line."""
+    from docx import Document
+    from docx.enum.text import WD_TAB_ALIGNMENT
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    from docx.shared import Mm, Pt
+
+    from app.modules.p2p.po_signature import BOX_INSET_MM, SIGNOFF_BAND_MM
+
+    side_mm = 18.0
+    doc = Document()
+    sec = doc.sections[0]
+    sec.page_width, sec.page_height = Mm(210), Mm(297)
+    sec.left_margin = sec.right_margin = Mm(side_mm)
+    sec.top_margin = Mm(BOX_INSET_MM + 8)
+    sec.bottom_margin = Mm(BOX_INSET_MM + SIGNOFF_BAND_MM + 2)
+    sec.header_distance = sec.footer_distance = Mm(5)
+    # One thin black box per page: a page border, BOX_INSET_MM from the sheet's edge (the border's space is in points).
+    borders = OxmlElement("w:pgBorders")
+    borders.set(qn("w:offsetFrom"), "page")
+    for side in ("top", "left", "bottom", "right"):
+        b = OxmlElement(f"w:{side}")
+        b.set(qn("w:val"), "single")
+        b.set(qn("w:sz"), "6")
+        b.set(qn("w:space"), str(min(round(BOX_INSET_MM / 25.4 * 72), 31)))
+        b.set(qn("w:color"), "000000")
+        borders.append(b)
+    sec._sectPr.append(borders)
+    normal = doc.styles["Normal"]
+    normal.font.name = "Arial"
+    normal.element.rPr.rFonts.set(qn("w:eastAsia"), "Arial")
+    normal.font.size = Pt(9)
+    normal.paragraph_format.space_after = Pt(0)
+    normal.paragraph_format.line_spacing = 1.0
+
+    usable = Mm(210 - 2 * side_mm)
+    ref = (po.external_ref or "").strip() or po.po_number
+    date_txt = po.po_date.strftime("%d/%m/%Y") if po.po_date else ""
+    total = max(int(tally_pages or 1), 1) + max(int(terms_pages or 2), 1)
+
+    def para(after: float = 2, first_page_break: bool = False):
+        p = doc.add_paragraph()
+        p.paragraph_format.space_after = Pt(after)
+        p.paragraph_format.page_break_before = first_page_break
+        return p
+
+    def run(p, text: str, bold: bool = False, underline: bool = False):
+        r = p.add_run(text)
+        r.bold, r.underline = bold, underline
+        return r
+
+    def first_line(x: int, page_break: bool) -> None:
+        p = para(after=8, first_page_break=page_break)
+        p.paragraph_format.tab_stops.add_tab_stop(usable, WD_TAB_ALIGNMENT.RIGHT)
+        run(p, f"PO No: {ref}      Date: {date_txt}", bold=True)
+        run(p, f"\tPage {x} of {total}", bold=True)
+
+    def title(text: str) -> None:
+        run(para(after=4), text, bold=True, underline=True)
+
+    def blank() -> None:
+        para(after=0)
+
+    def labelled(label: str, value: str) -> None:
+        """'Label: value' - bold underlined label, the value in normal text on the same line; extra lines under it."""
+        lines = (value or "").split("\n")
+        p = para()
+        run(p, f"{label}:", bold=True, underline=True)
+        run(p, f" {lines[0].strip()}" if lines and lines[0].strip() else "")
+        for extra in lines[1:]:
+            if extra.strip():
+                run(para(), extra.strip())
+
+    def numbered(items: list[str]) -> None:
+        for i, text in enumerate(items, start=1):
+            p = para(after=2)
+            p.paragraph_format.left_indent = Mm(9)
+            p.paragraph_format.first_line_indent = Mm(-9)
+            p.paragraph_format.tab_stops.add_tab_stop(Mm(9))
+            run(p, f"{i:02d}.\t{text}")
+
+    def section(key: str) -> None:
+        printed, style = SECTION_PRINT[key]
+        items = _lines(terms["sections"].get(key, ""))
+        if not items:
+            return
+        if style == "inline":
+            p = para(after=4)
+            run(p, printed, bold=True, underline=True)
+            run(p, " " + " ".join(items))
+        else:
+            if printed:
+                title(printed)
+            numbered(items)
+            blank()
+
     labels = {k: label for k, label, _d, _l in PAGE2_FIELDS}
-    rows = [(labels[k], v) for k, v in terms["fields"].items() if v]
-    if rows:
-        table = doc.add_table(rows=0, cols=2)
-        table.style = "Table Grid"
-        cell_margins(table)
-        for label, value in rows:
-            cells = table.add_row().cells
-            write(cells[0], label, bold=True, first=True)
-            lines = value.split("\n")
-            write(cells[1], lines[0], first=True)
-            for extra in lines[1:]:
-                write(cells[1], extra)
-        set_widths(table, [1.8, 5.2])
-    doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
-    write(doc, head, size=9, bold=True, color=MUTED, after=6)
-    heads = {k: h for k, h, _d in PAGE3_SECTIONS}
-    for k, text in terms["sections"].items():
-        if not text:
-            continue
-        write(doc, heads[k], size=10, bold=True, color=ACCENT, after=2)
-        lines = [ln for ln in text.split("\n") if ln.strip()]
-        for i, ln in enumerate(lines, start=1):
-            write(doc, f"{i}. {ln}" if len(lines) > 1 else ln, after=2)
-        write(doc, "", after=4)
+    fields = terms["fields"]
+
+    # ── Page 2: commercial terms ──
+    first_line(tally_pages + 1, page_break=False)
+    title(PAGE2_TITLE)
+    for k in _FIELDS_BEFORE_BLANK:
+        labelled(labels[k], fields.get(k, ""))
+    blank()
+    for k in _FIELDS_AFTER_BLANK:
+        labelled(labels[k], fields.get(k, ""))
+    docs = _lines(fields.get("documents", ""))
+    p = para()
+    run(p, "Documents:", bold=True, underline=True)
+    run(p, " " + DOCUMENTS_INTRO)
+    numbered(docs)
+    blank()
+    for key in ("test_certificates", "force_majeure", "cancellation", "acceptance"):
+        section(key)
+
+    # ── Page 3: general terms ──
+    first_line(total, page_break=True)
+    title(PAGE3_TITLE)
+    section("general_terms")
+
     out = io.BytesIO()
     doc.save(out)
     return out.getvalue()
 
 
-async def terms_pdf(db: Session, po: P2PPurchaseOrder, user: User) -> bytes:
-    """The two pages as PDF (SharePoint renders the Word file). The Word file is kept on the PO and overwritten."""
+def _page_count(pdf: bytes | None) -> int:
+    """Pages of a PDF; 0 when it can't be read."""
+    if not pdf or b"%PDF" not in pdf[:1024]:
+        return 0
+    try:
+        from pypdf import PdfReader
+        return len(PdfReader(io.BytesIO(pdf)).pages)
+    except Exception:
+        return 0
+
+
+async def _tally_pages(po: P2PPurchaseOrder) -> int:
+    """Pages of the uploaded Tally PO (1 for a file that isn't a readable PDF or can't be fetched): the 'Page X of Y' line counts them."""
+    from app.utils.sharepoint import download_file_content
+    if not po.document_sharepoint_path:
+        return 1
+    try:
+        data, _ctype = await download_file_content(settings.SHAREPOINT_SITE_ID, po.document_sharepoint_path)
+    except Exception:
+        return 1
+    return _page_count(data) or 1
+
+
+async def terms_pdf(db: Session, po: P2PPurchaseOrder, user: User, tally_pages: int | None = None) -> bytes:
+    """The terms pages as PDF (SharePoint renders the Word file). The Word file is kept on the PO and overwritten. `tally_pages` = pages of
+    the Tally PO when the caller has it (else it is read). If the terms run to more than two pages the file is rebuilt once with the
+    real page count in 'Page X of Y'."""
     from app.utils.sharepoint import download_item, replace_item_content, sanitize_folder_name, upload_bytes_to_sharepoint
     if not settings.SHAREPOINT_SITE_ID:
         raise HTTPException(status_code=503, detail="File storage (SharePoint) isn't configured on the server - ask IT to set SHAREPOINT_SITE_ID.")
-    data = build_docx(po, terms_for(db, po))
+    if tally_pages is None:
+        tally_pages = await _tally_pages(po)
+    terms = terms_for(db, po)
     ctype = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-    saved = dict(po.terms_pages or {})
-    item_id = saved.get("docx_item_id")
-    if item_id:
-        try:
-            await replace_item_content(settings.SHAREPOINT_SITE_ID, item_id, data, ctype)
-        except HTTPException:
-            item_id = None  # removed in SharePoint: upload a new one
-    if not item_id:
+    item_id = (po.terms_pages or {}).get("docx_item_id")
+
+    async def put(data: bytes) -> None:
+        nonlocal item_id
+        if item_id:
+            try:
+                await replace_item_content(settings.SHAREPOINT_SITE_ID, item_id, data, ctype)
+                return
+            except HTTPException:
+                item_id = None  # removed in SharePoint: upload a new one
         # A Tally PO number has slashes (PO/P1/25-26/14/01): one folder per PO, never one folder per slash.
         safe = sanitize_folder_name(po.po_number.replace("/", "-"))
         up = await upload_bytes_to_sharepoint(settings.SHAREPOINT_SITE_ID, f"Procurement-media/po-terms/{safe}", f"{safe} terms.docx", ctype, data)
         item_id = up.get("item_id")
-        saved["docx_item_id"] = item_id
-        po.terms_pages = saved
+        # The upload above took time: never write back the terms read before it (the buyer may have saved or submitted meanwhile).
+        # Re-read the PO locked and set ONLY the Word file's id.
+        fresh = db.query(P2PPurchaseOrder).filter(P2PPurchaseOrder.id == po.id).populate_existing().with_for_update().one()
+        stored = dict(fresh.terms_pages or {})
+        stored["docx_item_id"] = item_id
+        fresh.terms_pages = stored
         db.commit()
-    return await download_item(settings.SHAREPOINT_SITE_ID, item_id, as_pdf=True)
+
+    await put(build_docx(po, terms, tally_pages, 2))
+    pdf = await download_item(settings.SHAREPOINT_SITE_ID, item_id, as_pdf=True)
+    n = _page_count(pdf)
+    if n and n != 2:
+        await put(build_docx(po, terms, tally_pages, n))
+        pdf = await download_item(settings.SHAREPOINT_SITE_ID, item_id, as_pdf=True)
+    return pdf
 
 
-async def merged_pdf(db: Session, po: P2PPurchaseOrder, user: User) -> bytes:
-    """The uploaded Tally PO followed by the two terms pages."""
+async def final_pdf(db: Session, po: P2PPurchaseOrder, user: User, with_terms: bool = True, tally_bytes: bytes | None = None,
+                    strict: bool = False) -> bytes:
+    """The ONE builder of the PO file that is opened, downloaded and mailed: the uploaded Tally PO and, behind it, the two terms
+    pages. Once the PO has its final approval the company stamp and the approving Director's signature are drawn on every page of
+    both (p2p/po_signature.py); before that nothing is added. `tally_bytes` = the stored Tally PO when the caller has read it
+    already. `with_terms=False` = the Tally PO alone (a non-PDF upload can't be joined and goes out as it is).
+
+    The Tally file must be the one the approvers saw (SHA-256 frozen at submission): if it changed, nothing is stamped. `strict=True`
+    (the vendor mail) refuses with 409 and the reason whenever an approved PO would go out without its complete sign-off - a changed
+    Tally file, a missing stamp or Director signature, or a stamping failure. A plain download goes out with what could be drawn
+    (logged). The PDF work runs in a worker thread."""
+    from starlette.concurrency import run_in_threadpool
+
+    from app.modules.p2p import po_signature
     from app.utils.document_merge import merge_pdf
+    from app.utils.sharepoint import download_file_content
+
+    if tally_bytes is None:
+        if not has_document(po):
+            raise HTTPException(status_code=409, detail=f"PO {po.po_number} has no uploaded PO file yet. Accounts upload the Tally PO first; then the terms pages can be added.")
+        tally_bytes, _ctype = await download_file_content(settings.SHAREPOINT_SITE_ID, po.document_sharepoint_path or "")
+    is_pdf = b"%PDF" in tally_bytes[:1024]
+    problems: list[str] = []
+    marked = tally_bytes
+    if is_pdf:
+        marked, problem = await po_signature.sign_checked_async(db, po, tally_bytes)
+        if problem:
+            problems.append(problem)
+    terms_part = None
+    if with_terms and is_pdf:
+        pages = _page_count(tally_bytes) or 1
+        terms_part, problem = await po_signature.sign_checked_async(db, po, await terms_pdf(db, po, user, tally_pages=pages), terms_pages=True)
+        if problem and problem not in problems:
+            problems.append(problem)
+    if strict and problems:
+        raise HTTPException(status_code=409, detail=" ".join(problems))
+    if terms_part is None:
+        return marked
+    return await run_in_threadpool(merge_pdf, marked, terms_part)
+
+
+async def merged_pdf(db: Session, po: P2PPurchaseOrder, user: User, strict: bool = False) -> bytes:
+    """The uploaded Tally PO followed by the two terms pages (final_pdf); 422 when the upload isn't a PDF."""
     from app.utils.sharepoint import download_file_content
     if not has_document(po):
         raise HTTPException(status_code=409, detail=f"PO {po.po_number} has no uploaded PO file yet. Accounts upload the Tally PO first; then the terms pages can be added.")
@@ -282,7 +602,7 @@ async def merged_pdf(db: Session, po: P2PPurchaseOrder, user: User) -> bytes:
         raise HTTPException(status_code=422, detail=(
             f"The uploaded PO file '{po.document_filename}' is not a PDF, so the terms pages can't be joined to it. "
             "Ask Accounts to upload the Tally PO as a PDF."))
-    return merge_pdf(po_bytes, await terms_pdf(db, po, user))
+    return await final_pdf(db, po, user, True, tally_bytes=po_bytes, strict=strict)
 
 
 # ── Mail to the vendor ──────────────────────────────────────────────────────

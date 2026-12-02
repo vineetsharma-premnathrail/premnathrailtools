@@ -68,7 +68,7 @@ def lock_message(db: Session, period: HrAttendancePeriod, who: str | None = None
         plant = b.name if b else f"plant #{period.branch_id}"
     return (f"{label(period.year, period.month)} attendance for {plant} is locked for payroll (sent to ADP)"
             + (f", so {who}'s day can't be changed" if who else "")
-            + ". Ask HR to unlock the period (a Partner approves the unlock with a reason), then try again.")
+            + ". Ask HR to unlock the period (a Director approves the unlock with a reason), then try again.")
 
 
 def assert_open(db: Session, user_id: int, d: date) -> None:
@@ -122,8 +122,8 @@ def unlock(db: Session, period: HrAttendancePeriod, user: User, reason: str) -> 
     if not user.is_partner:
         raise HTTPException(
             status_code=403,
-            detail=("Only a Partner can unlock a closed period (set Partners in Organization › Company Info › "
-                    "Partners). Admin access alone does not unlock it. Ask a Partner to unlock it, with the reason."),
+            detail=("Only a Director can unlock a closed period (set Directors in Organization › Company Info › "
+                    "Directors). Admin access alone does not unlock it. Ask a Director to unlock it, with the reason."),
         )
     period.status = "open"
     period.unlocked_by_id = user.id

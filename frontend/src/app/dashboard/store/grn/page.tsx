@@ -148,7 +148,7 @@ export default function StoreGrnPage() {
                 <tr><td colSpan={upHeaders.length} style={{ padding: 24, textAlign: 'center', fontSize: 13, color: TEXT.muted }}>{active.emptyLabel}</td></tr>
               ) : (
                 upcoming.map((po) => (
-                  <tr key={po.id} onClick={() => { if (!vis.preview) router.push(recordPath('/dashboard/p2p/purchase-orders', po)) }} title={`Open purchase order ${po.po_number}`} style={{ cursor: 'pointer' }}>
+                  <tr key={po.id} onClick={() => { if (!vis.preview) router.push(recordPath('/dashboard/p2p/purchase-orders/open', po)) }} title={`Open purchase order ${po.po_number}`} style={{ cursor: 'pointer' }}>
                     <td style={{ ...tdStyle, fontWeight: 600, color: TEXT.heading }}>{vis.preview ? po.po_number : <RecLink href={safePath('/dashboard/p2p/purchase-orders', po)} style={{ color: TEXT.heading }}>{po.po_number}</RecLink>}</td>
                     <VisTd vis={vis} table="upcoming" k="requisition" style={tdStyle}>{po.p2p_number || '—'}</VisTd>
                     <VisTd vis={vis} table="upcoming" k="po_date" style={tdStyle}>{po.po_date ? formatDate(po.po_date) : '—'}</VisTd>

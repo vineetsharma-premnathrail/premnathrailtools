@@ -152,7 +152,7 @@ register_direct(
 # NCR
 register_direct(
     "quality", "quality_ncr_critical", "Critical NCR raised",
-    "Quality engineers, Quality head(s) and the Partners",
+    "Quality engineers, Quality head(s) and the Directors",
     "a critical non-conformance (NCR) is raised and needs attention now",
     default_channels=_BELL_TEAMS, kind="assignment",
 )

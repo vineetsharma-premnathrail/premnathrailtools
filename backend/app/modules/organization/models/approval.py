@@ -26,8 +26,8 @@ APPROVER_RULES = {
     "reporting_manager": "Requester's reporting manager",
     "department_head": "Requester's department head",
     "plant_head": "Plant head (the record's plant, else the requester's)",
-    "partner": "Any company Partner",
-    "director": "Any Director",
+    "partner": "Any company Director",
+    "director": "Any Senior manager",
     "user_flag": "Users with an approval flag (e.g. Finance manager)",
     "specific_users": "Specific users",
     "role": "Holders of a role",
@@ -37,7 +37,7 @@ APPROVER_RULES = {
 # User boolean flags a `user_flag` stage may use.
 APPROVER_FLAGS = {
     "is_department_head": "Department head", "is_project_head": "Project head", "is_plant_head": "Plant head",
-    "is_purchase_head": "Purchase head", "is_director": "Director", "is_partner": "Partner",
+    "is_purchase_head": "Purchase head", "is_director": "Senior manager", "is_partner": "Director",
     "is_design_manager": "Design manager", "is_rnd_manager": "R&D manager", "is_production_manager": "Production manager",
     "is_project_manager": "Project manager", "is_store_manager": "Store manager", "is_purchase_manager": "Purchase manager",
     "is_finance_manager": "Finance manager",
@@ -45,8 +45,8 @@ APPROVER_FLAGS = {
 ESCALATION_RULES = {
     "approver_manager": "The late approver's reporting manager",
     "department_head": "Requester's department head",
-    "partner": "Any company Partner",
-    "director": "Any Director",
+    "partner": "Any company Director",
+    "director": "Any Senior manager",
     "specific_users": "Specific users",
 }
 CONDITION_OPS = {
@@ -121,6 +121,9 @@ class ApprovalRequest(Base, TimestampMixin):
     # 1 for the first submission; a resubmission after Return/Reject is a new
     # request with revision + 1 (the old one stays as history).
     revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)
+    # Why an approver returned the request (2026-12-02): a short code chosen from the approval panel's fixed list
+    # (service layer owns the allowed values); NULL = not returned, or returned before this column existed.
+    return_reason: Mapped[str | None] = mapped_column(String(30), nullable=True)
     submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 

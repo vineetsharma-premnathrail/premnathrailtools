@@ -123,7 +123,7 @@ def build_closure_report_docx(ctx: Mapping[str, Any]) -> io.BytesIO:
     sign = doc.add_table(rows=3, cols=2)
     sign.style = "Table Grid"
     cell_margins(sign)
-    labels = [("Prepared by — Project Manager", "Approved by — Partner"), ("Signature & date", "Signature & date"),
+    labels = [("Prepared by — Project Manager", "Approved by — Director"), ("Signature & date", "Signature & date"),
               (f"Name: {ctx.get('pm') or ''}", "Name: ")]
     for r, (a, b) in enumerate(labels):
         for cell, text in zip(sign.rows[r].cells, (a, b)):

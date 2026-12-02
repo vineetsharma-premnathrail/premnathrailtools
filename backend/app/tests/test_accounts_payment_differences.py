@@ -265,7 +265,7 @@ def test_vendor_payment_waits_for_finance_and_partner_approval(fi, partner, clie
     assert _decide(client, fi["checker"], access.ET_PAYMENT, p["id"]).status_code == 403
     assert _decide(client, fi["maker"], access.ET_PAYMENT, p["id"]).status_code == 200
     mid = client.get(f"{PAY}/{p['id']}", headers=_h(fi["checker"])).json()
-    assert mid["status"] == "pending_approval" and "Partner" in (mid["approval_stage"] or "")
+    assert mid["status"] == "pending_approval" and "Director" in (mid["approval_stage"] or "")
     assert _decide(client, partner, access.ET_PAYMENT, p["id"]).status_code == 200
     out = client.get(f"{PAY}/{p['id']}", headers=_h(fi["checker"])).json()
     assert out["status"] == "posted" and out["payment_number"].startswith("PV/")

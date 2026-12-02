@@ -321,7 +321,7 @@ def approve_disposition(db: Session, ncr: QualityNcr, *, role: str, approve: boo
                        f"(pending: {', '.join(QUALITY_NCR_APPROVAL_ROLE_LABELS[r] for r in needed) or 'none'}).", 422)
     if not _role_holder(user, role):
         raise NcrError(f"You can't approve as {QUALITY_NCR_APPROVAL_ROLE_LABELS[role]} — "
-                       + ("Partner approval is limited to Partners (Company Info → Partners)." if role == "partner"
+                       + ("Director approval is limited to Directors (Company Info → Directors)." if role == "partner"
                           else "ask an admin for that authority."), 403)
     if role in ("quality_engineer", "quality_head") and ncr.severity in ("major", "critical") and user.id in _lot_recorders(db, ncr):
         raise NcrError(f"You recorded the inspection results behind this {ncr.severity} NCR, so you can't approve its "
@@ -379,7 +379,7 @@ def _approve_via_engine(db: Session, ncr: QualityNcr, req, *, role: str | None, 
                        f"(pending: {', '.join(QUALITY_NCR_APPROVAL_ROLE_LABELS.get(r, r) for r in needed) or 'none'}).", 422)
     if role in QUALITY_NCR_APPROVAL_ROLE_LABELS and not _role_holder(user, role):
         raise NcrError(f"You can't approve as {label} — "
-                       + ("Partner approval is limited to Partners (Company Info → Partners)." if role == "partner"
+                       + ("Director approval is limited to Directors (Company Info → Directors)." if role == "partner"
                           else "ask an admin for that authority."), 403)
     _check_segregation(db, ncr, role, user)
     if role not in current:

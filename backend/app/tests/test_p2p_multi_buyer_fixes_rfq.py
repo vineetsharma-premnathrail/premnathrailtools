@@ -40,7 +40,7 @@ def _po_of(db, po_json):
 def _return_po(db, w, po_json):
     """The PO approver returns the PO for changes: it goes back to draft."""
     req = engine.latest_request(db, "p2p_purchase_order", po_json["id"])
-    engine.decide(db, req.id, w["approver"], "return", "Please check the rate again")
+    engine.decide(db, req.id, w["approver"], "return", "Please check the rate again", reason_code="pr_mistake")
     db.commit()
     assert _po_of(db, po_json).status == "draft"
 
@@ -177,7 +177,7 @@ def test_a_draft_po_made_for_a_before_po_receipt_reopens_the_receipt_when_discar
     po = post_upload_po(client, buyer, rfq["id"], details, "TALLY-FX-BPO")
     assert po.status_code == 200, po.text
     req = engine.latest_request(db, "p2p_purchase_order", po.json()["id"])
-    engine.decide(db, req.id, approver, "return", "recheck")
+    engine.decide(db, req.id, approver, "return", "recheck", reason_code="pr_mistake")
     db.commit()
     r = client.post(f"{RFQS}/{rfq['id']}/po-draft/{po.json()['id']}/discard", json={"reason": "Wrong vendor on the Tally PO"}, headers=_h(buyer))
     assert r.status_code == 200, r.text

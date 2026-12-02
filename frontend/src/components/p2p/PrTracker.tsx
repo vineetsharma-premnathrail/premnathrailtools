@@ -24,7 +24,7 @@ import PoTermsDialog from '@/components/p2p/PoTermsDialog'
 import SendToVendorDialog from '@/components/p2p/SendToVendorDialog'
 import { poTermsApi } from '@/lib/api'
 import { downloadBlob } from '@/lib/reports/download'
-import { Pill, RowCount, smallSecondaryBtnStyle, thStyle, numThStyle, tdStyle, numTdStyle } from '@/components/shared/ui'
+import { Pill, RowCount, smallPrimaryBtnStyle, smallSecondaryBtnStyle, thStyle, numThStyle, tdStyle, numTdStyle } from '@/components/shared/ui'
 
 const EPS = 0.0005
 const AMBER = '#d97706'
@@ -51,14 +51,13 @@ const WAITING_TEXT: Record<string, (n: number) => string> = {
 const PO_STAGE_HEX: Record<string, string> = {
   draft: '#64748b', in_approval: '#f59e0b', with_vendor: '#3b82f6', partly_received: '#d97706', received: '#16a34a',
   closed: '#22c55e', short_closed: '#94a3b8', cancelled: '#94a3b8',
-  approved: '#7c3aed', returned: '#d97706', rejected: '#dc2626',
+  approved: '#7c3aed', returned: '#d97706', rejected: '#dc2626', buyer_terms: '#f59e0b', reupload: '#f59e0b',
 }
 const PR_HEX: Record<string, string> = {
   approved: '#22c55e', vendor_quotations: '#6366f1', technical_evaluation: '#8b5cf6', commercial_evaluation: '#a855f7',
   vendor_selected: '#0ea5e9', po_drafted: '#64748b', po_raised: '#f59e0b', po_approved: '#22c55e', partially_received: '#d97706',
   received: '#16a34a', closed: '#22c55e', rejected: '#dc2626', cancelled: '#94a3b8', returned: '#7c3aed', submitted: '#3b82f6', draft: '#64748b',
 }
-const REQ_LABEL: Record<string, string> = { pending: 'Waiting for approval', approved: 'Approved', rejected: 'Rejected', returned: 'Returned for changes', cancelled: 'Cancelled' }
 
 const qty = (n: number | null | undefined) => (n ?? 0).toLocaleString('en-IN', { maximumFractionDigits: 3 })
 const nonNeg = (n: number | null | undefined) => Math.max(0, n ?? 0)
@@ -82,6 +81,8 @@ function safePath(base: string, row: object, key: string): string | null {
 function approvalText(a: TrackerApproval | null, stage?: string): string {
   if (stage === 'cancelled') return 'Cancelled'
   if (stage === 'rejected' && !a) return 'Rejected in approval'
+  if (stage === 'buyer_terms') return "Waiting for the buyer's terms pages - then it goes for approval"
+  if (stage === 'reupload') return 'Returned - Accounts to upload a corrected Tally PO'
   if (!a) return stage === 'draft' ? 'Not sent for approval yet' : '—'
   const decided = a.steps.filter((s) => s.decided_at).sort((x, y) => (x.decided_at || '').localeCompare(y.decided_at || ''))
   const last = decided[decided.length - 1]
@@ -152,7 +153,12 @@ function PoDetail({ po, prId, onChanged }: { po: TrackerPo; prId: number; onChan
       {redate && <ChangeDeliveryDialog prId={prId} po={po} onClose={() => setRedate(false)} onDone={() => { setRedate(false); onChanged() }} />}
       {po.can_work_terms && po.stage !== 'cancelled' && po.stage !== 'rejected' && (
         <div data-tour="pr-tracker-po-terms" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', margin: '2px 0 8px' }}>
-          <button type="button" onClick={() => setTermsOpen(true)} style={smallSecondaryBtnStyle}>PO terms pages</button>
+          {/* Only the person who may send the terms (server: can_submit_terms) gets the primary button; others see the stage text. */}
+          {po.stage === 'buyer_terms'
+            ? (po.can_submit_terms
+                ? <button type="button" data-tour="pr-tracker-add-terms" onClick={() => setTermsOpen(true)} style={smallPrimaryBtnStyle} title="Accounts uploaded the Tally PO. Add the two terms pages; saving them sends the PO for approval.">Add terms pages</button>
+                : <span style={{ fontSize: 12.5, color: '#b45309', fontWeight: 600 }}>Waiting for the buyer&apos;s terms pages</span>)
+            : <button type="button" onClick={() => setTermsOpen(true)} style={smallSecondaryBtnStyle}>{po.can_edit_terms === false ? 'Terms pages' : 'PO terms pages'}</button>}
           <button type="button" disabled={!po.has_document || pdfBusy} onClick={downloadPdf} style={{ ...smallSecondaryBtnStyle, opacity: !po.has_document || pdfBusy ? 0.55 : 1 }}
             title={po.has_document ? 'The Tally PO with the two terms pages, as one PDF' : 'Accounts have not uploaded the Tally PO yet'}>{pdfBusy ? 'Preparing…' : 'Download PO + terms (PDF)'}</button>
           <button type="button" data-tour="pr-tracker-send-vendor" disabled={!po.has_document || !po.approved} onClick={() => setMailOpen(true)}
@@ -162,10 +168,10 @@ function PoDetail({ po, prId, onChanged }: { po: TrackerPo; prId: number; onChan
           {pdfError && <span role="alert" style={{ fontSize: 12, color: '#b91c1c' }}>{pdfError}</span>}
         </div>
       )}
-      {termsOpen && <PoTermsDialog poId={po.po_id} onClose={() => setTermsOpen(false)} />}
+      {termsOpen && <PoTermsDialog poId={po.po_id} onClose={() => setTermsOpen(false)} onSaved={onChanged} />}
       {mailOpen && <SendToVendorDialog poId={po.po_id} poNumber={po.po_number} onClose={() => setMailOpen(false)} onSent={() => { setMailOpen(false); onChanged() }} />}
       <p style={eyebrow}>PO approval</p>
-      {po.approval && po.approval.steps.length > 0
+      {po.approval && po.approval.steps.length > 0 && po.stage !== 'buyer_terms' && po.stage !== 'reupload'
         ? <StepList approval={po.approval} />
         : <p style={{ fontSize: 12.5, color: TEXT.secondary, margin: 0 }}>{approvalText(po.approval, po.stage)}</p>}
       <p style={{ ...eyebrow, marginTop: 8 }}>Goods received</p>
@@ -204,13 +210,19 @@ function RfqLinks({ line, linkable }: { line: TrackerLine; linkable: boolean }) 
 }
 
 function PoCell({ line }: { line: TrackerLine }) {
+  // The PO number opens the PO (owner, 2026-12-02) for anyone who may view POs; others see it as text.
+  const { can } = useCan()
+  const canOpenPo = can('p2p', 'purchase_orders', 'view')
   const live = line.pos.filter(isLive)
   if (!live.length) return <span style={muted}>—</span>
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
       {live.map((p) => (
         <span key={p.po_id} style={{ whiteSpace: 'nowrap' }}>
-          <b>{p.po_number}</b>{p.vendor_name != null && p.vendor_name !== '' ? <span style={{ ...muted, fontSize: 11.5 }}> · {p.vendor_name}</span> : null}
+          {(() => {
+            const href = canOpenPo ? safePath('/dashboard/p2p/purchase-orders/open', p, 'po_id') : null
+            return href ? <Link href={href} onClick={(e) => e.stopPropagation()} style={{ color: '#2563eb', textDecoration: 'none', fontWeight: 600 }}>{p.po_number}</Link> : <b>{p.po_number}</b>
+          })()}{p.vendor_name != null && p.vendor_name !== '' ? <span style={{ ...muted, fontSize: 11.5 }}> · {p.vendor_name}</span> : null}
         </span>
       ))}
     </div>
@@ -291,7 +303,6 @@ export default function PrTracker({ prId, refreshKey, rfqLinkable, meId, canReas
   const toggle = (id: number) => setOpen((cur) => { const n = new Set(cur); if (n.has(id)) n.delete(id); else n.add(id); return n })
 
   const lines = data ? [...data.lines].sort((a, b) => a.pr_item_id - b.pr_item_id) : []
-  const approval = data?.pr_approval || null
   const mayReassign = (l: TrackerLine) => canReassign && openToOrder(l) > EPS && l.buyer_id !== meId
   const mayShortClose = (l: TrackerLine) => canShortClose && openToOrder(l) > EPS && (allLines || l.buyer_id === meId)
   const hasActions = lines.some((l) => mayReassign(l) || mayShortClose(l))
@@ -310,7 +321,7 @@ export default function PrTracker({ prId, refreshKey, rfqLinkable, meId, canReas
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 14 }}>
       <div style={{ minWidth: 0 }}>
         <h2 style={{ fontSize: 15, fontWeight: 700, color: TEXT.heading, margin: 0 }}>Procurement progress</h2>
-        <p style={{ fontSize: 12, color: TEXT.muted, margin: '2px 0 0' }}>Who approved it, who is buying each line, and where every line is: RFQ, PO, goods received.</p>
+        <p style={{ fontSize: 12, color: TEXT.muted, margin: '2px 0 0' }}>Who is buying each line, and where every line is: RFQ, PO, goods received.</p>
       </div>
       {data && (
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -338,13 +349,7 @@ export default function PrTracker({ prId, refreshKey, rfqLinkable, meId, canReas
 
       {data && (
         <>
-          {approval && approval.steps.length > 0 && (
-            <div data-tour="pr-tracker-approval" style={{ marginBottom: 16 }}>
-              <p style={eyebrow}>Requisition approval · {REQ_LABEL[approval.status] || approval.status}{approval.completed_at ? ` · ${formatDateTime(approval.completed_at)}` : ''}</p>
-              <StepList approval={approval} />
-            </div>
-          )}
-
+          {/* The requisition's own approval lives in the PR approval tab only (owner, 2026-12-01). */}
           {lines.length === 0 ? (
             <p style={{ fontSize: 13, color: TEXT.secondary, margin: 0 }}>
               No lines to follow yet. Lines appear here once the requisition is submitted and the Store has decided what to issue from stock.
@@ -382,8 +387,9 @@ export default function PrTracker({ prId, refreshKey, rfqLinkable, meId, canReas
               ))}
             </div>
           ) : (
-            <div data-tour="pr-tracker-table" style={{ overflow: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 1180 }}>
+            <div data-tour="pr-tracker-table" data-table-fit="off" style={{ overflowX: 'auto' }}>
+              {/* Full text in every cell, with a horizontal scroll bar when wider than the card (owner, 2026-12-02). */}
+              <table style={{ width: 'max-content', minWidth: '100%', borderCollapse: 'collapse', whiteSpace: 'nowrap' }}>
                 <thead>
                   <tr>
                     <th style={{ ...thStyle, width: 32 }} aria-label="Expand" />

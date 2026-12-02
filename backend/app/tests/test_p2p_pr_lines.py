@@ -787,5 +787,19 @@ def test_redate_errors_say_what_to_do(client, db):
     r = _redate(client, w, w.a, po, date.today() + timedelta(days=3), reason="")
     assert r.status_code == 422
     assert _redate(client, w, w.head, po, date.today() + timedelta(days=3)).status_code == 200  # the head may
-    r = _redate(client, w, w.a, po, date.today() + timedelta(days=9))  # no longer overdue
-    assert r.status_code == 409 and "not passed yet" in r.json()["detail"]
+    # Not overdue any more: the buyer may still move it (owner, 2026-12-02).
+    assert _redate(client, w, w.a, po, date.today() + timedelta(days=9)).status_code == 200
+
+
+def test_buyer_changes_the_date_before_it_is_due(client, db):
+    from datetime import timedelta
+    w = _world(client, db)
+    po = _late_po(client, db, w)
+    po.expected_delivery = date.today() + timedelta(days=10)
+    db.commit()
+    assert _tracker(client, w, w.a).json()["lines"][0]["pos"][0]["can_change_delivery"] is True
+    assert _tracker(client, w, w.req).json()["lines"][0]["pos"][0]["can_change_delivery"] is False
+    new = date.today() + timedelta(days=20)
+    assert _redate(client, w, w.a, po, new).status_code == 200
+    db.expire_all()
+    assert db.get(P2PPurchaseOrder, po.id).expected_delivery == new

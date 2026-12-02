@@ -23,7 +23,7 @@ const config: TourConfig = {
       title: 'Quotation status',
       purpose: 'Every quotation follows Draft → Awaiting approval → Approved → Sent to customer → Accepted or Lost (Expired if Valid Until passes with no decision). The buttons here move it one step at a time.',
       options: [
-        { value: 'Draft', meaning: 'Being prepared. While quotation approval is switched off the button reads "Finalise quotation" and it is approved at once. When approval is on, "Submit for approval" sends it to the quotation approver (and a Director / Partner when the value or discount is above the CRM › Settings › Quotation approval limits).' },
+        { value: 'Draft', meaning: 'Being prepared. While quotation approval is switched off the button reads "Finalise quotation" and it is approved at once. When approval is on, "Submit for approval" sends it to the quotation approver (and a Senior manager / Director when the value or discount is above the CRM › Settings › Quotation approval limits).' },
         { value: 'Awaiting approval', meaning: 'Approvers see it in My Approvals. Withdraw it to change it; it cannot be revised while waiting.' },
         { value: 'Approved', meaning: 'Released — click "Mark as sent to customer" once you have sent it, or "Customer rejected / lost" (a reason is required) if the customer declines. After Valid Until it expires automatically.' },
         { value: 'Sent to customer', meaning: 'With the customer. Click "Customer accepted" (optional remarks) when they agree — the project is then started in Project Management — or "Customer rejected / lost" with the reason (price, delivery, competitor …).' },

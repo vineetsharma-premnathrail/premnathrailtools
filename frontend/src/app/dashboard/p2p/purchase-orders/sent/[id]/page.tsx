@@ -11,11 +11,12 @@ import { useCan } from '@/lib/permissions'
 import { poDeskApi, rfqApi } from '@/lib/api'
 import { PoDeskHandoffDetail } from '@/types'
 import { TEXT, GLASS, SHADOWS, BORDER } from '@/lib/theme'
-import { secondaryBtnStyle, primaryBtnStyle, smallSecondaryBtnStyle, RowCount, Pill, DetailCard, DetailSummary, DetailGroup, DetailRow } from '@/components/shared/ui'
+import { secondaryBtnStyle, primaryBtnStyle, smallSecondaryBtnStyle, smallPrimaryBtnStyle, RowCount, Pill, DetailCard, DetailSummary, DetailGroup, DetailRow, chipBtnStyle } from '@/components/shared/ui'
 import P2PNav from '@/components/p2p/P2PNav'
 import RecordLink, { RECORD_BASE } from '@/components/p2p/RecordLink'
 import { HANDOFF_STATE_HEX } from '@/components/p2p/RfqHandoffPanel'
 import PoDeskUploadDialog from '@/components/p2p/PoDeskUploadDialog'
+import ReuploadTallyPoDialog from '@/components/p2p/ReuploadTallyPoDialog'
 import { AccountsPo, EPS, fmtQty, isApproved, isRejectedPo, poActionState, waitingText } from '@/components/p2p/poAccounts'
 import ClosePoDialog from '@/components/p2p/ClosePoDialog'
 import { FormSheet, SheetError, SheetIcon, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
@@ -43,6 +44,8 @@ const PO_STATUS: Record<string, { label: string; hex: string }> = {
   fulfilled: { label: 'Received', hex: '#16a34a' }, cancelled: { label: 'Cancelled', hex: '#94a3b8' },
 }
 type DeskPo = AccountsPo
+/** Sub-tabs (owner, 2026-12-01), like the RFQ page: one section at a time. */
+type SentTab = 'details' | 'lines' | 'documents' | 'orders'
 const money = (n: number | null | undefined) => (n == null ? '—' : `₹${n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`)
 
 export default function SentToAccountsEntryPage() {
@@ -66,9 +69,11 @@ export default function SentToAccountsEntryPage() {
   const [uploadOpen, setUploadOpen] = useState(false)
   const [moveTarget, setMoveTarget] = useState<DeskPo | null>(null)
   const [closeTarget, setCloseTarget] = useState<DeskPo | null>(null)
+  const [reuploadTarget, setReuploadTarget] = useState<DeskPo | null>(null)
   const [papersOpen, setPapersOpen] = useState(false)
   const [reopenOpen, setReopenOpen] = useState(false)
   const [withdrawOpen, setWithdrawOpen] = useState(false)
+  const [tabPick, setTabPick] = useState<SentTab>('details')
 
   const load = useCallback(async (quiet = false) => {
     if (!handoffId) return
@@ -104,7 +109,6 @@ export default function SentToAccountsEntryPage() {
   const livePos = pos.filter((p) => p.status !== 'cancelled')
   const reopenPending = h.reopen_request?.status === 'pending' ? h.reopen_request : null
   const remaining = h.lines.some((l) => l.remaining_qty > EPS)
-  const iAmBuyer = !!user?.id && user.id === h.rfq.buyer_id
   const iAskedReopen = !!reopenPending && ((reopenPending.requested_by_id != null && reopenPending.requested_by_id === user?.id)
     || (reopenPending.requested_by_id == null && !!user?.name && reopenPending.requested_by_name === user.name))
   const anyPrice = seePrices && h.lines.some((l) => l.unit_price != null)
@@ -113,15 +117,19 @@ export default function SentToAccountsEntryPage() {
   const papersDone = !!h.papers_checked_at
   // Optional for now (owner, 2026-11-30): Upload PO does not wait for 'Papers checked' unless the server says it is required.
   const papersRequired = h.papers_required !== false
-  const iSentIt = iAmBuyer || (!!user?.name && !!h.sent_by_name && h.sent_by_name === user.name)
-  const papersReason = !canCreate ? "Checking the papers needs Create on Procurement › Purchase Orders. Ask an admin to add it to your role in Organization › Role & Permissions."
-    : iSentIt ? 'You sent this vendor to Accounts, so another Accounts user must check its papers (separation of duties).' : ''
+  // The Role & Permissions tick alone decides (owner, 2026-12-01): the buyer who chose the vendor may check papers and upload too.
+  const papersReason = !canCreate ? "Checking the papers needs Create on Procurement › Purchase Orders. Ask an admin to add it to your role in Organization › Role & Permissions." : ''
   const uploadReason = !canCreate ? "Uploading a PO needs Create on Procurement › Purchase Orders. Ask an admin to add it to your role in Organization › Role & Permissions."
-    : iAmBuyer ? "You chose this vendor as the RFQ's buyer, so another Accounts user must upload its PO (separation of duties)."
     : reopenPending ? 'A request to take this vendor back is waiting for approval; wait for the decision first.'
     : newVendor && papersRequired && !papersDone ? "This is a new vendor: check its papers (GST certificate and bank proof) first, then confirm with 'Papers checked'."
     : !remaining ? 'Every awarded quantity of this vendor is already on a PO.' : ''
   const canAskReopen = canEdit && !withdrawn && !reopenPending && h.state !== 'closed'
+  const sentTabs: [SentTab, string][] = [
+    ['details', 'Details'], ['lines', `Lines (${h.lines.length})`],
+    ...(seeDocs ? [['documents', `Documents (${h.documents.length})`] as [SentTab, string]] : []),
+    ['orders', `Purchase orders (${pos.length})`],
+  ]
+  const tab: SentTab = sentTabs.some(([k]) => k === tabPick) ? tabPick : 'details'
 
   const doMove = async () => {
     const po = moveTarget
@@ -203,6 +211,13 @@ export default function SentToAccountsEntryPage() {
         </div>
       )}
 
+      <div data-tour="po-sent-tabs" role="tablist" aria-label="Sections" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>
+        {sentTabs.map(([k, label]) => (
+          <button key={k} type="button" role="tab" aria-selected={tab === k} data-tour={`po-sent-tab-${k}`} onClick={() => setTabPick(k)} style={chipBtnStyle(tab === k)}>{label}</button>
+        ))}
+      </div>
+
+      {tab === 'details' && (
       <DetailCard tour="po-sent-detail-meta">
         <DetailSummary
           title={`${h.rfq.number} · ${h.vendor.name}`}
@@ -250,13 +265,15 @@ export default function SentToAccountsEntryPage() {
           </DetailGroup>
         )}
       </DetailCard>
+      )}
 
-      {!withdrawn && (
+      {/* Next step (Upload PO, papers, Ask to reopen) sits with the POs it makes. */}
+      {tab === 'orders' && !withdrawn && (
         <div data-tour="po-sent-actions" style={sectionStyle}>
           <h2 style={{ fontSize: 15, fontWeight: 700, color: TEXT.heading, margin: '0 0 6px' }}>Next step</h2>
           <p style={{ fontSize: 13, color: TEXT.secondary, margin: '0 0 12px' }}>
             {remaining
-              ? 'Make the PO in Tally for this vendor, then Upload PO: it goes to the PO approvers and a Partner. When it is approved, click Move to GRN so the store can receive it.'
+              ? 'Make the PO in Tally for this vendor, then Upload PO: it goes to the buyer, who adds the terms pages and sends it to the PO approvers and a Director. When it is approved, click Move to GRN so the store can receive it.'
               : 'Every awarded quantity is on a PO. When a PO is approved, click Move to GRN so the store can receive it. A PO that will not be received in full can be closed short.'}
           </p>
           {newVendor && (
@@ -288,6 +305,7 @@ export default function SentToAccountsEntryPage() {
         </div>
       )}
 
+      {tab === 'lines' && (
       <div data-tour="po-sent-lines" style={sectionStyle}>
         <h2 style={{ fontSize: 15, fontWeight: 700, color: TEXT.heading, margin: '0 0 12px' }}>Awarded lines</h2>
         <div style={{ overflowX: 'auto' }}>
@@ -316,8 +334,9 @@ export default function SentToAccountsEntryPage() {
           </table>
         </div>
       </div>
+      )}
 
-      {seeDocs && (
+      {tab === 'documents' && seeDocs && (
         <div data-tour="po-sent-documents" style={sectionStyle}>
           <h2 style={{ fontSize: 15, fontWeight: 700, color: TEXT.heading, margin: '0 0 6px' }}>Documents shared by the buyer</h2>
           <p style={{ fontSize: 12.5, color: TEXT.muted, margin: '0 0 12px' }}>Vendor papers from the vendor master (GST certificate, bank proof and so on) for setting the vendor up in Tally.</p>
@@ -336,6 +355,7 @@ export default function SentToAccountsEntryPage() {
         </div>
       )}
 
+      {tab === 'orders' && (
       <div data-tour="po-sent-pos" style={sectionStyle}>
         <h2 style={{ fontSize: 15, fontWeight: 700, color: TEXT.heading, margin: '0 0 12px' }}>Purchase orders of this vendor</h2>
         {pos.length === 0 ? (
@@ -350,7 +370,9 @@ export default function SentToAccountsEntryPage() {
                 {pos.map((po) => {
                   const approvedPo = isApproved(po, h.state)
                   const waiting = po.status !== 'cancelled' && !approvedPo && !['partially_fulfilled', 'fulfilled'].includes(po.status)
-                  const st = waiting ? { label: waitingText(po), hex: po.approval && ['rejected', 'returned'].includes(po.approval.status) ? '#dc2626' : '#2563eb' }
+                  const st = waiting && po.waiting_on === 'buyer_terms' ? { label: "Waiting for buyer's terms", hex: '#f59e0b' }
+                    : waiting && po.waiting_on === 'accounts_reupload' ? { label: 'Returned - Accounts to upload a corrected Tally PO', hex: '#f59e0b' }
+                    : waiting ? { label: waitingText(po), hex: po.approval && ['rejected', 'returned'].includes(po.approval.status) ? '#dc2626' : '#2563eb' }
                     : isRejectedPo(po) ? { label: 'Rejected in approval', hex: '#dc2626' }
                     : approvedPo && po.status === 'draft' ? { label: 'Approved', hex: '#16a34a' }
                     : PO_STATUS[po.status] || { label: po.status, hex: '#64748b' }
@@ -373,9 +395,17 @@ export default function SentToAccountsEntryPage() {
                       {seePrices && <td style={{ ...td, textAlign: 'right', whiteSpace: 'nowrap' }}>{money(po.total_value)}</td>}
                       <td style={{ ...td, textAlign: 'right' }}>
                         {/* The two terms pages behind the Tally PO (owner, 2026-12-01): Terms pages, Download PO + terms, Send to vendor after approval. */}
+                        {/* Returned for a mistake in the Tally PO (2026-12-02): Accounts upload the corrected one; the PO number stays. */}
+                        {po.status !== 'cancelled' && po.waiting_on === 'accounts_reupload' && canCreate && canEdit && (
+                          <div style={{ marginBottom: 6 }}>
+                            <button type="button" data-tour="po-sent-reupload-btn" disabled={busy || !!reopenPending} onClick={() => { setNotice(''); setReuploadTarget(po) }}
+                              title={reopenPending ? 'A request to take this vendor back is waiting for approval; wait for the decision first.' : 'Upload the corrected Tally PO (number and PDF); the PO then goes to the buyer for the terms pages'}
+                              style={{ ...smallPrimaryBtnStyle, opacity: busy || reopenPending ? 0.55 : 1, cursor: busy || reopenPending ? 'not-allowed' : 'pointer' }}>Upload corrected Tally PO</button>
+                          </div>
+                        )}
                         {po.status !== 'cancelled' && (
                           <div style={{ marginBottom: 6 }}>
-                            <PoVendorActions poId={po.id} poNumber={po.po_number} refreshKey={`${po.status}-${h.state}`} justify="flex-end" />
+                            <PoVendorActions poId={po.id} poNumber={po.po_number} refreshKey={`${po.status}-${h.state}-${po.waiting_on || ''}`} onChanged={() => load(true)} justify="flex-end" />
                           </div>
                         )}
                         {poActions(po)}
@@ -389,10 +419,16 @@ export default function SentToAccountsEntryPage() {
         )}
         {livePos.length > 0 && !withdrawn && <p style={{ fontSize: 12, color: TEXT.muted, margin: '10px 0 0' }}>Open a PO to see its approval trail and lines.</p>}
       </div>
+      )}
 
       {uploadOpen && (
         <PoDeskUploadDialog handoff={h} onClose={() => setUploadOpen(false)}
-          onUploaded={() => { setUploadOpen(false); setNotice('The PO was uploaded and sent for approval. When it is approved, come back here and click Move to GRN.'); load(true) }} />
+          onUploaded={() => { setUploadOpen(false); setTabPick('orders'); setNotice("The PO was uploaded. It now goes to the buyer, who adds the terms pages; saving them sends it for approval. When it is approved, come back here and click Move to GRN."); load(true) }} />
+      )}
+      {reuploadTarget && (
+        <ReuploadTallyPoDialog poId={reuploadTarget.id} rfqId={reuploadTarget.rfq_id ?? h.rfq.id} poNumber={reuploadTarget.po_number} currentTallyNo={reuploadTarget.external_ref}
+          onClose={() => setReuploadTarget(null)}
+          onDone={() => { const po = reuploadTarget; setReuploadTarget(null); setTabPick('orders'); setNotice(`The corrected Tally PO was uploaded for ${po.po_number}. It now goes to the buyer, who adds the terms pages; saving them sends it for approval.`); load(true) }} />
       )}
       {closeTarget && (
         <ClosePoDialog po={closeTarget} onClose={() => setCloseTarget(null)}

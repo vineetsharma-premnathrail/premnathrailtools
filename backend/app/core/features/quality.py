@@ -14,7 +14,7 @@ register_features(
     "quality", "ncr",
     _feature("disposition", "Disposition", "action", {"view": "view", "submit": "edit", "approve": "view", "reject": "view"},
              "Propose a disposition (submit — a Quality engineer / head) and sign / reject a pending disposition approval "
-             "(approve / reject — only the approver roles the NCR asks for: engineer, head, Design, Purchase, Partner)."),
+             "(approve / reject — only the approver roles the NCR asks for: engineer, head, Design, Purchase, Director)."),
     _feature("action_verify", "Action & verification", "action", {"view": "view", "edit": "edit"},
              "Record that the disposition action was carried out and verify the NCR (a Quality engineer / head)."),
     _feature("closure", "Close & cancel", "action", {"view": "view", "approve": "approve", "cancel": "approve"},

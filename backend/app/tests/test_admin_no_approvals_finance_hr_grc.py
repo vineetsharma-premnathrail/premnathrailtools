@@ -92,7 +92,7 @@ def test_admin_cannot_unlock_a_payroll_period(db):
     db.commit()
     with pytest.raises(HTTPException) as e:
         period_lock.unlock(db, period, admin, "late leave")
-    assert e.value.status_code == 403 and "Only a Partner can unlock a closed period" in e.value.detail
+    assert e.value.status_code == 403 and "Only a Director can unlock a closed period" in e.value.detail
     assert period.status == "locked"
 
 

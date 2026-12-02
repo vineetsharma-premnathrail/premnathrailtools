@@ -35,23 +35,23 @@ PO_ENTITY = "p2p_purchase_order"
 
 # "Company terms:" / "Vendor terms (<name>):" are the section labels rfq._po_terms
 # writes into the PO's terms box — the printed Declaration is one numbered list.
-_TERMS_SECTION_LABEL = re.compile(r"^(company terms|vendor terms\b.*):$", re.IGNORECASE)
+_TERMS_SECTION_LABEL = re.compile(r"^(company terms|late delivery clause|vendor terms\b.*):$", re.IGNORECASE)
 _LEADING_NUMBER = re.compile(r"^\s*(?:\d{1,2}[.)]|[-•*])\s*")
 
 
 def declaration_points(terms: str | None) -> list[str]:
     """The PO's terms box as numbered Declaration points: one point per line (or per
     inline "1. … 2. …" number), section labels and the user's own numbering dropped
-    so the document numbers them 1, 2, 3 … itself. Empty box -> the company default."""
+    so the document numbers them 1, 2, 3 … itself. Empty box -> no Declaration (the company terms
+    setting was removed 2026-12-02; the PO terms pages carry the terms)."""
     from app.modules.crm.reports.quotation_pdf import _split_numbered_points
-    from app.modules.p2p.settings import DEFAULT_COMPANY_TERMS
     points = []
     for line in (terms or "").splitlines():
         line = line.strip()
         if not line or _TERMS_SECTION_LABEL.match(line):
             continue
         points += [_LEADING_NUMBER.sub("", p).strip() for p in _split_numbered_points(line)]
-    return [p for p in points if p] or list(DEFAULT_COMPANY_TERMS)
+    return [p for p in points if p]
 
 # GST state codes (first two digits of a GSTIN) — prints "State Name : Haryana, Code : 06"
 # and decides CGST+SGST (same state) vs IGST (inter-state).
@@ -339,7 +339,8 @@ def build_po_docx(ctx: dict[str, Any]) -> io.BytesIO:
     if ctx["company_pan"]:
         p = write(decl, "Company's PAN : ", first=True, after=4)
         fmt_run(p.add_run(ctx["company_pan"]), bold=True)
-    write(decl, "Declaration", bold=True, first=not ctx["company_pan"], after=2)
+    if ctx["declaration"]:
+        write(decl, "Declaration", bold=True, first=not ctx["company_pan"], after=2)
     for n, text in enumerate(ctx["declaration"], start=1):
         write(decl, f"{n}. {text}", size=BODY - 1, after=1)
 

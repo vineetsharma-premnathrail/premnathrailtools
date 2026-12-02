@@ -1,29 +1,39 @@
 """PO terms pages + Send to vendor (owner, 2026-12-01). See p2p/po_terms.py.
 
-GET  /p2p/purchase-orders/{po_id}/terms        the two pages' values (this PO's own, else the Settings template)
-PUT  /p2p/purchase-orders/{po_id}/terms        the buyer / Purchase head / Accounts change them for this PO
-GET  /p2p/purchase-orders/{po_id}/terms/pdf    the uploaded Tally PO + the two pages as one PDF
-GET  /p2p/purchase-orders/{po_id}/vendor-mail  the draft mail (to the vendor's contacts, cc the buyer)
-POST /p2p/purchase-orders/{po_id}/vendor-mail  sends it (only once the PO is approved), the PDF attached
+GET  /p2p/purchase-orders/{po_id}/terms         the two pages' values (this PO's own, else the standard text) + who may edit / submit
+PUT  /p2p/purchase-orders/{po_id}/terms         the PO's buyer / Purchase head / admin change them while the PO waits for its terms
+POST /p2p/purchase-orders/{po_id}/terms/submit  the buyer saves the terms (frozen) and sends the PO for approval (owner, 2026-12-02)
+GET  /p2p/purchase-orders/{po_id}/terms/pdf     the uploaded Tally PO + the two pages as one PDF (stamped and signed once approved)
+GET  /p2p/purchase-orders/{po_id}/vendor-mail   the draft mail (to the vendor's contacts, cc the buyer)
+POST /p2p/purchase-orders/{po_id}/vendor-mail   sends it (only once the PO is approved), the PDF attached
+
+Open / download / mail: the PO's buyer, the Purchase head, Accounts (Create / Edit on Purchase Orders) and admin. Change / submit:
+the PO's buyer, the Purchase head and admin only - Accounts upload the Tally PO, the buyer owns the terms.
 """
 from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.core.file_headers import file_headers
 from app.core.validators import EMAIL_RE
 from app.db.session import get_db
 from app.modules.main.models.user import User
-from app.core.permissions import require_app_access
-from app.modules.p2p import po_terms
+from app.core.config import settings
+from app.core.permissions import ensure_tab_action, require_app_access
+from app.modules.p2p import po_split, po_terms, rfq_handoff
+from app.modules.p2p.access import is_po_maker
 from app.modules.p2p.models.purchase_order import P2PPurchaseOrder
+
+from app.modules.p2p.models.rfq import RFQ
+from app.modules.p2p.po_signature import signature_status
 from app.modules.p2p.po_tracking import STAGES, load_infos
 from app.modules.p2p.routes.p2p_requests import _get_pr_or_404, _write_audit
+from app.utils.sharepoint import download_file_content
 
 router = APIRouter(prefix="/p2p/purchase-orders", tags=["P2P"])
 
@@ -41,8 +51,10 @@ class VendorMailPayload(BaseModel):
 
 
 def _po_terms_gate(user: User = Depends(require_app_access("p2p"))) -> User:
-    """Procurement app access; who may work a PO's terms is checked per PO in _load (its buyer, the Purchase head,
-    Accounts with Create / Edit on Purchase Orders, admin) plus the requisition's data scope."""
+    """Procurement app access plus View on Purchase Orders; who may work a PO's terms is checked per PO in _load (its buyer, the
+    Purchase head, Accounts with Create / Edit on Purchase Orders, admin) plus the requisition's data scope - and who may CHANGE
+    them is po_terms.may_edit_terms (buyer / Purchase head / admin), checked by the routes that change them."""
+    ensure_tab_action(user, "p2p", "purchase_orders", "view")
     return user
 
 
@@ -50,44 +62,95 @@ def _who(u: User) -> str:
     return u.name or u.email
 
 
-def _load(db: Session, po_id: int, user: User) -> tuple[P2PPurchaseOrder, str, int | None]:
-    """The PO (404), its stage and its buyer; 403 unless the viewer may work its terms."""
+def _load(db: Session, po_id: int, user: User, *, read_only: bool = False, approver_ok: bool = False) -> tuple[P2PPurchaseOrder, str, int | None]:
+    """The PO (404), its stage and its buyer; 403 unless the viewer may work its terms.
+    read_only=True (the GET routes only): the Accounts people who make the PO skip the requisition data scope on a PO Accounts
+    uploaded - it is their shared work and the tracker already offers it to them. Every route that changes something or sends a mail
+    keeps the scope. approver_ok=True (GET terms and GET terms/pdf): a pending or past approver of this PO's approval may read what
+    they sign off on, never change it."""
     po = db.get(P2PPurchaseOrder, po_id)
     if po is None:
         raise HTTPException(status_code=404, detail="Purchase order not found - it may have been removed. Refresh the page.")
-    if po.p2p_request_id:
-        _get_pr_or_404(db, po.p2p_request_id, user=user)  # data scope of the requisition
     buyer_id = po_terms.po_buyer_id(db, po)
-    if not po_terms.may_edit(user, po, buyer_id):
+    approver = approver_ok and po_terms.is_po_approver(db, user, po)
+    if po.p2p_request_id and not approver and not (read_only and po.store_release_required and is_po_maker(user)):
+        _get_pr_or_404(db, po.p2p_request_id, user=user)
+    if not approver and not po_terms.may_work(user, po, buyer_id):
         raise HTTPException(status_code=403, detail=(
-            f"Only the buyer of PO {po.po_number}, the Purchase head or Accounts (Create or Edit on Procurement > Purchase Orders) "
-            "can open its terms pages and send it to the vendor."))
+            f"Only the buyer of PO {po.po_number}, the Purchase head, Accounts (Create or Edit on Procurement > Purchase Orders) or an approver "
+            "of this PO can open its terms pages. Ask the buyer or the Purchase head."))
     info = load_infos(db, [po]).get(po.id)
     return po, (info.stage if info is not None else "draft"), buyer_id
 
 
-def _state(db: Session, po: P2PPurchaseOrder, stage: str) -> dict:
+def _state(db: Session, po: P2PPurchaseOrder, stage: str, user: User, buyer_id: int | None) -> dict:
+    """The terms pages for the dialog. can_edit = this viewer may change them now (the buyer's right AND the PO's state);
+    can_submit = may save + send for approval now (an Accounts PO waiting for the buyer's terms); locked_reason = why not,
+    in words (state or viewer); waiting_on = buyer_terms | accounts_reupload | null."""
     t = po_terms.terms_for(db, po)
+    allowed = po_terms.may_edit_terms(user, po, buyer_id)
+    state_ok = po_terms.terms_editable(po)
+    waiting_on = getattr(po, "waiting_on", None)
+    reason = po_terms.locked_reason(po, stage)
+    if reason is None and not allowed:
+        who = (rfq_handoff.user_label(db, buyer_id) if buyer_id else None) or "the PO's buyer"
+        reason = (f"Only {who} (the buyer of this PO) or the Purchase head can change these terms. "
+                  "You can read them, download the PO with its terms and send it to the vendor once it is approved.")
+    if reason is None and allowed and state_ok and waiting_on == "buyer_terms" and not po_terms.can_send_for_approval(user):
+        reason = po_terms.NO_SEND_RIGHT  # may change the terms, but not send the PO for approval
+    submitted_by = getattr(po, "terms_submitted_by_id", None)
     return {
         "po_id": po.id, "po_number": po.po_number, "vendor_name": po.vendor_name, "stage": stage, "stage_label": STAGES.get(stage, stage),
         "has_document": po_terms.has_document(po), "approved": po_terms.is_approved(stage),
         "sent_to_vendor_at": po.sent_to_vendor_at.isoformat() if po.sent_to_vendor_at else None,
-        "fields": [{"key": k, "label": label, "long": long, "value": t["fields"][k]} for k, label, _d, long in po_terms.PAGE2_FIELDS],
-        "sections": [{"key": k, "label": heading, "value": t["sections"][k]} for k, heading, _d in po_terms.PAGE3_SECTIONS],
+        # In printed order: the fields (page 2), then the sections - the page 2 blocks first, General Terms (page 3) last. "page" = the
+        # terms page the entry is printed on; a section's "numbered" = one clause per line, printed 01. 02. ...
+        "fields": [{"key": k, "label": label, "long": long, "value": t["fields"][k], "page": 2}
+                   for k, label, _d, long in po_terms.PAGE2_FIELDS],
+        "sections": [{"key": k, "label": heading, "value": t["sections"][k], "page": po_terms.SECTION_PAGE[k],
+                      "numbered": po_terms.SECTION_PRINT[k][1] == "numbered"} for k, heading, _d in po_terms.PAGE3_SECTIONS],
         "saved": t["saved"], "updated_by": t["updated_by"], "updated_at": t["updated_at"],
+        "signature": signature_status(db, po),
+        "can_edit": bool(allowed and state_ok), "can_submit": bool(allowed and state_ok and waiting_on == "buyer_terms" and po_terms.can_send_for_approval(user)),
+        "waiting_on": waiting_on, "locked_reason": reason,
+        "terms_submitted_at": po.terms_submitted_at.isoformat() if getattr(po, "terms_submitted_at", None) else None,
+        "terms_submitted_by_name": rfq_handoff.user_label(db, submitted_by) if submitted_by else None,
     }
 
 
 @router.get("/{po_id}/terms")
 def get_terms(po_id: int, db: Session = Depends(get_db), user: User = Depends(_po_terms_gate)):
-    po, stage, _b = _load(db, po_id, user)
-    return _state(db, po, stage)
+    po, stage, buyer_id = _load(db, po_id, user, read_only=True, approver_ok=True)
+    return _state(db, po, stage, user, buyer_id)
+
+
+def _ensure_may_edit_terms(db: Session, po: P2PPurchaseOrder, stage: str, user: User, buyer_id: int | None, what: str) -> None:
+    """403 unless the viewer is the PO's buyer / Purchase head / admin; 409 (with the reason) unless the PO is in the state that
+    takes terms (a draft the buyer works). Accounts may read the terms, never change them."""
+    if not po_terms.may_edit_terms(user, po, buyer_id):
+        who = (rfq_handoff.user_label(db, buyer_id) if buyer_id else None) or "the buyer of this PO"
+        raise HTTPException(status_code=403, detail=(
+            f"Only {who} (the buyer of PO {po.po_number}) or the Purchase head can {what}. Accounts upload the Tally PO; the buyer adds "
+            "the terms pages. Ask the buyer, or ask the Purchase head if the buyer is away."))
+    reason = po_terms.locked_reason(po, stage)
+    if reason is not None:
+        raise HTTPException(status_code=409, detail=reason)
 
 
 @router.put("/{po_id}/terms")
 def save_terms(po_id: int, payload: TermsPayload, db: Session = Depends(get_db), user: User = Depends(_po_terms_gate)):
-    po, stage, _b = _load(db, po_id, user)
+    po, stage, buyer_id = _load(db, po_id, user)
+    _ensure_may_edit_terms(db, po, stage, user, buyer_id, "change its terms pages")
     fields, sections = po_terms.clean_payload(payload.fields, payload.sections)
+    # Requisition first, then the PO read fresh: a Save racing the submit (or the approver's return) is serialised here and the state
+    # is checked again on the fresh row - the terms never change under an approval.
+    po_split.lock_pr(db, po.p2p_request_id)
+    po = db.query(P2PPurchaseOrder).filter(P2PPurchaseOrder.id == po_id).populate_existing().with_for_update().one()
+    info = load_infos(db, [po]).get(po.id)
+    stage = info.stage if info is not None else "draft"
+    reason = po_terms.locked_reason(po, stage)
+    if reason is not None:
+        raise HTTPException(status_code=409, detail=reason)
     saved = dict(po.terms_pages or {})
     saved["fields"] = {**(saved.get("fields") or {}), **fields}
     saved["sections"] = {**(saved.get("sections") or {}), **sections}
@@ -97,12 +160,81 @@ def save_terms(po_id: int, payload: TermsPayload, db: Session = Depends(get_db),
     if po.p2p_request_id:
         _write_audit(db, po.p2p_request_id, "po_terms_saved", user, summary=f"{_who(user)} saved the terms pages of PO {po.po_number}.")
     db.commit()
-    return _state(db, po, stage)
+    return _state(db, po, stage, user, buyer_id)
+
+
+@router.post("/{po_id}/terms/submit")
+async def submit_terms(po_id: int, payload: TermsPayload, background_tasks: BackgroundTasks, db: Session = Depends(get_db),
+                       user: User = Depends(_po_terms_gate)):
+    """'Add terms pages' > Save (owner, 2026-12-02): the buyer's last step on the PO Accounts uploaded. The terms in the dialog are
+    stored (every field and section is frozen into the PO as shown), and the PO - the Tally PO + these two pages - goes for
+    approval at once. From then on the terms are locked. The PO's buyer, the Purchase head or an admin only (never Accounts).
+    409 with the reason unless the PO waits for its buyer's terms. The approval mails go out after the commit."""
+    from app.modules.p2p.routes.rfq import _queue_po_emails, _send_po_for_approval
+
+    po, stage, buyer_id = _load(db, po_id, user)
+    _ensure_may_edit_terms(db, po, stage, user, buyer_id, "save its terms pages and send it for approval")
+    if not po_terms.can_send_for_approval(user):
+        raise HTTPException(status_code=403, detail=po_terms.NO_SEND_RIGHT)
+    fields, sections = po_terms.clean_payload(payload.fields, payload.sections)
+    if getattr(po, "waiting_on", None) != "buyer_terms":
+        raise HTTPException(status_code=409, detail=(
+            f"PO {po.po_number} is not waiting for its terms pages (a PO the buyer drafted is sent with 'Send for approval' on the PO draft). "
+            "Reload the page to see where it stands."))
+    # The Tally PDF the approvers will see is fingerprinted (SHA-256) and the fingerprint frozen with the terms: a file swapped after
+    # approval is never stamped or mailed. Read before the lock - no await may sit between the lock and the commit.
+    tally_path = po.document_sharepoint_path
+    if not settings.SHAREPOINT_SITE_ID:
+        raise HTTPException(status_code=503, detail="File storage (SharePoint) is not configured on the server - ask IT to set SHAREPOINT_SITE_ID.")
+    try:
+        tally_bytes, _ctype = await download_file_content(settings.SHAREPOINT_SITE_ID, tally_path or "")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=(
+            f"The Tally PO file of {po.po_number} could not be read from storage, so it can not be fingerprinted for approval. "
+            "Try again in a moment; if it keeps failing ask Accounts to upload the Tally PO again.")) from exc
+    tally_sha = po_terms.sha256_hex(tally_bytes)
+    # Lock order as everywhere: the requisition first, then the PO read fresh - a second click or the approver's return at the same
+    # moment is serialised here, and the checks run again on the fresh rows. No await between the lock and the commit.
+    pr = po_split.lock_pr(db, po.p2p_request_id)
+    po = (db.query(P2PPurchaseOrder).options(selectinload(P2PPurchaseOrder.items))
+          .filter(P2PPurchaseOrder.id == po_id).populate_existing().with_for_update().one())
+    if po.status != "draft" or getattr(po, "waiting_on", None) != "buyer_terms":
+        raise HTTPException(status_code=409, detail=(
+            f"PO {po.po_number} was already sent for approval or changed by someone else while you were saving. Reload the page to see where it stands."))
+    if po.document_sharepoint_path != tally_path:
+        raise HTTPException(status_code=409, detail=(
+            f"Accounts replaced the Tally PO of {po.po_number} while you were saving, so the terms were not sent. Reload the page, "
+            "check the PO and the terms pages again, and Save."))
+    if not po_split.is_procurement_open(pr):
+        raise HTTPException(status_code=409, detail=(
+            f"Requisition {pr.p2p_number} is '{pr.status.replace('_', ' ')}', so PO {po.po_number} can't be sent for approval. "
+            "Reopen or recreate the requisition first."))
+    try:
+        # Freeze what the dialog showed: the saved values, over the PO's own prefill, for EVERY field and section, and the Tally
+        # file's fingerprint.
+        po_terms.freeze_terms(db, po, user, tally_sha, extra={"fields": fields, "sections": sections})
+        po.waiting_on = None
+        _send_po_for_approval(db, background_tasks, pr, po, user)
+        rfq = db.get(RFQ, po.rfq_id) if po.rfq_id else None
+        if rfq is not None:
+            rfq_handoff.recompute(db, rfq)
+        _write_audit(db, pr.id, "po_terms_submitted", user,
+                     summary=f"{_who(user)} saved the terms pages of PO {po.po_number} and sent it for approval; its terms are now locked.")
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    _queue_po_emails(background_tasks, pr, po)
+    po = db.get(P2PPurchaseOrder, po_id)
+    info = load_infos(db, [po]).get(po.id)
+    return _state(db, po, info.stage if info is not None else "in_approval", user, buyer_id)
 
 
 @router.get("/{po_id}/terms/pdf")
 async def terms_pdf(po_id: int, db: Session = Depends(get_db), user: User = Depends(_po_terms_gate)):
-    po, _stage, _b = _load(db, po_id, user)
+    po, _stage, _b = _load(db, po_id, user, read_only=True, approver_ok=True)
     pdf = await po_terms.merged_pdf(db, po, user)
     name = f"{po.po_number} with terms.pdf".replace("/", "-")
     return Response(content=pdf, media_type="application/pdf", headers=file_headers(name, inline=False, default="purchase-order.pdf"))
@@ -110,7 +242,7 @@ async def terms_pdf(po_id: int, db: Session = Depends(get_db), user: User = Depe
 
 @router.get("/{po_id}/vendor-mail")
 def vendor_mail_draft(po_id: int, db: Session = Depends(get_db), user: User = Depends(_po_terms_gate)):
-    po, stage, _b = _load(db, po_id, user)
+    po, stage, _b = _load(db, po_id, user, read_only=True)
     return {**po_terms.draft_mail(db, po, user), "approved": po_terms.is_approved(stage), "has_document": po_terms.has_document(po),
             "sent_to_vendor_at": po.sent_to_vendor_at.isoformat() if po.sent_to_vendor_at else None}
 
@@ -149,7 +281,9 @@ async def send_vendor_mail(po_id: int, payload: VendorMailPayload, db: Session =
         raise HTTPException(status_code=422, detail="The subject (250 characters) or the message (20000 characters) is too long - shorten it.")
     if not user.email:
         raise HTTPException(status_code=422, detail="Your user has no email address, so the mail can't be sent from your mailbox. Ask an admin to add it.")
-    pdf = await po_terms.merged_pdf(db, po, user)
+    # An approved PO goes to the vendor only with its complete sign-off: the company stamp and the approving Director's signature on every
+    # page, on the Tally file that was approved. Missing either, or a changed Tally file, is refused with what to fix (409).
+    pdf = await po_terms.merged_pdf(db, po, user, strict=True)
     await po_terms.send_mail(user, to, cc, subject, body, f"{po.po_number} with terms.pdf".replace("/", "-"), pdf)
     po.sent_to_vendor_at = datetime.now(timezone.utc)
     po.sent_to_vendor_by_id = user.id

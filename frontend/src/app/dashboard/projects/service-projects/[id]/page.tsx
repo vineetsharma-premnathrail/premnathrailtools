@@ -278,7 +278,7 @@ function MachineStage({ machine, canSet, onChanged }: { machine: Project; canSet
       <PromptDialog
         open={!!backTo}
         title={backTo === 'cancelled' ? `Mark ${machine.serial_number} Cancelled?` : backTo ? `Move ${machine.serial_number} back to ${LIFECYCLE_LABELS[backTo] || backTo}?` : ''}
-        message={backTo === 'cancelled' ? "Say why the machine is cancelled. The reason is written in the machine's history." : "Only an admin or a Partner can move a machine back. The reason is written in the machine's history."}
+        message={backTo === 'cancelled' ? "Say why the machine is cancelled. The reason is written in the machine's history." : "Only an admin or a Director can move a machine back. The reason is written in the machine's history."}
         placeholder={backTo === 'cancelled' ? 'Why is it cancelled?' : 'Why is it going back?'}
         confirmLabel={backTo === 'cancelled' ? 'Mark Cancelled' : 'Move back'}
         requireValue

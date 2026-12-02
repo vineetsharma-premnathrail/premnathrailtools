@@ -56,6 +56,9 @@ class PreviewPayload(BaseModel):
 class DecisionPayload(BaseModel):
     decision: str
     comment: str | None = None
+    # Why a document is returned, for the types that ask (the PO: po_mistake / pr_mistake). The choices come with each
+    # request as return_reasons[].
+    reason_code: str | None = None
 
 
 class CancelPayload(BaseModel):
@@ -394,7 +397,7 @@ async def entity_approval_status(entity_type: str, entity_id: int, db: Session =
 @approvals_router.post("/requests/{request_id}/decide")
 async def decide_request(request_id: int, payload: DecisionPayload, db: Session = Depends(get_db),
                          user: User = Depends(get_current_user)):
-    req = engine.decide(db, request_id, user, payload.decision, payload.comment)
+    req = engine.decide(db, request_id, user, payload.decision, payload.comment, reason_code=payload.reason_code)
     db.commit()
     return engine.request_out(db, req, user)
 

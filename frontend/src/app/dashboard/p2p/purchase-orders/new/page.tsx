@@ -407,7 +407,7 @@ export default function CreatePurchaseOrderPage() {
                   {editable
                     ? <p style={{ ...sheetHint, margin: 0 }}>Save keeps this draft. Download PO gives the Word file. Send for approval (below) needs every line priced; prices and quantities are locked while it is in approval.</p>
                     : <p style={{ fontSize: 13, color: SHEET.BODY, margin: 0 }}>
-                      {pr.status === 'po_raised' ? 'Sent for approval — waiting on the PO approvers / a Partner.' : pr.status === 'rejected' ? 'Rejected at approval.' : 'Approved.'}
+                      {pr.status === 'po_raised' ? 'Sent for approval — waiting on the PO approvers / a Director.' : pr.status === 'rejected' ? 'Rejected at approval.' : 'Approved.'}
                     </p>}
                 </SheetSection>
               )}
@@ -574,7 +574,7 @@ export default function CreatePurchaseOrderPage() {
         onClose={() => setDiscarding(false)}
         onDone={(poNumber) => { setDiscarding(false); setNotice(`Draft PO ${poNumber} discarded. Its quantity is open to order again and its Tally number can be used again.`); load() }} />
       <ConfirmDialog open={confirmSend} danger={false} confirmLabel="Send for approval" title="Send this PO for approval?"
-        message="The draft is saved and goes to the PO approvers, then a Partner. Prices and quantities are locked while it is in approval."
+        message="The draft is saved and goes to the PO approvers, then a Director. Prices and quantities are locked while it is in approval."
         onConfirm={sendForApproval} onCancel={() => setConfirmSend(false)} />
     </FormPage>
   )

@@ -27,6 +27,7 @@ from app.tests.test_p2p_requests import _approve_pr, _create_pr, _purchaser, _re
 
 RFQS = "/api/v1/p2p/rfqs"
 DESK = "/api/v1/p2p/po-desk"
+TERMS = "/api/v1/p2p/purchase-orders"
 EPS = 1e-6
 
 
@@ -197,15 +198,37 @@ def check_papers(client, handoff_id, who, note=None):
     return client.post(f"{DESK}/handoffs/{handoff_id}/papers-checked", json={"note": note}, headers=h(who))
 
 
-def desk_upload(client, db, handoff_id, who, w, tally="TALLY-DK-1", papers=True, **extra):
-    """Upload the Tally PO as `who`. papers=True first records the 'Papers checked' step as the OTHER desk user (a new vendor needs it)."""
+def submit_terms(client, w, po_id, who=None, fields=None, sections=None):
+    """The buyer's 'Add terms pages' > Save (2026-12-02): stores the terms and sends the PO Accounts uploaded for approval."""
+    body = {}
+    if fields is not None:
+        body["fields"] = fields
+    if sections is not None:
+        body["sections"] = sections
+
+    async def fake_download(_site, _path):  # the Tally PDF is fingerprinted at Save
+        return PDF, "application/pdf"
+
+    from app.modules.p2p.routes import po_terms as po_terms_routes
+    with mock.patch.object(po_terms_routes, "download_file_content", fake_download), mock.patch.object(settings, "SHAREPOINT_SITE_ID", "site"):
+        return client.post(f"{TERMS}/{po_id}/terms/submit", json=body, headers=h(who or w["buyer"]))
+
+
+def desk_upload(client, db, handoff_id, who, w, tally="TALLY-DK-1", papers=True, terms=True, **extra):
+    """Upload the Tally PO as `who`. papers=True first records the 'Papers checked' step as the OTHER desk user (a new vendor needs it).
+    Since 2026-12-02 the uploaded PO waits for its buyer; terms=True (default) then plays the buyer's 'Add terms pages' > Save so the PO is
+    in approval as before (pass terms=False to test the waiting state). The returned response is the upload's."""
     if papers:
         checker = w["d2"] if who.id == w["d1"].id else w["d1"]
         check_papers(client, handoff_id, checker)  # 409 when already checked / not a new vendor: fine
     with sharepoint_stub() as calls:
         desk_upload.calls = calls
-        return client.post(f"{DESK}/handoffs/{handoff_id}/upload-po", data={"tally_po_no": tally, "details": json.dumps(desk_details(db, w, **extra))},
-                           files={"file": ("tally.pdf", PDF, "application/pdf")}, headers=h(who))
+        r = client.post(f"{DESK}/handoffs/{handoff_id}/upload-po", data={"tally_po_no": tally, "details": json.dumps(desk_details(db, w, **extra))},
+                        files={"file": ("tally.pdf", PDF, "application/pdf")}, headers=h(who))
+    if terms and r.status_code == 200:
+        t = submit_terms(client, w, r.json()["id"])
+        assert t.status_code == 200, t.text
+    return r
 
 
 def approve_po(client, w, po_id):
@@ -214,5 +237,5 @@ def approve_po(client, w, po_id):
     return r
 
 
-__all__ = ["check_papers", "valid_gstin", "world", "send", "desk_upload", "approve_po", "mail_stub", "desk_user", "plain_user", "vendor_doc", "set_desk_users",
+__all__ = ["check_papers", "valid_gstin", "world", "send", "desk_upload", "submit_terms", "approve_po", "TERMS", "mail_stub", "desk_user", "plain_user", "vendor_doc", "set_desk_users",
            "RFQS", "DESK", "h", "po_desk_service", "json"]

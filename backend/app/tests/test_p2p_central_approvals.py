@@ -158,7 +158,7 @@ def test_po_reject_cancels_po_and_return_reopens_the_draft(client, db, team):
     _po(client, team, pr)
     po = db.query(P2PPurchaseOrder).filter_by(p2p_request_id=pr["id"]).one()
     req = engine.latest_request(db, "p2p_purchase_order", po.id)
-    r = client.post(f"/api/v1/approvals/requests/{req.id}/decide", json={"decision": "return", "comment": "Fix the rate"},
+    r = client.post(f"/api/v1/approvals/requests/{req.id}/decide", json={"decision": "return", "comment": "Fix the rate", "reason_code": "pr_mistake"},
                     headers=_h(team["po1"]))
     assert r.status_code == 200, r.text
     db.expire_all()
@@ -221,7 +221,7 @@ def test_migration_seeds_workflows_from_old_settings(db):
 def test_settings_no_longer_hold_approvers(client, db):
     admin = _user(db, role="admin")
     keys = {s["key"] for s in client.get("/api/v1/p2p/settings", headers=_h(admin)).json()["specs"]}
-    assert "pr_approvers" not in keys and "po_approvers" not in keys and "company_terms" in keys
+    assert "pr_approvers" not in keys and "po_approvers" not in keys and "company_terms" not in keys and not any(k.startswith("po_terms_") for k in keys)
     flow = client.get("/api/v1/p2p/approval-flow", headers=_h(admin)).json()
     assert set(flow) == {"pr", "po"}
 

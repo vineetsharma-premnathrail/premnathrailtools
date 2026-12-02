@@ -442,6 +442,10 @@ def _build_rows(data: _Data, user_see_quoted: bool, user_see_po: bool, today: da
                     since = _d(po.created_at)
                 elif info.stage == "returned":  # sent back by the approvers: the wait is on the buyer / Accounts since then
                     since = _d(po.updated_at)
+                elif info.stage == "buyer_terms":  # the buyer has had it since Accounts' upload (the corrected upload after a return)
+                    since = _d(po.document_uploaded_at) or _d(po.updated_at)
+                elif info.stage == "reupload":  # Accounts have had it since the approver returned it
+                    since = _d(req.completed_at) if req is not None and req.completed_at else _d(po.updated_at)
                 elif info.stage == "in_approval":
                     since = _d(req.submitted_at) if req is not None else _d(po.updated_at)
                 elif info.stage == "approved":

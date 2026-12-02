@@ -444,7 +444,7 @@ function PaymentsPage() {
         ? (created.is_advance ? ` It is held on the ${created.payment_type === 'customer' ? 'Advances from Customers' : 'Advances to Suppliers'} ledger until you adjust it against the invoice.` : ` ${inr(created.unallocated_amount)} stays on account as an advance.`)
         : ''
       if (created.status === 'pending_approval') {
-        setMessage({ title: 'Sent for approval', message: `${TYPE_LABELS[created.payment_type]} for ${inr(created.amount)} has been recorded and is waiting for approval${created.approval_stage ? ` (${created.approval_stage})` : ''}. It is posted — and the bills settled — only once the Finance approver and then a Partner approve it.` })
+        setMessage({ title: 'Sent for approval', message: `${TYPE_LABELS[created.payment_type]} for ${inr(created.amount)} has been recorded and is waiting for approval${created.approval_stage ? ` (${created.approval_stage})` : ''}. It is posted — and the bills settled — only once the Finance approver and then a Director approve it.` })
       } else {
         setMessage({ title: 'Voucher posted', message: `${TYPE_LABELS[created.payment_type]} ${created.payment_number} for ${inr(created.amount)} has been posted.${adv}` })
       }
@@ -532,7 +532,7 @@ function PaymentsPage() {
             )}
             {ptype === 'vendor' && (
               <InfoBanner tone="warning">
-                A vendor payment is recorded now but posted only after a Finance approver and then a Partner approve it (maker-checker) —
+                A vendor payment is recorded now but posted only after a Finance approver and then a Director approve it (maker-checker) —
                 until then nothing leaves the books and the bills stay due. Paying many bills at once? Use a Payment run.
               </InfoBanner>
             )}

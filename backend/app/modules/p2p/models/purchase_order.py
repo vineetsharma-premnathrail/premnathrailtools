@@ -119,6 +119,15 @@ class P2PPurchaseOrder(Base, TimestampMixin):
     released_to_store_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     released_to_store_by_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    # Buyer-terms step (2026-12-02): which hand-off a draft PO is parked in before approval.
+    #   'buyer_terms'       = Accounts released it; waiting for the buyer to confirm the two terms pages
+    #   'accounts_reupload' = an approver returned the PO as a PO mistake (the Tally PO itself is wrong); waiting for Accounts to
+    #                         upload a corrected Tally PO, after which it goes back to 'buyer_terms'
+    #   NULL                = not waiting (normal draft, in approval, approved, or older PO)
+    waiting_on: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)
+    terms_submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    terms_submitted_by_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     # Close PO (short-close): the unreceived balance is written off (item.closed_short_qty) and the
     # PO becomes "fulfilled"; the PR line is not reopened.
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

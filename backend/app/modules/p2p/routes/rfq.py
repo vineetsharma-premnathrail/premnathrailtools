@@ -149,13 +149,7 @@ def ensure_po_worker(db: Session, rfq: RFQ, po: P2PPurchaseOrder | None, user: U
     Procurement > Purchase Orders; any other PO stays with its RFQ's buyer (ensure_rfq_owner)."""
     if po is not None and po.store_release_required:
         if can_perform(user, "p2p", "purchase_orders", "create"):
-            # Separation of duties: whoever chose the vendor (buyer, sender, awarder) does not change the PO the desk made for it.
-            h = None
-            if po.rfq_id and po.vendor_quotation_id:
-                h = (db.query(RFQVendorHandoff).filter(RFQVendorHandoff.rfq_id == po.rfq_id, RFQVendorHandoff.vendor_quotation_id == po.vendor_quotation_id)
-                     .order_by(RFQVendorHandoff.id.desc()).first())
-            if h is not None and rfq_handoff.chose_vendor(db, user, rfq, h):
-                raise HTTPException(status_code=403, detail=rfq_handoff.SOD_UPLOAD_TEXT)
+            # The tick decides (owner, 2026-12-01): the buyer who chose the vendor may change it too.
             return
         names = ", ".join(u.name or u.email for u in rfq_handoff.po_desk_users(db)) or "the Accounts users named in Procurement > Settings"
         raise HTTPException(status_code=403, detail=(
@@ -857,8 +851,7 @@ async def submit_rfq(
             raise HTTPException(status_code=400, detail="Payment terms are required")
         if not rfq.delivery_lead_time:
             raise HTTPException(status_code=400, detail="Delivery lead time is required")
-    if not (rfq.late_delivery_clause or "").strip():
-        raise HTTPException(status_code=400, detail="Late delivery clause is required — write the penalty agreed with the L1 vendor for late supply (it prints on the PO).")
+    # Late delivery clause no longer asked on the RFQ (owner, 2026-12-02); older RFQs keep theirs.
 
     pr = db.query(P2PRequest).filter(P2PRequest.id == rfq.p2p_request_id).first()
     if not pr:
@@ -1233,11 +1226,15 @@ async def _perform_upload(db: Session, background_tasks: BackgroundTasks, rfq: R
     """Everything of Upload PO after the caller's own permission and ownership checks. The buyer's route
     (desk=False) and Accounts' route (desk=True: the PO is flagged store_release_required, so the store receives
     it only after Move to GRN) share it. `recheck(rfq, pr)` runs under the requisition lock, on the re-read rows, in
-    place of the buyer-ownership check - the desk route re-validates its hand-off there."""
+    place of the buyer-ownership check - the desk route re-validates its hand-off there.
+
+    desk=True (owner, 2026-12-02): the PO does NOT go for approval. It stays a draft that waits for its buyer
+    (waiting_on = buyer_terms): the buyer adds the two terms pages and saves, and that sends it for approval
+    (routes/po_terms.py submit_terms). The checks a PO must pass before approval run here too, so Accounts fix them at once."""
     _ensure_po_uploadable(rfq, pr)
 
     ref = _clean_tally_ref(db, tally_po_no, None)
-    await _check_tally_pdf(file)
+    tally_sha = await _check_tally_pdf(file)
     ship_to = db.get(StoreLocation, data.ship_to_location_id)
     if ship_to is None or not ship_to.is_active:
         raise HTTPException(status_code=422, detail="Pick the store the goods are delivered to — the chosen store doesn't exist or is inactive.")
@@ -1298,8 +1295,18 @@ async def _perform_upload(db: Session, background_tasks: BackgroundTasks, rfq: R
         po.total_value = _derive_po_total(lines)
         db.flush()
 
-        _attach_tally_pdf(db, pr, po, user, ref, stored)
-        _send_po_for_approval(db, background_tasks, pr, po, user)
+        _attach_tally_pdf(db, pr, po, user, ref, stored, tally_sha)
+        if desk:
+            _check_po_ready_for_approval(db, po)
+            from app.modules.p2p.purpose import check_po_charge
+            check_po_charge(db, pr, po)
+            po.waiting_on = "buyer_terms"
+            _write_pr_audit(db, pr.id, "po_uploaded_for_terms", user,
+                            summary=f"{user.name or user.email} (Accounts) uploaded Tally PO {ref} as '{po.po_number}' for {pr.p2p_number}; "
+                                    "it waits for the buyer to add the terms pages and send it for approval.")
+            rollup(db, pr, user)  # the requisition shows a PO draft
+        else:
+            _send_po_for_approval(db, background_tasks, pr, po, user)
 
         # Goods the store took before this PO existed (Before PO): the receipt now has its PO.
         from app.modules.store.models.pre_po_receipt import StorePrePoReceipt
@@ -1332,7 +1339,8 @@ async def _perform_upload(db: Session, background_tasks: BackgroundTasks, rfq: R
             # Two uploads of the same Tally number at once: the unique index let one through.
             raise _clash_error(db, ref) from exc
         raise
-    _queue_po_emails(background_tasks, pr, po)
+    if not desk:  # Accounts' PO waits for the buyer's terms; its approval mails go out when the buyer sends it
+        _queue_po_emails(background_tasks, pr, po)
     db.refresh(po)
     resp = P2PPurchaseOrderResponse.model_validate(po)
     resp.p2p_request_number = pr.p2p_number
@@ -1549,8 +1557,9 @@ def _clean_tally_ref(db: Session, tally_po_no: str | None, po_id: int | None) ->
     return ref
 
 
-async def _check_tally_pdf(file: UploadFile) -> None:
-    """A real PDF within the size limit, and somewhere to store it."""
+async def _check_tally_pdf(file: UploadFile) -> str:
+    """A real PDF within the size limit, and somewhere to store it. Returns the SHA-256 of the file (kept with the PO: an approved PO is
+    stamped and mailed only while its Tally file is still this one)."""
     if (file.content_type or "").lower() != "application/pdf" or not (file.filename or "").lower().endswith(".pdf"):
         raise HTTPException(status_code=415, detail="Attach the Tally PO as a PDF file (print it from Tally to PDF).")
     head = await file.read(MAX_TALLY_PDF_BYTES + 1)
@@ -1561,6 +1570,8 @@ async def _check_tally_pdf(file: UploadFile) -> None:
     await file.seek(0)
     if not settings.SHAREPOINT_SITE_ID:
         raise HTTPException(status_code=503, detail="Document storage (SharePoint) isn't set up on this server — ask the admin to configure it, then upload again.")
+    import hashlib
+    return hashlib.sha256(head).hexdigest()
 
 
 def _ensure_po_uploadable(rfq: RFQ, pr: P2PRequest) -> None:
@@ -1583,10 +1594,14 @@ async def _upload_tally_pdf(user: User, folder_key: str, file: UploadFile) -> di
     return await upload_file_to_sharepoint(settings.SHAREPOINT_SITE_ID, folder_path, file)
 
 
-def _attach_tally_pdf(db: Session, pr: P2PRequest, po: P2PPurchaseOrder, user: User, ref: str, result: dict) -> None:
+def _attach_tally_pdf(db: Session, pr: P2PRequest, po: P2PPurchaseOrder, user: User, ref: str, result: dict, sha256: str | None = None) -> None:
     """Puts the stored Tally PDF on the PO and records it on the requisition's
-    timeline. The caller commits."""
+    timeline. The caller commits. `sha256` = the file's fingerprint, kept in the PO's terms record (see po_terms.tally_matches)."""
     replaced = po.document_filename
+    if sha256:
+        kept = dict(po.terms_pages or {})
+        kept["tally_sha256"] = sha256
+        po.terms_pages = kept
     po.external_ref = ref
     po.document_filename = result["name"]
     po.document_content_type = "application/pdf"
@@ -1631,9 +1646,40 @@ async def upload_po_document(
     if po.status != "draft" or not po_split.is_procurement_open(pr):
         raise HTTPException(status_code=409, detail=f"{po.po_number} is no longer a draft, so its Tally PO can't be changed. Raise a PO amendment if the Tally PO changed.")
     ref = _clean_tally_ref(db, tally_po_no, po.id)
-    await _check_tally_pdf(file)
+    tally_sha = await _check_tally_pdf(file)
     stored = await _upload_tally_pdf(user, po.po_number, file)
-    _attach_tally_pdf(db, pr, po, user, ref, stored)
+    # The upload took time: the buyer may have sent the PO for approval meanwhile. Lock the requisition, read the PO fresh and check again
+    # before the file is attached - an approved or in-approval PO never gets another Tally file. No await from here to the commit.
+    try:
+        pr = po_split.lock_pr(db, pr.id)
+        db.expire(po)
+        po = db.query(P2PPurchaseOrder).filter(P2PPurchaseOrder.id == po_id).populate_existing().with_for_update().one()
+        if po.status != "draft" or not po_split.is_procurement_open(pr):
+            raise HTTPException(status_code=409, detail=(
+                f"PO {po.po_number} was sent for approval while your file was uploading ({po.status.replace('_', ' ')}), so the new Tally PO was NOT "
+                "attached and the file was discarded. Its Tally PO can change only after an approver returns it; ask for that, then upload again."))
+        ref = _clean_tally_ref(db, tally_po_no, po.id)
+    except Exception:
+        db.rollback()
+        try:
+            await delete_file_from_sharepoint(settings.SHAREPOINT_SITE_ID, stored["path"])
+        except Exception:
+            pass
+        raise
+    reupload = getattr(po, "waiting_on", None) == "accounts_reupload"
+    _attach_tally_pdf(db, pr, po, user, ref, stored, tally_sha)
+    if reupload:
+        # A corrected Tally PO after a "PO mistake" return (owner, 2026-12-02): the PO keeps its portal number, the new Tally number
+        # and file replace the old ones (the old file stays on the requisition's history), and it waits for the buyer's terms again.
+        po.waiting_on = "buyer_terms"
+        po.revision = (po.revision or 0) + 1
+        _write_pr_audit(db, pr.id, "po_reuploaded", user,
+                        summary=f"{user.name or user.email} (Accounts) uploaded the corrected Tally PO {ref} for '{po.po_number}'; "
+                                "it waits for the buyer to check the terms pages and send it for approval again.")
+        rollup(db, pr, user)
+        rfq_handoff.recompute(db, rfq)
+        from app.modules.p2p import po_desk
+        po_desk.tell_buyer_po_reuploaded(db, rfq, pr, po, user)
     db.commit()
     db.refresh(po)
     resp = P2PPurchaseOrderResponse.model_validate(po)
@@ -1671,11 +1717,12 @@ async def get_po_document_content(
     media_type = po.document_content_type or content_type
     name = po.document_filename or f"{po.po_number}.pdf"
     # The PO always goes out with its two terms pages behind it (owner, 2026-12-01): a PDF Tally PO is viewed / downloaded with
-    # them. A non-PDF upload can't be joined and opens as it is; ?with_terms=false gives the bare Tally file.
-    if with_terms and b"%PDF" in content[:1024]:
-        from app.modules.p2p import po_terms
-        from app.utils.document_merge import merge_pdf
-        content = merge_pdf(content, await po_terms.terms_pdf(db, po, user))
+    # them. A non-PDF upload can't be joined and opens as it is; ?with_terms=false gives the bare Tally file. Once approved, the
+    # company stamp and the approving Director's signature are drawn on every page (po_terms.final_pdf, p2p/po_signature.py).
+    from app.modules.p2p import po_terms
+    is_pdf = b"%PDF" in content[:1024]
+    content = await po_terms.final_pdf(db, po, user, with_terms and is_pdf, tally_bytes=content)
+    if with_terms and is_pdf:
         media_type = "application/pdf"
         name = f"{po.po_number} with terms.pdf".replace("/", "-")
     return Response(
@@ -1714,6 +1761,11 @@ async def submit_po_draft(
 
     if po.status != "draft" or not po_split.is_procurement_open(pr):
         raise _not_sendable()
+    if po.store_release_required:
+        raise HTTPException(status_code=409, detail=(
+            f"PO {po_number} was uploaded by Accounts - its buyer sends it for approval from 'Add terms pages' "
+            "(Procurement > the requisition's tracker or All POs > the PO > Add terms pages), after checking the two terms pages. "
+            "Ask the buyer, or the Purchase head if the buyer is away."))
     pr = po_split.lock_pr(db, pr.id)
     # Another request (a second click, the approver's return) may have changed the PO while we waited for the lock.
     db.expire(po)
@@ -1775,6 +1827,7 @@ def discard_po_draft(
     # A draft has no open approval; this only matters if one was left behind.
     engine.cancel_for_entity(db, p2p_approvals.PO_ENTITY, po.id, user, f"PO discarded: {reason}")
     po.status = "cancelled"
+    po.waiting_on = None
     reopen_receipt_for_cancelled_po(db, po, user)
     db.flush()
     summary = (f"{user.name or user.email} discarded draft PO '{po.po_number}' ({po.vendor_name or 'no vendor'}) of {pr.p2p_number}: {reason} "
@@ -1798,9 +1851,9 @@ def discard_po_draft(
     return mask_for(user, "purchase_orders", resp)
 
 
-def _send_po_for_approval(db: Session, background_tasks: BackgroundTasks, pr: P2PRequest, po: P2PPurchaseOrder, user: User) -> None:
-    """Checks a PO is complete and sends it into PO approval. Flushes, never
-    commits; the caller commits and then queues the approval e-mails."""
+def _check_po_ready_for_approval(db: Session, po: P2PPurchaseOrder) -> None:
+    """400 with the reason unless the PO is complete enough to go for approval (lines, prices, ship-to, Tally PO, vendor).
+    Accounts' upload runs it too, so what is wrong is fixed when the PO is uploaded, not when the buyer sends it."""
     # Approvers must see — and sign off on — a real value. Without this the
     # chain approved blank POs and AP's 3-way match then accepted any amount.
     if not po.items:
@@ -1824,6 +1877,12 @@ def _send_po_for_approval(db: Session, background_tasks: BackgroundTasks, pr: P2
     # The vendor may have been blocked in the vendor master since the draft was made.
     if po.vendor_id:
         _ensure_vendor_can_get_po(db, po.vendor_id)
+
+
+def _send_po_for_approval(db: Session, background_tasks: BackgroundTasks, pr: P2PRequest, po: P2PPurchaseOrder, user: User) -> None:
+    """Checks a PO is complete and sends it into PO approval. Flushes, never
+    commits; the caller commits and then queues the approval e-mails."""
+    _check_po_ready_for_approval(db, po)
     po.total_value = _derive_po_total(po.items)
 
     old_status = pr.status
@@ -1847,12 +1906,12 @@ def _send_po_for_approval(db: Session, background_tasks: BackgroundTasks, pr: P2
 
 
 def _po_terms(db: Session, rfq: RFQ, vendor_id: int | None) -> str | None:
-    """Terms printed on the PO: the company's standard terms (Procurement → Settings,
-    not editable per RFQ), then the late delivery clause agreed on this RFQ. The
-    vendor's own terms & conditions are used on the RFQ only (rfq_mail), never on
-    the PO (owner decision 2026-10-26). Older RFQs that carried a per-RFQ copy keep it."""
+    """Terms kept on the PO record: the late delivery clause agreed on this RFQ. The
+    company's standard terms setting was removed (owner, 2026-12-02) - the PO's terms
+    go out on the PO terms pages (p2p/po_terms.py). The vendor's own terms are used on
+    the RFQ only, never on the PO (2026-10-26). Older RFQs that carried a per-RFQ copy keep it."""
     parts = []
-    company = rfq.terms_conditions or get_p2p_setting(db, "company_terms")
+    company = rfq.terms_conditions
     if company:
         parts.append(f"Company terms:\n{company.strip()}")
     if (rfq.late_delivery_clause or "").strip():

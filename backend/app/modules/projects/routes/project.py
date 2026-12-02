@@ -526,7 +526,7 @@ async def move_project_stage(
     if lifecycle.validate_stage(payload.stage) == "cancelled":
         if not wf.is_management(user):
             raise HTTPException(status_code=403, detail=f"Only management can mark {project.project_code} Cancelled. "
-                                                        "Ask your department head or a Partner.")
+                                                        "Ask your department head or a Director.")
     elif (lifecycle.stage_index(payload.stage) >= lifecycle.stage_index("dispatched")
             and not wf.is_management(user)):
         from app.modules.projects.models.element import PmProjectElement

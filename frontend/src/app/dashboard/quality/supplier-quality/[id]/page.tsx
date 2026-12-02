@@ -92,7 +92,7 @@ export default function AvlDetailPage() {
       {!prompt && <ErrorBanner error={error} />}
 
       {a.pending_action && (
-        <Section title={`${a.pending_action === 'block' ? 'Block' : 'Unblock'} waiting for a Partner`} style={{ marginBottom: 20 }}>
+        <Section title={`${a.pending_action === 'block' ? 'Block' : 'Unblock'} waiting for a Director`} style={{ marginBottom: 20 }}>
           <InfoRow label="Reason" value={a.pending_reason || '—'} />
           <InfoRow label="Requested" value={`${a.pending_requested_by_name || '—'} · ${fmtDate(a.pending_requested_at)}`} />
           {!a.legacy_pending ? (
@@ -104,7 +104,7 @@ export default function AvlDetailPage() {
               <button type="button" disabled={busy} style={secondaryBtnStyle}
                 onClick={() => { setReason(''); setError(''); setPrompt({ action: 'reject-pending', title: `Reject the ${a.pending_action}?`, message: 'Give the reason.', label: 'Reject' }) }}>Reject</button>
             </div>
-          ) : <p style={{ fontSize: 12.5, color: TEXT.muted, margin: 0 }}>Only a Partner (Company Info → Partners) can decide this.</p>}
+          ) : <p style={{ fontSize: 12.5, color: TEXT.muted, margin: 0 }}>Only a Director (Company Info → Directors) can decide this.</p>}
         </Section>
       )}
 
@@ -146,11 +146,11 @@ export default function AvlDetailPage() {
           )}
           {a.status !== 'blocked' && !a.pending_action && (
             <button type="button" disabled={busy} style={dangerBtnStyle}
-              onClick={() => { setReason(''); setError(''); setPrompt({ action: 'request-block', title: 'Request a block?', message: 'A Partner must approve. A blocked vendor gets no PO lines and no lot acceptance for this item. Give the reason.', label: 'Request block' }) }}>Request block</button>
+              onClick={() => { setReason(''); setError(''); setPrompt({ action: 'request-block', title: 'Request a block?', message: 'A Director must approve. A blocked vendor gets no PO lines and no lot acceptance for this item. Give the reason.', label: 'Request block' }) }}>Request block</button>
           )}
           {a.status === 'blocked' && !a.pending_action && (
             <button type="button" disabled={busy} style={secondaryBtnStyle}
-              onClick={() => { setReason(''); setError(''); setPrompt({ action: 'request-unblock', title: 'Request an unblock?', message: 'A Partner must approve; the vendor returns On watch. Give the reason.', label: 'Request unblock' }) }}>Request unblock</button>
+              onClick={() => { setReason(''); setError(''); setPrompt({ action: 'request-unblock', title: 'Request an unblock?', message: 'A Director must approve; the vendor returns On watch. Give the reason.', label: 'Request unblock' }) }}>Request unblock</button>
           )}
         </div>}
       </DetailCard>

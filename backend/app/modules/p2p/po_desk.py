@@ -3,9 +3,10 @@ Service of p2p/routes/po_desk.py (URL /p2p/po-desk is internal and unchanged).
 
 A buyer sends each awarded vendor to Accounts (p2p/rfq_handoff.py). The people who make the PO (Create on Purchase Orders) see them
 as ONE shared queue (people who make the PO read every entry; anyone else only the entries of requisitions inside their data scope),
-make the PO in Tally, upload it (the existing Upload PO build, vendor fixed to the hand-off's quote) and it goes through the normal PO
-approval. When it is approved Accounts clicks **Move to GRN** - only then can the store receive it (a PO Accounts uploaded has
-store_release_required). **Close PO** short-closes a PO: the quantity never received is written off (item.closed_short_qty) and the PO
+make the PO in Tally and upload it (the existing Upload PO build, vendor fixed to the hand-off's quote). The uploaded PO WAITS for its
+buyer (owner, 2026-12-02): the buyer adds the two terms pages and saves, and that sends it through the normal PO approval. An
+approver who finds the Tally PO itself wrong returns it to Accounts (PO mistake) to upload a corrected one. When it is approved
+Accounts clicks **Move to GRN** - only then can the store receive it (a PO Accounts uploaded has store_release_required). **Close PO** short-closes a PO: the quantity never received is written off (item.closed_short_qty) and the PO
 becomes fulfilled; the requisition line is not reopened.
 Permissions (Procurement > Purchase Orders): view = the queue, create = papers check + Upload PO, edit = Move to GRN + Close PO.
 """
@@ -87,7 +88,7 @@ def queue(db: Session, *, state: str | None, search: str | None, vendor_id: int 
     states = rfq_handoff.states_for(db, handoffs)
     pending_reopen_ids = {r.id for r in db.query(RFQReopenRequest.id).filter(
         RFQReopenRequest.status == "pending", RFQReopenRequest.id.in_([h.reopen_request_id for h in handoffs if h.reopen_request_id] or [-1])).all()}
-    counts = {k: 0 for k in ("awaiting_po", "draft", "in_approval", "approved", "released", "closed", "reopen_pending")}
+    counts = {k: 0 for k in ("awaiting_po", "reupload", "draft", "buyer_terms", "in_approval", "approved", "released", "closed", "reopen_pending")}
     for h in handoffs:
         counts[states[h.id][0]] += 1
         if h.reopen_request_id in pending_reopen_ids:
@@ -192,8 +193,9 @@ def detail(db: Session, h: RFQVendorHandoff) -> dict:
 # ── Upload gate ──────────────────────────────────────────────────────────────
 
 def ensure_can_upload(db: Session, handoff_id: int, rfq: RFQ, user: User) -> RFQVendorHandoff:
-    """409 / 403 with the reason when this Accounts entry can't take a PO now: taken back, a request to take it back is waiting, or the
-    uploader is the buyer who picked the vendor (separation of duties). Re-read from the database, so it can be run again under the lock."""
+    """409 with the reason when this Accounts entry can't take a PO now: taken back, or a request to take it back is waiting.
+    Who may upload is the Role & Permissions tick alone (Create on Purchase Orders). Re-read from the database, so it can be run
+    again under the lock."""
     h = db.query(RFQVendorHandoff).filter(RFQVendorHandoff.id == handoff_id).populate_existing().first()
     if h is None:
         raise HTTPException(status_code=404, detail="That Accounts entry no longer exists - reload Procurement > Purchase Orders.")
@@ -205,8 +207,6 @@ def ensure_can_upload(db: Session, handoff_id: int, rfq: RFQ, user: User) -> RFQ
         req = db.get(RFQReopenRequest, h.reopen_request_id)
         if req is not None and req.status == "pending":
             raise rfq_handoff.reopen_pending_error(db, req, h.vendor_name)
-    if rfq_handoff.chose_vendor(db, user, rfq, h):
-        raise HTTPException(status_code=403, detail=rfq_handoff.SOD_UPLOAD_TEXT)
     if rfq_handoff.NEW_VENDOR_PAPERS_REQUIRED and h.is_new_vendor and h.papers_checked_at is None:
         raise HTTPException(status_code=409, detail=(
             f"{h.vendor_name} is a new vendor. Check the vendor's GST certificate and bank proof against the vendor master, then click "
@@ -227,9 +227,6 @@ def mark_papers_checked(db: Session, handoff_id: int, user: User, note: str | No
     if h.papers_checked_at is not None:
         who = rfq_handoff.user_label(db, h.papers_checked_by_id) or "an Accounts user"
         raise HTTPException(status_code=409, detail=f"The papers of {h.vendor_name} were already checked by {who} on {h.papers_checked_at:%d-%m-%Y}.")
-    if rfq_handoff.chose_vendor(db, user, rfq, h):
-        raise HTTPException(status_code=403, detail=(
-            "You chose this vendor, so another Accounts user must check its papers (separation of duties)."))
     h.papers_checked_by_id, h.papers_checked_at = user.id, datetime.now(timezone.utc)
     h.papers_check_note = (note or "").strip() or None
     rfq_handoff.audit(db, rfq, "vendor_papers_checked", user,
@@ -271,43 +268,72 @@ def _po_for_action(db: Session, po_id: int, user: User, pr_lock: bool = True) ->
     return po, pr
 
 
-def _ensure_not_chooser(db: Session, po: P2PPurchaseOrder, user: User, what: str) -> None:
-    """Separation of duties: whoever chose this vendor (RFQ buyer, sender, awarder) does not do Accounts' step on its PO."""
-    if not po.rfq_id or not po.vendor_quotation_id:
-        return
-    h = (db.query(RFQVendorHandoff).filter(RFQVendorHandoff.rfq_id == po.rfq_id,
-                                           RFQVendorHandoff.vendor_quotation_id == po.vendor_quotation_id)
-         .order_by(RFQVendorHandoff.id.desc()).first())
-    rfq = db.get(RFQ, po.rfq_id) if h is not None else None
-    if h is not None and rfq is not None and rfq_handoff.chose_vendor(db, user, rfq, h):
-        raise HTTPException(status_code=403, detail=(
-            f"You chose this vendor on the RFQ, so another Accounts user must {what} (separation of duties)."))
-
-
 def _approval_waiting_text(db: Session, po: P2PPurchaseOrder) -> str:
     req = engine.latest_request(db, PO_ENTITY, po.id)
     waiting = pending_approvers(db, req)
     if po.status == "draft":
+        if getattr(po, "waiting_on", None) == "accounts_reupload":
+            return "it was returned as a PO mistake - upload a corrected Tally PO first"
+        if getattr(po, "waiting_on", None) == "buyer_terms":
+            return "it is waiting for the buyer to add the terms pages and send it for approval"
         return "it is still a draft - send it for approval first"
     if waiting:
         return f"stage '{waiting[0][1]}', waiting on {', '.join(u.name or u.email for u, _s in waiting)}"
     return "its approval has not finished"
 
 
+def _handoff_senders(rfq: RFQ, po: P2PPurchaseOrder) -> set[int]:
+    return {h.sent_by_id for h in rfq.handoffs if h.vendor_quotation_id == po.vendor_quotation_id and h.withdrawn_at is None and h.sent_by_id}
+
+
 def tell_buyer_po_uploaded(db: Session, rfq: RFQ, pr: P2PRequest, po: P2PPurchaseOrder, user: User) -> None:
-    """Owner, 2026-12-01: when Accounts uploads the Tally PO, the RFQ buyer and the buyer who sent that vendor to Accounts
-    hear about it (bell + email + Teams by default; channels from Role > Notifications). Call after the PO was sent for
-    approval and before the commit (email goes after commit)."""
-    sent_by = {h.sent_by_id for h in rfq.handoffs
-               if h.vendor_quotation_id == po.vendor_quotation_id and h.withdrawn_at is None}
+    """Owner, 2026-12-02: when Accounts uploads the Tally PO it WAITS for the buyer - the buyer is asked to add the terms pages and
+    send it for approval (bell + email + Teams by default; channels from Role > Notifications). The buyer is the RFQ's buyer, else
+    whoever sent the vendor to Accounts (po_terms.po_buyer_id); whoever else sent the vendor is told who will do it. With no buyer
+    at all the Purchase head is told instead (type p2p_po_terms_waiting_head). Never the uploader. Call before the commit."""
+    from app.modules.p2p import po_terms
+
     who = user.name or user.email
     tally = f" (Tally PO {po.external_ref})" if (po.external_ref or "").strip() else ""
     value = f", value {po.total_value:,.2f}" if po.total_value else ""
-    message = (f"{who} (Accounts) uploaded PO {po.po_number}{tally} for {po.vendor_name or 'the vendor'}{value} on RFQ "
-               f"{rfq.rfq_number} ({pr.p2p_number}). It is now in approval: {_approval_waiting_text(db, po)}.")
-    for uid in ({rfq.buyer_id} | sent_by) - {None, user.id}:
-        notify_user(db, uid, title=f"PO {po.po_number} uploaded by Accounts - {po.vendor_name or 'vendor'}",
-                    message=message, notification_type="p2p_po_desk_uploaded", entity_type=PO_ENTITY, entity_id=po.id)
+    base = f"{who} (Accounts) uploaded PO {po.po_number}{tally} for {po.vendor_name or 'the vendor'}{value} on RFQ {rfq.rfq_number} ({pr.p2p_number})."
+    buyer_id = po_terms.po_buyer_id(db, po)
+    if buyer_id is not None:
+        if buyer_id != user.id:
+            notify_user(db, buyer_id, title=f"PO {po.po_number} uploaded - add the terms pages and send it for approval",
+                        message=(f"{base} It waits for you: open the PO, click 'Add terms pages', check the two terms pages and Save - "
+                                 "it then goes for approval."),
+                        notification_type="p2p_po_desk_uploaded", entity_type=PO_ENTITY, entity_id=po.id)
+        buyer_name = rfq_handoff.user_label(db, buyer_id) or "the buyer"
+        for uid in _handoff_senders(rfq, po) - {None, user.id, buyer_id}:
+            notify_user(db, uid, title=f"PO {po.po_number} uploaded - the buyer adds the terms pages",
+                        message=f"{base} {buyer_name} adds the terms pages and sends it for approval.",
+                        notification_type="p2p_po_desk_uploaded", entity_type=PO_ENTITY, entity_id=po.id)
+        return
+    for head in po_terms.purchase_head_users(db):
+        if head.id == user.id:
+            continue
+        notify_user(db, head.id, title=f"PO {po.po_number} needs its terms pages - no buyer on the RFQ",
+                    message=(f"{base} RFQ {rfq.rfq_number} has no buyer on record, so nobody was asked to add the terms pages. "
+                             "Open the PO, click 'Add terms pages' and Save to send it for approval."),
+                    notification_type="p2p_po_terms_waiting_head", entity_type=PO_ENTITY, entity_id=po.id)
+
+
+def tell_buyer_po_reuploaded(db: Session, rfq: RFQ, pr: P2PRequest, po: P2PPurchaseOrder, user: User) -> None:
+    """Accounts uploaded the corrected Tally PO after a PO-mistake return: the buyer is asked again for the terms pages (same
+    notification as the first upload). Call before the commit."""
+    who = user.name or user.email
+    from app.modules.p2p import po_terms
+
+    buyer_id = po_terms.po_buyer_id(db, po)
+    targets = [buyer_id] if buyer_id is not None else [h.id for h in po_terms.purchase_head_users(db)]
+    kind = "p2p_po_desk_uploaded" if buyer_id is not None else "p2p_po_terms_waiting_head"
+    for uid in set(targets) - {None, user.id}:
+        notify_user(db, uid, title=f"PO {po.po_number} - corrected Tally PO uploaded - check the terms pages and send it for approval",
+                    message=(f"{who} (Accounts) uploaded the corrected Tally PO {po.external_ref or ''} for PO {po.po_number} "
+                             f"({po.vendor_name or 'the vendor'}) of {pr.p2p_number}. Open the PO, check the two terms pages (click 'Add terms pages') "
+                             "and Save - it then goes for approval again."),
+                    notification_type=kind, entity_type=PO_ENTITY, entity_id=po.id)
 
 
 def move_to_grn(db: Session, po_id: int, user: User, note: str | None) -> P2PPurchaseOrder:
@@ -318,7 +344,6 @@ def move_to_grn(db: Session, po_id: int, user: User, note: str | None) -> P2PPur
     if not po.store_release_required:
         raise HTTPException(status_code=409, detail=(
             f"PO {po.po_number} was not uploaded by Accounts - the store receives it as soon as it is approved, so there is nothing to move."))
-    _ensure_not_chooser(db, po, user, f"send PO {po.po_number} to the store")
     if po.released_to_store_at is not None:
         who = rfq_handoff.user_label(db, po.released_to_store_by_id) or "Accounts"
         raise HTTPException(status_code=409, detail=f"PO {po.po_number} is already with the store since {po.released_to_store_at:%d-%m-%Y} ({who}).")
@@ -367,7 +392,6 @@ def close_po(db: Session, po_id: int, user: User, reason: str) -> tuple[P2PPurch
             "(Purchase Requisitions > the line > Short-close) or closes the requisition when the vendor will not supply the balance."))
     if po.closed_at is not None:
         raise HTTPException(status_code=409, detail=f"PO {po.po_number} was already closed on {po.closed_at:%d-%m-%Y}.")
-    _ensure_not_chooser(db, po, user, f"close PO {po.po_number} and write off its balance")
     if po.status == "draft" or not po_split.po_is_released(db, po):
         raise HTTPException(status_code=409, detail=(
             f"PO {po.po_number} is not approved yet ({_approval_waiting_text(db, po)}), so it can't be closed. Discard it instead if it is not needed."))

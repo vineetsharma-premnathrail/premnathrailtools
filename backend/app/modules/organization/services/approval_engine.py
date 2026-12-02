@@ -102,9 +102,27 @@ class TransactionType:
     # decision permission is the feature's approve / reject (which inherits
     # the tab's until a role is customised) instead of the tab's own.
     feature_key: str | None = None
+    # Optional reasons an approver must pick when RETURNING a document (e.g. the PO: "PO mistake" / "PR mistake"):
+    # {code: (label, help text)}. A type with none keeps the free-text comment only. The chosen code is stored on
+    # approval_requests.return_reason and read by on_decided to route the document (see p2p/approvals.py).
+    return_reasons: dict[str, tuple[str, str]] = field(default_factory=dict)
 
 
 _TYPES: dict[str, TransactionType] = {}
+
+
+def return_reason_choices(tt: TransactionType | None) -> list[dict]:
+    """[{"key", "label", "help"}] the approver picks from when returning; [] for a type with no return reasons."""
+    if tt is None:
+        return []
+    return [{"key": k, "label": v[0], "help": v[1]} for k, v in tt.return_reasons.items()]
+
+
+def return_reason_label(tt: TransactionType | None, code: str | None) -> str | None:
+    if not code:
+        return None
+    pair = (tt.return_reasons if tt is not None else {}).get(code)
+    return pair[0] if pair else code
 
 
 def _can_decide(user: User, tt: TransactionType, action: str) -> bool:
@@ -510,9 +528,9 @@ def _no_approver_reason(db: Session, stage: ApprovalWorkflowStage, requester: Us
     if rule == "plant_head":
         return "The plant has no head — set one in Organization › Branches."
     if rule == "partner":
-        return "No active Partner is set — add partners in Organization › Info › Partners."
+        return "No active Director is set — add directors in Organization › Info › Directors."
     if rule == "director":
-        return "No active user is marked Director — set the Director flag in Organization › Users."
+        return "No active user is marked Senior manager — set the Senior manager flag in Organization › Users."
     if rule == "user_flag":
         return f"No active user has the '{APPROVER_FLAGS.get(cfg.get('flag'), cfg.get('flag'))}' flag — set it in Organization › Users."
     if rule == "role":
@@ -879,10 +897,13 @@ def _tab_action(tt: TransactionType | None, decision: str) -> str:
 
 
 def decide(db: Session, request_id: int, user: User, decision: str, comment: str | None = None,
-           *, only_step_id: int | None = None) -> ApprovalRequest:
+           *, only_step_id: int | None = None, reason_code: str | None = None) -> ApprovalRequest:
     """only_step_id (approval email link): decide exactly that step, never the
     stage after it — a second click of the same link must not approve the next
     stage once the first click activated it.
+
+    reason_code: why a document is returned, for a type that declares `return_reasons` (the PO: PO mistake / PR mistake).
+    A return without one of the type's codes is refused with the choices; it is ignored for approve / reject.
 
     Only the named approver, their delegate or an escalation / "also allowed"
     holder decides. Being a portal admin is never enough (owner, 2026-11-04):
@@ -943,15 +964,25 @@ def decide(db: Session, request_id: int, user: User, decision: str, comment: str
     if decision == "approve" and not comment and tt is not None and tt.comment_required_on_approve:
         raise HTTPException(status_code=422, detail=f"Write a comment with your approval — {tt.label} approvals need one "
                                                     "(e.g. what you checked).")
+    reason_code = (reason_code or "").strip() or None
+    if decision == "return" and tt is not None and tt.return_reasons and reason_code not in tt.return_reasons:
+        choices = "; ".join(f"'{k}' = {v[0]}" for k, v in tt.return_reasons.items())
+        raise HTTPException(status_code=422, detail=(
+            f"Pick why you are returning {req.reference or req.title}: {choices}. "
+            "Send one of these as reason_code (the Return dialog asks for it)."))
     if decision in ("reject", "return") and not comment:
         raise HTTPException(status_code=422, detail=f"Write a comment saying why you {decision} it — the requester needs it to fix the request.")
+    if decision == "return" and reason_code and tt is not None and reason_code in tt.return_reasons:
+        req.return_reason = reason_code
 
     step.status = {"approve": "approved", "reject": "rejected", "return": "returned"}[decision]
     step.decided_by_id, step.decided_at, step.comment, step.via = user.id, _now(), comment, via
     verb = {"approve": "approved", "reject": "rejected", "return": "returned for changes"}[decision]
     on_behalf = f" (on behalf of {step.approver.name})" if via in ("delegation", "escalation", "admin") and step.approver else ""
+    why = return_reason_label(tt, req.return_reason) if decision == "return" else None
     _audit(db, req, user, f"approval_{step.status}",
-           f"{user.name} {verb} {req.reference or req.title} at stage '{step.stage_name}'{on_behalf}" + (f": {comment}" if comment else ""))
+           f"{user.name} {verb} {req.reference or req.title} at stage '{step.stage_name}'{on_behalf}"
+           + (f" [{why}]" if why else "") + (f": {comment}" if comment else ""))
 
     if decision != "approve":
         _finish(db, req, "rejected" if decision == "reject" else "returned", user)
@@ -1153,6 +1184,10 @@ def request_out(db: Session, req: ApprovalRequest, user: User | None = None, cac
         "url": tt.url.format(id=encode_ref(req.entity_id)) if tt and tt.url else None,
         "steps": [step_out(s) for s in req.steps],
         "can_decide": False, "can_cancel": False, "acting_for": None,
+        # Types that ask WHY a document is returned (the PO): the choices, and what was chosen on a returned request.
+        "return_reasons": return_reason_choices(tt),
+        "return_reason": getattr(req, "return_reason", None),
+        "return_reason_label": return_reason_label(tt, getattr(req, "return_reason", None)),
     }
     if user is not None and req.status == "pending":
         for s in req.steps:
@@ -1432,7 +1467,7 @@ def _stage_signature(stage: Any) -> str:
 
 
 def self_approver_rule_message(idx: int) -> str:
-    return (f"Stage {idx + 1}: you would become an approver of this stage through a role, permission or Partner / Director flag you hold. "
+    return (f"Stage {idx + 1}: you would become an approver of this stage through a role, permission or Director / Senior manager flag you hold. "
             "Nobody approves under rules they wrote for themselves — pick a different rule, "
             "or ask an admin or another workflow editor to save this stage.")
 
@@ -1545,7 +1580,7 @@ def check_workflow(db: Session, key: str, payload: dict, actor: User | None = No
             add("warning", f"{label}: up to {max(approver_counts)} people must ALL approve. One absence holds every "
                            "document — use 'Any one of them approves' unless each person checks something different.", idx)
         if st.approval_mode == "all" and st.approver_rule in ("partner", "director") and approver_counts and max(approver_counts) > 1:
-            add("info", f"{label}: every {'Partner' if st.approver_rule == 'partner' else 'Director'} must approve — usually any one is enough.", idx)
+            add("info", f"{label}: every {'Director' if st.approver_rule == 'partner' else 'Senior manager'} must approve — usually any one is enough.", idx)
         if not st.escalate_after_hours:
             add("info", f"{label} has no escalation — a document can wait on an absent approver indefinitely "
                         "(approvers can also set a delegate in Organization › Delegations).", idx)
@@ -1691,7 +1726,7 @@ def approves_in_user(db: Session, user: User) -> dict:
             elif rule in ("partner", "director", "user_flag"):
                 flag = {"partner": "is_partner", "director": "is_director"}.get(rule) or cfg.get("flag")
                 if flag and getattr(user, flag, False):
-                    how = {"is_partner": "Is a Partner", "is_director": "Is a Director"}.get(flag) or f"Has the '{APPROVER_FLAGS.get(flag) or humanize(flag.removeprefix('is_'))}' flag"
+                    how = {"is_partner": "Is a Director", "is_director": "Is a Senior manager"}.get(flag) or f"Has the '{APPROVER_FLAGS.get(flag) or humanize(flag.removeprefix('is_'))}' flag"
             elif rule == "specific_users" and user.id in (cfg.get("user_ids") or []):
                 how = "Named on the stage"
             elif rule == "permission" and cfg.get("permission") and user.id in holders(cfg["permission"]):

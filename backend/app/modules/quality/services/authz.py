@@ -254,7 +254,7 @@ def ncr_default_stages(scrap_limit: float) -> list[StageDef]:
                  conditions=[{"field": "disposition_type", "op": "in", "value": t["design"]}]),
         StageDef("Purchase", "user_flag", {"flag": "is_purchase_head", "plus_permission": "p2p:purchase_desk:view"},
                  conditions=[{"field": "disposition_type", "op": "in", "value": t["purchase"]}]),
-        StageDef("Partner", "partner",
+        StageDef("Director", "partner",
                  conditions=[{"field": "disposition_type", "op": "eq", "value": "scrap"},
                              {"field": "scrap_value", "op": "gt", "value": scrap_limit}]),
     ]
@@ -445,7 +445,7 @@ register_transaction(TransactionType(
     description="Blocking a vendor for an item (or lifting a block) — requested by a Quality head or the monthly rating.",
     context_fields={"action": {"label": "Action", "type": "choice", "choices": ["block", "unblock"],
                                    "choice_labels": {"block": "Block the vendor", "unblock": "Lift the block"}}},
-    default_stages=[StageDef("Partner", "partner")],
+    default_stages=[StageDef("Director", "partner")],
     # Partners decide as Partners (Company Info → Partners), not by a Quality grant.
     require_permission=False, allow_self_approval=True, on_decided=_vendor_block_decided,
 ))

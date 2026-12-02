@@ -53,8 +53,8 @@ ROLE_FLAG_LABELS = {
     "is_project_head": "Project Head",
     "is_plant_head": "Plant Head",
     "is_purchase_head": "Purchase Head",
-    "is_director": "Director",
-    "is_partner": "Partner",
+    "is_director": "Senior manager",
+    "is_partner": "Director",
     "is_finance_manager": "Finance Manager",
 }
 # PRs in these statuses are finished — the buyer no longer needs replacing.

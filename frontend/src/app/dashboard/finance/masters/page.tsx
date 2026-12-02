@@ -1528,7 +1528,7 @@ const IO_NEXT: Record<string, string[]> = { open: ['in_progress'], in_progress: 
 const IO_ACTION: Record<string, { label: string; message: string }> = {
   in_progress: { label: 'Start', message: 'The order is released and keeps taking postings.' },
   completed: { label: 'Complete', message: 'Work is done (technically complete): no new postings are allowed. It can be set back to In progress if a late bill arrives.' },
-  closed: { label: 'Close', message: 'Closing is final: no postings, and reopening needs a Partner’s approval. Open purchase orders on it must be invoiced or moved first.' },
+  closed: { label: 'Close', message: 'Closing is final: no postings, and reopening needs a Director’s approval. Open purchase orders on it must be invoiced or moved first.' },
 }
 
 function emptyInternalOrder() {
@@ -1609,7 +1609,7 @@ function InternalOrdersSection() {
     setNotice('')
     try {
       const res = await accountsApi.changeInternalOrderStatus(order.id, { status: to, reason: reason?.trim() || null })
-      if (res.http_status === 202) setNotice(res.message || `Reopening ${order.code} is waiting for a Partner's approval.`)
+      if (res.http_status === 202) setNotice(res.message || `Reopening ${order.code} is waiting for a Director's approval.`)
       load()
     } catch (err: unknown) {
       setError(extractErrorMessages(err, `Could not change the status of internal order ${order.code}`))
@@ -1639,8 +1639,8 @@ function InternalOrdersSection() {
         message={statusTarget ? IO_ACTION[statusTarget.to]?.message : ''}
         onConfirm={() => doStatus()} onCancel={() => setStatusTarget(null)} />
       <ReasonSheet open={!!statusTarget && statusTarget.order.status === 'closed'} tour="fin-io-reopen-dialog" icon="undo" title={`Reopen ${statusTarget?.order.code || ''}?`}
-        subtitle="A closed order takes postings again only after a Partner approves."
-        message="The reason goes to the Partner and on the audit trail."
+        subtitle="A closed order takes postings again only after a Director approves."
+        message="The reason goes to the Director and on the audit trail."
         placeholder="Why must this order take postings again?" confirmLabel="Ask to reopen" danger={false} requireValue
         onConfirm={(v: string) => doStatus(v)} onCancel={() => setStatusTarget(null)} />
 

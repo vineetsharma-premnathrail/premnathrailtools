@@ -459,7 +459,7 @@ def test_partner_list_change_alerts_admin_and_partners(client, db, seats):
                    json={"user_ids": [seats["p1"].id, seats["p2"].id, seats["plain"].id]})
     assert r.status_code == 200, r.text
     rows = _got(db, sa.USER_ACCESS, seats["admin"], seats["p1"], seats["p2"], seats["plain"])  # the new Partner is told too
-    assert "Company Partners changed" in rows[0].title and "added sec.plain" in rows[0].message
+    assert "Company Directors changed" in rows[0].title and "added sec.plain" in rows[0].message
 
     db.query(Notification).delete()
     db.commit()

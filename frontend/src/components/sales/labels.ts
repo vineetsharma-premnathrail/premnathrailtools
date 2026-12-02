@@ -82,7 +82,7 @@ export const MILESTONE_LABELS: Record<string, string> = {
   advance: 'Advance', drawing_approval: 'Drawing approval', inspection: 'Inspection clearance', dispatch: 'On dispatch',
   delivery: 'On delivery (POD)', commissioning: 'On commissioning', retention_release: 'Retention release', other: 'Other',
 }
-export const LEVEL_LABELS: Record<string, string> = { sales_head: 'Sales Head', director: 'Director', partner: 'Partner' }
+export const LEVEL_LABELS: Record<string, string> = { sales_head: 'Sales Head', director: 'Senior manager', partner: 'Director' }
 export const DEVIATION_LABELS: Record<string, string> = {
   ld_uncapped: 'LD has no cap', ld_cap_above_standard: 'LD cap above the standard',
   warranty_above_standard: 'Warranty longer than the standard', advance_below_standard: 'Advance below the standard minimum',

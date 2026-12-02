@@ -41,19 +41,21 @@ const config: TourConfig = {
       why: 'Requesters no longer have to ask the buyer where their material is. Prices are not shown here.',
     },
     {
+      target: 'pr-tracker-add-terms',
+      title: 'Add terms pages',
+      purpose: 'Shown to the buyer when Accounts have uploaded the Tally PO: it waits for you. Opens the two terms pages (commercial terms; force majeure, cancellation, acceptance and general terms) with Payment terms and Delivery already filled from the vendor’s quote and the delivery days. Save & send for approval stores them and sends the PO to the approvers.',
+      why: 'The terms lock once sent, so what the approvers approve is exactly what goes to the vendor. Save keeps a draft without sending. If the buyer is away, the Purchase head can do this step.',
+      after: 'The PO moves to In approval. If an approver returns it, the reason (PO mistake or PR mistake) tells who fixes what.',
+    },
+    {
       target: 'pr-tracker-summary',
       title: 'Summary',
       purpose: 'One line that says how far the requisition has got, e.g. "3 of 5 lines ordered · 1 waiting for an RFQ · 1 PO in approval". The status next to it is where the requisition is at its furthest point.',
     },
     {
-      target: 'pr-tracker-approval',
-      title: 'Requisition approval',
-      purpose: 'Each approval stage of the requisition: the approver, whether it is approved, who decided (a delegate or stand-in is named) and when.',
-    },
-    {
-      target: 'pr-detail-rfqs',
-      title: 'RFQs',
-      purpose: 'Every RFQ raised on this requisition, one per buyer. Each shows its buyer, whether it is a draft, sent to vendors or cancelled, the lines it asks quotes for, and the vendors asked or awarded. Open takes you to the RFQ to record quotes and award lines.',
+      target: 'pr-detail-open-rfq',
+      title: 'Open RFQ',
+      purpose: 'Once an RFQ is raised on this requisition, a button for it appears at the top of the page. Open takes you to the RFQ to record quotes and award lines.',
       why: 'One requisition can have several buyers (by item type). Each buyer quotes and orders only their own lines, so one buyer never blocks another.',
     },
     {
@@ -84,7 +86,7 @@ const config: TourConfig = {
     },
     {
       target: 'pr-detail-approval',
-      title: 'Approval',
+      title: 'PR approval',
       purpose: 'Who approves this requisition, stage by stage (the "Purchase requisition" workflow), who has signed and their comments. If you are the current approver (or their delegate) you Approve, Return for changes or Reject here; the requester can withdraw it while it waits. Older requisitions show their originally assigned approvers.',
     },
     {

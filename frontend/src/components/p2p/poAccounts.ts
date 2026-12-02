@@ -16,6 +16,9 @@ export function isApproved(po: AccountsPo, handoffState: string): boolean {
 }
 
 export function waitingText(po: AccountsPo): string {
+  // Buyer terms step (2026-12-02): before the PO is (re)sent for approval it waits on the buyer or on Accounts.
+  if (po.waiting_on === 'buyer_terms') return "Waiting for the buyer's terms pages"
+  if (po.waiting_on === 'accounts_reupload') return 'Returned - upload a corrected Tally PO'
   const a = po.approval
   if (a && (a.status === 'rejected' || a.status === 'returned')) return a.status === 'rejected' ? 'Rejected in approval' : 'Returned for changes'
   const who = a?.waiting_on ? ` - waiting on ${a.waiting_on}` : ''

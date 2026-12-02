@@ -1925,7 +1925,7 @@ export interface RFQNotifyPerson {
   notified_at?: string | null
 }
 
-export type RFQHandoffState = 'awaiting_po' | 'draft' | 'in_approval' | 'approved' | 'released' | 'closed'
+export type RFQHandoffState = 'awaiting_po' | 'reupload' | 'buyer_terms' | 'draft' | 'in_approval' | 'approved' | 'released' | 'closed'
 
 export interface RFQHandoff {
   id: number
@@ -2035,7 +2035,7 @@ export interface PoDeskQueueRow {
 export interface PoDeskQueue {
   rows: PoDeskQueueRow[]
   total: number
-  counts: Record<'awaiting_po' | 'draft' | 'in_approval' | 'approved' | 'released' | 'closed' | 'reopen_pending', number>
+  counts: Record<'awaiting_po' | 'reupload' | 'buyer_terms' | 'draft' | 'in_approval' | 'approved' | 'released' | 'closed' | 'reopen_pending', number>
 }
 
 export interface PoDeskSharedDocument {
@@ -2069,7 +2069,7 @@ export interface PoDeskHandoffDetail {
   vendor_quotation_id: number
   lines: SendToAccountsVendorLine[]
   documents: PoDeskSharedDocument[]
-  purchase_orders: (P2PPurchaseOrder & { approval?: { status: string; stage?: string | null; waiting_on?: string | null } | null; items: (P2PPurchaseOrder['items'][number] & { received_qty?: number })[] })[]
+  purchase_orders: (P2PPurchaseOrder & { /** Buyer terms step: 'buyer_terms' = waits for the buyer's terms pages, 'accounts_reupload' = returned for a corrected Tally PO. */ waiting_on?: 'buyer_terms' | 'accounts_reupload' | null; approval?: { status: string; stage?: string | null; waiting_on?: string | null } | null; items: (P2PPurchaseOrder['items'][number] & { received_qty?: number })[] })[]
   reopen_request?: RFQReopenRequest | null
   /** New vendor: set when a PO desk user confirmed the GST certificate and bank proof. */
   papers_checked_at?: string | null
@@ -2096,7 +2096,7 @@ export interface TrackerApprovalStep { sequence: number; stage_name: string; app
 export interface TrackerApproval { status: string; submitted_at: string | null; completed_at: string | null; steps: TrackerApprovalStep[] }
 export interface TrackerGrn { grn_id: number; grn_number: string; received_date: string | null; status: string; received_qty: number; accepted_qty: number; rejected_qty: number }
 /** vendor_name is null for people who don't see PO commercials. Cancelled / rejected POs are listed but not counted. */
-export interface TrackerPo { po_id: number; po_number: string; vendor_name: string | null; quantity: number; stage: string; stage_label: string; expected_delivery: string | null; late_days?: number; can_change_delivery?: boolean; can_work_terms?: boolean; has_document?: boolean; approved?: boolean; sent_to_vendor_at?: string | null; approval: TrackerApproval | null; grns: TrackerGrn[] }
+export interface TrackerPo { po_id: number; po_number: string; vendor_name: string | null; quantity: number; stage: string; stage_label: string; expected_delivery: string | null; late_days?: number; can_change_delivery?: boolean; can_work_terms?: boolean; /** Who may change the terms / send them for approval (server, buyer terms step). */ can_edit_terms?: boolean; can_submit_terms?: boolean; has_document?: boolean; approved?: boolean; sent_to_vendor_at?: string | null; approval: TrackerApproval | null; grns: TrackerGrn[] }
 export interface TrackerRfq { rfq_id: number; rfq_number: string; status: string; buyer_name: string | null; quote_count: number }
 export interface TrackerLine {
   pr_item_id: number; item_code: string | null; item_name: string; unit: string | null; quantity: number; issued_qty: number
@@ -4369,6 +4369,8 @@ export interface P2PPurchaseOrder {
   assigned_buyer_name?: string
   /** PO desk (2026-11-26): uploaded by Accounts - the store receives it only after "Move to GRN". */
   store_release_required?: boolean
+  /** Buyer terms step: 'buyer_terms' = waits for the buyer's terms pages, 'accounts_reupload' = returned for a corrected Tally PO. */
+  waiting_on?: 'buyer_terms' | 'accounts_reupload' | null
   released_to_store_at?: string | null
   released_to_store_by_name?: string | null
   closed_at?: string | null
@@ -10736,6 +10738,10 @@ export interface ApprovalRequestInfo {
   /** Admin may hand an open step to another person (they never decide it themselves). */
   can_reassign?: boolean
   acting_for?: string | null
+  /** Reasons an approver must choose from when returning this type of request (empty/absent = none asked). */
+  return_reasons?: { key: string; label: string; help?: string | null }[]
+  return_reason?: string | null
+  return_reason_label?: string | null
 }
 
 export interface ApprovalEntityStatus {

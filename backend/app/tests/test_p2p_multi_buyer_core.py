@@ -508,7 +508,7 @@ def test_rejecting_one_po_cancels_only_that_po_and_never_rejects_the_requisition
 def test_returning_one_po_sends_only_that_po_back_to_draft(db, team):
     pr, po_a, po_b = _two_pos_in_approval(db, team)
     ra = engine.latest_request(db, "p2p_purchase_order", po_a.id)
-    engine.decide(db, ra.id, team["po1"], "return", "Fix the rate")
+    engine.decide(db, ra.id, team["po1"], "return", "Fix the rate", reason_code="pr_mistake")
     db.commit()
     db.expire_all()
     assert db.get(P2PPurchaseOrder, po_a.id).status == "draft"

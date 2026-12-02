@@ -457,7 +457,7 @@ export default function LetterEditorDialog({
             </div>
             <div>
               <label style={labelStyle}>Signatory Designation</label>
-              <input style={inputStyle} value={signatoryDesignation} onChange={(e) => setSignatoryDesignation(e.target.value)} placeholder="e.g. Partner" />
+              <input style={inputStyle} value={signatoryDesignation} onChange={(e) => setSignatoryDesignation(e.target.value)} placeholder="e.g. Director" />
             </div>
             <div style={{ gridColumn: '1 / -1', margin: '-6px 0 0', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
               {partners.length > 0 ? (
@@ -475,7 +475,7 @@ export default function LetterEditorDialog({
                   ))}
                 </>
               ) : (
-                <span style={hintStyle}>No partners set — an admin can add them in Organization → Company Info → Partners; they then become the default signatory.</span>
+                <span style={hintStyle}>No directors set — an admin can add them in Organization → Company Info → Directors; they then become the default signatory.</span>
               )}
             </div>
           </div>

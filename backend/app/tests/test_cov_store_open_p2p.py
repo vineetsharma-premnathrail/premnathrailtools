@@ -250,7 +250,7 @@ def test_moving_a_legacy_po_names_the_reason_when_the_workflow_has_nobody_to_app
     director = _user(db, "open.p2p.director@premnathrail.com", is_director=True)
     r = client.post(f"{PR_BASE}/{pr.id}/reject", json={"reason": "Price too high"}, headers=_h(director))
     assert r.status_code == 422, r.text
-    assert "old approval route" in r.json()["detail"] and "No active Partner" in r.json()["detail"] and "Approval Workflows" in r.json()["detail"]
+    assert "old approval route" in r.json()["detail"] and "No active Director" in r.json()["detail"] and "Approval Workflows" in r.json()["detail"]
     db.expire_all()
     assert db.query(P2PPurchaseOrder).filter_by(id=po.id).one().status == "issued"
 
@@ -295,7 +295,7 @@ def test_upload_po_refuses_when_nobody_can_approve_the_po(client, db):
     buyer = _user(db, f"open.legacy.buyer.{pr['id']}@premnathrail.com", apps=("purchase", "p2p"))
     r = _upload_po(client, db, pr, buyer)
     assert r.status_code == 422, r.text
-    assert "Partner" in r.json()["detail"]
+    assert "Director" in r.json()["detail"]
 
 
 def test_uploaded_po_can_reach_po_approved(client, db):

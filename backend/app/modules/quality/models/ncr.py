@@ -28,7 +28,7 @@ QUALITY_NCR_DISPOSITION_STATUSES = ("none", "pending_approval", "approved")
 QUALITY_NCR_APPROVAL_ROLES = ("quality_engineer", "quality_head", "design", "purchase", "partner")
 QUALITY_NCR_APPROVAL_ROLE_LABELS = {
     "quality_engineer": "Quality engineer", "quality_head": "Quality head", "design": "Design",
-    "purchase": "Purchase", "partner": "Partner",
+    "purchase": "Purchase", "partner": "Director",
 }
 
 

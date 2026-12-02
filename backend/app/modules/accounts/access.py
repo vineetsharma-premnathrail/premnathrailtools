@@ -607,7 +607,7 @@ register_transaction(TransactionType(
     key=KEY_PAYMENT, subtab_key="payments", label="Payment voucher", entity_type=ET_PAYMENT,
     url="/dashboard/finance/payments",
     description="Vendor payments (and receipts with large write-offs, and expense payments above the Finance Settings "
-                "limit) are posted only after a Finance approver and then a Partner approve them. The person who "
+                "limit) are posted only after a Finance approver and then a Director approve them. The person who "
                 "recorded the payment can't approve it (maker-checker).",
     context_fields={"payment_type": {"label": "Voucher type", "type": "choice",
                                      "choices": ["vendor", "customer", "expense"],
@@ -616,19 +616,19 @@ register_transaction(TransactionType(
                     "writeoff_amount": {"label": "Write-offs on the receipt (₹)", "type": "number"},
                     "is_advance": {"label": "Advance (down payment)", "type": "bool"}},
     default_stages=[_approve_holders("payments", "Finance approver"),
-                    StageDef("Partner (final approval)", "partner")],
+                    StageDef("Director (final approval)", "partner")],
     on_decided=_payment_decided, **_DOC,
 ))
 register_transaction(TransactionType(
     key=KEY_PAYMENT_RUN, subtab_key="payment_runs", label="Payment run (proposal)", entity_type=ET_PAYMENT_RUN,
     url="/dashboard/finance/payments/runs",
     description="A payment proposal — the vendor bills picked for payment — is approved by a Finance approver and then a "
-                "Partner before it can be executed into payment vouchers.",
+                "Director before it can be executed into payment vouchers.",
     # Masked bank details of every vendor the run pays (FIN-11), filled at submit: shown in the approval email / summary.
     context_fields={"beneficiaries": {"label": "Pays", "type": "text"},
                     "recent_bank_change": {"label": "Bank details changed in the last 7 days", "type": "text"}},
     default_stages=[_approve_holders("payment_runs", "Finance approver"),
-                    StageDef("Partner (final approval)", "partner")],
+                    StageDef("Director (final approval)", "partner")],
     on_decided=_payment_run_decided, **_DOC,
 ))
 

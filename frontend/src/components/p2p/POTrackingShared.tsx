@@ -81,18 +81,20 @@ export type TrackRow = {
 export const DEAD_PO_STAGES: readonly string[] = ['cancelled', 'rejected']
 export const isDeadPoStage = (stage: string | null | undefined) => !!stage && DEAD_PO_STAGES.includes(stage)
 
-export const STAGE_ORDER = ['awaiting_po', 'draft', 'in_approval', 'approved', 'rejected', 'returned', 'with_vendor', 'partly_received', 'received', 'short_closed', 'closed', 'cancelled'] as const
+export const STAGE_ORDER = ['awaiting_po', 'reupload', 'draft', 'buyer_terms', 'in_approval', 'approved', 'rejected', 'returned', 'with_vendor', 'partly_received', 'received', 'short_closed', 'closed', 'cancelled'] as const
 export const STAGE_HEX: Record<string, string> = {
-  awaiting_po: '#0891b2', draft: '#94a3b8', in_approval: '#f59e0b', approved: '#7c3aed', rejected: '#dc2626', returned: '#ea580c', with_vendor: '#2563eb', partly_received: '#d97706',
+  awaiting_po: '#0891b2', reupload: '#f59e0b', buyer_terms: '#f59e0b', draft: '#94a3b8', in_approval: '#f59e0b', approved: '#7c3aed', rejected: '#dc2626', returned: '#ea580c', with_vendor: '#2563eb', partly_received: '#d97706',
   received: '#16a34a', short_closed: '#7c3aed', closed: '#64748b', cancelled: '#94a3b8',
 }
 /** What the Status column says for each stage (the buyer's words; falls back to the server's label). */
 export const STAGE_LABEL: Record<string, string> = {
-  awaiting_po: 'Awaiting PO (with Accounts)', draft: 'Draft', in_approval: 'In approval', approved: 'Approved', rejected: 'Rejected', returned: 'Returned',
+  awaiting_po: 'Awaiting PO (with Accounts)', reupload: 'Returned - Accounts to upload a corrected Tally PO', buyer_terms: "Waiting for buyer's terms", draft: 'Draft', in_approval: 'In approval', approved: 'Approved', rejected: 'Rejected', returned: 'Returned',
   with_vendor: 'With vendor', partly_received: 'Partly received', received: 'Received (GRN done)', short_closed: 'Short-closed', closed: 'Closed', cancelled: 'Cancelled',
 }
 export const STAGE_HINT: Record<string, string> = {
   awaiting_po: 'Sent to Accounts by the buyer; Accounts have not uploaded the PO yet.',
+  reupload: 'An approver found a mistake in the Tally PO itself. Accounts upload a corrected Tally PO; it then goes back to the buyer for the terms pages.',
+  buyer_terms: 'Accounts uploaded the Tally PO. The buyer adds the terms pages; saving them sends the PO for approval.',
   draft: 'Being prepared — not sent for approval yet.',
   in_approval: 'Sent for approval — not an order until its final approval is given.',
   approved: 'Approved - Accounts must click Move to GRN before the store can receive it.',

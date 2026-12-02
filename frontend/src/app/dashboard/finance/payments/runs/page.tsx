@@ -176,7 +176,7 @@ export default function PaymentRunsPage() {
       <FinanceNav />
       <PageHeader
         title="Payment runs"
-        subtitle="Pick the vendor bills due by a date, get the run approved (Finance approver, then a Partner) and pay them in one go — one voucher per vendor plus a bank upload file."
+        subtitle="Pick the vendor bills due by a date, get the run approved (Finance approver, then a Director) and pay them in one go — one voucher per vendor plus a bank upload file."
         actions={<div style={{ display: 'flex', gap: 8 }}>
           {!showForm && can('accounts', 'payment_runs', 'create') && <button style={primaryBtnStyle} onClick={() => { setShowForm(true); setFormError(null) }}>+ New payment run</button>}
           <button style={secondaryBtnStyle} onClick={() => router.push('/dashboard/finance/payments')}>← Back</button>
@@ -374,7 +374,7 @@ export default function PaymentRunsPage() {
         title={`Leave ${excludeLine?.line.invoice_number || 'the bill'} out of the run?`}
         subtitle={excludeLine ? `${excludeLine.line.vendor_name} · ${inr(excludeLine.line.amount)}` : ''}
         message="The bill stays due and can be paid in a later run. The reason is kept on the run for the approver."
-        placeholder="e.g. quality complaint open, hold per Partner"
+        placeholder="e.g. quality complaint open, hold per Director"
         confirmLabel="Leave out"
         requireValue
         onConfirm={(reason: string) => {

@@ -96,7 +96,7 @@ export default function NewSafetyIncidentPage() {
   return (
     <div>
       <FormPage nav={<HrNav />} tour="hr-safety-new-form" icon="alert" iconColor="#DC2626" title="Report an incident"
-        subtitle="Report every accident, near miss, dangerous occurrence and first-aid case as soon as the area is safe. The plant head and the EHS team are alerted; a high or fatal incident also alerts the Partners."
+        subtitle="Report every accident, near miss, dangerous occurrence and first-aid case as soon as the area is safe. The plant head and the EHS team are alerted; a high or fatal incident also alerts the Directors."
         onBack={back} backTour="hr-safety-new-back"
         footer={<>
           <button type="button" style={sheetBtn('secondary', SHEET.INK, saving)} disabled={saving} onClick={back}>Cancel</button>

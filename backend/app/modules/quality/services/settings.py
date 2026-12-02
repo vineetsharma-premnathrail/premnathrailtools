@@ -58,7 +58,7 @@ QUALITY_SETTING_SPECS: dict[str, dict] = {
     "vendor_watch_below": {"group": "thresholds", "label": "Vendor 'On watch' below score", "type": "float", "default": 90, "min": 0, "max": 100,
                            "help": "A vendor whose monthly score falls below this goes On watch: tightened sampling on its lots, a vendor CAPA, and an alert to Purchase + Quality heads."},
     "vendor_block_below": {"group": "thresholds", "label": "Vendor 'Blocked' below score", "type": "float", "default": 75, "min": 0, "max": 100,
-                           "help": "Below this the vendor is proposed for Blocked — a Partner approves; a Blocked vendor gets no new PO lines and no lot acceptance for that item."},
+                           "help": "Below this the vendor is proposed for Blocked — a Director approves; a Blocked vendor gets no new PO lines and no lot acceptance for that item."},
     "vendor_weight_quality": {"group": "thresholds", "label": "Vendor rating weight — quality (%)", "type": "float", "default": 60, "min": 0, "max": 100},
     "vendor_weight_delivery": {"group": "thresholds", "label": "Vendor rating weight — delivery (%)", "type": "float", "default": 30, "min": 0, "max": 100},
     "vendor_weight_ncr": {"group": "thresholds", "label": "Vendor rating weight — NCR severity (%)", "type": "float", "default": 10, "min": 0, "max": 100},

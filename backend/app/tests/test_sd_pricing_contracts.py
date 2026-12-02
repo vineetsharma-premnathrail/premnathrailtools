@@ -199,7 +199,7 @@ def _approve(client, db, admin, c):
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "pending_approval"
     req = engine.latest_request(db, "erp_service_contract", c["id"])
-    assert list(dict.fromkeys(s.stage_name for s in req.steps)) == ["Service contract approvers", "Partner (final approval)"]
+    assert list(dict.fromkeys(s.stage_name for s in req.steps)) == ["Service contract approvers", "Director (final approval)"]
     engine.decide(db, req.id, approver, "approve")
     engine.decide(db, req.id, partner, "approve")
     db.commit()

@@ -11,8 +11,8 @@ from app.core.notification_events import register_direct, register_event
 
 # ── Company Info ─────────────────────────────────────────────────────────────
 register_event(
-    "organization", "partners_changed", "Partners changed",
-    "someone is added to or removed from the company's Partners (the top approval level)",
+    "organization", "partners_changed", "Directors changed",
+    "someone is added to or removed from the company's Directors (the top approval level)",
     ("info", "partners", "view"), default_channels=("bell", "teams"), kind="info",
 )
 register_event(

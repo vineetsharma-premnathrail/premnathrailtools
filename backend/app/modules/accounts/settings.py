@@ -18,7 +18,7 @@ ACCOUNTS_SETTING_GROUPS = {
 _SPECS = [
     SettingSpec("receipt_writeoff_approval_limit", "settlement", "Write-off approval limit (₹)", "decimal", 1000, min=0,
                 help="A customer receipt whose deductions (LD, penalty, short payment, rounding, other) add up to MORE "
-                     "than this waits for approval (Finance approver, then a Partner) before it is posted. Bank charges "
+                     "than this waits for approval (Finance approver, then a Director) before it is posted. Bank charges "
                      "and deductions up to the limit post at once. 0 = every receipt with a deduction needs approval."),
     SettingSpec("small_difference_tolerance", "settlement", "Small-difference tolerance (₹)", "decimal", 10, min=0, max=1000,
                 help="A standalone write-off (no cash) of a residual up to this amount may be posted by any Finance user "

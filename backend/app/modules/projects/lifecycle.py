@@ -103,7 +103,7 @@ def set_stage(db: Session, project: PmProject, stage: str, user: User, reason: s
         if not (wf.is_admin(user) or bool(getattr(user, "is_partner", False))):
             raise HTTPException(
                 status_code=403,
-                detail=f"Only an admin or a Partner can move {project.project_code} back from {stage_label(old)} to "
+                detail=f"Only an admin or a Director can move {project.project_code} back from {stage_label(old)} to "
                        f"{stage_label(stage)}. Ask one of them, or move the project forward instead.",
             )
         if not reason:

@@ -58,7 +58,7 @@ export default function CreditPage() {
         subtitle="Credit exposure = open invoices + delivered-not-billed + open order value − unapplied receipts, against the CRM credit limit. Over the limit, or an invoice overdue beyond its credit days, puts SO confirmation and dispatch on hold." />
       <OutstandingSubNav />
       <InfoBanner>
-        A hold is lifted only by a <b>credit release</b> approved by a Finance approver (Approvals inbox; a Partner too for a large excess).
+        A hold is lifted only by a <b>credit release</b> approved by a Finance approver (Approvals inbox; a Director too for a large excess).
         Disputed amounts never count as overdue. Dispatch follows Finance › Settings › Credit check at dispatch.
       </InfoBanner>
       <ErrorBanner error={error} />

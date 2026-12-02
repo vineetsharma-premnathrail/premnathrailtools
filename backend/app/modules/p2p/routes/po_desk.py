@@ -4,7 +4,7 @@ Service: p2p/po_desk.py. The URL prefix /p2p/po-desk is internal and kept.
     GET  /p2p/po-desk/queue                                       every vendor sent to Accounts (shared queue), filters + counts
     GET  /p2p/po-desk/handoffs/{id}                               one entry: terms, lines, shared files, POs, reopen request
     GET  /p2p/po-desk/handoffs/{id}/documents/{shared_id}/content a vendor file the buyer shared (opens in the browser)
-    POST /p2p/po-desk/handoffs/{id}/upload-po                     upload the Tally PO (same build as the buyer's Upload PO, vendor fixed)
+    POST /p2p/po-desk/handoffs/{id}/upload-po                     upload the Tally PO (same build as the buyer's Upload PO, vendor fixed); it then waits for the buyer's terms pages
     POST /p2p/po-desk/purchase-orders/{po_id}/move-to-grn         send an approved PO to the store
     POST /p2p/po-desk/purchase-orders/{po_id}/close               short-close a PO (balance written off)
 
@@ -137,9 +137,11 @@ async def desk_upload_po(
     db: Session = Depends(get_db), user: User = Depends(_desk("create")),
 ):
     """Upload the Tally PO of one vendor sent to Accounts. The vendor is the hand-off's quote - never picked here (vendor_id /
-    vendor_tier are refused; vendor_quotation_id is accepted only if it is that quote). The PO is built and sent into the normal PO
-    approval exactly as the buyer's Upload PO does; it is flagged so the store receives it only after Move to GRN."""
-    ensure_tab_action(user, "p2p", "purchase_orders", "submit")  # it goes straight into PO approval, like the buyer's Upload PO
+    vendor_tier are refused; vendor_quotation_id is accepted only if it is that quote). The PO is built exactly as the buyer's
+    Upload PO builds it, but it does NOT go for approval (owner, 2026-12-02): it waits for its buyer (waiting_on = buyer_terms), who
+    adds the two terms pages and sends it for approval from 'Add terms pages'. It is flagged so the store receives it only after
+    Move to GRN."""
+    ensure_tab_action(user, "p2p", "purchase_orders", "submit")  # kept (owner): the upload is a submit-level act, as before
     ensure_feature_action(user, "p2p", "purchase_orders", "po_document", "create")
     data = parse_upload_details(details)
     h = po_desk.get_handoff_or_404(db, handoff_id)

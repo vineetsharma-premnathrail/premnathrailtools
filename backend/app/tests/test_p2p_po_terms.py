@@ -1,4 +1,4 @@
-"""PO terms pages + Send to vendor (owner, 2026-12-01): the template from Settings, per-PO edits by the PO's buyer,
+"""PO terms pages + Send to vendor (owner, 2026-12-01): the standard text (not a setting since 2026-12-02), per-PO edits by the PO's buyer,
 who may open them, the merged PDF, and the vendor mail only after the PO's approval (draft shown first)."""
 import io
 
@@ -13,7 +13,8 @@ from app.tests.test_p2p_pr_lines import _h, _line, _po, _release, _rfq, _seq, _w
 API = "/api/v1/p2p/purchase-orders"
 
 
-def _setup(client, db, *, release=True):
+def _setup(client, db, *, release=True, draft=False):
+    """draft=True: the PO is still a draft the buyer works (terms editable); otherwise it is in approval, or released (release=True)."""
     w = _world(client, db)
     v = Vendor(code=f"V-POT-{next(_seq)}", name="Steel House", gst_registration_type="unregistered",
                contacts=[{"name": "Ravi", "designation": None, "phones": [], "emails": ["ravi@steel.example", "sales@steel.example"]}],
@@ -24,24 +25,24 @@ def _setup(client, db, *, release=True):
     rfq = _rfq(db, w, w.a, {l1.id: 10}, f"RFQ-POT-{next(_seq)}")
     rfq.payment_terms = "30 days credit"
     db.commit()
-    po = _po(db, w, w.a, {l1.id: 10}, f"PO/P1/25-26/{next(_seq)}", vendor="Steel House", rfq=rfq)
+    po = _po(db, w, w.a, {l1.id: 10}, f"PO/P1/25-26/{next(_seq)}", vendor="Steel House", rfq=rfq, submit=not draft)
     po = db.get(P2PPurchaseOrder, po.id)
     po.vendor_id = v.id
     po.document_sharepoint_path = "Procurement-media/po.pdf"
     po.document_filename = "po.pdf"
     db.commit()
-    if release:
+    if release and not draft:
         _release(db, w, po)
     return w, db.get(P2PPurchaseOrder, po.id)
 
 
 def test_terms_start_from_the_template_and_the_buyer_edits_them(client, db):
-    w, po = _setup(client, db)
+    w, po = _setup(client, db, draft=True)
     r = client.get(f"{API}/{po.id}/terms", headers=_h(w.a))
     assert r.status_code == 200, r.text
     f = {x["key"]: x["value"] for x in r.json()["fields"]}
     assert f["taxes"] == "As Applicable" and f["payment_terms"] == "30 days credit" and "Original tax invoice" in f["documents"]
-    assert [s["key"] for s in r.json()["sections"]] == ["force_majeure", "cancellation", "acceptance", "general_terms"]
+    assert [s["key"] for s in r.json()["sections"]] == ["test_certificates", "force_majeure", "cancellation", "acceptance", "general_terms"]
 
     r = client.put(f"{API}/{po.id}/terms", headers=_h(w.a), json={"fields": {"freight": "Paid by vendor", "bogus": "x"},
                                                                   "sections": {"acceptance": "Sign and return in 3 days."}})
@@ -67,7 +68,7 @@ def test_only_the_po_buyer_head_or_accounts_open_the_terms(client, db):
 def test_vendor_mail_draft_then_send_after_approval(client, db, monkeypatch):
     sent = {}
 
-    async def fake_pdf(_db, _po, _user):
+    async def fake_pdf(_db, _po, _user, strict=False):
         return b"%PDF-1.4 merged"
 
     async def fake_send(sender, to, cc, subject, body, filename, pdf):

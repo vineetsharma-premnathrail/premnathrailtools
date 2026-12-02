@@ -65,6 +65,20 @@ PO_KEY = "p2p.purchase_order"
 PR_ENTITY = "p2p_request"
 PO_ENTITY = "p2p_purchase_order"
 
+# Why an approver returns a PO (owner, 2026-12-02). Picked in the Return dialog; the engine refuses a return without one.
+# PO mistake: the Tally PO itself is wrong -> Accounts upload a corrected one, then the buyer re-checks the terms pages.
+# PR mistake: the requisition side is wrong -> no re-upload; the buyer fixes / adjusts and sends the same Tally PO again.
+PO_RETURN_REASONS: dict[str, tuple[str, str]] = {
+    "po_mistake": (
+        "PO mistake - Accounts upload a corrected Tally PO",
+        "The Tally PO itself is wrong (price, quantity, vendor or PO number). It goes back to Accounts to upload a corrected "
+        "Tally PO, then to the buyer to check the terms pages, and approval starts again."),
+    "pr_mistake": (
+        "PR mistake - the buyer fixes and resubmits, same Tally PO",
+        "The requisition side is wrong (for example the Project Head). The Tally PO stays as it is; once the requisition is fixed "
+        "the buyer may adjust the terms pages and sends the PO for approval again."),
+}
+
 
 # ── Background work from inside on_decided ───────────────────────────────
 
@@ -304,14 +318,42 @@ def _split_po_decided(db: Session, req: ApprovalRequest, outcome: str, actor: Us
     else:
         po.status = "draft"
         what = "returned the PO for changes" if outcome == "returned" else "withdrew the PO from approval"
-        _write_audit(db, pr.id, "po_returned", actor, summary=f"{who} {what} ('{po.po_number}', {pr.p2p_number}).{note}")
+        reason = getattr(req, "return_reason", None) if outcome == "returned" else None
+        why = f" [{engine.return_reason_label(engine.get_type(PO_KEY), reason)}]" if reason else ""
+        _write_audit(db, pr.id, "po_returned", actor, summary=f"{who} {what} ('{po.po_number}', {pr.p2p_number}).{why}{note}")
+        _route_accounts_po_back(db, pr, po, actor, reason)
     db.flush()
     po_split.rollup_pr_status(db, pr, actor.id, force=True)
     _after_po_decision_desk(db, po, outcome)
     from app.modules.p2p import notify as p2p_notify
     p2p_notify.po_decided(db, _AfterDecisionTasks(), pr, po, actor, outcome, comment, req.requester_id)
     if outcome != "approved":
-        _tell_po_buyer_and_requester(db, pr, po, actor, outcome, comment)
+        _tell_po_buyer_and_requester(db, pr, po, actor, outcome, comment,
+                                     reason=getattr(req, "return_reason", None) if outcome == "returned" else None)
+
+
+def _route_accounts_po_back(db: Session, pr: P2PRequest, po: P2PPurchaseOrder, actor: User, reason: str | None) -> None:
+    """A PO Accounts uploaded came back (returned or withdrawn): where does it wait now?
+    po_mistake -> Accounts upload a corrected Tally PO (waiting_on = accounts_reupload); a PR mistake, a withdrawal or a return
+    with no reason -> the buyer, with the terms pages editable again (buyer_terms). The terms were submitted once: that is
+    cleared, the buyer submits them again. A PO the buyer uploaded himself (older RFQs) keeps no waiting state - the reason is
+    only recorded."""
+    # Any PO: what was frozen at submission is no longer in force once the PO is back with its buyer (it is frozen again at the next submit).
+    po.terms_submitted_at = None
+    po.terms_submitted_by_id = None
+    if not po.store_release_required:
+        return
+    po.waiting_on = "accounts_reupload" if reason == "po_mistake" else "buyer_terms"
+
+
+def _desk_handoff_of(db: Session, po: P2PPurchaseOrder):
+    from app.modules.p2p.models.rfq_handoff import RFQVendorHandoff
+
+    if not po.rfq_id or not po.vendor_quotation_id:
+        return None
+    return (db.query(RFQVendorHandoff)
+            .filter(RFQVendorHandoff.rfq_id == po.rfq_id, RFQVendorHandoff.vendor_quotation_id == po.vendor_quotation_id,
+                    RFQVendorHandoff.withdrawn_at.is_(None)).first())
 
 
 def _after_po_decision_desk(db: Session, po: P2PPurchaseOrder, outcome: str) -> None:
@@ -342,23 +384,56 @@ def _after_po_decision_desk(db: Session, po: P2PPurchaseOrder, outcome: str) -> 
 
 
 def _tell_po_buyer_and_requester(db: Session, pr: P2PRequest, po: P2PPurchaseOrder, actor: User,
-                                 outcome: str, comment: str | None) -> None:
-    """A PO rejected / returned: its buyer (the RFQ's buyer, else whoever uploaded it) and the
-    requester get a bell with the reason — the generic decision notice carries no reason and
-    skips the requester. Bell only, never Teams."""
+                                 outcome: str, comment: str | None, reason: str | None = None) -> None:
+    """A PO rejected / returned / withdrawn: its buyer and the requester get a bell with the reason - the generic decision
+    notice carries no reason and skips the requester. Bell only, never Teams, except the one assignment below.
+
+    A PO Accounts uploaded (store_release_required): the buyer is the RFQ's buyer (never the Accounts uploader).
+      * PO mistake: the Accounts users (and the uploader) get the assignment 'upload a corrected Tally PO'
+        (p2p_po_desk_reupload); the buyer and the requester are told it is with Accounts.
+      * PR mistake / withdrawn / no reason: it is back with the buyer, terms pages editable again.
+    Any other PO (older RFQs, the buyer uploaded it): the buyer, the requester and whoever made it, as before."""
+    from app.modules.p2p import po_terms, rfq_handoff
     from app.modules.p2p.models.rfq import RFQ
     from app.utils.notifications import notify_user
 
+    accounts_po = bool(po.store_release_required)
     rfq = db.get(RFQ, po.rfq_id) if po.rfq_id else None
-    buyer_id = (rfq.buyer_id if rfq else None) or po.created_by_id
+    buyer_id = po_terms.po_buyer_id(db, po) if accounts_po else ((rfq.buyer_id if rfq else None) or po.created_by_id)
     who = actor.name or actor.email
+    reason_label = engine.return_reason_label(engine.get_type(PO_KEY), reason)
+    why = (f" Reason: {reason_label}." if reason_label else "") + (f" Comment: {comment}" if comment else "")
     if outcome == "rejected":
         what, nxt = "rejected", "It is cancelled; its quantity is back with the buyer to upload a PO again or pick another vendor."
-    else:
-        what, nxt = "returned for changes", "It is back in draft with its buyer."
-    why = f" Reason: {comment}" if comment else ""
-    # The buyer, the requester and whoever uploaded the PO (the Accounts user, for a PO Accounts made).
-    for uid in {buyer_id, pr.requested_by_id, po.created_by_id} - {None, actor.id}:
+    elif outcome == "returned":
+        what = "returned for changes"
+        if not accounts_po:
+            nxt = "It is back in draft with its buyer."
+        elif reason == "po_mistake":
+            nxt = "The Tally PO itself is wrong: Accounts will upload a corrected Tally PO, then the buyer checks the terms pages again and sends it for approval."
+        else:
+            nxt = ("It is back with the buyer: the Tally PO stays, the terms pages can be changed again, and the buyer sends it for approval "
+                   "again from 'Add terms pages'.")
+    else:  # withdrawn
+        what = "withdrawn from approval"
+        nxt = ("It is back with the buyer: the terms pages can be changed again, and the buyer sends it for approval again from 'Add terms pages'."
+               if accounts_po else "It is back in draft with its buyer.")
+    asked = set()
+    if accounts_po and outcome != "rejected" and reason == "po_mistake":
+        handoff = _desk_handoff_of(db, po)
+        asked = {*rfq_handoff.po_desk_user_ids(db), *({po.document_uploaded_by_id} if po.document_uploaded_by_id else set())} - {None, actor.id}
+        for uid in asked:
+            notify_user(db, uid, title=f"PO {po.po_number} returned - upload a corrected Tally PO",
+                        message=(f"{who} returned PO {po.po_number} ({po.vendor_name or 'vendor'}) of {pr.p2p_number} as a PO mistake.{why} "
+                                 "Correct it in Tally, then open Procurement > Purchase Orders, upload the corrected Tally PO (the PO number stays) "
+                                 "and fix any line price or quantity first if needed."),
+                        notification_type="p2p_po_desk_reupload",
+                        entity_type="po_desk_handoff" if handoff is not None else PO_ENTITY,
+                        entity_id=handoff.id if handoff is not None else po.id)
+    # The buyer, the requester and whoever uploaded the PO (an Accounts PO's uploader only when it is rejected - a return goes to
+    # the buyer, or to Accounts through the assignment above).
+    people = {buyer_id, pr.requested_by_id} | (set() if accounts_po and outcome != "rejected" else {po.created_by_id})
+    for uid in people - {None, actor.id} - asked:
         notify_user(db, uid, title=f"PO {po.po_number} {what}",
                     message=f"{who} {what} PO {po.po_number} on {pr.p2p_number}.{why} {nxt}",
                     notification_type="p2p_po_" + ("rejected" if outcome == "rejected" else "returned"),
@@ -386,14 +461,16 @@ register_transaction(TransactionType(
     key=PO_KEY, module_key="p2p", subtab_key="purchase_orders", label="Purchase order",
     entity_type=PO_ENTITY, url="/dashboard/p2p/purchase-orders/{id}",
     description="A purchase order sent for approval (RFQ › PO draft › Submit). Until 2026-10-08: every Settings "
-                "'PO approver (level 1)', then any one Partner.",
+                "'PO approver (level 1)', then any one Director.",
     context_fields=_PO_CONTEXT_FIELDS,
-    default_stages=[StageDef("Partner (final approval)", "partner")],
+    default_stages=[StageDef("Director (final approval)", "partner")],
     # One person can't fill both levels, and the buyer who sends the PO can't
     # approve it themselves (segregation of duties).
     require_permission=False, allow_self_approval=False, distinct_approvers=True,
     # Approver's comment is mandatory (2026-09-30) — it goes on the approval trail.
     comment_required_on_approve=True,
+    # A returned PO says WHY (2026-12-02): PO mistake -> Accounts re-upload; PR mistake -> the buyer fixes and resubmits.
+    return_reasons=PO_RETURN_REASONS,
     on_decided=_po_decided,
 ))
 
@@ -423,7 +500,7 @@ def _stages_from_settings(db: Session, key: str) -> list[StageDef] | None:
         return [StageDef("PR approvers", "specific_users", {"user_ids": ids}, approval_mode="all")] if ids else None
     ids = _legacy_setting_user_ids(db, "po_approvers")
     level1 = [StageDef("PO approvers", "specific_users", {"user_ids": ids}, approval_mode="all")] if ids else []
-    return level1 + [StageDef("Partner (final approval)", "partner")]
+    return level1 + [StageDef("Director (final approval)", "partner")]
 
 
 def seed_workflows(db: Session) -> None:
@@ -658,10 +735,17 @@ def submit_po(db: Session, pr: P2PRequest, po: P2PPurchaseOrder, submitter: User
         title += " — single quotation"
     if risk.get("rate_differs_lines"):
         title += f" — rate differs from award on {risk['rate_differs_lines']} line(s)"
+    # Four-eyes (2026-12-02): whoever made or uploaded the PO (Accounts' upload, the person who created it) can't approve it;
+    # the buyer who submits it is barred as the requester.
+    from app.modules.p2p import po_terms
+    prepared = [i for i in (po.document_uploaded_by_id, po.created_by_id, po_terms.po_buyer_id(db, po)) if i]
+    # Terms pages: what the approvers see is what is frozen now (an Accounts PO froze them at the buyer's Save already).
+    if po.terms_submitted_at is None:
+        po_terms.freeze_terms(db, po, submitter)
     req = engine.submit(
         db, PO_KEY, entity_id=po.id, requester=submitter, title=title, reference=po.po_number,
         amount=po.total_value, context={**_pr_context(pr), **po_risk_context(po, risk)},
-        branch_id=getattr(submitter, "branch_id", None),
+        branch_id=getattr(submitter, "branch_id", None), exclude_user_ids=prepared,
     )
     # Header status = roll-up of every PO (this one now waits for approval). Run after the
     # request exists: a PO without a request would look "released" to the legacy rule.

@@ -70,7 +70,7 @@ register_event(
 )
 register_event(
     "hr", "period_unlocked", "Attendance period unlocked",
-    "a Partner unlocks a locked attendance month (with a reason)", ("attendance", "periods", "view"),
+    "a Director unlocks a locked attendance month (with a reason)", ("attendance", "periods", "view"),
     default_channels=("bell", "teams"), kind="info",
 )
 register_event(

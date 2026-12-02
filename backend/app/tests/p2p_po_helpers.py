@@ -47,7 +47,7 @@ def sharepoint_stub():
     async def _down(_site, _path):
         return PDF, "application/pdf"
 
-    async def _terms(_db, _po, _user):
+    async def _terms(_db, _po, _user, tally_pages=None):
         return b"%TERMS-PAGES"
 
     from app.modules.p2p import po_terms

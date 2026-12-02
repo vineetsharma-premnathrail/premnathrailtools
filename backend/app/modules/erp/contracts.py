@@ -453,7 +453,7 @@ def register() -> None:
         context_fields={"contract_type": {"label": "Contract type", "type": "choice", "choices": list(SERVICE_CONTRACT_TYPES),
                                            "choice_labels": dict(SERVICE_CONTRACT_TYPE_LABELS)}},
         default_stages=[StageDef("Service contract approvers", "permission", {"permission": "erp:service_contracts:approve"}),
-                        StageDef("Partner (final approval)", "partner")],
+                        StageDef("Director (final approval)", "partner")],
         distinct_approvers=True,
         on_decided=_decided,
     ))

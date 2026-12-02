@@ -66,14 +66,14 @@ register_transaction(TransactionType(
     entity_type=ET_CREDIT_RELEASE, url="/dashboard/finance/outstanding/credit",
     description="A sales order confirmation or a dispatch stopped by the credit check (over the credit limit, or "
                 "invoices overdue beyond the customer's credit days) goes ahead only once a Finance approver releases "
-                "it — and a Partner as well when the excess is large. The requester can't approve their own request.",
+                "it — and a Director as well when the excess is large. The requester can't approve their own request.",
     context_fields={"checkpoint": {"label": "Checkpoint", "type": "choice", "choices": list(CREDIT_CHECKPOINTS),
                                    "choice_labels": dict(CREDIT_CHECKPOINTS)},
                     "excess_amount": {"label": "Excess over limit / overdue (₹)", "type": "number"},
                     "max_days_overdue": {"label": "Oldest overdue (days)", "type": "number"}},
     default_stages=[
         StageDef("Finance approver", "permission", {"permission": f"{MODULE}:credit_management:approve"}, approval_mode="any"),
-        StageDef("Partner (large excess)", "partner",
+        StageDef("Director (large excess)", "partner",
                  conditions=[{"field": "excess_amount", "op": "gt", "value": PARTNER_THRESHOLD}]),
     ],
     on_decided=_credit_release_decided, require_permission=True, allow_self_approval=False, distinct_approvers=False,

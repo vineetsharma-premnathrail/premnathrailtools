@@ -140,7 +140,7 @@ def require_decision(project: PmProject, user: User, action: str) -> None:
     if not can_decide(project, user):
         raise HTTPException(
             status_code=403,
-            detail=f"Only the project manager of {project.project_code}, a Partner, a Director or someone with 'Project Management › "
+            detail=f"Only the project manager of {project.project_code}, a Director, a Senior manager or someone with 'Project Management › "
                    f"All Projects › Create' can {action}. A portal admin does not decide just because they are admin — "
                    "an admin can give someone that right in Organization › Role & Permissions.",
         )
@@ -150,7 +150,7 @@ def require_management(user: User, action: str) -> None:
     if not is_management(user):
         raise HTTPException(
             status_code=403,
-            detail=f"Only authorised management can {action}: Partners, Directors, or users an admin has granted "
+            detail=f"Only authorised management can {action}: Directors, Senior managers, or users an admin has granted "
                    f"'Project Management › All Projects › Create' in Users › Permission Matrix.",
         )
 

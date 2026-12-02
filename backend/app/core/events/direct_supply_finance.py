@@ -87,9 +87,19 @@ register_direct(
     "a buyer sends an RFQ's selected vendor to Accounts to make and upload the PO", default_channels=BELL_TEAMS, kind="assignment",
 )
 register_direct(
-    "p2p", "p2p_po_desk_uploaded", "PO uploaded by Accounts", "The RFQ buyer and the buyer who sent the vendor to Accounts",
-    "Accounts uploads the Tally PO of a vendor the buyer sent to Accounts (the PO goes into approval)",
-    default_channels=("bell", "email", "teams"), kind="info",
+    "p2p", "p2p_po_desk_uploaded", "PO uploaded - add the terms pages", "The PO's buyer (the RFQ buyer or whoever sent the vendor to Accounts); a copy to anyone else who sent the vendor",
+    "Accounts uploads the Tally PO, or a corrected one after a return; the PO then waits for the buyer to add the terms pages and send it for approval",
+    default_channels=("bell", "email", "teams"), kind="assignment",
+)
+register_direct(
+    "p2p", "p2p_po_terms_waiting_head", "PO waiting for its terms pages - no buyer on the RFQ", "The Purchase head",
+    "Accounts uploads a Tally PO and its RFQ has no buyer on record, so nobody was asked to add the terms pages",
+    default_channels=BELL_TEAMS, kind="assignment",
+)
+register_direct(
+    "p2p", "p2p_po_desk_reupload", "PO returned - upload a corrected Tally PO", "The Accounts users and the person who uploaded the PO",
+    "an approver returns a PO as a PO mistake: the Tally PO itself is wrong and Accounts must upload a corrected one",
+    default_channels=BELL_TEAMS, kind="assignment",
 )
 register_direct(
     "p2p", "p2p_po_desk_po_ready", "PO approved - send it to the store", "The Accounts users",
@@ -108,7 +118,7 @@ register_direct(
     "a request to take a vendor back from Accounts is approved or rejected", default_channels=BELL, kind="info",
 )
 register_direct(
-    "p2p", "p2p_po_cancelled_after_approval", "Approved PO cancelled (vendor taken back)", "Every active Partner",
+    "p2p", "p2p_po_cancelled_after_approval", "Approved PO cancelled (vendor taken back)", "Every active Director",
     "an approved RFQ reopen cancels a purchase order that had all its approvals", default_channels=BELL, kind="info",
 )
 register_direct(
@@ -118,8 +128,8 @@ register_direct(
 
 # ── Procurement: purchase order approval and receiving ──────────────────────
 register_direct(
-    "p2p", "p2p_po_approval_pending", "Purchase order awaiting final approval", "Every Partner except the one who acted",
-    "the PO approvers have approved and the purchase order needs one Partner's final approval",
+    "p2p", "p2p_po_approval_pending", "Purchase order awaiting final approval", "Every Director except the one who acted",
+    "the PO approvers have approved and the purchase order needs one Director's final approval",
     default_channels=BELL_TEAMS, kind="approval",
 )
 register_direct(

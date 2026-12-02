@@ -308,7 +308,7 @@ def _to_response(db: Session, pr: P2PRequest, *, include_po: bool = False, user:
     if pr.approval_scheme == SETTINGS_SCHEME:
         # Level 1: the Settings PO approvers (snapshotted when the PO goes for
         # approval); level 2: any one Partner.
-        resp.po_approval_role_labels = ["PO Approver"] * len(pr.po_approvers) + ["Partner (any one)"]
+        resp.po_approval_role_labels = ["PO Approver"] * len(pr.po_approvers) + ["Director (any one)"]
         partners = [{"id": u.id, "name": u.name or u.email} for u in active_partners(db)]
         resp.po_approval_panel = [
             {
@@ -319,7 +319,7 @@ def _to_response(db: Session, pr: P2PRequest, *, include_po: bool = False, user:
             }
             for a in pr.po_approvers
         ] + [{
-            "role": "partner", "role_label": "Partner (any one)", "people": partners,
+            "role": "partner", "role_label": "Director (any one)", "people": partners,
             "approved_at": pr.partner_approved_at.isoformat() if pr.partner_approved_at else None,
             "approved_by_name": pr.partner_approved_by_name, "comment": pr.partner_comment,
         }]
@@ -338,7 +338,7 @@ def _to_response(db: Session, pr: P2PRequest, *, include_po: bool = False, user:
         ]
         directors = [{"id": u.id, "name": u.name or u.email} for u in db.query(User).filter(User.is_active == True, User.is_director == True).all()]  # noqa: E712
         resp.po_approval_panel = picked + [{
-            "role": "director", "role_label": "Director", "people": directors,
+            "role": "director", "role_label": "Senior manager", "people": directors,
             "approved_at": pr.director_po_approved_at.isoformat() if pr.director_po_approved_at else None,
             "approved_by_name": pr.director_po_approved_by_name, "comment": pr.director_po_comment,
         }]

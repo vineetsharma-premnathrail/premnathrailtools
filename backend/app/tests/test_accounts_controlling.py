@@ -59,7 +59,7 @@ def test_completed_or_closed_order_blocks_postings_but_reversal_still_works(co):
         _jv(co, date(2026, 7, 2), "5220", "1121", 10, dr={"internal_order_id": co["io"].id})
     co["io"].status = "closed"
     db.commit()
-    with pytest.raises(ValueError, match="Partner"):
+    with pytest.raises(ValueError, match="Director"):
         _jv(co, date(2026, 7, 2), "5220", "1121", 10, dr={"internal_order_id": co["io"].id})
     rev = service.reverse_journal_entry(db, journal_entry_id=entry.id, reason="wrong order", reversed_by_id=co["checker"].id,
                                         reversal_date=date(2026, 7, 3))

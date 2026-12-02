@@ -191,7 +191,7 @@ export default function QualitySettingsPage() {
 
       <Section title="Quality roles" style={{ marginBottom: 16 }}>
         <p style={{ fontSize: 12, color: TEXT.muted, margin: 0 }}>
-          Roles are Permission Matrix sets. Decisions on lots, checklist approval and these settings need the role explicitly (admins always pass). Partner approval comes from Company Info → Partners; Design and Purchase approvals from module access.
+          Roles are Permission Matrix sets. Decisions on lots, checklist approval and these settings need the role explicitly (admins always pass). Director approval comes from Company Info → Directors; Design and Purchase approvals from module access.
         </p>
         {user?.role === 'admin' && (
           <div><button type="button" style={primaryBtnStyle} onClick={() => { setSheetError(''); setGranting(true) }}>+ Grant role</button></div>

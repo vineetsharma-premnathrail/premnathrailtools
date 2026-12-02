@@ -56,7 +56,7 @@ export default function StageControl({ project, canMove, onChanged }: { project:
           <>
             <Select aria-label="Set the project stage" style={{ ...inputStyle, width: 210 }} value={current} disabled={busy} onChange={(e) => pick(e.target.value)}>
               {LIFECYCLE_ORDER.map((k, i) => (
-                <option key={k} value={k} disabled={i < idx && !mayMoveBack}>{LIFECYCLE_LABELS[k]}{i < idx && !mayMoveBack ? ' (admin / Partner only)' : ''}</option>
+                <option key={k} value={k} disabled={i < idx && !mayMoveBack}>{LIFECYCLE_LABELS[k]}{i < idx && !mayMoveBack ? ' (admin / Director only)' : ''}</option>
               ))}
             </Select>
             {next && <button type="button" disabled={busy} onClick={() => move(next)} style={actionBtn('primary', busy)}>{busy ? 'Moving…' : `Move to ${LIFECYCLE_LABELS[next]}`}</button>}

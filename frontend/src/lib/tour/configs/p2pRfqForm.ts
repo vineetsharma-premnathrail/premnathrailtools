@@ -40,13 +40,6 @@ const config: TourConfig = {
       why: 'Defaults to today plus the quote window in Procurement › Settings. It cannot be in the past.',
     },
     {
-      target: 'rfq-late-delivery-clause',
-      title: 'Late Delivery Clause',
-      purpose: 'The penalty for late supply. It is sent in the RFQ email so vendors quote knowing it, and printed on this RFQ\'s PO after the company terms.',
-      required: true,
-      validExample: '0.5% of the order value per week of delay, max 10%',
-    },
-    {
       target: 'rfq-invite-note',
       title: 'Note to vendors',
       purpose: 'An optional message added to the RFQ email — urgency, site, special conditions.',
@@ -63,7 +56,12 @@ const config: TourConfig = {
       target: 'rfq-new-copy',
       title: 'Copy people',
       purpose: 'Optional. People of any department who should know about this RFQ. When it is sent they get a notification (bell, email and Teams) and can open it to read; they never approve anything.',
-      after: 'The vendors’ email never lists them. You can change the list later from the RFQ page.',
+      after: 'The vendors’ email never lists them.',
+    },
+    {
+      target: 'rfq-new-save-draft',
+      title: 'Save draft',
+      purpose: 'Keeps the RFQ unsent: no email goes out and nothing is locked. Raise RFQ on the same requisition (or Continue & send on the draft) opens it again with everything filled in.',
     },
     {
       target: 'rfq-new-save',

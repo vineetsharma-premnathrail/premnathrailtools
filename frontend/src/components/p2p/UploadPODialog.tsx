@@ -384,7 +384,7 @@ export default function UploadPODialog({ rfq, pr, onClose, onUploaded }: {
               </div>
             )}
             <p style={{ ...sheetHint, fontWeight: 600, color: SHEET.INK }}>PO value (incl. tax): ₹{total.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
-            <p style={sheetHint}>Lower a quantity to order less than is left; the rest stays to order on another PO. Un-tick a line to leave it off this PO. The grey figure in a price box is the vendor&apos;s quoted rate, for reference only: type the price on the Tally PO. The PO number is generated; the Tally PO number is kept on it. The PO goes to the PO approvers, then a Partner.</p>
+            <p style={sheetHint}>Lower a quantity to order less than is left; the rest stays to order on another PO. Un-tick a line to leave it off this PO. The grey figure in a price box is the vendor&apos;s quoted rate, for reference only: type the price on the Tally PO. The PO number is generated; the Tally PO number is kept on it. The PO goes to the PO approvers, then a Director.</p>
           </SheetSection>
         </div>
       </div>

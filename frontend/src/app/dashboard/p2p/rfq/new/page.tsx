@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { useRequireApp } from '@/hooks/useAuth'
 import { useCan } from '@/lib/permissions'
 import { p2pApi, rfqApi, vendorsApi } from '@/lib/api'
-import { P2PRequest, MyLineRow, ProcurementVendor, VendorItemMatch } from '@/types'
+import { P2PRequest, MyLineRow, ProcurementVendor, VendorItemMatch, RFQ } from '@/types'
 import SearchableSelect from '@/components/erp/SearchableSelect'
 import { FormPage, SheetColumns, SheetSection, SheetIcon, Optional, Req, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
 import DateField from '@/components/erp/DateField'
@@ -49,6 +49,7 @@ export default function NewRfqPage() {
   const [prLoadError, setPrLoadError] = useState('')
   const [unticked, setUnticked] = useState<number[]>([])  // lines the buyer took off this RFQ (all ready lines start ticked)
   const [prId, setPrId] = useState('')
+  const [reloadKey, setReloadKey] = useState(0)  // bumped by the error dialog's Refresh: re-reads the requisition and its lines
   useEffect(() => { if (linkedPrId) setPrId(String(linkedPrId)) }, [linkedPrId])
 
   const [vendorMaster, setVendorMaster] = useState<ProcurementVendor[]>([])
@@ -61,7 +62,6 @@ export default function NewRfqPage() {
   const dueDateTouched = useRef(false)  // the buyer's own date wins over the settings default
 
   const [singleQuotationReason, setSingleQuotationReason] = useState('')
-  const [lateDeliveryClause, setLateDeliveryClause] = useState('')
   const [inviteMessage, setInviteMessage] = useState('')
   const [requiresTechnicalEvaluation] = useState(false)
   // Copy (2026-11-26): people told about this RFQ for their information when it is sent; they may open it read-only.
@@ -74,13 +74,13 @@ export default function NewRfqPage() {
   // form, and until the settings default quote date is in (else an untouched form looks changed).
   const [settingsReady, setSettingsReady] = useState(false)
   const draft = useFormDraft(initialPrId || !settingsReady ? null : 'p2p-rfq-new',
-    { prId, pickedIds, unticked, quoteDueDate, singleQuotationReason, lateDeliveryClause, inviteMessage, notifyIds },
+    { prId, pickedIds, unticked, quoteDueDate, singleQuotationReason, inviteMessage, notifyIds },
     (d) => {
       setNotifyIds(Array.isArray(d.notifyIds) ? d.notifyIds : [])
       setPrId(d.prId || ''); setPickedIds(Array.isArray(d.pickedIds) ? d.pickedIds : [])
       setUnticked(Array.isArray(d.unticked) ? d.unticked : [])
       if (d.quoteDueDate) { dueDateTouched.current = true; setQuoteDueDate(d.quoteDueDate) }
-      setSingleQuotationReason(d.singleQuotationReason || ''); setLateDeliveryClause(d.lateDeliveryClause || ''); setInviteMessage(d.inviteMessage || '')
+      setSingleQuotationReason(d.singleQuotationReason || ''); setInviteMessage(d.inviteMessage || '')
     })
 
   useEffect(() => {
@@ -130,7 +130,37 @@ export default function NewRfqPage() {
       if (!cancelled) { setSelectedPr(null); setLineRows(null); setPrLoadError(extractErrorMessages(err, 'The requisition could not be opened. Check that it still exists and that you have access to it.').join(' ')) }
     }).finally(() => { if (!cancelled) setLoadingPr(false) })
     return () => { cancelled = true }
-  }, [isAuthorized, prId, holdsMyLines])
+  }, [isAuthorized, prId, holdsMyLines, reloadKey])
+
+  // A draft RFQ this buyer saved on this requisition (Save draft, owner 2026-12-02): its lines, vendors, dates and
+  // notes come back into the form, once per requisition. Sending it then locks that same draft (the server reuses it).
+  const draftLoadedFor = useRef<string>('')
+  const [savedDraftNo, setSavedDraftNo] = useState('')
+  useEffect(() => {
+    const pr = selectedPr
+    if (!pr || !user?.id || draftLoadedFor.current === String(pr.id)) return
+    draftLoadedFor.current = String(pr.id)
+    let cancelled = false
+    rfqApi.list({ p2p_request_id: pr.id }).then(async (list: RFQ[]) => {
+      const mine = list.find((r) => r.status === 'draft' && (r.buyer_id ?? r.created_by_id) === user.id)
+      if (!mine || cancelled) return
+      const inv = await rfqInvitesApi.list(mine.id).catch(() => null)
+      if (cancelled) return
+      const onDraft = new Set((mine.items || []).filter((i) => !i.withdrawn_at).map((i) => i.pr_item_id))
+      if (onDraft.size) {
+        setUnticked(pr.items.filter((it) => !onDraft.has(it.id)).map((it) => it.id))
+      }
+      if (inv) {
+        setPickedIds(inv.invites.map((x) => x.vendor_id))
+        if (inv.quote_due_date) { dueDateTouched.current = true; setQuoteDueDate(inv.quote_due_date.slice(0, 10)) }
+        setInviteMessage(inv.invite_message || '')
+      }
+      setSingleQuotationReason(mine.single_quotation_reason || '')
+      setNotifyIds((mine.notify_people || []).map((x) => x.user_id))
+      setSavedDraftNo(mine.rfq_number)
+    }).catch(() => {})
+    return () => { cancelled = true }
+  }, [selectedPr, user?.id])
 
   // Vendors whose catalog lists this PR's items — most items, then cheapest total first.
   useEffect(() => {
@@ -206,7 +236,6 @@ export default function NewRfqPage() {
     if (missingEmail.length) return `No email in the vendor master for ${missingEmail.map((v) => v.name).join(', ')} — add it under Procurement › Vendors, or remove ${missingEmail.length === 1 ? 'that vendor' : 'those vendors'} from this RFQ.`
     if (!quoteDueDate) return 'Set the Quote by date — the last day vendors can send their quotation.'
     if (quoteDueDate < isoDate(new Date())) return 'The Quote by date is in the past — pick today or a later date.'
-    if (!lateDeliveryClause.trim()) return 'Late delivery clause is required — write the penalty for late supply. It goes out in the RFQ email and is printed on the PO.'
     if (limitedQuotation && !singleQuotationReason.trim()) return `Only ${picked.length} vendor${picked.length === 1 ? '' : 's'} picked — Procurement › Settings asks for at least ${minVendors}. Add more vendors, or write the reason for a limited quotation.`
     return null
   }
@@ -225,7 +254,6 @@ export default function NewRfqPage() {
       await rfqApi.update(rfq.id, {
         single_quotation_reason: reason || null,
         comments: reason || null,
-        late_delivery_clause: lateDeliveryClause.trim(),
       })
       await rfqInvitesApi.set(rfq.id, {
         vendor_ids: picked.map((v) => v.id),
@@ -243,6 +271,65 @@ export default function NewRfqPage() {
     }
   }
 
+  // Save draft (owner, 2026-12-02): keeps the RFQ unsent - no email, not locked. Only the requisition and at least one
+  // line are needed; vendors and the quote-by date are kept when given. Raise RFQ on the same requisition opens it again.
+  // A send whose reply was lost (network / server hiccup) may already have made the RFQ: the error then names it.
+  // The dialog opens that RFQ, else re-reads the requisition so the lines show where they stand now.
+  const errorRfqNo = ((Array.isArray(error) ? error.join(' ') : error).match(/\bRFQ-\d{4}-\d+\b/) || [])[0] || ''
+  const refreshAfterError = async () => {
+    const no = errorRfqNo
+    setError('')
+    if (no && prId) {
+      const hit = await rfqApi.list({ p2p_request_id: Number(prId) }).then((l: RFQ[]) => l.find((r) => r.rfq_number === no)).catch(() => undefined)
+      if (hit) { draft.clear(); router.push(recordPath('/dashboard/p2p/rfq', hit)); return }
+    }
+    setReloadKey((k) => k + 1)
+  }
+
+  const saveDraft = async () => {
+    setError('')
+    if (!prId) { setError('Select the Purchase Requisition this RFQ is for, then save the draft.'); return }
+    if (loadingPr || !selectedPr) { setError('The requisition is still loading. Wait a moment and save again.'); return }
+    if (!chosenLines.length) { setError('Tick at least one line, then save the draft.'); return }
+    if (missingEmail.length) { setError(`No email in the vendor master for ${missingEmail.map((v) => v.name).join(', ')} — add it under Procurement › Vendors, or remove ${missingEmail.length === 1 ? 'that vendor' : 'those vendors'}, then save the draft.`); return }
+    setBusy(true)
+    try {
+      const rfq = await rfqApi.create(Number(prId), requiresTechnicalEvaluation, { pr_item_ids: chosenLines.map((l) => l.it.id), notify_user_ids: notifyIds })
+      const reason = limitedQuotation ? singleQuotationReason.trim() : ''
+      await rfqApi.update(rfq.id, { single_quotation_reason: reason || null, comments: reason || null })
+      if (picked.length) {
+        await rfqInvitesApi.set(rfq.id, { vendor_ids: picked.map((v) => v.id), quote_due_date: quoteDueDate || null, invite_message: inviteMessage.trim() || null })
+      }
+      draft.clear()
+      router.push(recordPath('/dashboard/p2p/rfq', rfq))
+    } catch (err) {
+      setError(extractErrorMessages(err, 'The draft could not be saved.'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // Every line of the requisition already has an RFQ (or is not this buyer's to quote): no form, just the reason (owner, 2026-12-01).
+  if (selectedPr && !loadingPr && !prLoadError && lineRows && readyLines.length === 0) {
+    const prHref = recordPath('/dashboard/p2p', selectedPr)
+    return (
+      <FormPage fill nav={<P2PNav />} icon="send" title="Raise RFQ" subtitle={`${selectedPr.p2p_number} — no line left to quote`}
+        onBack={() => router.push(prHref)} backTour="rfq-new-back"
+        footer={<button type="button" onClick={() => router.push(prHref)} style={sheetBtn('secondary', SHEET.INK, false)}>Back to requisition</button>}>
+        <div style={{ padding: 24 }}>
+          <p style={{ fontSize: 14, color: SHEET.BODY, margin: '0 0 10px' }}>
+            {lineList.length === 0 ? 'This requisition has no lines to buy.' : 'Every line of this requisition already has an RFQ or is not yours to quote, so a new RFQ cannot be raised.'} Open the requisition to follow its RFQs and POs.
+          </p>
+          {lineList.length > 0 && (
+            <ul style={{ fontSize: 13, color: SHEET.BODY, margin: 0, paddingLeft: 18 }}>
+              {lineList.map((l) => <li key={l.it.id}>{l.it.item_code ? `${l.it.item_code} — ` : ''}{l.it.item_name}: {l.why}</li>)}
+            </ul>
+          )}
+        </div>
+      </FormPage>
+    )
+  }
+
   return (
     <FormPage fill nav={<P2PNav />} icon="send" title="Raise RFQ" subtitle="Pick the vendors to ask, set the quote-by date and terms — the RFQ is emailed to each vendor."
       onBack={() => router.push('/dashboard/p2p/rfq')} backTour="rfq-new-back"
@@ -251,10 +338,13 @@ export default function NewRfqPage() {
           <SheetIcon name="alert" size={15} color="#d97706" /><span><strong>Saving emails the RFQ to {picked.length} vendor{picked.length === 1 ? '' : 's'}</strong> and locks it.</span>
         </span>
         <button data-tour="rfq-new-cancel" type="button" disabled={busy} onClick={() => router.push('/dashboard/p2p/rfq')} style={sheetBtn('secondary', SHEET.INK, busy)}>Cancel</button>
+        <button data-tour="rfq-new-save-draft" type="button" disabled={busy} onClick={saveDraft} style={sheetBtn('secondary', SHEET.INK, busy)} title="Keep it unsent: no email goes out and you can finish it later from Raise RFQ on this requisition">Save draft</button>
         <button data-tour="rfq-new-save" type="button" disabled={busy} onClick={save} style={sheetBtn('primary', SHEET.BLUE, busy)}><SheetIcon name="send" size={16} />{busy ? 'Sending…' : 'Send RFQ'}</button>
       </>}>
-      <MessageDialog open={!!error} variant="error" title="Cannot Send RFQ" message={error} onClose={() => setError('')} />
+      <MessageDialog open={!!error} variant="error" title="Cannot Send RFQ" message={error} onClose={() => setError('')}
+        actionLabel={errorRfqNo ? `Open ${errorRfqNo}` : 'Refresh'} onAction={refreshAfterError} />
       {draft.restored && <div style={{ padding: '16px 24px 0' }}><DraftBanner draft={draft} style={{ marginBottom: 0 }} /></div>}
+      {savedDraftNo && <div role="status" style={{ margin: '16px 24px 0', padding: '10px 14px', borderRadius: 10, background: 'rgba(37,99,235,0.07)', border: '1px solid rgba(37,99,235,0.2)', color: '#1e40af', fontSize: 13 }}>Your saved draft {savedDraftNo} is loaded. Change anything, then Save draft again or Send RFQ.</div>}
       <SheetColumns
         left={<>
           <SheetSection icon="doc" title="1. Purchase Requisition">
@@ -366,10 +456,6 @@ export default function NewRfqPage() {
               <DateField value={quoteDueDate} onChange={(v) => { dueDateTouched.current = true; setQuoteDueDate(v) }} />
               <p style={sheetHint}>Last day for vendors to send their quotation.</p>
             </div>
-            <label style={{ ...sheetLabel, marginTop: 14 }}>Late Delivery Clause <Req /></label>
-            <textarea data-tour="rfq-late-delivery-clause" style={textArea} value={lateDeliveryClause} onChange={(e) => setLateDeliveryClause(e.target.value)}
-              placeholder="e.g. 0.5% of the order value per week of delay, max 10%" />
-            <p style={sheetHint}>Sent in the RFQ email and printed on the PO.</p>
             <label style={{ ...sheetLabel, marginTop: 14 }}>Note to vendors <Optional /></label>
             <textarea data-tour="rfq-invite-note" style={textArea} value={inviteMessage} onChange={(e) => setInviteMessage(e.target.value)}
               placeholder="e.g. Urgent — needed at site by 5 Nov" />

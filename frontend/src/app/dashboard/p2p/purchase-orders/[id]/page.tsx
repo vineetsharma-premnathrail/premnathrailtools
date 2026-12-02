@@ -3,6 +3,7 @@
 // A purchase order's approval (central approval engine, entity p2p_purchase_order)
 // links here with the PO id — the PO is approved on its requisition's page, so
 // look the requisition up and go there, naming this PO (a split requisition has several).
+// The requisition opens on its Procurement tab with this PO picked (owner, 2026-12-02).
 import { useEffect, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { p2pApi } from '@/lib/api'

@@ -36,7 +36,7 @@ router = APIRouter(prefix="/p2p/mis", tags=["P2P"])
 
 PERIODS = ("daily", "weekly", "monthly", "yearly", "custom")
 _ROLE_LABELS = {"department_head": "Department Head", "project_head": "Project Head", "plant_head": "Plant Head"}
-_PO_ROLE_LABELS = {"purchase_head": "Purchase Head", "director": "Director", "partner": "Partner"}
+_PO_ROLE_LABELS = {"purchase_head": "Purchase Head", "director": "Senior manager", "partner": "Director"}
 _PO_ROLE_FLAGS = {"purchase_head": "is_purchase_head", "director": "is_director", "partner": "is_partner"}
 
 
@@ -533,14 +533,14 @@ async def export_mis_report(
     def _po_approvers(pr: P2PRequest) -> str:
         if pr.approval_scheme == SETTINGS_SCHEME:
             lines = [f"PO Approver: {_stamp(a.approver_name, a.approved_at)}" for a in pr.po_approvers]
-            partner = _stamp(pr.partner_approved_by_name, pr.partner_approved_at) if pr.partner_approved_at else "Any Partner — Pending"
-            return chr(10).join(lines + [f"Partner: {partner}"]) if (lines or pr.po_number) else ""
+            partner = _stamp(pr.partner_approved_by_name, pr.partner_approved_at) if pr.partner_approved_at else "Any Director — Pending"
+            return chr(10).join(lines + [f"Director: {partner}"]) if (lines or pr.po_number) else ""
         if pr.project_type in PO_APPROVAL_ROLE_SETS:
             lines = [f"{P2P_ROLE_LABELS.get(a.role, a.role)}: {_stamp(a.approver_name, a.approved_at)}" for a in pr.po_approvers]
             if not lines:
                 return "Not picked yet"
-            director = _stamp(pr.director_po_approved_by_name, pr.director_po_approved_at) if pr.director_po_approved_at else "Any Director — Pending"
-            return "\n".join(lines + [f"Director: {director}"])
+            director = _stamp(pr.director_po_approved_by_name, pr.director_po_approved_at) if pr.director_po_approved_at else "Any Senior manager — Pending"
+            return "\n".join(lines + [f"Senior manager: {director}"])
         if not pr.po_number:
             return ""
         return "\n".join(
@@ -621,7 +621,7 @@ async def export_mis_report(
     ]
     _write_sheet(wb, "PO Approval Details", subtitle, [
         "PO Number", "Against PR", "Vendor", "PO Date", "Expected Delivery",
-        "Purchase Head Approved", "Director Approved", "Partner Approved", "Status",
+        "Purchase Head Approved", "Senior manager Approved", "Director Approved", "Status",
     ], po_rows, badge_cols={"Status": _STATUS_COLORS})
 
     # Trend — a table + native line chart of Created/Approved/PO Raised across

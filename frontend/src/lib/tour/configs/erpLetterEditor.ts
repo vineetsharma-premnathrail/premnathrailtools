@@ -70,7 +70,7 @@ const config: TourConfig = {
       target: 'erp-letter-signatory',
       title: 'Signatory',
       purpose: 'Name and designation printed under the signature. Click a partner\'s name to sign as that partner.',
-      why: 'Partners are the company\'s authorised signatories; they are set in Organization → Company Info → Partners.',
+      why: 'Directors are the company\'s authorised signatories; they are set in Organization → Company Info → Directors.',
     },
     {
       target: 'erp-letter-cancel-btn',

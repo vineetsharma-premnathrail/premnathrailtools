@@ -115,7 +115,7 @@ def _approval_block_reason(db: Session, po: P2PPurchaseOrder) -> str | None:
         state = {"pending": "is still waiting for its approvers", "rejected": "was rejected", "cancelled": "was cancelled"}.get(
             approval, f"is not approved yet (approval status: {approval})")
         return (f"PO '{po.po_number}' {state}. Goods can be received against it once its own approval is complete (its approvers "
-                "and a Partner) — other POs of the same requisition don't matter.")
+                "and a Director) — other POs of the same requisition don't matter.")
     pr = db.query(P2PRequest).filter(P2PRequest.id == po.p2p_request_id).first() if po.p2p_request_id else None
     if not pr:
         return f"PO '{po.po_number}' isn't linked to a purchase requisition, so it never went through PO approval — goods can't be received against it."
@@ -125,7 +125,7 @@ def _approval_block_reason(db: Session, po: P2PPurchaseOrder) -> str | None:
     if pr.status in ("po_drafted", "po_raised", "po_approved", "partially_received", "received") and len(live_pos(db, pr.id)) > 1:
         if po_is_released(db, po):
             return None
-        return f"PO '{po.po_number}' has not completed its approval yet — goods can be received once its approvers and a Partner have signed it."
+        return f"PO '{po.po_number}' has not completed its approval yet — goods can be received once its approvers and a Director have signed it."
     if pr.status not in _PO_APPROVED_PR_STATUSES or pr.pending_po_approval_roles:
         pending = ", ".join(P2P_ROLE_LABELS.get(r, r) for r in pr.pending_po_approval_roles)
         pending_note = f" Still waiting on: {pending}." if pending else ""

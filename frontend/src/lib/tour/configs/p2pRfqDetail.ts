@@ -51,7 +51,7 @@ const steps: TourStep[] = [
   },
   {
     target: 'rfq-detail-send-accounts-btn',
-    title: 'Send to Accounts',
+    title: 'Send to Accounts for PO',
     purpose: 'After you award the lines, hand each vendor to Accounts. Pick the vendors, tick the vendor documents Accounts need (a new vendor needs the GST certificate and a cancelled cheque or bank letter; you can upload them here) and add a note.',
     why: 'Accounts make the PO in Tally, so the buyer no longer uploads it. Accounts get an email from your mailbox, a notification and the entry in Procurement > Purchase Orders.',
     after: 'The vendor appears under "With Accounts" with its status. The RFQ becomes "With Accounts".',
@@ -112,9 +112,9 @@ const steps: TourStep[] = [
     purpose: 'Who created this RFQ, when, and when it was locked.',
   },
   {
-    target: 'rfq-detail-admin-edit-btn',
-    title: 'Admin Edit',
-    purpose: 'Admin-only. Opens an editable panel for the commercial terms and single-quotation justification, even though this RFQ is otherwise locked.',
+    target: 'rfq-detail-continue-draft',
+    title: 'Continue & send',
+    purpose: 'Only on a saved draft. Opens it on the RFQ form with its lines, vendors and dates filled in, to finish and send it.',
   },
 ]
 

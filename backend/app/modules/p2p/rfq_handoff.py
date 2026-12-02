@@ -56,10 +56,12 @@ _EPS = 1e-6
 MAX_MAIL_FILES_BYTES = 3 * 1024 * 1024
 
 # Sub-state of a hand-off, in the order the work moves.
-STATE_ORDER = ("awaiting_po", "draft", "in_approval", "approved", "released", "closed")
+STATE_ORDER = ("awaiting_po", "reupload", "draft", "buyer_terms", "in_approval", "approved", "released", "closed")
 STATE_LABELS = {
     "awaiting_po": "Waiting for the PO",
+    "reupload": "Returned - upload a corrected Tally PO",
     "draft": "PO draft",
+    "buyer_terms": "Waiting for the buyer's terms pages",
     "in_approval": "PO in approval",
     "approved": "Approved - not yet sent to store",
     "released": "Sent to store",
@@ -67,7 +69,8 @@ STATE_LABELS = {
     "withdrawn": "Taken back",
 }
 _STAGE_OF_STATE = {
-    "awaiting_po": "sent_to_accounts", "draft": "po_uploaded", "in_approval": "po_uploaded", "approved": "po_uploaded",
+    "awaiting_po": "sent_to_accounts", "reupload": "po_uploaded", "draft": "po_uploaded", "buyer_terms": "po_uploaded",
+    "in_approval": "po_uploaded", "approved": "po_uploaded",
     "released": "released", "closed": "closed",
 }
 # A new vendor's papers: a GST certificate (not for an unregistered / overseas vendor) and proof of the bank account.
@@ -167,20 +170,8 @@ def is_new_vendor(db: Session, vendor_id: int | None) -> bool:
         P2PPurchaseOrder.vendor_id == vendor_id, P2PPurchaseOrder.status.notin_(("draft", "cancelled"))).first() is None
 
 
-def chose_vendor_ids(db: Session, rfq: RFQ, h: RFQVendorHandoff) -> set[int]:
-    """Everyone who chose this vendor: the RFQ's buyer, whoever sent it to Accounts, and whoever awarded its lines."""
-    ids = {rfq.buyer_id, h.sent_by_id}
-    ids.update(uid for (uid,) in db.query(VendorQuotationItem.awarded_by_id)
-               .filter(VendorQuotationItem.vendor_quotation_id == h.vendor_quotation_id, VendorQuotationItem.awarded_by_id.isnot(None)).all())
-    return ids - {None}
-
-
-def chose_vendor(db: Session, user: User, rfq: RFQ, h: RFQVendorHandoff) -> bool:
-    """Separation of duties: True when `user` picked this vendor (buyer / sender / awarder) - they must not make or check its papers or PO."""
-    return user.id in chose_vendor_ids(db, rfq, h)
-
-
-SOD_UPLOAD_TEXT = "You chose this vendor as the RFQ's buyer, so another Accounts user must upload its PO (separation of duties)."
+# No separation-of-duties block on the Accounts steps (owner, 2026-12-01): the Role & Permissions tick alone decides who
+# uploads / checks / releases / closes a PO - the buyer who chose the vendor included.
 
 
 def short_mail_error(err: str | None) -> str:
@@ -282,9 +273,12 @@ def _release_flags(db: Session, pos: list[P2PPurchaseOrder]) -> dict[int, bool]:
 
 
 def po_state(po: P2PPurchaseOrder, released: bool) -> str:
-    """draft | in_approval | approved (released but Accounts has not moved it to GRN) | released | closed."""
+    """reupload | draft | buyer_terms | in_approval | approved (released but Accounts has not moved it to GRN) | released | closed.
+    A draft that Accounts uploaded waits for the buyer's terms pages (buyer_terms) or, when the Tally PO itself was returned as
+    wrong, for a corrected upload (reupload)."""
     if po.status == "draft":
-        return "draft"
+        waiting = getattr(po, "waiting_on", None)
+        return "reupload" if waiting == "accounts_reupload" else "buyer_terms" if waiting == "buyer_terms" else "draft"
     if not released:
         return "in_approval"
     if po.closed_at is not None:

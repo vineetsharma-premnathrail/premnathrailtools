@@ -141,7 +141,7 @@ def engine_comment(areq, actor: User) -> str | None:
 engine.register_transaction(engine.TransactionType(
     key=CLOSURE_KEY, module_key="hr", subtab_key="safety", label="Safety incident closure", entity_type=ENTITY,
     url="/dashboard/hr/safety", description="Closing an accident / near-miss after its investigation and CAPA "
-    "(HR › Safety). Default: the plant head (or an HR › Safety approver), then a Partner for high or fatal incidents.",
+    "(HR › Safety). Default: the plant head (or an HR › Safety approver), then a Director for high or fatal incidents.",
     context_fields={
         "severity": {"label": "Severity", "type": "choice", "choices": list(SEVERITIES), "choice_labels": dict(SEVERITIES)},
         "incident_type": {"label": "Incident type", "type": "choice", "choices": list(INCIDENT_TYPES),
@@ -151,7 +151,7 @@ engine.register_transaction(engine.TransactionType(
     },
     default_stages=[
         engine.StageDef("Plant head / EHS approver", "plant_head", {"plus_permission": [SAFETY_APPROVE_PERMISSION]}),
-        engine.StageDef("Partner", "partner", {}, conditions=[{"field": "severity", "op": "in", "value": ["high", "fatal"]}],
+        engine.StageDef("Director", "partner", {}, conditions=[{"field": "severity", "op": "in", "value": ["high", "fatal"]}],
                         skip_if_no_approver=True),
     ],
     on_decided=_on_closure_decided, require_permission=False, allow_self_approval=False,

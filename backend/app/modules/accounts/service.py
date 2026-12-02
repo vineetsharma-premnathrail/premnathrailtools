@@ -594,7 +594,7 @@ def check_three_way_match(db: Session, *, purchase_order_id: int, invoice_qty: f
     # or the old Purchase Head / Director / Partner stamps for POs approved before the engine).
     from app.modules.p2p.po_split import po_is_released
     if not po_is_released(db, po):
-        raise ValueError(f"PO '{po.po_number}' hasn't completed its own approval yet (Purchase Head / Director / Partner) — an invoice can't be booked against it until it has. Other POs of the same requisition don't matter; wait for this PO's approval to finish.")
+        raise ValueError(f"PO '{po.po_number}' hasn't completed its own approval yet (Purchase Head / Senior manager / Director) — an invoice can't be booked against it until it has. Other POs of the same requisition don't matter; wait for this PO's approval to finish.")
 
     qty_po, qty_gr, received_value = _po_grn_rollup(db, purchase_order_id)
     if qty_gr <= 0:

@@ -15,8 +15,8 @@ import { RowCount, Pill } from '@/components/shared/ui'
 import { RecordLink, useBranchPath } from '@/components/crm/RecordLink'
 
 const APPROVAL_ROLE_FLAGS: { key: keyof User; label: string }[] = [
-  { key: 'is_partner', label: 'Partner' },
-  { key: 'is_director', label: 'Director' },
+  { key: 'is_partner', label: 'Director' },
+  { key: 'is_director', label: 'Senior manager' },
   { key: 'is_department_head', label: 'Department Head' },
   { key: 'is_plant_head', label: 'Plant Head' },
   { key: 'is_project_head', label: 'Project Head' },

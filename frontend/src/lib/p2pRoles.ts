@@ -42,12 +42,12 @@ export const P2P_ROLE_LABELS: Record<string, string> = {
   project_manager: 'Project Manager',
   store_manager: 'Store Manager',
   purchase_manager: 'Purchase Manager',
-  director: 'Director',
+  director: 'Senior manager',
   department_head: 'Department Head',
   project_head: 'Project Head',
   plant_head: 'Plant Head',
   purchase_head: 'Purchase Head',
-  partner: 'Partner',
+  partner: 'Director',
 }
 
 export const p2pRoleLabel = (role?: string | null): string => (role ? P2P_ROLE_LABELS[role] || role : '')

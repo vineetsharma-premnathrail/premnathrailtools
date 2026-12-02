@@ -224,7 +224,7 @@ def test_po_amendment_floors_rerelease_and_versions(client, db, setup):
 
     req = _decide_all(client, db, "p2p_po_amendment", am["id"], s["approvers"])
     assert req.status == "approved" and req.workflow_key == "p2p.po_amendment"
-    assert {st.stage_name for st in req.steps} == {"PO approvers", "Partner (final approval)"}  # same as the PO workflow
+    assert {st.stage_name for st in req.steps} == {"PO approvers", "Director (final approval)"}  # same as the PO workflow
     db.expire_all()
     po = db.get(P2PPurchaseOrder, p_a["id"])
     line_a = next(i for i in po.items if i.pr_item_id == s["line_a"])

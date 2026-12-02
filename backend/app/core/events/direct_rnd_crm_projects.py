@@ -225,7 +225,7 @@ register_direct(
 )
 register_direct(
     "projects", "pm_project_technically_complete", "Project technically complete",
-    "The project manager (every Partner and Director when no project manager is set)",
+    "The project manager (every Director and Senior manager when no project manager is set)",
     "every WBS of a project is accepted and it only needs its closure checklist and final report",
 )
 
@@ -265,12 +265,12 @@ register_direct(
 )
 register_direct(
     "projects", "pm_evidence", "WBS evidence attached",
-    "The project manager (every Partner and Director when no project manager is set)",
+    "The project manager (every Director and Senior manager when no project manager is set)",
     "a WBS lead attaches evidence files to a WBS element",
 )
 register_direct(
     "projects", "pm_chat_files", "Files sent in WBS chat",
-    "The project manager (every Partner and Director when no project manager is set)",
+    "The project manager (every Director and Senior manager when no project manager is set)",
     "a department sends files in the chat of a WBS element",
 )
 
@@ -334,7 +334,7 @@ register_direct(
 )
 register_direct(
     "projects", "pm_project_task_done", "Milestone done",
-    "The project manager (every Partner and Director when none is set) and the milestone creator",
+    "The project manager (every Director and Senior manager when none is set) and the milestone creator",
     "the owner marks a milestone of a project as done",
 )
 register_direct(

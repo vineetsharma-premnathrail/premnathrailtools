@@ -219,6 +219,12 @@ class P2PPurchaseOrderResponse(BaseModel):
     document_size: int | None = None
     document_uploaded_at: datetime | None = None
 
+    # Accounts' PO waits for its buyer (2026-12-02): buyer_terms = the buyer adds the terms pages and sends it for approval;
+    # accounts_reupload = an approver returned it as a PO mistake, Accounts upload a corrected Tally PO. null = neither.
+    waiting_on: str | None = None
+    terms_submitted_at: datetime | None = None
+    terms_submitted_by_id: int | None = None
+
     # Denormalized display fields, filled in by the route.
     p2p_request_number: str | None = None
     created_by_name: str | None = None

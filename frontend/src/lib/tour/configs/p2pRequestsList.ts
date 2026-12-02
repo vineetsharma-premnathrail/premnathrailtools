@@ -24,7 +24,7 @@ const config: TourConfig = {
     {
       target: 'p2p-nav-clipboard',
       title: 'Purchase Orders tab',
-      purpose: 'Create the PO for a requisition whose RFQ is done, approve it (PO approvers, then any one Partner) and track its delivery — all in one tab.',
+      purpose: 'Create the PO for a requisition whose RFQ is done, approve it (PO approvers, then any one Director) and track its delivery — all in one tab.',
     },
     {
       target: 'p2p-nav-chart',

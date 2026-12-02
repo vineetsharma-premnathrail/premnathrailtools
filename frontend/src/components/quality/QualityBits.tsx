@@ -33,7 +33,7 @@ export const NCR_STATUS_HEX: Record<string, string> = {
 }
 export const SEVERITY_HEX: Record<string, string> = { minor: '#78716c', major: '#F59E0B', critical: '#DC2626' }
 export const APPROVAL_ROLE_LABELS: Record<string, string> = {
-  quality_engineer: 'Quality engineer', quality_head: 'Quality head', design: 'Design', purchase: 'Purchase', partner: 'Partner',
+  quality_engineer: 'Quality engineer', quality_head: 'Quality head', design: 'Design', purchase: 'Purchase', partner: 'Director',
 }
 export const DISPOSITION_TYPE_LABELS: Record<string, string> = {
   use_as_is: 'Use as is', rework: 'Rework', repair: 'Repair', return_to_vendor: 'Return to vendor', scrap: 'Scrap',

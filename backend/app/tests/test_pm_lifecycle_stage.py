@@ -79,7 +79,7 @@ def test_backward_needs_admin_or_partner_and_reason(client, db, partner):
     p = make_project(db, pm, stage="testing")
     # the project's own manager may not go back
     r = client.post(f"{API}/projects/{p.id}/stage", headers=auth(pm), json={"stage": "assembly", "reason": "rework"})
-    assert r.status_code == 403 and "admin or a Partner" in r.json()["detail"]
+    assert r.status_code == 403 and "admin or a Director" in r.json()["detail"]
     # partner without reason -> 422
     r = client.post(f"{API}/projects/{p.id}/stage", headers=auth(partner), json={"stage": "assembly"})
     assert r.status_code == 422 and "reason" in r.json()["detail"].lower()

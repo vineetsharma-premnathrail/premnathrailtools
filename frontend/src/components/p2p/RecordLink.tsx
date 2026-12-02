@@ -18,7 +18,7 @@ export function safePath(base: string, row: object | null | undefined, key = 'id
 /** Where each linkable record kind opens (every folder has an [id] page). */
 export const RECORD_BASE = {
   pr: '/dashboard/p2p',
-  po: '/dashboard/p2p/purchase-orders',  // opens the requisition the PO belongs to
+  po: '/dashboard/p2p/purchase-orders/open',  // opens the PO in Purchase Orders > All POs (approval links use /purchase-orders/<ref>)
   rfq: '/dashboard/p2p/rfq',
   vendor: '/dashboard/p2p/vendors',
   item: '/dashboard/store',

@@ -40,7 +40,7 @@ export default function NewProjectPage() {
         footer={<button data-tour="pm-new-cancel" type="button" onClick={() => router.back()} style={sheetBtn('secondary', SHEET.INK)}>Back</button>}>
         <div style={{ padding: '20px 24px' }}>
           <Notice tone="warn">
-            Only authorised management can create projects — Partners, Directors, or users an admin grants
+            Only authorised management can create projects — Directors, Senior managers, or users an admin grants
             &quot;Project Management › All Projects › Create&quot; in Users › Permission Matrix.
           </Notice>
         </div>

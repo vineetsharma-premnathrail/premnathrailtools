@@ -175,8 +175,8 @@ export default function RoleNotificationsEditor({ catalog, registry, permissions
                               <span style={{ fontWeight: 600, color: SHEET.INK }}>{e.label}</span>
                               <span style={{ ...pillStyle(kind.c), background: kind.bg, fontSize: 10.5, padding: '1px 7px' }}>{kind.text}</span>
                               {e.kind === 'security' && (
-                                <span title="Security alerts always reach the admin and every Partner by bell and Teams; settings here cannot turn them off." style={{ fontSize: 11, color: '#b91c1c' }}>
-                                  Always on (bell + Teams) for the admin and Partners
+                                <span title="Security alerts always reach the admin and every Director by bell and Teams; settings here cannot turn them off." style={{ fontSize: 11, color: '#b91c1c' }}>
+                                  Always on (bell + Teams) for the admin and Directors
                                 </span>
                               )}
                               {!readOnly && !direct && !cur.length && !own && (

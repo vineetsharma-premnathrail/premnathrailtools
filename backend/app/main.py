@@ -38,6 +38,8 @@ from app.modules.organization.models.company_address import CompanyAddress
 from app.modules.organization.models.company_contact import CompanyContact
 from app.modules.organization.models.company_financial_year import CompanyFinancialYear
 from app.modules.organization.models.company_document import CompanyDocument
+from app.modules.organization.models.partner_signature import PartnerSignature
+from app.modules.organization.models.company_stamp import CompanyStamp
 from app.modules.organization.models.branch import Branch
 from app.modules.organization.models.branch_address import BranchAddress
 from app.modules.organization.models.branch_user_assignment import BranchUserAssignment

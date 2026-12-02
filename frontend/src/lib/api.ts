@@ -2016,17 +2016,28 @@ export const itemsApi = {
 export interface PrStockAvailability { store_item_id: number; available_qty: number; locations: { plant: string | null; store: string; available_qty: number }[] }
 
 // PO terms pages (the 2 pages behind the Tally PO) + Send to vendor (owner, 2026-12-01).
-export interface PoTermsField { key: string; label: string; long?: boolean; value: string }
+export interface PoTermsField { key: string; label: string; long?: boolean; value: string; /** Printed on page 2 or 3 of the PO. */ page?: number; /** Sections only: one clause per line, numbered 01., 02. on the page. */ numbered?: boolean }
 export interface PoTermsState {
   po_id: number; po_number: string; vendor_name: string | null; stage: string; stage_label: string
   has_document: boolean; approved: boolean; sent_to_vendor_at: string | null
   fields: PoTermsField[]; sections: PoTermsField[]; saved: boolean; updated_by: string | null; updated_at: string | null
+  // The approving Partner's signature stamped on the Tally PO (p2p/po_signature.py): who, or why not yet.
+  signature?: { signed_by: string | null; note: string | null }
+  // Buyer terms step (2026-12-02): who may edit / send the terms, and why they are locked.
+  can_edit?: boolean; can_submit?: boolean
+  waiting_on?: 'buyer_terms' | 'accounts_reupload' | null
+  locked_reason?: string | null
+  terms_submitted_at?: string | null; terms_submitted_by_name?: string | null
 }
 export interface PoVendorMailDraft { to: string[]; cc: string[]; subject: string; body: string; attachment: string; approved: boolean; has_document: boolean; sent_to_vendor_at: string | null }
 export const poTermsApi = {
   get: async (poId: number): Promise<PoTermsState> => { const { data } = await apiClient.get(`/p2p/purchase-orders/${poId}/terms`); return data },
   save: async (poId: number, payload: { fields: Record<string, string>; sections: Record<string, string> }): Promise<PoTermsState> => {
     const { data } = await apiClient.put(`/p2p/purchase-orders/${poId}/terms`, payload); return data
+  },
+  // Save the terms AND send the PO for approval (the buyer's "Save & send for approval").
+  submit: async (poId: number, payload: { fields: Record<string, string>; sections: Record<string, string> }): Promise<PoTermsState> => {
+    const { data } = await apiClient.post(`/p2p/purchase-orders/${poId}/terms/submit`, payload); return data
   },
   pdf: async (poId: number): Promise<Blob> => {
     const { data } = await apiClient.get(`/p2p/purchase-orders/${poId}/terms/pdf`, { responseType: 'blob', timeout: 180000 }); return data
@@ -3314,6 +3325,29 @@ export const organizationApi = {
     const { data } = await apiClient.put('/organization/company/partners', { user_ids: userIds })
     return data
   },
+  // A Partner's signature image (stamped on the POs they approve). Returns the updated partner list.
+  partnerSignature: async (userId: number): Promise<Blob> =>
+    (await apiClient.get(`/organization/company/partners/${userId}/signature`, { responseType: 'blob' })).data,
+  uploadPartnerSignature: async (userId: number, file: File) => {
+    const formData = new FormData()
+    formData.append('file', file)
+    return (await apiClient.put(`/organization/company/partners/${userId}/signature`, formData, { headers: { 'Content-Type': 'multipart/form-data' } })).data
+  },
+  deletePartnerSignature: async (userId: number) =>
+    (await apiClient.delete(`/organization/company/partners/${userId}/signature`)).data,
+  // The company's "approved" stamp image (one per company; printed with the approving Director's signature on every PO page).
+  companyStamp: async (): Promise<Blob> =>
+    (await apiClient.get('/organization/company/stamp', { responseType: 'blob' })).data,
+  /** Whether a stamp is saved (no 404 while none is). */
+  companyStampInfo: async (): Promise<{ has_stamp: boolean }> =>
+    (await apiClient.get('/organization/company/stamp/info')).data,
+  uploadCompanyStamp: async (file: File) => {
+    const formData = new FormData()
+    formData.append('file', file)
+    return (await apiClient.put('/organization/company/stamp', formData, { headers: { 'Content-Type': 'multipart/form-data' } })).data
+  },
+  deleteCompanyStamp: async () =>
+    (await apiClient.delete('/organization/company/stamp')).data,
 
   listCompanyContacts: async () => {
     const { data } = await apiClient.get('/organization/company/contacts')
@@ -5115,7 +5149,7 @@ export const approvalsApi = {
   mine: async (): Promise<import('@/types').ApprovalRequestInfo[]> => { const { data } = await apiClient.get('/approvals/mine'); return data },
   decided: async (): Promise<import('@/types').ApprovalRequestInfo[]> => { const { data } = await apiClient.get('/approvals/decided'); return data },
   entity: async (entityType: string, entityId: number): Promise<import('@/types').ApprovalEntityStatus> => { const { data } = await apiClient.get(`/approvals/entity/${entityType}/${entityId}`); return data },
-  decide: async (requestId: number, decision: 'approve' | 'reject' | 'return', comment?: string): Promise<import('@/types').ApprovalRequestInfo> => { const { data } = await apiClient.post(`/approvals/requests/${requestId}/decide`, { decision, comment }); return data },
+  decide: async (requestId: number, decision: 'approve' | 'reject' | 'return', comment?: string, reason_code?: string): Promise<import('@/types').ApprovalRequestInfo> => { const { data } = await apiClient.post(`/approvals/requests/${requestId}/decide`, { decision, comment, ...(reason_code ? { reason_code } : {}) }); return data },
   cancel: async (requestId: number, reason?: string): Promise<import('@/types').ApprovalRequestInfo> => { const { data } = await apiClient.post(`/approvals/requests/${requestId}/cancel`, { reason }); return data },
   // Admin hands one open step to another person (admins never decide by being admin).
   reassign: async (requestId: number, stepId: number, toUserId: number, reason: string): Promise<import('@/types').ApprovalRequestInfo> => { const { data } = await apiClient.post(`/approvals/requests/${requestId}/steps/${stepId}/reassign`, { to_user_id: toUserId, reason }); return data },

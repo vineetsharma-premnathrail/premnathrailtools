@@ -62,7 +62,6 @@ export default function SendToAccountsDialog({ rfq, onClose, onSent }: {
   const [picked, setPicked] = useState<number[]>([])                 // vendor_quotation_ids to send
   const [docs, setDocs] = useState<Record<number, VendorDocumentLite[]>>({})   // vq id -> documents (existing + uploaded here)
   const [ticks, setTicks] = useState<Record<number, number[]>>({})   // vq id -> ticked document ids
-  const [notes, setNotes] = useState<Record<number, string>>({})
   // The buyer's delivery time per vendor, in days after the PO (owner, 2026-11-30: the buyer fills it, not Accounts).
   const [dueDays, setDueDays] = useState<Record<number, string>>({})
   const [note, setNote] = useState('')
@@ -105,7 +104,7 @@ export default function SendToAccountsDialog({ rfq, onClose, onSent }: {
     setBusy(true); setError('')
     try {
       const res = await rfqApi.sendToAccounts(rfq.id, {
-        vendors: pickedVendors.map((v) => ({ vendor_quotation_id: v.vendor_quotation_id, document_ids: ticks[v.vendor_quotation_id] || [], note: (notes[v.vendor_quotation_id] || '').trim() || null, delivery_days: Number(dueDays[v.vendor_quotation_id]) })),
+        vendors: pickedVendors.map((v) => ({ vendor_quotation_id: v.vendor_quotation_id, document_ids: ticks[v.vendor_quotation_id] || [], delivery_days: Number(dueDays[v.vendor_quotation_id]) })),
         note: note.trim() || null,
       })
       onSent(res.mail)
@@ -116,16 +115,16 @@ export default function SendToAccountsDialog({ rfq, onClose, onSent }: {
   }
 
   return (
-    <FormSheet width={820} icon="send" title="Send to Accounts" tour="rfq-send-accounts-sheet"
+    <FormSheet width={820} icon="send" title="Send to Accounts for PO" tour="rfq-send-accounts-sheet"
       subtitle={`${rfq.rfq_number} · ${rfq.p2p_number || 'requisition'} — Accounts make the Tally PO for each vendor you send.`}
       onClose={close} busy={busy}
       footer={<>
         {missingDate.length > 0
-          ? <span role="status" style={{ marginRight: 'auto', fontSize: 12.5, color: '#b45309', maxWidth: 360 }}>Fill 'Delivery (days after PO)' for {missingDate.map((v) => v.vendor_name).join(', ')}.</span>
+          ? <span role="status" style={{ marginRight: 'auto', fontSize: 12.5, color: '#b45309', maxWidth: 360 }}>Fill “Delivery (days after PO)” for {missingDate.map((v) => v.vendor_name).join(', ')}.</span>
           : deskUsers.length > 0 && <span style={{ marginRight: 'auto', fontSize: 12.5, color: SHEET.MUTED, maxWidth: 360 }}>Goes to: {deskUsers.map((u) => u.name).join(', ')}</span>}
         <button type="button" onClick={close} disabled={busy} style={sheetBtn('secondary', SHEET.INK, busy)}>Cancel</button>
         <button type="button" data-tour="rfq-send-accounts-submit" onClick={send} disabled={!canSend} style={sheetBtn('primary', SHEET.BLUE, !canSend)}>
-          <SheetIcon name="send" size={16} />{busy ? 'Sending…' : `Send to Accounts${pickedVendors.length ? ` (${pickedVendors.length})` : ''}`}
+          <SheetIcon name="send" size={16} />{busy ? 'Sending…' : `Send to Accounts for PO${pickedVendors.length ? ` (${pickedVendors.length})` : ''}`}
         </button>
       </>}>
       <div style={{ padding: '20px 24px' }}>
@@ -148,7 +147,6 @@ export default function SendToAccountsDialog({ rfq, onClose, onSent }: {
               setTicks((t) => ({ ...t, [v.vendor_quotation_id]: [...(t[v.vendor_quotation_id] || []), ...rows.map((r) => r.id)] }))
             }}
             missing={picked.includes(v.vendor_quotation_id) ? missingGroups(v, tickedDocs(v)) : []}
-            note={notes[v.vendor_quotation_id] || ''} onNote={(t) => setNotes((n) => ({ ...n, [v.vendor_quotation_id]: t }))}
             due={dueDays[v.vendor_quotation_id] || ''} onDue={(d) => setDueDays((m) => ({ ...m, [v.vendor_quotation_id]: d }))} busy={busy} />
         ))}
 
@@ -164,11 +162,11 @@ export default function SendToAccountsDialog({ rfq, onClose, onSent }: {
   )
 }
 
-function VendorCard({ v, on, canPick, onToggle, docs, ticks, onTick, onUploaded, missing, note, onNote, due, onDue, busy }: {
+function VendorCard({ v, on, canPick, onToggle, docs, ticks, onTick, onUploaded, missing, due, onDue, busy }: {
   v: SendToAccountsVendor; on: boolean; canPick: boolean; onToggle: () => void
   docs: VendorDocumentLite[]; ticks: number[]; onTick: (id: number) => void
   onUploaded: (rows: VendorDocumentLite[]) => void
-  missing: string[]; note: string; onNote: (t: string) => void
+  missing: string[]
   due: string; onDue: (d: string) => void; busy: boolean
 }) {
   const lines = v.lines.filter((l) => l.awarded_qty > 0)
@@ -296,8 +294,6 @@ function VendorCard({ v, on, canPick, onToggle, docs, ticks, onTick, onUploaded,
               : `How many days after the PO ${v.vendor_name} agreed to deliver. The PO's expected delivery = PO date + these days.`}
           </p>
 
-          <label style={{ ...sheetLabel, marginTop: 14 }}>Note for {v.vendor_name} (optional)</label>
-          <input value={note} onChange={(e) => onNote(e.target.value)} maxLength={1000} disabled={busy} style={sheetInput} placeholder="e.g. Advance payment agreed" />
         </>
       )}
     </div>

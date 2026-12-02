@@ -50,16 +50,16 @@ APPROVAL_KEY = "crm.quotation"
 APPROVAL_ENTITY = "crm_quotation"
 AWAITING = "— Awaiting —"
 RESPONSE_FOR = {"accepted": "Accepted", "lost": "Rejected", "expired": "Expired"}
-RANK_LABEL = {0: "no approval", 1: "BD Head", 2: "Director", 3: "Partner"}
+RANK_LABEL = {0: "no approval", 1: "BD Head", 2: "Senior manager", 3: "Director"}
 
 CONTEXT_FIELDS = {
-    "approval_rank": {"label": "Approval level from CRM › Settings › Quotation approval limits (1 BD Head, 2 Director, 3 Partner)",
+    "approval_rank": {"label": "Approval level from CRM › Settings › Quotation approval limits (1 BD Head, 2 Senior manager, 3 Director)",
                       "type": "number"},
     "discount_percent": {"label": "Header discount (%)", "type": "number"},
     # The key stays "sales_head_ids": stored approval workflows refer to it.
     "sales_head_ids": {"label": "BD Head (CRM › Settings › BD Head, else the Sales / BD department head)", "type": "user"},
-    "director_ids": {"label": "Directors with CRM quotation approval rights", "type": "user"},
-    "partner_ids": {"label": "Partners with CRM quotation approval rights", "type": "user"},
+    "director_ids": {"label": "Senior managers with CRM quotation approval rights", "type": "user"},
+    "partner_ids": {"label": "Directors with CRM quotation approval rights", "type": "user"},
 }
 
 
@@ -67,9 +67,9 @@ def default_stages() -> list[StageDef]:
     return [
         StageDef("BD Head", "record_field", {"field": "sales_head_ids"},
                  conditions=[{"field": "approval_rank", "op": "gte", "value": 1}]),
-        StageDef("Director", "record_field", {"field": "director_ids"},
+        StageDef("Senior manager", "record_field", {"field": "director_ids"},
                  conditions=[{"field": "approval_rank", "op": "gte", "value": 2}]),
-        StageDef("Partner", "record_field", {"field": "partner_ids"},
+        StageDef("Director", "record_field", {"field": "partner_ids"},
                  conditions=[{"field": "approval_rank", "op": "gte", "value": 3}]),
     ]
 
@@ -142,10 +142,10 @@ def approval_rank(db: Session, quot: Quotation) -> tuple[int, list[str]]:
     rank = 0 if (value <= auto and auto > 0 and pct <= 0) else 1
     if p_val and value > p_val:
         rank = 3
-        why.append(f"value ₹{value:,.0f} above the Partner limit ₹{p_val:,.0f}")
+        why.append(f"value ₹{value:,.0f} above the Director limit ₹{p_val:,.0f}")
     elif d_val and value > d_val:
         rank = max(rank, 2)
-        why.append(f"value ₹{value:,.0f} above the Director limit ₹{d_val:,.0f}")
+        why.append(f"value ₹{value:,.0f} above the Senior manager limit ₹{d_val:,.0f}")
     if pct > p_pct:
         rank = 3
         why.append(f"discount {pct:g}% above {p_pct:g}%")
@@ -183,10 +183,10 @@ def _approvers(db: Session, level: str, makers: set[int]) -> list[int]:
 _HINT = {
     "sales_head_ids": ("No BD Head can approve this quotation — set one in CRM › Settings › Quotation approval limits › BD Head (or mark the Sales / BD "
                        "department head), and give them 'Approve' on CRM › Inquiries & Tenders › Quotations. The creator / submitter can't approve."),
-    "director_ids": ("No Director other than the creator / submitter holds 'Approve' on CRM › Inquiries & Tenders › Quotations — grant it in "
-                     "Organization › Role & Permissions, or raise the Director limits in CRM › Settings › Quotation approval limits."),
-    "partner_ids": ("No Partner other than the creator / submitter holds 'Approve' on CRM › Inquiries & Tenders › Quotations — mark the Partner in "
-                    "Organization › Info › Partners and grant that permission."),
+    "director_ids": ("No Senior manager other than the creator / submitter holds 'Approve' on CRM › Inquiries & Tenders › Quotations — grant it in "
+                     "Organization › Role & Permissions, or raise the Senior manager limits in CRM › Settings › Quotation approval limits."),
+    "partner_ids": ("No Director other than the creator / submitter holds 'Approve' on CRM › Inquiries & Tenders › Quotations — mark the Director in "
+                    "Organization › Info › Directors and grant that permission."),
 }
 
 
@@ -260,8 +260,8 @@ def _validate_decision(db: Session, req, step, user: User, decision: str) -> Non
 register_transaction(TransactionType(
     key=APPROVAL_KEY, module_key="crm", subtab_key="inquiries_tenders", feature_key="quotations", label="CRM quotation",
     entity_type=APPROVAL_ENTITY, url="/dashboard/crm/quotations/{id}",
-    description="Price / discount release of a quotation before it is sent to the customer — BD Head, then Director / "
-                "Partner by value or discount (limits in CRM › Settings › Quotation approval limits).",
+    description="Price / discount release of a quotation before it is sent to the customer — BD Head, then Senior manager / "
+                "Director by value or discount (limits in CRM › Settings › Quotation approval limits).",
     context_fields=CONTEXT_FIELDS, default_stages=default_stages(), on_decided=_decided,
     validate_decision=_validate_decision,
     require_permission=True, distinct_approvers=False, allow_self_approval=False,

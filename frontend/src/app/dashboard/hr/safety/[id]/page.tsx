@@ -339,7 +339,7 @@ export default function SafetyIncidentPage() {
                 <div style={{ fontSize: 13, color: '#92400E' }}>Can&apos;t close yet: {inc.closure_blockers.join('; ')}.</div>
               ) : (
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
-                  <span style={{ fontSize: 13, color: TEXT.body }}>Everything is done. Closure goes to the plant head{inc.severity === 'high' || inc.severity === 'fatal' ? ', then a Partner,' : ''} for approval.</span>
+                  <span style={{ fontSize: 13, color: TEXT.body }}>Everything is done. Closure goes to the plant head{inc.severity === 'high' || inc.severity === 'fatal' ? ', then a Director,' : ''} for approval.</span>
                   <button type="button" disabled={busy} style={primaryBtnStyle} onClick={() => setDialog('close')}>Submit for closure</button>
                 </div>
               )}

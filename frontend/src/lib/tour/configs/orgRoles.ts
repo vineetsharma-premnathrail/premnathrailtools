@@ -32,7 +32,7 @@ const config: TourConfig = {
     {
       target: 'org-roles-table-rows',
       title: 'Users table',
-      purpose: 'Every user with designation, department, office location, role, granted modules (Apps), and status. Click a row to open that user\'s profile: details, branch assignments, Roles & Permissions (roles, Director approval role, extra permissions, effective access) and their login/activity/permission history.',
+      purpose: 'Every user with designation, department, office location, role, granted modules (Apps), and status. Click a row to open that user\'s profile: details, branch assignments, Roles & Permissions (roles, Senior manager approval role, extra permissions, effective access) and their login/activity/permission history.',
       after: 'Roles themselves are created and edited in Organization › Role & Permissions.',
     },
     {

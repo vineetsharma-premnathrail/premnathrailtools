@@ -147,8 +147,8 @@ def submit_milestone(db: Session, project: PmProject, m: PmProjectMilestone, use
         raise HTTPException(
             status_code=422,
             detail=f"Nobody can accept '{m.title}': {project.project_code} has no active project manager and no active user is a "
-                   "Partner, a Director or holds Project Management › All Projects › Create. Set the project manager on the "
-                   "project (or mark a Partner/Director in Organization) and submit again.",
+                   "Director, a Senior manager or holds Project Management › All Projects › Create. Set the project manager on the "
+                   "project (or mark a Director/Senior manager in Organization) and submit again.",
         )
     engine.submit(
         db, MILESTONE_KEY, entity_id=m.id, requester=user,
@@ -212,7 +212,7 @@ register_transaction(TransactionType(
     description="A WBS the department submitted as done. Approved = Achieved (the next step in the chain unlocks); "
                 "rejected / returned = back to In progress with the reason.",
     context_fields={
-        "acceptor_ids": {"label": "Management (project manager, Partners, Directors, All Projects › Create holders)", "type": "user"},
+        "acceptor_ids": {"label": "Management (project manager, Directors, Senior managers, All Projects › Create holders)", "type": "user"},
         "project_manager_id": {"label": "Project manager", "type": "user"},
         "department_id": {"label": "Department id", "type": "number"},
         "project_priority": {"label": "Project priority", "type": "choice", "choices": ["standard", "urgent"],

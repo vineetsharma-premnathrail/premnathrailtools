@@ -68,7 +68,7 @@ def test_scrap_over_limit_needs_quality_head_then_partner(client, db, people):
     assert body["pending_roles"] == ["quality_head", "partner"] and not body["legacy_approval"]
     assert body["scrap_value_limit"] == 50000
     req = _request(db, ncr["id"])
-    assert [s.stage_name for s in req.steps if s.approver_id] == ["Quality head", "Partner"]
+    assert [s.stage_name for s in req.steps if s.approver_id] == ["Quality head", "Director"]
 
     assert _decide(client, req.id, people["partner"]).status_code == 403  # not their stage yet
     assert _decide(client, req.id, people["head"]).status_code == 200
@@ -93,7 +93,7 @@ def test_scrap_under_limit_needs_only_quality_head(client, db, people):
 
 def test_partner_limit_is_the_workflow_condition(client, db, people):
     wf = authz.ensure_ncr_workflow(db)
-    partner_stage = next(s for s in wf.stages if s.name == "Partner")
+    partner_stage = next(s for s in wf.stages if s.name == "Director")
     partner_stage.conditions = [{"field": "disposition_type", "op": "eq", "value": "scrap"},
                                 {"field": "scrap_value", "op": "gt", "value": 500}]
     db.commit()

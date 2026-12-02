@@ -13,7 +13,7 @@ import { RFQ, RFQLine, MyLineRow, P2PPurchaseOrder, ProcurementVendor } from '@/
 import { TEXT, GLASS, SHADOWS, BORDER } from '@/lib/theme'
 import { secondaryBtnStyle, primaryBtnStyle, smallSecondaryBtnStyle, RowCount, Pill, pillStyle, DetailCard, DetailSummary, DetailGroup, DetailRow, chipBtnStyle } from '@/components/shared/ui'
 
-type RfqTab = 'details' | 'lines' | 'quotations' | 'accounts' | 'orders'
+type RfqTab = 'details' | 'quotations' | 'accounts'
 import P2PNav from '@/components/p2p/P2PNav'
 import RecordLink, { RECORD_BASE } from '@/components/p2p/RecordLink'
 import MessageDialog from '@/components/erp/MessageDialog'
@@ -25,15 +25,13 @@ import SendToAccountsDialog from '@/components/p2p/SendToAccountsDialog'
 import BackToQuotesDialog from '@/components/p2p/BackToQuotesDialog'
 import ReopenRequestDialog from '@/components/p2p/ReopenRequestDialog'
 import RfqHandoffPanel from '@/components/p2p/RfqHandoffPanel'
-import { NotifyPeopleSheet } from '@/components/p2p/NotifyPeopleField'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
-import { FormSheet, SheetSection, SheetIcon, SheetError, SHEET, sheetBtn, sheetInput, sheetLabel } from '@/components/shared/FormSheet'
+import { FormSheet, SheetSection, SheetIcon, SheetError, SHEET, sheetBtn, sheetLabel } from '@/components/shared/FormSheet'
 
 const sectionStyle: React.CSSProperties = {
   borderRadius: 18, background: GLASS.card, backdropFilter: GLASS.blur, WebkitBackdropFilter: GLASS.blur,
   border: `1px solid ${GLASS.border}`, boxShadow: SHADOWS.glass(), padding: 20, marginBottom: 20,
 }
-const textArea: React.CSSProperties = { ...sheetInput, minHeight: 60, resize: 'vertical' }
 // Where the RFQ is after the quotes (2026-11-26); null stage = an older RFQ whose PO the buyer uploads the earlier way.
 const STAGE_HEX: Record<string, string> = { selection: '#d97706', sent_to_accounts: '#2563eb', po_uploaded: '#7c3aed', released: '#16a34a', closed: '#475569' }
 const primaryBtn = primaryBtnStyle
@@ -94,14 +92,6 @@ export default function RfqDetailPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | string[]>('')
   const [busy, setBusy] = useState(false)
-  const [editing, setEditing] = useState(false)
-  const [editError, setEditError] = useState('')
-
-  const [paymentTerms, setPaymentTerms] = useState('')
-  const [deliveryLeadTime, setDeliveryLeadTime] = useState('')
-  const [lateDeliveryClause, setLateDeliveryClause] = useState('')
-  const [singleQuotationReason, setSingleQuotationReason] = useState('')
-  const [comments, setComments] = useState('')
 
   // --- Purchase Order: created in the application (Purchase Orders page —
   // vendor pick, auto PO number, generated Word document), then priced and
@@ -128,7 +118,6 @@ export default function RfqDetailPage() {
   const [sendOpen, setSendOpen] = useState(false)
   const [backOpen, setBackOpen] = useState(false)
   const [reopenOpen, setReopenOpen] = useState(false)
-  const [copyOpen, setCopyOpen] = useState(false)
   const [withdrawOpen, setWithdrawOpen] = useState(false)
   const [resendBusyId, setResendBusyId] = useState<number | null>(null)
   const [stageNotice, setStageNotice] = useState<{ text: string; ok: boolean } | null>(null)
@@ -145,11 +134,6 @@ export default function RfqDetailPage() {
         setInvites(null)
         setError(extractErrorMessages(err, 'Could not load the vendors this RFQ was emailed to.').join(' '))
       }
-      setPaymentTerms(data.payment_terms || '')
-      setDeliveryLeadTime(data.delivery_lead_time || '')
-      setLateDeliveryClause(data.late_delivery_clause || '')
-      setSingleQuotationReason(data.single_quotation_reason || '')
-      setComments(data.comments || '')
       // The PO always goes to the L1 vendor.
       const l1 = data.attachments?.find((a: { vendor_tier: string }) => a.vendor_tier === 'L1') || data.attachments?.[0]
       if (l1) setPoVendorName(l1.vendor_name || '')
@@ -198,42 +182,14 @@ export default function RfqDetailPage() {
   )
   if (!rfq) return null
 
-  const openAdminEdit = () => {
-    setPaymentTerms(rfq.payment_terms || '')
-    setDeliveryLeadTime(rfq.delivery_lead_time || '')
-    setLateDeliveryClause(rfq.late_delivery_clause || '')
-    setSingleQuotationReason(rfq.single_quotation_reason || '')
-    setComments(rfq.comments || '')
-    setEditError('')
-    setEditing(true)
-  }
-
-  const saveAdminEdit = async () => {
-    setBusy(true)
-    setEditError('')
-    try {
-      await rfqApi.update(rfq.id, {
-        // null (not undefined) so a field the admin cleared is saved as cleared.
-        payment_terms: paymentTerms.trim() || null,
-        delivery_lead_time: deliveryLeadTime.trim() || null,
-        late_delivery_clause: lateDeliveryClause.trim() || null,
-        single_quotation_reason: singleQuotationReason.trim() || null,
-        comments: comments.trim() || null,
-      })
-      setEditing(false)
-      await load()
-    } catch (err) {
-      setEditError(extractErrorMessages(err, 'Failed to update RFQ.').join(' '))
-    } finally {
-      setBusy(false)
-    }
-  }
+  // Admin Edit removed (owner, 2026-12-02).
 
   const statusColor = RFQ_STATUS_HEX[rfq.status] || '#64748b'
   // Emailed RFQ = has invited vendors. Old RFQs (L1–L4 attachment slots) keep the old layout.
   const inviteList = invites?.invites || []
   const hasInvites = inviteList.length > 0
   const canEditRfq = can('p2p', 'rfq', 'edit')
+  const canCreateRfq = can('p2p', 'rfq', 'create')
   const comparisonHref = `${recordPath('/dashboard/p2p/rfq', rfq)}/comparison`
   const allLines: RFQLine[] = rfq.items || []
   const activeLines = allLines.filter((l) => !l.withdrawn_at)
@@ -260,13 +216,15 @@ export default function RfqDetailPage() {
   const canOpenDesk = can('p2p', 'purchase_orders', 'create') && !iOwn
   const iAskedReopen = !!reopenPending && ((reopenPending.requested_by_id != null && reopenPending.requested_by_id === user?.id)
     || (reopenPending.requested_by_id == null && !!user?.name && reopenPending.requested_by_name === user.name))
-  const sendReason = !canFeature('p2p', 'rfq', 'send_to_accounts', 'edit') ? "Sending to Accounts needs Edit on Procurement › R.F.Q › Send to Accounts. Ask an admin to add it to your role in Organization › Role & Permissions."
+  const sendReason = !canFeature('p2p', 'rfq', 'send_to_accounts', 'edit') ? "Sending to Accounts needs Edit on Procurement › R.F.Q › Send to Accounts for PO. Ask an admin to add it to your role in Organization › Role & Permissions."
     : !ownerOrHead ? `Only ${rfq.buyer_name || 'the RFQ\'s buyer'} or the Purchase head can send this RFQ to Accounts.`
     : reopenPending ? 'A request to take a vendor back from Accounts is waiting for approval; wait for the decision or withdraw it first.' : ''
   const backReason = !canFeature('p2p', 'rfq', 'award', 'edit') ? "Going back to quotes needs Edit on Procurement › R.F.Q › Award. Ask an admin to add it to your role in Organization › Role & Permissions."
     : !ownerOrHead ? `Only ${rfq.buyer_name || 'the RFQ\'s buyer'} or the Purchase head can change the awards.` : ''
   const canAskReopen = liveHandoffs.length > 0 && !reopenPending && ((ownerOrHead && canFeature('p2p', 'rfq', 'reopen', 'create')) || can('p2p', 'purchase_orders', 'edit'))
   const canResendMail = canEditRfq && ownerOrHead
+  // Once awards are saved the quoting is over (owner, 2026-12-01): emails, invites, quotes and the comparison are locked until Back to quotes.
+  const awardsSaved = (rfq.awarded_line_count ?? 0) > 0
 
   const resendMail = async (h: { id: number; vendor_name: string }) => {
     setResendBusyId(h.id)
@@ -322,10 +280,11 @@ export default function RfqDetailPage() {
   const showQuotes = (hasInvites && !!invites) || (seeVendorQuotes && !hasInvites)
   const showAccounts = staged && rfq.status === 'locked' && handoffs.length > 0
   const rfqTabs: [RfqTab, string][] = ([
-    ['details', 'Details'], ['lines', `Lines (${allLines.length})`],
-    ...(showQuotes ? [['quotations', 'Quotations']] : []),
+    // Details and Lines are one tab (owner, 2026-12-02).
+    ['details', 'Details'],
+    // Quotations and the POs made from them share one tab (owner, 2026-12-01).
+    ...(showQuotes || rfq.status === 'locked' ? [['quotations', rfq.status === 'locked' ? 'Quotations & POs' : 'Quotations']] : []),
     ...(showAccounts ? [['accounts', 'With Accounts']] : []),
-    ...(rfq.status === 'locked' ? [['orders', 'Purchase orders']] : []),
   ] as [RfqTab, string][])
   const tab: RfqTab = rfqTabs.some(([k]) => k === tabPick) ? tabPick : 'details'
 
@@ -339,12 +298,23 @@ export default function RfqDetailPage() {
           <p style={{ fontSize: 13, color: TEXT.secondary, margin: 0 }}>Request for quotation</p>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          {rfq.p2p_request_id && can('p2p', 'purchase_requisitions', 'view') && (
+            <button data-tour="rfq-detail-open-pr" type="button" onClick={() => router.push(recordPath('/dashboard/p2p', rfq, 'p2p_request_id'))}
+              style={secondaryBtnStyle} title="Open the purchase requisition of this RFQ">Open {rfq.p2p_number || 'requisition'}</button>
+          )}
+          {/* A PO uploaded on this RFQ: open it from here, for anyone who may view POs (owner, 2026-12-01). */}
+          {canViewPos && rfqPos.map((po) => (
+            <button key={po.id} data-tour="rfq-detail-open-po" type="button" onClick={() => router.push(recordPath('/dashboard/p2p/purchase-orders/open', po))}
+              style={secondaryBtnStyle} title={`Open the PO ${po.po_number}${po.vendor_name ? ` (${po.vendor_name})` : ''}`}>Open {po.po_number}</button>
+          ))}
+          {/* A saved draft: finish it on the RFQ form (it loads this draft) and send it from there. */}
+          {isDraft && canCreateRfq && ownerOrHead && rfq.p2p_request_id && (
+            <button data-tour="rfq-detail-continue-draft" type="button" onClick={() => router.push(recordHref('/dashboard/p2p/rfq/new', rfq, 'p2p_request_id', undefined, 'pr_id'))}
+              style={primaryBtnStyle} title="Open this draft on the RFQ form to finish and send it">Continue &amp; send</button>
+          )}
           <button data-tour="rfq-detail-back" onClick={() => router.push('/dashboard/p2p/rfq')} type="button" style={secondaryBtnStyle}>
             ← Back
           </button>
-          {rfq.status === 'locked' && isAdmin && (
-            <button data-tour="rfq-detail-admin-edit-btn" disabled={busy} onClick={openAdminEdit} style={ghostBtn}>Admin Edit</button>
-          )}
         </div>
       </div>
 
@@ -398,7 +368,8 @@ export default function RfqDetailPage() {
             {/* Emailed RFQs: payment terms and delivery come with each vendor's quote. */}
             {!hasInvites && <DetailRow label="Payment Terms">{rfq.payment_terms}</DetailRow>}
             {!hasInvites && <DetailRow label="Delivery Lead Time">{rfq.delivery_lead_time}</DetailRow>}
-            <DetailRow label="Late Delivery Clause">{rfq.late_delivery_clause}</DetailRow>
+            {/* No longer asked on the RFQ (owner, 2026-12-02); older RFQs still show theirs. */}
+            {rfq.late_delivery_clause && <DetailRow label="Late Delivery Clause">{rfq.late_delivery_clause}</DetailRow>}
           </DetailGroup>
         </div>
         {rfq.is_single_quotation && (
@@ -416,17 +387,13 @@ export default function RfqDetailPage() {
                 ? (rfq.notify_people || []).map((p) => `${p.name}${p.notified_at ? '' : ' (told when the RFQ is sent)'}`).join(', ')
                 : null}
             </DetailRow>
-            {canEditRfq && ownerOrHead && (rfq.status === 'draft' || rfq.status === 'locked') && (
-              <div style={{ padding: '0 0 8px' }}>
-                <button type="button" data-tour="rfq-detail-copy-change" onClick={() => setCopyOpen(true)} style={smallSecondaryBtnStyle}>Change who is copied</button>
-              </div>
-            )}
+            {/* "Change who is copied" removed (owner, 2026-12-02): people are copied on the RFQ form. */}
           </DetailGroup>
         </div>
       </DetailCard>
       )}
 
-      {tab === 'lines' && (
+      {tab === 'details' && (
       <div data-tour="rfq-detail-lines" style={sectionStyle}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
           <div>
@@ -500,10 +467,6 @@ export default function RfqDetailPage() {
           onClose={() => setReopenOpen(false)}
           onDone={() => { setReopenOpen(false); setStageNotice({ ok: true, text: 'Your request was sent. Accounts and the RFQ\'s buyer have been asked to approve it; you will be told when it is decided.' }); load() }} />
       )}
-      {copyOpen && (
-        <NotifyPeopleSheet rfq={rfq} onClose={() => setCopyOpen(false)}
-          onSaved={() => { setCopyOpen(false); setStageNotice({ ok: true, text: rfq.status === 'locked' ? 'Saved. Anyone you added was told about this RFQ.' : 'Saved. They are told when the RFQ is sent.' }); load() }} />
-      )}
       <ConfirmDialog open={withdrawOpen} title="Withdraw the request?" danger={false} confirmLabel="Withdraw request"
         message="The request to take the vendor back from Accounts is cancelled and nothing changes on the RFQ. You can ask again later."
         onConfirm={withdrawReopen} onCancel={() => setWithdrawOpen(false)} />
@@ -513,6 +476,7 @@ export default function RfqDetailPage() {
           invites={invites}
           canEdit={canEditRfq && (!rfq.p2p_status || PROCUREMENT_OPEN.has(rfq.p2p_status))}
           canOpenComparison={seeComparison}
+          locked={awardsSaved}
           busy={inviteBusy}
           notice={inviteNotice}
           onResend={(inv) => runInviteAction(`resend-${inv.id}`, () => rfqInvitesApi.resend(rfq.id, inv.id),
@@ -577,7 +541,7 @@ export default function RfqDetailPage() {
         <RfqHandoffPanel handoffs={handoffs} canResend={canResendMail} resendBusyId={resendBusyId} onResend={resendMail} canOpenDesk={canOpenDesk} />
       )}
 
-      {tab === 'orders' && rfq.status === 'locked' && (
+      {tab === 'quotations' && rfq.status === 'locked' && (
         <div data-tour="rfq-detail-purchase-orders" style={sectionStyle}>
           <h2 style={{ fontSize: 15, fontWeight: 700, color: TEXT.heading, margin: '0 0 12px' }}>Purchase orders of this RFQ</h2>
 
@@ -592,15 +556,18 @@ export default function RfqDetailPage() {
                   {rfqPos.map((po) => {
                     const st = PO_STATUS[po.status] || { label: po.status, hex: '#64748b' }
                     return (
-                      <tr key={po.id} onClick={() => router.push(recordPath('/dashboard/p2p/purchase-orders', po))} style={{ cursor: 'pointer' }}>
+                      <tr key={po.id} onClick={() => router.push(recordPath('/dashboard/p2p/purchase-orders/open', po))} style={{ cursor: 'pointer' }}>
                         <td style={{ ...invTd, fontWeight: 600, color: TEXT.heading, whiteSpace: 'nowrap' }}><RecordLink base={RECORD_BASE.po} row={po} title={`Open ${po.po_number}`} style={{ color: TEXT.heading }}>{po.po_number}</RecordLink></td>
                         <td style={invTd}>{po.vendor_name ? <RecordLink base={RECORD_BASE.vendor} row={po} idKey="vendor_id" allowed={can('p2p', 'vendors', 'view')} title="Open the vendor" style={{ fontWeight: 500 }}>{po.vendor_name}</RecordLink> : '—'}</td>
                         <td style={invTd}><Pill label={st.label} hex={st.hex} /></td>
                         {seePoPrices && <td style={{ ...invTd, textAlign: 'right', whiteSpace: 'nowrap' }}>{po.total_value != null ? `₹${po.total_value.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '—'}</td>}
                         <td style={{ ...invTd, textAlign: 'right', whiteSpace: 'nowrap' }} onClick={(e) => e.stopPropagation()}>
                           <div style={{ display: 'inline-flex', gap: 12, alignItems: 'center' }}>
-                            <button type="button" onClick={() => router.push(recordPath('/dashboard/p2p/purchase-orders', po))} style={linkBtn}>Open</button>
-                            {po.status === 'draft' && canSendDraft && (
+                            <button type="button" onClick={() => router.push(recordPath('/dashboard/p2p/purchase-orders/open', po))} style={linkBtn}>Open</button>
+                            {po.status === 'draft' && (po.store_release_required || po.waiting_on) && (
+                              <span style={{ fontSize: 12, color: TEXT.muted, whiteSpace: 'normal', maxWidth: 260, textAlign: 'left' }}>The buyer sends this PO for approval from Add terms pages.</span>
+                            )}
+                            {po.status === 'draft' && canSendDraft && !po.store_release_required && !po.waiting_on && (
                               <button type="button" data-tour="rfq-detail-send-po-draft" style={linkBtn}
                                 onClick={() => router.push(recordHref('/dashboard/p2p/purchase-orders/new', rfq, 'id', { po: refOf(po) }, 'rfq'))}
                                 title="Open this draft PO, change what the approver asked for, and send it for approval again (same PO number)">Edit &amp; send for approval</button>
@@ -629,16 +596,21 @@ export default function RfqDetailPage() {
             <p style={{ fontSize: 13, color: TEXT.secondary, margin: 0 }}>Every line of this RFQ is on a PO or short-closed, so nothing is left to order here.</p>
           ) : (
             <>
+              {awardsSaved && (
+                <p data-tour="rfq-detail-awards-saved" role="status" style={{ fontSize: 13, color: '#166534', fontWeight: 600, margin: '0 0 10px' }}>
+                  ✓ Awards saved: {rfq.awarded_line_count} line(s){(rfq.awarded_vendors || []).length ? ` to ${(rfq.awarded_vendors || []).join(', ')}` : ''}. Quotes, emails and invites are locked now.
+                </p>
+              )}
               <p style={{ fontSize: 13, color: TEXT.secondary, margin: '0 0 14px' }}>
                 {staged
-                  ? "Next: record each vendor's quote on the line quotations page and award each line there (a line can be split between vendors). Then click Send to Accounts: Accounts make the PO in Tally and upload it here; it goes for approval from there."
+                  ? "Next: record each vendor's quote on the line quotations page and award each line there (a line can be split between vendors). Then click Send to Accounts for PO: Accounts make the PO in Tally and upload it here; it goes for approval from there."
                   : hasInvites
                   ? "Next: record each vendor's quote on the line quotations page and award each line there (a line can be split between vendors). Then make the PO in Tally for each awarded vendor and upload it on the requisition."
                   : `Next: make the PO in Tally for the chosen vendor (L1 ${poVendorName ? `${poVendorName} ` : ''}is the lowest), then upload it on the requisition with Upload PO. It goes for approval from there.`}
               </p>
               <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
                 {seeComparison
-                  ? <button type="button" data-tour="rfq-detail-record-quotes-btn" onClick={() => router.push(comparisonHref)} style={primaryBtn}>Line quotes &amp; comparison →</button>
+                  ? <button type="button" data-tour="rfq-detail-record-quotes-btn" disabled={awardsSaved} title={awardsSaved ? 'Awards are saved, so this is locked. To change vendors or quotes, use Back to quotes first.' : undefined} onClick={() => router.push(comparisonHref)} style={{ ...primaryBtn, opacity: awardsSaved ? 0.5 : 1, cursor: awardsSaved ? 'not-allowed' : 'pointer' }}>Line quotes &amp; comparison →</button>
                   : <span style={{ fontSize: 12.5, color: TEXT.muted }}>Recording quotes needs View on R.F.Q › Quotation comparison on your role — ask an admin to add it in Organization › Role &amp; Permissions.</span>}
                 {staged ? null : canCreatePo
                   ? <button data-tour="rfq-detail-po-create-btn" onClick={() => router.push(recordPath('/dashboard/p2p', rfq, 'p2p_request_id'))} style={ghostBtn}>Open requisition to upload PO →</button>
@@ -651,7 +623,7 @@ export default function RfqDetailPage() {
               <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
                 {rfq.stage === 'selection' ? (
                   <button type="button" data-tour="rfq-detail-send-accounts-btn" disabled={!!sendReason || busy} title={sendReason || 'Send the awarded vendors to Accounts to make the PO'}
-                    onClick={() => { setStageNotice(null); setSendOpen(true) }} style={{ ...primaryBtn, opacity: sendReason || busy ? 0.55 : 1, cursor: sendReason || busy ? 'not-allowed' : 'pointer' }}>Send to Accounts</button>
+                    onClick={() => { setStageNotice(null); setSendOpen(true) }} style={{ ...primaryBtn, opacity: sendReason || busy ? 0.55 : 1, cursor: sendReason || busy ? 'not-allowed' : 'pointer' }}>Send to Accounts for PO</button>
                 ) : null}
                 {rfq.stage === 'selection' && (
                   <button type="button" data-tour="rfq-detail-back-to-quotes-btn" disabled={!!backReason || busy} title={backReason || 'Clear the awards of vendors not yet sent to Accounts and choose again'}
@@ -663,7 +635,7 @@ export default function RfqDetailPage() {
                     onClick={() => { setStageNotice(null); setReopenOpen(true) }} style={{ ...ghostBtn, opacity: !canAskReopen || busy ? 0.55 : 1, cursor: !canAskReopen || busy ? 'not-allowed' : 'pointer' }}>Ask to reopen</button>
                 )}
               </div>
-              {(sendReason || backReason) && <p style={{ fontSize: 12, color: TEXT.muted, margin: '8px 0 0' }}>{[sendReason && `Send to Accounts: ${sendReason}`, backReason && `Back to quotes: ${backReason}`].filter(Boolean).join(' ')}</p>}
+              {(sendReason || backReason) && <p style={{ fontSize: 12, color: TEXT.muted, margin: '8px 0 0' }}>{[sendReason && `Send to Accounts for PO: ${sendReason}`, backReason && `Back to quotes: ${backReason}`].filter(Boolean).join(' ')}</p>}
             </div>
           )}
           {rfqPos.length > 0 && (
@@ -674,51 +646,17 @@ export default function RfqDetailPage() {
         </div>
       )}
 
-      {editing && (
-        <FormSheet width={580} icon="edit" title={`Admin Edit — ${rfq.rfq_number}`} subtitle="Correct the commercial terms of a locked RFQ. The quotations stay as attached."
-          onClose={() => { if (!busy) setEditing(false) }} busy={busy}
-          footer={<>
-            <button type="button" onClick={() => setEditing(false)} disabled={busy} style={sheetBtn('secondary', SHEET.INK, busy)}>Cancel</button>
-            <button type="button" data-tour="rfq-edit-save" onClick={saveAdminEdit} disabled={busy} style={sheetBtn('primary', SHEET.BLUE, busy)}><SheetIcon name="check" size={16} />{busy ? 'Saving…' : 'Save Changes'}</button>
-          </>}>
-          <div style={{ padding: '20px 24px' }}>
-            {editError && <div style={{ padding: '10px 14px', marginBottom: 16, borderRadius: 10, background: 'rgba(220,38,38,0.08)', border: '1px solid rgba(220,38,38,0.2)', color: '#b91c1c', fontSize: 13 }}>{editError}</div>}
-            <SheetSection icon="rupee" title={hasInvites ? 'Commercial Terms' : 'L1 Vendor Commercial Terms'}>
-              {!hasInvites && (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
-                <div style={{ flex: '1 1 220px' }}>
-                  <label style={sheetLabel}>Payment Terms</label>
-                  <input data-tour="rfq-edit-payment-terms" style={sheetInput} value={paymentTerms} onChange={(e) => setPaymentTerms(e.target.value)} autoFocus />
-                </div>
-                <div style={{ flex: '1 1 160px' }}>
-                  <label style={sheetLabel}>Delivery Lead Time</label>
-                  <input data-tour="rfq-edit-delivery-lead-time" style={sheetInput} value={deliveryLeadTime} onChange={(e) => setDeliveryLeadTime(e.target.value)} />
-                </div>
-              </div>
-              )}
-              <label style={{ ...sheetLabel, marginTop: hasInvites ? 0 : 14 }}>Late Delivery Clause</label>
-              <textarea data-tour="rfq-edit-late-delivery-clause" style={textArea} value={lateDeliveryClause} onChange={(e) => setLateDeliveryClause(e.target.value)} />
-            </SheetSection>
-            {rfq.is_single_quotation && (
-              <SheetSection icon="alert" title="Single Quotation" color="#d97706">
-                <label style={sheetLabel}>Reason for Single Quotation</label>
-                <textarea data-tour="rfq-edit-single-reason" style={textArea} value={singleQuotationReason} onChange={(e) => setSingleQuotationReason(e.target.value)} />
-                <label style={{ ...sheetLabel, marginTop: 14 }}>Comments</label>
-                <textarea data-tour="rfq-edit-comments" style={textArea} value={comments} onChange={(e) => setComments(e.target.value)} />
-              </SheetSection>
-            )}
-          </div>
-        </FormSheet>
-      )}
     </div>
   )
 }
 
 /** Emailed RFQ: who it went to, did the email go, have they quoted. */
-function InvitedVendorsSection({ invites, canEdit, canOpenComparison, busy, notice, onResend, onRemind, onSendPending, onInviteMore, onRecordQuote, onViewQuote }: {
+function InvitedVendorsSection({ invites, canEdit, canOpenComparison, locked, busy, notice, onResend, onRemind, onSendPending, onInviteMore, onRecordQuote, onViewQuote }: {
   invites: RfqInvites
   canEdit: boolean
   canOpenComparison: boolean
+  /** Awards saved: every action here is shown but unclickable. */
+  locked: boolean
   busy: string
   notice: string
   onResend: (inv: RfqInvite) => void
@@ -735,7 +673,8 @@ function InvitedVendorsSection({ invites, canEdit, canOpenComparison, busy, noti
   const duePassed = !!due && due.slice(0, 10) < todayIso()
   const anyUnsent = list.some((i) => i.email_status !== 'sent')
   const anyToRemind = list.some((i) => i.email_status === 'sent' && i.quote_status !== 'quoted')
-  const off = !!busy
+  const off = !!busy || locked
+  const lockTitle = locked ? 'Awards are saved, so this is locked. To change vendors or quotes, use Back to quotes first.' : undefined
 
   return (
     <div data-tour="rfq-detail-invites" style={sectionStyle}>
@@ -751,17 +690,17 @@ function InvitedVendorsSection({ invites, canEdit, canOpenComparison, busy, noti
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           {canEdit && anyUnsent && (
-            <button type="button" data-tour="rfq-detail-send-pending" disabled={off} onClick={onSendPending} style={{ ...smallSecondaryBtnStyle, opacity: off ? 0.6 : 1 }}>
+            <button type="button" data-tour="rfq-detail-send-pending" disabled={off} title={lockTitle} onClick={onSendPending} style={{ ...smallSecondaryBtnStyle, opacity: off ? 0.6 : 1 }}>
               {busy === 'send' ? 'Sending…' : 'Send pending emails'}
             </button>
           )}
           {canEdit && anyToRemind && (
-            <button type="button" data-tour="rfq-detail-remind-all" disabled={off} onClick={onRemind} style={{ ...smallSecondaryBtnStyle, opacity: off ? 0.6 : 1 }}>
+            <button type="button" data-tour="rfq-detail-remind-all" disabled={off} title={lockTitle} onClick={onRemind} style={{ ...smallSecondaryBtnStyle, opacity: off ? 0.6 : 1 }}>
               {busy === 'remind' ? 'Sending…' : 'Remind all who haven’t quoted'}
             </button>
           )}
           {canEdit && (
-            <button type="button" data-tour="rfq-detail-invite-more" disabled={off} onClick={onInviteMore} style={{ ...smallSecondaryBtnStyle, opacity: off ? 0.6 : 1 }}>
+            <button type="button" data-tour="rfq-detail-invite-more" disabled={off} title={lockTitle} onClick={onInviteMore} style={{ ...smallSecondaryBtnStyle, opacity: off ? 0.6 : 1 }}>
               + Invite more vendors
             </button>
           )}
@@ -808,13 +747,13 @@ function InvitedVendorsSection({ invites, canEdit, canOpenComparison, busy, noti
                       {canEdit && (
                         <button type="button" disabled={off} onClick={() => onResend(inv)}
                           style={needsResend ? { ...linkBtn, opacity: off ? 0.6 : 1 } : { ...linkBtn, fontWeight: 500, fontSize: 11.5, color: TEXT.muted, opacity: off ? 0.6 : 1 }}
-                          title="Re-reads the vendor's email from the vendor master and sends the RFQ again">
+                          title={lockTitle || "Re-reads the vendor's email from the vendor master and sends the RFQ again"}>
                           {busy === `resend-${inv.id}` ? 'Sending…' : 'Resend'}
                         </button>
                       )}
                       {canOpenComparison && (isQuoted
-                        ? <button type="button" onClick={() => onViewQuote(inv)} style={linkBtn}>View</button>
-                        : canEdit && <button type="button" onClick={() => onRecordQuote(inv)} style={linkBtn}>Record quote</button>)}
+                        ? <button type="button" disabled={locked} title={lockTitle} onClick={() => onViewQuote(inv)} style={{ ...linkBtn, opacity: locked ? 0.45 : 1, cursor: locked ? 'not-allowed' : 'pointer' }}>View</button>
+                        : canEdit && <button type="button" disabled={off} title={lockTitle} onClick={() => onRecordQuote(inv)} style={{ ...linkBtn, opacity: off ? 0.45 : 1, cursor: off ? 'not-allowed' : 'pointer' }}>Record quote</button>)}
                     </div>
                   </td>
                 </tr>

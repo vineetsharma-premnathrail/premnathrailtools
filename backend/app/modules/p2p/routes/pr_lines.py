@@ -23,7 +23,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session, selectinload
 
 from app.core import assignee_rules
-from app.core.permission_registry import can_feature, can_view_tab
+from app.core.permission_registry import can_feature, can_perform, can_view_tab
 from app.core.permissions import GRANT_HINT, ensure_feature_action, ensure_tab_action
 from app.db.session import get_db
 from app.modules.main.models.user import User
@@ -422,18 +422,22 @@ def _late_days(po: P2PPurchaseOrder, stage: str) -> int:
 
 
 def _po_buyer(po: P2PPurchaseOrder, rfq_buyer: dict) -> int | None:
-    return (rfq_buyer.get(po.rfq_id) if po.rfq_id else None) or po.created_by_id
+    """The PO's buyer: its RFQ's buyer, else whoever raised the PO - except a PO Accounts uploaded, whose raiser is the Accounts user,
+    never its buyer (po_terms.po_buyer_id has the full rule, with the hand-off's sender as a further fallback)."""
+    rfq_b = rfq_buyer.get(po.rfq_id) if po.rfq_id else None
+    return rfq_b or (None if po.store_release_required else po.created_by_id)
 
 
 def _may_redate(user: User, po: P2PPurchaseOrder, stage: str, rfq_buyer: dict) -> bool:
-    if _late_days(po, stage) <= 0:
+    # Any time the goods are awaited, not only once overdue (owner, 2026-12-02).
+    if stage not in _AWAITED_STAGES:
         return False
     head = user.role == "admin" or can_feature(user, "p2p", "purchase_requisitions", "all_lines", "edit")
     return head or user.id == _po_buyer(po, rfq_buyer)
 
 
 def _redate_gate(user: User = Depends(_requester_or_purchase)) -> User:
-    """Requisition access; the PO's buyer / Purchase head rule, the overdue check and the data scope are inside."""
+    """Requisition access; the PO's buyer / Purchase head rule, the PO-stage check (goods still awaited) and the data scope are inside."""
     return user
 
 
@@ -460,11 +464,6 @@ def change_delivery_date(
         raise HTTPException(status_code=409, detail=(
             f"PO {po.po_number} is {STAGES.get(stage, stage).lower()}, so its delivery date can't be changed here - "
             "only a PO that is with the vendor (goods still awaited) can be re-dated."))
-    if not po.expected_delivery or po.expected_delivery >= date.today():
-        when = po.expected_delivery.strftime("%d/%m/%Y") if po.expected_delivery else "not set"
-        raise HTTPException(status_code=409, detail=(
-            f"PO {po.po_number}'s delivery date ({when}) has not passed yet. It can be changed here once it is overdue; "
-            "before that, change it with a PO amendment."))
     if not _may_redate(user, po, stage, rfq_buyer):
         buyer = _names(db, [_po_buyer(po, rfq_buyer)]).get(_po_buyer(po, rfq_buyer) or 0, "the PO's buyer")
         raise HTTPException(status_code=403, detail=(
@@ -474,11 +473,11 @@ def change_delivery_date(
     reason = _clean_reason(payload.reason, "changing the delivery date")
     old = po.expected_delivery
     po.expected_delivery = payload.expected_delivery
-    # Lines that carried the old (passed) date move with it; a line with its own later date keeps it.
+    # Lines that carried the old date (or none) move with it; a line with its own later date keeps it.
     for li in db.query(P2PPurchaseOrderItem).filter(P2PPurchaseOrderItem.purchase_order_id == po.id).all():
-        if li.delivery_date is None or li.delivery_date <= old:
+        if li.delivery_date is None or old is None or li.delivery_date <= old:
             li.delivery_date = payload.expected_delivery
-    new_txt, old_txt = payload.expected_delivery.strftime("%d/%m/%Y"), old.strftime("%d/%m/%Y")
+    new_txt, old_txt = payload.expected_delivery.strftime("%d/%m/%Y"), (old.strftime("%d/%m/%Y") if old else "not set")
     _write_audit(db, pr.id, "po_delivery_redated", user,
                  summary=f"{_who(user)} changed the delivery date of PO {po.po_number} from {old_txt} to {new_txt}: {reason}")
     if pr.requested_by_id and pr.requested_by_id != user.id:
@@ -626,6 +625,8 @@ def get_tracker(
     #   * management - a viewer outside the Purchase team who already passes the commercials check.
     # Any other buyer on the same requisition sees the PO number and stage only; a requester never sees either.
     see_all = po_split.can_see_all_lines(user)  # every buyer sees like the head (2026-11-18)
+    # The terms dialog's own gate (routes/po_terms.py): View on Purchase Orders. Offering the button without it would end in a refusal.
+    can_view_po_tab = can_perform(user, "p2p", "purchase_orders", "view")
     # A buyer (Purchase Desk, or a buyer on this requisition) among buyers sees only their own POs' vendors.
     purchase_team = _works_every_pr(user) or user.id in buyer_ids
     rfq_buyer = {rid: (b or c) for rid, b, c in db.query(RFQ.id, RFQ.buyer_id, RFQ.created_by_id)
@@ -682,7 +683,11 @@ def get_tracker(
                 po_id=po.id, po_number=po.po_number, vendor_name=po.vendor_name if sees_po(po) else None,
                 quantity=sum(x.quantity or 0.0 for x in po_items), stage=stage, stage_label=STAGES.get(stage, stage),
                 expected_delivery=po.expected_delivery, late_days=_late_days(po, stage), can_change_delivery=_may_redate(user, po, stage, rfq_buyer),
-                can_work_terms=po_terms.may_edit(user, po, _po_buyer(po, rfq_buyer)), has_document=po_terms.has_document(po),
+                can_work_terms=can_view_po_tab and po_terms.may_work(user, po, _po_buyer(po, rfq_buyer)), has_document=po_terms.has_document(po),
+                can_edit_terms=can_view_po_tab and po_terms.may_edit_terms(user, po, _po_buyer(po, rfq_buyer)) and po_terms.terms_editable(po),
+                can_submit_terms=(can_view_po_tab and po_terms.may_edit_terms(user, po, _po_buyer(po, rfq_buyer)) and po_terms.terms_editable(po)
+                                  and getattr(po, "waiting_on", None) == "buyer_terms" and po_terms.can_send_for_approval(user)),
+                waiting_on=getattr(po, "waiting_on", None),
                 approved=po_terms.is_approved(stage), sent_to_vendor_at=po.sent_to_vendor_at,
                 approval=po_approval(po), grns=grns))
         buyer_id = po_split.effective_buyer_id(it, pr)

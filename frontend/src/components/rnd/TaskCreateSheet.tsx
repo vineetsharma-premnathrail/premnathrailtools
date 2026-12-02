@@ -226,7 +226,7 @@ export default function TaskCreateSheet({ onClose, onCreated }: { onClose: () =>
                   <p style={{ ...sheetHint, color: '#b45309' }}>Why is this empty? Project Management › All Projects has no running project or past machine yet. Create the project there first (All Projects › New Project); it then appears here.</p>
                 )}
                 {pmProjects !== null && pmOptions.length === 0 && pmEmptyReason === 'no_rights' && (
-                  <p style={{ ...sheetHint, color: '#b45309' }}>Why is this empty? R&amp;D tasks on All Projects are given by the R&amp;D head(s) (Organization › Departments), the project&apos;s project manager, or management (Partners, Directors, All Projects › Create) for projects inside their Project Management data access. Ask one of them to give the task.</p>
+                  <p style={{ ...sheetHint, color: '#b45309' }}>Why is this empty? R&amp;D tasks on All Projects are given by the R&amp;D head(s) (Organization › Departments), the project&apos;s project manager, or management (Directors, Senior managers, All Projects › Create) for projects inside their Project Management data access. Ask one of them to give the task.</p>
                 )}
               </div>
             )}

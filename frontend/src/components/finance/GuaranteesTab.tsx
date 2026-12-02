@@ -98,7 +98,7 @@ export default function GuaranteesTab({ initialId }: { initialId?: number | null
     <>
       <InfoBanner>
         Register of <strong>bank guarantees, LCs, EMD and security deposits</strong> — issued to customers (PBG / ABG / EMD for Railway tenders and
-        orders) and received from suppliers. An issued instrument is approved by a Finance approver and then a Partner before you apply to the bank;
+        orders) and received from suppliers. An issued instrument is approved by a Finance approver and then a Director before you apply to the bank;
         margin money, commission, release and invocation are posted as vouchers. Reminders (bell + Teams) go out 30, 15, 7 and 1 day before expiry and
         claim-period end.
       </InfoBanner>
@@ -212,7 +212,7 @@ function NewInstrument({ types, onClose, onSaved }: { types: Opt[]; onClose: () 
   }
 
   return (
-    <Modal open title="New bank guarantee / LC / EMD" subtitle={issued ? 'Issued by us — saved as a draft, then sent for Finance + Partner approval before you apply to the bank.' : 'Received by us from a supplier — recorded straight into the register.'}
+    <Modal open title="New bank guarantee / LC / EMD" subtitle={issued ? 'Issued by us — saved as a draft, then sent for Finance + Director approval before you apply to the bank.' : 'Received by us from a supplier — recorded straight into the register.'}
       icon="shield" onClose={onClose} width={960} busy={busy} raw
       footer={<SheetFooter onCancel={onClose} onSubmit={save} busy={busy} label={issued ? 'Save draft' : 'Record'} icon={issued ? 'check' : 'plus'} />}>
       <SheetColumns

@@ -9,7 +9,7 @@
 // Accounts, for a PO made from Send to Accounts); an awaiting row opens its Sent to Accounts entry.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { poReportsApi } from '@/lib/api'
+import { poReportsApi, purchaseOrdersApi } from '@/lib/api'
 import { TEXT } from '@/lib/theme'
 import { formatDate } from '@/lib/format'
 import { extractErrorMessages } from '@/lib/validation'
@@ -19,8 +19,8 @@ import FilterMenu from '@/components/shared/FilterMenu'
 import DateField from '@/components/erp/DateField'
 import OrderProjectPicker, { OrderProjectValue } from '@/components/sales/ProjectUnitPicker'
 import POTrackingDetail from '@/components/p2p/POTrackingDetail'
-import RecordLink, { RECORD_BASE, safePath } from '@/components/p2p/RecordLink'
-import { useCan } from '@/lib/permissions'
+import { safePath } from '@/components/p2p/RecordLink'
+import { useRecordId } from '@/lib/recordRef'
 import { DueChip, PO_CARD, PO_TD, PO_TH, STAGE_HEX, STAGE_LABEL, STAGE_ORDER, StatusCell, TrackRow, clip, clip2, money } from '@/components/p2p/POTrackingShared'
 
 type Data = {
@@ -60,7 +60,7 @@ const rowKey = (r: TrackRow) => (r.po_id != null ? `po-${r.po_id}` : `handoff-${
 /** Stages that always get a count chip; the others (draft, short-closed, cancelled) only show when they have rows. */
 
 function Progress({ row }: { row: TrackRow }) {
-  if (row.kind === 'awaiting_po' || ['draft', 'in_approval', 'cancelled', 'rejected', 'returned'].includes(row.stage)) return <span style={{ color: TEXT.muted }}>—</span>
+  if (row.kind === 'awaiting_po' || ['draft', 'buyer_terms', 'reupload', 'in_approval', 'cancelled', 'rejected', 'returned'].includes(row.stage)) return <span style={{ color: TEXT.muted }}>—</span>
   const pct = Math.max(0, Math.min(100, row.received_pct))
   const hex = row.stage === 'short_closed' ? '#7c3aed' : pct >= 100 ? '#16a34a' : '#d97706'
   const text = row.ordered_qty != null && row.delivered_qty != null
@@ -79,8 +79,6 @@ function Progress({ row }: { row: TrackRow }) {
 export default function POTrackingList({ lead }: { lead?: React.ReactNode }) {
   const narrow = useNarrow()
   const router = useRouter()
-  const { can } = useCan()
-  const canOpenVendor = can('p2p', 'vendors', 'view')
   const [data, setData] = useState<Data | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -105,6 +103,11 @@ export default function POTrackingList({ lead }: { lead?: React.ReactNode }) {
   const [desc, setDesc] = useState(false)
   const [skip, setSkip] = useState(0)
   const [selected, setSelected] = useState<TrackRow | null>(null)
+  // A PO number clicked elsewhere (?po=<signed ref>, owner 2026-12-02) opens that PO here.
+  const linkParam = typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('po')
+  const { id: linkedPoId } = useRecordId(linkParam || null)
+  const linkHandled = useRef(false)
+  const linkSearched = useRef(false)
   const reqId = useRef(0)
 
   const loadFilters = useCallback(() => {
@@ -114,10 +117,21 @@ export default function POTrackingList({ lead }: { lead?: React.ReactNode }) {
   }, [])
   useEffect(() => { loadFilters() }, [loadFilters])
 
+
   useEffect(() => {
     const t = setTimeout(() => { setQuery(search.trim()); setSkip(0) }, 300)
     return () => clearTimeout(t)
   }, [search])
+
+  // Pick the linked PO once its row is in the list; if it is on another page, search for its number first.
+  useEffect(() => {
+    if (!linkedPoId || linkHandled.current || !data) return
+    const hit = data.rows.find((r) => r.po_id === linkedPoId)
+    if (hit) { linkHandled.current = true; Promise.resolve().then(() => setSelected(hit)); return }
+    if (linkSearched.current) return
+    linkSearched.current = true
+    purchaseOrdersApi.get(linkedPoId).then((po: { po_number?: string }) => { if (po?.po_number) setSearch(po.po_number) }).catch(() => {})
+  }, [linkedPoId, data])
 
   const load = useCallback(() => {
     const id = ++reqId.current
@@ -194,7 +208,9 @@ export default function POTrackingList({ lead }: { lead?: React.ReactNode }) {
       )}
 
       {/* Counters follow the active filters. */}
-      <div data-tour="p2p-pot-stats" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginBottom: 14 }}>
+      {/* Chips, search and Filter on one row (owner, 2026-12-02); wraps only on a narrow screen. */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16, flexWrap: 'wrap' }}>
+      <div data-tour="p2p-pot-stats" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
         <StatChip label="All" value={data?.all ?? 0} color="#3b82f6" onClick={() => pickChip('all')} active={chipAll} />
         {/* Only All and Awaiting PO (owner, 2026-12-01); every other status, Overdue and Due soon are in Filter. */}
         <StatChip label={stageLabel('awaiting_po')} value={counts.awaiting_po ?? 0} color={STAGE_HEX.awaiting_po || '#64748b'} onClick={() => pickStageChip('awaiting_po')} active={stageChipActive('awaiting_po')} />
@@ -204,13 +220,9 @@ export default function POTrackingList({ lead }: { lead?: React.ReactNode }) {
           </span>
         )}
       </div>
-
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16, flexWrap: 'wrap' }}>
         {lead}
         <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
           <input id="pot-search" aria-label="Search purchase orders" data-tour="p2p-pot-search" style={{ ...inputStyle, width: 280, maxWidth: '100%' }} placeholder="PO no., vendor, item, requisition..." value={search} onChange={(e) => setSearch(e.target.value)} />
-          <div role="group" aria-label="PO date from" data-tour="p2p-pot-date-from"><DateField value={dateFrom} onChange={(v) => { setDateFrom(v); setSkip(0) }} placeholder="PO from" style={{ width: 130 }} /></div>
-          <div role="group" aria-label="PO date to"><DateField value={dateTo} onChange={(v) => { setDateTo(v); setSkip(0) }} placeholder="PO to" style={{ width: 130 }} /></div>
           <FilterMenu
             tourId="p2p-pot-filter-btn"
             fields={[
@@ -229,8 +241,19 @@ export default function POTrackingList({ lead }: { lead?: React.ReactNode }) {
               setSkip(0)
             }}
             onClear={reset}
-            extraActive={opFilter ? 1 : 0}
+            extraActive={(opFilter ? 1 : 0) + (dateFrom ? 1 : 0) + (dateTo ? 1 : 0)}
           >
+            {/* PO date range inside Filter (owner, 2026-12-02). */}
+            <div style={{ display: 'flex', gap: 8 }}>
+              <div role="group" aria-label="PO date from" data-tour="p2p-pot-date-from" style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 600, color: '#57534e' }}>
+                PO from
+                <DateField value={dateFrom} onChange={(v) => { setDateFrom(v); setSkip(0) }} placeholder="PO from" />
+              </div>
+              <div role="group" aria-label="PO date to" style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 600, color: '#57534e' }}>
+                PO to
+                <DateField value={dateTo} onChange={(v) => { setDateTo(v); setSkip(0) }} placeholder="PO to" />
+              </div>
+            </div>
             <div role="group" aria-label="Filter by project" style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 600, color: '#57534e' }}>
               Project
               <OrderProjectPicker value={opFilter} onChange={(v) => { setOpFilter(v); setSkip(0) }} requireElement={false} placeholder="All projects" />
@@ -287,10 +310,11 @@ export default function POTrackingList({ lead }: { lead?: React.ReactNode }) {
                       <td style={{ ...td, whiteSpace: 'nowrap' }} title={awaiting ? 'Date the buyer sent this vendor to Accounts' : undefined}>{r.po_date ? formatDate(r.po_date) : '—'}</td>
                       <td style={{ ...td, whiteSpace: 'nowrap' }}><StatusCell row={r} /></td>
                       <td style={{ ...td, whiteSpace: 'nowrap' }} title={r.vendor_name || undefined}>
-                        <RecordLink base={RECORD_BASE.vendor} row={r} idKey="vendor_id" allowed={canOpenVendor} title="Open the vendor" style={{ fontWeight: 500 }}>{clip(r.vendor_name)}</RecordLink>
+                        {/* Plain text in the list: the vendor and the requisition open from inside the PO (owner, 2026-12-02). */}
+                        {clip(r.vendor_name)}
                       </td>
                       <td style={{ ...td, whiteSpace: 'nowrap' }}>
-                        {r.p2p_number ? <RecordLink base={RECORD_BASE.pr} row={r} idKey="p2p_request_id" title={`Open ${r.p2p_number}`} style={{ fontWeight: 500 }}>{r.p2p_number}</RecordLink> : '—'}
+                        {r.p2p_number || '—'}
                       </td>
                       {!split && (
                         <td data-fit-clamp style={td}>

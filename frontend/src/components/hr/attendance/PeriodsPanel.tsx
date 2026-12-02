@@ -70,7 +70,7 @@ export default function PeriodsPanel() {
       <Banner errors={error} ok={notice} />
       <div style={sectionStyle}>
         <h3 style={h3}>Lock a month for payroll</h3>
-        <p style={hint}>Lock the month once attendance, leave and overtime are final, then export it for ADP. While locked nothing can change that month&apos;s attendance (marking, imports, punches, roster, regularizations, leave, overtime). Only a Partner can unlock, with a reason.</p>
+        <p style={hint}>Lock the month once attendance, leave and overtime are final, then export it for ADP. While locked nothing can change that month&apos;s attendance (marking, imports, punches, roster, regularizations, leave, overtime). Only a Director can unlock, with a reason.</p>
         <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
           <div style={{ flex: '0 1 100px' }}><label style={labelStyle}>Year</label><input type="number" value={year} onChange={(e) => setYear(Number(e.target.value) || now.getFullYear())} style={inputStyle} /></div>
           {canLock && <button type="button" style={primaryBtnStyle} onClick={() => setConfirmLock(true)}>Lock period</button>}
@@ -102,7 +102,7 @@ export default function PeriodsPanel() {
 
       {confirmLock && (
         <FormSheet width={580} icon="shield" iconColor="#DC2626" title="Lock a month for payroll"
-          subtitle="The month's attendance becomes read-only for payroll. Only a Partner can unlock it."
+          subtitle="The month's attendance becomes read-only for payroll. Only a Director can unlock it."
           onClose={() => setConfirmLock(false)} busy={false}
           footer={<>
             <button type="button" style={sheetBtn('secondary', SHEET.INK)} onClick={() => setConfirmLock(false)}>Cancel</button>
@@ -124,7 +124,7 @@ export default function PeriodsPanel() {
                   </Select>
                 </div>
               </div>
-              <p style={sheetHint}>Attendance of {MONTHS[month - 1]} {year} for {plantName} becomes read-only: marking, imports, punches, roster, regularizations, leave and overtime are blocked until a Partner unlocks it.</p>
+              <p style={sheetHint}>Attendance of {MONTHS[month - 1]} {year} for {plantName} becomes read-only: marking, imports, punches, roster, regularizations, leave and overtime are blocked until a Director unlocks it.</p>
             </SheetSection>
           </div>
         </FormSheet>

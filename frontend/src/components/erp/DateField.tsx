@@ -215,6 +215,8 @@ export default function DateField({ value, onChange, style, placeholder = 'DD-MM
       {open && createPortal(
         <div
           ref={calendarRef}
+          // Lets a FilterMenu panel stay open while a date is picked in it (same marker as SearchableSelect's list).
+          className="ui-select-list"
           style={{
             position: 'fixed',
             top: coords.top,

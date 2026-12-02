@@ -209,7 +209,7 @@ def _report(db, user, vendor_id, vendor_name, store_item_id, po_number, overdue_
 
 @router.get("/tracking")
 async def po_tracking_list(
-    stage: str | None = Query(None, description="awaiting_po (a vendor sent to Accounts with no PO yet), draft, returned, in_approval, approved, with_vendor, partly_received, received, short_closed, closed, rejected or cancelled"),
+    stage: str | None = Query(None, description="awaiting_po (a vendor sent to Accounts with no PO yet), draft, returned, buyer_terms (uploaded by Accounts, waiting for the buyer's terms pages), reupload (returned as a PO mistake, Accounts upload a corrected Tally PO), in_approval, approved, with_vendor, partly_received, received, short_closed, closed, rejected or cancelled"),
     search: str | None = Query(None, description="PO no., vendor, requisition, project or item"),
     vendor_id: int | None = Query(None),
     buyer_id: int | None = Query(None),

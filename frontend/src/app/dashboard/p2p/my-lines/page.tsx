@@ -26,7 +26,11 @@ import FilterMenu from '@/components/shared/FilterMenu'
 import { Pill, RowCount, TableScroll, chipBtnStyle, inputStyle, pageBtnStyle, secondaryBtnStyle, smallSecondaryBtnStyle, thStyle, tdStyle, numThStyle, numTdStyle } from '@/components/shared/ui'
 
 const PAGE = 100
-const COLUMNS_BASE = ['PR no.', 'Category · items', 'To buy', 'Not yet ordered', 'Ordered', 'Received', 'Pending', 'Stage', 'RFQ', 'PO', 'Required by', 'Priority', 'Requester']
+// No 'Category · items' column (owner, 2026-12-02): the row opens on its PR no. and shows the lines below.
+// Order = what a buyer asks first (owner, 2026-12-02): which requisition, how urgent and by when, where it stands,
+// how much is left to order and still awaited, then the RFQ / PO and who asked. Ordered / Received sit in the opened
+// lines (one level deeper); the requisition's Procurement tab has the full picture.
+const COLUMNS_BASE = ['PR no.', 'Priority', 'Required by', 'Stage', 'To buy', 'Left to order', 'Awaiting delivery', 'RFQ', 'PO', 'Requester']
 
 /** One row of the table: the lines of one requisition that share an item category and a buyer. */
 type LineGroup = {
@@ -219,11 +223,11 @@ export default function MyLinesPage() {
 
       {/* Only the All count (owner, 2026-12-01): the per-stage chips (Waiting for stock check, RFQ not sent, ...)
           were removed; each line still shows its stage in the table. */}
-      <div data-tour="my-lines-stages" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
-        <button type="button" onClick={() => { setState(''); setSkip(0) }} style={chipBtnStyle(!state)}>All {countTotal}</button>
-      </div>
-
+      {/* All chips, search and filter on one row (owner, 2026-12-02); it wraps only on a narrow screen. */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16, flexWrap: 'wrap' }}>
+        <span data-tour="my-lines-stages" style={{ display: 'inline-flex' }}>
+          <button type="button" onClick={() => { setState(''); setSkip(0) }} style={chipBtnStyle(!state)}>All {countTotal}</button>
+        </span>
         <button type="button" data-tour="my-lines-urgent" onClick={() => { setUrgentOnly(!urgentOnly); setSkip(0) }} aria-pressed={urgentOnly} style={chipBtnStyle(urgentOnly)}>Urgent only</button>
         <button type="button" data-tour="my-lines-overdue" onClick={() => { setOverdueOnly(!overdueOnly); setSkip(0) }} aria-pressed={overdueOnly} style={chipBtnStyle(overdueOnly)}
           title="Open lines whose requisition is past its required date">Overdue</button>
@@ -243,12 +247,12 @@ export default function MyLinesPage() {
         </div>
       </div>
 
-      <TableScroll minWidth={isHead ? 1500 : 1380} style={{ opacity: loading && data ? 0.6 : 1 }}>
+      <TableScroll minWidth={isHead ? 1150 : 1040} style={{ opacity: loading && data ? 0.6 : 1 }}>
         <table data-tour="my-lines-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
           <thead>
             <tr>
               {columns.map((c, i) => (
-                <th key={c || 'actions'} style={['To buy', 'Not yet ordered', 'Ordered', 'Received', 'Pending'].includes(c) ? numThStyle : thStyle}>
+                <th key={c || 'actions'} style={['To buy', 'Left to order', 'Awaiting delivery'].includes(c) ? numThStyle : thStyle}>
                   {c}{i === 0 && <RowCount count={groups.length} />}
                 </th>
               ))}
@@ -274,7 +278,6 @@ export default function MyLinesPage() {
               const sub = [r.purpose_label, r.charged_to].filter(Boolean).join(' · ')
               const groupMine = g.buyer_id != null && g.buyer_id === user?.id
               const youCanRaise = canRaiseRfq && g.states.includes('to_quote') && g.buyer_id != null && (groupMine || canWorkAll)
-              const lineActions = g.lines.some((l) => l.open_to_order > 1e-6 && (canMove || (canShortClose && (mine(l) || canWorkAll))))
               const n = g.lines.length
               // Lines in different units (NOS + PCS) can't be added up — the group
               // row then counts the items that have a quantity in that column.
@@ -289,28 +292,24 @@ export default function MyLinesPage() {
                 <Fragment key={g.key}>
                   <tr onClick={() => toggle(g.key)} title={open ? 'Click to hide the lines' : 'Click to see the lines'}
                     style={{ cursor: 'pointer', ...(late ? { background: 'rgba(220,38,38,0.045)' } : {}) }}>
-                    <td style={{ ...tdStyle, whiteSpace: 'nowrap', fontWeight: 700 }} onClick={(e) => e.stopPropagation()}>
-                      <Link href={recordPath('/dashboard/p2p', r, 'p2p_request_id')} style={{ color: TEXT.heading, textDecoration: 'none' }}>{r.p2p_number}</Link>
-                    </td>
-                    <td style={{ ...tdStyle, minWidth: 220 }} title={sub || undefined}>
+                    <td style={{ ...tdStyle, whiteSpace: 'nowrap', fontWeight: 700 }} title={sub || undefined}>
                       <button type="button" onClick={(e) => { e.stopPropagation(); toggle(g.key) }} aria-expanded={open} aria-label={`${open ? 'Hide' : 'Show'} the ${n} line${n === 1 ? '' : 's'} of ${r.p2p_number}${g.category ? ` · ${g.category}` : ''}`}
-                        style={{ background: 'none', border: 'none', padding: 0, font: 'inherit', cursor: 'pointer', textAlign: 'left', color: TEXT.heading }}>
-                        <div style={{ fontWeight: 600 }}>{open ? '▾' : '▸'} {g.category || 'No category'} <span style={{ fontWeight: 400, color: TEXT.muted }}>· {n} item{n === 1 ? '' : 's'}</span></div>
-                        <div style={{ fontSize: 11.5, color: TEXT.muted, whiteSpace: 'normal' }}>
-                          {g.lines.slice(0, 3).map((l) => l.item_name).join(', ')}{n > 3 ? ` +${n - 3} more` : ''}{r.charged_to ? ` · ${r.charged_to}` : ''}
-                        </div>
-                      </button>
+                        style={{ background: 'none', border: 'none', padding: '0 6px 0 0', font: 'inherit', cursor: 'pointer', color: TEXT.muted }}>{open ? '▾' : '▸'}</button>
+                      <Link href={recordPath('/dashboard/p2p', r, 'p2p_request_id')} onClick={(e) => e.stopPropagation()} style={{ color: TEXT.heading, textDecoration: 'none' }}>{r.p2p_number}</Link>
+                      <span style={{ fontWeight: 400, fontSize: 12, color: TEXT.muted }}> · {n} line{n === 1 ? '' : 's'}</span>
                     </td>
-                    <td style={numTdStyle} title={g.buy_qty == null ? mixedTitle : undefined}>{g.buy_qty == null ? items(n) : `${fmtQty(g.buy_qty)} ${g.unit || ''}`}</td>
-                    {qty(g.open_to_order, 'open_to_order', hasOpen)}
-                    {qty(g.ordered_qty, 'ordered_qty')}
-                    {qty(g.accepted_qty, 'accepted_qty')}
-                    {qty(g.pending_receipt, 'pending_receipt')}
+                    <td style={{ ...tdStyle, whiteSpace: 'nowrap' }}>{isUrgent(r.priority) ? <Pill label={priorityLabel(r.priority)} hex="#dc2626" /> : <span style={{ color: TEXT.muted }}>{priorityLabel(r.priority)}</span>}</td>
+                    <td style={{ ...tdStyle, whiteSpace: 'nowrap', color: late ? '#b91c1c' : undefined, fontWeight: late ? 600 : undefined }}>
+                      {r.required_date ? formatDate(r.required_date) : '—'}{late ? ' · late' : ''}
+                    </td>
                     <td style={{ ...tdStyle, whiteSpace: 'nowrap' }}><div style={{ display: 'inline-flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
                         {g.states.map((st) => <Pill key={st} label={STATE_LABEL[st] || st} hex={STATE_HEX[st] || '#64748b'} />)}
                         {g.po_rejected && <Pill label="PO rejected — upload again" hex="#d97706" title="The PO made for a line here was rejected in approval. The vendor stays chosen; the buyer uploads a corrected PO." />}
                       </div>
                     </td>
+                    <td style={numTdStyle} title={g.buy_qty == null ? mixedTitle : undefined}>{g.buy_qty == null ? items(n) : `${fmtQty(g.buy_qty)} ${g.unit || ''}`}</td>
+                    {qty(g.open_to_order, 'open_to_order', hasOpen)}
+                    {qty(g.pending_receipt, 'pending_receipt')}
                     <td style={{ ...tdStyle, whiteSpace: 'nowrap' }} onClick={(e) => e.stopPropagation()}>
                       {g.rfqs.length ? g.rfqs.map((q, i) => (
                         <span key={q.id}>{i > 0 && ', '}
@@ -323,14 +322,10 @@ export default function MyLinesPage() {
                     <td style={{ ...tdStyle, whiteSpace: 'nowrap' }} onClick={(e) => e.stopPropagation()}>
                       {g.pos.length ? g.pos.map((po, i) => (
                         <span key={po.id}>{i > 0 && ', '}
-                          <Link href={recordPath('/dashboard/p2p/purchase-orders', po)} style={{ color: '#2563eb', textDecoration: 'none' }} title={po.stage_label}>{po.po_number}</Link>
+                          <Link href={recordPath('/dashboard/p2p/purchase-orders/open', po)} style={{ color: '#2563eb', textDecoration: 'none' }} title={po.stage_label}>{po.po_number}</Link>
                         </span>
                       )) : <span style={{ color: TEXT.muted }}>—</span>}
                     </td>
-                    <td style={{ ...tdStyle, whiteSpace: 'nowrap', color: late ? '#b91c1c' : undefined, fontWeight: late ? 600 : undefined }}>
-                      {r.required_date ? formatDate(r.required_date) : '—'}{late ? ' · late' : ''}
-                    </td>
-                    <td style={{ ...tdStyle, whiteSpace: 'nowrap' }}>{isUrgent(r.priority) ? <Pill label={priorityLabel(r.priority)} hex="#dc2626" /> : <span style={{ color: TEXT.muted }}>{priorityLabel(r.priority)}</span>}</td>
                     <td style={{ ...tdStyle, whiteSpace: 'nowrap' }}>{r.requester_name || '—'}</td>
                     {isHead && <td style={{ ...tdStyle, whiteSpace: 'nowrap' }}>{g.buyer_name || <span style={{ color: '#b91c1c', fontWeight: 600 }}>Unassigned</span>}</td>}
                     <td style={{ ...tdStyle, whiteSpace: 'nowrap' }} onClick={(e) => e.stopPropagation()}>
@@ -340,7 +335,6 @@ export default function MyLinesPage() {
                             onClick={() => router.push(recordHref('/dashboard/p2p/rfq/new', r, 'p2p_request_id', undefined, 'pr_id'))}
                             title="Opens the RFQ for this requisition with your lines. Lines of different requisitions cannot be on one RFQ.">Raise RFQ</button>
                         )}
-                        {lineActions && !open && <button type="button" style={smallSecondaryBtnStyle} onClick={() => toggle(g.key)} title="Open the lines to reassign or short-close one">Lines</button>}
                       </div>
                     </td>
                   </tr>
@@ -350,29 +344,26 @@ export default function MyLinesPage() {
                     const youCanClose = canShortClose && lOpen && (mine(l) || canWorkAll)
                     return (
                       <tr key={l.pr_item_id} style={{ background: 'rgba(15,23,42,0.025)' }}>
-                        <td style={{ ...tdStyle, color: TEXT.muted, fontSize: 12 }}>line</td>
-                        <td style={{ ...tdStyle, minWidth: 200, paddingLeft: 24 }}>
+                        <td style={{ ...tdStyle, minWidth: 200, paddingLeft: 30 }}>
                           <div style={{ fontWeight: 600, color: TEXT.heading }}>{l.item_name}</div>
-                          <div style={{ fontSize: 11.5, color: TEXT.muted }}>{l.item_code || 'No item code'}</div>
+                          <div style={{ fontSize: 11.5, color: TEXT.muted }}>{l.item_code || 'No item code'} · ordered {fmtQty(l.ordered_qty)} · received {fmtQty(l.accepted_qty)}</div>
                         </td>
-                        <td style={numTdStyle}>{fmtQty(l.buy_qty)} {l.unit || ''}</td>
-                        <td style={{ ...numTdStyle, fontWeight: lOpen ? 700 : 400, color: lOpen ? TEXT.heading : TEXT.muted }}>{fmtQty(l.open_to_order)}</td>
-                        <td style={numTdStyle}>{fmtQty(l.ordered_qty)}</td>
-                        <td style={numTdStyle}>{fmtQty(l.accepted_qty)}</td>
-                        <td style={numTdStyle}>{fmtQty(l.pending_receipt)}</td>
+                        <td style={tdStyle} />
+                        <td style={tdStyle} />
                         <td style={{ ...tdStyle, whiteSpace: 'nowrap' }}><div style={{ display: 'inline-flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
                             <Pill label={l.state_label} hex={STATE_HEX[l.state] || '#64748b'} />
                             {l.po_rejected && <Pill label="PO rejected — upload again" hex="#d97706" title="The PO made for this line was rejected in approval. The vendor stays chosen; the buyer uploads a corrected PO." />}
                           </div>
                         </td>
+                        <td style={numTdStyle}>{fmtQty(l.buy_qty)} {l.unit || ''}</td>
+                        <td style={{ ...numTdStyle, fontWeight: lOpen ? 700 : 400, color: lOpen ? TEXT.heading : TEXT.muted }}>{fmtQty(l.open_to_order)}</td>
+                        <td style={numTdStyle}>{fmtQty(l.pending_receipt)}</td>
                         <td style={{ ...tdStyle, whiteSpace: 'nowrap', color: TEXT.muted }}>{l.rfqs.length ? l.rfqs.map((q, i) => (
                           <span key={q.id}>{i > 0 && ', '}{groupMine || canWorkAll ? <Link href={recordPath('/dashboard/p2p/rfq', q)} style={{ color: '#2563eb', textDecoration: 'none' }}>{q.rfq_number}</Link> : q.rfq_number}</span>
                         )) : '—'}</td>
                         <td style={{ ...tdStyle, whiteSpace: 'nowrap', color: TEXT.muted }}>{l.pos.length ? l.pos.map((po, i) => (
-                          <span key={po.id}>{i > 0 && ', '}<Link href={recordPath('/dashboard/p2p/purchase-orders', po)} style={{ color: '#2563eb', textDecoration: 'none' }}>{po.po_number}</Link></span>
+                          <span key={po.id}>{i > 0 && ', '}<Link href={recordPath('/dashboard/p2p/purchase-orders/open', po)} style={{ color: '#2563eb', textDecoration: 'none' }}>{po.po_number}</Link></span>
                         )) : '—'}</td>
-                        <td style={tdStyle} />
-                        <td style={tdStyle} />
                         <td style={tdStyle} />
                         {isHead && <td style={tdStyle} />}
                         <td style={{ ...tdStyle, whiteSpace: 'nowrap' }}>

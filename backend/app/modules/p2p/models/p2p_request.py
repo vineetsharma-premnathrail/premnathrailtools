@@ -187,12 +187,12 @@ P2P_ROLE_LABELS: dict[str, str] = {
     "project_manager": "Project Manager",
     "store_manager": "Store Manager",
     "purchase_manager": "Purchase Manager",
-    "director": "Director",
+    "director": "Senior manager",
     "department_head": "Department Head",
     "project_head": "Project Head",
     "plant_head": "Plant Head",
     "purchase_head": "Purchase Head",
-    "partner": "Partner",
+    "partner": "Director",
     # Settings scheme slots (approval_scheme == "settings"): one row per person
     # in Procurement → Settings, keyed pr_approver_1.. / po_approver_1..
     **{f"pr_approver_{i}": "PR Approver" for i in range(1, 51)},

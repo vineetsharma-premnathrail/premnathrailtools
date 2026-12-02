@@ -65,6 +65,11 @@ class TrackerPo(BaseModel):
     # PO terms pages + Send to vendor (p2p/po_terms.py): the viewer may work them; the Tally PO file is uploaded;
     # the PO is approved (Send to vendor only then); when it was last mailed to the vendor.
     can_work_terms: bool = False
+    # The buyer step (2026-12-02): the viewer may change the terms now / save them and send the PO for approval now; what the PO waits for
+    # (buyer_terms = the buyer's terms pages, accounts_reupload = a corrected Tally PO from Accounts, null = neither).
+    can_edit_terms: bool = False
+    can_submit_terms: bool = False
+    waiting_on: str | None = None
     has_document: bool = False
     approved: bool = False
     sent_to_vendor_at: datetime | None = None

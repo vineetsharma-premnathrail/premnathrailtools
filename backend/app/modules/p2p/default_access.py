@@ -138,7 +138,7 @@ PR_STAGES = [
 PO_STAGES = [
     ("Purchase head", "permission", {"permission": "p2p:purchase_requisitions.all_lines:edit"}, False),
     ("Project head", "record_field", {"field": "project_head_id"}, True),
-    ("Partner (final approval)", "partner", {}, False),
+    ("Director (final approval)", "partner", {}, False),
 ]
 WORKFLOWS = {
     # key: (module, name, stages, allow_self_approval, distinct_approvers)
