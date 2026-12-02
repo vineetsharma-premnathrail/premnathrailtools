@@ -9,7 +9,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { rfqApi, vendorsApi } from '@/lib/api'
 import { RFQ, SendToAccountsPreview, SendToAccountsVendor, VendorDocumentLite } from '@/types'
-import { FormSheet, SheetSection, SheetIcon, SheetError, FileDropZone, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint, Req } from '@/components/shared/FormSheet'
+import { FormSheet, SheetSection, SheetIcon, SheetError, FileDropZone, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
 import SearchableSelect from '@/components/erp/SearchableSelect'
 import { Pill, RowCount } from '@/components/shared/ui'
 import { extractErrorMessages } from '@/lib/validation'
@@ -62,8 +62,6 @@ export default function SendToAccountsDialog({ rfq, onClose, onSent }: {
   const [picked, setPicked] = useState<number[]>([])                 // vendor_quotation_ids to send
   const [docs, setDocs] = useState<Record<number, VendorDocumentLite[]>>({})   // vq id -> documents (existing + uploaded here)
   const [ticks, setTicks] = useState<Record<number, number[]>>({})   // vq id -> ticked document ids
-  // The buyer's delivery time per vendor, in days after the PO (owner, 2026-11-30: the buyer fills it, not Accounts).
-  const [dueDays, setDueDays] = useState<Record<number, string>>({})
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | string[]>('')
@@ -89,9 +87,8 @@ export default function SendToAccountsDialog({ rfq, onClose, onSent }: {
   const sendable = (v: SendToAccountsVendor) => !v.already_sent && v.vendor_id != null && v.lines.some((l) => l.remaining_qty > 1e-6)
   const pickedVendors = vendors.filter((v) => picked.includes(v.vendor_quotation_id))
   // Papers are optional (owner, 2026-11-27): missing papers of a new vendor only warn; Accounts check them before the PO.
-  const validDays = (s: string | undefined) => !!s && /^\d+$/.test(s) && Number(s) <= 730
-  const missingDate = pickedVendors.filter((v) => !validDays(dueDays[v.vendor_quotation_id]))
-  const canSend = !busy && !!preview && pickedVendors.length > 0 && deskUsers.length > 0 && missingDate.length === 0
+  // Delivery time is not asked here (owner, 2026-12-02): the server takes it from the quote record's delivery days.
+  const canSend = !busy && !!preview && pickedVendors.length > 0 && deskUsers.length > 0
   const close = () => { if (!busy) onClose() }
 
   const toggleDoc = (vq: number, id: number) => setTicks((t) => {
@@ -104,7 +101,7 @@ export default function SendToAccountsDialog({ rfq, onClose, onSent }: {
     setBusy(true); setError('')
     try {
       const res = await rfqApi.sendToAccounts(rfq.id, {
-        vendors: pickedVendors.map((v) => ({ vendor_quotation_id: v.vendor_quotation_id, document_ids: ticks[v.vendor_quotation_id] || [], delivery_days: Number(dueDays[v.vendor_quotation_id]) })),
+        vendors: pickedVendors.map((v) => ({ vendor_quotation_id: v.vendor_quotation_id, document_ids: ticks[v.vendor_quotation_id] || []})),
         note: note.trim() || null,
       })
       onSent(res.mail)
@@ -119,9 +116,7 @@ export default function SendToAccountsDialog({ rfq, onClose, onSent }: {
       subtitle={`${rfq.rfq_number} · ${rfq.p2p_number || 'requisition'} — Accounts make the Tally PO for each vendor you send.`}
       onClose={close} busy={busy}
       footer={<>
-        {missingDate.length > 0
-          ? <span role="status" style={{ marginRight: 'auto', fontSize: 12.5, color: '#b45309', maxWidth: 360 }}>Fill “Delivery (days after PO)” for {missingDate.map((v) => v.vendor_name).join(', ')}.</span>
-          : deskUsers.length > 0 && <span style={{ marginRight: 'auto', fontSize: 12.5, color: SHEET.MUTED, maxWidth: 360 }}>Goes to: {deskUsers.map((u) => u.name).join(', ')}</span>}
+        {deskUsers.length > 0 && <span style={{ marginRight: 'auto', fontSize: 12.5, color: SHEET.MUTED, maxWidth: 360 }}>Goes to: {deskUsers.map((u) => u.name).join(', ')}</span>}
         <button type="button" onClick={close} disabled={busy} style={sheetBtn('secondary', SHEET.INK, busy)}>Cancel</button>
         <button type="button" data-tour="rfq-send-accounts-submit" onClick={send} disabled={!canSend} style={sheetBtn('primary', SHEET.BLUE, !canSend)}>
           <SheetIcon name="send" size={16} />{busy ? 'Sending…' : `Send to Accounts for PO${pickedVendors.length ? ` (${pickedVendors.length})` : ''}`}
@@ -146,8 +141,7 @@ export default function SendToAccountsDialog({ rfq, onClose, onSent }: {
               setDocs((d) => ({ ...d, [v.vendor_quotation_id]: [...(d[v.vendor_quotation_id] || []), ...rows] }))
               setTicks((t) => ({ ...t, [v.vendor_quotation_id]: [...(t[v.vendor_quotation_id] || []), ...rows.map((r) => r.id)] }))
             }}
-            missing={picked.includes(v.vendor_quotation_id) ? missingGroups(v, tickedDocs(v)) : []}
-            due={dueDays[v.vendor_quotation_id] || ''} onDue={(d) => setDueDays((m) => ({ ...m, [v.vendor_quotation_id]: d }))} busy={busy} />
+            missing={picked.includes(v.vendor_quotation_id) ? missingGroups(v, tickedDocs(v)) : []} busy={busy} />
         ))}
 
         {vendors.length > 0 && (
@@ -162,12 +156,12 @@ export default function SendToAccountsDialog({ rfq, onClose, onSent }: {
   )
 }
 
-function VendorCard({ v, on, canPick, onToggle, docs, ticks, onTick, onUploaded, missing, due, onDue, busy }: {
+function VendorCard({ v, on, canPick, onToggle, docs, ticks, onTick, onUploaded, missing, busy }: {
   v: SendToAccountsVendor; on: boolean; canPick: boolean; onToggle: () => void
   docs: VendorDocumentLite[]; ticks: number[]; onTick: (id: number) => void
   onUploaded: (rows: VendorDocumentLite[]) => void
   missing: string[]
-  due: string; onDue: (d: string) => void; busy: boolean
+  busy: boolean
 }) {
   const lines = v.lines.filter((l) => l.awarded_qty > 0)
   const total = lines.reduce((sum, l) => (l.unit_price == null ? sum : sum + l.remaining_qty * l.unit_price * (1 + (l.gst_rate ?? 0) / 100)), 0)
@@ -285,14 +279,6 @@ function VendorCard({ v, on, canPick, onToggle, docs, ticks, onTick, onUploaded,
             </div>
           )}
 
-          <label htmlFor={`due-days-${v.vendor_quotation_id}`} style={{ ...sheetLabel, marginTop: 14 }}>Delivery (days after PO) <Req /></label>
-          <input id={`due-days-${v.vendor_quotation_id}`} type="text" inputMode="numeric" value={due} disabled={busy} placeholder="e.g. 15"
-            onChange={(e) => onDue(e.target.value.replace(/[^0-9]/g, '').slice(0, 3))} style={{ ...sheetInput, maxWidth: 160 }}
-            aria-describedby={`due-days-hint-${v.vendor_quotation_id}`} />
-          <p id={`due-days-hint-${v.vendor_quotation_id}`} style={{ ...sheetHint, ...(due && Number(due) > 730 ? { color: '#b91c1c' } : {}) }}>
-            {due && Number(due) > 730 ? 'At most 730 days.'
-              : `How many days after the PO ${v.vendor_name} agreed to deliver. The PO's expected delivery = PO date + these days.`}
-          </p>
 
         </>
       )}

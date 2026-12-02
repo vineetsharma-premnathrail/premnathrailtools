@@ -491,14 +491,19 @@ def create_handoffs(db: Session, rfq: RFQ, pr: P2PRequest, requested: list[dict]
         existing = live_handoff(db, rfq.id, vq.id)
         if existing is not None:
             raise live_handoff_error(db, existing, "send it again")
+        # Delivery time comes from the quote record (owner, 2026-12-02: the buyer records it per line there, so Send to
+        # Accounts no longer asks): the longest delivery days among this vendor's awarded lines. A value the client
+        # still sends wins. None when the quote recorded no delivery time - Accounts then type the date at PO upload.
         days = req.get("delivery_days")
         if days is None:
+            awarded_ids = {ln["pr_item_id"] for ln in lines}
+            quoted = [qi.delivery_days for qi in vq.items if qi.pr_item_id in awarded_ids and qi.delivery_days is not None]
+            days = max(quoted) if quoted else None
+            req["delivery_days"] = days
+        if days is not None and not 0 <= days <= MAX_DELIVERY_DAYS:
             raise HTTPException(status_code=422, detail=(
-                f"Fill 'Delivery (days after PO)' for {vq.vendor_name} - how many days after the PO the vendor agreed to deliver "
-                "(for example 15). The PO's expected delivery date is the PO date plus these days."))
-        if not 0 <= days <= MAX_DELIVERY_DAYS:
-            raise HTTPException(status_code=422, detail=(
-                f"'Delivery (days after PO)' for {vq.vendor_name} must be between 0 and {MAX_DELIVERY_DAYS} days (you entered {days})."))
+                f"The delivery time for {vq.vendor_name} must be between 0 and {MAX_DELIVERY_DAYS} days (the quote says {days}). "
+                "Correct the delivery days on its quote (RFQ > Comparison > record quote), then send again."))
         if not vq.vendor_id:
             raise HTTPException(status_code=409, detail=(
                 f"{vq.vendor_name}'s quote is not linked to a vendor in the vendor master, so Accounts cannot make a PO to it. "

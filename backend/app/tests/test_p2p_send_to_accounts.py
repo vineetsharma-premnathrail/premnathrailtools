@@ -206,12 +206,27 @@ def test_after_a_handoff_back_to_quotes_and_award_changes_are_refused_with_the_r
 
 # ── The buyer's expected delivery date (owner, 2026-11-30) ──────────────────
 
-def test_send_needs_the_buyers_delivery_days_after_po(client, db):
+def test_send_takes_the_delivery_days_from_the_quote_record(client, db):
+    """Owner, 2026-12-02: Send to Accounts asks no delivery days; the longest delivery days on the vendor's awarded
+    quote lines are used, none when the quote recorded none, and a value the client still sends wins."""
+    from app.modules.p2p.models.vendor_quotation import VendorQuotationItem
+
     w = world(client, db, "due1", seed_docs=True)
+    for n, qi in enumerate(db.query(VendorQuotationItem).filter_by(vendor_quotation_id=w["q1"]["id"]).order_by(VendorQuotationItem.id)):
+        qi.delivery_days = 12 if n == 0 else 20
+    db.commit()
     r = send(client, w, delivery_days=None)
-    assert r.status_code == 422 and "Delivery (days after PO)" in r.json()["detail"]
-    r = send(client, w, delivery_days=800)
+    assert r.status_code == 200, r.text
+    assert r.json()["handoffs"][0]["delivery_days"] == 20
+
+    w2 = world(client, db, "due2", seed_docs=True)
+    r = send(client, w2, delivery_days=None)
+    assert r.status_code == 200, r.text
+    assert r.json()["handoffs"][0]["delivery_days"] is None
+
+    w3 = world(client, db, "due3", seed_docs=True)
+    r = send(client, w3, delivery_days=800)
     assert r.status_code == 422 and "between 0 and 730" in r.json()["detail"]
-    r = send(client, w, delivery_days=10)
+    r = send(client, w3, delivery_days=10)
     assert r.status_code == 200, r.text
     assert r.json()["handoffs"][0]["delivery_days"] == 10

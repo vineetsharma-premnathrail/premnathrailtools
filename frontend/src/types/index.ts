@@ -2004,7 +2004,7 @@ export interface SendToAccountsPreview {
 }
 
 export interface SendToAccountsPayload {
-  vendors: { vendor_quotation_id: number; document_ids: number[]; note?: string | null; delivery_days: number }[]
+  vendors: { vendor_quotation_id: number; document_ids: number[]; note?: string | null; delivery_days?: number | null }[]
   note?: string | null
 }
 
