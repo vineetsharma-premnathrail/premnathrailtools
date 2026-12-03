@@ -247,3 +247,26 @@ def test_security_settings_and_sessions(client, db):
     assert client.get("/api/v1/organization/security/sessions", headers=_auth(admin)).status_code == 200
     nobody = _user(db, "sec.user@premnathrail.com")
     assert client.get("/api/v1/organization/security/settings", headers=_auth(nobody)).status_code == 403
+
+
+def test_return_back_to_returner_only_or_all_again(db, team):
+    """Owner, 2026-12-03: a return marked "back to me only" keeps the earlier approvals on resubmission and goes
+    straight to the stage that returned it; "all" runs every stage again."""
+    r = engine.submit(db, KEY, entity_id=90, requester=team["req"], title="NCR 90", amount=500000)
+    engine.decide(db, r.id, team["head"], "approve")
+    engine.decide(db, r.id, team["partner"], "return", "Fix the cost", resubmit_to="returner")
+    assert r.status == "returned"
+
+    r2 = engine.submit(db, KEY, entity_id=90, requester=team["req"], title="NCR 90", amount=500000)
+    head_step = next(s for s in r2.steps if s.sequence == 1)
+    assert head_step.status == "approved" and head_step.decided_by_id == team["head"].id
+    assert "submission #1" in (head_step.comment or "")
+    assert r2.status == "pending" and r2.current_sequence == 2
+    engine.decide(db, r2.id, team["partner"], "return", "Still wrong", resubmit_to="all")
+
+    r3 = engine.submit(db, KEY, entity_id=90, requester=team["req"], title="NCR 90", amount=500000)
+    assert r3.current_sequence == 1 and all(s.status in ("pending", "waiting") for s in r3.steps)
+
+    with pytest.raises(HTTPException) as e:
+        engine.decide(db, r3.id, team["head"], "return", "x", resubmit_to="someone")
+    assert e.value.status_code == 422

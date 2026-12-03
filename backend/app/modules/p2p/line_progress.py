@@ -104,6 +104,10 @@ class LineProgress:
     awarded_no_po: float = 0.0
     # The line's latest PO was rejected by its approvers (it is cancelled) and the awarded quantity is waiting for a new PO.
     po_rejected: bool = False
+    # Received but its quality check is not done yet (GRN line pending / in quality).
+    inspecting_qty: float = 0.0
+    # Some received quantity went through a quality check (flagged item) and was decided.
+    quality_checked: bool = False
 
 
 def _chunks(ids: list[int], size: int = 500):
@@ -178,6 +182,8 @@ def _progress_chunk(db: Session, prs: list[P2PRequest]) -> dict[int, dict[int, L
     received_fig: dict[int, float] = {}   # per PO line: what no longer counts as pending from the vendor
     accepted: dict[int, float] = {}
     rejected: dict[int, float] = {}
+    inspecting: dict[int, float] = {}     # per PO line: received, quality check not done
+    inspected: set[int] = set()           # PO lines with a decided quality check (flagged items only)
     for chunk in _chunks(po_item_ids):
         grn_items = (db.query(P2PGoodsReceiptItem)
                      .join(P2PGoodsReceipt, P2PGoodsReceipt.id == P2PGoodsReceiptItem.goods_receipt_id)
@@ -188,8 +194,11 @@ def _progress_chunk(db: Session, prs: list[P2PRequest]) -> dict[int, dict[int, L
                 received_fig[g.po_item_id] = received_fig.get(g.po_item_id, 0.0) + kept
                 accepted[g.po_item_id] = accepted.get(g.po_item_id, 0.0) + kept
                 rejected[g.po_item_id] = rejected.get(g.po_item_id, 0.0) + (g.rejected_quantity or 0.0)
+                if g.receipt_posting in ("quality", "lot"):
+                    inspected.add(g.po_item_id)
             else:
                 received_fig[g.po_item_id] = received_fig.get(g.po_item_id, 0.0) + (g.received_quantity or 0.0)
+                inspecting[g.po_item_id] = inspecting.get(g.po_item_id, 0.0) + (g.received_quantity or 0.0)
         for ses in (db.query(P2PServiceEntry.po_item_id, P2PServiceEntry.quantity)
                     .filter(P2PServiceEntry.po_item_id.in_(chunk), P2PServiceEntry.status == "accepted").all()):
             received_fig[ses[0]] = received_fig.get(ses[0], 0.0) + (ses[1] or 0.0)
@@ -200,6 +209,8 @@ def _progress_chunk(db: Session, prs: list[P2PRequest]) -> dict[int, dict[int, L
     pending: dict[int, float] = {}
     accepted_by_line: dict[int, float] = {}
     rejected_by_line: dict[int, float] = {}
+    inspecting_by_line: dict[int, float] = {}
+    checked_lines: set[int] = set()
     on_quote_line: dict[int, float] = {}       # vendor_quotation_item_id -> qty on live POs
     unreleased_pos: dict[int, set[str]] = {}   # line -> {"draft", "in_approval"}
     latest_live: dict[int, int] = {}           # line -> id of its newest live PO
@@ -218,6 +229,9 @@ def _progress_chunk(db: Session, prs: list[P2PRequest]) -> dict[int, dict[int, L
         pending[lid] = pending.get(lid, 0.0) + max(qty - received_fig.get(it.id, 0.0), 0.0)
         accepted_by_line[lid] = accepted_by_line.get(lid, 0.0) + accepted.get(it.id, 0.0)
         rejected_by_line[lid] = rejected_by_line.get(lid, 0.0) + rejected.get(it.id, 0.0)
+        inspecting_by_line[lid] = inspecting_by_line.get(lid, 0.0) + inspecting.get(it.id, 0.0)
+        if it.id in inspected:
+            checked_lines.add(lid)
         if it.vendor_quotation_item_id:
             on_quote_line[it.vendor_quotation_item_id] = on_quote_line.get(it.vendor_quotation_item_id, 0.0) + qty
 
@@ -305,5 +319,30 @@ def _progress_chunk(db: Session, prs: list[P2PRequest]) -> dict[int, dict[int, L
             pr_item_id=i.id, buy_qty=buy, short_closed_qty=round(short, 6), ordered_qty=ord_q, released_qty=rel_q,
             accepted_qty=acc_q, rejected_qty=rej_q, open_to_order=open_q, pending_receipt=pend_q, state=state,
             state_label=_label(state, over, open_q, ord_q, draft_only, flag), over_ordered=over,
-            awarded_no_po=awarded_q, po_rejected=flag)
+            awarded_no_po=awarded_q, po_rejected=flag,
+            inspecting_qty=round(inspecting_by_line.get(i.id, 0.0), 6), quality_checked=i.id in checked_lines)
     return result
+
+
+def _qty(v: float) -> str:
+    return f"{v:g}"
+
+
+def tracker_label(lp: LineProgress) -> str:
+    """The line's stage on the requisition page's Fulfillment column (owner, 2026-12-03), one step further than
+    state_label: PO submitted / approved, pending from the vendor, GRN done, quality check pending / done."""
+    if lp.po_rejected:
+        return PO_REJECTED_LABEL
+    st = lp.state
+    if st == "po_in_approval":
+        return lp.state_label if lp.state_label.startswith("PO being prepared") else "PO submitted - awaiting PO approval"
+    if st == "with_vendor":
+        return f"PO approved - pending from vendor ({_qty(lp.pending_receipt)})"
+    if st in ("partly_received", "received"):
+        base = "GRN done" if st == "received" else f"Partly received - {_qty(lp.pending_receipt)} pending from vendor"
+        if lp.inspecting_qty > _EPS:
+            return f"{base} - quality check pending ({_qty(lp.inspecting_qty)})"
+        if lp.quality_checked:
+            return f"{base} - quality done" + (f", {_qty(lp.rejected_qty)} rejected" if lp.rejected_qty > _EPS else "")
+        return base
+    return lp.state_label

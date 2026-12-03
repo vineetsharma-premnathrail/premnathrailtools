@@ -2,10 +2,12 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
+import { Pill } from '@/components/shared/ui'
 import { useAuth } from '@/hooks/useAuth'
 import ModuleCard from '@/components/ModuleCard'
 import NotificationBell from '@/components/erp/NotificationBell'
-import { approvalsApi, pmOngoingApi } from '@/lib/api'
+import { approvalsApi, pmOngoingApi, poToSendApi } from '@/lib/api'
+import { recordPath } from '@/lib/recordRef'
 import { homeApi, HomeSummary } from '@/lib/homeApi'
 import type { ApprovalRequestInfo, PmDeptTask } from '@/types'
 import { extractErrorMessages } from '@/lib/validation'
@@ -288,19 +290,27 @@ export default function DashboardPage() {
   const [approvals, setApprovals] = useState<ApprovalRequestInfo[] | null>(null)
   const [approvalsErr, setApprovalsErr] = useState('')
   const [tasks, setTasks] = useState<PmDeptTask[] | null>(null)
+  // My requests an approver returned for changes (owner, 2026-12-03) - work for me until I submit them again.
+  const [returned, setReturned] = useState<Awaited<ReturnType<typeof approvalsApi.returned>> | null>(null)
+  const [returnedErr, setReturnedErr] = useState('')
+  // My approved POs still to send to the vendor (owner, 2026-12-03). Empty for anyone without Procurement.
+  const [toSend, setToSend] = useState<Awaited<ReturnType<typeof poToSendApi.mine>>>([])
   const [tasksErr, setTasksErr] = useState('')
   const [summary, setSummary] = useState<HomeSummary | null>(null)
   const [summaryErr, setSummaryErr] = useState('')
 
   const userId = user?.id
+  const hasP2p = !!user?.apps?.includes('p2p')
   useEffect(() => {
     if (!userId) return
     const msg = (what: string) => (e: unknown) =>
       extractErrorMessages(e, `Could not load ${what} — reload the page; if it keeps failing, tell your administrator the server may be down.`).join(' ')
     approvalsApi.inbox().then((r) => { setApprovals(r); setApprovalsErr('') }).catch((e) => setApprovalsErr(msg('your approvals')(e)))
+    approvalsApi.returned().then((r) => { setReturned(r); setReturnedErr('') }).catch((e) => setReturnedErr(msg('your returned requests')(e)))
+    if (hasP2p) poToSendApi.mine().then(setToSend).catch(() => setToSend([]))
     pmOngoingApi.my().then((r) => { setTasks(r); setTasksErr('') }).catch((e) => setTasksErr(msg('your tasks')(e)))
     homeApi.summary().then((r) => { setSummary(r); setSummaryErr('') }).catch((e) => setSummaryErr(msg('the summary cards')(e)))
-  }, [userId])
+  }, [userId, hasP2p])
 
   const openTasks = useMemo(() => {
     // My own work only (My Tasks tabs "Given to me" + "My tasks in others' milestones");
@@ -317,7 +327,7 @@ export default function DashboardPage() {
     ...(summary?.cards ?? []).map((c) => ({ key: c.key, label: c.label, count: c.count, hint: c.hint, href: c.href })),
   ]
 
-  const allClear = !approvalsErr && !tasksErr && approvals?.length === 0 && tasks !== null && openTasks.length === 0
+  const allClear = !approvalsErr && !tasksErr && !returnedErr && approvals?.length === 0 && tasks !== null && openTasks.length === 0 && returned?.length === 0 && toSend.length === 0
   const actionApprovals = (approvals ?? []).slice(0, ACTION_ROWS)
   const actionTasks = openTasks.slice(0, ACTION_ROWS)
 
@@ -376,9 +386,48 @@ export default function DashboardPage() {
             <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', gap: 6, padding: '24px 12px' }}>
               <CheckCircle size={36} weight="duotone" color="#16A34A" aria-hidden />
               <div style={{ fontSize: 15, fontWeight: 700, color: TEXT.heading }}>You&apos;re all caught up</div>
-              <div style={{ fontSize: 12.5, color: TEXT.muted }}>No approvals are waiting for you and you have no open tasks.</div>
+              <div style={{ fontSize: 12.5, color: TEXT.muted }}>No approvals are waiting for you, nothing was returned to you and you have no open tasks.</div>
             </div>
           ) : <>
+
+          {toSend.length > 0 && <>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '4px 0 4px' }}>
+              <span style={{ fontSize: 13, fontWeight: 700, color: TEXT.heading }}>Approved POs to send / move to GRN ({toSend.length})</span>
+            </div>
+            <div style={{ marginBottom: 10 }}>{toSend.slice(0, ACTION_ROWS).map((po) => (
+              <Link key={po.id} href={recordPath('/dashboard/p2p/purchase-orders/open', po)} className="home-row" style={rowLink}>
+                <Pill label="Approved" hex="#16a34a" />
+                <span style={{ flex: 1, minWidth: 0, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  <b>{po.po_number}</b>{po.vendor_name ? ` · ${po.vendor_name}` : ''}{po.p2p_number ? ` · ${po.p2p_number}` : ''}
+                </span>
+                <span className="home-meta" style={{ fontSize: 12, color: TEXT.muted, whiteSpace: 'nowrap' }}>{[po.to_send ? 'Send to vendor' : null, po.to_move ? 'Move to GRN' : null].filter(Boolean).join(' · ')} →</span>
+              </Link>
+            ))}</div>
+            <div style={{ borderTop: `1px solid ${BORDER.light}`, margin: '4px 0 6px' }} />
+          </>}
+
+          {(returnedErr || (returned?.length ?? 0) > 0) && <>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '4px 0 4px' }}>
+              <span style={{ fontSize: 13, fontWeight: 700, color: TEXT.heading }}>Returned to you for changes{returned ? ` (${returned.length})` : ''}</span>
+            </div>
+            {returnedErr ? <p role="alert" style={{ fontSize: 12.5, color: DANGER.text, margin: '4px 0 10px' }}>{returnedErr}</p>
+              : <div style={{ marginBottom: 10 }}>{(returned ?? []).slice(0, ACTION_ROWS).map((r) => (
+                // The request's page without "?from=approval": the requester is not coming from an approval queue.
+                <Link key={r.id} href={(r.url || '/dashboard/approvals').replace(/[?&]from=approval/, '')} className="home-row" style={{ ...rowLink, alignItems: 'flex-start' }}>
+                  <Pill label={r.type_label} hex="#dc2626" />
+                  <span style={{ flex: 1, minWidth: 0, fontSize: 13 }}>
+                    <span style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.reference ? <b>{r.reference}</b> : null}{r.reference ? ' · ' : ''}{r.title}</span>
+                    {(r.return_reason_label || r.return_comment) && (
+                      <span style={{ display: 'block', fontSize: 12, color: TEXT.secondary, marginTop: 2 }}>
+                        {r.return_reason_label ? `${r.return_reason_label}. ` : ''}{r.return_comment ? `"${r.return_comment}"` : ''}
+                      </span>
+                    )}
+                  </span>
+                  <span className="home-meta" style={{ fontSize: 12, color: TEXT.muted, whiteSpace: 'nowrap' }}>{r.returned_by_name ? `${r.returned_by_name} · ` : ''}{formatDate(r.completed_at)}</span>
+                </Link>
+              ))}</div>}
+            <div style={{ borderTop: `1px solid ${BORDER.light}`, margin: '4px 0 6px' }} />
+          </>}
 
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '4px 0 4px' }}>
             <span style={{ fontSize: 13, fontWeight: 700, color: TEXT.heading }}>Approvals{approvals ? ` (${approvals.length})` : ''}</span>

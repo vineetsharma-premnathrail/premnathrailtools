@@ -623,11 +623,26 @@ def vendor_emails(db: Session, po: P2PPurchaseOrder) -> tuple[list[str], str]:
     return emails, main
 
 
+def vendor_contact_list(db: Session, po: P2PPurchaseOrder) -> list[dict]:
+    """[{name, email}] - every email of every contact person on the vendor (Procurement > Vendors), for the To picker."""
+    from app.modules.accounts.models.vendor import Vendor
+    from app.modules.accounts.services.vendor_contacts import contacts_of
+    v = db.get(Vendor, po.vendor_id) if po.vendor_id else None
+    out: list[dict] = []
+    for c in (contacts_of(v) if v is not None else []):
+        for e in c.get("emails") or []:
+            if e and e.lower() not in {x["email"].lower() for x in out}:
+                out.append({"name": c.get("name") or v.name, "email": e})
+    return out
+
+
 def draft_mail(db: Session, po: P2PPurchaseOrder, sender: User) -> dict:
+    # The vendor knows the PO by its Tally number (owner, 2026-12-03); the portal number only when there is none.
+    tally_no = (po.external_ref or "").strip() or po.po_number
     to, contact = vendor_emails(db, po)
     terms = terms_for(db, po)["fields"]
     lines = [f"Dear {contact or 'Sir / Madam'},", "",
-             f"Please find attached our Purchase Order {po.po_number} dated {po.po_date.strftime('%d/%m/%Y') if po.po_date else ''}, "
+             f"Please find attached our Purchase Order {tally_no} dated {po.po_date.strftime('%d/%m/%Y') if po.po_date else ''}, "
              "with our commercial terms and conditions.", ""]
     if terms.get("delivery"):
         lines.append(f"Delivery: {terms['delivery']}")
@@ -637,11 +652,24 @@ def draft_mail(db: Session, po: P2PPurchaseOrder, sender: User) -> dict:
         lines.append("")
     lines += ["Please send the order confirmation within 2 days, and mention this PO number on your invoice and delivery challan.", "",
               "Regards,", sender.name or sender.email, sender.email]
-    return {"to": to, "cc": [sender.email] if sender.email else [], "subject": f"Purchase Order {po.po_number}",
-            "body": "\n".join(lines), "attachment": f"{po.po_number} with terms.pdf".replace("/", "-")}
+    return {"to": to, "cc": [sender.email] if sender.email else [], "subject": f"Purchase Order {tally_no}",
+            "p2p_request_id": po.p2p_request_id, "vendor_contacts": vendor_contact_list(db, po),
+            "body": "\n".join(lines), "attachment": f"{po.po_number} with terms.pdf".replace("/", "-"),
+            # The requisition files of this PO's lines (drawings, specs) go with the PO (owner, 2026-12-03).
+            "line_files": [{"id": a.id, "name": a.filename, "size": a.size} for a in po_line_file_rows(db, po)]}
 
 
-async def send_mail(sender: User, to: list[str], cc: list[str], subject: str, body: str, filename: str, pdf: bytes) -> None:
+def po_line_file_rows(db: Session, po: P2PPurchaseOrder) -> list:
+    """The requisition line files of the lines on this PO."""
+    from app.modules.p2p.rfq_mail import line_attachment_rows
+    if not po.p2p_request_id:
+        return []
+    return line_attachment_rows(db, po.p2p_request_id, [it.pr_item_id for it in po.items])
+
+
+async def send_mail(sender: User, to: list[str], cc: list[str], subject: str, body: str, filename: str, pdf: bytes,
+                    extra_files: list[dict] | None = None) -> None:
+    """extra_files: [{name, content_type, content_bytes}] sent after the PO PDF (the line files)."""
     from app.auth.microsoft import get_app_graph_token
     html = "<div style=\"font-family:Arial,sans-serif;font-size:14px;line-height:1.5\">" + escape(body).replace("\n", "<br>") + "</div>"
     message = {
@@ -650,11 +678,13 @@ async def send_mail(sender: User, to: list[str], cc: list[str], subject: str, bo
         "toRecipients": [{"emailAddress": {"address": a}} for a in to],
         "ccRecipients": [{"emailAddress": {"address": a}} for a in cc],
         "attachments": [{"@odata.type": "#microsoft.graph.fileAttachment", "name": filename, "contentType": "application/pdf",
-                         "contentBytes": base64.b64encode(pdf).decode()}],
+                         "contentBytes": base64.b64encode(pdf).decode()}]
+        + [{"@odata.type": "#microsoft.graph.fileAttachment", "name": f["name"], "contentType": f.get("content_type") or "application/octet-stream",
+            "contentBytes": base64.b64encode(f["content_bytes"]).decode()} for f in (extra_files or [])],
     }
     try:
         token = await get_app_graph_token()
-        async with httpx.AsyncClient(timeout=60) as client:
+        async with httpx.AsyncClient(timeout=120 if extra_files else 60) as client:
             resp = await client.post(f"https://graph.microsoft.com/v1.0/users/{sender.email}/sendMail",
                                      headers={"Authorization": f"Bearer {token}"}, json={"message": message, "saveToSentItems": True})
     except Exception as exc:  # network / token

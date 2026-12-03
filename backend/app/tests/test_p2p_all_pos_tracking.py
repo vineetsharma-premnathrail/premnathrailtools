@@ -58,7 +58,7 @@ def test_a_vendor_sent_to_accounts_shows_as_an_awaiting_po_row_until_its_po_is_u
     # Approved and moved to the store: the row says so.
     approve_po(client, w, r.json()["id"])
     assert _rows(client, w["d1"])["rows"][0]["sent_to_store"] is False and _rows(client, w["d1"])["rows"][0]["stage"] == "approved"
-    assert client.post(f"{DESK}/purchase-orders/{r.json()['id']}/move-to-grn", json={}, headers=h(w["d1"])).status_code == 200
+    assert client.post(f"{DESK}/purchase-orders/{r.json()['id']}/move-to-grn", json={}, headers=h(w["buyer"])).status_code == 200
     moved = _rows(client, w["d1"])["rows"][0]
     assert moved["sent_to_store"] is True and moved["stage"] == "with_vendor"
 

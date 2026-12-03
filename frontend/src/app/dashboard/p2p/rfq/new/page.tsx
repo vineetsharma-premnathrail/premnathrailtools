@@ -19,6 +19,7 @@ import { chipBtnStyle } from '@/components/shared/ui'
 import { useFormDraft } from '@/lib/formDraft'
 import DraftBanner from '@/components/shared/DraftBanner'
 import NotifyPeopleField from '@/components/p2p/NotifyPeopleField'
+import RfqMailBox from '@/components/p2p/RfqMailBox'
 
 const textArea: React.CSSProperties = { ...sheetInput, minHeight: 60, resize: 'vertical' }
 
@@ -63,6 +64,9 @@ export default function NewRfqPage() {
 
   const [singleQuotationReason, setSingleQuotationReason] = useState('')
   const [inviteMessage, setInviteMessage] = useState('')
+  // The vendor email's subject and opening message as the purchaser edits them ('' = standard wording).
+  const [mailSubject, setMailSubject] = useState('')
+  const [mailIntro, setMailIntro] = useState('')
   const [requiresTechnicalEvaluation] = useState(false)
   // Copy (2026-11-26): people told about this RFQ for their information when it is sent; they may open it read-only.
   const [notifyIds, setNotifyIds] = useState<number[]>([])
@@ -74,13 +78,14 @@ export default function NewRfqPage() {
   // form, and until the settings default quote date is in (else an untouched form looks changed).
   const [settingsReady, setSettingsReady] = useState(false)
   const draft = useFormDraft(initialPrId || !settingsReady ? null : 'p2p-rfq-new',
-    { prId, pickedIds, unticked, quoteDueDate, singleQuotationReason, inviteMessage, notifyIds },
+    { prId, pickedIds, unticked, quoteDueDate, singleQuotationReason, inviteMessage, notifyIds, mailSubject, mailIntro },
     (d) => {
       setNotifyIds(Array.isArray(d.notifyIds) ? d.notifyIds : [])
       setPrId(d.prId || ''); setPickedIds(Array.isArray(d.pickedIds) ? d.pickedIds : [])
       setUnticked(Array.isArray(d.unticked) ? d.unticked : [])
       if (d.quoteDueDate) { dueDateTouched.current = true; setQuoteDueDate(d.quoteDueDate) }
       setSingleQuotationReason(d.singleQuotationReason || ''); setInviteMessage(d.inviteMessage || '')
+      setMailSubject(d.mailSubject || ''); setMailIntro(d.mailIntro || '')
     })
 
   useEffect(() => {
@@ -259,6 +264,8 @@ export default function NewRfqPage() {
         vendor_ids: picked.map((v) => v.id),
         quote_due_date: quoteDueDate,
         invite_message: inviteMessage.trim() || null,
+        mail_subject: mailSubject.trim() || null,
+        mail_intro: mailIntro.trim() || null,
       })
       // Submit validates, locks the RFQ and emails every invited vendor.
       await rfqApi.submit(rfq.id)
@@ -298,7 +305,8 @@ export default function NewRfqPage() {
       const reason = limitedQuotation ? singleQuotationReason.trim() : ''
       await rfqApi.update(rfq.id, { single_quotation_reason: reason || null, comments: reason || null })
       if (picked.length) {
-        await rfqInvitesApi.set(rfq.id, { vendor_ids: picked.map((v) => v.id), quote_due_date: quoteDueDate || null, invite_message: inviteMessage.trim() || null })
+        await rfqInvitesApi.set(rfq.id, { vendor_ids: picked.map((v) => v.id), quote_due_date: quoteDueDate || null, invite_message: inviteMessage.trim() || null,
+          mail_subject: mailSubject.trim() || null, mail_intro: mailIntro.trim() || null })
       }
       draft.clear()
       router.push(recordPath('/dashboard/p2p/rfq', rfq))
@@ -470,9 +478,14 @@ export default function NewRfqPage() {
               </div>
             )}
           </SheetSection>
-          <SheetSection icon="users" title="4. Copy people">
-            <label style={sheetLabel}>Copy <Optional /></label>
+          <SheetSection icon="users" title="4. CC">
+            <label style={sheetLabel}>CC <Optional /></label>
             <NotifyPeopleField tour="rfq-new-copy" value={notifyIds} onChange={setNotifyIds} excludeIds={user?.id ? [user.id] : []} disabled={busy} />
+          </SheetSection>
+          <SheetSection icon="send" title="5. Email to the vendors">
+            <RfqMailBox prId={prId} lineIds={chosenLines.map((l) => l.it.id)} vendorIds={picked.map((v) => v.id)} ccIds={notifyIds}
+              quoteDueDate={quoteDueDate} inviteMessage={inviteMessage} subject={mailSubject} onSubject={setMailSubject}
+              intro={mailIntro} onIntro={setMailIntro} disabled={busy} />
           </SheetSection>
         </>}
       />

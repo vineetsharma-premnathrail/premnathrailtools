@@ -76,7 +76,7 @@ export default function QuotationComparisonPage() {
   // Emailed RFQs: who was invited, the vendor's quotation files per recorded quote.
   const [invites, setInvites] = useState<RfqInvites | null>(null)
   const [quoteFiles, setQuoteFiles] = useState<Record<number, RfqQuoteFile[]>>({})
-  // The vendor whose quote form is open in "1. Vendor quotes". Closed on every page load; a tab click opens it, clicking it again closes it.
+  // The vendor whose quote form is open in "Vendor". Closed on every page load; a tab click opens it, clicking it again closes it.
   const [activeVendor, setActiveVendor] = useState('')
   const [pickKey, setPickKey] = useState(0)
   const [savedMsg, setSavedMsg] = useState('')
@@ -212,7 +212,7 @@ export default function QuotationComparisonPage() {
       {rfq && pr && cmp && (
         <>
           <div style={card}>
-            <h2 style={h2}>1. Vendor quotes</h2>
+            <h2 style={h2}>Vendor</h2>
             {inviteList.length > 0 && (
               <div data-tour="rfq-cmp-invite-summary" style={{ fontSize: 12.5, color: TEXT.secondary, margin: '0 0 10px' }}>
                 Quotes recorded: <b style={{ color: TEXT.heading }}>{invitedQuoted} of {inviteList.length}</b> invited vendors · quote by <b style={{ color: TEXT.heading }}>{fmtDay(invites?.quote_due_date)}</b>
@@ -252,7 +252,7 @@ export default function QuotationComparisonPage() {
 
           <div style={card}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 6 }}>
-              <h2 style={{ ...h2, margin: 0 }}>2. Comparison &amp; award</h2>
+              <h2 style={{ ...h2, margin: 0 }}>Comparison &amp; award</h2>
               <div style={{ display: 'flex', gap: 8 }}>
                 {canExport && <button type="button" style={secondaryBtnStyle} onClick={exportXlsx}>Export Excel</button>}
                 {allAwarded && <button type="button" data-tour="rfq-cmp-toggle-grid" style={secondaryBtnStyle} onClick={() => setShowGrid((s) => !s)}>{showGrid ? 'Hide comparison' : canAward ? 'Change awards' : 'Show comparison'}</button>}
@@ -371,7 +371,7 @@ export default function QuotationComparisonPage() {
           </div>
 
           <div style={card}>
-            <h2 style={h2}>3. Upload the PO</h2>
+            <h2 style={h2}>Upload the PO</h2>
             {awardedLines === 0 ? (
               <p style={{ fontSize: 12.5, color: TEXT.muted, margin: 0 }}>Award the lines (L1 is filled in as a starting point) and save. Then make a PO in Tally for each awarded vendor and upload it on the requisition.</p>
             ) : (
@@ -397,7 +397,7 @@ type QLine = { unit_price: string; discount_pct: string; gst_rate: string; deliv
 /** A requisition line this RFQ asks quotes for, with the quantity asked. */
 type AskLine = { id: number; item_code: string | null; item_name: string; unit: string | null; ask: number }
 
-/** One vendor tab in "1. Vendor quotes": vendorId '' = the "Pick a vendor" tab of an RFQ nobody was invited to. */
+/** One vendor tab in "Vendor": vendorId '' = the "Pick a vendor" tab of an RFQ nobody was invited to. */
 type VendorTab = { key: string; vendorId: string; name: string; status: string; quote: LineQuotation | null }
 
 /** The quote of one vendor, inline in that vendor's tab (no popup). */

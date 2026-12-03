@@ -10,6 +10,7 @@ import { rfqInvitesApi, RfqInvite, RfqInvites } from '@/lib/mmPurchasingApi'
 import SearchableSelect from '@/components/erp/SearchableSelect'
 import { formatDate, formatDateTime } from '@/lib/format'
 import { RFQ, RFQLine, MyLineRow, P2PPurchaseOrder, ProcurementVendor } from '@/types'
+import OpenListButton from '@/components/shared/OpenListButton'
 import { TEXT, GLASS, SHADOWS, BORDER } from '@/lib/theme'
 import { secondaryBtnStyle, primaryBtnStyle, smallSecondaryBtnStyle, RowCount, Pill, pillStyle, DetailCard, DetailSummary, DetailGroup, DetailRow, chipBtnStyle } from '@/components/shared/ui'
 
@@ -303,10 +304,12 @@ export default function RfqDetailPage() {
               style={secondaryBtnStyle} title="Open the purchase requisition of this RFQ">Open {rfq.p2p_number || 'requisition'}</button>
           )}
           {/* A PO uploaded on this RFQ: open it from here, for anyone who may view POs (owner, 2026-12-01). */}
-          {canViewPos && rfqPos.map((po) => (
-            <button key={po.id} data-tour="rfq-detail-open-po" type="button" onClick={() => router.push(recordPath('/dashboard/p2p/purchase-orders/open', po))}
-              style={secondaryBtnStyle} title={`Open the PO ${po.po_number}${po.vendor_name ? ` (${po.vendor_name})` : ''}`}>Open {po.po_number}</button>
-          ))}
+          {/* One PO button, like the requisition's RFQ button (owner, 2026-12-03): one PO opens, several list their numbers. */}
+          {canViewPos && (
+            <OpenListButton label="PO" tour="rfq-detail-open-po"
+              items={rfqPos.map((po) => ({ key: po.id, label: po.po_number, sub: po.vendor_name, title: `Open the PO ${po.po_number}${po.vendor_name ? ` (${po.vendor_name})` : ''}` }))}
+              onOpen={(k) => { const po = rfqPos.find((x) => x.id === k); if (po) router.push(recordPath('/dashboard/p2p/purchase-orders/open', po)) }} />
+          )}
           {/* A saved draft: finish it on the RFQ form (it loads this draft) and send it from there. */}
           {isDraft && canCreateRfq && ownerOrHead && rfq.p2p_request_id && (
             <button data-tour="rfq-detail-continue-draft" type="button" onClick={() => router.push(recordHref('/dashboard/p2p/rfq/new', rfq, 'p2p_request_id', undefined, 'pr_id'))}
@@ -381,8 +384,8 @@ export default function RfqDetailPage() {
           </div>
         )}
         <div data-tour="rfq-detail-copy">
-          <DetailGroup title="Copied for information" last>
-            <DetailRow label="People copied" emptyText="Nobody is copied on this RFQ">
+          <DetailGroup title="CC" last>
+            <DetailRow label="In CC of the vendor emails" emptyText="Nobody is in CC on this RFQ">
               {(rfq.notify_people || []).length > 0
                 ? (rfq.notify_people || []).map((p) => `${p.name}${p.notified_at ? '' : ' (told when the RFQ is sent)'}`).join(', ')
                 : null}

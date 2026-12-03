@@ -50,9 +50,11 @@ async def _send_graph_mail(
     extra_attachments: list[dict] | None = None,
     sender_name: str = "Premnathrail Service Team",
     reply_to: list[tuple[str, str]] | None = None,
+    cc: list[tuple[str, str]] | None = None,
 ) -> tuple[bool, str]:
     """extra_attachments: list of {"name": str, "content_type": str, "content_bytes": bytes} —
-    sent as regular (non-inline) downloadable file attachments, e.g. a generated report."""
+    sent as regular (non-inline) downloadable file attachments, e.g. a generated report.
+    cc: [(email, name)] put in CC of the same mail (e.g. the people copied on an RFQ)."""
     try:
         token = await get_app_graph_token()
     except Exception as exc:
@@ -67,6 +69,8 @@ async def _send_graph_mail(
     if reply_to:
         # Replies go to these people (e.g. the buyer), not the shared sender mailbox.
         message["replyTo"] = [{"emailAddress": {"name": n, "address": a}} for a, n in reply_to if a]
+    if cc:
+        message["ccRecipients"] = [{"emailAddress": {"name": n, "address": a}} for a, n in cc if a]
     attachments: list[dict] = []
     logo_b64 = _logo_base64()
     if logo_b64:
@@ -89,7 +93,8 @@ async def _send_graph_mail(
         message["attachments"] = attachments
     payload = {"message": message, "saveToSentItems": True}
     try:
-        async with httpx.AsyncClient(timeout=20) as client:
+        # Files make the request bigger: give it longer than a plain mail.
+        async with httpx.AsyncClient(timeout=90 if extra_attachments else 20) as client:
             resp = await client.post(
                 f"https://graph.microsoft.com/v1.0/users/{sender_email}/sendMail",
                 headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},

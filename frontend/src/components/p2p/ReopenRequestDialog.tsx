@@ -26,8 +26,11 @@ export default function ReopenRequestDialog({ rfqId, rfqNumber, vendors, onClose
   const [error, setError] = useState<string | string[]>('')
   const close = () => { if (!busy) onClose() }
   const reasonOk = reason.trim().length >= 10
-  const can = !busy && picked.length > 0 && reasonOk
+  // The button is always clickable (owner, 2026-12-03): a click on an incomplete form says what is missing,
+  // instead of a faded button that never explains itself.
+  const can = !busy
   const withPo = vendors.filter((v) => picked.includes(v.vendor_quotation_id) && (v.po_numbers || []).length > 0)
+  const anyPo = vendors.some((v) => (v.po_numbers || []).length > 0)
 
   const submit = async () => {
     if (!picked.length) { setError('Tick at least one vendor to take back.'); return }
@@ -55,8 +58,13 @@ export default function ReopenRequestDialog({ rfqId, rfqNumber, vendors, onClose
       <div style={{ padding: '20px 24px' }}>
         <SheetError error={error} />
         <div style={{ padding: '10px 12px', marginBottom: 16, borderRadius: 10, background: '#fffbeb', border: '1px solid rgba(217,119,6,0.3)', fontSize: 12.5, color: '#92400e' }}>
-          <b>What happens if it is approved:</b> the vendor&apos;s PO is <b>cancelled</b> (cancel it in Tally too), the awards are cleared and the RFQ goes back to vendor selection.
-          It needs the approval of the <b>Accounts</b> and of the <b>RFQ&apos;s purchaser</b>. If goods were already received or a bill was booked on the PO, it cannot be taken back — Accounts close the PO short instead.
+          {anyPo ? <>
+            <b>What happens if it is approved:</b> the vendor&apos;s PO is <b>cancelled</b> (cancel it in Tally too), the awards are cleared and the RFQ goes back to vendor selection.
+            It needs the approval of the <b>Accounts</b> and of the <b>RFQ&apos;s purchaser</b>. If goods were already received or a bill was booked on the PO, it cannot be taken back — Accounts close the PO short instead.
+          </> : <>
+            <b>What happens if it is approved:</b> Accounts stop making the PO (none is uploaded yet), the awards are cleared and the RFQ goes back to vendor selection.
+            It needs the approval of the <b>Accounts</b> and of the <b>RFQ&apos;s purchaser</b>.
+          </>}
         </div>
         <SheetSection icon="building" title="Vendors to take back">
           {vendors.length === 0 && <p style={{ fontSize: 13, color: SHEET.MUTED, margin: 0 }}>No vendor is with Accounts on this RFQ.</p>}
@@ -77,6 +85,9 @@ export default function ReopenRequestDialog({ rfqId, rfqNumber, vendors, onClose
           <label htmlFor="reopen-reason" style={sheetLabel}>Why should this vendor be taken back? <Req /></label>
           <textarea id="reopen-reason" value={reason} onChange={(e) => setReason(e.target.value)} rows={3} disabled={busy} style={{ ...sheetInput, height: 'auto', resize: 'vertical' }}
             placeholder="e.g. Vendor withdrew the quote / wrong item awarded" />
+          <p style={{ ...sheetHint, color: reason.trim() && !reasonOk ? '#b45309' : SHEET.MUTED }}>
+            {reasonOk ? 'The approvers read this before they decide.' : `At least 10 characters - ${10 - reason.trim().length} more to go. The approvers read it before they decide.`}
+          </p>
         </SheetSection>
       </div>
     </FormSheet>

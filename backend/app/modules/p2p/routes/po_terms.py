@@ -48,6 +48,8 @@ class VendorMailPayload(BaseModel):
     cc: list[str] = []
     subject: str
     body: str
+    # Requisition line files to attach with the PO (ids from the draft's line_files); None = all of them.
+    line_file_ids: list[int] | None = None
 
 
 def _po_terms_gate(user: User = Depends(require_app_access("p2p"))) -> User:
@@ -163,6 +165,28 @@ def save_terms(po_id: int, payload: TermsPayload, db: Session = Depends(get_db),
     return _state(db, po, stage, user, buyer_id)
 
 
+@router.delete("/{po_id}/terms")
+def remove_terms(po_id: int, db: Session = Depends(get_db), user: User = Depends(_po_terms_gate)):
+    """Remove the saved terms pages (owner, 2026-12-03): the PO goes back to the standard terms text until the purchaser
+    saves them again. Same rights and state as Save (never while the PO is in approval or approved)."""
+    po, stage, buyer_id = _load(db, po_id, user)
+    _ensure_may_edit_terms(db, po, stage, user, buyer_id, "remove its terms pages")
+    po_split.lock_pr(db, po.p2p_request_id)
+    po = db.query(P2PPurchaseOrder).filter(P2PPurchaseOrder.id == po_id).populate_existing().with_for_update().one()
+    info = load_infos(db, [po]).get(po.id)
+    stage = info.stage if info is not None else "draft"
+    reason = po_terms.locked_reason(po, stage)
+    if reason is not None:
+        raise HTTPException(status_code=409, detail=reason)
+    if not po.terms_pages:
+        raise HTTPException(status_code=409, detail=f"PO {po.po_number} has no saved terms pages to remove - reload the page.")
+    po.terms_pages = None
+    if po.p2p_request_id:
+        _write_audit(db, po.p2p_request_id, "po_terms_removed", user, summary=f"{_who(user)} removed the saved terms pages of PO {po.po_number}.")
+    db.commit()
+    return _state(db, po, stage, user, buyer_id)
+
+
 @router.post("/{po_id}/terms/submit")
 async def submit_terms(po_id: int, payload: TermsPayload, background_tasks: BackgroundTasks, db: Session = Depends(get_db),
                        user: User = Depends(_po_terms_gate)):
@@ -240,6 +264,16 @@ async def terms_pdf(po_id: int, db: Session = Depends(get_db), user: User = Depe
     return Response(content=pdf, media_type="application/pdf", headers=file_headers(name, inline=False, default="purchase-order.pdf"))
 
 
+@router.get("/{po_id}/approval-preview")
+def approval_preview(po_id: int, db: Session = Depends(get_db), user: User = Depends(_po_terms_gate)):
+    """The PO's approvers before it is sent for approval (owner, 2026-12-03): stages with names, or the skip reason."""
+    from app.modules.p2p.approvals import preview_po_approvers
+    from app.modules.p2p.models.p2p_request import P2PRequest
+    po, _stage, _b = _load(db, po_id, user, read_only=True, approver_ok=True)
+    pr = db.get(P2PRequest, po.p2p_request_id) if po.p2p_request_id else None
+    return {"stages": preview_po_approvers(db, pr, po) if pr is not None else []}
+
+
 @router.get("/{po_id}/vendor-mail")
 def vendor_mail_draft(po_id: int, db: Session = Depends(get_db), user: User = Depends(_po_terms_gate)):
     po, stage, _b = _load(db, po_id, user, read_only=True)
@@ -284,12 +318,22 @@ async def send_vendor_mail(po_id: int, payload: VendorMailPayload, db: Session =
     # An approved PO goes to the vendor only with its complete sign-off: the company stamp and the approving Director's signature on every
     # page, on the Tally file that was approved. Missing either, or a changed Tally file, is refused with what to fix (409).
     pdf = await po_terms.merged_pdf(db, po, user, strict=True)
-    await po_terms.send_mail(user, to, cc, subject, body, f"{po.po_number} with terms.pdf".replace("/", "-"), pdf)
+    from app.modules.p2p.rfq_mail import MAX_ATTACH_BYTES, read_files
+    rows = po_terms.po_line_file_rows(db, po)
+    if payload.line_file_ids is not None:
+        rows = [a for a in rows if a.id in set(payload.line_file_ids)]
+    # One mail carries about 3 MB of files: the PO PDF first, the line files in what is left.
+    files, skipped = (await read_files(rows, budget=max(MAX_ATTACH_BYTES - len(pdf), 0))) if rows else ([], [])
+    await po_terms.send_mail(user, to, cc, subject, body, f"{po.po_number} with terms.pdf".replace("/", "-"), pdf, extra_files=files)
     po.sent_to_vendor_at = datetime.now(timezone.utc)
     po.sent_to_vendor_by_id = user.id
     if po.p2p_request_id:
         _write_audit(db, po.p2p_request_id, "po_sent_to_vendor", user,
                      summary=f"{_who(user)} sent PO {po.po_number} with its terms pages to the vendor ({', '.join(to)}"
-                             + (f"; cc {', '.join(cc)}" if cc else "") + ").")
+                             + (f"; cc {', '.join(cc)}" if cc else "") + ")"
+                             + (f", with {len(files)} line file(s): {', '.join(f['name'] for f in files)}" if files else "")
+                             + (f". Not attached (mail size limit 3 MB, or the file could not be read): {', '.join(skipped)}"
+                                " - send them to the vendor separately" if skipped else "") + ".")
     db.commit()
-    return {"sent_to_vendor_at": po.sent_to_vendor_at.isoformat(), "to": to, "cc": cc}
+    return {"sent_to_vendor_at": po.sent_to_vendor_at.isoformat(), "to": to, "cc": cc,
+            "files": [f["name"] for f in files], "skipped_files": skipped}

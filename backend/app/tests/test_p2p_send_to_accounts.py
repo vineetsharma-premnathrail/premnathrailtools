@@ -108,7 +108,7 @@ def test_guards_draft_second_send_unknown_quote_and_no_desk_users(client, db):
     assert bad.status_code == 422 and "not on RFQ" in bad.json()["detail"]
     set_desk_users(db, [])
     none = send(client, w)
-    assert none.status_code == 409 and "Accounts users" in none.json()["detail"] and "Settings" in none.json()["detail"]
+    assert none.status_code == 409 and "Accounts: make the PO" in none.json()["detail"] and "Role & Permissions" in none.json()["detail"]
     assert "PO desk" not in none.json()["detail"] and "Purchase Orders" in none.json()["detail"]
     set_desk_users(db, [w["d1"]])
     with mail_stub():

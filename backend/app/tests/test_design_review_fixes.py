@@ -84,8 +84,10 @@ def test_approval_requests_go_to_teams(client, team, monkeypatch):
     assert r.status_code == 200, r.text
     # Two approval requests (checker, then approver) go to Teams.
     assert [teams for kind, teams in calls if kind == "approval" and teams] == [True, True]
-    # Returned / released notices stay bell-only.
-    assert all(not teams for kind, teams in calls if kind != "approval")
+    # Returned for changes is work for the requester (2026-12-03): its own type, on Teams too.
+    assert ("approval_returned", True) in calls
+    # Other result notices (released, decided) stay bell-only.
+    assert all(not teams for kind, teams in calls if kind not in ("approval", "approval_returned"))
 
 
 # ---------------------------------------------------------------------------

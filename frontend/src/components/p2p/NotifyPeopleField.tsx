@@ -71,7 +71,7 @@ export default function NotifyPeopleField({ value, onChange, excludeIds = [], kn
           })}
         </div>
       )}
-      {hint !== null && <p style={sheetHint}>{hint ?? "They get a notification and an email that this RFQ was sent — for their information only, they don't approve anything. People who can open R.F.Q can also open it to read. Vendors never see who is copied."}</p>}
+      {hint !== null && <p style={sheetHint}>{hint ?? "They are put in CC of the RFQ email to every vendor, with the line files attached - no separate email. They also get a bell / Teams notice, can open the RFQ to read, and never approve anything."}</p>}
     </div>
   )
 }

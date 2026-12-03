@@ -1982,6 +1982,8 @@ export interface SendToAccountsVendorLine {
   project_inhouse?: string | null
   /** Delivery place the requester chose on the requisition line (2026-11-30). */
   ship_to?: string | null
+  /** The ship-to plant's address (Organization › Branches), for the Tally PO. */
+  ship_to_address?: string | null
 }
 
 export interface SendToAccountsVendor {
@@ -4335,6 +4337,10 @@ export interface P2PPurchaseOrder {
   /** Receiving plant + ship-to store (the delivery address printed on the PO). */
   plant_branch_id?: number | null
   ship_to_location_id?: number | null
+  /** Where the goods go: plant, ship-to store and its delivery address (2026-12-03). */
+  plant_name?: string | null
+  ship_to_location_name?: string | null
+  ship_to_address?: string | null
   po_number: string
   p2p_request_id?: number
   p2p_request_number?: string
@@ -4504,7 +4510,9 @@ export interface P2PReceivablePurchaseOrder {
   po_date?: string | null
   expected_delivery?: string | null
   items: ({ id: number; item_name: string; unit?: string; quantity: number; received_quantity: number; pending_quantity: number
-    store_item_id?: number | null; batch_controlled?: boolean; expiry_controlled?: boolean; serial_controlled?: boolean
+    store_item_id?: number | null; batch_controlled?: boolean; expiry_controlled?: boolean; serial_controlled?: boolean; inspection_on_receipt?: boolean
+    /** PO line category (stock / service / asset); asset lines are accepted on the GRN itself. */
+    category?: string | null
     item_code?: string | null; make?: string | null; part_code?: string | null; specification?: string | null
     /** No item code yet (typed by hand on the PR): its PR line's Item Master category. */
     pr_item_category?: string | null

@@ -34,6 +34,11 @@ class P2PGoodsReceiptItemPayload(BaseModel):
     # Serialised item: one serial number per unit received.
     serials: list[str] = Field(default_factory=list)
     vendor_warranty_until: date | None = None
+    # Asked on the GRN (owner, 2026-12-03): does this line need a quality check? None = the Item Master flag
+    # ("Quality check on receipt") decides, as before. True = it goes to Quality stock with an inspection lot
+    # (issue only after the check); quality_inspector_id = the person who checks it (required when True).
+    quality_check: bool | None = None
+    quality_inspector_id: int | None = None
 
 
 class P2PGoodsReceiptItemInspectPayload(BaseModel):

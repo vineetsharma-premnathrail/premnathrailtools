@@ -54,9 +54,9 @@ const config: TourConfig = {
     },
     {
       target: 'rfq-new-copy',
-      title: 'Copy people',
-      purpose: 'Optional. People of any department who should know about this RFQ. When it is sent they get a notification (bell, email and Teams) and can open it to read; they never approve anything.',
-      after: 'The vendors’ email never lists them.',
+      title: 'CC',
+      purpose: 'Optional. People of any department who should see this RFQ. When it is sent they are in CC of every vendor email (with the line files attached), get a bell / Teams notice, and can open the RFQ to read; they never approve anything.',
+      after: 'The vendors see them in CC.',
     },
     {
       target: 'rfq-new-save-draft',

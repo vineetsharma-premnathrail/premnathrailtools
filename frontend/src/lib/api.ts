@@ -2031,9 +2031,28 @@ export interface PoTermsState {
   locked_reason?: string | null
   terms_submitted_at?: string | null; terms_submitted_by_name?: string | null
 }
-export interface PoVendorMailDraft { to: string[]; cc: string[]; subject: string; body: string; attachment: string; approved: boolean; has_document: boolean; sent_to_vendor_at: string | null }
+export interface PoVendorMailDraft { to: string[]; cc: string[]; subject: string; body: string; attachment: string; approved: boolean; has_document: boolean; sent_to_vendor_at: string | null
+  /** The requisition files of the PO's lines (drawings, specs), attached with the PO (2026-12-03). */
+  line_files?: { id: number; name: string; size: number | null }[]
+  /** The requisition the line files belong to (to open them). */
+  p2p_request_id?: number | null
+  /** Every saved email of the vendor's contact people (Procurement › Vendors), for the To picker. */
+  vendor_contacts?: { name: string; email: string }[] }
+/** My approved POs not yet sent to the vendor (dashboard › Needs your action). */
+export const poToSendApi = {
+  mine: async (): Promise<{ id: number; po_number: string; vendor_name: string | null; p2p_number: string | null; po_date: string | null; to_send: boolean; to_move: boolean }[]> => {
+    const { data } = await apiClient.get('/p2p/purchase-orders/to-send-to-vendor'); return data
+  },
+}
+
 export const poTermsApi = {
   get: async (poId: number): Promise<PoTermsState> => { const { data } = await apiClient.get(`/p2p/purchase-orders/${poId}/terms`); return data },
+  /** Remove the saved terms pages (back to the standard text) while the PO is not in approval. */
+  remove: async (poId: number): Promise<PoTermsState> => { const { data } = await apiClient.delete(`/p2p/purchase-orders/${poId}/terms`); return data },
+  /** Who will approve the PO, before it is sent for approval. */
+  approvalPreview: async (poId: number): Promise<{ stages: { sequence: number; name: string; approval_mode: string; approvers: string[]; skipped: boolean; problem: string | null }[] }> => {
+    const { data } = await apiClient.get(`/p2p/purchase-orders/${poId}/approval-preview`); return data
+  },
   save: async (poId: number, payload: { fields: Record<string, string>; sections: Record<string, string> }): Promise<PoTermsState> => {
     const { data } = await apiClient.put(`/p2p/purchase-orders/${poId}/terms`, payload); return data
   },
@@ -2045,7 +2064,7 @@ export const poTermsApi = {
     const { data } = await apiClient.get(`/p2p/purchase-orders/${poId}/terms/pdf`, { responseType: 'blob', timeout: 180000 }); return data
   },
   mailDraft: async (poId: number): Promise<PoVendorMailDraft> => { const { data } = await apiClient.get(`/p2p/purchase-orders/${poId}/vendor-mail`); return data },
-  sendMail: async (poId: number, payload: { to: string[]; cc: string[]; subject: string; body: string }) => {
+  sendMail: async (poId: number, payload: { to: string[]; cc: string[]; subject: string; body: string; line_file_ids?: number[] }) => {
     const { data } = await apiClient.post(`/p2p/purchase-orders/${poId}/vendor-mail`, payload, { timeout: 180000 }); return data
   },
 }
@@ -5150,8 +5169,10 @@ export const approvalsApi = {
   types: async (): Promise<import('@/types').ApprovalTransactionType[]> => { const { data } = await apiClient.get('/approvals/types'); return data },
   mine: async (): Promise<import('@/types').ApprovalRequestInfo[]> => { const { data } = await apiClient.get('/approvals/mine'); return data },
   decided: async (): Promise<import('@/types').ApprovalRequestInfo[]> => { const { data } = await apiClient.get('/approvals/decided'); return data },
+  // My requests returned for changes and not submitted again (dashboard › Needs your action).
+  returned: async (): Promise<(import('@/types').ApprovalRequestInfo & { returned_by_name?: string | null; return_comment?: string | null })[]> => { const { data } = await apiClient.get('/approvals/returned'); return data },
   entity: async (entityType: string, entityId: number): Promise<import('@/types').ApprovalEntityStatus> => { const { data } = await apiClient.get(`/approvals/entity/${entityType}/${entityId}`); return data },
-  decide: async (requestId: number, decision: 'approve' | 'reject' | 'return', comment?: string, reason_code?: string): Promise<import('@/types').ApprovalRequestInfo> => { const { data } = await apiClient.post(`/approvals/requests/${requestId}/decide`, { decision, comment, ...(reason_code ? { reason_code } : {}) }); return data },
+  decide: async (requestId: number, decision: 'approve' | 'reject' | 'return', comment?: string, reason_code?: string, resubmit_to?: 'returner' | 'all'): Promise<import('@/types').ApprovalRequestInfo> => { const { data } = await apiClient.post(`/approvals/requests/${requestId}/decide`, { decision, comment, ...(reason_code ? { reason_code } : {}), ...(resubmit_to ? { resubmit_to } : {}) }); return data },
   cancel: async (requestId: number, reason?: string): Promise<import('@/types').ApprovalRequestInfo> => { const { data } = await apiClient.post(`/approvals/requests/${requestId}/cancel`, { reason }); return data },
   // Admin hands one open step to another person (admins never decide by being admin).
   reassign: async (requestId: number, stepId: number, toUserId: number, reason: string): Promise<import('@/types').ApprovalRequestInfo> => { const { data } = await apiClient.post(`/approvals/requests/${requestId}/steps/${stepId}/reassign`, { to_user_id: toUserId, reason }); return data },

@@ -71,7 +71,7 @@ def test_vendor_mail_draft_then_send_after_approval(client, db, monkeypatch):
     async def fake_pdf(_db, _po, _user, strict=False):
         return b"%PDF-1.4 merged"
 
-    async def fake_send(sender, to, cc, subject, body, filename, pdf):
+    async def fake_send(sender, to, cc, subject, body, filename, pdf, extra_files=None):
         sent.update(to=to, cc=cc, subject=subject, body=body, filename=filename, pdf=pdf, sender=sender.email)
 
     monkeypatch.setattr(po_terms, "merged_pdf", fake_pdf)

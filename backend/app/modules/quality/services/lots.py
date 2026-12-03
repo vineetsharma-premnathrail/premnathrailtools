@@ -234,7 +234,7 @@ def create_lot(
 
 def create_lot_for_grn_line(db: Session, grn, line, item: StoreItem, vendor_name: str | None, user_id: int,
                             unit_cost: float | None = None, quantity: float | None = None, batch_number: str | None = None,
-                            tc_reference: str | None = None) -> QualityInspectionLot:
+                            tc_reference: str | None = None, assigned_to_id: int | None = None) -> QualityInspectionLot:
     """quantity / batch_number: a batch-managed line gets one lot per heat
     (Store batches); tc_reference pre-fills the lot's certificate number."""
     if not grn.store_location_id:
@@ -249,6 +249,7 @@ def create_lot_for_grn_line(db: Session, grn, line, item: StoreItem, vendor_name
         db, inspection_type=lot_type, source_type="grn", item=item, quantity=quantity if quantity is not None else line.received_quantity,
         location_id=grn.store_location_id, user_id=user_id, source_id=grn.id, source_reference=grn.grn_number, batch_number=batch_number,
         vendor_name=vendor_name, grn_item_id=line.id, receive_into_quality=True, lot_date=grn.received_date, unit_cost=unit_cost,
+        assigned_to_id=assigned_to_id,
         remarks=f"First article {fai.fai_number} — full drawing check" if fai else None,
     )
     if tc_reference and not lot.test_certificate_reference:

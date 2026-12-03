@@ -25,7 +25,6 @@ from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.permission_registry import can_perform
 from app.core.record_ref import encode_ref
 from app.modules.accounts.models.vendor import Vendor
 from app.modules.accounts.models.vendor_document import VENDOR_DOC_TYPES, VendorDocument
@@ -42,7 +41,6 @@ from app.modules.p2p.models.rfq_reopen_request import RFQReopenRequest
 from app.modules.p2p.models.vendor_quotation import VendorQuotation, VendorQuotationItem
 from app.modules.p2p.pricing import sees_prices
 from app.modules.p2p.quotation_compare import awarded_qty_of
-from app.modules.p2p.settings import get_setting
 from app.utils.email import _send_graph_mail
 from app.utils.notifications import notify_user
 from app.utils.sharepoint import download_file_content
@@ -90,15 +88,15 @@ NEW_VENDOR_PAPERS_REQUIRED = False
 
 # ── Accounts users (the people who make the PO) ──────────────────────────────
 
+ACCOUNTS_DESK_GRANT = "p2p:purchase_orders.accounts_desk:edit"
+
+
 def po_desk_users(db: Session) -> list[User]:
-    """The people the Accounts work goes to: the users picked in Procurement > Settings > Accounts users (make the PO), still
-    active and holding Create on Procurement > Purchase Orders (the tick decides who may work; the list only decides who is told
-    and who approves a request to take a vendor back)."""
-    ids = [i for i in (get_setting(db, "po_desk_users") or []) if isinstance(i, int)]
-    if not ids:
-        return []
-    users = db.query(User).filter(User.id.in_(ids), User.is_active.is_(True)).order_by(User.name).all()
-    return [u for u in users if can_perform(u, "p2p", "purchase_orders", "create")]
+    """The people the Accounts work goes to: active users whose role (or own extras) has the tick Organization > Role &
+    Permissions > Procurement > Purchase Orders > "Accounts: make the PO" (owner, 2026-12-03 - the tick decides; it was a
+    list in Procurement > Settings). An explicit grant: an admin is not an Accounts user by being admin."""
+    users = db.query(User).filter(User.is_active.is_(True)).order_by(User.name).all()
+    return [u for u in users if ACCOUNTS_DESK_GRANT in u.effective_permissions]
 
 
 def po_desk_user_ids(db: Session) -> list[int]:
@@ -107,8 +105,8 @@ def po_desk_user_ids(db: Session) -> list[int]:
 
 def no_desk_users_error() -> HTTPException:
     return HTTPException(status_code=409, detail=(
-        "Nobody is set up to receive the PO work in Accounts. Ask the admin to pick the Accounts users in "
-        "Procurement > Settings (gear) > Accounts users (make the PO) - they also need Create on Procurement > Purchase Orders in their role."))
+        "Nobody is set up to receive the PO work in Accounts. Ask the admin to tick 'Accounts: make the PO' for the Accounts role in "
+        "Organization > Role & Permissions > Procurement > Purchase Orders (they also need Create on Purchase Orders to upload the PO)."))
 
 
 # ── Awards, new vendors ──────────────────────────────────────────────────────
@@ -134,12 +132,56 @@ def live_po_qty_by_quote_line(db: Session, quote_item_ids: list[int]) -> dict[in
     return out
 
 
+def plant_address(db: Session, branch_id: int | None, location=None) -> str | None:
+    """A plant's delivery address: the ship-to store's own address, else the plant's primary address (Organization >
+    Branches), else any of its stores' address. None when nothing is saved."""
+    from app.modules.organization.models.branch_address import BranchAddress
+    from app.modules.store.models.location import StoreLocation
+
+    if location is not None and (location.address or "").strip():
+        return location.address.strip()
+    if not branch_id:
+        return None
+    a = (db.query(BranchAddress).filter(BranchAddress.branch_id == branch_id, BranchAddress.is_active.is_(True))
+         .order_by(BranchAddress.is_primary.desc(), BranchAddress.id).first())
+    if a is not None:
+        tail = " ".join(x for x in (a.city, a.state, a.pincode) if x)
+        out = ", ".join(x for x in (a.address_line1, a.address_line2, a.landmark, tail) if x and x.strip())
+        if out:
+            return out
+    loc = (db.query(StoreLocation).filter(StoreLocation.branch_id == branch_id, StoreLocation.address.isnot(None),
+                                          StoreLocation.address != "").order_by(StoreLocation.id).first())
+    return loc.address if loc is not None else None
+
+
+def ship_to_address(db: Session, label: str | None, cache: dict | None = None) -> str | None:
+    """The delivery address of a line's ship-to plant (owner, 2026-12-03), for Accounts to put on the Tally PO.
+    The line keeps the plant as "Name (CODE)"; the address is the plant's primary address in Organization > Branches,
+    else the address of one of its store locations. None when the plant or its address is not known."""
+    from app.modules.organization.models.branch import Branch
+
+    text = (label or "").strip()
+    if not text:
+        return None
+    if cache is not None and text in cache:
+        return cache[text]
+    m = re.match(r"^(.*?)\s*\(([^()]+)\)\s*$", text)
+    name, code = (m.group(1).strip(), m.group(2).strip()) if m else (text, text)
+    branch = (db.query(Branch).filter(func.lower(Branch.code) == code.lower()).first()
+              or db.query(Branch).filter(func.lower(Branch.name) == name.lower()).first())
+    out = plant_address(db, branch.id) if branch is not None else None
+    if cache is not None:
+        cache[text] = out
+    return out
+
+
 def awarded_lines(db: Session, rfq: RFQ, vq: VendorQuotation) -> list[dict]:
     """The awarded lines of one vendor's quote on this RFQ's active lines, with what is already on live POs."""
     active = {i.pr_item_id for i in rfq.items if i.withdrawn_at is None}
     items = [qi for qi in vq.items if qi.pr_item_id in active and awarded_qty_of(qi) > _EPS]
     on_po = live_po_qty_by_quote_line(db, [qi.id for qi in items])
     pr_lines = {i.id: i for i in db.get(P2PRequest, rfq.p2p_request_id).items}
+    addr_cache: dict = {}
     out = []
     for qi in sorted(items, key=lambda x: x.id):
         line = pr_lines.get(qi.pr_item_id)
@@ -157,6 +199,7 @@ def awarded_lines(db: Session, rfq: RFQ, vq: VendorQuotation) -> list[dict]:
             "project_inhouse": line.project_inhouse if line else None,
             # Where the requester wants it delivered (owner, 2026-11-30): Accounts puts it on the Tally PO.
             "ship_to": line.ship_to if line else None,
+            "ship_to_address": ship_to_address(db, line.ship_to, addr_cache) if line else None,
         })
     return out
 

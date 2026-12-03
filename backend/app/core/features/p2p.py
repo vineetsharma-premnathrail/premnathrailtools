@@ -101,6 +101,12 @@ register_features(
              "GST certificate, bank proof and other files the purchaser sent with the RFQ when the vendor was sent to Accounts. "
              "Only ticking it on a role grants it (the Accounts role has it)."),
     _feature("prices", "Prices & rates", "sensitive", {"view": "view"}, _PRICES_HINT),
+    # Who the Accounts PO work goes to (owner, 2026-12-03 - was a list in Procurement > Settings): explicit tick only, an
+    # admin is not an Accounts user by being admin. Holders get Sent-to-Accounts work and notices and approve a request
+    # to take a vendor back; uploading the PO still needs Create on Purchase Orders.
+    _feature("accounts_desk", "Accounts: make the PO", "action", {"edit": None},
+             "This person is an Accounts user: vendors a purchaser sends to Accounts come to them (notices, the Sent to Accounts "
+             "list), they upload the Tally PO and approve a request to take a vendor back. Only ticking it on a role grants it."),
 )
 
 register_features(

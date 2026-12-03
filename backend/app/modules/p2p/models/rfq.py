@@ -70,6 +70,10 @@ class RFQ(Base, TimestampMixin):
     # reply by this date; invite_message is the buyer's note in that email.
     quote_due_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     invite_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The vendor email as the purchaser edited it on the RFQ form (2026-12-03): subject (the RFQ number is added
+    # when missing) and the opening message. None = the standard wording (rfq_mail.build_rfq_email).
+    mail_subject: Mapped[str | None] = mapped_column(String(250), nullable=True)
+    mail_intro: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     created_by_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("users.id"), nullable=True)
     # One RFQ = one purchase requisition + ONE buyer + an explicit set of lines (rfq_items).

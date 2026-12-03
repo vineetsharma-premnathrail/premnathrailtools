@@ -220,10 +220,13 @@ def test_the_accounts_ticks_on_purchase_orders_run_the_whole_flow_and_view_only_
     assert r.status_code == 200, r.text
     pid = r.json()["id"]
     approve_po(client, w, pid)
-    for url, body in ((f"{DESK}/purchase-orders/{pid}/move-to-grn", {}), (f"{DESK}/purchase-orders/{pid}/close", {"reason": "vendor cannot supply"})):
-        denied = client.post(url, json=body, headers=h(viewer))
-        assert denied.status_code == 403 and "Edit" in denied.json()["detail"] and "Purchase Orders" in denied.json()["detail"]
-    assert client.post(f"{DESK}/purchase-orders/{pid}/move-to-grn", json={}, headers=h(maker)).status_code == 200
+    denied = client.post(f"{DESK}/purchase-orders/{pid}/close", json={"reason": "vendor cannot supply"}, headers=h(viewer))
+    assert denied.status_code == 403 and "Edit" in denied.json()["detail"] and "Purchase Orders" in denied.json()["detail"]
+    # Move to GRN is the purchaser's step (owner, 2026-12-03): Accounts are refused, the PO's purchaser moves it.
+    for who in (viewer, maker):
+        refused = client.post(f"{DESK}/purchase-orders/{pid}/move-to-grn", json={}, headers=h(who))
+        assert refused.status_code == 403 and "purchaser" in refused.json()["detail"]
+    assert client.post(f"{DESK}/purchase-orders/{pid}/move-to-grn", json={}, headers=h(w["buyer"])).status_code == 200
     closed = client.post(f"{DESK}/purchase-orders/{pid}/close", json={"reason": "vendor cannot supply the balance"}, headers=h(checker))
     assert closed.status_code == 200, closed.text
 
@@ -248,9 +251,10 @@ def test_edit_without_create_cannot_move_or_close_another_users_accounts_po(clie
     editor = plain_user(db, "u10.editor@premnathrail.com", ["p2p:purchase_orders:view", "p2p:purchase_orders:edit"])
     editor.data_access_scopes = {"p2p": "own"}
     db.commit()
-    for url, body in ((f"{DESK}/purchase-orders/{pid}/move-to-grn", {}), (f"{DESK}/purchase-orders/{pid}/close", {"reason": "not mine to close"})):
-        r = client.post(url, json=body, headers=h(editor))
-        assert r.status_code == 403 and "outside your data access" in r.json()["detail"]
+    r = client.post(f"{DESK}/purchase-orders/{pid}/close", json={"reason": "not mine to close"}, headers=h(editor))
+    assert r.status_code == 403 and "outside your data access" in r.json()["detail"]
+    r = client.post(f"{DESK}/purchase-orders/{pid}/move-to-grn", json={}, headers=h(editor))
+    assert r.status_code == 403 and "purchaser" in r.json()["detail"]  # only the PO's purchaser (owner, 2026-12-03)
     assert db.get(P2PPurchaseOrder, pid).released_to_store_at is None and db.get(P2PPurchaseOrder, pid).closed_at is None
 
 
@@ -358,26 +362,28 @@ def test_po_draft_of_a_desk_po_is_changed_only_by_desk_users(client, db):
 def test_move_to_grn_waits_for_approval_then_sends_the_po_to_the_store(client, db):
     w = _uploaded(client, db, "m1")
     pid = w["po"]["id"]
-    early = client.post(f"{DESK}/purchase-orders/{pid}/move-to-grn", json={}, headers=h(w["d1"]))
+    early = client.post(f"{DESK}/purchase-orders/{pid}/move-to-grn", json={}, headers=h(w["buyer"]))
     assert early.status_code == 409 and "still waiting for its approval" in early.json()["detail"] and "waiting on" in early.json()["detail"]
     approve_po(client, w, pid)
-    assert db.query(Notification).filter_by(user_id=w["d1"].id, notification_type="p2p_po_desk_po_ready").count() == 1
+    # The purchaser is told to send it to the vendor and move it to GRN; Accounts no longer (owner, 2026-12-03).
+    assert db.query(Notification).filter_by(user_id=w["d1"].id, notification_type="p2p_po_desk_po_ready").count() == 0
+    assert db.query(Notification).filter_by(user_id=w["buyer"].id, notification_type="p2p_po_send_to_vendor").count() == 1
     db.expire_all()
     assert client.get(f"{DESK}/queue", headers=h(w["d1"])).json()["rows"][0]["state"] == "approved"
     assert db.get(RFQ, w["rfq_id"]).stage == "po_uploaded"
     viewer = plain_user(db, "m1.viewer@premnathrail.com", ["p2p:purchase_orders:view"])
-    denied = client.post(f"{DESK}/purchase-orders/{pid}/move-to-grn", json={}, headers=h(viewer))
-    assert denied.status_code == 403
-    r = client.post(f"{DESK}/purchase-orders/{pid}/move-to-grn", json={"note": "Tally PO checked"}, headers=h(w["d2"]))
+    for who in (viewer, w["d2"]):
+        denied = client.post(f"{DESK}/purchase-orders/{pid}/move-to-grn", json={}, headers=h(who))
+        assert denied.status_code == 403
+    r = client.post(f"{DESK}/purchase-orders/{pid}/move-to-grn", json={"note": "Tally PO checked"}, headers=h(w["buyer"]))
     assert r.status_code == 200, r.text
     assert r.json()["released_to_store_at"] and r.json()["released_to_store_by_name"]
     db.expire_all()
     assert db.get(RFQ, w["rfq_id"]).stage == "released"
     assert client.get(f"{DESK}/queue", headers=h(w["d1"])).json()["rows"][0]["state"] == "released"
-    for uid in (w["buyer"].id, w["requester"].id):
-        assert db.query(Notification).filter_by(user_id=uid, notification_type="p2p_po_released_to_store").count() == 1
+    assert db.query(Notification).filter_by(user_id=w["requester"].id, notification_type="p2p_po_released_to_store").count() == 1
     assert db.query(AuditLog).filter_by(entity_type="p2p_request", entity_id=w["pr_id"], action="po_released_to_store").count() == 1
-    again = client.post(f"{DESK}/purchase-orders/{pid}/move-to-grn", json={}, headers=h(w["d1"]))
+    again = client.post(f"{DESK}/purchase-orders/{pid}/move-to-grn", json={}, headers=h(w["buyer"]))
     assert again.status_code == 409 and "already with the store" in again.json()["detail"]
 
 
@@ -399,7 +405,7 @@ def test_close_po_writes_off_the_balance_and_needs_a_reason(client, db):
     approve_po(client, w, pid)
     unmoved = client.post(f"{DESK}/purchase-orders/{pid}/close", json={"reason": "vendor cannot supply"}, headers=h(w["d1"]))
     assert unmoved.status_code == 409 and "Move to GRN first" in unmoved.json()["detail"]
-    assert client.post(f"{DESK}/purchase-orders/{pid}/move-to-grn", json={}, headers=h(w["d1"])).status_code == 200
+    assert client.post(f"{DESK}/purchase-orders/{pid}/move-to-grn", json={}, headers=h(w["buyer"])).status_code == 200
     viewer = plain_user(db, "c1.viewer@premnathrail.com", ["p2p:purchase_orders:view"])
     assert client.post(f"{DESK}/purchase-orders/{pid}/close", json={"reason": "vendor cannot supply"}, headers=h(viewer)).status_code == 403
     nothing = client.post(f"{DESK}/purchase-orders/{pid}/close", json={"reason": "x"}, headers=h(w["d1"]))

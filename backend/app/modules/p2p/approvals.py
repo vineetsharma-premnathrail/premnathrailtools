@@ -308,6 +308,16 @@ def _split_po_decided(db: Session, req: ApprovalRequest, outcome: str, actor: Us
         _write_audit(db, pr.id, "po_fully_approved", actor, summary=f"PO '{po.po_number}' for {pr.p2p_number} got its final approval ({who}).")
         _fire(db, "po_approved", "Purchase Order Approved",
               f"The PO '{po.po_number}' for PR '{pr.p2p_number}' got its final approval from {who}.", pr, actor)
+        # The purchaser's next step (owner, 2026-12-03): send the approved PO to the vendor.
+        from app.modules.p2p import po_terms
+        buyer_id = po_terms.po_buyer_id(db, po)
+        if buyer_id:
+            from app.utils.notifications import notify_user
+            grn = " Then click Move to GRN so the store can receive the goods." if po.store_release_required else ""
+            notify_user(db, buyer_id, f"PO {po.po_number} approved - send it to the vendor" + (" and move it to GRN" if grn else ""),
+                        f"PO {po.po_number} to {po.vendor_name or 'the vendor'} ({pr.p2p_number}) got its final approval from {who}. "
+                        "Open it and click Send to vendor - the PO goes with its terms pages from your mailbox." + grn,
+                        "p2p_po_send_to_vendor", entity_type=PO_ENTITY, entity_id=po.id)
     elif outcome == "rejected":
         po.status = "cancelled"
         from app.modules.p2p.pre_po import reopen_receipt_for_cancelled_po
@@ -357,30 +367,14 @@ def _desk_handoff_of(db: Session, po: P2PPurchaseOrder):
 
 
 def _after_po_decision_desk(db: Session, po: P2PPurchaseOrder, outcome: str) -> None:
-    """Accounts flow (2026-11-26): move the RFQ's stage with the decision and, when the Accounts PO is fully
-    approved, tell the desk users to send it to the store (Move to GRN). Bell + Teams by the channels of the type."""
+    """Accounts flow (2026-11-26): move the RFQ's stage with the decision. Since 2026-12-03 (owner) Move to GRN is the
+    purchaser's step - the purchaser's own approval notice (_split_po_decided) asks for it; Accounts get no notice."""
     from app.modules.p2p import rfq_handoff
     from app.modules.p2p.models.rfq import RFQ
-    from app.modules.p2p.models.rfq_handoff import RFQVendorHandoff
-    from app.utils.notifications import notify_user
 
     rfq = db.get(RFQ, po.rfq_id) if po.rfq_id else None
     if rfq is not None:
         rfq_handoff.recompute(db, rfq)
-    if outcome != "approved" or not po.store_release_required:
-        return
-    handoff = None
-    if rfq is not None and po.vendor_quotation_id:
-        handoff = (db.query(RFQVendorHandoff)
-                   .filter(RFQVendorHandoff.rfq_id == rfq.id, RFQVendorHandoff.vendor_quotation_id == po.vendor_quotation_id,
-                           RFQVendorHandoff.withdrawn_at.is_(None)).first())
-    for uid in rfq_handoff.po_desk_user_ids(db):
-        notify_user(db, uid, title=f"PO {po.po_number} approved - send it to the store",
-                    message=(f"PO {po.po_number} ({po.vendor_name or 'vendor'}) is fully approved. Open Procurement > Purchase Orders and click "
-                             "Move to GRN so the store can receive the goods."),
-                    notification_type="p2p_po_desk_po_ready",
-                    entity_type="po_desk_handoff" if handoff is not None else PO_ENTITY,
-                    entity_id=handoff.id if handoff is not None else po.id)
 
 
 def _tell_po_buyer_and_requester(db: Session, pr: P2PRequest, po: P2PPurchaseOrder, actor: User,
@@ -455,6 +449,7 @@ register_transaction(TransactionType(
     # Approver's comment is mandatory (2026-09-30) — it goes on the approval trail.
     comment_required_on_approve=True,
     on_decided=_pr_decided,
+    still_returned=lambda db, pr_id: (db.query(P2PRequest.status).filter(P2PRequest.id == pr_id).scalar() == "returned"),
 ))
 
 register_transaction(TransactionType(
@@ -472,6 +467,7 @@ register_transaction(TransactionType(
     # A returned PO says WHY (2026-12-02): PO mistake -> Accounts re-upload; PR mistake -> the buyer fixes and resubmits.
     return_reasons=PO_RETURN_REASONS,
     on_decided=_po_decided,
+    still_returned=lambda db, po_id: (db.query(P2PPurchaseOrder.status).filter(P2PPurchaseOrder.id == po_id).scalar() == "draft"),
 ))
 
 
@@ -755,6 +751,32 @@ def submit_po(db: Session, pr: P2PRequest, po: P2PPurchaseOrder, submitter: User
     from app.modules.p2p import notify as p2p_notify
     p2p_notify.po_submitted(db, _AfterDecisionTasks(), pr, po, submitter, req)
     return req
+
+
+def preview_po_approvers(db: Session, pr: P2PRequest, po: P2PPurchaseOrder) -> list[dict]:
+    """Who will approve this PO, stage by stage, before it is sent for approval (owner, 2026-12-03: shown as soon as
+    Accounts upload it). Same rules as submit_po: the purchaser is the requester, whoever made / uploaded the PO is
+    left out (four-eyes). Each stage: approvers' names, or why it will be skipped / what blocks it."""
+    from app.modules.p2p import po_terms
+    buyer_id = po_terms.po_buyer_id(db, po)
+    requester = db.get(User, buyer_id) if buyer_id else None
+    if requester is None:
+        return []
+    risk = po_risk_flags(db, pr, po)
+    prepared = sorted({i for i in (po.document_uploaded_by_id, po.created_by_id, buyer_id) if i})
+    wf = engine.ensure_workflow(db, PO_KEY)
+    if not wf.is_active:
+        return []
+    names = {u.id: (u.name or u.email) for u in db.query(User).filter(User.is_active.is_(True)).all()}
+    plan = engine.plan_stages(db, wf, requester=requester, branch_id=getattr(requester, "branch_id", None),
+                              context={**_pr_context(pr), **po_risk_context(po, risk), "amount": po.total_value},
+                              exclude_user_ids=prepared)
+    return [{
+        "sequence": p["stage"].sequence, "name": p["stage"].name, "approval_mode": p["stage"].approval_mode,
+        "approvers": [names.get(i, f"user #{i}") for i in p["approver_ids"]],
+        "skipped": not p["approver_ids"] and p["stage"].skip_if_no_approver,
+        "problem": p["problem"],
+    } for p in plan]
 
 
 # ── Read helpers ─────────────────────────────────────────────────────────

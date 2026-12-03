@@ -27,14 +27,19 @@ export function waitingText(po: AccountsPo): string {
 }
 
 /** Whether a PO can still be acted on, and the reason each action is off (empty = allowed). */
-export function poActionState(po: AccountsPo, h: PoDeskHandoffDetail, canEdit: boolean): {
+/** Move to GRN is the PO's purchaser's step (owner, 2026-12-03); the Purchase head and an admin may stand in. */
+export function mayMoveToGrn(user: { id?: number; role?: string } | null | undefined, h: PoDeskHandoffDetail, worksAllLines: boolean): boolean {
+  return !!user && (user.role === 'admin' || worksAllLines || (user.id != null && user.id === h.rfq.buyer_id))
+}
+
+export function poActionState(po: AccountsPo, h: PoDeskHandoffDetail, canEdit: boolean, canMove: boolean = canEdit): {
   open: boolean; approved: boolean; needsMove: boolean; moveWhy: string; closeWhy: string
 } {
   const open = !(po.status === 'cancelled' || po.closed_at)
   const approved = isApproved(po, h.state)
   const needsMove = !!po.store_release_required && !po.released_to_store_at
   const blockedByReopen = h.reopen_request?.status === 'pending'
-  const moveWhy = !canEdit ? 'Moving a PO to GRN needs Edit on Procurement › Purchase Orders. Ask an admin to add it to your role in Organization › Role & Permissions.'
+  const moveWhy = !canMove ? `Move to GRN is done by ${h.rfq.buyer_name || 'the purchaser of this PO'} (the purchaser), or the Purchase head when the purchaser is away.`
     : blockedByReopen ? 'A request to take this vendor back is waiting for approval.'
     : !approved ? `The PO is not approved yet (${waitingText(po)}). Once it is approved you can move it.` : ''
   const closeWhy = !canEdit ? 'Closing a PO needs Edit on Procurement › Purchase Orders. Ask an admin to add it to your role in Organization › Role & Permissions.'

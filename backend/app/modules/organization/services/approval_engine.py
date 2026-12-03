@@ -106,6 +106,9 @@ class TransactionType:
     # {code: (label, help text)}. A type with none keeps the free-text comment only. The chosen code is stored on
     # approval_requests.return_reason and read by on_decided to route the document (see p2p/approvals.py).
     return_reasons: dict[str, tuple[str, str]] = field(default_factory=dict)
+    # Optional: is the returned document still waiting for its requester (not cancelled / deleted since)?
+    # still_returned(db, entity_id) -> bool, read by returned_to_me (dashboard). None = trust the request status.
+    still_returned: Callable[[Session, int], bool] | None = None
 
 
 _TYPES: dict[str, TransactionType] = {}
@@ -790,9 +793,22 @@ def _finish(db: Session, req: ApprovalRequest, outcome: str, actor: User) -> Non
     if tt and tt.on_decided:
         tt.on_decided(db, req, outcome, actor)
     if req.requester_id and req.requester_id != actor.id:
-        _notify(db, [req.requester_id], f"{req.reference or req.title} {outcome}",
-                f"Your {tt.label if tt else 'request'} {req.reference or req.title} was {outcome} by {actor.name}.", req, teams=False,
-                notification_type="approval_decided")
+        what = f"{tt.label if tt else 'request'} {req.reference or req.title}"
+        if outcome == "returned":
+            # Returned for changes is work for the requester (owner, 2026-12-03): its own type (bell + Teams + email),
+            # with the approver's comment and what to do next.
+            step = next((s for s in req.steps if s.status == "returned"), None)
+            why = return_reason_label(tt, getattr(req, "return_reason", None))
+            comment = (step.comment or "").strip() if step else ""
+            _notify(db, [req.requester_id], f"{req.reference or req.title} returned for changes",
+                    f"Your {what} was returned for changes by {actor.name}."
+                    + (f" Reason: {why}." if why else "") + (f" Comment: {comment}" if comment else "")
+                    + " Open it, make the changes and submit it again.", req, teams=True,
+                    notification_type="approval_returned")
+        else:
+            _notify(db, [req.requester_id], f"{req.reference or req.title} {outcome}",
+                    f"Your {what} was {outcome} by {actor.name}.", req, teams=False,
+                    notification_type="approval_decided")
 
 
 def _audit(db: Session, req: ApprovalRequest, actor: User, action: str, summary: str) -> None:
@@ -859,9 +875,11 @@ def submit(db: Session, key: str, *, entity_id: int, requester: User, title: str
                 escalate_after_hours=st.escalate_after_hours, escalation_rule=st.escalation_rule,
                 escalation_config=st.escalation_config or {}, escalated_to_ids=list(p.get("also_ids") or []),
             ))
+    carried = _carry_over_returned(db, req, tt)
     db.add(req)
     db.flush()
-    _audit(db, req, requester, "submitted", f"{requester.name} submitted {reference or title} for approval")
+    _audit(db, req, requester, "submitted", f"{requester.name} submitted {reference or title} for approval"
+           + (f" - back to {carried[1]} only, the earlier approvals stand" if carried else ""))
     first = min((s.sequence for s in req.steps if s.status == "waiting"), default=None)
     if first is None:
         _finish(db, req, "approved", requester)
@@ -869,8 +887,54 @@ def submit(db: Session, key: str, *, entity_id: int, requester: User, title: str
         # notify=False: the caller decides the first stage right away (a
         # one-click authority decision) — don't ping the whole stage first.
         _activate(db, req, first, notify_approvers=notify)
+        if carried and carried[0] is not None and tt.on_stage_passed is not None:
+            tt.on_stage_passed(db, req, carried[0], requester)
     db.flush()
     return req
+
+
+def _carry_over_returned(db: Session, req: ApprovalRequest, tt: TransactionType) -> tuple[int | None, str] | None:
+    """Resubmission after a return the approver marked "back to me only" (owner, 2026-12-03): the stages before
+    the returning one keep their approvals (copied, marked as from the earlier submission) and the returning stage
+    goes to the person who returned it only. Returns (last carried sequence, returner's name) or None."""
+    prev = (db.query(ApprovalRequest)
+            .filter(ApprovalRequest.entity_type == tt.entity_type, ApprovalRequest.entity_id == req.entity_id)
+            .order_by(ApprovalRequest.id.desc()).first())
+    if prev is None or prev.status != "returned" or (prev.context or {}).get("_resubmit_to", "all") != "returner":
+        return None
+    back = next((s for s in prev.steps if s.status == "returned"), None)
+    if back is None:
+        return None
+    rseq = back.sequence
+    approved = {s.sequence: s for s in prev.steps if s.status == "approved"}
+    # Stages before the returning one that need someone now. Each must have approved last time, else the full
+    # round runs (a stage that never approved must approve now).
+    seqs = sorted({s.sequence for s in req.steps if s.sequence < rseq and s.status == "waiting"})
+    if any(seq not in approved for seq in seqs):
+        return None
+    carried_seq = None
+    for seq in seqs:
+        old = approved[seq]
+        same = [s for s in req.steps if s.sequence == seq]
+        # Carry the earlier approval on its approver's own step if they are still on the stage, else on the first.
+        keep = next((s for s in same if s.approver_id == old.approver_id), same[0])
+        for s in same:
+            if s is keep:
+                s.status, s.decided_by_id, s.decided_at, s.via = "approved", old.decided_by_id, old.decided_at, old.via
+                s.comment = f"{old.comment or 'Approved'} (approved in submission #{prev.revision})"
+            elif s.status == "waiting":
+                s.status = "skipped"
+                s.comment = f"Skipped - this stage was approved in submission #{prev.revision}"
+        carried_seq = seq
+    # The returning stage: only the person who returned it (when they are still on it).
+    who = back.decided_by.name if back.decided_by else (back.approver.name if back.approver else "the approver")
+    mine = [s for s in req.steps if s.sequence == rseq and s.approver_id in (back.approver_id, back.decided_by_id)]
+    if mine:
+        for s in req.steps:
+            if s.sequence == rseq and s not in mine and s.status == "waiting":
+                s.status = "skipped"
+                s.comment = f"Skipped - returned by {who}, so it goes back to them"
+    return (carried_seq, who)
 
 
 def _get_request(db: Session, request_id: int, *, lock: bool = False) -> ApprovalRequest:
@@ -897,10 +961,15 @@ def _tab_action(tt: TransactionType | None, decision: str) -> str:
 
 
 def decide(db: Session, request_id: int, user: User, decision: str, comment: str | None = None,
-           *, only_step_id: int | None = None, reason_code: str | None = None) -> ApprovalRequest:
+           *, only_step_id: int | None = None, reason_code: str | None = None,
+           resubmit_to: str | None = None) -> ApprovalRequest:
     """only_step_id (approval email link): decide exactly that step, never the
     stage after it — a second click of the same link must not approve the next
     stage once the first click activated it.
+
+    resubmit_to (return only, owner 2026-12-03): where the resubmitted document goes - "returner": the approvals
+    already given stay and it comes straight back to whoever returned it; "all" (default, and every module route that
+    does not ask): every stage approves again. The Return dialog (ApprovalPanel) asks and sends "returner" by default.
 
     reason_code: why a document is returned, for a type that declares `return_reasons` (the PO: PO mistake / PR mistake).
     A return without one of the type's codes is refused with the choices; it is ignored for approve / reject.
@@ -974,6 +1043,10 @@ def decide(db: Session, request_id: int, user: User, decision: str, comment: str
         raise HTTPException(status_code=422, detail=f"Write a comment saying why you {decision} it — the requester needs it to fix the request.")
     if decision == "return" and reason_code and tt is not None and reason_code in tt.return_reasons:
         req.return_reason = reason_code
+    if decision == "return":
+        if resubmit_to not in (None, "returner", "all"):
+            raise HTTPException(status_code=422, detail="resubmit_to must be 'returner' (back to you only) or 'all' (every approval again).")
+        req.context = {**(req.context or {}), "_resubmit_to": resubmit_to or "all"}
 
     step.status = {"approve": "approved", "reject": "rejected", "return": "returned"}[decision]
     step.decided_by_id, step.decided_at, step.comment, step.via = user.id, _now(), comment, via
@@ -1372,6 +1445,40 @@ def my_requests(db: Session, user: User, limit: int = 100) -> list[dict]:
     )
     cache: dict = {}
     return [request_out(db, r, user, cache) for r in rows]
+
+
+def returned_to_me(db: Session, user: User, days: int = 90) -> list[dict]:
+    """My requests an approver returned for changes that I have not submitted again (no newer request for the
+    same document) - the dashboard's "Needs your action" (owner, 2026-12-03). Each row carries the return comment."""
+    since = _now() - timedelta(days=days)
+    rows = (
+        db.query(ApprovalRequest).options(*_load())
+        .filter(ApprovalRequest.requester_id == user.id, ApprovalRequest.status == "returned",
+                ApprovalRequest.completed_at >= since)
+        .order_by(ApprovalRequest.completed_at.desc()).limit(100).all()
+    )
+    if not rows:
+        return []
+    newer = {(et, eid) for et, eid, mx in (
+        db.query(ApprovalRequest.entity_type, ApprovalRequest.entity_id, func.max(ApprovalRequest.id))
+        .filter(ApprovalRequest.entity_id.in_({r.entity_id for r in rows}))
+        .group_by(ApprovalRequest.entity_type, ApprovalRequest.entity_id).all())
+        if mx not in {r.id for r in rows}}
+    cache: dict = {}
+    out = []
+    for r in rows:
+        if (r.entity_type, r.entity_id) in newer:
+            continue
+        # The document may since have been cancelled / deleted by its module: the type can say it no longer waits.
+        tt = _TYPES.get(r.workflow_key)
+        if tt is not None and tt.still_returned is not None and not tt.still_returned(db, r.entity_id):
+            continue
+        row = request_out(db, r, user, cache)
+        step = next((s for s in r.steps if s.status == "returned"), None)
+        row["returned_by_name"] = step.decided_by.name if step and step.decided_by else None
+        row["return_comment"] = step.comment if step else None
+        out.append(row)
+    return out
 
 
 def decided_by_me(db: Session, user: User, limit: int = 100) -> list[dict]:

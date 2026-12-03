@@ -126,6 +126,11 @@ register_direct(
     "an approver approves or rejects a request you raised (any module)",
 )
 register_direct(
+    "organization", "approval_returned", "Your request was returned for changes", "The requester",
+    "an approver returns a request you raised for changes (any module) - you must change it and submit it again",
+    default_channels=("bell", "teams", "email"), kind="approval",
+)
+register_direct(
     "organization", "feedback", "New feedback received", "Every admin",
     "a user sends feedback from the portal",
 )

@@ -42,15 +42,18 @@ function ReturnReasonSheet({ req, comment, setComment, onDone, onClose }: {
 }) {
   const reasons = req.return_reasons || []
   const [code, setCode] = useState('')
+  // Where it goes after the fix (owner, 2026-12-03): back to me only (earlier approvals stand) or every approval again.
+  const earlier = req.steps.some((s) => s.status === 'approved' && req.current_sequence != null && s.sequence < req.current_sequence)
+  const [resubmitTo, setResubmitTo] = useState<'returner' | 'all'>('returner')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | string[]>('')
 
   const submit = async () => {
-    if (!code) { setError('Choose a reason: it decides who fixes what.'); return }
+    if (reasons.length && !code) { setError('Choose a reason: it decides who fixes what.'); return }
     if (!comment.trim()) { setError('Write a comment saying what is wrong, so the person who fixes it knows what to change.'); return }
     setBusy(true); setError('')
     try {
-      onDone(await approvalsApi.decide(req.id, 'return', comment, code))
+      onDone(await approvalsApi.decide(req.id, 'return', comment, code || undefined, resubmitTo))
     } catch (err) {
       setError(extractErrorMessages(err, 'Could not return the request.'))
     } finally {
@@ -67,7 +70,7 @@ function ReturnReasonSheet({ req, comment, setComment, onDone, onClose }: {
       onSubmit={submit}>
       <div style={{ padding: '20px 24px' }}>
         <SheetError error={error} />
-        <SheetSection icon="undo" title="Why is it being returned?">
+        {reasons.length > 0 && <SheetSection icon="undo" title="Why is it being returned?">
           <div role="radiogroup" aria-label="Reason for returning" aria-required="true" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {reasons.map((r) => {
               const on = code === r.key
@@ -83,12 +86,32 @@ function ReturnReasonSheet({ req, comment, setComment, onDone, onClose }: {
               )
             })}
           </div>
-        </SheetSection>
+        </SheetSection>}
         <SheetSection icon="chat" title="Comment">
           <label style={sheetLabel}>What is wrong <Req /></label>
           <textarea value={comment} onChange={(e) => setComment(e.target.value)} rows={4} aria-label="Comment" style={{ ...sheetInput, minHeight: 90, resize: 'vertical' }} />
           <p style={sheetHint}>Shown to the person who has to fix it.</p>
         </SheetSection>
+        {earlier && (
+          <SheetSection icon="send" title="After the fix, send it to">
+            <div role="radiogroup" aria-label="After the fix, send it to" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {([['returner', 'Back to me only', 'The approvals already given stay. After the change it comes straight to you.'],
+                ['all', 'All approvers again', 'Every stage approves again from the start - use it when the change affects what they approved.']] as const).map(([k, label, help]) => {
+                const on = resubmitTo === k
+                return (
+                  <label key={k} style={{ display: 'flex', gap: 10, alignItems: 'flex-start', padding: '10px 12px', borderRadius: 10, cursor: 'pointer',
+                    border: `1px solid ${on ? SHEET.BLUE : SHEET.LINE}`, background: on ? 'rgba(37,99,235,0.06)' : '#fff' }}>
+                    <input type="radio" name="resubmit-to" value={k} checked={on} onChange={() => setResubmitTo(k)} style={{ marginTop: 3, flex: 'none' }} />
+                    <span style={{ minWidth: 0 }}>
+                      <span style={{ display: 'block', fontSize: 13.5, fontWeight: 600, color: SHEET.INK }}>{label}</span>
+                      <span style={{ display: 'block', fontSize: 12.5, color: SHEET.MUTED, marginTop: 2, lineHeight: 1.45 }}>{help}</span>
+                    </span>
+                  </label>
+                )
+              })}
+            </div>
+          </SheetSection>
+        )}
       </div>
     </FormSheet>
   )
@@ -181,7 +204,7 @@ export default function ApprovalPanel({ entityType, entityId, onChanged, title =
             placeholder="Comment (required to reject or return)" />
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button type="button" style={primaryBtnStyle} disabled={busy} onClick={() => act(() => approvalsApi.decide(req.id, 'approve', comment))}>Approve</button>
-            <button type="button" style={secondaryBtnStyle} disabled={busy} onClick={() => (req.return_reasons?.length ? setShowReturn(true) : act(() => approvalsApi.decide(req.id, 'return', comment)))}>Return for changes</button>
+            <button type="button" style={secondaryBtnStyle} disabled={busy} onClick={() => setShowReturn(true)}>Return for changes</button>
             <button type="button" style={dangerBtnStyle} disabled={busy} onClick={() => act(() => approvalsApi.decide(req.id, 'reject', comment))}>Reject</button>
           </div>
         </div>

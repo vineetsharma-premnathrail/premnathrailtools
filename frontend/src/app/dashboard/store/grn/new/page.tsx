@@ -3,8 +3,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useRequireApp } from '@/hooks/useAuth'
-import { goodsReceiptsApi, storeApi, storeBatchesApi } from '@/lib/api'
-import { P2PReceivablePurchaseOrder, StoreItem, StoreLocation } from '@/types'
+import { goodsReceiptsApi, storeApi, storeBatchesApi, usersApi } from '@/lib/api'
+import { DirectoryUser, P2PReceivablePurchaseOrder, StoreItem, StoreLocation } from '@/types'
 import { TEXT, BORDER } from '@/lib/theme'
 import SearchableSelect from '@/components/erp/SearchableSelect'
 import DateField from '@/components/erp/DateField'
@@ -107,7 +107,12 @@ export default function NewStoreGrnPage() {
   const [pos, setPos] = useState<P2PReceivablePurchaseOrder[]>(vis.preview ? sampleReceivablePos : [])
   const [locations, setLocations] = useState<StoreLocation[]>([])
   const [poId, setPoId] = useState(vis.preview ? String(sampleReceivablePos[0].id) : initialPoId ? String(initialPoId) : '')
-  useEffect(() => { if (initialPoId) setPoId(String(initialPoId)) }, [initialPoId])
+  // A new ?po= link while the page is open: take its PO (state adjusted during render, not in an effect).
+  const [seenInitialPoId, setSeenInitialPoId] = useState(initialPoId)
+  if (initialPoId !== seenInitialPoId) {
+    setSeenInitialPoId(initialPoId)
+    if (initialPoId) setPoId(String(initialPoId))
+  }
   const [storeLocationId, setStoreLocationId] = useState('')
   const [receivedDate, setReceivedDate] = useState(new Date().toLocaleDateString('en-CA')) // local date, not UTC
   const [remarks, setRemarks] = useState('')
@@ -120,7 +125,7 @@ export default function NewStoreGrnPage() {
   const [docType, setDocType] = useState<DocType>('invoice')
   // The invoice / challan scan or photo — uploaded right after the GRN is saved (not kept in the draft).
   const [docFile, setDocFile] = useState<File | null>(null)
-  const [bins, setBins] = useState<{ id: number; code: string; name?: string | null; is_active?: boolean }[]>([])
+  const [binsAll, setBins] = useState<{ id: number; code: string; name?: string | null; is_active?: boolean }[]>([])
   const [heats, setHeats] = useState<Record<number, HeatRow[]>>({})
   const [tcNote, setTcNote] = useState('')
   // PO from the portal's PO list, or a PO made outside the portal (Tally / vendor) typed by hand (owner, 2026-11-13).
@@ -133,6 +138,13 @@ export default function NewStoreGrnPage() {
   // Store gives each one on this GRN (po line id -> item id), the items to pick from, and
   // the quick-add popup (lineId null = opened from the Line Items header).
   const [lineItem, setLineItem] = useState<Record<number, string>>({})
+  // Quality check asked per line (owner, 2026-12-03): undefined = the Item Master flag; and who checks it.
+  const [lineQc, setLineQc] = useState<Record<number, boolean>>({})
+  const [lineInspector, setLineInspector] = useState<Record<number, string>>({})
+  const [people, setPeople] = useState<DirectoryUser[]>([])
+  useEffect(() => {
+    usersApi.directory().then((all) => setPeople([...all].sort((a, b) => (a.department || '').localeCompare(b.department || '') || a.name.localeCompare(b.name)))).catch(() => setPeople([]))
+  }, [])
   const [linkItems, setLinkItems] = useState<StoreItem[]>([])
   const [quickAdd, setQuickAdd] = useState<{ lineId: number | null } | null>(null)
   const linkItemsLoaded = useRef(false)
@@ -162,21 +174,28 @@ export default function NewStoreGrnPage() {
 
   // Putaway bins of the receiving store.
   useEffect(() => {
-    if (!isAuthorized || !storeLocationId) { setBins([]); return }
-    storeApi.listBins(Number(storeLocationId)).then((b: any[]) => setBins(b.filter((x) => x.is_active !== false))).catch(() => setBins([]))
+    if (!isAuthorized || !storeLocationId) return  // no store picked: no bins are shown (see `bins` below)
+    storeApi.listBins(Number(storeLocationId))
+      .then((b: { id: number; code: string; name?: string | null; is_active?: boolean }[]) => setBins(b.filter((x) => x.is_active !== false)))
+      .catch(() => setBins([]))
     // Keep restored bin picks when a kept draft fills the store; clear them when the store is changed.
     if (binsFor.current && binsFor.current !== storeLocationId) setLineBin({})
     binsFor.current = storeLocationId
   }, [isAuthorized, storeLocationId])
+  const bins = storeLocationId ? binsAll : []
 
-  // Opened with a PO (or a kept draft): fill the receiving store from the PO's ship-to once both lists are in.
-  useEffect(() => {
-    if (storeLocationId || !poId || !locations.length) return
-    const po0 = pos.find((p) => String(p.id) === poId)
-    // Goods already booked on a Before-PO receipt sit in that receipt's store — the GRN must use it.
-    const ship = po0?.pre_po_store_location_id || po0?.ship_to_location_id
-    if (ship && locations.some((l) => l.id === ship)) setStoreLocationId(String(ship))
-  }, [poId, pos, locations]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Opened with a PO (or a kept draft): fill the receiving store from the PO's ship-to once both lists are in - once per PO,
+  // so a store the user clears stays cleared. Adjusted during render (no effect).
+  const [storeFilledFor, setStoreFilledFor] = useState('')
+  if (poId && storeFilledFor !== poId && locations.length && pos.length) {
+    setStoreFilledFor(poId)
+    if (!storeLocationId) {
+      const po0 = pos.find((p) => String(p.id) === poId)
+      // Goods already booked on a Before-PO receipt sit in that receipt's store — the GRN must use it.
+      const ship = po0?.pre_po_store_location_id || po0?.ship_to_location_id
+      if (ship && locations.some((l) => l.id === ship)) setStoreLocationId(String(ship))
+    }
+  }
 
   const needsItemCodes = !!pos.find((p) => String(p.id) === poId)?.items.some((it) => !it.store_item_id && it.pending_quantity > 0)
   useEffect(() => { if (needsItemCodes && !vis.preview) loadLinkItems() }, [needsItemCodes]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -200,6 +219,12 @@ export default function NewStoreGrnPage() {
     const picked = linkItems.find((x) => String(x.id) === lineItem[it.id])
     return { batch_controlled: !!picked?.batch_controlled, serial_controlled: !!picked?.serial_controlled, expiry_controlled: !!picked?.expiry_controlled }
   }
+  /** The line's quality check: what the store ticked, else the Item Master flag of the (picked) item. */
+  const qcOf = (it: P2PReceivablePurchaseOrder['items'][number]) => {
+    if (lineQc[it.id] !== undefined) return lineQc[it.id]
+    if (it.store_item_id) return !!it.inspection_on_receipt
+    return !!linkItems.find((x) => String(x.id) === lineItem[it.id])?.inspection_on_receipt
+  }
   // The preview draws every column (hidden ones dimmed, with a toggle); normal use drops the hidden ones.
   const showLineCol = (h: string) => !LINE_HIDEABLE[h] || vis.preview || vis.showColumn('form_lines', LINE_HIDEABLE[h])
   const lineHeaders = ['Item', 'Unit', 'Ordered Qty', 'Already Received', 'Pending', 'Invoice Qty', 'Received Now *', 'Variance', 'Bin'].filter(showLineCol)
@@ -221,6 +246,8 @@ export default function NewStoreGrnPage() {
         store_item_id: !it.store_item_id && lineItem[it.id] ? Number(lineItem[it.id]) : undefined,
         invoice_quantity: invoiceQty[it.id] !== undefined && invoiceQty[it.id] !== '' ? Number(invoiceQty[it.id]) : undefined,
         bin_id: lineBin[it.id] ? Number(lineBin[it.id]) : undefined,
+        quality_check: it.category === 'asset' ? undefined : qcOf(it),
+        quality_inspector_id: it.category !== 'asset' && qcOf(it) && lineInspector[it.id] ? Number(lineInspector[it.id]) : undefined,
         serials: it.serial_controlled ? splitSerials(lineSerials[it.id] || '') : [],
         batches: it.batch_controlled ? (heats[it.id] || []).filter((h) => h.heat_number.trim() || h.quantity).map((h) => ({
           heat_number: h.heat_number.trim(), quantity: Number(h.quantity || 0), tc_number: h.tc_number.trim() || undefined,
@@ -229,6 +256,11 @@ export default function NewStoreGrnPage() {
       }))
       .filter((it) => it.received_quantity > 0)
     if (items.length === 0) { setError('Enter a received quantity for at least one item.'); return }
+    const noChecker = items.find((x) => x.quality_check && !x.quality_inspector_id)
+    if (noChecker) {
+      const n = selectedPo?.items.find((l) => l.id === noChecker.po_item_id)?.item_name
+      setError(`'${n}' is ticked for a quality check - pick the person who checks it, or untick the quality check.`); return
+    }
     for (const it of items) {
       const raw = selectedPo?.items.find((l) => l.id === it.po_item_id)
       const line = raw ? { ...raw, ...flagsOf(raw) } : undefined
@@ -279,7 +311,7 @@ export default function NewStoreGrnPage() {
         return
       }
       router.push(recordPath('/dashboard/store/grn', grn))
-    } catch (err: any) {
+    } catch (err: unknown) {
       setError(extractErrorMessages(err, 'Failed to record goods receipt.'))
     } finally {
       setBusy(false)
@@ -552,6 +584,23 @@ export default function NewStoreGrnPage() {
                       )}
                       {now > it.pending_quantity + 1e-9 && (
                         <div style={{ fontSize: 11, color: '#b91c1c', marginTop: 4 }}>More than pending ({it.pending_quantity})</div>
+                      )}
+                      {now > 0 && it.category !== 'asset' && (
+                        <div data-tour="store-grn-line-quality" style={{ marginTop: 6, minWidth: 220 }}>
+                          <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: TEXT.body, cursor: 'pointer' }}>
+                            <input type="checkbox" checked={qcOf(it)} onChange={(e) => setLineQc((m) => ({ ...m, [it.id]: e.target.checked }))} />
+                            Quality check needed
+                          </label>
+                          {qcOf(it) && (
+                            <div style={{ marginTop: 4 }}>
+                              <SearchableSelect ariaLabel={`Who checks ${it.item_name}`} value={lineInspector[it.id] || ''} searchable
+                                onChange={(v) => setLineInspector((m) => ({ ...m, [it.id]: v }))}
+                                options={people.map((u) => ({ value: String(u.id), label: u.name, description: [u.designation, u.department].filter(Boolean).join(' · ') || undefined, group: u.department || 'No department' }))}
+                                placeholder="Who checks it? (any department)" />
+                              <div style={{ fontSize: 11, color: TEXT.muted, marginTop: 3 }}>Goes to Quality stock - it can be issued only after the check.</div>
+                            </div>
+                          )}
+                        </div>
                       )}
                       {it.batch_controlled && now > 0 && (
                         <HeatRows rows={heats[it.id] || [emptyHeat()]} received={now} expiry={!!it.expiry_controlled}

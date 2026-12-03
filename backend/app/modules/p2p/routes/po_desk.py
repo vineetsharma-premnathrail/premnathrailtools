@@ -170,7 +170,8 @@ async def desk_upload_po(
 
 @router.post("/purchase-orders/{po_id}/move-to-grn", response_model=P2PPurchaseOrderResponse)
 def desk_move_to_grn(po_id: int, payload: MoveToGrnPayload = MoveToGrnPayload(), db: Session = Depends(get_db),
-                     user: User = Depends(_desk("edit"))):
+                     user: User = Depends(get_current_user)):
+    """The PO's purchaser (or the Purchase head / admin) sends the approved PO to the store - checked in po_desk.move_to_grn."""
     po = po_desk.move_to_grn(db, po_id, user, payload.note)
     db.commit()
     db.refresh(po)

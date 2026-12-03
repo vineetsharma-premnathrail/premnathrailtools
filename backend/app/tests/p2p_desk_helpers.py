@@ -12,7 +12,6 @@ from app.core.config import settings
 from app.main import app
 from app.modules.accounts.models.vendor import Vendor
 from app.modules.accounts.models.vendor_document import VendorDocument
-from app.modules.main.models.module_setting import ModuleSetting
 from app.modules.main.models.user import User
 from app.modules.p2p import po_desk as po_desk_service
 from app.modules.p2p import rfq_handoff as rfq_handoff_service
@@ -66,12 +65,22 @@ def plain_user(db, email, grants=()):
 
 
 def set_desk_users(db, users):
-    row = db.query(ModuleSetting).filter_by(module_key="p2p", key="po_desk_users", branch_id=None).first()
-    if row is None:
-        row = ModuleSetting(module_key="p2p", key="po_desk_users", value=[u.id for u in users])
-        db.add(row)
-    else:
-        row.value = [u.id for u in users]
+    """Exactly these people are the Accounts users: the tick "Accounts: make the PO" (owner, 2026-12-03 - Role & Permissions,
+    no longer a Procurement setting). Given here as a personal extra; taken off everyone else."""
+    from app.modules.main.models.user import User
+    from app.modules.p2p.rfq_handoff import ACCOUNTS_DESK_GRANT
+    wanted = {u.id for u in users}
+    for u in db.query(User).all():
+        grants = list(u.granular_permissions or [])
+        has = ACCOUNTS_DESK_GRANT in grants
+        if u.id in wanted and not has:
+            u.granular_permissions = grants + [ACCOUNTS_DESK_GRANT]
+        elif u.id not in wanted and has:
+            u.granular_permissions = [g for g in grants if g != ACCOUNTS_DESK_GRANT]
+        else:
+            continue
+        if hasattr(u, "invalidate_permissions"):
+            u.invalidate_permissions()
     db.commit()
 
 

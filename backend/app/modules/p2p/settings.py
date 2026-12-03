@@ -26,15 +26,8 @@ _SPECS = [
     SettingSpec("rfq_auto_reminder", "rfq", "Remind vendors a day before the quote-by date", "bool", True,
                 help="Every morning the portal re-sends the RFQ to vendors who haven't quoted and whose quote-by date is "
                      "tomorrow. When the date passes, the purchaser is told how many quotes came in."),
-    # Accounts users (2026-11-26, merged into Purchase Orders 2026-11-27): the people who make the Tally PO of every
-    # vendor a buyer sends to Accounts. The ticks on Procurement > Purchase Orders (Create = papers check + Upload PO,
-    # Edit = Move to GRN / Close) decide what they may do; this list decides WHO works the Accounts queue, who is told
-    # (mail + bell + Teams) and who approves a request to take a vendor back. The key stays "po_desk_users" so the
-    # saved list is kept.
-    SettingSpec("po_desk_users", "purchase_orders", "Accounts users (make the PO)", "users", [],
-                help="The Accounts people told when a purchaser sends an awarded vendor to Accounts, who make its PO (papers check, Upload PO, "
-                     "Move to GRN, Close PO) and who approve a request to take the vendor back. Only active people who hold Create on "
-                     "Procurement > Purchase Orders are used - give their role that permission in Organization > Role & Permissions first."),
+    # Accounts users moved to Role & Permissions (owner, 2026-12-03): the tick Procurement > Purchase Orders > "Accounts: make the
+    # PO" decides (rfq_handoff.po_desk_users). The old "po_desk_users" setting row is no longer read.
     # The buyer of each requisition line comes only from Buyer responsibility
     # (Item Master category -> buyer, p2p/buyer_responsibility.py). "Default buyer"
     # and "Buyer for each item type" were removed on 2026-11-14; their old

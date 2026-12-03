@@ -138,7 +138,11 @@ function StageCard({ g, current }: { g: Stage; current: boolean }) {
       {state === 'waiting' && done.length === 0 && pending.length === 0 && (
         <div style={{ fontSize: 12.5, color: TEXT.muted }}>{nameList(rest).slice(0, 3).join(', ') || 'Comes after the stage before'}</div>
       )}
-      {state === 'skipped' && <div style={{ fontSize: 12.5, color: TEXT.muted }}>Not needed for this record</div>}
+      {/* Why it was skipped (owner, 2026-12-03): the engine's reason, e.g. no Project Head picked / four-eyes. */}
+      {state === 'skipped' && (() => {
+        const why = g.steps.map((s) => (s.comment || '').replace(/^Skipped\s*[—-]\s*/i, '').trim()).find(Boolean)
+        return <div style={{ fontSize: 12.5, color: TEXT.muted, wordBreak: 'break-word' }}>{why ? <>Skipped: {why}</> : 'Not needed for this record (its condition does not apply)'}</div>
+      })()}
       {state === 'cancelled' && done.length === 0 && <div style={{ fontSize: 12.5, color: TEXT.muted }}>Request withdrawn</div>}
 
       {/* "Any one approves" stage already decided: the others did not need to act. */}

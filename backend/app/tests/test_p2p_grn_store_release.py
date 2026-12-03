@@ -42,21 +42,21 @@ def test_approved_desk_po_is_blocked_until_moved_to_store(client, db, split):
     r = _receive(client, s["po1"], s["b1"], 5)
     assert r.status_code == 409
     detail = r.json()["detail"]
-    assert s["po1"].po_number in detail and "Accounts has not sent it to the store yet" in detail
-    assert "Move to GRN" in detail and "Procurement > Purchase Orders" in detail and "PO Desk" not in detail
+    assert s["po1"].po_number in detail and "not sent to the store yet" in detail
+    assert "Move to GRN" in detail and "purchaser" in detail and "PO Desk" not in detail
     assert db.query(P2PGoodsReceipt).count() == 0
 
 
-def test_blocked_message_names_the_accounts_users(client, db, split, monkeypatch):
+def test_blocked_message_names_the_purchaser_who_moves_it(client, db, split, monkeypatch):
+    """Move to GRN is the PO's purchaser's step (owner, 2026-12-03): the store is told whom to ask."""
     s = split
-    desk = User(email="grn.desk@premnathrail.com", name="Desk Dinesh", role="user", is_active=True, assigned_apps=[],
-                granular_permissions=["p2p:purchase_orders:view", "p2p:purchase_orders:create"])
-    db.add(desk)
+    buyer = User(email="grn.buyer@premnathrail.com", name="Buyer Bhavna", role="user", is_active=True, assigned_apps=[])
+    db.add(buyer)
     db.commit()
-    monkeypatch.setattr("app.modules.p2p.settings.get_setting", lambda _db, key: [desk.id] if key == "po_desk_users" else None)
+    monkeypatch.setattr("app.modules.p2p.po_terms.po_buyer_id", lambda _db, _po: buyer.id)
     _desk_po(db, s["po1"], moved=False)
     r = _receive(client, s["po1"], s["b1"], 5)
-    assert r.status_code == 409 and "Desk Dinesh" in r.json()["detail"]
+    assert r.status_code == 409 and "Buyer Bhavna" in r.json()["detail"] and "Move to GRN" in r.json()["detail"]
 
 
 def test_desk_po_can_be_received_after_move_to_store(client, db, split):

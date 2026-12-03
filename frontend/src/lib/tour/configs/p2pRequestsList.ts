@@ -48,7 +48,7 @@ const config: TourConfig = {
     },
     {
       target: 'p2p-view-all',
-      title: 'All',
+      title: 'All PRs',
       purpose: 'Every requisition your data access allows you to see. Use "Raised by me" in Filters to see only the ones you raised.',
     },
     {

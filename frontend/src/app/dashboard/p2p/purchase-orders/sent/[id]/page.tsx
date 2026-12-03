@@ -17,11 +17,12 @@ import RecordLink, { RECORD_BASE } from '@/components/p2p/RecordLink'
 import { HANDOFF_STATE_HEX } from '@/components/p2p/RfqHandoffPanel'
 import PoDeskUploadDialog from '@/components/p2p/PoDeskUploadDialog'
 import ReuploadTallyPoDialog from '@/components/p2p/ReuploadTallyPoDialog'
-import { AccountsPo, EPS, fmtQty, isApproved, isRejectedPo, poActionState, waitingText } from '@/components/p2p/poAccounts'
+import { AccountsPo, EPS, fmtQty, isApproved, isRejectedPo, mayMoveToGrn, poActionState, waitingText } from '@/components/p2p/poAccounts'
 import ClosePoDialog from '@/components/p2p/ClosePoDialog'
 import { FormSheet, SheetError, SheetIcon, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
 import ReopenRequestDialog from '@/components/p2p/ReopenRequestDialog'
 import PoVendorActions from '@/components/p2p/PoVendorActions'
+import PoApprovalSection from '@/components/p2p/PoApprovalSection'
 import FileViewDownload from '@/components/shared/FileViewDownload'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
 import MessageDialog from '@/components/erp/MessageDialog'
@@ -45,7 +46,7 @@ const PO_STATUS: Record<string, { label: string; hex: string }> = {
 }
 type DeskPo = AccountsPo
 /** Sub-tabs (owner, 2026-12-01), like the RFQ page: one section at a time. */
-type SentTab = 'details' | 'lines' | 'documents' | 'orders'
+type SentTab = 'details' | 'documents' | 'orders'
 const money = (n: number | null | undefined) => (n == null ? '—' : `₹${n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`)
 
 export default function SentToAccountsEntryPage() {
@@ -73,7 +74,8 @@ export default function SentToAccountsEntryPage() {
   const [papersOpen, setPapersOpen] = useState(false)
   const [reopenOpen, setReopenOpen] = useState(false)
   const [withdrawOpen, setWithdrawOpen] = useState(false)
-  const [tabPick, setTabPick] = useState<SentTab>('details')
+  // null = not picked yet: opens on Purchase orders once the vendor has a PO, else Details (owner, 2026-12-03).
+  const [tabPick, setTabPick] = useState<SentTab | null>(null)
 
   const load = useCallback(async (quiet = false) => {
     if (!handoffId) return
@@ -125,11 +127,12 @@ export default function SentToAccountsEntryPage() {
     : !remaining ? 'Every awarded quantity of this vendor is already on a PO.' : ''
   const canAskReopen = canEdit && !withdrawn && !reopenPending && h.state !== 'closed'
   const sentTabs: [SentTab, string][] = [
-    ['details', 'Details'], ['lines', `Lines (${h.lines.length})`],
+    // Lines sit inside Details, one tab (owner, 2026-12-03).
+    ['details', 'Details'],
     ...(seeDocs ? [['documents', `Documents (${h.documents.length})`] as [SentTab, string]] : []),
     ['orders', `Purchase orders (${pos.length})`],
   ]
-  const tab: SentTab = sentTabs.some(([k]) => k === tabPick) ? tabPick : 'details'
+  const tab: SentTab = tabPick && sentTabs.some(([k]) => k === tabPick) ? tabPick : (pos.length > 0 ? 'orders' : 'details')
 
   const doMove = async () => {
     const po = moveTarget
@@ -159,7 +162,7 @@ export default function SentToAccountsEntryPage() {
   }
 
   const poActions = (po: DeskPo) => {
-    const { open, approved, needsMove, moveWhy, closeWhy } = poActionState(po, h, canEdit)
+    const { open, approved, needsMove, moveWhy, closeWhy } = poActionState(po, h, canEdit, mayMoveToGrn(user, h, canFeature('p2p', 'purchase_requisitions', 'all_lines', 'edit')))
     if (!open) return null
     return (
       <div style={{ display: 'inline-flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
@@ -251,6 +254,15 @@ export default function SentToAccountsEntryPage() {
             </DetailRow>
           )}
         </DetailGroup>
+        {/* Where the goods go (owner, 2026-12-03): each ship-to plant of the lines with its address, for the Tally PO. */}
+        <DetailGroup title="Ship to">
+          {[...new Map(h.lines.filter((l) => l.ship_to).map((l) => [l.ship_to as string, l.ship_to_address || null])).entries()].map(([plant, addr]) => (
+            <DetailRow key={plant} label={plant}>
+              {addr || <span style={{ color: TEXT.muted }}>No address saved for this plant - add it in Organization › Branches › {plant.replace(/\s*\([^)]*\)\s*$/, '')} › Addresses</span>}
+            </DetailRow>
+          ))}
+          {!h.lines.some((l) => l.ship_to) && <DetailRow label="Plant">{null}</DetailRow>}
+        </DetailGroup>
         <DetailGroup title="Terms from the RFQ" last={!h.note}>
           <DetailRow label="Payment terms">{h.rfq.payment_terms}</DetailRow>
           {h.delivery_days != null && (
@@ -273,8 +285,8 @@ export default function SentToAccountsEntryPage() {
           <h2 style={{ fontSize: 15, fontWeight: 700, color: TEXT.heading, margin: '0 0 6px' }}>Next step</h2>
           <p style={{ fontSize: 13, color: TEXT.secondary, margin: '0 0 12px' }}>
             {remaining
-              ? 'Make the PO in Tally for this vendor, then Upload PO: it goes to the purchaser, who adds the terms pages and sends it to the PO approvers and a Director. When it is approved, click Move to GRN so the store can receive it.'
-              : 'Every awarded quantity is on a PO. When a PO is approved, click Move to GRN so the store can receive it. A PO that will not be received in full can be closed short.'}
+              ? 'Make the PO in Tally for this vendor, then Upload PO: it goes to the purchaser, who adds the terms pages and sends it to the PO approvers and a Director. When it is approved, the purchaser sends it to the vendor and clicks Move to GRN so the store can receive it.'
+              : 'Every awarded quantity is on a PO. When a PO is approved, the purchaser clicks Move to GRN so the store can receive it. A PO that will not be received in full can be closed short.'}
           </p>
           {/* Papers are optional (owner, 2026-12-02: remove the banner); it shows again only if they are made compulsory. */}
           {newVendor && papersRequired && (
@@ -306,7 +318,7 @@ export default function SentToAccountsEntryPage() {
         </div>
       )}
 
-      {tab === 'lines' && (
+      {tab === 'details' && (
       <div data-tour="po-sent-lines" style={sectionStyle}>
         <h2 style={{ fontSize: 15, fontWeight: 700, color: TEXT.heading, margin: '0 0 12px' }}>Awarded lines</h2>
         <div style={{ overflowX: 'auto' }}>
@@ -324,7 +336,7 @@ export default function SentToAccountsEntryPage() {
                   <td style={td}>{l.item_code && <span style={{ fontWeight: 700, color: TEXT.heading }}>
                     <RecordLink base={RECORD_BASE.item} row={l} idKey="store_item_id" allowed={can('store', 'items', 'view')} title="Open the item" style={{ color: TEXT.heading, fontWeight: 700 }}>{l.item_code}</RecordLink> — </span>}{l.item_name}</td>
                   <td style={td}>{l.order_project_display || (l.project_inhouse === 'Project' ? h.pr.project_label : l.project_inhouse) || h.pr.project_label || '—'}</td>
-                  <td style={td}>{l.ship_to || '—'}</td>
+                  <td style={td}>{l.ship_to || '—'}{l.ship_to_address && <div style={{ fontSize: 12, color: TEXT.muted, whiteSpace: 'normal', minWidth: 200 }}>{l.ship_to_address}</div>}</td>
                   <td style={{ ...td, textAlign: 'right', whiteSpace: 'nowrap' }}>{fmtQty(l.awarded_qty)} {l.unit || ''}</td>
                   <td style={{ ...td, textAlign: 'right', whiteSpace: 'nowrap' }}>{fmtQty(l.on_po_qty)}</td>
                   <td style={{ ...td, textAlign: 'right', whiteSpace: 'nowrap', fontWeight: 600 }}>{fmtQty(l.remaining_qty)}</td>
@@ -388,7 +400,7 @@ export default function SentToAccountsEntryPage() {
                       <td style={td}>
                         {po.released_to_store_at
                           ? <span>Sent to store {formatDate(po.released_to_store_at)}{po.released_to_store_by_name ? <span style={{ color: TEXT.muted }}> by {po.released_to_store_by_name}</span> : null}</span>
-                          : po.store_release_required && po.status !== 'cancelled' ? <span style={{ color: '#7c3aed' }}>{approvedPo ? 'Approved - click Move to GRN' : 'After approval: Move to GRN'}</span> : <span style={{ color: TEXT.muted }}>—</span>}
+                          : po.store_release_required && po.status !== 'cancelled' ? <span style={{ color: '#7c3aed' }}>{approvedPo ? 'Approved - purchaser moves it to GRN' : 'After approval: purchaser moves it to GRN'}</span> : <span style={{ color: TEXT.muted }}>—</span>}
                         {po.items.some((i) => (i.closed_short_qty || 0) > 0) && (
                           <div style={{ fontSize: 11.5, color: '#b91c1c', marginTop: 4 }}>Written off: {po.items.filter((i) => (i.closed_short_qty || 0) > 0).map((i) => `${i.item_name} ${fmtQty(i.closed_short_qty)} ${i.unit || ''}`.trim()).join(', ')}</div>
                         )}
@@ -427,13 +439,18 @@ export default function SentToAccountsEntryPage() {
             </table>
           </div>
         )}
-        {livePos.length > 0 && !withdrawn && <p style={{ fontSize: 12, color: TEXT.muted, margin: '10px 0 0' }}>Open a PO to see its approval trail and lines.</p>}
+        {/* Who approves each live PO, from the moment it is uploaded (owner, 2026-12-03). */}
+        {livePos.map((po) => (
+          <div key={`appr-${po.id}`} style={{ borderTop: `1px solid ${BORDER.light}`, marginTop: 14, paddingTop: 4 }}>
+            <PoApprovalSection poId={po.id} poNumber={po.po_number} refreshKey={`${po.status}-${po.waiting_on || ''}-${h.state}`} />
+          </div>
+        ))}
       </div>
       )}
 
       {uploadOpen && (
         <PoDeskUploadDialog handoff={h} onClose={() => setUploadOpen(false)}
-          onUploaded={() => { setUploadOpen(false); setTabPick('orders'); setNotice("The PO was uploaded. It now goes to the purchaser, who adds the terms pages; saving them sends it for approval. When it is approved, come back here and click Move to GRN."); load(true) }} />
+          onUploaded={() => { setUploadOpen(false); setTabPick('orders'); setNotice("The PO was uploaded. It now goes to the purchaser, who adds the terms pages; saving them sends it for approval. When it is approved, the purchaser sends it to the vendor and moves it to GRN."); load(true) }} />
       )}
       {reuploadTarget && (
         <ReuploadTallyPoDialog poId={reuploadTarget.id} rfqId={reuploadTarget.rfq_id ?? h.rfq.id} poNumber={reuploadTarget.po_number} currentTallyNo={reuploadTarget.external_ref}

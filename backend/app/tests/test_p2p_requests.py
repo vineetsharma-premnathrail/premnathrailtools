@@ -823,13 +823,13 @@ def test_upload_attachment_success(client, db, monkeypatch):
     assert response.status_code == 200
     body = response.json()
     assert len(body) == 1
-    assert body[0]["filename"] == "photo.jpg"
+    assert body[0]["filename"] == "Hydraulic Cylinder.jpg"  # a line file takes the item name (2026-12-03)
     assert body[0]["item_id"] == item_id
 
     refetched = client.get(f"{BASE}/{pr['id']}", headers=auth_header(requester)).json()
     item = next(i for i in refetched["items"] if i["id"] == item_id)
     assert len(item["attachments"]) == 1
-    assert item["attachments"][0]["filename"] == "photo.jpg"
+    assert item["attachments"][0]["filename"] == "Hydraulic Cylinder.jpg"
 
 
 def test_upload_attachment_rejects_item_from_other_pr(client, db, monkeypatch):

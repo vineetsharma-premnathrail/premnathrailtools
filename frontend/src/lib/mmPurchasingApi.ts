@@ -322,10 +322,27 @@ export interface RfqQuoteFile {
 }
 
 /** Emailed RFQs: who gets the RFQ, send / resend / remind. */
+/** The vendor email as it will go, for the RFQ form's email box (nothing saved or sent). */
+export interface RfqMailPreview {
+  from: { name: string; email: string }
+  to: { name: string; email: string | null }[]
+  cc: { name: string; email: string }[]
+  subject: string
+  default_subject: string
+  default_intro: string
+  html: string
+  files: { name: string; size: number | null }[]
+  files_over_limit: boolean
+}
+
 export const rfqInvitesApi = {
+  mailPreview: async (payload: { p2p_request_id: number; pr_item_ids: number[]; vendor_ids: number[]; cc_user_ids: number[]; quote_due_date: string | null;
+    invite_message: string | null; mail_subject: string | null; mail_intro: string | null }): Promise<RfqMailPreview> => {
+    const { data } = await apiClient.post('/p2p/rfqs/mail-preview', payload); return data
+  },
   list: async (rfqId: number): Promise<RfqInvites> => { const { data } = await apiClient.get(`/p2p/rfqs/${rfqId}/invites`); return data },
   /** Draft only: replaces the vendor list, quote-by date and note. */
-  set: async (rfqId: number, payload: { vendor_ids: number[]; quote_due_date: string | null; invite_message?: string | null }): Promise<RfqInvites> => {
+  set: async (rfqId: number, payload: { vendor_ids: number[]; quote_due_date: string | null; invite_message?: string | null; mail_subject?: string | null; mail_intro?: string | null }): Promise<RfqInvites> => {
     const { data } = await apiClient.put(`/p2p/rfqs/${rfqId}/invites`, payload); return data
   },
   /** After sending: invite more vendors (emailed at once). */

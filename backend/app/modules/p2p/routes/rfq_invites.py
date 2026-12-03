@@ -43,6 +43,21 @@ class InviteSetPayload(BaseModel):
     vendor_ids: list[int] = Field(default_factory=list)
     quote_due_date: date | None = None
     invite_message: str | None = None
+    # The vendor email as edited on the RFQ form (2026-12-03); blank = the standard wording.
+    mail_subject: str | None = Field(None, max_length=250)
+    mail_intro: str | None = Field(None, max_length=5000)
+
+
+class MailPreviewPayload(BaseModel):
+    """What the RFQ form has now, before anything is saved."""
+    p2p_request_id: int
+    pr_item_ids: list[int] = Field(default_factory=list)
+    vendor_ids: list[int] = Field(default_factory=list)
+    cc_user_ids: list[int] = Field(default_factory=list)
+    quote_due_date: date | None = None
+    invite_message: str | None = None
+    mail_subject: str | None = Field(None, max_length=250)
+    mail_intro: str | None = Field(None, max_length=5000)
 
 
 class InviteAddPayload(BaseModel):
@@ -105,12 +120,19 @@ async def send_invites(db: Session, rfq: RFQ, invites: list[RFQVendorInvite], us
     # (no user) sends from the buyer who raised the RFQ.
     buyer = user if user is not None else (db.get(User, rfq.created_by_id) if rfq.created_by_id else None)
     now = datetime.now(timezone.utc)
+    # The first RFQ mail carries the line files and the CC people (owner, 2026-12-03); the daily reminder does not.
+    files, skipped, cc = [], [], []
+    if not reminder:
+        from app.modules.p2p.rfq_mail import cc_people, line_files
+        files, skipped = await line_files(db, rfq, pr)
+        cc = cc_people(db, rfq)
     for inv in invites:
         vendor = db.get(Vendor, inv.vendor_id)
         if vendor is not None:
             inv.email = (vendor.contact_email or "").strip() or None
             inv.vendor_name = vendor.name
-        ok, err = await send_invite(db, rfq, pr, inv, buyer, vendor.contact_name if vendor else None, reminder=reminder)
+        ok, err = await send_invite(db, rfq, pr, inv, buyer, vendor.contact_name if vendor else None, reminder=reminder,
+                                    files=files, cc=cc)
         if reminder:
             if ok:
                 inv.reminder_sent_at = now
@@ -120,9 +142,62 @@ async def send_invites(db: Session, rfq: RFQ, invites: list[RFQVendorInvite], us
         inv.send_error = None if ok else err
         if user is not None:
             what = "reminder" if reminder else "RFQ email"
+            extra = ""
+            if ok and not reminder:
+                extra = (f" with {len(files)} line file(s)" if files else "") + (f", CC {', '.join(n for _, n in cc)}" if cc else "")
+                if skipped:
+                    extra += (f". Not attached (mail size limit 3 MB, or the file could not be read): {', '.join(skipped)}"
+                              " - send them to the vendor separately")
             _write_audit(db, rfq.id, f"{'reminder' if reminder else 'invite'}_{'sent' if ok else 'failed'}", user,
-                         summary=f"{what} to {inv.vendor_name} ({inv.email or 'no email'}) " + ("sent." if ok else f"failed: {err}"))
+                         summary=f"{what} to {inv.vendor_name} ({inv.email or 'no email'}) " + (f"sent{extra}." if ok else f"failed: {err}"))
     db.commit()
+
+
+@router.post("/mail-preview")
+def mail_preview(payload: MailPreviewPayload, db: Session = Depends(get_db), user: User = Depends(_p2p_tab("rfq", "create"))):
+    """The vendor email exactly as it will go (owner, 2026-12-03): To, CC, subject, the full message (HTML) and the
+    line files, for the RFQ form's email box. Nothing is saved or sent. Each vendor gets their own copy with their
+    own contact's name; the RFQ number is given when it is sent."""
+    from types import SimpleNamespace
+
+    from app.modules.p2p.access import ensure_pr_in_scope
+    from app.modules.p2p.rfq_mail import (
+        MAX_ATTACH_BYTES, build_rfq_email, default_intro, default_subject, line_attachment_rows,
+    )
+
+    pr = db.get(P2PRequest, payload.p2p_request_id)
+    if pr is None:
+        raise HTTPException(status_code=404, detail="This requisition no longer exists - go back to the requisition list and reload.")
+    ensure_pr_in_scope(db, user, pr, read_only=True)
+    lines = [i for i in pr.items if i.id in set(payload.pr_item_ids)]
+    if not lines:
+        raise HTTPException(status_code=422, detail="Tick at least one line for this RFQ - the email lists the ticked lines.")
+    vendors = [db.get(Vendor, vid) for vid in payload.vendor_ids]
+    vendors = [v for v in vendors if v is not None]
+    draft = SimpleNamespace(
+        rfq_number="", quote_due_date=payload.quote_due_date, invite_message=(payload.invite_message or "").strip() or None,
+        late_delivery_clause=None, mail_subject=(payload.mail_subject or "").strip() or None,
+        mail_intro=(payload.mail_intro or "").strip() or None,
+        items=[SimpleNamespace(pr_item_id=i.id, quantity=None, withdrawn_at=None) for i in lines],
+    )
+    first = vendors[0] if vendors else None
+    subject, html = build_rfq_email(draft, pr, user, first.contact_name if first else None, False,
+                                    first.terms_conditions if first else None)
+    cc = [{"name": u.name or u.email, "email": u.email}
+          for u in db.query(User).filter(User.id.in_(payload.cc_user_ids or [-1]), User.is_active.is_(True)).all() if u.email]
+    rows = line_attachment_rows(db, pr.id, [i.id for i in lines])
+    total = sum(a.size or 0 for a in rows)
+    return {
+        "from": {"name": user.name or user.email, "email": user.email},
+        "to": [{"name": v.name, "email": (v.contact_email or "").strip() or None} for v in vendors],
+        "cc": cc,
+        "subject": f"{subject} [RFQ number given when sent]",
+        "default_subject": default_subject(payload.quote_due_date),
+        "default_intro": default_intro(payload.quote_due_date),
+        "html": html,
+        "files": [{"name": a.filename, "size": a.size} for a in rows],
+        "files_over_limit": total > MAX_ATTACH_BYTES,
+    }
 
 
 @router.get("/{rfq_id}/invites")
@@ -150,6 +225,8 @@ def set_invites(rfq_id: int, payload: InviteSetPayload, db: Session = Depends(ge
                                created_by_id=user.id))
     rfq.quote_due_date = payload.quote_due_date
     rfq.invite_message = (payload.invite_message or "").strip() or None
+    rfq.mail_subject = (payload.mail_subject or "").strip() or None
+    rfq.mail_intro = (payload.mail_intro or "").strip() or None
     db.commit()
     return {"quote_due_date": rfq.quote_due_date, "invite_message": rfq.invite_message, "invites": _rows(db, rfq)}
 

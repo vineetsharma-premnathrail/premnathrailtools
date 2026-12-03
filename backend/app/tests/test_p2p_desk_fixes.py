@@ -173,7 +173,7 @@ def test_close_po_is_for_desk_pos_needs_ten_characters_and_audits_the_value(clie
     w = _sent(client, db, "c1")
     pid = desk_upload(client, db, w["hid"], w["d1"], w).json()["id"]
     approve_po(client, w, pid)
-    assert client.post(f"{DESK}/purchase-orders/{pid}/move-to-grn", json={}, headers=h(w["d1"])).status_code == 200
+    assert client.post(f"{DESK}/purchase-orders/{pid}/move-to-grn", json={}, headers=h(w["buyer"])).status_code == 200
     short = client.post(f"{DESK}/purchase-orders/{pid}/close", json={"reason": "too short"}, headers=h(w["d1"]))
     assert short.status_code == 422 and "at least 10 characters" in short.json()["detail"]
     ok = client.post(f"{DESK}/purchase-orders/{pid}/close", json={"reason": "Vendor cannot supply the balance"}, headers=h(w["d1"]))

@@ -201,7 +201,7 @@ def test_send_to_vendor_is_refused_in_every_real_stage_before_approval_and_allow
     async def fake_pdf(_db, _po, _user, strict=False):
         return b"%PDF-1.4 merged"
 
-    async def fake_send(sender, to, cc, subject, body, filename, pdf):
+    async def fake_send(sender, to, cc, subject, body, filename, pdf, extra_files=None):
         sent.append(to)
 
     monkeypatch.setattr(po_terms, "merged_pdf", fake_pdf)

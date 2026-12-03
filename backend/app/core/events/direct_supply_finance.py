@@ -79,8 +79,19 @@ register_direct(
 
 # ── Procurement: RFQ copy, Accounts makes the PO, reopen (2026-11-26) ──────────
 register_direct(
-    "p2p", "rfq_notify", "RFQ sent (you were copied)", "The people the purchaser copied on the RFQ",
-    "an RFQ that names you under Notify is sent to the vendors", default_channels=("bell", "email", "teams"), kind="info",
+    "p2p", "rfq_notify", "RFQ sent (you are in CC)", "The people the purchaser put in CC on the RFQ",
+    # No email by default (2026-12-03): they are in CC of the vendor's RFQ mail itself.
+    "an RFQ that names you under CC is sent to the vendors", default_channels=("bell", "teams"), kind="info",
+)
+register_direct(
+    "p2p", "p2p_po_send_to_vendor", "PO approved - send it to the vendor", "The PO's purchaser",
+    "a PO you buy gets its final approval: send it to the vendor (Send to vendor on the PO)",
+    default_channels=("bell", "teams", "email"), kind="assignment",
+)
+register_direct(
+    "p2p", "p2p_grn_invoice_for_accounts", "Vendor invoice on a GRN", "The Accounts users (Procurement settings)",
+    "the store uploads the vendor invoice on a GRN, or a GRN with the invoice on it completes after the quality check",
+    default_channels=BELL_TEAMS, kind="assignment",
 )
 register_direct(
     "p2p", "p2p_po_desk_new", "RFQ sent to Accounts - make the PO", "The Accounts users (Procurement settings)",

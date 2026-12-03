@@ -15,10 +15,9 @@ def test_procurement_settings_have_only_terms_rfq_and_the_accounts_users(client,
     # The terms pages are no longer settings (2026-12-02); po_signature = the Director stamp + signature position on the Tally PO.
     assert {g["key"] for g in body["groups"]} == {"rfq", "purchase_orders", "po_signature"}
     assert "PO desk" not in str(body["groups"]) and "PO desk" not in str(body["specs"])
-    # The saved list keeps its key (so the people already picked stay), now labelled for what it does.
-    accounts = next(s for s in body["specs"] if s["key"] == "po_desk_users")
-    assert accounts["group"] == "purchase_orders" and accounts["label"] == "Accounts users (make the PO)"
+    # Accounts users are a Role & Permissions tick now (owner, 2026-12-03), not a Procurement setting.
     keys = {s["key"] for s in body["specs"]}
+    assert "po_desk_users" not in keys
     assert not [k for k in keys if k.startswith("notify_") or k.startswith("invoice_")]
 
 

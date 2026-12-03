@@ -180,7 +180,7 @@ def test_without_desk_users_or_with_the_workflow_off_the_request_is_refused_with
     w = _sent(client, db, "r8")
     set_desk_users(db, [])
     r = _ask(client, w, w["buyer"])
-    assert r.status_code == 409 and "Accounts users" in r.json()["detail"] and "PO desk" not in r.json()["detail"]
+    assert r.status_code == 409 and "Accounts: make the PO" in r.json()["detail"] and "PO desk" not in r.json()["detail"]
     set_desk_users(db, [w["d1"], w["d2"]])
     from app.modules.organization.services import approval_engine as engine
     engine.ensure_workflow(db, "p2p.rfq_reopen")

@@ -67,6 +67,40 @@ async def list_purchase_orders(
     return mask_for(user, "purchase_orders", [_to_response(db, po) for po in pos])
 
 
+@router.get("/to-send-to-vendor")
+def pos_to_send_to_vendor(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """My approved POs still to send to the vendor or, for an Accounts PO, to move to GRN (owner, 2026-12-03): the dashboard's
+    "Needs your action". Only POs this user buys (the PO's purchaser); numbers, vendor and requisition only - no prices.
+    Declared before /{po_id}."""
+    from datetime import datetime, timedelta, timezone
+
+    from app.modules.p2p import po_terms
+    from app.modules.p2p.po_tracking import load_infos
+
+    since = datetime.now(timezone.utc) - timedelta(days=120)
+    rows = (db.query(P2PPurchaseOrder)
+            .filter(P2PPurchaseOrder.status.notin_(("draft", "cancelled")), P2PPurchaseOrder.created_at >= since,
+                    P2PPurchaseOrder.closed_at.is_(None),
+                    P2PPurchaseOrder.sent_to_vendor_at.is_(None)
+                    | (P2PPurchaseOrder.store_release_required.is_(True) & P2PPurchaseOrder.released_to_store_at.is_(None)))
+            .order_by(P2PPurchaseOrder.id.desc()).limit(300).all())
+    mine = [po for po in rows if po_terms.po_buyer_id(db, po) == user.id and po_terms.has_document(po)]
+    if not mine:
+        return []
+    infos = load_infos(db, mine)
+    out = []
+    for po in mine:
+        info = infos.get(po.id)
+        if info is None or not po_terms.is_approved(info.stage):
+            continue
+        pr = db.get(P2PRequest, po.p2p_request_id) if po.p2p_request_id else None
+        out.append({"id": po.id, "po_number": po.po_number, "vendor_name": po.vendor_name,
+                    "p2p_number": pr.p2p_number if pr else None, "po_date": po.po_date.isoformat() if po.po_date else None,
+                    "to_send": po.sent_to_vendor_at is None,
+                    "to_move": bool(po.store_release_required) and po.released_to_store_at is None})
+    return out
+
+
 @router.get("/{po_id}", response_model=P2PPurchaseOrderResponse, dependencies=[Depends(require_tab_access("p2p", "purchase_orders"))])
 async def get_purchase_order(
     po_id: int,

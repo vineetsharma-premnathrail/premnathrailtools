@@ -151,7 +151,7 @@ def ensure_po_worker(db: Session, rfq: RFQ, po: P2PPurchaseOrder | None, user: U
         if can_perform(user, "p2p", "purchase_orders", "create"):
             # The tick decides (owner, 2026-12-01): the buyer who chose the vendor may change it too.
             return
-        names = ", ".join(u.name or u.email for u in rfq_handoff.po_desk_users(db)) or "the Accounts users named in Procurement > Settings"
+        names = ", ".join(u.name or u.email for u in rfq_handoff.po_desk_users(db)) or "the Accounts users (tick 'Accounts: make the PO' in Role & Permissions)"
         raise HTTPException(status_code=403, detail=(
             f"PO {po.po_number} was uploaded by Accounts - only people with Create on Procurement > Purchase Orders change it "
             f"(Accounts users: {names}). Ask one of them, or ask the admin to give you Create on Procurement > Purchase Orders."))

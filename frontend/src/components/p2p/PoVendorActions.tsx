@@ -17,6 +17,8 @@ import { TEXT } from '@/lib/theme'
 import { smallPrimaryBtnStyle, smallSecondaryBtnStyle } from '@/components/shared/ui'
 import PoTermsDialog from '@/components/p2p/PoTermsDialog'
 import SendToVendorDialog from '@/components/p2p/SendToVendorDialog'
+import ConfirmDialog from '@/components/erp/ConfirmDialog'
+import AttachmentPreviewDialog from '@/components/shared/AttachmentPreview'
 
 export default function PoVendorActions({ poId, poNumber, refreshKey, onSent, onChanged, justify = 'flex-start' }: {
   poId: number; poNumber: string; refreshKey?: unknown; onSent?: () => void
@@ -32,6 +34,11 @@ export default function PoVendorActions({ poId, poNumber, refreshKey, onSent, on
   const [mailOpen, setMailOpen] = useState(false)
   const [pdfBusy, setPdfBusy] = useState(false)
   const [pdfError, setPdfError] = useState('')
+  // Remove the saved terms pages (owner, 2026-12-03), only while they can still be changed.
+  const [confirmRemove, setConfirmRemove] = useState(false)
+  // View the PO with its terms pages in the in-app viewer (owner, 2026-12-03).
+  const [viewOpen, setViewOpen] = useState(false)
+  const [removeError, setRemoveError] = useState('')
 
   const load = useCallback(() => {
     let live = true
@@ -74,17 +81,35 @@ export default function PoVendorActions({ poId, poNumber, refreshKey, onSent, on
             title="Accounts uploaded the Tally PO. Add the two terms pages; saving them sends the PO for approval.">Add terms pages</button>
         : <button type="button" data-tour="po-desk-terms-pages" onClick={() => setTermsOpen(true)} style={smallSecondaryBtnStyle}
             title={state.can_edit === false ? 'Read-only: open the terms pages of this PO to read them' : undefined}>Terms pages</button>}
+      {state.saved && state.can_edit && (
+        <button type="button" data-tour="po-remove-terms-pages" onClick={() => { setRemoveError(''); setConfirmRemove(true) }} style={{ ...smallSecondaryBtnStyle, color: '#b91c1c' }}
+          title="Remove the saved terms pages - the PO goes back to the standard terms text until they are saved again">Remove terms pages</button>
+      )}
+      <button type="button" data-tour="po-view-with-terms" disabled={noDoc} onClick={() => setViewOpen(true)} style={{ ...smallSecondaryBtnStyle, opacity: noDoc ? 0.55 : 1 }}
+        title={noDoc ? 'Accounts have not uploaded the Tally PO yet' : 'View the Tally PO with the two terms pages'}>View PO + terms</button>
       <button type="button" disabled={noDoc || pdfBusy} onClick={downloadPdf} style={{ ...smallSecondaryBtnStyle, opacity: noDoc || pdfBusy ? 0.55 : 1 }}
         title={noDoc ? 'Accounts have not uploaded the Tally PO yet' : 'The Tally PO with the two terms pages, as one PDF'}>{pdfBusy ? 'Preparing…' : 'Download PO + terms'}</button>
       <button type="button" data-tour="po-send-vendor" disabled={cantSend} onClick={() => setMailOpen(true)}
         title={noDoc ? 'Accounts have not uploaded the Tally PO yet' : !state.approved ? `Can be sent after the PO is approved (now: ${state.stage_label})` : 'Mail the PO with its terms pages to the vendor'}
-        style={{ ...smallSecondaryBtnStyle, opacity: cantSend ? 0.55 : 1 }}>Send to vendor</button>
-      {state.sent_to_vendor_at && <span style={{ fontSize: 12, color: TEXT.muted }}>Sent to vendor {formatDateTime(state.sent_to_vendor_at)}</span>}
+        style={{ ...smallSecondaryBtnStyle, opacity: cantSend ? 0.55 : 1 }}>{state.sent_to_vendor_at ? 'Send again' : 'Send to vendor'}</button>
+      {state.sent_to_vendor_at && <span style={{ fontSize: 12, color: '#15803d', fontWeight: 600 }}>✓ Sent to vendor {formatDateTime(state.sent_to_vendor_at)}</span>}
       {waitingBuyer && <span style={{ fontSize: 12, color: '#b45309' }}>{state.can_submit ? 'Waiting for your terms pages - then the PO goes for approval' : "Waiting for the purchaser's terms pages"}</span>}
       {!noDoc && !state.approved && !waitingBuyer && <span style={{ fontSize: 12, color: TEXT.muted }}>Send to vendor opens after approval</span>}
       {!noDoc && state.approved && state.signature?.signed_by && <span style={{ fontSize: 12, color: '#15803d' }}>Signed by {state.signature.signed_by}</span>}
       {!noDoc && state.approved && state.signature?.note && <span style={{ fontSize: 12, color: '#b45309' }}>{state.signature.note}</span>}
       {pdfError && <span role="alert" style={{ fontSize: 12, color: '#b91c1c' }}>{pdfError}</span>}
+      {removeError && <span role="alert" style={{ fontSize: 12, color: '#b91c1c' }}>{removeError}</span>}
+      <AttachmentPreviewDialog files={[{ id: poId, filename: `${poNumber.replace(/\//g, '-')} with terms.pdf`, content_type: 'application/pdf' }]}
+        startIndex={viewOpen ? 0 : null} onClose={() => setViewOpen(false)}
+        getBlob={() => poTermsApi.pdf(poId)} getPreviewUrl={() => Promise.reject(new Error('PDF is shown in the viewer'))} />
+      <ConfirmDialog open={confirmRemove} title={`Remove the terms pages of ${poNumber}?`} confirmLabel="Remove"
+        message="The saved terms pages are removed and the PO shows the standard terms text again. Add the terms pages again before it goes for approval."
+        onCancel={() => setConfirmRemove(false)}
+        onConfirm={async () => {
+          setConfirmRemove(false)
+          try { setState(await poTermsApi.remove(poId)); onChanged?.() }
+          catch (err) { setRemoveError(extractErrorMessages(err, 'Could not remove the terms pages.').join(' ')) }
+        }} />
       {termsOpen && <PoTermsDialog poId={poId} onClose={() => { setTermsOpen(false); load() }} onSaved={() => { load(); onChanged?.() }} />}
       {mailOpen && <SendToVendorDialog poId={poId} poNumber={poNumber}
         onClose={() => setMailOpen(false)} onSent={() => { setMailOpen(false); load(); onSent?.() }} />}

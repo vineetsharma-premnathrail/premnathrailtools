@@ -17,7 +17,6 @@ import { useVisibility } from '@/lib/visibility'
 import { VisTd, VisTh } from '@/lib/visibilityComponents'
 import { sampleGrns, sampleReceivablePos } from '@/lib/storePreviewSamples'
 import ScopeNote from '@/components/shared/ScopeNote'
-import RecLink, { safePath } from '@/components/store/RecLink'
 
 // Columns a role may hide (Store › GRN & Inspection › Visibility); GRN / PO number and Status are always shown.
 const RECEIPT_HIDEABLE: Record<string, string> = { 'PO Number': 'purchase_order', 'PO Date': 'po_date', Vendor: 'vendor', 'Received Date': 'received_date' }
@@ -71,14 +70,13 @@ export default function StoreGrnPage() {
   useEffect(() => {
     if (!isAuthorized) return
     if (vis.preview) return
-    setLoading(true)
+    // `loading` starts true (set back to true only by a reload, never inside this effect).
     Promise.all([
       goodsReceiptsApi.list().then(setGrns),
       isPurchaseTeam ? goodsReceiptsApi.listPendingPurchaseOrders().then(setUpcoming) : Promise.resolve(),
     ])
       .catch((err) => setError(extractErrorMessages(err, 'Failed to load goods receipts.')))
       .finally(() => setLoading(false))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isAuthorized, isPurchaseTeam, vis.preview])
 
   if (isLoading || !isAuthorized) return null
@@ -93,6 +91,7 @@ export default function StoreGrnPage() {
   // The preview draws every column (hidden ones dimmed, with a toggle); normal use drops the hidden ones.
   const showUp = (h: string) => !UPCOMING_HIDEABLE[h] || vis.preview || vis.showColumn('upcoming', UPCOMING_HIDEABLE[h])
   // Unit and Project (owner, 2026-12-01): which plant the goods come to and what they are bought for; always shown.
+  const canReceive = isPurchaseTeam && can('store', 'grn', 'create')
   const upHeaders = ['PO Number', 'PR Number', 'PO Date', 'Vendor', 'Unit', 'Project', 'Expected Delivery', 'Pending from Vendor', 'Status', ''].filter(showUp)
   const showRc = (h: string) => !RECEIPT_HIDEABLE[h] || vis.preview || vis.showColumn('receipts', RECEIPT_HIDEABLE[h])
   const rcHeaders = ['GRN Number', 'PO Number', 'PO Date', 'Vendor', 'Received Date', 'Status'].filter(showRc)
@@ -148,8 +147,10 @@ export default function StoreGrnPage() {
                 <tr><td colSpan={upHeaders.length} style={{ padding: 24, textAlign: 'center', fontSize: 13, color: TEXT.muted }}>{active.emptyLabel}</td></tr>
               ) : (
                 upcoming.map((po) => (
-                  <tr key={po.id} onClick={() => { if (!vis.preview) router.push(recordPath('/dashboard/p2p/purchase-orders/open', po)) }} title={`Open purchase order ${po.po_number}`} style={{ cursor: 'pointer' }}>
-                    <td style={{ ...tdStyle, fontWeight: 600, color: TEXT.heading }}>{vis.preview ? po.po_number : <RecLink href={safePath('/dashboard/p2p/purchase-orders', po)} style={{ color: TEXT.heading }}>{po.po_number}</RecLink>}</td>
+                  // Inward (owner, 2026-12-03): PO / PR / vendor are plain text; a click on the row starts the GRN of that PO.
+                  <tr key={po.id} onClick={() => { if (!vis.preview && canReceive) router.push(recordHref('/dashboard/store/grn/new', po, 'id', undefined, 'po_id')) }}
+                    title={canReceive ? `Record the goods receipt (GRN) of ${po.po_number}` : undefined} style={{ cursor: canReceive ? 'pointer' : 'default' }}>
+                    <td style={{ ...tdStyle, fontWeight: 600, color: TEXT.heading }}>{po.po_number}</td>
                     <VisTd vis={vis} table="upcoming" k="requisition" style={tdStyle}>{po.p2p_number || '—'}</VisTd>
                     <VisTd vis={vis} table="upcoming" k="po_date" style={tdStyle}>{po.po_date ? formatDate(po.po_date) : '—'}</VisTd>
                     <VisTd vis={vis} table="upcoming" k="vendor" style={tdStyle}>{po.vendor_name || '—'}</VisTd>
@@ -175,9 +176,11 @@ export default function StoreGrnPage() {
                       <Pill label={PO_STATUS_LABELS[po.status] || po.status} hex={PO_STATUS_HEX[po.status] || '#64748b'} />
                     </td>
                     <td style={tdStyle}>
-                      <button type="button" disabled={vis.preview} onClick={(e) => { e.stopPropagation(); router.push(recordHref('/dashboard/store/grn/new', po, 'id', undefined, 'po_id')) }} style={smallSecondaryBtnStyle}>
-                        Receive →
-                      </button>
+                      {canReceive && (
+                        <button type="button" disabled={vis.preview} onClick={(e) => { e.stopPropagation(); router.push(recordHref('/dashboard/store/grn/new', po, 'id', undefined, 'po_id')) }} style={smallSecondaryBtnStyle}>
+                          Receive →
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))
@@ -202,7 +205,7 @@ export default function StoreGrnPage() {
                 rows.map((g) => (
                   <tr key={g.id} onClick={() => { if (!vis.preview) router.push(recordPath('/dashboard/store/grn', g)) }} style={{ cursor: 'pointer' }}>
                     <td style={{ ...tdStyle, fontWeight: 600, color: TEXT.heading }}>{g.grn_number}</td>
-                    <VisTd vis={vis} table="receipts" k="purchase_order" style={tdStyle}>{g.po_number ? (vis.preview ? g.po_number : <RecLink href={safePath('/dashboard/p2p/purchase-orders', g, 'purchase_order_id')} title="Open the purchase order">{g.po_number}</RecLink>) : '—'}</VisTd>
+                    <VisTd vis={vis} table="receipts" k="purchase_order" style={tdStyle}>{g.po_number || '—'}</VisTd>
                     <VisTd vis={vis} table="receipts" k="po_date" style={tdStyle}>{g.po_date ? formatDate(g.po_date) : '—'}</VisTd>
                     <VisTd vis={vis} table="receipts" k="vendor" style={tdStyle}>{g.vendor_name || '—'}</VisTd>
                     <VisTd vis={vis} table="receipts" k="received_date" style={tdStyle}>{formatDate(g.received_date)}</VisTd>

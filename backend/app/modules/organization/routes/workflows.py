@@ -59,6 +59,8 @@ class DecisionPayload(BaseModel):
     # Why a document is returned, for the types that ask (the PO: po_mistake / pr_mistake). The choices come with each
     # request as return_reasons[].
     reason_code: str | None = None
+    # Return only: "returner" (default) = after the fix it comes back to you only, earlier approvals stand; "all" = every stage again.
+    resubmit_to: str | None = None
 
 
 class CancelPayload(BaseModel):
@@ -341,6 +343,12 @@ async def my_approval_requests(db: Session = Depends(get_db), user: User = Depen
     return engine.my_requests(db, user)
 
 
+@approvals_router.get("/returned")
+async def returned_to_me(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """My requests returned for changes and not yet submitted again (dashboard › Needs your action)."""
+    return engine.returned_to_me(db, user)
+
+
 @approvals_router.get("/decided")
 async def decided_by_me(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     return engine.decided_by_me(db, user)
@@ -397,7 +405,8 @@ async def entity_approval_status(entity_type: str, entity_id: int, db: Session =
 @approvals_router.post("/requests/{request_id}/decide")
 async def decide_request(request_id: int, payload: DecisionPayload, db: Session = Depends(get_db),
                          user: User = Depends(get_current_user)):
-    req = engine.decide(db, request_id, user, payload.decision, payload.comment, reason_code=payload.reason_code)
+    req = engine.decide(db, request_id, user, payload.decision, payload.comment, reason_code=payload.reason_code,
+                        resubmit_to=payload.resubmit_to)
     db.commit()
     return engine.request_out(db, req, user)
 

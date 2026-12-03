@@ -24,8 +24,9 @@ RFQS = "/api/v1/p2p/rfqs"
 def mails(monkeypatch):
     sent = []
 
-    async def fake(sender, subject, html, to_email, to_name, extra_attachments=None, sender_name="", reply_to=None):
-        sent.append({"from": sender, "to": to_email, "subject": subject, "html": html, "reply_to": reply_to})
+    async def fake(sender, subject, html, to_email, to_name, extra_attachments=None, sender_name="", reply_to=None, cc=None):
+        sent.append({"from": sender, "to": to_email, "subject": subject, "html": html, "reply_to": reply_to,
+                     "cc": cc, "files": [a["name"] for a in (extra_attachments or [])]})
         return (False, "Graph error 550: mailbox unavailable") if to_email == "bounce@vendor.test" else (True, "")
 
     monkeypatch.setattr(settings, "SENDER_EMAIL", "erp@premnathrail.com")
@@ -169,3 +170,32 @@ def test_daily_job_reminds_the_day_before_and_tells_the_buyer_after(client, db, 
     notes = db.query(Notification).filter(Notification.notification_type == "rfq_quotes_due").all()
     assert len(notes) == 1 and "1 of 3 vendors quoted" in notes[0].message
     assert db.query(RFQVendorInvite).filter(RFQVendorInvite.reminder_sent_at.is_not(None)).count() == 2
+
+
+def test_rfq_mail_carries_line_files_and_cc_people(client, db, rfq, mails, monkeypatch):
+    """Owner, 2026-12-03: the vendor's RFQ mail has the line files attached and the RFQ's CC people in CC."""
+    from app.modules.main.models.user import User
+    from app.modules.p2p.models.p2p_request_attachment import P2PRequestAttachment
+    from app.modules.p2p.models.rfq_notify_user import RFQNotifyUser
+
+    s = rfq
+    db.add(P2PRequestAttachment(p2p_request_id=s["pr"].id, item_id=s["line"], doc_type="specification",
+                                filename="Hydraulic hose RFQ.pdf", content_type="application/pdf", size=10, sharepoint_path="p/x.pdf"))
+    cc = User(email="rfqmail.cc@premnathrail.com", name="CC Person", role="user", is_active=True)
+    db.add(cc)
+    db.flush()
+    db.add(RFQNotifyUser(rfq_id=s["id"], user_id=cc.id))
+    db.commit()
+
+    async def fake_download(site_id, path):
+        return b"%PDF-1.4 spec", "application/pdf"
+    monkeypatch.setattr("app.utils.sharepoint.download_file_content", fake_download)
+
+    due = (date.today() + timedelta(days=3)).isoformat()
+    client.put(f"{RFQS}/{s['id']}/invites", json={"vendor_ids": [s["vendors"][0].id, s["vendors"][1].id, s["vendors"][2].id],
+                                                  "quote_due_date": due}, headers=_h(s))
+    assert client.post(f"{RFQS}/{s['id']}/submit", headers=_h(s)).status_code == 200
+    assert len(mails) == 3
+    for m in mails:
+        assert m["files"] == ["Hydraulic hose RFQ.pdf"]
+        assert m["cc"] == [("rfqmail.cc@premnathrail.com", "CC Person")]

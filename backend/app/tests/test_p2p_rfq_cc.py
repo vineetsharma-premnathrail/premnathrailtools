@@ -79,7 +79,8 @@ def test_cc_person_reads_the_rfq_read_only_but_cannot_act(client, db):
     assert client.get(f"{RFQS}/{w['rfq_id']}", headers=h(stranger)).status_code == 403
 
 
-def test_submit_tells_the_cc_people_and_never_copies_them_on_the_vendor_mail(client, db, monkeypatch):
+def test_submit_puts_the_cc_people_in_cc_of_every_vendor_mail(client, db, monkeypatch):
+    """Owner, 2026-12-03: the CC people are in CC of each vendor's RFQ mail (no separate email), plus a bell notice."""
     from app.modules.p2p.models.rfq import RFQ
     w = world(client, db, "cc5")
     row = db.get(RFQ, w["rfq_id"])
@@ -89,8 +90,11 @@ def test_submit_tells_the_cc_people_and_never_copies_them_on_the_vendor_mail(cli
     vendors = [vendor(db, f"V-CC5{n}", f"Mail vendor {n}", email=f"v{n}@vendor.test") for n in (1, 2, 3)]
     sent = []
 
-    async def fake(sender, subject, html, to_email, to_name, extra_attachments=None, sender_name="", reply_to=None):
+    ccs = []
+
+    async def fake(sender, subject, html, to_email, to_name, extra_attachments=None, sender_name="", reply_to=None, cc=None):
         sent.append(to_email)
+        ccs.append(sorted(a for a, _ in (cc or [])))
         return True, ""
 
     monkeypatch.setattr(settings, "SENDER_EMAIL", "erp@premnathrail.com")
@@ -107,7 +111,8 @@ def test_submit_tells_the_cc_people_and_never_copies_them_on_the_vendor_mail(cli
     client.patch(f"{RFQS}/{w['rfq_id']}", json={"late_delivery_clause": "0.5% per week"}, headers=h(w["buyer"]))
     sub = client.post(f"{RFQS}/{w['rfq_id']}/submit", headers=h(w["buyer"]))
     assert sub.status_code == 200, sub.text
-    assert sorted(sent) == ["v1@vendor.test", "v2@vendor.test", "v3@vendor.test"]  # nobody internal on the vendor mail
+    assert sorted(sent) == ["v1@vendor.test", "v2@vendor.test", "v3@vendor.test"]
+    assert all(c == sorted([cc1.email, cc2.email]) for c in ccs)  # every vendor mail has both in CC
     for cc in (cc1, cc2):
         notes = _notices(db, cc.id)
         assert len(notes) == 1 and "for your information" in notes[0].title and "not an approver" in notes[0].message

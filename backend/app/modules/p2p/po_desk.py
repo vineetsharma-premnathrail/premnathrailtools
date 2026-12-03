@@ -249,14 +249,14 @@ def ensure_no_reopen_pending(db: Session, po: P2PPurchaseOrder) -> None:
 
 # ── Move to GRN, Close PO ────────────────────────────────────────────────────
 
-def _po_for_action(db: Session, po_id: int, user: User, pr_lock: bool = True) -> tuple[P2PPurchaseOrder, P2PRequest]:
+def _po_for_action(db: Session, po_id: int, user: User, pr_lock: bool = True, skip_scope: bool = False) -> tuple[P2PPurchaseOrder, P2PRequest]:
     """The PO and its requisition (locked, re-read). A PO Accounts uploaded is shared work of the people who make the PO (Create on
     Purchase Orders): only they skip the data scope for it. Everyone else (e.g. Edit without Create) must have the PO inside their own
     data scope, like any other PO (deny by default, no IDOR)."""
     po = db.get(P2PPurchaseOrder, po_id)
     if po is None or not po.p2p_request_id:
         raise HTTPException(status_code=404, detail="That PO doesn't exist - reload Procurement > Purchase Orders and pick it again.")
-    if not (po.store_release_required and is_po_maker(user)):
+    if not skip_scope and not (po.store_release_required and is_po_maker(user)):
         ensure_in_scope(db, user, po)
     pr = po_split.lock_pr(db, po.p2p_request_id) if pr_lock else db.get(P2PRequest, po.p2p_request_id)
     if pr_lock:
@@ -337,8 +337,19 @@ def tell_buyer_po_reuploaded(db: Session, rfq: RFQ, pr: P2PRequest, po: P2PPurch
 
 
 def move_to_grn(db: Session, po_id: int, user: User, note: str | None) -> P2PPurchaseOrder:
-    """Send an APPROVED PO Accounts uploaded to the store (the store can receive goods only after this). Flushes; the caller commits."""
-    po, pr = _po_for_action(db, po_id, user)
+    """Send an APPROVED PO Accounts uploaded to the store (the store can receive goods only after this). Flushes; the caller commits.
+    Done by the PO's purchaser (owner, 2026-12-03), with the Purchase head / admin as stand-ins - not by Accounts."""
+    from app.modules.p2p import po_terms
+    head = db.get(P2PPurchaseOrder, po_id)
+    if head is None or not head.p2p_request_id:
+        raise HTTPException(status_code=404, detail="That PO doesn't exist - reload Procurement > Purchase Orders and pick it again.")
+    buyer_id = po_terms.po_buyer_id(db, head)
+    if not po_terms.may_edit_terms(user, head, buyer_id):
+        who = rfq_handoff.user_label(db, buyer_id) if buyer_id else None
+        raise HTTPException(status_code=403, detail=(
+            f"Move to GRN is done by {who or 'the purchaser of this PO'} (the purchaser of PO {head.po_number}), or by the Purchase head "
+            "when the purchaser is away. Ask them to move it."))
+    po, pr = _po_for_action(db, po_id, user, skip_scope=True)
     if po.status == "cancelled":
         raise HTTPException(status_code=409, detail=f"PO {po.po_number} is cancelled - there is nothing to send to the store.")
     if not po.store_release_required:

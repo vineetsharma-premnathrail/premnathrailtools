@@ -29,7 +29,7 @@ const SEGMENTS: Record<View, { label: string; statuses?: string[]; empty: string
   // Every requisition this user raised, in any status (draft, in approval, returned, approved, ...) - without it a
   // requester with no All tab could not find a draft or a returned PR in the list (owner, 2026-11-28).
   mine: { label: 'My requisitions', statuses: undefined, empty: 'You have not raised any requisition yet.' },
-  all: { label: 'All', statuses: undefined, empty: 'No Purchase Requisitions yet.' },
+  all: { label: 'All PRs', statuses: undefined, empty: 'No Purchase Requisitions yet.' },
 }
 
 // Count chips above the list set the list's Status filter (value 'group:<key>'), the same one as its Filters popup.
@@ -61,7 +61,8 @@ export default function P2PHomePage() {
   // Which tabs this person's role shows (Organization > Role & Permissions > Purchase Requisitions > features).
   const canApprove = approverFlags.is_pr_approver && canFeature('p2p', 'purchase_requisitions', 'approvals', 'view')
   const canMine = canFeature('p2p', 'purchase_requisitions', 'my_requisitions', 'view')
-  const canAll = canFeature('p2p', 'purchase_requisitions', 'all_requisitions', 'view')
+  // Purchasers (Purchase Desk) see every requisition - the server's rule (_sees_every_pr); the All PRs tab follows it (2026-12-03).
+  const canAll = canFeature('p2p', 'purchase_requisitions', 'all_requisitions', 'view') || can('p2p', 'purchase_desk', 'view')
   const tabs: [View, string][] = ([
     ...(canApprove ? ['approvedByMe'] : []),
     ...(canMine ? ['mine'] : []),

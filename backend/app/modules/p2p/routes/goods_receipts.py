@@ -4,7 +4,6 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.data_scope import apply_scope, ensure_in_scope
-from app.core.permission_registry import can_perform
 from app.core.permissions import ensure_feature_action, ensure_tab_action, require_any_app_access
 import app.modules.p2p.access  # noqa: F401 — registers the data scopes (GRN: Store module scope)
 from app.db.session import get_db
@@ -64,24 +63,18 @@ _RECEIVABLE_PO_STATUSES = ("issued", "acknowledged", "partially_fulfilled")
 _PO_APPROVED_PR_STATUSES = ("po_approved", "partially_received")
 
 
-def _po_desk_names(db: Session) -> str:
-    """The Accounts users to ask ("Procurement > Settings > Accounts users", active ones only), for the
-    store-release message. Never raises; falls back to a plain pointer when none are picked."""
-    try:
-        from app.modules.p2p.settings import get_setting
-        ids = [int(i) for i in (get_setting(db, "po_desk_users") or []) if str(i).isdigit()]
-    except Exception:  # the setting may not exist on an older install — the message still works without names
-        ids = []
-    users = db.query(User).filter(User.id.in_(ids), User.is_active == True).all() if ids else []  # noqa: E712
-    users = [u for u in users if can_perform(u, "p2p", "purchase_orders", "create")]  # same rule as the Accounts list itself
-    return ", ".join(sorted(u.name or u.email for u in users)) or "Accounts"
+def _po_purchaser_name(db: Session, po: P2PPurchaseOrder) -> str:
+    """The PO's purchaser, who moves it to GRN (owner, 2026-12-03), for the store-release message."""
+    from app.modules.p2p import po_terms
+    buyer = db.get(User, po_terms.po_buyer_id(db, po)) if po_terms.po_buyer_id(db, po) else None
+    return (buyer.name or buyer.email) if buyer is not None else "the purchaser"
 
 
 def _store_release_block_reason(db: Session, po: P2PPurchaseOrder) -> str | None:
-    """A PO uploaded by Accounts is received only after Accounts has clicked 'Move to GRN'."""
+    """A PO uploaded by Accounts is received only after its purchaser has clicked 'Move to GRN' (owner, 2026-12-03)."""
     if po.store_release_required and po.released_to_store_at is None:
-        return (f"PO '{po.po_number}' is approved but Accounts has not sent it to the store yet - ask Accounts "
-                f"({_po_desk_names(db)}) to click 'Move to GRN' in Procurement > Purchase Orders.")
+        return (f"PO '{po.po_number}' is approved but not sent to the store yet - ask its purchaser ({_po_purchaser_name(db, po)}) "
+                "to click 'Move to GRN' on the PO (Procurement > Purchase Requisitions > the requisition, or the dashboard).")
     return None
 
 
@@ -391,6 +384,35 @@ def _sync_po_and_pr_status(db: Session, po: P2PPurchaseOrder, user_id: int) -> N
         ))
 
 
+def _tell_accounts_grn_invoice(db: Session, grn: P2PGoodsReceipt, actor: User | None, uploaded_now: bool) -> None:
+    """Accounts hear about the vendor invoice on a GRN (owner, 2026-12-03): when it is uploaded (saying whether the GRN is
+    complete or still in quality check) and, for an invoice uploaded before, when the GRN completes. The Accounts users of
+    Procurement > Settings; numbers, vendor and status only - no prices."""
+    from app.modules.p2p import rfq_handoff
+    po = grn.purchase_order
+    if po is None:
+        return
+    has_invoice = any(a.doc_type == "invoice" for a in (grn.attachments or []))
+    if not uploaded_now and not has_invoice:
+        return
+    done = grn.status == "completed"
+    state = ("The GRN is complete - book the bill." if done
+             else "The GRN is still in quality check - you will be told when it completes.")
+    if uploaded_now:
+        title = f"Invoice uploaded - GRN {grn.grn_number} complete" if done else f"Invoice uploaded on GRN {grn.grn_number}"
+        by = f" by {actor.name or actor.email}" if actor is not None else ""
+        msg = (f"The vendor invoice of PO {po.po_number}" + (f" (Tally {po.external_ref})" if po.external_ref else "")
+               + f", {po.vendor_name or 'vendor'}, was uploaded on GRN {grn.grn_number}{by}. {state}")
+    else:
+        title = f"GRN {grn.grn_number} complete - invoice is on it"
+        msg = (f"GRN {grn.grn_number} of PO {po.po_number} ({po.vendor_name or 'vendor'}) is complete after the quality check. "
+               "The vendor invoice is on the GRN - book the bill.")
+    for uid in rfq_handoff.po_desk_user_ids(db):
+        if actor is None or uid != actor.id:
+            notify_user(db, user_id=uid, title=title, message=msg, notification_type="p2p_grn_invoice_for_accounts",
+                        entity_type="p2p_goods_receipt", entity_id=grn.id)
+
+
 def _notify_requester_grn_completed(db: Session, po: P2PPurchaseOrder, grn: P2PGoodsReceipt) -> None:
     """Bell (never Teams) to the requester once per completed GRN: which PR, which GRN, which PO."""
     if not po.p2p_request_id:
@@ -538,6 +560,8 @@ async def list_pending_purchase_orders(
                  "store_item_id": i.store_item_id,
                  "batch_controlled": bool(i.store_item is not None and i.store_item.batch_controlled),
                  "expiry_controlled": bool(i.store_item is not None and i.store_item.expiry_controlled),
+                 # The Item Master's "Quality check on receipt" - pre-ticks the GRN line's quality check (2026-12-03).
+                 "inspection_on_receipt": bool(i.store_item is not None and i.store_item.inspection_on_receipt),
                  # Serialised items need one serial number per unit (IQ01).
                  "serial_controlled": bool(i.store_item is not None and i.store_item.serial_controlled),
                  # Order Project vehicle / lot the line is bought for (Store tags the stock with it).
@@ -658,6 +682,8 @@ async def attach_file_to_goods_receipt(
         label = {"invoice": "vendor invoice", "challan": "delivery challan"}.get(doc_type, "file")
         _write_audit(db, grn.purchase_order.p2p_request_id, "grn_file_attached", user,
                      f"{user.name or user.email} attached the {label} '{result['name']}' to {grn.grn_number}.")
+    if doc_type == "invoice":
+        _tell_accounts_grn_invoice(db, grn, user, uploaded_now=True)
     db.commit()
     db.refresh(grn)
     return _to_response(db, grn)
@@ -798,6 +824,17 @@ async def create_goods_receipt(
                 detail=f"'{po_item.item_name}' has no item code yet (it was typed by hand on the requisition), so it can't go "
                        "into stock. On the GRN line pick its Item Master item, or use '+ New item code' to add it, then save.",
             )
+        if item_payload.quality_check:
+            # Quality check asked on the GRN (owner, 2026-12-03): the person who checks it is named here.
+            inspector = db.get(User, item_payload.quality_inspector_id) if item_payload.quality_inspector_id else None
+            if inspector is None or not inspector.is_active:
+                raise HTTPException(status_code=422, detail=(
+                    f"'{po_item.item_name}' is ticked for a quality check - pick the person who checks it (any department), "
+                    "or untick the quality check."))
+            if po_item.category == "asset":
+                raise HTTPException(status_code=422, detail=(
+                    f"'{po_item.item_name}' is an asset line - it is accepted or rejected on the GRN itself, not in a quality "
+                    "inspection lot. Untick the quality check for it."))
         if po_item.category == "service":
             raise HTTPException(
                 status_code=422,
@@ -886,6 +923,7 @@ async def create_goods_receipt(
     # Every other stock item goes straight into FREE stock and counts as
     # accepted: the Item Master flag alone decides who needs a quality check.
     settle_by_line = {line.id: settle_by_idx[idx] for idx, (_p, line) in enumerate(new_lines) if idx in settle_by_idx}
+    payload_by_line = {line.id: p for p, line in new_lines}
     # Valuation locks are taken in (item, store) order, like every multi-line posting.
     for line in sorted(db.query(P2PGoodsReceiptItem).filter(P2PGoodsReceiptItem.goods_receipt_id == grn.id).all(),
                        key=lambda l: ledger_sort_key(l.store_item_id, grn.store_location_id)):
@@ -906,7 +944,10 @@ async def create_goods_receipt(
                 # All of it is in stock already (Free, or Quality under the receipt's own lot).
                 settle_fully_received(line)
                 continue
-        if needs_inspection_on_receipt(db, store_item, "incoming"):
+        asked = payload_by_line.get(line.id)
+        wants_qc = asked.quality_check if asked is not None and asked.quality_check is not None             else needs_inspection_on_receipt(db, store_item, "incoming")
+        inspector_id = asked.quality_inspector_id if asked is not None and wants_qc else None
+        if wants_qc:
             line.receipt_posting = "lot"
             try:
                 # Batch-tracked: one lot per heat, so each heat's TC and result stay with it.
@@ -915,7 +956,8 @@ async def create_goods_receipt(
                                                 unit_cost=_po_rate(po_items_by_id[line.po_item_id]),
                                                 quantity=b.received_qty if b else (line.received_quantity - settled if settled else None),
                                                 batch_number=b.batch_number if b else None,
-                                                tc_reference=b.tc_number if b else None) for b in heats]
+                                                tc_reference=b.tc_number if b else None,
+                                                assigned_to_id=inspector_id) for b in heats]
             except LotError as e:
                 raise HTTPException(status_code=e.status, detail=str(e))
             line.quality_status = "in_quality"
@@ -1109,6 +1151,7 @@ async def inspect_goods_receipt(
     po = db.query(P2PPurchaseOrder).filter(P2PPurchaseOrder.id == grn.purchase_order_id).first()
     _sync_po_and_pr_status(db, po, user.id)
     _notify_requester_grn_completed(db, po, grn)
+    _tell_accounts_grn_invoice(db, grn, None, uploaded_now=False)
     stock_sync_notes = _post_grn_stock_or_409(db, grn, user.id, inspected_now)
 
     if po.p2p_request_id:
@@ -1182,6 +1225,7 @@ def apply_quality_decision(db: Session, *, grn_item_id: int, accepted: float, re
     po = db.query(P2PPurchaseOrder).filter(P2PPurchaseOrder.id == grn.purchase_order_id).first()
     _sync_po_and_pr_status(db, po, user_id)
     _notify_requester_grn_completed(db, po, grn)
+    _tell_accounts_grn_invoice(db, grn, None, uploaded_now=False)
     if po.p2p_request_id:
         db.add(AuditLog(entity_type="p2p_request", entity_id=po.p2p_request_id, action="grn_inspected", performed_by_id=user_id,
                         summary=f"Goods receipt '{grn.grn_number}' completed by Quality inspection lot decisions."))

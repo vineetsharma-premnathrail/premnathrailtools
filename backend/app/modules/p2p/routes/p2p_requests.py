@@ -1,3 +1,5 @@
+import os
+
 from app.core.like import like_escape
 from datetime import date, datetime, timedelta, timezone
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, UploadFile, File, Form, Query
@@ -25,7 +27,7 @@ from app.modules.p2p.models.p2p_request import (
 from app.modules.p2p import purpose as pr_purpose
 from app.modules.p2p.models.p2p_request_approval import P2PRequestApproval
 from app.modules.p2p.models.p2p_request_po_approver import P2PRequestPOApprover
-from app.modules.p2p.item_link import item_snapshot, manual_line, purchasable_item
+from app.modules.p2p.item_link import MANUAL_SEP, item_snapshot, manual_line, purchasable_item
 from app.modules.p2p.models.p2p_request_item import P2PRequestItem
 from app.modules.p2p.models.p2p_request_attachment import P2PRequestAttachment, P2P_ATTACHMENT_DOC_TYPES
 from app.modules.p2p.models.purchase_order import P2PPurchaseOrder
@@ -967,6 +969,54 @@ def _edit_block_reason(db: Session, pr: P2PRequest, user: User) -> str | None:
                 "instead, so the service request and the requisition stay in step.")
     return None
 
+_LINE_FIELDS = (("quantity", "qty"), ("unit", "UOM"), ("make", "make"), ("part_code", "part code"),
+                ("ship_to", "ship to"), ("category", "category"), ("project_inhouse", "project / inhouse"))
+_HEADER_FIELDS = (("purpose", "purpose"), ("project_label", "charged to"), ("project_head_name", "project head"),
+                  ("required_date", "required by"), ("priority", "priority"), ("remarks", "remarks"))
+
+
+def _fmt(v) -> str:
+    if v is None or v == "":
+        return "blank"
+    if isinstance(v, float):
+        return f"{v:g}"
+    if isinstance(v, date):
+        return v.strftime("%d/%m/%Y")
+    return str(v)
+
+
+def _pr_snapshot(pr: P2PRequest) -> dict:
+    """What an edit can change, to say afterwards what was changed (owner, 2026-12-03)."""
+    return {
+        "header": {k: getattr(pr, k, None) for k, _ in _HEADER_FIELDS},
+        "lines": {it.id: {"name": it.item_name, **{k: getattr(it, k, None) for k, _ in _LINE_FIELDS}} for it in pr.items},
+    }
+
+
+def _pr_changes(before: dict, pr: P2PRequest) -> list[str]:
+    """Plain-words list of what an edit changed: header fields, lines added / removed / changed."""
+    out: list[str] = []
+    for k, label in _HEADER_FIELDS:
+        old, new = before["header"].get(k), getattr(pr, k, None)
+        if (old or None) != (new or None):
+            out.append(f"{label}: {_fmt(old)} -> {_fmt(new)}")
+    now = {it.id: it for it in pr.items}
+    for lid, old in before["lines"].items():
+        if lid not in now:
+            out.append(f"removed line {old['name']} x {_fmt(old['quantity'])}")
+    for it in pr.items:
+        old = before["lines"].get(it.id)
+        if old is None:
+            out.append(f"added line {it.item_name} x {_fmt(it.quantity)} {it.unit or ''}".rstrip())
+            continue
+        diffs = [f"{label} {_fmt(old[k])} -> {_fmt(getattr(it, k, None))}"
+                 for k, label in _LINE_FIELDS if (old[k] or None) != (getattr(it, k, None) or None)]
+        if old["name"] != it.item_name:
+            diffs.insert(0, f"item {old['name']} -> {it.item_name}")
+        if diffs:
+            out.append(f"line {it.item_name}: " + ", ".join(diffs))
+    return out
+
 
 @router.put("/{pr_id}", response_model=P2PRequestResponse)
 async def edit_p2p_request(
@@ -1008,6 +1058,7 @@ async def edit_p2p_request(
         for row in pr.items:  # a category-based requisition has no line buyers
             row.buyer_id = None
 
+    before = _pr_snapshot(pr)
     old_status = pr.status
     if old_status == "submitted":
         # Withdraw the live approval so the approvers' inbox doesn't keep the old version.
@@ -1038,11 +1089,14 @@ async def edit_p2p_request(
     pr_notify_people.sync_notify_users(db, pr, payload.notify_user_ids, user)
 
     who = user.name or user.email
+    changes = _pr_changes(before, pr)
+    changed = (" Changes: " + "; ".join(changes) + ".") if changes else " No field was changed."
     if draft:
         pr.status = "draft"
         _write_audit(db, pr.id, "edited", user, old_status=old_status, new_status="draft",
                      summary=f"{who} edited {pr.p2p_number} and saved it as a draft"
-                             + (" — its earlier approval was withdrawn." if old_status in ("submitted", "approved") else "."))
+                             + (" — its earlier approval was withdrawn." if old_status in ("submitted", "approved") else ".")
+                             + changed)
         db.commit()
         db.refresh(pr)
         return _to_response(db, pr, user=user, with_approval=True)
@@ -1052,7 +1106,8 @@ async def edit_p2p_request(
     pr_notify_people.send_pending(db, pr, requester or user)
     _write_audit(db, pr.id, "edited", user, old_status=old_status, new_status=pr.status,
                  summary=f"{who} edited {pr.p2p_number} and sent it for approval"
-                         + (" again — the earlier approval was withdrawn." if old_status in ("submitted", "approved") else "."))
+                         + (" again — the earlier approval was withdrawn." if old_status in ("submitted", "approved") else ".")
+                         + changed)
     if old_status == "draft":
         fire_rule(db, background_tasks, "p2p", "pr_create", "New Purchase Requisition",
                   f"PR '{pr.p2p_number}' was raised by {who} for {pr.project_label}.", "p2p_request", pr.id, user,
@@ -1322,7 +1377,7 @@ async def get_p2p_request_by_po(
         raise HTTPException(status_code=404, detail=f"Purchase order #{po_id} was not found or isn't linked to a requisition — it may have been deleted.")
     pr = _get_pr_or_404(db, po.p2p_request_id, user=user, read_only=True)
     _check_view_access(pr, user)
-    return _to_response(db, pr, user=user, with_approval=True)
+    return _with_line_tracker(db, pr, _to_response(db, pr, user=user, with_approval=True))
 
 
 @router.get("/{pr_id}", response_model=P2PRequestResponse)
@@ -1334,7 +1389,22 @@ async def get_p2p_request(
     pr = _get_pr_or_404(db, pr_id, user=user, read_only=True)
     _check_view_access(pr, user)
     include_po = _can_see_po_commercials(pr, user) and _sees_pr_feature(user, "purchase_order", "view")
-    return _to_response(db, pr, include_po=include_po, user=user, with_approval=True)
+    return _with_line_tracker(db, pr, _to_response(db, pr, include_po=include_po, user=user, with_approval=True))
+
+
+def _with_line_tracker(db: Session, pr: P2PRequest, resp):
+    """Each line's stage on the requisition page (owner, 2026-12-03): PO submitted / approved, pending from the
+    vendor, GRN done, quality check - once the PR is approved. Only stages, no prices."""
+    if pr.status in ("draft", "submitted", "returned", "rejected", "cancelled"):
+        return resp
+    from app.modules.p2p.line_progress import line_progress, tracker_label
+    lines = line_progress(db, pr)
+    for it in resp.items:
+        lp = lines.get(it.id)
+        if lp:
+            it.progress_state = lp.state
+            it.progress_label = tracker_label(lp)
+    return resp
 
 
 def _own_history(pr: P2PRequest) -> list:
@@ -2374,8 +2444,16 @@ async def upload_attachments(
 
     folder_path = build_sharepoint_folder_path(user.name or user.email or "", "p2p", pr.p2p_number)
 
+    # A line's file is stored under the item's name, keeping its extension (owner, 2026-12-03);
+    # SharePoint adds " (1)" etc. when the line already has a file of that name.
+    # Only the name: a typed line keeps its technical details in item_name after MANUAL_SEP.
+    line_name = next((it.item_name for it in pr.items if it.id == item_id), None) if item_id is not None else None
+    line_name = line_name.split(MANUAL_SEP, 1)[0] if line_name else None
     saved: list[P2PRequestAttachment] = []
     for f in files:
+        if line_name and line_name.strip():
+            ext = os.path.splitext(f.filename or "")[1]
+            f.filename = f"{line_name.strip()[:150]}{ext}"
         result = await upload_file_to_sharepoint(settings.SHAREPOINT_SITE_ID, folder_path, f)
         attachment = P2PRequestAttachment(
             p2p_request_id=pr.id,
@@ -2392,8 +2470,10 @@ async def upload_attachments(
         saved.append(attachment)
 
     if saved:
+        names = ", ".join(a.filename for a in saved[:5]) + (" …" if len(saved) > 5 else "")
+        where = f", line {line_name.strip()}" if line_name and line_name.strip() else ""
         _write_audit(db, pr.id, "attachment_added", user,
-                     summary=f"{user.name or user.email} uploaded {len(saved)} file(s) to {pr.p2p_number}.")
+                     summary=f"{user.name or user.email} uploaded {len(saved)} file(s) to {pr.p2p_number}{where}: {names}.")
         db.flush()
         for a in saved:
             db.refresh(a)

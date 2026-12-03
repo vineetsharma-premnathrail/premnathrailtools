@@ -173,6 +173,19 @@ class P2PPurchaseOrderResponse(BaseModel):
                     names = {u.id: (u.name or u.email) for u in db.query(User).filter(User.id.in_(ids)).all()}
                     obj.released_to_store_by_name = names.get(data.released_to_store_by_id)
                     obj.closed_by_name = names.get(data.closed_by_id)
+        # Where the goods go (owner, 2026-12-03): plant, ship-to store and its address, shown on the PO.
+        if not isinstance(data, BaseModel) and (getattr(data, "plant_branch_id", None) or getattr(data, "ship_to_location_id", None)):
+            from sqlalchemy.orm import object_session
+            db = object_session(data)
+            if db is not None:
+                from app.modules.organization.models.branch import Branch
+                from app.modules.p2p.rfq_handoff import plant_address
+                from app.modules.store.models.location import StoreLocation
+                plant = db.get(Branch, data.plant_branch_id) if data.plant_branch_id else None
+                loc = db.get(StoreLocation, data.ship_to_location_id) if data.ship_to_location_id else None
+                obj.plant_name = plant.name if plant is not None else None
+                obj.ship_to_location_name = loc.name if loc is not None else None
+                obj.ship_to_address = plant_address(db, data.plant_branch_id or (loc.branch_id if loc is not None else None), loc)
         return obj
 
     id: int
@@ -192,6 +205,9 @@ class P2PPurchaseOrderResponse(BaseModel):
     # ME21N / ME22N (2026-10-14).
     plant_branch_id: int | None = None
     ship_to_location_id: int | None = None
+    plant_name: str | None = None
+    ship_to_location_name: str | None = None
+    ship_to_address: str | None = None
     vendor_quotation_id: int | None = None
     # The RFQ this PO was uploaded on (several POs can come from one RFQ).
     rfq_id: int | None = None

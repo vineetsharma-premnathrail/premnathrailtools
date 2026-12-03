@@ -18,7 +18,7 @@ import MessageDialog from '@/components/erp/MessageDialog'
 import ClosePoDialog from '@/components/p2p/ClosePoDialog'
 import ReopenRequestDialog from '@/components/p2p/ReopenRequestDialog'
 import { HANDOFF_STATE_HEX } from '@/components/p2p/RfqHandoffPanel'
-import { fmtQty, isRejectedPo, poActionState } from '@/components/p2p/poAccounts'
+import { fmtQty, isRejectedPo, mayMoveToGrn, poActionState } from '@/components/p2p/poAccounts'
 
 const note: React.CSSProperties = { fontSize: 12.5, color: TEXT.muted, margin: 0 }
 const actionBtn = (busy: boolean, off: boolean, danger = false): React.CSSProperties => ({
@@ -34,7 +34,7 @@ export default function PoAccountsSection({ handoffId, handoffRef, poId, onChang
   onChanged: () => void
 }) {
   const { user } = useAuth()
-  const { can } = useCan()
+  const { can, canFeature } = useCan()
   const canEdit = can('p2p', 'purchase_orders', 'edit')
   const [h, setH] = useState<PoDeskHandoffDetail | null>(null)
   const [loadError, setLoadError] = useState('')
@@ -72,7 +72,7 @@ export default function PoAccountsSection({ handoffId, handoffRef, poId, onChang
   const iAskedReopen = !!reopenPending && ((reopenPending.requested_by_id != null && reopenPending.requested_by_id === user?.id)
     || (reopenPending.requested_by_id == null && !!user?.name && reopenPending.requested_by_name === user.name))
   const canAskReopen = canEdit && !withdrawn && !reopenPending && h.state !== 'closed'
-  const st = po ? poActionState(po, h, canEdit) : null
+  const st = po ? poActionState(po, h, canEdit, mayMoveToGrn(user, h, canFeature('p2p', 'purchase_requisitions', 'all_lines', 'edit'))) : null
   const livePos = h.purchase_orders.filter((p) => p.status !== 'cancelled')
   const entryHref = handoffRef ? `/dashboard/p2p/purchase-orders/sent/${handoffRef}` : null
 

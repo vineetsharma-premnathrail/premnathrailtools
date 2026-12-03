@@ -127,7 +127,7 @@ export default function SendToAccountsDialog({ rfq, onClose, onSent }: {
         {!preview && !loadError && <p style={{ fontSize: 13, color: SHEET.MUTED, margin: 0 }}>Loading the awarded vendors…</p>}
         {preview && deskUsers.length === 0 && (
           <div role="alert" style={{ padding: '10px 14px', marginBottom: 14, borderRadius: 10, background: '#fffbeb', border: '1px solid rgba(217,119,6,0.3)', color: '#92400e', fontSize: 13 }}>
-            Nobody is set up to receive this at Accounts. Ask the admin to pick them in Procurement › Settings (gear) › Purchase Orders › Accounts users, then send again.
+            Nobody is set up to receive this at Accounts. Ask the admin to tick 'Accounts: make the PO' for the Accounts role in Organization › Role &amp; Permissions › Procurement › Purchase Orders, then send again.
           </div>
         )}
         {preview && vendors.length === 0 && <p style={{ fontSize: 13, color: SHEET.MUTED, margin: 0 }}>No vendor has an award on this RFQ yet. Award the lines in Line quotes &amp; comparison first.</p>}
