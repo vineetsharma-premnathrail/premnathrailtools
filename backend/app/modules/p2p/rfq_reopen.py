@@ -356,11 +356,11 @@ def _live_pos_of_quotes(db: Session, rfq: RFQ, quotes: list[VendorQuotation]) ->
     qi_ids = [qi.id for vq in quotes for qi in vq.items]
     if qi_ids:
         from app.modules.p2p.models.purchase_order import P2PPurchaseOrderItem
-        rows = (db.query(P2PPurchaseOrder)
-                .join(P2PPurchaseOrderItem, P2PPurchaseOrderItem.purchase_order_id == P2PPurchaseOrder.id)
-                .filter(P2PPurchaseOrderItem.vendor_quotation_item_id.in_(qi_ids), P2PPurchaseOrder.status != "cancelled")
-                .distinct().all())
-        for po in rows:
+        # Ids first: Postgres can't DISTINCT a whole PO row (terms_pages is a JSON column).
+        ids = {i for (i,) in db.query(P2PPurchaseOrderItem.purchase_order_id)
+               .join(P2PPurchaseOrder, P2PPurchaseOrder.id == P2PPurchaseOrderItem.purchase_order_id)
+               .filter(P2PPurchaseOrderItem.vendor_quotation_item_id.in_(qi_ids), P2PPurchaseOrder.status != "cancelled").all()}
+        for po in (db.query(P2PPurchaseOrder).filter(P2PPurchaseOrder.id.in_(ids)).all() if ids else []):
             by_id[po.id] = po
     return [by_id[k] for k in sorted(by_id)]
 
