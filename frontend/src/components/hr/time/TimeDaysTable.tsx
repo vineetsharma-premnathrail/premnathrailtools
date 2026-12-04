@@ -32,7 +32,7 @@ export default function TimeDaysTable({ days, onClaim }: { days: TimeDay[]; onCl
           ) : shown.map((d) => (
             <tr key={d.date}>
               <td style={{ ...td, fontWeight: 600, color: TEXT.heading }}>{dmy(d.date)} <span style={{ color: TEXT.muted, fontWeight: 400 }}>{dow(d.date)}</span></td>
-              <td style={td}>{STATUS_LABELS[d.status || ''] || d.status || '—'}{d.day_kind !== 'working' && d.has_punches ? <span style={{ color: '#7C3AED' }}> · off-day work</span> : null}</td>
+              <td style={td}>{(d as TimeDay & { leave_pending?: boolean }).leave_pending ? 'Absent (leave pending)' : STATUS_LABELS[d.status || ''] || d.status || '—'}{d.day_kind !== 'working' && d.has_punches ? <span style={{ color: '#7C3AED' }}> · off-day work</span> : null}</td>
               <td style={td}>{d.check_in_time || '--'} – {d.check_out_time || '--'}{d.missing_check_out && <span style={{ color: '#b91c1c' }}> · no check-out</span>}</td>
               <td style={td}>{d.planned_minutes ? hhmm(d.planned_minutes) : '—'}</td>
               <td style={td}>{d.worked_minutes ? hhmm(d.worked_minutes) : '—'}{d.worked_minutes && !d.has_punches ? <span style={{ color: TEXT.muted }}> (assumed)</span> : null}</td>

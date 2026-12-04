@@ -39,7 +39,31 @@ def org(db):
     mgr = make_user(db, "shop.manager@premnathrail.com", branch_id=plant.id)
     emp = make_user(db, "fitter.one@premnathrail.com", branch_id=plant.id, reporting_manager_id=mgr.id)
     make_profile(db, emp, shift_id=shift.id, branch_id=plant.id, employee_code="E100")
+    make_punch_location(db, plant.id)
     return {"plant": plant, "shift": shift, "hr": hr, "mgr": mgr, "emp": emp}
+
+
+# Phone check-in / check-out is a GPS punch: a position inside the plant's
+# punch location (services/geo_punch.py).
+GPS = {"latitude": 28.6139, "longitude": 77.2090, "accuracy_m": 12}
+
+
+def make_punch_location(db, branch_id=None, name="Plant gate"):
+    from decimal import Decimal as _D
+
+    from app.modules.hr.models.masters import HrWorkSite
+
+    s = HrWorkSite(name=name, branch_id=branch_id, latitude=_D("28.6139000"), longitude=_D("77.2090000"), radius_m=200)
+    db.add(s)
+    db.commit()
+    return s
+
+
+def at_clock(monkeypatch, hh, mm):
+    from datetime import datetime as _dt
+
+    monkeypatch.setattr("app.modules.hr.routes.attendance.now_ist",
+                        lambda: _dt.combine(TODAY, time(hh, mm)).replace(tzinfo=IST))
 
 
 # ─────────────────────────── weekly offs / working days ───────────────────────────
@@ -178,34 +202,40 @@ class TestLateMarking:
 
 # ─────────────────────────── self check-in / out ───────────────────────────
 
-def test_self_check_in_and_out(client, db, org):
+def test_self_check_in_and_out(client, db, org, monkeypatch):
     emp = org["emp"]
     r = client.get(f"{A}/me/today", headers=hdr(emp))
     assert r.status_code == 200 and r.json()["can_check_in"] is True
     assert r.json()["shift"]["grace_minutes"] == 10
 
-    r = client.post(f"{A}/me/check-in", json={}, headers=hdr(emp))
+    r = client.post(f"{A}/me/check-in", json=GPS, headers=hdr(emp))
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["day"]["status"] == "present" and body["day"]["source"] == "self"
+    assert body["day"]["status"] == "present" and body["punch"]["status"] == "verified"
     assert body["can_check_in"] is False and body["can_check_out"] is True
     row = db.query(HrAttendance).filter_by(user_id=emp.id, attendance_date=TODAY).one()
     assert row.shift_id == org["shift"].id and row.marked_by_id == emp.id
 
-    r = client.post(f"{A}/me/check-in", json={}, headers=hdr(emp))
+    r = client.post(f"{A}/me/check-in", json=GPS, headers=hdr(emp))
     assert r.status_code == 400 and "already checked in" in r.json()["detail"]
 
-    r = client.post(f"{A}/me/check-out", json={"remarks": "Overtime"}, headers=hdr(emp))
+    at_clock(monkeypatch, 17, 45)
+    r = client.post(f"{A}/me/check-out", json={**GPS, "remarks": "Overtime"}, headers=hdr(emp))
     assert r.status_code == 200, r.text
     assert r.json()["can_check_out"] is False
-    r = client.post(f"{A}/me/check-out", json={}, headers=hdr(emp))
+    r = client.post(f"{A}/me/check-out", json=GPS, headers=hdr(emp))
     assert r.status_code == 400 and "already checked out" in r.json()["detail"]
+
+
+def test_check_in_without_location_is_refused(client, db, org):
+    r = client.post(f"{A}/me/check-in", json={}, headers=hdr(org["emp"]))
+    assert r.status_code == 422 and "location" in r.json()["detail"].lower()
 
 
 @needs_ist
 def test_self_check_in_after_grace_is_marked_late(client, db, org):
     """NOW is 09:20 IST, shift 09:00 + 10 min grace -> 10 minutes late."""
-    r = client.post(f"{A}/me/check-in", json={}, headers=hdr(org["emp"]))
+    r = client.post(f"{A}/me/check-in", json=GPS, headers=hdr(org["emp"]))
     assert r.status_code == 200, r.text
     assert r.json()["day"]["check_in_time"] == "09:20"
     assert r.json()["day"]["late_minutes"] == 10
@@ -222,17 +252,18 @@ def test_check_in_refused_on_full_day_leave(client, db, org):
     db.add(HrAttendance(user_id=org["emp"].id, attendance_date=TODAY, status="on_leave", source="leave",
                         remarks="CL leave LV-2026-0001"))
     db.commit()
-    r = client.post(f"{A}/me/check-in", json={}, headers=hdr(org["emp"]))
+    r = client.post(f"{A}/me/check-in", json=GPS, headers=hdr(org["emp"]))
     assert r.status_code == 400 and "approved leave" in r.json()["detail"]
 
 
-def test_check_in_on_weekly_off_is_annotated(client, db):
+def test_check_in_on_weekly_off_counts_as_worked(client, db):
     # Plant works only Mon & Tue, so Wednesday TODAY is a weekly off.
     plant = make_branch(db, "PX", "Mon, Tue")
+    make_punch_location(db, plant.id)
     u = make_user(db, "weekend.worker@premnathrail.com", branch_id=plant.id)
-    r = client.post(f"{A}/me/check-in", json={}, headers=hdr(u))
+    r = client.post(f"{A}/me/check-in", json=GPS, headers=hdr(u))
     assert r.status_code == 200, r.text
-    assert r.json()["day"]["remarks"] == "Worked on weekly off"
+    assert r.json()["day"]["status"] == "present" and r.json()["day"]["day_kind"] == "weekly_off"
 
 
 # ─────────────────────────── HR register ───────────────────────────

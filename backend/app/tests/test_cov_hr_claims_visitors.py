@@ -1,6 +1,8 @@
 """HR expense claims (draft -> submit -> approve/reject -> paid) and the
 visitor log (pre-register, reception check-in/out, cancel), plus the
 self-service vs HR-team access split for both."""
+from datetime import date
+
 import pytest
 
 from app.modules.hr.models.expense import HrExpenseClaim
@@ -28,115 +30,32 @@ def org(db):
     return {"plant": plant, "hr": hr, "mgr": mgr, "emp": emp}
 
 
-def new_claim(client, user, items=None, title="Site visit Delhi"):
-    items = items if items is not None else [
-        {"expense_date": PAST, "category": "local_conveyance", "amount": "350.00"},
-        {"expense_date": PAST, "category": "food", "amount": "150.50"},
-    ]
-    r = client.post(E, json={"title": title, "items": items}, headers=hdr(user))
-    assert r.status_code == 201, r.text
-    return r.json()
-
-
 # ─────────────────────────── expense claims ───────────────────────────
+# 2026-12-04 (owner): claims are no longer filed in the portal. Creating or
+# submitting one is refused with 410; old rows stay in the database.
 
-def test_claim_submit_approve_pay(client, db, org):
-    emp, mgr, hr = org["emp"], org["mgr"], org["hr"]
-    c = new_claim(client, emp)
-    assert c["status"] == "draft" and float(c["total_amount"]) == 500.50
-    assert c["claim_no"].startswith("EXP-")
-
-    r = client.post(f"{E}/{c['id']}/submit", headers=hdr(emp))
-    assert r.status_code == 200, r.text
-    assert r.json()["status"] == "submitted" and r.json()["approver_id"] == mgr.id
-
-    assert [x["id"] for x in client.get(f"{E}/approvals", headers=hdr(mgr)).json()] == [c["id"]]
-    r = client.post(f"{E}/{c['id']}/approve", json={}, headers=hdr(emp))
-    assert r.status_code == 403 and "your own" in r.json()["detail"]
-
-    # Paying before approval is refused.
-    r = client.post(f"{E}/{c['id']}/mark-paid", json={"payment_reference": "NEFT-1"}, headers=hdr(hr))
-    assert r.status_code == 409 and "approved first" in r.json()["detail"]
-
-    r = client.post(f"{E}/{c['id']}/approve", json={"remarks": "OK"}, headers=hdr(mgr))
-    assert r.status_code == 200 and r.json()["status"] == "approved"
-
-    r = client.post(f"{E}/{c['id']}/mark-paid", json={"payment_reference": "  NEFT-778  "}, headers=hdr(hr))
-    assert r.status_code == 200, r.text
-    db.expire_all()
-    claim = db.get(HrExpenseClaim, c["id"])
-    assert claim.status == "paid" and claim.payment_reference == "NEFT-778" and claim.paid_by_id == hr.id
-    assert claim.paid_on is not None
-
-    # Paid claims are locked.
-    r = client.patch(f"{E}/{c['id']}", json={"title": "Changed"}, headers=hdr(emp))
-    assert r.status_code == 409
-
-
-def test_claim_reject_needs_reason_then_resubmit(client, db, org):
-    emp, mgr = org["emp"], org["mgr"]
-    c = new_claim(client, emp)
-    client.post(f"{E}/{c['id']}/submit", headers=hdr(emp))
-    r = client.post(f"{E}/{c['id']}/reject", json={"remarks": ""}, headers=hdr(mgr))
-    assert r.status_code == 400
-    r = client.post(f"{E}/{c['id']}/reject", json={"remarks": "Split food bill"}, headers=hdr(mgr))
-    assert r.status_code == 200 and r.json()["status"] == "rejected"
-    assert client.patch(f"{E}/{c['id']}", json={"title": "Site visit Delhi (fixed)"}, headers=hdr(emp)).status_code == 200
-    r = client.post(f"{E}/{c['id']}/submit", headers=hdr(emp))
-    assert r.status_code == 200 and r.json()["status"] == "submitted"
-
-
-def test_claim_hr_cannot_pay_own_claim(client, db, org):
-    hr, mgr = org["hr"], org["mgr"]
-    hr.reporting_manager_id = mgr.id
-    db.commit()
-    c = new_claim(client, hr)
-    client.post(f"{E}/{c['id']}/submit", headers=hdr(hr))
-    client.post(f"{E}/{c['id']}/approve", json={}, headers=hdr(mgr))
-    r = client.post(f"{E}/{c['id']}/mark-paid", json={"payment_reference": "X"}, headers=hdr(hr))
-    assert r.status_code == 403
-
-
-def test_claim_submit_rules(client, db, org):
+def test_claim_create_and_submit_are_retired(client, db, org):
     emp = org["emp"]
-    empty = new_claim(client, emp, items=[])
-    r = client.post(f"{E}/{empty['id']}/submit", headers=hdr(emp))
-    assert r.status_code == 400 and "no expense lines" in r.json()["detail"]
+    r = client.post(E, json={"title": "Taxi", "items": [{"expense_date": PAST, "category": "local_conveyance",
+                                                         "amount": "200"}]}, headers=hdr(emp))
+    assert r.status_code == 410, r.text
+    assert "no longer filed in the portal" in r.json()["detail"]
+    assert db.query(HrExpenseClaim).count() == 0
 
-    big = new_claim(client, emp, items=[{"expense_date": PAST, "category": "lodging", "amount": "2400"}])
-    r = client.post(f"{E}/{big['id']}/submit", headers=hdr(emp))
-    assert r.status_code == 400 and "Receipts are required" in r.json()["detail"]
-
-    r = client.post(E, json={"title": "Future", "items": [{"expense_date": "2099-01-01", "category": "food", "amount": "10"}]},
-                    headers=hdr(emp))
-    assert r.status_code == 400 and "in the future" in r.json()["detail"]
-
-
-def test_claim_cancel_and_visibility(client, db, org):
-    emp, mgr = org["emp"], org["mgr"]
-    c = new_claim(client, emp)
-    client.post(f"{E}/{c['id']}/submit", headers=hdr(emp))
-    assert client.post(f"{E}/{c['id']}/cancel", json={}, headers=hdr(mgr)).status_code == 403
-    r = client.post(f"{E}/{c['id']}/cancel", json={"remarks": "Duplicate"}, headers=hdr(emp))
-    assert r.status_code == 200 and r.json()["status"] == "cancelled"
-    assert client.post(f"{E}/{c['id']}/approve", json={}, headers=hdr(mgr)).status_code == 409
+    old = HrExpenseClaim(claim_no="EXP-2025-0001", user_id=emp.id, title="Old claim", claim_date=date(2025, 1, 10),
+                         status="draft")
+    db.add(old)
+    db.commit()
+    r = client.post(f"{E}/{old.id}/submit", headers=hdr(emp))
+    assert r.status_code == 410, r.text
+    db.refresh(old)
+    assert old.status == "draft"
 
 
 def test_claim_hr_screens_need_hr_app(client, db, org):
     outsider = make_user(db, "p2p.buyer@premnathrail.com", apps=("p2p",))
     assert client.get(E, headers=hdr(outsider)).status_code == 403
     assert client.post(f"{E}/1/mark-paid", json={"payment_reference": "X"}, headers=hdr(outsider)).status_code == 403
-
-
-@pytest.mark.xfail(reason=SELF_SERVICE_BUG, strict=True)
-def test_employee_without_hr_app_can_submit_claim(client, db, org):
-    mgr = org["mgr"]
-    plain = make_user(db, "plain.claimer@premnathrail.com", apps=("store",), reporting_manager_id=mgr.id)
-    c = client.post(E, json={"title": "Taxi", "items": [{"expense_date": PAST, "category": "local_conveyance",
-                                                         "amount": "200"}]}, headers=hdr(plain))
-    assert c.status_code == 201, c.text
-    assert client.post(f"{E}/{c.json()['id']}/submit", headers=hdr(plain)).status_code == 200
-    assert client.get(f"{E}/mine", headers=hdr(plain)).status_code == 200
 
 
 # ─────────────────────────── visitors ───────────────────────────

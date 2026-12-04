@@ -496,3 +496,28 @@ export function historyChips(values: string[], current: string): Chip[] {
     edit: { start: 0, end: current.length, text: v, caret: v.length, expect: current },
   }))
 }
+
+// ---- Text case on leaving a field (owner, 2026-12-04, whole app) ----
+// One-line box  → Title Case: every word starts with a capital ("ramesh kumar" → "Ramesh Kumar").
+// Text area     → Sentence case: each sentence starts with a capital, tidy spaces around punctuation.
+// Only first letters are raised; nothing is ever lowered, so "ABC Pvt Ltd", "SS304", "iso 9001" keep their capitals.
+// Words with digits or symbols (codes, part numbers, e-mails, links) are left exactly as typed.
+
+const PLAIN_WORD = /^[a-z][\p{L}'’.\-]*$/u
+
+/** Title Case for a one-line field. Returns the same string when nothing needs to change. */
+export function toTitleCase(v: string): string {
+  if (!v || /@|:\/\/|www\./i.test(v)) return v
+  return v.replace(/\S+/g, (w) => (PLAIN_WORD.test(w) ? w[0].toUpperCase() + w.slice(1) : w))
+}
+
+/** Sentence case for a text area: capital at the start of each sentence / line, standalone "i" → "I", tidy spaces. */
+export function toSentenceCase(v: string): string {
+  if (!v) return v
+  return v
+    .replace(/[ \t]{2,}/g, ' ')                       // double spaces
+    .replace(/,(?=[A-Za-z])/g, ', ')                  // a space after a comma
+    .replace(/[ \t]+([,.;:!?])(?=\s|$)/g, '$1')       // no space before , . ; : ! ?
+    .replace(/(^|[.!?]\s+|\n\s*)([a-z])/g, (_m, pre: string, c: string) => pre + c.toUpperCase())
+    .replace(/(^|\s)i(?=\s|[,.;:!?']|$)/g, '$1I')
+}

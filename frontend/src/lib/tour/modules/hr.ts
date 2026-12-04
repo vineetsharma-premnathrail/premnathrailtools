@@ -2,7 +2,7 @@ import type { TourEntry } from '../registry'
 
 // Tour entries for the hr module's pages. Checked after the core list in
 // registry.ts, so a route already covered there keeps its existing tour.
-// ── hr-b: leave, attendance, holidays, approvals, assets, travel, claims, visitors ──
+// ── hr-b: leave, attendance, holidays, approvals, assets, travel, visitors ──
 
 // Several HR pages open their forms inline or in a dialog on the same URL, so
 // the route alone can't tell list and form apart — probing for the open
@@ -59,14 +59,6 @@ const HR_B_ENTRIES: TourEntry[] = [
   {
     pattern: /^\/dashboard\/hr\/me\/travel$/,
     load: () => hrHas('hr-travel-form-save') ? import('../configs/hrTravelForm') : import('../configs/hrMyTravel'),
-  },
-  {
-    pattern: /^\/dashboard\/hr\/(me\/claims|travel\/claims)\/[A-Za-z0-9_-]{19}$/,
-    load: () => hrHas('hr-claim-header-save') ? import('../configs/hrClaimHeaderForm') : import('../configs/hrClaimDetail'),
-  },
-  {
-    pattern: /^\/dashboard\/hr\/me\/claims$/,
-    load: () => hrHas('hr-claim-header-save') ? import('../configs/hrClaimHeaderForm') : import('../configs/hrMyClaims'),
   },
   {
     pattern: /^\/dashboard\/hr\/travel$/,

@@ -140,19 +140,15 @@ def test_transfer_with_new_manager_reroutes_pending_requests(client, db, world):
 
 # ── onboarding profile + cancel paths ───────────────────────────────────
 
-def test_joining_creates_onboarding_profile_and_cancel_removes_it(client, db, world):
+def test_joining_for_a_portal_account_without_hr_record_is_refused(client, db, world):
+    """Owner, 2026-12-04: a Microsoft account is never made an HR employee — no onboarding record is created for it."""
     w = world
     joiner = make_user(db, "fresh.joiner@premnathrail.com")
     r = client.post(f"{LC}/events", json={"event_type": "joining", "user_id": joiner.id}, headers=hdr(w["hr"]))
-    assert r.status_code == 200, r.text
-    p = _profile(db, joiner)
-    assert p.employment_status == "onboarding" and p.org_fields_locked is False
-    r = client.post(f"{LC}/events/{r.json()['id']}/cancel", json={"reason": "Offer declined"}, headers=hdr(w["hr"]))
-    assert r.status_code == 200, r.text
+    assert r.status_code == 400 and "not made an HR employee" in r.json()["detail"]
     assert _profile(db, joiner) is None
 
-
-def test_link_user_creates_onboarding_profile_and_completion_locks_it(client, db, world):
+def test_name_joining_completes_into_an_hr_record_without_login(client, db, world):
     w = world
     r = client.post(f"{LC}/events", json={"event_type": "joining", "candidate_name": "Late Joiner",
                                           "candidate_email": "late.joiner@premnathrail.com"}, headers=hdr(w["hr"]))
@@ -160,13 +156,14 @@ def test_link_user_creates_onboarding_profile_and_completion_locks_it(client, db
     ev = r.json()
     joiner = make_user(db, "late.joiner@premnathrail.com")
     r = client.post(f"{LC}/events/{ev['id']}/link-user", json={}, headers=hdr(w["hr"]))
-    assert r.status_code == 200, r.text
-    assert _profile(db, joiner).employment_status == "onboarding"
+    assert r.status_code == 410
     r = client.post(f"{LC}/events/{ev['id']}/complete", json={"employment_type": "permanent"}, headers=hdr(w["hr"]))
     assert r.status_code == 200, r.text
-    p = _profile(db, joiner)
-    assert p.employment_status == "active" and p.org_fields_locked is True
-
+    assert _profile(db, joiner) is None  # the account stays separate
+    db.expire_all()
+    from app.modules.hr.models.employee_profile import HrEmployeeProfile
+    p = db.query(HrEmployeeProfile).filter_by(full_name="Late Joiner").one()
+    assert p.user_id is None and p.employment_status == "active" and p.org_fields_locked is True
 
 def test_cancelled_exit_puts_probationer_back_on_probation(client, db, world):
     w = world

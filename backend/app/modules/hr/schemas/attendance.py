@@ -28,7 +28,14 @@ class HrAttendanceBulkPayload(BaseModel):
 
 
 class HrAttendanceCheckPayload(BaseModel):
+    """My HR check-in / check-out: the phone's position at that moment
+    (browser geolocation) — services/geo_punch.py checks it again."""
     remarks: str | None = Field(None, max_length=500)
+    latitude: float | None = None
+    longitude: float | None = None
+    accuracy_m: float | None = None
+    # Required when the phone is outside every punch location.
+    reason: str | None = Field(None, max_length=500)
 
 
 class HrAttendanceResponse(BaseModel):

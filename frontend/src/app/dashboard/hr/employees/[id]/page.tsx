@@ -16,8 +16,10 @@ import EmployeeLeaveTab from '@/components/hr/employee/EmployeeLeaveTab'
 import EmployeeAttendanceTab from '@/components/hr/employee/EmployeeAttendanceTab'
 import EmployeeAssetsTab from '@/components/hr/employee/EmployeeAssetsTab'
 import EmployeeAssignmentTab from '@/components/hr/employee/EmployeeAssignmentTab'
+import EmployeeHistorySection from '@/components/hr/employee/EmployeeHistorySection'
 import { extractErrorMessages } from '@/lib/validation'
-import { sectionStyle, ErrorBanner, Avatar, StatusPill, EMPLOYMENT_STATUS_LABELS, EMPLOYMENT_STATUS_HEX } from '@/components/hr/masters/masterUi'
+import { EmployeeHeaderPhoto } from '@/components/hr/employee/EmployeePhotoSlot'
+import { sectionStyle, ErrorBanner, StatusPill, EMPLOYMENT_STATUS_LABELS, EMPLOYMENT_STATUS_HEX } from '@/components/hr/masters/masterUi'
 import { useRecordId } from '@/lib/recordRef'
 import { useVisibility } from '@/lib/visibility'
 import { VisSection } from '@/lib/visibilityComponents'
@@ -91,7 +93,7 @@ export default function HrEmployeeDetailPage() {
       <VisSection vis={vis} k="detail_header">
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16, marginBottom: 18, flexWrap: 'wrap' }}>
         <div style={{ display: 'flex', gap: 14, alignItems: 'center', minWidth: 0 }}>
-          {emp && <Avatar name={emp.name} url={emp.profile_photo_url} id={emp.user_id ?? undefined} size={52} />}
+          {emp && <EmployeeHeaderPhoto owner={id > 0 ? { kind: 'user', id } : null} name={emp.name} fallbackUrl={emp.profile_photo_url} />}
           <div style={{ minWidth: 0 }}>
             <p style={{ fontSize: 11.5, fontWeight: 600, letterSpacing: '.05em', textTransform: 'uppercase', color: TEXT.muted, margin: '0 0 4px' }}>
               HR &amp; Administration · Employee
@@ -155,6 +157,7 @@ export default function HrEmployeeDetailPage() {
                 </div>
               )}
               <EmployeeProfileView p={emp} audience="hr" />
+              {!vis.preview && <EmployeeHistorySection profileId={emp.profile_id} reloadKey={emp.updated_at} />}
             </>
           )}
           {tab === 'assignment' && tabAllowed('assignment') && <EmployeeAssignmentTab userId={id} />}

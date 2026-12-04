@@ -22,15 +22,6 @@ const config: TourConfig = {
       why: 'Recording each career change as a dated event, instead of editing the profile directly, gives an audit trail of every change and makes sure the side tasks (IT, Admin, Store, Finance) actually happen.',
     },
     {
-      target: 'hr-lcn-subject-mode',
-      title: 'Is the joiner already in the portal?',
-      purpose: 'For a Joining only. Choose whether the new person already has a portal login.',
-      options: [
-        { value: 'Not in the portal yet', meaning: 'The usual case for a new hire. Enter their name now and link the portal user later, after IT creates the Microsoft account and they sign in once.' },
-        { value: 'Already has a portal account', meaning: 'A rehire, or someone whose Microsoft account already exists. Pick them from the list.' },
-      ],
-    },
-    {
       target: 'hr-lcn-candidate-name',
       title: 'Full name',
       purpose: 'The new joiner\'s name, used until the portal user is linked.',
@@ -51,8 +42,8 @@ const config: TourConfig = {
     {
       target: 'hr-lcn-employee',
       title: 'Employee',
-      purpose: 'The person this event is for. Required for every type except a Joining of someone not yet in the portal.',
-      whatToEnter: 'Type part of the name or email and pick from the list. Their current designation and department are shown beside it.',
+      purpose: 'The person this event is for — any HR employee record, including people without a portal login (factory, housekeeping, contract staff). Required for every type except a Joining of someone not yet in the portal.',
+      whatToEnter: 'Type part of the name or the Employee ID and pick from the list, shown as "Name (WF-00001)". Their department and plant are shown under the name. If the list is empty, add the employee in HR › Employees first.',
       required: true,
       after: 'For Transfer, Promotion and Exit, the "from" values (current department, designation, manager) are taken from this person\'s profile.',
     },

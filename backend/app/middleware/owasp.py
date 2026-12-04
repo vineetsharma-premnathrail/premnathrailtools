@@ -59,6 +59,10 @@ RATE_CONFIG = {
     "sso":     {"limit": 600, "window": 60},
     "delete":  {"limit": 10,  "window": 60},   # DELETE — max 10 deletes/min per IP
     "write":   {"limit": 40,  "window": 60},   # POST / PATCH
+    # Biometric machines (/iclock/*; a new machine needs HR approval in the route). 2-5
+    # machines share the office IP; after a network outage each re-sends its stored
+    # punches in a POST every few seconds, which the "write" limit would cut off.
+    "device":  {"limit": 600, "window": 60},
     "default": {"limit": 200, "window": 60},   # everything else (GET)
 }
 
@@ -307,6 +311,8 @@ def _rate_bucket(path: str, method: str) -> str:
     _AUTH_EXCLUDE = {"/api/v1/auth/me", "/api/v1/auth/logout", "/api/v1/auth/callback"}
     if path in SSO_PATHS:
         return "sso"
+    if path.startswith("/iclock/"):
+        return "device"
     if "/auth" in path and path not in _AUTH_EXCLUDE:
         return "auth"
     if method == "DELETE":
@@ -645,7 +651,7 @@ class OWASPMiddleware(BaseHTTPMiddleware):
             # Plain page reads (GET) over the limit are not an attack signal on
             # their own — the whole office shares one IP, and signed-out tabs
             # retrying must not get that IP banned for everyone.
-            _record_violation(ip, trusted=bucket in ("sso", "default"))
+            _record_violation(ip, trusted=bucket in ("sso", "default", "device"))
             cfg = RATE_CONFIG[bucket]
             return JSONResponse(
                 status_code=429,

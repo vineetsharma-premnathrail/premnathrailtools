@@ -9,11 +9,12 @@ import DateField from '@/components/erp/DateField'
 import SearchableSelect from '@/components/erp/SearchableSelect'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
 import { Banner, Pill, PortalModal, dmy, hint, localIso, tableWrap, td, th } from '@/components/hr/hcmUi'
+import { personLabel } from '@/components/hr/masters/masterUi'
 import { SheetColumns, SheetSection, SheetIcon, Optional, Req, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
 
 type Slice = {
   id: number; valid_from: string; valid_to: string | null; department_name: string | null; designation_name: string | null
-  grade_code: string | null; branch_name: string | null; cost_center_name: string | null; reporting_manager_name: string | null
+  grade_code: string | null; branch_name: string | null; cost_center_name: string | null; reporting_manager_name: string | null; reporting_manager_code?: string | null
   employment_type: string | null; source: string; reason: string | null; pending: boolean; current: boolean; created_by_name: string | null
 }
 type Opt = { value: string; label: string }
@@ -46,7 +47,7 @@ export default function EmployeeAssignmentTab({ userId }: { userId: number }) {
       setOpts({
         depts: lk.departments.map((d: { id: number; name: string }) => ({ value: String(d.id), label: d.name })),
         plants: lk.branches.map((b: { id: number; name: string }) => ({ value: String(b.id), label: b.name })),
-        people: lk.employees.filter((e: { user_id: number }) => e.user_id !== userId).map((e: { user_id: number; user_name: string }) => ({ value: String(e.user_id), label: e.user_name })),
+        people: lk.employees.filter((e: { user_id: number }) => e.user_id !== userId).map((e: { user_id: number; user_name: string; employee_code: string | null }) => ({ value: String(e.user_id), label: personLabel(e.user_name, e.employee_code) })),
         desigs: desigs.filter((d) => d.is_active).map((d) => ({ value: String(d.id), label: d.name })),
         grades: grades.filter((g) => g.is_active).map((g) => ({ value: String(g.id), label: `${g.code} — ${g.name}` })),
         ccs: (ccs as { id: number; code: string; name: string; status?: string }[]).filter((c) => (c.status || 'active') === 'active').map((c) => ({ value: String(c.id), label: `${c.code} — ${c.name}` })),
@@ -104,7 +105,7 @@ export default function EmployeeAssignmentTab({ userId }: { userId: number }) {
                 <td style={td}>{s.grade_code || '—'}</td>
                 <td style={td}>{s.branch_name || '—'}</td>
                 <td style={td}>{s.cost_center_name || '—'}</td>
-                <td style={td}>{s.reporting_manager_name || '—'}</td>
+                <td style={td}>{personLabel(s.reporting_manager_name, s.reporting_manager_code)}</td>
                 <td style={td} title={s.reason || ''}>{SOURCE_LABELS[s.source] || s.source}{s.created_by_name ? ` · ${s.created_by_name}` : ''}</td>
                 <td style={td}>{s.pending && canWithdraw && <button type="button" style={smallSecondaryBtnStyle} onClick={() => setWithdraw(s)}>Withdraw</button>}</td>
               </tr>

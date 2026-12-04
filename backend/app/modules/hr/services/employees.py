@@ -7,8 +7,11 @@ mirrored back onto User by employee_sync.apply_org_fields."""
 from __future__ import annotations
 
 from app.core.like import like_escape
+import re
+from datetime import date
+
 from fastapi import HTTPException
-from sqlalchemy import and_, func, or_, true
+from sqlalchemy import and_, false, func, or_, true
 from sqlalchemy.orm import Session, aliased
 
 from app.core.config import settings
@@ -54,7 +57,7 @@ def list_employees(
     designation_id: int | None, employment_status: str | None, employment_type: str | None,
     has_profile: bool | None, user_status: str, manager_id: int | None,
     sort: str, order: str, page: int, page_size: int, scope=None, worker_scope=None,
-    worker_type: str | None = None,
+    worker_type: str | None = None, department_name: str | None = None,
 ):
     """Every portal user left-joined with their HR profile, plus the people
     with no portal account (profile with user_id NULL) — one full outer join.
@@ -105,6 +108,11 @@ def list_employees(
             # Users without an HR profile still carry the legacy text department.
             cond = or_(cond, and_(P.id.is_(None), members_condition(dept)))
         q = q.filter(cond)
+    if department_name and department_name.strip():
+        # Each plant has its own department rows ("HR & Admin" of Unit 1 and of
+        # Unit 2); the list filter picks a name and matches it in every plant.
+        dept_ids = [d.id for d in db.query(Department.id).filter(func.lower(Department.name) == department_name.strip().lower()).all()]
+        q = q.filter(P.department_id.in_(dept_ids) if dept_ids else false())
     if branch_id:
         q = q.filter(branch_expr == branch_id)
     if designation_id:
@@ -189,9 +197,9 @@ HR_ONLY_PROFILE_FIELDS = ("notes", "org_fields_locked")
 
 # Dynamic workforce form fields copied straight from the profile.
 FORM_COLS = (
-    "worker_type", "contractor_name", "contractor_worker_id", "contractor_contact_person", "contractor_contact_phone",
+    "worker_type", "worker_type_other", "work_site_id", "contractor_name", "contractor_worker_id", "contractor_contact_person", "contractor_contact_phone",
     "contractor_agreement_ref", "contract_start_date", "contract_end_date", "portal_access", "work_email",
-    "attendance_policy", "weekly_off", "ot_eligible", "medical_fitness_date", "safety_induction_date",
+    "attendance_policy", "biometric_code", "weekly_off", "ot_eligible", "pf_applicable", "esic_applicable", "medical_fitness_date", "safety_induction_date",
     "exit_clearance_done", "is_draft", "probation_status", "contractor_verification", "portal_role_id",
     "safety_induction_status", "medical_clearance_status",
 )
@@ -252,6 +260,18 @@ def _form_fields(db: Session, profile: HrEmployeeProfile, user: User | None) -> 
     return data
 
 
+def _site_name(db: Session, site_id: int | None) -> str | None:
+    from app.modules.hr.models.masters import HrWorkSite
+
+    site = db.get(HrWorkSite, site_id) if site_id else None
+    return site.name if site else None
+
+
+def _work_id(db: Session, user_id: int) -> str | None:
+    """Work ID (employee code) of one user, for "Name (Work ID)" labels."""
+    return db.query(HrEmployeeProfile.employee_code).filter(HrEmployeeProfile.user_id == user_id).scalar()
+
+
 def build_profile_response(
     db: Session, user: User, profile: HrEmployeeProfile | None, *, include_hr_fields: bool = True,
 ) -> HrEmployeeProfileResponse:
@@ -264,6 +284,7 @@ def build_profile_response(
         "profile_photo_url": user.profile_photo_url, "office_location": user.office_location,
         "reporting_manager_id": user.reporting_manager_id,
         "reporting_manager_name": manager.name if manager else None,
+        "reporting_manager_code": _work_id(db, manager.id) if manager else None,
         "reporting_manager_email": manager.email if manager else None,
         "date_of_joining": user.date_of_joining,
         "user_department": user.department, "user_designation": user.designation,
@@ -301,6 +322,7 @@ def build_profile_response(
     if data.get("branch_id"):
         b = db.get(Branch, data["branch_id"])
         data["branch_name"] = b.name if b else None
+    data["work_site_name"] = _site_name(db, data.get("work_site_id"))
     return HrEmployeeProfileResponse(**data)
 
 
@@ -309,7 +331,9 @@ def build_worker_response(db: Session, profile: HrEmployeeProfile) -> HrEmployee
     data: dict = {
         "user_id": None, "has_profile": True, "has_login": False, "profile_id": profile.id,
         "name": profile.full_name or "—", "is_active": profile.employment_status != "exited",
-        "reporting_manager_id": profile.reporting_manager_id, "date_of_joining": profile.date_of_joining,
+        "first_name": profile.first_name, "middle_name": profile.middle_name, "last_name": profile.last_name,
+        "reporting_manager_id": profile.reporting_manager_id, "reporting_profile_id": profile.reporting_profile_id,
+        "date_of_joining": profile.date_of_joining,
         "lock_version": getattr(profile, "lock_version", None),
     }
     data.update(_form_fields(db, profile, None))
@@ -322,7 +346,14 @@ def build_worker_response(db: Session, profile: HrEmployeeProfile) -> HrEmployee
     if profile.reporting_manager_id:
         m = db.get(User, profile.reporting_manager_id)
         data["reporting_manager_name"] = m.name if m else None
+        data["reporting_manager_code"] = _work_id(db, m.id) if m else None
         data["reporting_manager_email"] = m.email if m else None
+    elif profile.reporting_profile_id:
+        # Supervisor without a portal login: named from their HR record.
+        sup = db.get(HrEmployeeProfile, profile.reporting_profile_id)
+        data["reporting_manager_name"] = (sup.full_name if sup else None)
+        data["reporting_manager_code"] = sup.employee_code if sup else None
+    data["work_site_name"] = _site_name(db, profile.work_site_id)
     if profile.department_id:
         d = db.get(Department, profile.department_id)
         data["department_name"] = d.name if d else None
@@ -344,6 +375,45 @@ def build_worker_response(db: Session, profile: HrEmployeeProfile) -> HrEmployee
 
 # ------------------------------------------------------------------ validation
 
+def sync_probation(profile: HrEmployeeProfile) -> None:
+    """Probation end date and confirmation date are one date (owner, 2026-12-04): once the end
+    date has come, the person is confirmed on it; a future end date keeps them on probation."""
+    end = profile.probation_end_date
+    if profile.probation_status not in ("on_probation", "confirmed") or not end:
+        return
+    profile.probation_status = "confirmed" if end <= date.today() else "on_probation"
+    profile.confirmation_date = end if profile.probation_status == "confirmed" else None
+
+
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def fill_exit_date(profile: HrEmployeeProfile) -> None:
+    """Status Exited with no Last Working Day: today is used (owner, 2026-12-04). A Lifecycle Exit event
+    of any type (resignation, termination, retirement, ...) fills the event's own date instead."""
+    if profile.employment_status == "exited" and not profile.date_of_exit:
+        profile.date_of_exit = date.today()
+
+
+def check_aadhaar_unique(db: Session, profile: HrEmployeeProfile) -> None:
+    """One Aadhaar number belongs to one person: a second record with it is refused, naming the first."""
+    number = (profile.aadhaar_number or "").replace(" ", "")
+    if not number:
+        return
+    q = db.query(HrEmployeeProfile).filter(HrEmployeeProfile.aadhaar_number == number)
+    if profile.id is not None:
+        q = q.filter(HrEmployeeProfile.id != profile.id)
+    other = q.first()
+    if other is not None:
+        who = other.full_name or (other.user.name if getattr(other, "user", None) else None) or f"record #{other.id}"
+        ref = f" (Employee ID {other.employee_code})" if other.employee_code else ""
+        raise HTTPException(
+            status_code=409,
+            detail=f"Aadhaar number XXXX XXXX {number[-4:]} is already on {who}{ref}. One Aadhaar belongs to one person - "
+                   "check the number, or open that record if it is the same person.",
+        )
+
+
 def check_code_unique(db: Session, code: str, own_profile_id: int | None) -> None:
     P = HrEmployeeProfile
     q = (
@@ -360,6 +430,49 @@ def check_code_unique(db: Session, code: str, own_profile_id: int | None) -> Non
             status_code=409,
             detail=f"Employee code '{code}' is already assigned to {who}. Each employee needs a unique code — check the code, or change {who}'s code first.",
         )
+
+
+def check_biometric_code_unique(db: Session, code: str, own_profile_id: int | None) -> None:
+    """One biometric machine User ID belongs to one person, or punches would land on the wrong employee."""
+    P = HrEmployeeProfile
+    q = db.query(P, User.name).outerjoin(User, User.id == P.user_id).filter(func.upper(P.biometric_code) == code.upper())
+    if own_profile_id:
+        q = q.filter(P.id != own_profile_id)
+    clash = q.first()
+    if clash:
+        who = clash[1] or clash[0].full_name or f"profile #{clash[0].id}"
+        ref = f" ({clash[0].employee_code})" if clash[0].employee_code else ""
+        raise HTTPException(
+            status_code=409,
+            detail=f"Biometric code '{code}' is already linked to {who}{ref}. One machine User ID can belong to one "
+                   f"employee only — check the User ID on the machine, or remove it from {who}'s record first.",
+        )
+
+def check_work_site(db: Session, site_id: int | None, branch_id: int | None) -> None:
+    """The work site must exist; one tied to a plant can't go with another plant."""
+    from app.modules.hr.models.masters import HrWorkSite
+
+    if not site_id:
+        return
+    site = db.get(HrWorkSite, site_id)
+    if site is None:
+        raise HTTPException(status_code=422, detail=f"Site #{site_id} does not exist. Pick the site from the list, or add it with the + button.")
+    if site.branch_id and branch_id and site.branch_id != branch_id:
+        raise HTTPException(status_code=422, detail=f"Site '{site.name}' belongs to another plant. Pick a site of the chosen plant, or change the plant first.")
+
+
+def resolve_supervisor(db: Session, profile: HrEmployeeProfile | None, supervisor_profile_id: int, name: str | None) -> HrEmployeeProfile:
+    """The supervisor picked from HR's own records: must exist, not be the person, not have exited."""
+    sup = db.get(HrEmployeeProfile, supervisor_profile_id)
+    if sup is None:
+        raise HTTPException(status_code=422, detail=f"Employee record #{supervisor_profile_id} does not exist. Pick the supervisor from the list.")
+    if profile is not None and sup.id == profile.id:
+        raise HTTPException(status_code=422, detail=f"{name or 'This person'} can't be their own supervisor. Pick the person they report to.")
+    if sup.employment_status == "exited" and (profile is None or profile.reporting_profile_id != sup.id):
+        who = sup.full_name or (sup.user.name if sup.user else None) or sup.employee_code
+        raise HTTPException(status_code=422, detail=f"{who} has exited. Pick a supervisor who still works here.")
+    return sup
+
 
 def validate_manager(db: Session, employee: User, manager_id: int, actor: User | None = None) -> User:
     """Reject self-management and reporting loops, explaining the chain. A non-admin `actor` can't name themself."""
@@ -417,6 +530,23 @@ def _check_ref(db: Session, model, ref_id: int | None, label: str, master_hint: 
         )
 
 
+def _check_department_plant(db: Session, department_id: int | None, branch_id: int | None) -> None:
+    """Department is picked within the plant: a department tied to one plant can't be given to someone at another.
+    Departments without a plant serve every plant."""
+    if not department_id or not branch_id:
+        return
+    d = db.get(Department, department_id)
+    if d is None or d.branch_id is None or d.branch_id == branch_id:
+        return
+    plant = db.get(Branch, branch_id)
+    own = db.get(Branch, d.branch_id)
+    raise HTTPException(
+        status_code=422,
+        detail=f"Department '{d.name}' belongs to plant '{own.name if own else d.branch_id}', not '{plant.name if plant else branch_id}'. "
+               "Pick a department of the chosen plant, or change the plant first.",
+    )
+
+
 def prefill_new_profile(db: Session, user: User, profile: HrEmployeeProfile) -> None:
     """Seed a brand-new profile from the legacy User fields so creating it
     never loses information the older modules already rely on."""
@@ -469,6 +599,9 @@ def upsert_profile(db: Session, target: User, payload: HrEmployeeProfileUpdate, 
         _check_ref(db, HrShift, data["shift_id"], "Shift", "HR > Masters > Shifts", True)
     if "branch_id" in data:
         _check_ref(db, Branch, data["branch_id"], "Plant", "Organization > Plants", False)
+    if "department_id" in data or "branch_id" in data:
+        _check_department_plant(db, data["department_id"] if "department_id" in data else (profile.department_id if profile else None),
+                                data["branch_id"] if "branch_id" in data else ((profile.branch_id if profile else None) or target.branch_id))
     if "cost_center_id" in data or ("branch_id" in data and profile is not None and profile.cost_center_id):
         from app.modules.hr.services.assignments import validate_cost_center
 
@@ -479,8 +612,14 @@ def upsert_profile(db: Session, target: User, payload: HrEmployeeProfileUpdate, 
 
     if data.get("employee_code"):
         check_code_unique(db, data["employee_code"], profile.id if profile else None)
+    if data.get("biometric_code"):
+        check_biometric_code_unique(db, data["biometric_code"], profile.id if profile else None)
+    if data.get("work_site_id") or ("branch_id" in data and profile is not None and profile.work_site_id):
+        check_work_site(db, data["work_site_id"] if "work_site_id" in data else profile.work_site_id,
+                        data["branch_id"] if "branch_id" in data else ((profile.branch_id if profile else None) or target.branch_id))
     if "worker_type" in data and data["worker_type"] is None:
-        raise HTTPException(status_code=422, detail="Worker type cannot be cleared. Pick Office staff, Factory / workshop or Contract labour.")
+        raise HTTPException(status_code=422, detail="Worker type cannot be cleared. Pick Office staff, Factory / workshop, Housekeeping, Pantry or Other.")
+    refuse_retired_worker_type(data, profile)
 
     for key in ("employment_status", "org_fields_locked"):
         if key in data and data[key] is None:
@@ -520,6 +659,9 @@ def upsert_profile(db: Session, target: User, payload: HrEmployeeProfileUpdate, 
             continue  # keep what prefill matched from the legacy User fields
         setattr(profile, k, v)
     profile.updated_by_id = actor.id
+    sync_probation(profile)
+    fill_exit_date(profile)
+    check_aadhaar_unique(db, profile)
 
     # --- cross-field date checks
     doj = target.date_of_joining
@@ -530,23 +672,11 @@ def upsert_profile(db: Session, target: User, payload: HrEmployeeProfileUpdate, 
                 status_code=422,
                 detail=f"{label} ({val.strftime('%d-%m-%Y')}) is before the date of joining ({doj.strftime('%d-%m-%Y')}). Fix one of the two dates.",
             )
-    if profile.employment_status == "exited" and not profile.date_of_exit:
-        raise HTTPException(
-            status_code=422,
-            detail="Employment status 'Exited' needs a Date of Exit. Enter the last working day, or run a proper exit from HR > Lifecycle > New > Exit.",
-        )
     finalize_record(db, profile, target.name, target, enforce=enforce)
 
     db.flush()
     apply_org_fields(db, target, profile)
     return profile
-
-
-def next_workforce_id(db: Session) -> str:
-    """Next free WF-00001-style Workforce ID."""
-    codes = db.query(HrEmployeeProfile.employee_code).filter(HrEmployeeProfile.employee_code.like("WF-%")).all()
-    nums = [int(c[3:]) for (c,) in codes if c and c[3:].isdigit()]
-    return f"WF-{(max(nums) + 1 if nums else 1):05d}"
 
 
 def _enforce_required(profile: HrEmployeeProfile | None, user: User | None) -> bool:
@@ -569,8 +699,7 @@ def finalize_record(db: Session, profile: HrEmployeeProfile, name: str | None, u
     who = name or "this person"
     if not profile.worker_type:
         profile.worker_type = "office"  # column default only lands at INSERT, after these checks
-    if not profile.employee_code:
-        profile.employee_code = next_workforce_id(db)
+    # Employee ID is typed by HR (owner, 2026-12-04) — no automatic number; the rules make it required.
     if profile.contract_start_date and profile.contract_end_date and profile.contract_end_date < profile.contract_start_date:
         raise HTTPException(
             status_code=422,
@@ -610,19 +739,30 @@ def get_worker(db: Session, profile_id: int) -> HrEmployeeProfile:
     return profile
 
 
+NO_ACCOUNT_LINK = "HR employee records are not linked to Microsoft (portal) accounts any more. Add the person with HR > Employees > Add Employee; their portal login, if any, stays separate."
+
+
+def refuse_retired_worker_type(data: dict, profile: HrEmployeeProfile | None) -> None:
+    """Contract labour is no longer a category (owner, 2026-12-04: no labour through contractors). An older record
+    may keep it, but no record is newly put in it."""
+    from app.modules.hr.services import workforce_rules as rules
+    wt = data.get("worker_type")
+    if wt and wt not in rules.FORM_WORKER_TYPES and (profile is None or profile.worker_type != wt):
+        label = rules.WORKER_TYPES.get(wt, wt)
+        raise HTTPException(status_code=422, detail=f"Worker category '{label}' is no longer used. Pick one of: "
+                                                    + ", ".join(rules.FORM_WORKER_TYPES.values()) + ".")
+
+
 def upsert_worker(db: Session, profile: HrEmployeeProfile | None, payload, actor: User) -> HrEmployeeProfile:
     """Create (profile None) or partially update an employee with no portal
     account. Does not commit. Unlike account holders, exits are recorded
     here directly — there is no account to deactivate or approvals to hand over."""
     data = payload.model_dump(exclude_unset=True)
-    link_user_id = data.pop("link_user_id", None)
-    if link_user_id:
-        # Linking to an existing account: its email is the work email.
-        account = db.get(User, link_user_id)
-        if account is None:
-            raise HTTPException(status_code=422, detail=f"User #{link_user_id} doesn't exist — pick the account from the list.")
-        data["portal_access"] = True
-        data["work_email"] = account.email
+    # HR records are never linked to / provisioned as Microsoft accounts (owner, 2026-12-04).
+    if data.pop("link_user_id", None):
+        raise HTTPException(status_code=422, detail=NO_ACCOUNT_LINK)
+    data.pop("portal_role_id", None)
+    data["portal_access"] = False
     is_new = profile is None
     enforce = _enforce_required(profile, None)
     name = data.get("full_name") or (profile.full_name if profile else None)
@@ -632,7 +772,12 @@ def upsert_worker(db: Session, profile: HrEmployeeProfile | None, payload, actor
     for key in ("employment_status", "org_fields_locked", "worker_type"):
         if key in data and data[key] is None:
             raise HTTPException(status_code=422, detail=f"{key.replace('_', ' ').capitalize()} cannot be cleared. Pick a value.")
+    refuse_retired_worker_type(data, profile)
 
+    if "reporting_profile_id" in data:
+        # Picked from HR's own records; its login (if any) is the account approvals go to.
+        sup_id = data["reporting_profile_id"]
+        data["reporting_manager_id"] = resolve_supervisor(db, profile, sup_id, name).user_id if sup_id else None
     if data.get("reporting_manager_id"):
         m = db.get(User, data["reporting_manager_id"])
         if not m:
@@ -653,6 +798,9 @@ def upsert_worker(db: Session, profile: HrEmployeeProfile | None, payload, actor
         _check_ref(db, HrShift, data["shift_id"], "Shift", "HR > Masters > Shifts", True)
     if "branch_id" in data:
         _check_ref(db, Branch, data["branch_id"], "Plant", "Organization > Plants", False)
+    if "department_id" in data or "branch_id" in data:
+        _check_department_plant(db, data["department_id"] if "department_id" in data else (profile.department_id if profile else None),
+                                data["branch_id"] if "branch_id" in data else (profile.branch_id if profile else None))
     if "cost_center_id" in data or ("branch_id" in data and profile is not None and profile.cost_center_id):
         from app.modules.hr.services.assignments import validate_cost_center
 
@@ -662,15 +810,26 @@ def upsert_worker(db: Session, profile: HrEmployeeProfile | None, payload, actor
             validate_cost_center(db, cc_id, plant)
     if data.get("employee_code"):
         check_code_unique(db, data["employee_code"], profile.id if profile else None)
+    if data.get("biometric_code"):
+        check_biometric_code_unique(db, data["biometric_code"], profile.id if profile else None)
+    if data.get("work_site_id") or ("branch_id" in data and profile is not None and profile.work_site_id):
+        check_work_site(db, data["work_site_id"] if "work_site_id" in data else profile.work_site_id,
+                        data["branch_id"] if "branch_id" in data else (profile.branch_id if profile else None))
 
     if is_new:
         profile = HrEmployeeProfile(user_id=None, created_by_id=actor.id, employment_status="active", org_fields_locked=True)
         db.add(profile)
     for k, v in data.items():
         setattr(profile, k, v)
-    if not profile.portal_access:
-        profile.work_email = None
+    # Work email is a contact field for HR-only records too (owner, 2026-12-04); it never creates a login.
+    if profile.work_email:
+        profile.work_email = profile.work_email.strip().lower()
+        if not EMAIL_RE.match(profile.work_email):
+            raise HTTPException(status_code=422, detail=f"'{profile.work_email}' is not a valid email address. Enter it like name@premnathrail.com, or leave Work Email blank.")
     profile.updated_by_id = actor.id
+    sync_probation(profile)
+    fill_exit_date(profile)
+    check_aadhaar_unique(db, profile)
 
     doj = profile.date_of_joining
     for field, label in (("probation_end_date", "Probation end date"), ("confirmation_date", "Confirmation date"), ("date_of_exit", "Date of exit")):
@@ -699,7 +858,7 @@ def upsert_worker(db: Session, profile: HrEmployeeProfile | None, payload, actor
 def directory_entries(db: Session, search: str | None = None, department: str | None = None) -> list[HrDirectoryEntry]:
     P = HrEmployeeProfile
     rows = (
-        db.query(User, func.coalesce(HrDesignation.name, User.designation), func.coalesce(Department.name, User.department), Branch.name)
+        db.query(User, func.coalesce(HrDesignation.name, User.designation), func.coalesce(Department.name, User.department), Branch.name, P.employee_code)
         .outerjoin(P, P.user_id == User.id)
         .outerjoin(Department, Department.id == P.department_id)
         .outerjoin(HrDesignation, HrDesignation.id == P.designation_id)
@@ -708,13 +867,13 @@ def directory_entries(db: Session, search: str | None = None, department: str | 
     )
     if search and search.strip():
         like = f"%{like_escape(search.strip())}%"
-        rows = rows.filter(or_(User.name.ilike(like, escape="\\"), HrDesignation.name.ilike(like, escape="\\"), User.designation.ilike(like, escape="\\"), Department.name.ilike(like, escape="\\"), User.department.ilike(like, escape="\\")))
+        rows = rows.filter(or_(User.name.ilike(like, escape="\\"), P.employee_code.ilike(like, escape="\\"), HrDesignation.name.ilike(like, escape="\\"), User.designation.ilike(like, escape="\\"), Department.name.ilike(like, escape="\\"), User.department.ilike(like, escape="\\")))
     if department and department.strip():
         rows = rows.filter(func.lower(func.coalesce(Department.name, User.department)) == department.strip().lower())
     return [
-        HrDirectoryEntry(id=u.id, name=u.name, designation=desig, department=dept, branch=branch,
+        HrDirectoryEntry(id=u.id, name=u.name, employee_code=code, designation=desig, department=dept, branch=branch,
                          manager_id=u.reporting_manager_id, profile_photo_url=u.profile_photo_url)
-        for u, desig, dept, branch in rows.order_by(func.lower(User.name)).all()
+        for u, desig, dept, branch, code in rows.order_by(func.lower(User.name)).all()
     ]
 
 

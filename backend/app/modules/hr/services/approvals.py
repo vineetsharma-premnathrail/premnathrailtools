@@ -49,13 +49,15 @@ REGULARIZATION_KEY = "hr.attendance_regularisation"
 TRAVEL_KEY = "hr.travel"
 EXPENSE_KEY = "hr.expense"
 OVERTIME_KEY = "hr.overtime"
-HR_KEYS = (LEAVE_KEY, REGULARIZATION_KEY, TRAVEL_KEY, EXPENSE_KEY, OVERTIME_KEY)
+GEO_PUNCH_KEY = "hr.geo_punch"  # phone punch outside every punch location (routes/punches.py)
+HR_KEYS = (LEAVE_KEY, REGULARIZATION_KEY, TRAVEL_KEY, EXPENSE_KEY, OVERTIME_KEY, GEO_PUNCH_KEY)
 
 LEAVE_ENTITY = "hr_leave_request"
 REGULARIZATION_ENTITY = "hr_attendance_regularization"
 TRAVEL_ENTITY = "hr_travel_request"
 EXPENSE_ENTITY = "hr_expense_claim"
 OVERTIME_ENTITY = "hr_overtime"
+GEO_PUNCH_ENTITY = "hr_punch"
 
 # Holders of this grant could decide any HR request before the engine existed
 # (access.can_decide); they stay co-approvers of the default stage.

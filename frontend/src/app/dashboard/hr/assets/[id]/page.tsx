@@ -4,9 +4,9 @@ import { useCallback, useEffect, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { useRequireApp } from '@/hooks/useAuth'
 import { useCan } from '@/lib/permissions'
-import { hrApi, usersApi } from '@/lib/api'
+import { hrApi } from '@/lib/api'
 import { extractErrorMessages } from '@/lib/validation'
-import type { HrAsset, HrBranchLookup, DirectoryUser } from '@/types'
+import type { HrAsset, HrBranchLookup, HrLookupUser } from '@/types'
 import HrNav from '@/components/hr/HrNav'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
 import PromptDialog from '@/components/erp/PromptDialog'
@@ -19,6 +19,7 @@ import {
   thStyle, tdStyle, fmtDate, fmtINR, fmtDateTime,
 } from '@/components/hr/admin/adminUi'
 import { TEXT } from '@/lib/theme'
+import { personLabel } from '@/components/hr/masters/masterUi'
 import { useRecordId } from '@/lib/recordRef'
 import InvalidRecordLink from '@/components/erp/InvalidRecordLink'
 
@@ -41,7 +42,7 @@ export default function HrAssetDetailPage() {
   const [error, setError] = useState<string[]>([])
   const [notice, setNotice] = useState('')
   const [branches, setBranches] = useState<HrBranchLookup[]>([])
-  const [people, setPeople] = useState<DirectoryUser[]>([])
+  const [people, setPeople] = useState<HrLookupUser[]>([])
 
   const [editOpen, setEditOpen] = useState(false)
   const [issueOpen, setIssueOpen] = useState(false)
@@ -63,7 +64,7 @@ export default function HrAssetDetailPage() {
     if (!isAuthorized) return
     load()
     hrApi.branchLookup().then(setBranches).catch(() => setBranches([]))
-    usersApi.directory().then(setPeople).catch(() => setPeople([]))
+    hrApi.getLookups().then((lk) => setPeople(lk.users)).catch(() => setPeople([]))
   }, [isAuthorized, load])
 
   const done = (a: HrAsset, msg: string) => {
@@ -146,7 +147,7 @@ export default function HrAssetDetailPage() {
               <DetailSummary
                 title={asset.name}
                 text={asset.status === 'issued'
-                  ? <>With <b>{asset.current_holder_name}</b> since {fmtDate(asset.issued_on)}{asset.expected_return_on ? `, due back ${fmtDate(asset.expected_return_on)}` : ''}.</>
+                  ? <>With <b>{personLabel(asset.current_holder_name, asset.current_holder_code)}</b> since {fmtDate(asset.issued_on)}{asset.expected_return_on ? `, due back ${fmtDate(asset.expected_return_on)}` : ''}.</>
                   : asset.status === 'in_stock' ? 'In stock and available to issue.' : `Not available to issue while ${STATUS_LABELS[asset.status]?.toLowerCase()}.`}
                 meta={<>
                   <Pill hex={STATUS_HEX[asset.status] || '#64748B'} label={STATUS_LABELS[asset.status] || asset.status} />
@@ -201,7 +202,7 @@ export default function HrAssetDetailPage() {
                   <EmptyRow colSpan={8} text="Never issued yet — use Issue to employee above." />
                 ) : asset.assignments.map((r) => (
                   <tr key={r.id}>
-                    <td style={{ ...tdStyle, fontWeight: 600 }}>{r.user_name || `User #${r.user_id}`}</td>
+                    <td style={{ ...tdStyle, fontWeight: 600 }}>{personLabel(r.user_name, r.employee_code, `User #${r.user_id}`)}</td>
                     <td style={tdStyle}>{fmtDate(r.issued_on)}</td>
                     <td style={tdStyle}>{r.issued_by_name || '—'}</td>
                     <td style={tdStyle}>{fmtDate(r.expected_return_on)}</td>

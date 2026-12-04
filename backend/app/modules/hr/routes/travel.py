@@ -5,30 +5,37 @@ central approval engine (hr.travel — default: the requester's reporting
 manager plus HR approvers; see services/approvals.py). `approver_id` still
 records the manager at submission. Nobody decides their own request."""
 from app.core.like import like_escape
-from datetime import date, datetime, timezone
+from datetime import date, datetime, time, timezone
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi.responses import Response
 from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 
 from app.core.audit import record_audit
+from app.core.config import settings
+from app.core.file_headers import file_headers
 from app.core.permissions import require_feature_action
 from app.core.data_scope import apply_scope
 from app.modules.hr.services import approvals as hr_approvals
 from app.core.sequential_id import next_sequential_id
 from app.db.session import get_db
-from app.modules.hr.models.travel import HrTravelRequest, TRAVEL_MODES, TRAVEL_STATUSES
+from app.modules.hr.models.travel import HrTravelAttachment, HrTravelRequest, TRAVEL_DOC_TYPES, TRAVEL_MODES, TRAVEL_STATUSES
 from app.modules.hr.services.calendar import today_ist
 from app.modules.hr.schemas.travel import (
-    HrTravelRequestCreate, HrTravelRequestUpdate, HrTravelRequestDecisionPayload, HrTravelRequestResponse,
+    HrTravelAttachmentResponse, HrTravelRequestCreate, HrTravelRequestUpdate, HrTravelRequestDecisionPayload,
+    HrTravelRequestResponse,
 )
 from app.modules.hr.services.access import (
     can_decide, can_hr, ensure_can_decide, is_hr_for, require_hr_tab, require_me_create, require_me_edit, require_me_view,
 )
-from app.modules.hr.services.admin_common import users_by_id, display_name, require_choice
+from app.modules.hr.services.admin_common import (
+    users_by_id, display_name, employee_codes, user_ids_matching, require_choice, require_sharepoint,
+)
 from app.modules.main.models.user import User
 from app.modules.main.routes.auth import get_current_user
 from app.utils.notifications import notify_user
+from app.utils.sharepoint import delete_file_from_sharepoint, download_file_content, upload_file_to_sharepoint
 
 router = APIRouter(prefix="/hr/travel", tags=["HR"])
 
@@ -42,6 +49,49 @@ require_complete_trip = require_feature_action("hr", "travel", "complete_trip", 
 
 def _route(tr: HrTravelRequest) -> str:
     return f"{tr.from_city} → {tr.to_city}"
+
+
+def _when(d: date | None, t: time | None) -> str:
+    """'05-12-2026 09:30' (time only when given)."""
+    if not d:
+        return ""
+    return f"{d:%d-%m-%Y}" + (f" {t:%H:%M}" if t else "")
+
+
+MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
+MAX_FILES_PER_UPLOAD = 10
+ATTACHABLE_STATUSES = ("pending", "approved", "completed")
+DOC_TYPE_LABELS = {"ticket": "Ticket", "booking": "Booking", "approval_letter": "Approval letter",
+                   "itinerary": "Itinerary", "visa": "Visa / permit", "other": "Other"}
+
+
+def _can_attach(viewer: User, tr: HrTravelRequest) -> bool:
+    """The traveller (self-service edit) or the HR travel team may add files
+    while the request is pending, approved or completed."""
+    if tr.status not in ATTACHABLE_STATUSES:
+        return False
+    if tr.user_id == viewer.id:
+        return can_hr(viewer, "me", "edit")
+    return is_hr_for(viewer, ("travel",))
+
+
+def _attachments_by_request(db: Session, viewer: User, rows: list[HrTravelRequest]) -> dict[int, list[HrTravelAttachmentResponse]]:
+    ids = [r.id for r in rows]
+    if not ids:
+        return {}
+    files = (
+        db.query(HrTravelAttachment).filter(HrTravelAttachment.travel_request_id.in_(ids))
+        .order_by(HrTravelAttachment.id.asc()).all()
+    )
+    names = users_by_id(db, [f.uploaded_by_id for f in files])
+    status = {r.id: r.status for r in rows}
+    out: dict[int, list[HrTravelAttachmentResponse]] = {}
+    for f in files:
+        a = HrTravelAttachmentResponse.model_validate(f)
+        a.uploaded_by_name = display_name(names.get(f.uploaded_by_id))
+        a.can_delete = f.uploaded_by_id == viewer.id and status.get(f.travel_request_id) == "pending"
+        out.setdefault(f.travel_request_id, []).append(a)
+    return out
 
 
 def _can_cancel(user: User, tr: HrTravelRequest) -> bool:
@@ -66,11 +116,16 @@ def _can_decide(db: Session, viewer: User, r: HrTravelRequest, areqs: dict) -> b
 def _to_responses(db: Session, viewer: User, rows: list[HrTravelRequest]) -> list[HrTravelRequestResponse]:
     users = users_by_id(db, [x for r in rows for x in (r.user_id, r.approver_id, r.decided_by_id)])
     areqs = hr_approvals.latest_by_entity(db, ENTITY, [r.id for r in rows])
+    codes = employee_codes(db, [r.user_id for r in rows])
+    files = _attachments_by_request(db, viewer, rows)
     out = []
     for r in rows:
         resp = HrTravelRequestResponse.model_validate(r)
+        resp.attachments = files.get(r.id, [])
+        resp.can_attach = _can_attach(viewer, r)
         u = users.get(r.user_id)
         resp.user_name = display_name(u)
+        resp.employee_code = codes.get(r.user_id)
         resp.user_email = u.email if u else None
         resp.user_department = u.department if u else None
         resp.approver_name = display_name(users.get(r.approver_id))
@@ -109,12 +164,21 @@ def _ensure_can_view(db: Session, user: User, tr: HrTravelRequest) -> None:
     )
 
 
-def _validate(travel_mode: str | None, depart: date | None, ret: date | None) -> None:
+def _validate(travel_mode: str | None, depart: date | None, ret: date | None,
+              depart_time: time | None = None, return_time: time | None = None) -> None:
     require_choice(travel_mode, TRAVEL_MODES, "travel mode")
     if depart and ret and ret < depart:
         raise HTTPException(
             status_code=400,
             detail=f"Return date ({ret:%d-%m-%Y}) is before the departure date ({depart:%d-%m-%Y}). Pick a return date on or after departure.",
+        )
+    if return_time and not ret:
+        raise HTTPException(status_code=400, detail="A return time was entered without a return date. Enter the return date too, or clear the return time.")
+    if depart and ret and ret == depart and depart_time and return_time and return_time <= depart_time:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Return time ({return_time:%H:%M}) is not after the departure time ({depart_time:%H:%M}) on the same day. "
+                   "Correct the times, or change the return date.",
         )
 
 
@@ -129,14 +193,16 @@ def _submit_for_approval(db: Session, tr: HrTravelRequest, requester: User, back
     the exact reason when nobody can approve."""
     hr_approvals.submit(
         db, hr_approvals.TRAVEL_KEY, entity_id=tr.id, requester=requester,
-        title=f"Travel {_route(tr)} — {display_name(requester)}, {tr.depart_date:%d-%m-%Y}", reference=tr.request_no,
+        title=f"Travel {_route(tr)} — {display_name(requester)}, {_when(tr.depart_date, tr.depart_time)}"
+              + (f" to {_when(tr.return_date, tr.return_time)}" if tr.return_date else ""),
+        reference=tr.request_no,
         amount=float(tr.estimated_cost) if tr.estimated_cost is not None else None,
         context={"advance_required": float(tr.advance_required or 0), "travel_mode": tr.travel_mode},
     )
     from app.modules.hr.services import role_events
     role_events.fire(
         db, background_tasks, "travel_submitted", title=f"Travel request waiting for approval — {tr.request_no}",
-        message=(f"{display_name(requester)}: {_route(tr)}, from {tr.depart_date:%d-%m-%Y}"
+        message=(f"{display_name(requester)}: {_route(tr)}, from {_when(tr.depart_date, tr.depart_time)}"
                  + (f", estimated ₹{float(tr.estimated_cost):,.0f}" if tr.estimated_cost is not None else "")
                  + ". Approve or reject it under HR › Approvals."),
         entity_type=ENTITY, entity_id=tr.id, actor=requester, can_open=role_events.employee_opener(db, requester),
@@ -190,11 +256,11 @@ async def create_travel_request(
     user: User = Depends(require_me_create),
     background_tasks: BackgroundTasks = None,
 ):
-    _validate(payload.travel_mode, payload.depart_date, payload.return_date)
+    _validate(payload.travel_mode, payload.depart_date, payload.return_date, payload.depart_time, payload.return_time)
     if payload.from_city.strip().lower() == payload.to_city.strip().lower():
         raise HTTPException(
             status_code=400,
-            detail=f"From and To city are both '{payload.to_city}'. Enter the city you are travelling to — local conveyance goes directly on an expense claim.",
+            detail=f"From and To city are both '{payload.to_city}'. Enter the city you are travelling to — local trips within one city don't need a travel request.",
         )
     tr = HrTravelRequest(
         request_no=next_sequential_id(db, prefix=f"TR-{date.today().year}-", column=HrTravelRequest.request_no),
@@ -238,7 +304,7 @@ async def list_travel_requests(
         q = q.filter(HrTravelRequest.depart_date <= date_to)
     if search and search.strip():
         term = f"%{like_escape(search.strip())}%"
-        uids = [u.id for u in db.query(User.id).filter(or_(User.name.ilike(term, escape="\\"), User.email.ilike(term, escape="\\"))).all()]
+        uids = user_ids_matching(db, term)
         conds = [
             HrTravelRequest.request_no.ilike(term, escape="\\"), HrTravelRequest.from_city.ilike(term, escape="\\"),
             HrTravelRequest.to_city.ilike(term, escape="\\"), HrTravelRequest.purpose.ilike(term, escape="\\"),
@@ -294,7 +360,8 @@ async def update_travel_request(
     for required in ("purpose", "from_city", "to_city", "depart_date", "travel_mode"):
         if required in data and data[required] in (None, ""):
             raise HTTPException(status_code=400, detail=f"{required.replace('_', ' ').capitalize()} cannot be blank on a travel request.")
-    _validate(data.get("travel_mode"), data.get("depart_date", tr.depart_date), data.get("return_date", tr.return_date))
+    _validate(data.get("travel_mode"), data.get("depart_date", tr.depart_date), data.get("return_date", tr.return_date),
+              data.get("depart_time", tr.depart_time), data.get("return_time", tr.return_time))
     for k, v in data.items():
         setattr(tr, k, v.strip() if isinstance(v, str) and k in ("from_city", "to_city") else v)
     db.commit()
@@ -360,7 +427,7 @@ def _on_travel_decided(db: Session, areq, outcome: str, actor: User) -> None:
 
 hr_approvals.register_hr_type(
     hr_approvals.TRAVEL_KEY, "travel", "Travel request", ENTITY, "/dashboard/hr/approvals", _on_travel_decided,
-    description="Business travel (HR › Travel & Claims). Amount = estimated cost.",
+    description="Business travel (HR › Travel). Amount = estimated cost.",
     context_fields={
         "advance_required": {"label": "Advance required (₹)", "type": "number"},
         "travel_mode": {"label": "Travel mode", "type": "choice", "choices": list(TRAVEL_MODES),
@@ -458,5 +525,136 @@ async def complete_travel_request(
         summary=f"Travel request {tr.request_no} marked completed", user_id=user.id,
     )
     db.commit()
+    db.refresh(tr)
+    return _to_responses(db, user, [tr])[0]
+
+
+# ── attachments (tickets, bookings, approval letters…) ─────────────────────
+
+def _get_attachment(db: Session, tr: HrTravelRequest, attachment_id: int) -> HrTravelAttachment:
+    att = (
+        db.query(HrTravelAttachment)
+        .filter(HrTravelAttachment.id == attachment_id, HrTravelAttachment.travel_request_id == tr.id)
+        .first()
+    )
+    if not att:
+        raise HTTPException(status_code=404, detail=f"That file is no longer on {tr.request_no}. Refresh the page — it may have been removed.")
+    return att
+
+
+@router.post("/{request_id}/attachments", response_model=HrTravelRequestResponse, status_code=201)
+async def upload_travel_attachments(
+    request_id: int,
+    files: list[UploadFile] = File(...),
+    doc_type: str = Form("other"),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Add one or more files. The traveller (hr:me:edit) or the HR travel team
+    (in their data scope) may add files while the request is pending, approved
+    or completed. Each file is type- and signature-checked by the SharePoint
+    upload helper and capped at 10 MB."""
+    tr = _get(db, request_id)
+    if tr.user_id == user.id:
+        if not can_hr(user, "me", "edit"):
+            raise HTTPException(status_code=403, detail="Your role does not allow editing your own HR requests (My HR › Edit). Ask HR to add the file for you.")
+    elif is_hr_for(user, ("travel",)):
+        hr_approvals.ensure_scope_unless_party(db, user, tr, tr.user_id)
+    else:
+        raise HTTPException(status_code=403, detail="Only the employee who raised this travel request or the HR travel team can add files to it.")
+    if tr.status not in ATTACHABLE_STATUSES:
+        raise HTTPException(status_code=409, detail=f"{tr.request_no} is {tr.status}, so files can no longer be added to it.")
+    require_choice(doc_type, TRAVEL_DOC_TYPES, "document type")
+    files = [f for f in files if f is not None and (f.filename or "").strip()]
+    if not files:
+        raise HTTPException(status_code=400, detail="No file was received. Choose at least one file to attach.")
+    if len(files) > MAX_FILES_PER_UPLOAD:
+        raise HTTPException(status_code=400, detail=f"{len(files)} files were chosen; attach at most {MAX_FILES_PER_UPLOAD} at a time.")
+    sizes: dict[int, int] = {}
+    for i, f in enumerate(files):
+        content = await f.read()
+        if not content:
+            raise HTTPException(status_code=400, detail=f"'{f.filename}' is empty. Choose the file again. Nothing was attached.")
+        if len(content) > MAX_ATTACHMENT_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"'{f.filename}' is {len(content) / 1024 / 1024:.1f} MB; travel files can be at most 10 MB each. "
+                       "Compress or scan it at a lower resolution. Nothing was attached.",
+            )
+        sizes[i] = len(content)
+        await f.seek(0)
+    site_id = require_sharepoint(settings.SHAREPOINT_SITE_ID)
+    folder = f"{settings.SHAREPOINT_FOLDER}/hr/travel/{tr.request_no}"
+    saved: list[str] = []
+    for i, f in enumerate(files):
+        try:
+            result = await upload_file_to_sharepoint(site_id, folder, f)
+        except HTTPException as exc:
+            done = f" {len(saved)} file(s) before it were attached." if saved else " Nothing was attached."
+            db.commit()  # keep the files that did upload
+            raise HTTPException(status_code=exc.status_code, detail=f"{exc.detail}{done}") from exc
+        db.add(HrTravelAttachment(
+            travel_request_id=tr.id, doc_type=doc_type, filename=(result.get("name") or f.filename or "file")[:255],
+            file_path=result["path"], file_url=result.get("webUrl"), file_size=sizes[i], uploaded_by_id=user.id,
+        ))
+        db.flush()
+        saved.append(f.filename or "file")
+    record_audit(
+        db, entity_type="hr_travel_request", entity_id=tr.id, action="attachment_added", module_key="hr",
+        summary=f"{DOC_TYPE_LABELS.get(doc_type, doc_type)} attached to {tr.request_no}: {', '.join(saved)}", user_id=user.id,
+    )
+    db.commit()
+    db.refresh(tr)
+    return _to_responses(db, user, [tr])[0]
+
+
+@router.get("/{request_id}/attachments/{attachment_id}")
+async def get_travel_attachment(
+    request_id: int,
+    attachment_id: int,
+    download: bool = Query(False),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """File bytes through the backend (never the raw SharePoint link), so only
+    the traveller, the approvers and HR in scope can open it."""
+    tr = _get(db, request_id)
+    _ensure_can_view(db, user, tr)
+    att = _get_attachment(db, tr, attachment_id)
+    site_id = require_sharepoint(settings.SHAREPOINT_SITE_ID)
+    content, content_type = await download_file_content(site_id, att.file_path)
+    return Response(content=content, media_type=content_type or "application/octet-stream",
+                    headers=file_headers(att.filename, inline=not download, default="travel-file"))
+
+
+@router.delete("/{request_id}/attachments/{attachment_id}", response_model=HrTravelRequestResponse)
+async def delete_travel_attachment(
+    request_id: int,
+    attachment_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """The person who uploaded a file may remove it while the request is still pending."""
+    tr = _get(db, request_id, lock=True)
+    att = _get_attachment(db, tr, attachment_id)
+    if att.uploaded_by_id != user.id:
+        raise HTTPException(status_code=403, detail="Only the person who attached this file can remove it.")
+    if tr.status != "pending":
+        raise HTTPException(
+            status_code=409,
+            detail=f"{tr.request_no} is already {tr.status}, so its files are kept as the record. Ask HR if a wrong file must be removed.",
+        )
+    path, name = att.file_path, att.filename
+    db.delete(att)
+    record_audit(
+        db, entity_type="hr_travel_request", entity_id=tr.id, action="attachment_removed", module_key="hr",
+        summary=f"File {name} removed from {tr.request_no}", user_id=user.id,
+    )
+    db.commit()
+    if settings.SHAREPOINT_SITE_ID:
+        try:
+            await delete_file_from_sharepoint(settings.SHAREPOINT_SITE_ID, path)
+        except Exception:  # noqa: BLE001 — the record is gone; a leftover SharePoint file is harmless
+            pass
     db.refresh(tr)
     return _to_responses(db, user, [tr])[0]

@@ -7,7 +7,7 @@ const config: TourConfig = {
     {
       target: 'hr-me-tab-leave',
       title: 'My HR tabs',
-      purpose: 'Your own self-service pages: Profile, Leave, Attendance, Travel, Expense Claims, My Assets and Visitors. Every employee can use these — no HR rights needed.',
+      purpose: 'Your own self-service pages: Profile, Leave, Attendance, Travel, My Assets and Visitors. Every employee can use these — no HR rights needed.',
     },
     {
       target: 'hr-myleave-year',

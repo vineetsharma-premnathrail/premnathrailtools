@@ -27,6 +27,7 @@ from app.modules.hr.routes.employees import EMPLOYEES_VISIBILITY_KEY
 from app.modules.hr.services import assignments as asg
 from app.modules.hr.services import lifecycle as lc
 from app.modules.hr.services.access import require_hr_tab
+from app.modules.hr.services.admin_common import employee_codes
 from app.modules.hr.services.approvals import employee_scope_filter, ensure_employee_in_scope
 from app.modules.hr.services.calendar import today_ist
 from app.modules.main.models.user import User
@@ -67,6 +68,7 @@ def _names(db: Session, rows: list[HrEmployeeAssignment]) -> dict:
         "branch": {b.id: b.name for b in db.query(Branch).filter(Branch.id.in_(ids("branch_id") or {-1}))},
         "manager": {u.id: u.name for u in db.query(User).filter(User.id.in_(ids("reporting_manager_id") | ids("created_by_id") or {-1}))},
         "cost_center": _cc_names(db, ids("cost_center_id")),
+        "manager_code": employee_codes(db, ids("reporting_manager_id")),
     }
 
 
@@ -83,6 +85,7 @@ def _out(r: HrEmployeeAssignment, n: dict, today: date) -> dict:
         "department_name": n["department"].get(r.department_id), "designation_name": n["designation"].get(r.designation_id),
         "grade_code": n["grade"].get(r.grade_id), "branch_name": n["branch"].get(r.branch_id),
         "cost_center_name": n["cost_center"].get(r.cost_center_id), "reporting_manager_name": n["manager"].get(r.reporting_manager_id),
+        "reporting_manager_code": n["manager_code"].get(r.reporting_manager_id),
         "source": r.source, "source_event_id": r.source_event_id, "reason": r.reason,
         "applied": r.applied_at is not None, "pending": r.applied_at is None and r.valid_from > today,
         "current": r.valid_from <= today and (r.valid_to is None or r.valid_to >= today),
@@ -235,17 +238,24 @@ async def withdraw_future_change(slice_id: int, db: Session = Depends(get_db), u
 @lifecycle_router.get("/scheduled")
 async def scheduled_actions(db: Session = Depends(get_db), user: User = Depends(require_lc_view)):
     from app.core.data_scope import apply_scope
+    from app.modules.hr.models.employee_profile import HrEmployeeProfile
 
     evs = apply_scope(db.query(HrLifecycleEvent), user, HrLifecycleEvent).filter(
         HrLifecycleEvent.status == "scheduled").order_by(HrLifecycleEvent.effective_date).all()
     slices = (db.query(HrEmployeeAssignment).filter(HrEmployeeAssignment.applied_at.is_(None))
               .order_by(HrEmployeeAssignment.valid_from).all())
     users = {u.id: u.name for u in db.query(User).filter(User.id.in_({e.user_id for e in evs} | {s.user_id for s in slices} or {-1}))}
+    # No-login HR records: name and Employee ID come from the HR record itself.
+    profiles = {p.id: p for p in db.query(HrEmployeeProfile).filter(
+        HrEmployeeProfile.id.in_({e.profile_id for e in evs if e.profile_id} or {-1}))}
     n = _names(db, slices)
     today = today_ist()
     return {
         "events": [{"id": e.id, "event_no": e.event_no, "event_type": e.event_type, "user_id": e.user_id,
-                    "user_name": users.get(e.user_id), "effective_date": e.effective_date,
+                    "profile_id": e.profile_id,
+                    "user_name": users.get(e.user_id) or (profiles[e.profile_id].full_name if e.profile_id in profiles else None),
+                    "employee_code": profiles[e.profile_id].employee_code if e.profile_id in profiles else None,
+                    "effective_date": e.effective_date,
                     "scheduled_on": (e.completion_summary or {}).get("scheduled_on") if isinstance(e.completion_summary, dict) else None}
                    for e in evs],
         "assignment_changes": [{**_out(s, n, today), "user_name": users.get(s.user_id)} for s in slices],

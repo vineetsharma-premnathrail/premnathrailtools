@@ -21,5 +21,5 @@ require_hr = require_hr_tab("dashboard")
 def get_hr_dashboard(db: Session = Depends(get_db), _user: User = Depends(require_hr)):
     """Headcount, joiners/exits this month, leave and attendance today,
     pending approvals, open lifecycle events, assets, visitors inside,
-    expiring documents and probations ending in the next 30 days."""
+    and probations ending in the next 30 days."""
     return build_dashboard(db, user=_user)  # numbers limited to the viewer's HR data access

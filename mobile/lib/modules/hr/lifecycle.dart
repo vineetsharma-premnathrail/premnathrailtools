@@ -177,14 +177,10 @@ Future<Json?> showNewEventForm(BuildContext context, {String type = 'joining', i
               options: [for (final x in lcTypes) Option(x.$1, x.$2, subtitle: x.$3)],
               onChanged: (o) => setS(() => t = o?.value ?? t)),
           if (t == 'joining')
-            AppSelect<String>(
-                label: 'New joiner', value: mode, clearable: false,
-                options: const [Option('candidate', 'Not in the portal yet'), Option('user', 'Already has a portal account')],
-                onChanged: (o) => setS(() => mode = o?.value ?? mode)),
           if (t == 'joining' && mode == 'candidate') ...[
             AppTextField(label: 'Full name', controller: f.candidateName, required: true, hint: 'As on the offer letter'),
             AppTextField(label: 'Work email', controller: f.candidateEmail, keyboardType: TextInputType.emailAddress, hint: 'name@premnathrail.com'),
-            const HintText('Once IT creates the Microsoft account and the joiner signs in once, use Link user on the event — the portal user is found by this email.'),
+            const HintText("Completing the joining creates the person's HR employee record. A portal (Microsoft) login, if any, stays separate."),
           ],
           if (needsUser)
             AppSelect<int>(
@@ -204,7 +200,7 @@ Future<Json?> showNewEventForm(BuildContext context, {String type = 'joining', i
         if (t == 'joining' && mode == 'candidate' && f.candidateName.text.trim().isEmpty) throw "Enter the new joiner's name.";
         final em = f.candidateEmail.text.trim();
         if (t == 'joining' && mode == 'candidate' && em.isNotEmpty && !RegExp(r'^\S+@\S+\.\S+$').hasMatch(em)) {
-          throw "The work email doesn't look right — check it, or leave it blank and link the portal user later.";
+          throw "The work email doesn't look right — check it, or leave it blank.";
         }
         if (t == 'exit' && f.lwd == null) throw 'Enter the last working day.';
         final payload = {...f.payload(t), 'event_type': t, 'status': start ? 'in_progress' : 'draft'};

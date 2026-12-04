@@ -579,7 +579,8 @@ async def _complete_callback(request: Request, code: str, next_path: str, db: Se
                     db.query(User).filter(func.lower(User.email) == manager_email.lower()).first()
                     if manager_email else None
                 )
-                if not is_org_locked(db, user.id):
+                # A Director's line is set in Company Info › Directors (hierarchy), never from Azure.
+                if not user.is_partner and not is_org_locked(db, user.id):
                     user.reporting_manager_id = manager_user.id if manager_user else user.reporting_manager_id
                 db.commit()
         except Exception:

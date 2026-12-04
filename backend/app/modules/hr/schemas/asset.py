@@ -21,6 +21,7 @@ class HrAssetAssignmentResponse(BaseModel):
     model_config = {"from_attributes": True}
 
     user_name: str | None = None
+    employee_code: str | None = None  # Work ID of the holder
     user_email: str | None = None
     issued_by_name: str | None = None
     received_by_name: str | None = None
@@ -114,6 +115,7 @@ class HrAssetResponse(BaseModel):
     branch_name: str | None = None
     current_holder_name: str | None = None
     current_holder_email: str | None = None
+    current_holder_code: str | None = None  # Work ID of the holder
     issued_on: date | None = None
     expected_return_on: date | None = None
     created_by_name: str | None = None

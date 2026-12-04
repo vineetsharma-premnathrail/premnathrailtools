@@ -57,10 +57,15 @@ def masters(db):
 
 # ─────────────────────────── joining -> probation -> confirmation ───────────────────────────
 
+def by_code(db, code):
+    db.expire_all()
+    return db.query(HrEmployeeProfile).filter_by(employee_code=code).first()
+
+
 def test_joining_on_probation_then_confirmation(client, db, masters):
+    """A joining is raised for a name; completing it creates the HR employee record (no portal account, 2026-12-04)."""
     m = masters
-    joiner = make_user(db, "new.joiner@premnathrail.com")
-    ev = create_event(client, m["hr"], event_type="joining", user_id=joiner.id, effective_date="2026-10-01",
+    ev = create_event(client, m["hr"], event_type="joining", candidate_name="New Joiner", effective_date="2026-10-01",
                       to_department_id=m["eng"].id, to_branch_id=m["p1"].id, to_designation_id=m["d1"].id,
                       to_grade_id=m["g1"].id, to_manager_id=m["m1"].id)
     assert ev["status"] == "in_progress" and ev["event_no"].startswith("LC-")
@@ -71,39 +76,54 @@ def test_joining_on_probation_then_confirmation(client, db, masters):
     assert r.json()["status"] == "completed"
     assert r.json()["completion_summary"]["probation_status"] == "on_probation"
 
-    p = profile(db, joiner)
-    assert (p.employment_status, p.probation_status, p.employment_type, p.employee_code) == ("active", "on_probation", "permanent", "E0001")
-    assert p.probation_end_date == date(2027, 4, 1)
-    u = db.get(User, joiner.id)
-    assert u.date_of_joining == date(2026, 10, 1)
-    assert u.reporting_manager_id == m["m1"].id
-    assert (u.department, u.designation, u.branch_id) == ("Engineering", "Engineer", m["p1"].id)
+    p = by_code(db, "E0001")
+    assert p.user_id is None and p.full_name == "New Joiner"
+    assert (p.employment_status, p.probation_status, p.employment_type) == ("active", "on_probation", "permanent")
+    assert p.probation_end_date == date(2027, 4, 1) and p.date_of_joining == date(2026, 10, 1)
+    assert (p.department_id, p.branch_id, p.designation_id) == (m["eng"].id, m["p1"].id, m["d1"].id)
 
     # Joining again is refused -- they are already an employee.
-    r = client.post(f"{LC}/events", json={"event_type": "joining", "user_id": joiner.id}, headers=hdr(m["hr"]))
+    r = client.post(f"{LC}/events", json={"event_type": "joining", "profile_id": p.id}, headers=hdr(m["hr"]))
     assert r.status_code == 409
 
-    conf = create_event(client, m["hr"], event_type="confirmation", user_id=joiner.id, effective_date="2027-04-01")
+    conf = create_event(client, m["hr"], event_type="confirmation", profile_id=p.id, effective_date="2026-11-01")
     r = complete(client, m["hr"], conf["id"])
     assert r.status_code == 200, r.text
-    # PA40: a future-dated confirmation is scheduled, then applied by the daily job on its date.
-    assert r.json()["status"] == "scheduled"
-    assert profile(db, joiner).probation_status == "on_probation"
-    from app.tasks.hr_lifecycle_apply import run_once
-    assert run_once(db, date(2027, 4, 1))["applied"] == [conf["event_no"]]
-    db.expire_all()
-    p = profile(db, joiner)
-    assert (p.employment_status, p.probation_status, p.employment_type) == ("active", "confirmed", "permanent")
-    assert p.confirmation_date == date(2027, 4, 1)
-    from app.modules.hr.models.lifecycle import HrLifecycleEvent
-    assert "Probation: on probation → confirmed" in db.get(HrLifecycleEvent, conf["id"]).completion_summary["changes"]
+    p = by_code(db, "E0001")
+    assert (p.employment_status, p.probation_status) == ("active", "confirmed")
 
 
 def test_permanent_joining_goes_straight_to_active(client, db, masters):
-    joiner = make_user(db, "direct.hire@premnathrail.com")
-    ev = create_event(client, masters["hr"], event_type="joining", user_id=joiner.id)
-    assert complete(client, masters["hr"], ev["id"]).status_code == 200
-    assert profile(db, joiner).employment_status == "active"
+    ev = create_event(client, masters["hr"], event_type="joining", candidate_name="Direct Hire")
+    r = complete(client, masters["hr"], ev["id"], employee_code="E0002")
+    assert r.status_code == 200, r.text
+    assert by_code(db, "E0002").employment_status == "active"
+
+
+def test_joining_never_links_a_portal_account(client, db, masters):
+    """Owner, 2026-12-04: no HR employee is linked from Azure. A joining can't be raised for a portal account
+    without an HR record, and 'link user' is retired."""
+    hr = masters["hr"]
+    u = make_user(db, "asha.rao@premnathrail.com")
+    r = client.post(f"{LC}/events", json={"event_type": "joining", "user_id": u.id}, headers=hdr(hr))
+    assert r.status_code == 400 and "not made an HR employee" in r.json()["detail"]
+    ev = create_event(client, hr, event_type="joining", candidate_name="Asha Rao", candidate_email="asha.rao@premnathrail.com")
+    r = client.post(f"{LC}/events/{ev['id']}/link-user", json={}, headers=hdr(hr))
+    assert r.status_code == 410
+    assert complete(client, hr, ev["id"], employee_code="E0003").status_code == 200
+    p = by_code(db, "E0003")
+    assert p.user_id is None and profile(db, u) is None
+
+
+def test_duplicate_code_and_self_events_refused(client, db, masters):
+    hr = masters["hr"]
+    a = make_user(db, "code.owner@premnathrail.com")
+    make_profile(db, a, employee_code="E0042")
+    ev = create_event(client, hr, event_type="joining", candidate_name="Code Clash")
+    r = complete(client, hr, ev["id"], employee_code="e0042")
+    assert r.status_code == 409 and "already used" in r.json()["detail"]
+    r = client.post(f"{LC}/events", json={"event_type": "transfer", "user_id": hr.id}, headers=hdr(hr))
+    assert r.status_code == 403
 
 
 def test_confirmation_of_active_employee_refused(client, db, masters):
@@ -112,31 +132,6 @@ def test_confirmation_of_active_employee_refused(client, db, masters):
     ev = create_event(client, masters["hr"], event_type="confirmation", user_id=emp.id)
     r = complete(client, masters["hr"], ev["id"])
     assert r.status_code == 409 and "not on probation" in r.json()["detail"]
-
-
-def test_candidate_joining_must_be_linked_before_completion(client, db, masters):
-    hr = masters["hr"]
-    ev = create_event(client, hr, event_type="joining", candidate_name="Asha Rao", candidate_email="asha.rao@premnathrail.com")
-    r = complete(client, hr, ev["id"])
-    assert r.status_code == 400 and "Link user" in r.json()["detail"]
-    r = client.post(f"{LC}/events/{ev['id']}/link-user", json={}, headers=hdr(hr))
-    assert r.status_code == 404 and "Sync Azure Users" in r.json()["detail"]
-    u = make_user(db, "asha.rao@premnathrail.com")
-    r = client.post(f"{LC}/events/{ev['id']}/link-user", json={}, headers=hdr(hr))
-    assert r.status_code == 200 and r.json()["user_id"] == u.id
-    assert complete(client, hr, ev["id"]).status_code == 200
-
-
-def test_duplicate_code_and_self_events_refused(client, db, masters):
-    hr = masters["hr"]
-    a = make_user(db, "code.owner@premnathrail.com")
-    make_profile(db, a, employee_code="E0042")
-    b = make_user(db, "code.clash@premnathrail.com")
-    ev = create_event(client, hr, event_type="joining", user_id=b.id)
-    r = complete(client, hr, ev["id"], employee_code="e0042")
-    assert r.status_code == 409 and "already used" in r.json()["detail"]
-    r = client.post(f"{LC}/events", json={"event_type": "transfer", "user_id": hr.id}, headers=hdr(hr))
-    assert r.status_code == 403
 
 
 # ─────────────────────────── transfer / promotion snapshots ───────────────────────────

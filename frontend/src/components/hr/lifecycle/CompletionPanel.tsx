@@ -6,7 +6,7 @@ import { hrApi } from '@/lib/api'
 import { HrLifecycleEvent, HrLifecycleImpact, HrLifecycleMeta } from '@/types'
 import { TEXT, GLASS, SHADOWS, BORDER } from '@/lib/theme'
 import { extractErrorMessages } from '@/lib/validation'
-import { primaryBtnStyle, secondaryBtnStyle } from '@/components/shared/ui'
+import { primaryBtnStyle } from '@/components/shared/ui'
 import { sheetInput, sheetLabel } from '@/components/shared/FormSheet'
 import SearchableSelect from '@/components/erp/SearchableSelect'
 import DateField from '@/components/erp/DateField'
@@ -65,14 +65,14 @@ export default function CompletionPanel({
   const [clearFlags, setClearFlags] = useState<string[]>([])
   const [headSlots, setHeadSlots] = useState<'keep' | 'remove' | 'reassign'>('keep')
   const [reassignApprovals, setReassignApprovals] = useState(false)
-  const [linkUser, setLinkUser] = useState('')
-  const [linking, setLinking] = useState(false)
 
   const needsImpact = t === 'exit' || t === 'transfer' || t === 'promotion'
+  // An HR record without a portal login (profile_id only) has an impact too: its pending checklist items.
+  const hasSubject = !!(event.user_id || event.profile_id)
   const loadImpact = useCallback(() => {
-    if (!needsImpact || !event.user_id) return
+    if (!needsImpact || !hasSubject) return
     hrApi.getLifecycleImpact(event.id).then((d) => { setImpact(d); setImpactError([]) }).catch((err) => setImpactError(extractErrorMessages(err, 'Could not load what this event affects.')))
-  }, [event.id, event.user_id, needsImpact])
+  }, [event.id, hasSubject, needsImpact])
 
   useEffect(() => { loadImpact() }, [loadImpact, event.items])
 
@@ -85,19 +85,6 @@ export default function CompletionPanel({
   const fromDeptHeaded = impact?.departments_headed.find((d) => d.id === event.from_department_id)
   const handoverName = meta?.users.find((u) => String(u.id) === handover)?.name
 
-  const doLink = async (byEmail: boolean) => {
-    setError([])
-    setLinking(true)
-    try {
-      const ev = await hrApi.linkLifecycleUser(event.id, byEmail ? {} : { user_id: Number(linkUser) })
-      onDone(ev)
-    } catch (err) {
-      setError(extractErrorMessages(err, 'Could not link the portal user.'))
-    } finally {
-      setLinking(false)
-    }
-  }
-
   const validate = (): string | null => {
     if (t === 'exit') {
       if (blocked && !force) return 'There are pending checklist items or unreturned assets. Close them first, or tick "Complete anyway" and give the reason.'
@@ -107,7 +94,6 @@ export default function CompletionPanel({
     if ((t === 'transfer' || t === 'promotion') && (headSlots === 'reassign' || reassignApprovals) && !handover) {
       return 'Pick the successor to hand the department head slot / pending approvals to.'
     }
-    if (t === 'joining' && !event.user_id) return 'Link the portal user first.'
     return null
   }
 
@@ -161,32 +147,12 @@ export default function CompletionPanel({
         {t === 'exit'
           ? 'Review everything the leaver still holds. Completion reassigns it to the handover person, all in one go.'
           : t === 'joining'
-            ? 'Once the checklist is done and the portal user is linked, complete the joining to set up the employee record.'
+            ? 'Once the checklist is done, complete the joining — it creates or activates the HR employee record.'
             : 'Review, then complete to apply the change.'}
       </p>
 
       {error.length > 0 && <div style={errorBox}>{error.join(' ')}</div>}
       {impactError.length > 0 && <div style={errorBox}>{impactError.join(' ')}</div>}
-
-      {/* Joining: link the portal user */}
-      {t === 'joining' && !event.user_id && (
-        <div data-tour="hr-lcd-link-user" style={{ padding: '12px 14px', borderRadius: 14, border: '1px solid rgba(180,83,9,0.3)', background: 'rgba(245,158,11,0.07)', marginBottom: 16 }}>
-          <div style={{ fontSize: 13, fontWeight: 700, color: '#92400E', marginBottom: 6 }}>Step 1 — link the portal user</div>
-          <p style={{ fontSize: 12.5, color: TEXT.body, margin: '0 0 10px' }}>
-            The joiner&apos;s portal account appears after their first Microsoft sign-in (or an admin Azure sync).
-            {event.candidate_email ? <> Search by <b>{event.candidate_email}</b>, or pick the user.</> : ' Pick the user below.'}
-          </p>
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-            {event.candidate_email && (
-              <button type="button" disabled={linking} onClick={() => doLink(true)} style={secondaryBtnStyle}>{linking ? 'Searching…' : 'Find by email'}</button>
-            )}
-            <div style={{ flex: '1 1 260px', maxWidth: 360 }}>
-              <SearchableSelect value={linkUser} onChange={setLinkUser} options={userOptions} placeholder="Or pick the portal user…" />
-            </div>
-            <button type="button" disabled={linking || !linkUser} onClick={() => doLink(false)} style={secondaryBtnStyle}>Link</button>
-          </div>
-        </div>
-      )}
 
       {t === 'joining' && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginBottom: 16 }}>
@@ -198,7 +164,7 @@ export default function CompletionPanel({
             </Field>
           </div>
           <div data-tour="hr-lcd-join-employee-code" style={{ flex: '0 1 170px', minWidth: 150 }}>
-            <Field label="Employee code">
+            <Field label="Employee ID">
               <input style={inputStyle} value={employeeCode} onChange={(e) => setEmployeeCode(e.target.value)} placeholder="e.g. PRL-1042" />
             </Field>
           </div>
@@ -212,7 +178,7 @@ export default function CompletionPanel({
       )}
 
       {/* Impact preview */}
-      {needsImpact && event.user_id && !impact && impactError.length === 0 && <p style={{ fontSize: 13, color: TEXT.muted }}>Checking what this affects…</p>}
+      {needsImpact && hasSubject && !impact && impactError.length === 0 && <p style={{ fontSize: 13, color: TEXT.muted }}>Checking what this affects…</p>}
       {needsImpact && impact && (
         <>
           <div data-tour="hr-lcd-impact" style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>

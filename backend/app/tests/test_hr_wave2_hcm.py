@@ -339,11 +339,17 @@ def test_expense_claim_posts_on_approval_and_pays_by_voucher(books, client):
     # Legacy "mark paid" is refused once posted — the payable must be cleared by a voucher.
     checker.granular_permissions = ["accounts:payments:view", "accounts:payments:create"]
     db.commit()
+    waiting = client.get("/api/v1/accounts/hr-claims", params={"status": "approved"}, headers=hdr(checker))
+    assert waiting.status_code == 200, waiting.text
+    assert [r["claim_no"] for r in waiting.json()] == ["EXP-2026-0001"]
     pay = client.post(f"/api/v1/accounts/hr-claims/{claim.id}/pay",
                       json={"bank_account_id": books["bank"].id, "payment_mode": "neft", "paid_on": "2026-10-07"}, headers=hdr(checker))
     assert pay.status_code == 200, pay.text
     out = pay.json()
     assert out["status"] == "paid" and out["payment_voucher_number"].startswith("PV/")
+    assert client.get("/api/v1/accounts/hr-claims", params={"status": "approved"}, headers=hdr(checker)).json() == []
+    paid = client.get("/api/v1/accounts/hr-claims", params={"status": "paid", "paid_within_days": 3650}, headers=hdr(checker)).json()
+    assert [r["claim_no"] for r in paid] == ["EXP-2026-0001"]
     assert account_balance(db, gl["2085"].id, date(2026, 10, 31)) == pytest.approx(0)
 
 

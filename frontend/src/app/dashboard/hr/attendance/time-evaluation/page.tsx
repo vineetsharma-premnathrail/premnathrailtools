@@ -13,6 +13,7 @@ import ConfirmDialog from '@/components/erp/ConfirmDialog'
 import { MonthPicker } from '@/components/hr/attendance/AttendanceCalendar'
 import { primaryBtnStyle, secondaryBtnStyle, chipBtnStyle, RowCount, pillStyle } from '@/components/shared/ui'
 import TimeDaysTable from '@/components/hr/time/TimeDaysTable'
+import { personLabel } from '@/components/hr/masters/masterUi'
 import { OvertimeRequest, TimeEmployeeMonth, TimeMonthItem, TimeRulesInfo, downloadBlob, hhmm } from '@/components/hr/safety/types'
 
 const OT_STATUS_LABELS: Record<string, string> = { pending: 'Pending', approved: 'Approved', rejected: 'Rejected', cancelled: 'Cancelled' }
@@ -165,7 +166,7 @@ export default function TimeEvaluationPage() {
         <div style={{ marginBottom: 20 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
             <h3 style={{ fontSize: 15, fontWeight: 700, color: TEXT.heading, margin: 0 }}>
-              {detail.employee.user_name}{detail.employee.employee_code ? ` · ${detail.employee.employee_code}` : ''}{detail.employee.shift_name ? ` · ${detail.employee.shift_name}` : ' · no shift (standard day used)'}
+              {personLabel(detail.employee.user_name, detail.employee.employee_code)}{detail.employee.shift_name ? ` · ${detail.employee.shift_name}` : ' · no shift (standard day used)'}
             </h3>
             <button type="button" style={secondaryBtnStyle} onClick={() => setDetail(null)}>Close</button>
           </div>
@@ -211,7 +212,7 @@ export default function TimeEvaluationPage() {
                   : ots.map((o) => (
                     <tr key={o.id}>
                       <td style={{ ...td, fontWeight: 600, color: TEXT.heading }}>{o.request_no}<div style={{ fontSize: 11, color: TEXT.muted, fontWeight: 400 }}>{o.source === 'evaluation' ? 'Raised by HR' : 'Claimed by employee'}</div></td>
-                      <td style={td}>{o.user_name}{o.employee_code ? ` · ${o.employee_code}` : ''}</td>
+                      <td style={td}>{personLabel(o.user_name, o.employee_code)}</td>
                       <td style={td}>{dmy(o.work_date)}</td>
                       <td style={td}>{hhmm(o.claimed_minutes)}</td>
                       <td style={td}>{o.approved_minutes != null && o.status === 'approved' ? hhmm(o.approved_minutes) : '—'}</td>

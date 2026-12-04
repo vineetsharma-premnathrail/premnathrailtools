@@ -130,6 +130,9 @@ class UserDocumentResponse(BaseModel):
     issue_date: date | None
     expiry_date: date | None
     issuing_authority: str | None
+    previous_company: str | None = None
+    period_from: date | None = None
+    period_to: date | None = None
     filename: str
     content_type: str | None
     size: int | None

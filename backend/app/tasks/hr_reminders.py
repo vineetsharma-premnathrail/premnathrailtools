@@ -6,6 +6,11 @@
 2. Probation ending within the next 7 days (hr_employee_profiles with
    employment_status onboarding/probation): notifies HR, the reporting
    manager and the employee — once per probation end date, not daily.
+2b. Probation end date reached (owner, 2026-12-04): the person is confirmed
+   automatically — probation_status 'confirmed', confirmation_date = the end
+   date (one date). The ORM audit hook logs each change (system user) and HR
+   staff get one bell message listing who was confirmed. To extend a
+   probation, HR changes the end date before it comes.
 3. HR approvals (leave, attendance regularization, travel: 'pending';
    expense claims: 'submitted') waiting more than PENDING_APPROVAL_DAYS:
    reminds the captured approver once a day. When there is no approver or
@@ -151,6 +156,36 @@ def _send_probation_reminders(db: Session, today: date, hr_ids: list[int], staff
     return sent
 
 
+def _auto_confirm_probation(db: Session, today: date, staff_ids: list[int]) -> int:
+    """Confirm everyone whose probation end date has come (on or before today)."""
+    rows = (
+        db.query(HrEmployeeProfile)
+        .filter(
+            HrEmployeeProfile.probation_status == "on_probation",
+            HrEmployeeProfile.probation_end_date.isnot(None),
+            HrEmployeeProfile.probation_end_date <= today,
+            HrEmployeeProfile.employment_status != "exited",
+        )
+        .order_by(HrEmployeeProfile.probation_end_date.asc(), HrEmployeeProfile.id.asc())
+        .all()
+    )
+    if not rows:
+        return 0
+    names = []
+    for p in rows:
+        p.probation_status = "confirmed"
+        p.confirmation_date = p.probation_end_date
+        names.append(f"{p.full_name or p.employee_code or f'record #{p.id}'} (from {_fmt(p.probation_end_date)})")
+    db.flush()
+    shown = ", ".join(names[:10]) + (f" and {len(names) - 10} more" if len(names) > 10 else "")
+    msg = (f"Probation end date reached, so {len(names)} employee{'s are' if len(names) != 1 else ' is'} now Confirmed: {shown}. "
+           "To extend someone's probation instead, set a new Probation End Date on their record and pick On probation again.")
+    for rid in set(staff_ids):
+        notify_user(db, user_id=rid, title="Probation confirmed", message=msg, notification_type=PROBATION_ENDING,
+                    entity_type="hr_employee_profile", entity_id=rows[0].id if len(rows) == 1 else None, teams=False)
+    return len(rows)
+
+
 def _pending_approval_queries(db: Session):
     """(label, entity_type, query) for every HR request type still waiting on
     a decision — same filters as services/lifecycle._pending_hr_approval_queries,
@@ -224,14 +259,16 @@ def run_hr_reminders(db: Session, today: date | None = None) -> dict[str, int]:
     today = today or date.today()
     hr_ids = _hr_user_ids(db)
     docs = _send_document_reminders(db, today, hr_ids, _hr_user_ids(db, "employees"))
-    probation = _send_probation_reminders(db, today, hr_ids, _hr_user_ids(db, ("employees", "lifecycle")))
+    probation_staff = _hr_user_ids(db, ("employees", "lifecycle"))
+    probation = _send_probation_reminders(db, today, hr_ids, probation_staff)
+    confirmed = _auto_confirm_probation(db, today, probation_staff)
     # Unrouted requests are decided by HR holding Approvals › Approve (see
     # hr/services/access.can_decide) — remind those people, not mere viewers.
     approvers = [uid for uid in _hr_user_ids(db, "approvals")
                  if can_perform(db.get(User, uid), "hr", "approvals", "approve")]
     approvals = _send_pending_approval_reminders(db, today, hr_ids, approvers)
     db.commit()
-    return {"documents": docs, "probation": probation, "approvals": approvals}
+    return {"documents": docs, "probation": probation, "confirmed": confirmed, "approvals": approvals}
 
 
 def send_hr_reminders() -> None:

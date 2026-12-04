@@ -74,11 +74,13 @@ export default function AttendanceCalendar({
           const isToday = d.date === todayIso
           const isSelected = selectedDate === d.date
           const clickable = !!onDayClick
+          // No attendance + a leave request still waiting: counted absent.
+          const label = d.leave_pending ? 'Absent (leave pending)' : STATUS_LABELS[status] || status
           return (
             <div
               key={d.date}
               onClick={clickable ? () => onDayClick?.(d) : undefined}
-              title={[STATUS_LABELS[status] || 'Upcoming', d.holiday_name, d.remarks].filter(Boolean).join(' — ')}
+              title={[d.leave_pending ? label : STATUS_LABELS[status] || 'Upcoming', d.holiday_name, d.remarks].filter(Boolean).join(' — ')}
               style={{
                 minHeight: 72, borderRadius: 12, padding: '6px 8px', cursor: clickable ? 'pointer' : 'default',
                 background: status ? `${hex}${d.computed ? '12' : '22'}` : 'rgba(255,255,255,.45)',
@@ -94,7 +96,7 @@ export default function AttendanceCalendar({
               </div>
               {status && (
                 <span style={{ fontSize: 10.5, fontWeight: 700, color: status === 'unmarked' ? TEXT.muted : hex, lineHeight: 1.2 }}>
-                  {STATUS_LABELS[status] || status}
+                  {label}
                 </span>
               )}
               {d.holiday_name && <span style={{ fontSize: 10, color: TEXT.muted, lineHeight: 1.2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.holiday_name}</span>}

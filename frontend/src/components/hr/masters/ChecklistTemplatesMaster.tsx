@@ -11,6 +11,7 @@ import { FormSheet, SheetSection, SheetIcon, Optional, Req, SHEET, sheetBtn, she
 import SearchableSelect from '@/components/erp/SearchableSelect'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
 import { useCan } from '@/lib/permissions'
+import { personLabel } from './masterUi'
 
 const TYPES: { value: HrLifecycleEventType; label: string; hex: string }[] = [
   { value: 'joining', label: 'Joining', hex: '#16A34A' },
@@ -52,10 +53,17 @@ export default function ChecklistTemplatesMaster() {
 
   useEffect(() => { load() }, [load])
   useEffect(() => { hrApi.getLifecycleMeta().then(setMeta).catch(() => setMeta(null)) }, [])
+  // Work ID per person (from the HR lookups) so owners show as "Name (Work ID)".
+  const [codes, setCodes] = useState<Record<number, string>>({})
+  useEffect(() => {
+    hrApi.getLookups()
+      .then((lk) => setCodes(Object.fromEntries(lk.users.filter((u) => u.employee_code).map((u) => [u.id, u.employee_code as string]))))
+      .catch(() => setCodes({}))
+  }, [])
 
   const userOptions = useMemo(
-    () => [{ value: '', label: '— No fixed owner —' }, ...(meta?.users || []).map((u) => ({ value: String(u.id), label: `${u.name} — ${u.designation || u.email}` }))],
-    [meta],
+    () => [{ value: '', label: '— No fixed owner —' }, ...(meta?.users || []).map((u) => ({ value: String(u.id), label: `${personLabel(u.name, codes[u.id])} — ${u.designation || u.email}` }))],
+    [meta, codes],
   )
 
   const save = async () => {
@@ -198,7 +206,7 @@ export default function ChecklistTemplatesMaster() {
                   <div style={{ fontWeight: 600, color: TEXT.heading }}>{t.title}</div>
                   {t.description && <div style={{ fontSize: 12, color: TEXT.muted, marginTop: 2 }}>{t.description}</div>}
                 </td>
-                <td style={td}>{t.default_owner_name || <span style={{ color: TEXT.muted }}>{t.category === 'manager' ? "Employee's manager" : '—'}</span>}</td>
+                <td style={td}>{t.default_owner_name ? personLabel(t.default_owner_name, t.default_owner_user_id ? codes[t.default_owner_user_id] : null) : <span style={{ color: TEXT.muted }}>{t.category === 'manager' ? "Employee's manager" : '—'}</span>}</td>
                 <td style={td}>
                   <span style={pillStyle(t.is_active ? '#16A34A' : '#78716C')}>
                     {t.is_active ? 'Active' : 'Inactive'}

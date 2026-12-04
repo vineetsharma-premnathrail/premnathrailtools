@@ -169,12 +169,15 @@ class HrLookupOption(BaseModel):
     name: str
     code: str | None = None
     is_active: bool = True
+    branch_id: int | None = None  # departments: the plant they belong to (None = every plant)
+    time_range: str | None = None  # shifts: "09:00–17:30"
 
 
 class HrLookupUser(BaseModel):
     id: int
     name: str
     email: str
+    employee_code: str | None = None
     designation: str | None = None
     department: str | None = None
     is_active: bool = True
@@ -190,3 +193,32 @@ class HrLookupsResponse(BaseModel):
     grades: list[HrLookupOption]
     shifts: list[HrLookupOption]
     users: list[HrLookupUser]
+    work_sites: list[HrLookupOption] = []  # branch_id = the plant the site is under
+    people: list["HrLookupPerson"] = []  # HR's employee records (supervisor picker)
+
+
+class HrLookupPerson(BaseModel):
+    """One HR employee record, with or without a portal login."""
+    profile_id: int
+    user_id: int | None = None
+    employee_code: str | None = None
+    name: str
+    is_active: bool = True
+
+
+class HrQuickAdd(BaseModel):
+    """Add a site / department by name, from the employee form. branch_id: the plant it falls
+    under (a site picked instead of a plant has none; a department without one serves every plant)."""
+    branch_id: int | None = None
+    name: str = Field(min_length=1, max_length=150)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def _v_name(cls, v):
+        v = " ".join(str(v or "").split())
+        if not v:
+            raise ValueError("Type the name first.")
+        return v
+
+
+HrLookupsResponse.model_rebuild()

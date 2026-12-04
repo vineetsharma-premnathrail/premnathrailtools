@@ -13,7 +13,7 @@ export interface SafetyMeta {
   root_cause_categories: Option[]
   branches: { id: number; name: string }[]
   departments: { id: number; name: string; branch_id: number | null }[]
-  employees: { id: number; name: string; email: string }[]
+  employees: { id: number; name: string; email: string; employee_code?: string | null }[]
   assets: { id: number; label: string }[]
   projects: { id: number; label: string }[]
 }

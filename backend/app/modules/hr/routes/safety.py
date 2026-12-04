@@ -46,7 +46,7 @@ from app.modules.hr.schemas.safety import (
     HrSafetyIncidentStatutoryPayload, HrSafetyIncidentUpdate, HrSafetyPersonPayload, HrSafetyPersonResponse,
 )
 from app.modules.hr.services import safety as svc
-from app.modules.hr.services.admin_common import require_active_user, require_branch, require_sharepoint
+from app.modules.hr.services.admin_common import employee_codes, require_active_user, require_branch, require_sharepoint
 from app.modules.hr.services.calendar import IST, now_ist, today_ist
 from app.modules.hr.services.lookup import branch_names, department_names, profiles_by_user, users_by_id
 from app.modules.hr.services.time_evaluation import as_ist, man_minutes
@@ -300,6 +300,8 @@ async def safety_meta(db: Session = Depends(get_db), _user: User = Depends(get_c
 
     assets = db.query(MaintenanceAsset.id, MaintenanceAsset.asset_code, MaintenanceAsset.name).order_by(MaintenanceAsset.asset_code).limit(3000).all()
     projects = db.query(ErpProject.id, ErpProject.serial_number, ErpProject.model_name).order_by(ErpProject.id.desc()).limit(3000).all()
+    people = db.query(User).filter(User.is_active.is_(True)).order_by(User.name).all()
+    codes = employee_codes(db, [u.id for u in people])  # Work ID beside each name in the pickers
     return {
         "incident_types": [{"value": k, "label": v} for k, v in INCIDENT_TYPES.items()],
         "severities": [{"value": k, "label": v} for k, v in SEVERITIES.items()],
@@ -310,8 +312,7 @@ async def safety_meta(db: Session = Depends(get_db), _user: User = Depends(get_c
         "root_cause_categories": [{"value": k, "label": v} for k, v in svc.ROOT_CAUSE_CATEGORIES.items()],
         "branches": [{"id": k, "name": v} for k, v in sorted(branch_names(db).items(), key=lambda kv: kv[1])],
         "departments": [{"id": d.id, "name": d.name, "branch_id": d.branch_id} for d in db.query(Department).order_by(Department.name).all()],
-        "employees": [{"id": u.id, "name": u.name, "email": u.email}
-                      for u in db.query(User).filter(User.is_active.is_(True)).order_by(User.name).all()],
+        "employees": [{"id": u.id, "name": u.name, "email": u.email, "employee_code": codes.get(u.id)} for u in people],
         "assets": [{"id": a.id, "label": f"{a.asset_code} — {a.name}"} for a in assets],
         "projects": [{"id": p.id, "label": p.serial_number} for p in projects],
     }

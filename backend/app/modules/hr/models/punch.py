@@ -10,15 +10,21 @@ duplicate within the debounce window) are listed, never guessed.
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import DateTime, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
 from app.db.mixins import TimestampMixin
 
 PUNCH_DIRECTIONS = ("in", "out")
-PUNCH_SOURCES = ("biometric", "manual")
+# gps = My Attendance check-in / check-out from a phone browser (services/geo_punch.py).
+PUNCH_SOURCES = ("biometric", "manual", "gps")
+# Only 'verified' punches count in attendance (derive_day). A phone punch
+# outside every punch location is 'pending' until the reporting manager
+# approves it; 'rejected' never counts.
+PUNCH_STATUSES = ("verified", "pending", "rejected")
 
 
 class HrPunch(Base, TimestampMixin):
@@ -33,3 +39,13 @@ class HrPunch(Base, TimestampMixin):
     source: Mapped[str] = mapped_column(String(20), default="biometric", server_default="biometric", nullable=False)
     import_batch: Mapped[str | None] = mapped_column(String(40), index=True, nullable=True)
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="verified", server_default="verified", index=True, nullable=False)
+    # Phone (GPS) punches: where the phone said it was, how sure it was, the
+    # nearest punch location and the distance to it, and the employee's reason
+    # when the punch was outside every location.
+    latitude: Mapped[Decimal | None] = mapped_column(Numeric(10, 7), nullable=True)
+    longitude: Mapped[Decimal | None] = mapped_column(Numeric(10, 7), nullable=True)
+    accuracy_m: Mapped[Decimal | None] = mapped_column(Numeric(8, 1), nullable=True)
+    location_id: Mapped[int | None] = mapped_column(ForeignKey("hr_work_sites.id", ondelete="SET NULL"), index=True, nullable=True)
+    distance_m: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)

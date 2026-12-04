@@ -87,6 +87,7 @@ class HrExpenseClaimResponse(BaseModel):
     model_config = {"from_attributes": True}
 
     user_name: str | None = None
+    employee_code: str | None = None  # Work ID, shown as "Name (Work ID)"
     user_email: str | None = None
     user_department: str | None = None
     approver_name: str | None = None

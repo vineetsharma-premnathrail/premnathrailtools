@@ -220,26 +220,6 @@ class _LifecycleDetailScreenState extends State<LifecycleDetailScreen> {
     ]);
   }
 
-  Future<void> _link(bool byEmail) async {
-    final e = _e!;
-    int? uid;
-    if (!byEmail) {
-      final meta = _meta ?? await lifecycleMeta();
-      if (!mounted) return;
-      final ok = await showFormSheet(context,
-          title: 'Link the portal user',
-          saveLabel: 'Link',
-          builder: (ctx, setS) => [
-                AppSelect<int>(label: 'Portal user', required: true, value: uid, options: lcUserOpts(meta), onChanged: (o) => setS(() => uid = o?.value)),
-              ],
-          onSave: () async {
-            if (uid == null) throw 'Pick the portal user.';
-          });
-      if (!ok || uid == null) return;
-    }
-    await _call(() => Api.post('/hr/lifecycle/events/${e['id']}/link-user', data: byEmail ? {} : {'user_id': uid}));
-  }
-
   List<Widget> _summary(Json summary) {
     List l(String k) => summary[k] is List ? summary[k] as List : const [];
     return [
@@ -328,21 +308,11 @@ class _LifecycleDetailScreenState extends State<LifecycleDetailScreen> {
             ]),
           if (_canComplete && e['status'] == 'in_progress')
             DetailSection(completeTitle, children: [
-              if (t == 'joining' && e['user_id'] == null) ...[
-                const Text('Step 1 — link the portal user', style: TextStyle(fontWeight: FontWeight.w700, color: Color(0xFF92400E))),
-                HintText(
-                    "The joiner's portal account appears after their first Microsoft sign-in (or an admin Azure sync).${str(e['candidate_email']).isEmpty ? ' Pick the user below.' : ' Search by ${e['candidate_email']}, or pick the user.'}"),
-                Wrap(spacing: 8, children: [
-                  if (str(e['candidate_email']).isNotEmpty) headerButton('Find by email', _busy ? null : () => _link(true), primary: false),
-                  headerButton('Pick user & link', _busy ? null : () => _link(false), primary: false),
-                ]),
-                const SizedBox(height: 8),
-              ],
               Align(
                 alignment: Alignment.centerLeft,
                 child: headerButton(
                   t == 'exit' ? 'Complete exit' : 'Review & complete',
-                  _busy || (t == 'joining' && e['user_id'] == null)
+                  _busy
                       ? null
                       : () async {
                           final r = await showCompletionForm(context, e, _meta);

@@ -31,6 +31,7 @@ import ReasonSheet from '@/components/shared/ReasonSheet'
 import SearchableSelect from '@/components/erp/SearchableSelect'
 import VendorReferralSection, { EMPTY_REFERRAL, referralError, referralFromVendor, referralPayload, type ReferralValue } from '@/components/shared/VendorReferral'
 import DateField from '@/components/erp/DateField'
+import { INDIA_CITIES_BY_STATE } from '@/lib/indiaPlaces'
 import {
   inputStyle, sectionStyle, primaryBtnStyle, secondaryBtnStyle, linkBtnStyle, dangerLinkStyle, thStyle, tdStyle, numTd, numTh,
   inr, dmy, Field, ErrorBanner, InfoBanner, StatusPill, SubTabs, useFinanceSubTabs, PageHeader, TableWrap, EmptyRow, ledgerOptions,
@@ -1381,9 +1382,14 @@ function VendorsSection() {
               <VisSection vis={vis} k="address"><SheetSection icon="building" title="Address">
                 <SF label="Address" style={{ marginBottom: 12 }} tour="fin-vendors-address"><input style={sheetInput} value={form.address} onChange={set('address')} /></SF>
                 <div style={sheetRow}>
-                  <SF label="City" style={fixedW(160)} tour="fin-vendors-city"><input style={sheetInput} value={form.city} onChange={set('city')} /></SF>
                   <SF label="State (place of supply)" style={growW(200, 260)} tour="fin-vendors-state">
-                    <SearchableSelect value={form.state} onChange={(v: string) => setForm((f) => ({ ...f, state: v }))} options={stateOpts} placeholder="Pick state" />
+                    <SearchableSelect value={form.state} options={stateOpts} placeholder="Pick state"
+                      onChange={(v: string) => setForm((f) => ({ ...f, state: v, city: v === f.state || (INDIA_CITIES_BY_STATE[v] || []).includes(f.city) ? f.city : '' }))} />
+                  </SF>
+                  <SF label="City" style={growW(160, 220)} tour="fin-vendors-city">
+                    <SearchableSelect value={form.city} typeIn disabled={!form.state} placeholder={form.state ? 'Pick or type city' : 'Pick state first'}
+                      onChange={(v: string) => setForm((f) => ({ ...f, city: v }))} onKeepTyped={(t) => setForm((f) => ({ ...f, city: t }))}
+                      options={[...new Set([...(form.city ? [form.city] : []), ...(INDIA_CITIES_BY_STATE[form.state] || []).slice().sort((a, b) => a.localeCompare(b))])].map((c) => ({ value: c, label: c }))} />
                   </SF>
                   <SF label="PIN" style={fixedW(100)} tour="fin-vendors-pin"><input style={sheetInput} value={form.pin_code} maxLength={6} onChange={set('pin_code')} /></SF>
                 </div>

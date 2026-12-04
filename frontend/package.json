@@ -13,12 +13,16 @@
     "test:ui:layout": "playwright test --project=laptop --project=phone"
   },
   "dependencies": {
+    "@dagrejs/dagre": "^3.1.4",
     "@microsoft/teams-js": "^2.54.0",
     "@phosphor-icons/react": "^2.1.7",
     "@tanstack/react-query": "^5.101.4",
+    "@xyflow/react": "^12.12.1",
     "axios": "^1.21.1",
     "chart.js": "^4.5.1",
+    "html-to-image": "1.11.11",
     "js-cookie": "^3.0.8",
+    "jspdf": "^4.2.1",
     "next": "16.4.6",
     "react": "19.2.4",
     "react-chartjs-2": "^5.3.1",

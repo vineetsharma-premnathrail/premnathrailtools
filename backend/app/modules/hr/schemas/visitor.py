@@ -90,6 +90,7 @@ class HrVisitorResponse(BaseModel):
 
     host_name: str | None = None
     host_department: str | None = None
+    host_code: str | None = None  # Work ID of the host
     branch_name: str | None = None
     created_by_name: str | None = None
 

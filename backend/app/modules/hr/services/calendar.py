@@ -113,6 +113,33 @@ class CalendarCache:
         self._shifts: dict[int, HrShift] | None = None
         # Shift roster rows (models/roster.py) per (user_id, year, month).
         self._roster: dict[tuple[int, int, int], dict[date, object]] = {}
+        # Dates covered by a PENDING leave request, per user (leave_pending).
+        self._pending_leave: dict[int, set[date]] = {}
+
+    def prefetch_pending_leave(self, user_ids) -> None:
+        """Load the pending leave requests of many employees in one query."""
+        from app.modules.hr.models.leave import HrLeaveRequest
+
+        ids = [i for i in user_ids if i and i not in self._pending_leave]
+        if not ids:
+            return
+        for uid in ids:
+            self._pending_leave[uid] = set()
+        rows = (self.db.query(HrLeaveRequest.user_id, HrLeaveRequest.from_date, HrLeaveRequest.to_date)
+                .filter(HrLeaveRequest.user_id.in_(ids), HrLeaveRequest.status == "pending").all())
+        for uid, start, end in rows:
+            if start and end and (end - start).days <= 366:
+                self._pending_leave[uid].update(daterange(start, end))
+
+    def leave_pending(self, user_id: int | None, d: date) -> bool:
+        """True when the employee has a pending (not yet approved) leave
+        request covering `d` — such a day without attendance is shown as
+        'Absent (leave pending)' and counted as absent until it is approved."""
+        if not user_id:
+            return False
+        if user_id not in self._pending_leave:
+            self.prefetch_pending_leave([user_id])
+        return d in self._pending_leave.get(user_id, ())
 
     def working_days(self, branch_id: int | None) -> frozenset[int]:
         if branch_id not in self._branch_days:

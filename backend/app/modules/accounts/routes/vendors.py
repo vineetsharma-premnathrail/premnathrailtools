@@ -1,4 +1,5 @@
 import hashlib
+import re
 from datetime import datetime, timezone
 
 from app.core.like import like_escape
@@ -36,6 +37,13 @@ def _clean_tax_fields(data: dict) -> dict:
             raise HTTPException(status_code=400, detail=str(e))
         if data["gstin"] and not data.get("pan"):
             data["pan"] = data["gstin"][2:12]
+    if data.get("pan"):
+        pan = re.sub(r"\s", "", data["pan"]).upper()
+        if not re.fullmatch(r"[A-Z]{5}[0-9]{4}[A-Z]", pan):
+            raise HTTPException(status_code=422, detail=f"PAN '{pan}' is not valid - a PAN is 10 characters: 5 letters, 4 digits, 1 letter (e.g. AAACP1234C).")
+        if data.get("gstin") and data["gstin"][2:12] != pan:
+            raise HTTPException(status_code=422, detail=f"PAN {pan} does not match GSTIN {data['gstin']} (its characters 3-12 are {data['gstin'][2:12]}). Correct the PAN or the GSTIN.")
+        data["pan"] = pan
     if "gst_registration_type" in data:
         reg = data["gst_registration_type"] or "regular"
         if reg not in GST_REGISTRATION_TYPES:

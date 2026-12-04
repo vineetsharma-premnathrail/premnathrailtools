@@ -147,7 +147,8 @@ def apply_azure_sync(db: Session, azure_users: list[dict], admin_ids: set | list
         azure_id = au.get("id")
         target = azure_id_to_user.get(azure_id) if azure_id else None
         manager = au.get("manager") or {}
-        if target and "manager" in au and not is_org_locked(db, target.id):
+        # A Director's line is set in Company Info › Directors (hierarchy), never from Azure.
+        if target and "manager" in au and not target.is_partner and not is_org_locked(db, target.id):
             manager_id = manager.get("id")
             manager_user = azure_id_to_user.get(manager_id) if manager_id else None
             target.reporting_manager_id = manager_user.id if manager_user else None

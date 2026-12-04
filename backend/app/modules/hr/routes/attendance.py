@@ -6,7 +6,7 @@ app/modules/hr/services/access.py). Helpers live in
 app/modules/hr/services/attendance.py and services/calendar.py."""
 import csv
 import io
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response
@@ -64,6 +64,7 @@ from app.modules.hr.services.attendance import (
 from app.modules.hr.services.calendar import CalendarCache, EmployeeContext, active_employees, now_ist, today_ist
 from app.modules.hr.services.leave import fmt_date
 from app.modules.hr.services import period_lock
+from app.modules.hr.services import geo_punch
 from app.modules.hr.services.lookup import department_names, profiles_by_user, user_department_name, users_by_id
 from app.utils.notifications import notify_user
 
@@ -167,6 +168,12 @@ def _today_payload(db: Session, user: User) -> dict:
     view = day_view(cache, ctx, today, row, today)
     shift = ctx.shift
     on_full_leave = bool(row and row.source == "leave" and row.status == "on_leave")
+    # Phone punches of today that still count (verified) or wait for the
+    # manager (pending): a pending check-in already uses up today's check-in.
+    sites = geo_punch.site_names(db)
+    punches = [p for p in geo_punch.day_punches(db, user.id, today) if (p.status or "verified") != "rejected"]
+    has_in = bool(row and row.check_in) or any(p.direction == "in" for p in punches)
+    has_out = bool(row and row.check_out) or any(p.direction == "out" for p in punches)
     return {
         "date": today,
         "now": now_ist(),
@@ -175,9 +182,11 @@ def _today_payload(db: Session, user: User) -> dict:
             "id": shift.id, "name": shift.name, "start_time": shift.start_time.strftime("%H:%M"),
             "end_time": shift.end_time.strftime("%H:%M"), "grace_minutes": shift.grace_minutes,
         } if shift else None,
-        "can_check_in": not on_full_leave and not (row and row.check_in),
-        "can_check_out": bool(row and row.check_in and not row.check_out),
+        "can_check_in": not on_full_leave and not has_in,
+        "can_check_out": has_in and not has_out,
         "on_leave": on_full_leave,
+        "punches": [geo_punch.punch_out(p, sites) for p in punches],
+        "pending_punches": sum(1 for p in punches if p.status == "pending"),
     }
 
 
@@ -186,11 +195,41 @@ async def my_today(db: Session = Depends(get_db), user: User = Depends(require_m
     return _today_payload(db, user)
 
 
+def _today_punches(db: Session, user: User, today: date) -> list:
+    return [p for p in geo_punch.day_punches(db, user.id, today) if (p.status or "verified") != "rejected"]
+
+
+def _geo_punch(db: Session, user: User, direction: str, payload: HrAttendanceCheckPayload | None) -> dict:
+    """Check-in / check-out from My HR › Attendance: always a phone (GPS)
+    punch in hr_punches (services/geo_punch.py) — inside a punch location it
+    counts at once, outside it waits for the reporting manager."""
+    p = payload or HrAttendanceCheckPayload()
+    now = now_ist()
+    punch, chk = geo_punch.record_punch(
+        db, user, direction, now, latitude=p.latitude, longitude=p.longitude, accuracy_m=p.accuracy_m,
+        reason=p.reason or p.remarks,
+    )
+    if punch.status == "verified":
+        geo_punch.apply_verified(db, punch, user)
+    db.commit()
+    out = _today_payload(db, user)
+    out["punch"] = geo_punch.punch_out(punch, geo_punch.site_names(db))
+    out["position"] = chk
+    return out
+
+
+@router.post("/me/geo-check")
+async def my_geo_check(payload: HrAttendanceCheckPayload, db: Session = Depends(get_db), user: User = Depends(require_me_view)):
+    """Before a check-in / check-out: is this phone position inside a punch
+    location? (The punch itself checks again.) Nothing is stored."""
+    geo_punch.validate_fix(payload.latitude, payload.longitude, payload.accuracy_m)
+    chk = geo_punch.check_position(db, payload.latitude, payload.longitude)
+    return {**chk, "message": None if chk["inside"] else geo_punch.outside_message(chk)}
+
+
 @router.post("/me/check-in")
 async def my_check_in(payload: HrAttendanceCheckPayload | None = None, db: Session = Depends(get_db), user: User = Depends(require_me_create)):
     today = today_ist()
-    cache = CalendarCache(db)
-    ctx = cache.context(user)
     row = db.query(HrAttendance).filter(HrAttendance.user_id == user.id, HrAttendance.attendance_date == today).first()
     if row and row.check_in:
         raise HTTPException(
@@ -202,44 +241,62 @@ async def my_check_in(payload: HrAttendanceCheckPayload | None = None, db: Sessi
             status_code=400,
             detail=f"You're on approved leave today ({row.remarks}). If you came to work, cancel the leave first or ask HR to mark your attendance.",
         )
-    now = now_ist()
-    remarks = (payload.remarks or "").strip() if payload and payload.remarks else None
-    if row is None:
-        kind, name = cache.day_kind(ctx, today)
-        if kind != "working" and not remarks:
-            remarks = f"Worked on {'holiday ' + name if name else 'weekly off'}"
-        row = HrAttendance(
-            user_id=user.id, attendance_date=today, status="present", source="self",
-            check_in=now, shift_id=(cache.shift_on(ctx, today) or SimpleNamespace(id=None)).id, remarks=remarks, marked_by_id=user.id,
+    earlier = [p for p in _today_punches(db, user, today) if p.direction == "in"]
+    if earlier:
+        e = earlier[0]
+        raise HTTPException(
+            status_code=400,
+            detail=(f"You already checked in today at {fmt_time(e.punched_at)}"
+                    + (" — it is waiting for your manager's approval" if e.status == "pending" else "")
+                    + ". Only one check-in per day is allowed — use Check out when you leave."),
         )
-        db.add(row)
-    else:
-        # Half-day leave row (or HR pre-marked row): keep the status, record the time.
-        row.check_in = now
-        if row.source != "leave":
-            row.source = "self"
-            row.status = "present"
-        if remarks:
-            row.remarks = remarks
-        if ctx.shift and not row.shift_id:
-            row.shift_id = ctx.shift.id
-    db.commit()
-    return _today_payload(db, user)
+    return _geo_punch(db, user, "in", payload)
 
 
 @router.post("/me/check-out")
 async def my_check_out(payload: HrAttendanceCheckPayload | None = None, db: Session = Depends(get_db), user: User = Depends(require_me_edit)):
     today = today_ist()
     row = db.query(HrAttendance).filter(HrAttendance.user_id == user.id, HrAttendance.attendance_date == today).first()
-    if not row or not row.check_in:
+    punches = _today_punches(db, user, today)
+    if not (row and row.check_in) and not any(p.direction == "in" for p in punches):
         raise HTTPException(status_code=400, detail="You haven't checked in today, so there is nothing to check out of. Check in first, or raise a regularization request if you forgot.")
-    if row.check_out:
-        raise HTTPException(status_code=400, detail=f"You already checked out today at {fmt_time(row.check_out)}. If that time is wrong, raise a regularization request.")
-    row.check_out = now_ist()
-    if payload and payload.remarks and payload.remarks.strip():
-        row.remarks = (row.remarks + " · " if row.remarks else "") + payload.remarks.strip()
-    db.commit()
-    return _today_payload(db, user)
+    outs = [p for p in punches if p.direction == "out"]
+    if (row and row.check_out) or outs:
+        when = fmt_time(row.check_out) if row and row.check_out else fmt_time(outs[-1].punched_at)
+        raise HTTPException(status_code=400, detail=f"You already checked out today at {when}. If that time is wrong, raise a regularization request.")
+    return _geo_punch(db, user, "out", payload)
+
+
+@router.get("/me/day")
+async def my_day(attendance_date: date = Query(..., alias="date"), db: Session = Depends(get_db), user: User = Depends(require_me_view)):
+    """One day of My Attendance: status, shift, every punch (with where and
+    whether it counts), worked time and any correction request."""
+    from app.modules.hr.services.time_evaluation import TimeRules, worked_minutes
+
+    today = today_ist()
+    if attendance_date > today + timedelta(days=366) or attendance_date < date(2000, 1, 1):
+        raise HTTPException(status_code=400, detail="Pick a date from the calendar.")
+    cache = CalendarCache(db)
+    ctx = cache.context(user)
+    row = db.query(HrAttendance).filter(HrAttendance.user_id == user.id, HrAttendance.attendance_date == attendance_date).first()
+    view = day_view(cache, ctx, attendance_date, row, today)
+    shift = (cache.shift(row.shift_id) if row is not None else None) or cache.shift_on(ctx, attendance_date)
+    worked = worked_minutes(row.check_in, row.check_out, TimeRules.load(db)) if row and row.check_in and row.check_out else None
+    sites = geo_punch.site_names(db)
+    regs = (db.query(HrAttendanceRegularization)
+            .filter(HrAttendanceRegularization.user_id == user.id, HrAttendanceRegularization.attendance_date == attendance_date)
+            .order_by(HrAttendanceRegularization.id.desc()).all())
+    return {
+        "date": attendance_date,
+        "day": view.as_dict(),
+        "shift": {"id": shift.id, "name": shift.name, "start_time": shift.start_time.strftime("%H:%M"),
+                  "end_time": shift.end_time.strftime("%H:%M"), "grace_minutes": shift.grace_minutes} if shift else None,
+        "punches": [geo_punch.punch_out(p, sites) for p in geo_punch.day_punches(db, user.id, attendance_date)],
+        "worked_minutes": worked,
+        "regularizations": [r.model_dump(mode="json") for r in _reg_responses(db, regs, user)],
+        "can_request_correction": attendance_date <= today and (today - attendance_date).days <= REGULARIZATION_WINDOW_DAYS
+                                  and not (row is not None and row.source == "leave" and row.status == "on_leave"),
+    }
 
 
 def _month_payload(db: Session, target: User, year: int, month: int) -> dict:
@@ -296,6 +353,7 @@ async def date_register(
     branches = _branch_map(db)
     emps = _employees(db, cache, branch_id, department_id, search, viewer=_user)
     rows = rows_for(db, [c.user.id for c in emps], d, d)
+    cache.prefetch_pending_leave([c.user.id for c in emps])  # "Absent (leave pending)" in one query
     today = today_ist()
     items = []
     for ctx in emps:
@@ -547,6 +605,7 @@ def _summary(db: Session, year: int, month: int, branch_id: int | None, departme
     branches = _branch_map(db)
     emps = _employees(db, cache, branch_id, department_id, search, viewer=viewer)
     rows = rows_for(db, [c.user.id for c in emps], start, end)
+    cache.prefetch_pending_leave([c.user.id for c in emps])
     items = []
     for ctx in emps:
         days = month_days(cache, ctx, start, end, rows)

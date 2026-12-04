@@ -148,19 +148,17 @@ def test_orphan_approval_reminder_skips_me_only_hr_app_holders(db, world):
 
 # ── joining cancel keeps a profile HR started filling ───────────────────
 
-def test_cancelled_joining_keeps_profile_with_hr_data(client, db, world):
+def test_cancelled_name_joining_leaves_no_hr_record(client, db, world):
+    """A joining raised for a name creates the HR record only on completion, so cancelling leaves nothing behind."""
     w = world
-    joiner = make_user(db, "half.filled@premnathrail.com")
-    r = client.post(f"{LC}/events", json={"event_type": "joining", "user_id": joiner.id}, headers=hdr(w["hr"]))
+    from app.modules.hr.models.employee_profile import HrEmployeeProfile
+    before = db.query(HrEmployeeProfile).count()
+    r = client.post(f"{LC}/events", json={"event_type": "joining", "candidate_name": "Half Filled"}, headers=hdr(w["hr"]))
     assert r.status_code == 200, r.text
-    p = _profile(db, joiner)
-    p.work_location = "Bay 3"
-    db.commit()
     r = client.post(f"{LC}/events/{r.json()['id']}/cancel", json={"reason": "Offer declined"}, headers=hdr(w["hr"]))
     assert r.status_code == 200, r.text
-    assert _profile(db, joiner) is not None
-    assert "kept" in (r.json()["remarks"] or "")
-
+    db.expire_all()
+    assert db.query(HrEmployeeProfile).count() == before
 
 # ── rehire of someone who exited before exits stripped access ───────────
 

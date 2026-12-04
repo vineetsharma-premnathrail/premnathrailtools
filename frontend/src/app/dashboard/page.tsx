@@ -212,10 +212,10 @@ const HrIcon = <IdentificationCard size={20} />
 // the HR layout guard). HR-management tabs inside are gated per tab in HrNav.
 const hrModule = {
   title: 'HR & Administration',
-  description: 'My HR self-service, approvals, employees, lifecycle, leave, attendance, assets, visitors, travel & claims.',
+  description: 'My HR self-service, approvals, employees, lifecycle, leave, attendance, assets, visitors, travel.',
   icon: HrIcon,
   href: '/dashboard/hr',
-  features: ['My HR', 'Leave', 'Attendance', 'Travel & Claims', '+4 more'],
+  features: ['My HR', 'Leave', 'Attendance', 'Travel', '+4 more'],
   barColor: 'linear-gradient(90deg,#ec4899,#f472b6)',
   iconBg: 'rgba(236,72,153,0.12)',
   iconColor: '#db2777',
@@ -253,7 +253,7 @@ const SHORT: Record<string, string> = {
   'Hydraulic & Pneumatic': 'Systems, circuits, calculations',
   'Project Management': 'Projects, milestones, my tasks',
   'Finance & Accounts': 'Ledger, payables, receivables, banking',
-  'HR & Administration': 'Leave, attendance, claims, assets',
+  'HR & Administration': 'Leave, attendance, travel, assets',
   Organization: 'Company, users, roles, approval workflows',
 }
 

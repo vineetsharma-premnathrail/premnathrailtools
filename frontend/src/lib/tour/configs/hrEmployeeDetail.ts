@@ -49,14 +49,14 @@ const config: TourConfig = {
     },
     {
       target: 'hr-profile-emergency',
-      title: 'Emergency Contact',
-      purpose: 'Who to call if something happens to the employee at work.',
+      title: 'Family & Emergency Contact',
+      purpose: 'Who to call if something happens to the employee at work, and the family members (relation, mobile, date of birth, dependants).',
       why: 'Mandatory safety information on a shop floor — keep it current.',
     },
     {
       target: 'hr-profile-statutory',
       title: 'Statutory IDs',
-      purpose: 'PAN, Aadhaar (only the last 4 digits are shown), UAN for Provident Fund and ESIC number.',
+      purpose: 'PAN, Aadhaar (masked as XXXX XXXX 1234; the eye button shows the full number), UAN for Provident Fund and ESIC number.',
       why: 'Needed for PF/ESIC returns and Form 16 — payroll (ADP) reads these from HR.',
     },
     {

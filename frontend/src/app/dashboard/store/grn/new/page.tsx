@@ -370,16 +370,19 @@ export default function NewStoreGrnPage() {
               {([
                 ['Purchase Requisition', selectedPo.p2p_number],
                 ['Requested by', [selectedPo.pr_requested_by, selectedPo.pr_department].filter(Boolean).join(' · ')],
-                ['Purpose', selectedPo.pr_purpose],
-                // Always shown, so "no project" is visible rather than looking like missing data.
+                // Always shown, so "no project" is visible rather than looking like missing data. The project the PR is
+                // charged to (e.g. PEW-81) counts as its project; Purpose / Charged to are not repeated (owner, 2026-12-04).
                 ['Project', selectedPo.pr_project ? `${selectedPo.pr_project.code} — ${selectedPo.pr_project.name}`
                   : selectedPo.pr_line_projects?.length ? selectedPo.pr_line_projects.join(', ')
+                  : selectedPo.pr_charged_to && selectedPo.pr_charged_to !== selectedPo.pr_purpose && !/^inhouse$/i.test(selectedPo.pr_charged_to.trim()) ? selectedPo.pr_charged_to
                   : selectedPo.pr_inhouse ? 'Inhouse — no project' : 'No project'],
                 ['Deliver to', (selectedPo.pr_delivery_units || []).join(', ')],
-                // Charged-to text repeats the purpose / project on most PRs — shown only when it adds something.
-                ['Charged to', selectedPo.pr_charged_to && selectedPo.pr_charged_to !== selectedPo.pr_purpose
-                  && !(selectedPo.pr_project && selectedPo.pr_charged_to.includes(selectedPo.pr_project.code)) ? selectedPo.pr_charged_to : ''],
                 ['Required by', selectedPo.pr_required_date ? selectedPo.pr_required_date.slice(0, 10).split('-').reverse().join('/') : ''],
+                // When the vendor is due to deliver: the PO's expected delivery, else the latest line delivery date.
+                ['Expected delivery', (() => {
+                  const d = selectedPo.expected_delivery || selectedPo.items.map((i) => i.delivery_date || '').filter(Boolean).sort().pop() || ''
+                  return d ? d.slice(0, 10).split('-').reverse().join('/') : 'Not set on the PO'
+                })()],
                 ['Priority', selectedPo.pr_priority === 'urgent' ? 'Urgent' : ''],
               ] as [string, string | null | undefined][]).filter(([, v]) => v).map(([k, v]) => (
                 <div key={k}>

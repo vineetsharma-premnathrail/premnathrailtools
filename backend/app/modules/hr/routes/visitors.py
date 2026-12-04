@@ -22,7 +22,8 @@ from app.modules.hr.services import approvals as _hr_scope  # noqa: F401 — reg
 from app.core.permissions import ensure_tab_action, require_feature_action
 from app.modules.hr.services.access import can_hr, is_hr_for, require_hr_tab, require_me_view
 from app.modules.hr.services.admin_common import (
-    users_by_id, branches_by_id, display_name, require_active_user, require_branch, require_choice,
+    users_by_id, branches_by_id, display_name, employee_codes, user_ids_matching,
+    require_active_user, require_branch, require_choice,
 )
 from app.modules.main.models.user import User
 from app.modules.main.routes.auth import get_current_user
@@ -58,12 +59,14 @@ def _last4(value: str | None) -> str | None:
 def _to_responses(db: Session, rows: list[HrVisitor]) -> list[HrVisitorResponse]:
     users = users_by_id(db, [x for v in rows for x in (v.host_user_id, v.created_by_id)])
     branches = branches_by_id(db, [v.branch_id for v in rows])
+    codes = employee_codes(db, [v.host_user_id for v in rows])
     out = []
     for v in rows:
         resp = HrVisitorResponse.model_validate(v)
         host = users.get(v.host_user_id)
         resp.host_name = display_name(host)
         resp.host_department = host.department if host else None
+        resp.host_code = codes.get(v.host_user_id)
         resp.created_by_name = display_name(users.get(v.created_by_id))
         b = branches.get(v.branch_id)
         resp.branch_name = b.name if b else None
@@ -248,10 +251,14 @@ async def list_visitors(
         q = q.filter(HrVisitor.status == status_filter)
     if search and search.strip():
         term = f"%{like_escape(search.strip())}%"
-        q = q.filter(or_(
+        conds = [
             HrVisitor.visit_no.ilike(term, escape="\\"), HrVisitor.visitor_name.ilike(term, escape="\\"), HrVisitor.visitor_company.ilike(term, escape="\\"),
             HrVisitor.visitor_phone.ilike(term, escape="\\"), HrVisitor.badge_no.ilike(term, escape="\\"), HrVisitor.vehicle_no.ilike(term, escape="\\"),
-        ))
+        ]
+        host_ids = user_ids_matching(db, term)  # host by name, email or Work ID
+        if host_ids:
+            conds.append(HrVisitor.host_user_id.in_(host_ids))
+        q = q.filter(or_(*conds))
     rows = q.order_by(when.desc()).limit(limit).all()
     return _to_responses(db, rows)
 

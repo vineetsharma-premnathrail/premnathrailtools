@@ -1,6 +1,5 @@
 'use client'
 
-import Select from '@/components/shared/Select'
 import { useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useRequireApp } from '@/hooks/useAuth'
@@ -12,7 +11,7 @@ import { hrApi } from '@/lib/api'
 import { HrEmployeeListItem, HrEmployeeListResponse, HrLookups } from '@/types'
 import { TEXT, BORDER, GLASS, SHADOWS } from '@/lib/theme'
 import { primaryBtnStyle, secondaryBtnStyle, pageBtnStyle, RowCount } from '@/components/shared/ui'
-import SearchableSelect from '@/components/erp/SearchableSelect'
+import FilterMenu from '@/components/shared/FilterMenu'
 import HrNav from '@/components/hr/HrNav'
 import { extractErrorMessages } from '@/lib/validation'
 import {
@@ -21,20 +20,16 @@ import {
 } from '@/components/hr/masters/masterUi'
 import { recordPath } from '@/lib/recordRef'
 import { todayIso } from '@/components/hr/admin/adminUi'
+import EmployeeImportDialog from '@/components/hr/employee/EmployeeImportDialog'
 
 const PAGE_SIZE = 50
-
-const selectStyle: React.CSSProperties = {
-  padding: '9px 10px', borderRadius: 10, border: `1px solid ${BORDER.normal}`, background: 'rgba(255,255,255,.7)',
-  fontSize: 13, outline: 'none', color: TEXT.body, boxSizing: 'border-box',
-}
 
 const statCardStyle: React.CSSProperties = {
   borderRadius: 14, background: GLASS.card, backdropFilter: GLASS.blur, WebkitBackdropFilter: GLASS.blur,
   border: `1px solid ${GLASS.border}`, boxShadow: SHADOWS.glass(), padding: '12px 16px', minWidth: 150, cursor: 'pointer',
 }
 
-type SortKey = 'name' | 'employee_code' | 'department' | 'designation' | 'branch' | 'date_of_joining' | 'employment_status'
+type SortKey = 'name' | 'employee_code' | 'department' | 'branch' | 'date_of_joining' | 'employment_status'
 
 // `col` = the column's key in the role-wise visibility catalogue (core/features/hr.py, table "employees");
 // Employee, Code and Status are always shown.
@@ -42,7 +37,6 @@ const COLUMNS: { key: SortKey | null; label: string; col?: string }[] = [
   { key: 'name', label: 'Employee' },
   { key: 'employee_code', label: 'Code' },
   { key: 'department', label: 'Department', col: 'department' },
-  { key: 'designation', label: 'Designation', col: 'designation' },
   { key: 'branch', label: 'Plant', col: 'plant' },
   { key: null, label: 'Manager', col: 'manager' },
   { key: 'date_of_joining', label: 'Joined', col: 'joined' },
@@ -70,17 +64,17 @@ export default function HrEmployeesPage() {
 
   const [searchText, setSearchText] = useState('')
   const [search, setSearch] = useState('')
-  const [departmentId, setDepartmentId] = useState('')
+  const [departmentName, setDepartmentName] = useState('')
   const [branchId, setBranchId] = useState('')
-  const [designationId, setDesignationId] = useState('')
   const [employmentStatus, setEmploymentStatus] = useState('')
   const [employmentType, setEmploymentType] = useState('')
   const [workerType, setWorkerType] = useState('')
-  const [hasProfile, setHasProfile] = useState('')
   const [userStatus, setUserStatus] = useState('active')
   const [sort, setSort] = useState<SortKey>('name')
   const [order, setOrder] = useState<'asc' | 'desc'>('asc')
   const [page, setPage] = useState(1)
+  const [importOpen, setImportOpen] = useState(false)
+  const [reloadKey, setReloadKey] = useState(0)
 
   // debounce the search box
   useEffect(() => {
@@ -99,19 +93,19 @@ export default function HrEmployeesPage() {
     setLoading(true)
     const params: Record<string, unknown> = { page, page_size: PAGE_SIZE, sort, order, user_status: userStatus }
     if (search) params.search = search
-    if (departmentId) params.department_id = departmentId
+    if (departmentName) params.department_name = departmentName
     if (branchId) params.branch_id = branchId
-    if (designationId) params.designation_id = designationId
     if (employmentStatus) params.employment_status = employmentStatus
     if (employmentType) params.employment_type = employmentType
     if (workerType) params.worker_type = workerType
-    if (hasProfile) params.has_profile = hasProfile === 'yes'
+    // HR records only: portal (Azure) accounts without an HR record are not employees here (owner, 2026-12-03).
+    params.has_profile = true
     hrApi.listEmployees(params)
       .then((res) => { if (!cancelled) { setData(res); setError([]) } })
       .catch((err) => { if (!cancelled) setError(extractErrorMessages(err, "Couldn't load employees.")) })
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
-  }, [isAuthorized, vis.preview, page, sort, order, search, departmentId, branchId, designationId, employmentStatus, employmentType, workerType, hasProfile, userStatus])
+  }, [isAuthorized, vis.preview, page, sort, order, search, departmentName, branchId, employmentStatus, employmentType, workerType, userStatus, reloadKey])
 
   const resetPage = <T,>(setter: (v: T) => void) => (v: T) => { setter(v); setPage(1) }
 
@@ -121,14 +115,23 @@ export default function HrEmployeesPage() {
     setPage(1)
   }
 
-  const filtersActive = !!(search || departmentId || branchId || designationId || employmentStatus || employmentType || workerType || hasProfile || userStatus !== 'active')
+  const filtersActive = !!(search || departmentName || branchId || employmentStatus || employmentType || workerType || userStatus !== 'active')
   const clearFilters = () => {
-    setSearchText(''); setSearch(''); setDepartmentId(''); setBranchId(''); setDesignationId('')
-    setEmploymentStatus(''); setEmploymentType(''); setWorkerType(''); setHasProfile(''); setUserStatus('active'); setPage(1)
+    setSearchText(''); setSearch(''); setDepartmentName(''); setBranchId('')
+    setEmploymentStatus(''); setEmploymentType(''); setWorkerType(''); setUserStatus('active'); setPage(1)
   }
 
-  const deptOptions = useMemo(() => [{ value: '', label: 'All departments' }, ...(lookups?.departments || []).map((d) => ({ value: String(d.id), label: d.name }))], [lookups])
-  const desigOptions = useMemo(() => [{ value: '', label: 'All designations' }, ...(lookups?.designations || []).map((d) => ({ value: String(d.id), label: d.is_active ? d.name : `${d.name} (inactive)` }))], [lookups])
+  // Every plant has its own department rows (e.g. "HR & Admin" in Unit 1 and Unit 2): list each name once,
+  // only the chosen plant's departments when a plant is picked. The server matches the name in every plant.
+  const deptOptions = useMemo(() => {
+    const seen = new Map<string, string>()
+    for (const d of lookups?.departments || []) {
+      if (branchId && d.branch_id && String(d.branch_id) !== branchId) continue
+      const k = d.name.trim().toLowerCase()
+      if (!seen.has(k)) seen.set(k, d.name.trim())
+    }
+    return [...seen.values()].sort((a, b) => a.localeCompare(b)).map((n) => ({ value: n, label: n }))
+  }, [lookups, branchId])
 
   const items: HrEmployeeListItem[] = data?.items || []
   const today = todayIso()
@@ -149,7 +152,7 @@ export default function HrEmployeesPage() {
             HR &amp; Administration
           </p>
           <h1 style={{ fontSize: 24, fontWeight: 700, color: TEXT.heading, margin: '0 0 4px' }}>Employees</h1>
-          <p style={{ fontSize: 13.5, color: TEXT.muted, margin: 0 }}>{vis.preview ? 'Columns are shown with sample data.' : 'Every portal user with their HR profile, plus workshop and contract staff who have no portal login. Open someone to view or edit their record.'}</p>
+          <p style={{ fontSize: 13.5, color: TEXT.muted, margin: 0 }}>{vis.preview ? 'Columns are shown with sample data.' : 'Employees added in HR. Use + Add Employee to add someone; open a row to view or edit their record.'}</p>
         </div>
         {!vis.preview && <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
           {can('hr', 'employees', 'create') && (
@@ -158,58 +161,43 @@ export default function HrEmployeesPage() {
               + Add Employee
             </button>
           )}
+          {can('hr', 'employees', 'create') && (
+            <button type="button" data-tour="hr-emp-import-btn" style={secondaryBtnStyle} onClick={() => setImportOpen(true)}
+              title="Bulk-add employees of any worker category from an Excel file">
+              Import from Excel
+            </button>
+          )}
           <button type="button" data-tour="hr-emp-orgchart-btn" style={secondaryBtnStyle} onClick={() => router.push('/dashboard/hr/org-chart')}>View Org Chart</button>
         </div>}
       </div>
 
       {data && (
         <div data-tour="hr-emp-stats" style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 16 }}>
-          <div style={statCardStyle} onClick={() => { clearFilters() }}>
-            <p style={{ fontSize: 11, fontWeight: 600, letterSpacing: '.05em', textTransform: 'uppercase', color: TEXT.muted, margin: '0 0 4px' }}>Active people</p>
-            <p style={{ fontSize: 22, fontWeight: 700, color: TEXT.heading, margin: 0 }}>{data.total_users}</p>
-          </div>
-          <div style={statCardStyle} onClick={() => { resetPage(setHasProfile)('yes') }}>
-            <p style={{ fontSize: 11, fontWeight: 600, letterSpacing: '.05em', textTransform: 'uppercase', color: TEXT.muted, margin: '0 0 4px' }}>With HR profile</p>
-            <p style={{ fontSize: 22, fontWeight: 700, color: '#16A34A', margin: 0 }}>{data.with_profile}</p>
-          </div>
-          <div style={statCardStyle} onClick={() => { resetPage(setHasProfile)('no') }} title="Click to list people who still need an HR profile">
-            <p style={{ fontSize: 11, fontWeight: 600, letterSpacing: '.05em', textTransform: 'uppercase', color: TEXT.muted, margin: '0 0 4px' }}>Profile missing</p>
-            <p style={{ fontSize: 22, fontWeight: 700, color: data.without_profile ? '#EA580C' : TEXT.heading, margin: 0 }}>{data.without_profile}</p>
+          <div style={statCardStyle} onClick={() => { clearFilters() }} title="Click to clear the filters">
+            <p style={{ fontSize: 11, fontWeight: 600, letterSpacing: '.05em', textTransform: 'uppercase', color: TEXT.muted, margin: '0 0 4px' }}>Employees</p>
+            <p style={{ fontSize: 22, fontWeight: 700, color: TEXT.heading, margin: 0 }}>{data.with_profile}</p>
           </div>
         </div>
       )}
 
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', marginBottom: 14 }}>
         <input data-tour="hr-emp-search" style={searchInputStyle} value={searchText} onChange={(e) => setSearchText(e.target.value)} placeholder="Search name, email or employee code…" />
-        <div data-tour="hr-emp-dept-filter" style={{ width: 200 }}><SearchableSelect value={departmentId} onChange={resetPage(setDepartmentId)} options={deptOptions} placeholder="All departments" /></div>
-        <div data-tour="hr-emp-desig-filter" style={{ width: 200 }}><SearchableSelect value={designationId} onChange={resetPage(setDesignationId)} options={desigOptions} placeholder="All designations" /></div>
-        <Select data-tour="hr-emp-plant-filter" style={{ ...selectStyle, width: 160 }} value={branchId} onChange={(e) => resetPage(setBranchId)(e.target.value)}>
-          <option value="">All plants</option>
-          {(lookups?.branches || []).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-        </Select>
-        <Select data-tour="hr-emp-status-filter" style={{ ...selectStyle, width: 150 }} value={employmentStatus} onChange={(e) => resetPage(setEmploymentStatus)(e.target.value)}>
-          <option value="">Any status</option>
-          {Object.entries(EMPLOYMENT_STATUS_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-        </Select>
-        <Select data-tour="hr-emp-type-filter" style={{ ...selectStyle, width: 150 }} value={employmentType} onChange={(e) => resetPage(setEmploymentType)(e.target.value)}>
-          <option value="">Any type</option>
-          {Object.entries(EMPLOYMENT_TYPE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-        </Select>
-        <Select data-tour="hr-emp-worker-type-filter" style={{ ...selectStyle, width: 170 }} value={workerType} onChange={(e) => resetPage(setWorkerType)(e.target.value)}>
-          <option value="">Any worker type</option>
-          {Object.entries(WORKER_TYPE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-        </Select>
-        <Select data-tour="hr-emp-profile-filter" style={{ ...selectStyle, width: 150 }} value={hasProfile} onChange={(e) => resetPage(setHasProfile)(e.target.value)}>
-          <option value="">Profile: any</option>
-          <option value="yes">Has HR profile</option>
-          <option value="no">Profile missing</option>
-        </Select>
-        <Select data-tour="hr-emp-account-filter" style={{ ...selectStyle, width: 170 }} value={userStatus} onChange={(e) => resetPage(setUserStatus)(e.target.value)}>
-          <option value="active">Active accounts</option>
-          <option value="inactive">Deactivated accounts</option>
-          <option value="all">All accounts</option>
-        </Select>
-        {filtersActive && <button type="button" data-tour="hr-emp-clear-filters" style={linkActionStyle} onClick={clearFilters}>Clear filters</button>}
+        <FilterMenu
+          tourId="hr-emp-filter"
+          fields={[
+            { key: 'department', label: 'Department', value: departmentName, allLabel: 'All departments', options: deptOptions },
+            { key: 'branch', label: 'Plant', value: branchId, allLabel: 'All plants', options: (lookups?.branches || []).map((b) => ({ value: String(b.id), label: b.name })) },
+            { key: 'status', label: 'Employment status', value: employmentStatus, allLabel: 'Any status', options: Object.entries(EMPLOYMENT_STATUS_LABELS).map(([k, v]) => ({ value: k, label: v })) },
+            { key: 'type', label: 'Employment type', value: employmentType, allLabel: 'Any type', options: Object.entries(EMPLOYMENT_TYPE_LABELS).map(([k, v]) => ({ value: k, label: v })) },
+            { key: 'worker', label: 'Worker category', value: workerType, allLabel: 'Any worker category', options: Object.entries(WORKER_TYPE_LABELS).filter(([k]) => k !== 'contract').map(([k, v]) => ({ value: k, label: v })) },
+            { key: 'account', label: 'Portal account', value: userStatus, defaultValue: 'active', allLabel: 'Active accounts', options: [{ value: 'inactive', label: 'Deactivated accounts' }, { value: 'all', label: 'All accounts' }] },
+          ]}
+          onChange={(key, v) => {
+            const set = { department: setDepartmentName, branch: setBranchId, status: setEmploymentStatus, type: setEmploymentType, worker: setWorkerType, account: setUserStatus }[key]
+            if (set) resetPage(set)(v)
+          }}
+          onClear={clearFilters}
+        />
       </div>
 
       <ErrorBanner errors={error} />
@@ -241,7 +229,7 @@ export default function HrEmployeesPage() {
             {loading && <tr><td colSpan={columns.length} style={{ ...tdStyle, textAlign: 'center', color: TEXT.muted, padding: 24 }}>Loading…</td></tr>}
             {!loading && items.length === 0 && (
               <tr><td colSpan={columns.length} style={{ ...tdStyle, textAlign: 'center', color: TEXT.muted, padding: 24 }}>
-                {filtersActive ? 'Nobody matches these filters.' : 'No employees found. People appear here once they sign in to the portal or an admin runs "Sync Azure Users".'}
+                {filtersActive ? 'Nobody matches these filters.' : 'No employees yet. Use + Add Employee to add the first one.'}
               </td></tr>
             )}
             {!loading && items.map((e) => {
@@ -264,7 +252,6 @@ export default function HrEmployeesPage() {
                 </td>
                 <td style={{ ...tdStyle, color: TEXT.secondary, whiteSpace: 'nowrap' }}>{e.employee_code || '—'}</td>
                 <VisTd vis={vis} table="employees" k="department" style={{ ...tdStyle, color: TEXT.secondary }}>{e.department_name || '—'}</VisTd>
-                <VisTd vis={vis} table="employees" k="designation" style={{ ...tdStyle, color: TEXT.secondary }}>{e.designation_name || '—'}{e.grade_name && <div style={{ fontSize: 11, color: TEXT.muted }}>{e.grade_name}</div>}</VisTd>
                 <VisTd vis={vis} table="employees" k="plant" style={{ ...tdStyle, color: TEXT.secondary }}>{e.branch_name || '—'}</VisTd>
                 <VisTd vis={vis} table="employees" k="manager" style={{ ...tdStyle, color: TEXT.secondary }}>{e.reporting_manager_name || '—'}</VisTd>
                 <VisTd vis={vis} table="employees" k="joined" style={{ ...tdStyle, color: TEXT.secondary, whiteSpace: 'nowrap' }}>{formatDate(e.date_of_joining)}</VisTd>
@@ -304,6 +291,10 @@ export default function HrEmployeesPage() {
           </div>
         )}
       </div>
+
+      {can('hr', 'employees', 'create') && (
+        <EmployeeImportDialog open={importOpen} onClose={() => setImportOpen(false)} onImported={() => setReloadKey((k) => k + 1)} />
+      )}
     </div>
   )
 }

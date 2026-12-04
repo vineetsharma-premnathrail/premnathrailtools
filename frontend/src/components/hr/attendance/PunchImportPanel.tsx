@@ -5,9 +5,10 @@ import { hrPunchApi } from '@/lib/api'
 import { extractErrorMessages } from '@/lib/validation'
 import { primaryBtnStyle, secondaryBtnStyle, RowCount } from '@/components/shared/ui'
 import DateField from '@/components/erp/DateField'
+import { personLabel } from '@/components/hr/masters/masterUi'
 import { Banner, ErrorRows, Pill, addDays, dmy, downloadBlob, h3, hint, inputStyle, labelStyle, localIso, sectionStyle, tableWrap, td, th } from '@/components/hr/hcmUi'
 
-type DayOut = { user_id: number; user_name: string | null; date: string; action: string; status: string | null; exceptions: string[] }
+type DayOut = { user_id: number; user_name: string | null; employee_code?: string | null; date: string; action: string; status: string | null; exceptions: string[] }
 type Result = { dry_run: boolean; total_rows: number; inserted: number; duplicates: number; errors: { row: number; identifier: string; message: string }[]; days: DayOut[]; exceptions: DayOut[]; note?: string | null }
 
 const ACTION_HEX: Record<string, string> = { created: '#16A34A', updated: '#2563EB', skipped: '#F59E0B' }
@@ -67,7 +68,7 @@ export default function PunchImportPanel() {
             {!list.length && <tr><td style={td} colSpan={4}>No exceptions — every evaluated day had a clean IN and OUT.</td></tr>}
             {list.map((d, i) => (
               <tr key={i}>
-                <td style={td}>{d.user_name || `#${d.user_id}`}</td>
+                <td style={td}>{personLabel(d.user_name, d.employee_code, `#${d.user_id}`)}</td>
                 <td style={td}>{dmy(d.date)}</td>
                 <td style={td}><Pill label={`${d.action}${d.status ? ` · ${d.status.replace('_', ' ')}` : ''}`} hex={ACTION_HEX[d.action] || '#64748B'} /></td>
                 <td style={td}>{d.exceptions.join(' ')}</td>

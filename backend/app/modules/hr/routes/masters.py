@@ -15,7 +15,7 @@ from app.db.session import get_db
 from app.modules.main.models.user import User
 from app.modules.organization.models.branch import Branch
 from app.modules.organization.models.department import Department
-from app.modules.hr.models.masters import HrGrade, HrDesignation, HrShift
+from app.modules.hr.models.masters import HrGrade, HrDesignation, HrShift, HrWorkSite
 from app.modules.hr.models.employee_profile import HrEmployeeProfile
 from app.modules.hr.models.lifecycle import HrLifecycleEvent
 from app.modules.hr.models.attendance import HrAttendance
@@ -23,8 +23,9 @@ from app.modules.hr.schemas.masters import (
     HrGradeCreate, HrGradeUpdate, HrGradeResponse,
     HrDesignationCreate, HrDesignationUpdate, HrDesignationResponse,
     HrShiftCreate, HrShiftUpdate, HrShiftResponse,
-    HrLookupOption, HrLookupUser, HrLookupsResponse,
+    HrLookupOption, HrLookupUser, HrLookupsResponse, HrLookupPerson, HrQuickAdd,
 )
+from app.modules.hr.schemas.geo_punch import HrPunchLocationCreate, HrPunchLocationResponse, HrPunchLocationUpdate
 from app.core.permissions import ensure_can_delete
 from app.modules.hr.services.access import require_hr_tab
 from app.modules.hr.services.access import require_hr as require_hr_app
@@ -35,6 +36,8 @@ router = APIRouter(prefix="/hr/masters", tags=["HR"])
 require_hr = require_hr_tab("masters")
 require_hr_create = require_hr_tab("masters", "create")
 require_hr_edit = require_hr_tab("masters", "edit")
+# Adding a site / department from the Add Employee form: whoever may add employees.
+require_employee_create = require_hr_tab("employees", "create")
 # The employee edit form also reads the designation list (department filter).
 require_hr_designations_read = require_hr_tab(("masters", "employees"))
 
@@ -69,17 +72,158 @@ async def get_lookups(
         grade_q = grade_q.filter(HrGrade.is_active.is_(True))
         shift_q = shift_q.filter(HrShift.is_active.is_(True))
         user_q = user_q.filter(User.is_active.is_(True))
+    # Employee code beside each person, so a manager is picked by name and code.
+    codes = dict(db.query(HrEmployeeProfile.user_id, HrEmployeeProfile.employee_code)
+                 .filter(HrEmployeeProfile.user_id.isnot(None), HrEmployeeProfile.employee_code.isnot(None)).all())
     return HrLookupsResponse(
-        departments=[HrLookupOption(id=d.id, name=d.name, code=d.code) for d in depts],
+        departments=[HrLookupOption(id=d.id, name=d.name, code=d.code, branch_id=d.branch_id) for d in depts],
         branches=[HrLookupOption(id=b.id, name=b.name, code=b.code, is_active=(b.status or "active") == "active") for b in branches],
         designations=[HrLookupOption(id=d.id, name=d.name, code=d.code, is_active=d.is_active) for d in desig_q.order_by(HrDesignation.name).all()],
         grades=[HrLookupOption(id=g.id, name=g.name, code=g.code, is_active=g.is_active) for g in grade_q.order_by(HrGrade.level, HrGrade.code).all()],
-        shifts=[HrLookupOption(id=s.id, name=s.name, code=s.code, is_active=s.is_active) for s in shift_q.order_by(HrShift.start_time).all()],
+        shifts=[HrLookupOption(id=s.id, name=s.name, code=s.code, is_active=s.is_active,
+                               time_range=f"{s.start_time:%H:%M}–{s.end_time:%H:%M}") for s in shift_q.order_by(HrShift.start_time).all()],
         users=[
-            HrLookupUser(id=u.id, name=u.name, email=u.email, designation=u.designation, department=u.department, is_active=u.is_active)
+            HrLookupUser(id=u.id, name=u.name, email=u.email, employee_code=codes.get(u.id), designation=u.designation,
+                         department=u.department, is_active=u.is_active)
             for u in user_q.order_by(User.name).all()
         ],
+        work_sites=[HrLookupOption(id=w.id, name=w.name, branch_id=w.branch_id, is_active=w.is_active)
+                    for w in db.query(HrWorkSite).order_by(HrWorkSite.name).all()],
+        people=_people(db, include_inactive),
     )
+
+
+def _people(db: Session, include_inactive: bool) -> list[HrLookupPerson]:
+    """HR's own employee records (with or without a portal login), for the supervisor picker."""
+    P = HrEmployeeProfile
+    q = db.query(P, User.name, User.is_active).outerjoin(User, User.id == P.user_id)
+    if not include_inactive:
+        q = q.filter(P.employment_status != "exited")
+    out = []
+    for p, uname, uactive in q.all():
+        name = uname or p.full_name
+        if not name:
+            continue
+        active = p.employment_status != "exited" and (uactive is not False)
+        out.append(HrLookupPerson(profile_id=p.id, user_id=p.user_id, employee_code=p.employee_code, name=name, is_active=active))
+    return sorted(out, key=lambda x: x.name.lower())
+
+
+# =================================================================== Quick add from the employee form
+
+@router.post("/work-sites", response_model=HrLookupOption, status_code=201)
+async def add_work_site(payload: HrQuickAdd, db: Session = Depends(get_db), user: User = Depends(require_employee_create)):
+    """Add a site by name (Add Employee form, "+ Add site" in the Plant / Site dropdown). The
+    same name again returns the site that already exists. A plant name can't be reused as a site."""
+    plant = db.get(Branch, payload.branch_id) if payload.branch_id else None
+    if payload.branch_id and plant is None:
+        raise HTTPException(status_code=422, detail=f"Plant #{payload.branch_id} does not exist. Pick the plant from the list.")
+    if db.query(Branch).filter(func.lower(Branch.name) == payload.name.lower()).first():
+        raise HTTPException(status_code=409, detail=f"'{payload.name}' is already a plant - pick it from the Plant / Site list instead of adding it as a site.")
+    q = db.query(HrWorkSite).filter(func.lower(HrWorkSite.name) == payload.name.lower())
+    q = q.filter(HrWorkSite.branch_id == plant.id) if plant else q.filter(HrWorkSite.branch_id.is_(None))
+    hit = q.first()
+    if hit is None:
+        hit = HrWorkSite(branch_id=plant.id if plant else None, name=payload.name, created_by_id=user.id)
+        db.add(hit)
+        db.commit()
+        db.refresh(hit)
+    return HrLookupOption(id=hit.id, name=hit.name, branch_id=hit.branch_id, is_active=hit.is_active)
+
+
+# =================================================================== Punch locations
+# A site with a map position + radius: phone check-ins within the radius count
+# at once; farther ones need the reporting manager (services/geo_punch.py).
+
+def _location_out(s: HrWorkSite, branches: dict[int, str], counts: dict[int, int]) -> HrPunchLocationResponse:
+    from app.modules.hr.services.geo_punch import map_url
+
+    return HrPunchLocationResponse(
+        id=s.id, name=s.name, branch_id=s.branch_id, branch_name=branches.get(s.branch_id or 0),
+        latitude=float(s.latitude) if s.latitude is not None else None,
+        longitude=float(s.longitude) if s.longitude is not None else None,
+        radius_m=s.radius_m or 200, is_active=s.is_active, map_url=map_url(s.latitude, s.longitude),
+        employees=counts.get(s.id, 0),
+    )
+
+
+def _location_plant(db: Session, branch_id: int | None) -> None:
+    if branch_id and db.get(Branch, branch_id) is None:
+        raise HTTPException(status_code=422, detail=f"Plant #{branch_id} does not exist. Pick the plant from the list, or leave it blank.")
+
+
+@router.get("/punch-locations", response_model=list[HrPunchLocationResponse])
+async def list_punch_locations(db: Session = Depends(get_db), _user: User = Depends(require_hr)):
+    """Every site (with or without a map position), sorted by name."""
+    branches = {b.id: b.name for b in db.query(Branch.id, Branch.name).all()}
+    counts = _count_by(db, HrEmployeeProfile.work_site_id)
+    return [_location_out(s, branches, counts) for s in db.query(HrWorkSite).order_by(HrWorkSite.name, HrWorkSite.id).all()]
+
+
+@router.post("/punch-locations", response_model=HrPunchLocationResponse, status_code=201)
+async def create_punch_location(payload: HrPunchLocationCreate, db: Session = Depends(get_db), user: User = Depends(require_hr_create)):
+    _location_plant(db, payload.branch_id)
+    if db.query(Branch).filter(func.lower(Branch.name) == payload.name.lower()).first() is not None and payload.branch_id is None:
+        raise HTTPException(status_code=409, detail=f"'{payload.name}' is a plant name. Pick that plant in 'Plant' and give the location its own name, e.g. '{payload.name} - main gate'.")
+    q = db.query(HrWorkSite).filter(func.lower(HrWorkSite.name) == payload.name.lower())
+    q = q.filter(HrWorkSite.branch_id == payload.branch_id) if payload.branch_id else q.filter(HrWorkSite.branch_id.is_(None))
+    if q.first() is not None:
+        raise HTTPException(status_code=409, detail=f"A site called '{payload.name}' already exists under this plant. Edit that one to set its map position instead.")
+    s = HrWorkSite(name=payload.name, branch_id=payload.branch_id, latitude=Decimal(str(payload.latitude)),
+                   longitude=Decimal(str(payload.longitude)), radius_m=payload.radius_m, created_by_id=user.id)
+    db.add(s)
+    db.commit()
+    db.refresh(s)
+    return _location_out(s, {b.id: b.name for b in db.query(Branch.id, Branch.name).all()}, {})
+
+
+@router.patch("/punch-locations/{site_id}", response_model=HrPunchLocationResponse)
+async def update_punch_location(site_id: int, payload: HrPunchLocationUpdate, db: Session = Depends(get_db), _user: User = Depends(require_hr_edit)):
+    s = db.get(HrWorkSite, site_id)
+    if s is None:
+        raise HTTPException(status_code=404, detail=f"Site #{site_id} does not exist. It may have been removed — refresh the list.")
+    data = payload.model_dump(exclude_unset=True)
+    if "branch_id" in data:
+        _location_plant(db, data["branch_id"])
+    lat = data.get("latitude", float(s.latitude) if s.latitude is not None else None)
+    lng = data.get("longitude", float(s.longitude) if s.longitude is not None else None)
+    if (lat is None) != (lng is None):
+        raise HTTPException(status_code=422, detail="Enter both latitude and longitude (or clear both). Copy them from Google Maps: long-press the spot, then copy the two numbers shown.")
+    if data.get("name"):
+        s.name = data["name"]
+    if "branch_id" in data:
+        s.branch_id = data["branch_id"]
+    if "latitude" in data or "longitude" in data:
+        s.latitude = Decimal(str(lat)) if lat is not None else None
+        s.longitude = Decimal(str(lng)) if lng is not None else None
+    if data.get("radius_m") is not None:
+        s.radius_m = data["radius_m"]
+    if data.get("is_active") is not None:
+        s.is_active = data["is_active"]
+    db.commit()
+    db.refresh(s)
+    return _location_out(s, {b.id: b.name for b in db.query(Branch.id, Branch.name).all()}, _count_by(db, HrEmployeeProfile.work_site_id))
+
+
+@router.post("/departments", response_model=HrLookupOption, status_code=201)
+async def add_department(payload: HrQuickAdd, db: Session = Depends(get_db), _user: User = Depends(require_employee_create)):
+    """Add a department by name (Add Employee form, "+ Add department" in the Department dropdown),
+    under the chosen plant — or serving every plant when a site was picked instead. Heads and the
+    rest are set later in Organization > Departments. The same name again returns the existing one."""
+    from app.modules.organization.services.provisioning import unique_code
+
+    plant = db.get(Branch, payload.branch_id) if payload.branch_id else None
+    if payload.branch_id and plant is None:
+        raise HTTPException(status_code=422, detail=f"Plant #{payload.branch_id} does not exist. Pick the plant from the list.")
+    q = db.query(Department).filter(func.lower(Department.name) == payload.name.lower())
+    q = q.filter(Department.branch_id == plant.id) if plant else q.filter(Department.branch_id.is_(None))
+    hit = q.first()
+    if hit is None:
+        hit = Department(branch_id=plant.id if plant else None, name=payload.name, code=unique_code(db, Department, payload.name))
+        db.add(hit)
+        db.commit()
+        db.refresh(hit)
+    return HrLookupOption(id=hit.id, name=hit.name, code=hit.code, branch_id=hit.branch_id)
 
 
 # =================================================================== Grades

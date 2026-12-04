@@ -13,12 +13,12 @@ const config: TourConfig = {
     {
       target: 'hr-nav-me',
       title: 'My HR',
-      purpose: 'Self-service for every employee: their own profile, leave balance and applications, attendance, travel, claims and assets.',
+      purpose: 'Self-service for every employee: their own profile, leave balance and applications, attendance, travel and assets.',
     },
     {
       target: 'hr-nav-approvals',
       title: 'Approvals',
-      purpose: 'Requests waiting for your decision as a manager or as HR: leave, attendance corrections, travel and expense claims. Your lifecycle checklist tasks also appear here.',
+      purpose: 'Requests waiting for your decision as a manager or as HR: leave, attendance corrections and travel. Your lifecycle checklist tasks also appear here.',
     },
     {
       target: 'hr-nav-employees',
@@ -62,8 +62,8 @@ const config: TourConfig = {
     },
     {
       target: 'hr-nav-travel',
-      title: 'Travel & Claims',
-      purpose: 'Travel requests and expense claims, from approval through to payment.',
+      title: 'Travel',
+      purpose: 'Every employee\'s travel requests, with their tickets and bookings, from approval until the trip is completed.',
     },
     {
       target: 'hr-nav-masters',
@@ -90,7 +90,7 @@ const config: TourConfig = {
     {
       target: 'hr-dash-kpis',
       title: 'Key numbers',
-      purpose: 'The numbers that need action first: pending approvals, attendance today, expiring documents and probation ending. A tile is tinted only when its number needs action (amber soon, red now).',
+      purpose: 'The numbers that need action first: pending approvals, attendance today and probation ending. A tile is tinted only when its number needs action (amber soon, red now).',
       after: 'Click a tile to open the screen behind the number.',
     },
     {
@@ -107,13 +107,7 @@ const config: TourConfig = {
     {
       target: 'hr-dash-tile-approvals',
       title: 'Pending approvals',
-      purpose: 'All open leave, attendance-correction, travel and expense requests. "No manager, HR decides" counts requests from people without a reporting manager, which come to HR.',
-    },
-    {
-      target: 'hr-dash-tile-documents',
-      title: 'Documents expiring',
-      purpose: 'Employee documents (such as a driving licence, passport or medical fitness certificate) that expire within 30 days, plus any already expired.',
-      why: 'An expired licence or fitness certificate can make it illegal for that person to do their job, for example driving or crane operation.',
+      purpose: 'All open leave, attendance-correction and travel requests. "No manager, HR decides" counts requests from people without a reporting manager, which come to HR.',
     },
     {
       target: 'hr-dash-tile-probation',
@@ -124,7 +118,7 @@ const config: TourConfig = {
     {
       target: 'hr-dash-more-toggle',
       title: 'More numbers',
-      purpose: 'Opens the less urgent numbers: joiners and exits this month, on leave today, open lifecycle tasks, assets issued, visitors inside and claims to pay.',
+      purpose: 'Opens the less urgent numbers: joiners and exits this month, on leave today, open lifecycle tasks, assets issued and visitors inside.',
     },
     {
       target: 'hr-dash-card-approvals',
@@ -179,12 +173,6 @@ const config: TourConfig = {
       title: 'Probation ending list',
       purpose: 'Who is due for confirmation and how many days are left. Red means overdue.',
       after: 'Record a Confirmation event under Lifecycle, or extend the end date on the profile.',
-    },
-    {
-      target: 'hr-dash-card-documents',
-      title: 'Documents expiring list',
-      purpose: 'Which document of which employee expires, and when.',
-      after: 'Open the employee and upload the renewed copy in their Documents tab.',
     },
     {
       target: 'hr-dash-card-visitors',

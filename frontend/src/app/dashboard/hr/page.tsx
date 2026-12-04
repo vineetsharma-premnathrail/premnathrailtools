@@ -11,6 +11,7 @@ import { secondaryBtnStyle, RowCount, pillStyle } from '@/components/shared/ui'
 import { extractErrorMessages } from '@/lib/validation'
 import HrNav from '@/components/hr/HrNav'
 import { recordPath } from '@/lib/recordRef'
+import { personLabel } from '@/components/hr/masters/masterUi'
 
 const sectionStyle: React.CSSProperties = {
   borderRadius: 18, background: GLASS.card, backdropFilter: GLASS.blur, WebkitBackdropFilter: GLASS.blur,
@@ -57,7 +58,6 @@ function fmtTime(iso?: string | null) {
   return new Date(iso).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })
 }
 
-const inr = (n: number) => n.toLocaleString('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 })
 
 function Badge({ label, hex }: { label: string; hex: string }) {
   return (
@@ -182,8 +182,8 @@ export default function HrDashboardPage() {
   const d = data
   const dash = loading && !d ? '…' : '—'
   const a = d?.approvals
-  const pendingTotal = a ? a.leave.total + a.regularization.total + a.travel.total + a.expense.total : 0
-  const awaitingHr = a ? a.leave.awaiting_hr + a.regularization.awaiting_hr + a.travel.awaiting_hr + a.expense.awaiting_hr : 0
+  const pendingTotal = a ? a.leave.total + a.regularization.total + a.travel.total : 0
+  const awaitingHr = a ? a.leave.awaiting_hr + a.regularization.awaiting_hr + a.travel.awaiting_hr : 0
   const att = d?.attendance_today
 
   return (
@@ -243,13 +243,6 @@ export default function HrDashboardPage() {
           href="/dashboard/hr/attendance"
         />
         <Tile
-          tour="hr-dash-tile-documents"
-          label="Documents expiring"
-          value={d ? d.documents.expiring_count : dash}
-          sub={d ? (d.documents.expired_count ? `${d.documents.expired_count} already expired` : 'Next 30 days') : undefined}
-          tone={d && (d.documents.expiring_count || d.documents.expired_count) ? 'warn' : 'neutral'}
-        />
-        <Tile
           tour="hr-dash-tile-probation"
           label="Probation ending"
           value={d ? d.probation.count : dash}
@@ -271,13 +264,6 @@ export default function HrDashboardPage() {
         <Tile tour="hr-dash-tile-lifecycle" label="Open lifecycle tasks" value={d ? d.lifecycle.total_open : dash} sub={a ? `${a.checklist_items_pending} checklist tasks open` : undefined} href="/dashboard/hr/lifecycle" />
         <Tile tour="hr-dash-tile-assets" label="Assets issued" value={d ? d.assets.issued : dash} sub={d ? `${d.assets.in_stock} in stock · ${d.assets.under_repair} in repair` : undefined} href="/dashboard/hr/assets" />
         <Tile tour="hr-dash-tile-visitors" label="Visitors inside" value={d ? d.visitors.inside_now : dash} sub={d ? `${d.visitors.expected_today} more expected today` : undefined} href="/dashboard/hr/visitors" />
-        <Tile
-          tour="hr-dash-tile-claims"
-          label="Claims to pay"
-          value={a ? a.claims_to_pay : dash}
-          sub={a && a.claims_to_pay ? inr(a.claims_to_pay_amount) : 'Approved, not yet paid'}
-          href="/dashboard/hr/travel"
-        />
           </div>
         )}
       </div>
@@ -287,12 +273,11 @@ export default function HrDashboardPage() {
           {/* Left column */}
           <div style={{ flex: '1 1 460px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 16 }}>
             <Card tour="hr-dash-card-approvals" title="Pending approvals" action={<Link href="/dashboard/hr/approvals" style={linkStyle}>Open Approvals →</Link>}>
-              <MiniTable head={['Type', 'Pending', 'No manager (HR decides)', '']} colSpan={4} count={4} empty={null}>
+              <MiniTable head={['Type', 'Pending', 'No manager (HR decides)', '']} colSpan={4} count={3} empty={null}>
                 {([
                   ['Leave', d.approvals.leave, '/dashboard/hr/leave'],
                   ['Attendance corrections', d.approvals.regularization, '/dashboard/hr/attendance'],
                   ['Travel requests', d.approvals.travel, '/dashboard/hr/travel'],
-                  ['Expense claims', d.approvals.expense, '/dashboard/hr/travel'],
                 ] as const).map(([label, p, href]) => (
                   <tr key={label}>
                     <td style={tdStyle}>{label}</td>
@@ -308,7 +293,7 @@ export default function HrDashboardPage() {
               <MiniTable head={['Employee', 'Type', 'From', 'To']} colSpan={4} count={d.on_leave_today.length} empty={d.on_leave_today.length ? null : 'Nobody is on approved leave today.'}>
                 {d.on_leave_today.map((l) => (
                   <tr key={l.request_id} onClick={() => router.push(recordPath('/dashboard/hr/employees', l, 'user_id'))} style={{ cursor: 'pointer' }}>
-                    <td style={tdStyle}>{l.name}{l.half_day && <span style={{ color: TEXT.muted }}> (half day)</span>}</td>
+                    <td style={tdStyle}>{personLabel(l.name, l.employee_code)}{l.half_day && <span style={{ color: TEXT.muted }}> (half day)</span>}</td>
                     <td style={tdStyle} title={l.leave_type_name}>{l.leave_type}</td>
                     <td style={tdStyle}>{fmtDate(l.from_date)}</td>
                     <td style={tdStyle}>{fmtDate(l.to_date)}</td>
@@ -360,7 +345,7 @@ export default function HrDashboardPage() {
                   const label = p.kind === 'join' ? (p.pending ? 'Joining (pending)' : 'Joined') : (p.status === 'scheduled' ? 'Exit scheduled' : 'Exited')
                   return (
                     <tr key={`${p.kind}-${p.user_id ?? 'c'}-${p.event_id ?? i}`} onClick={() => href && router.push(href)} style={{ cursor: href ? 'pointer' : 'default' }}>
-                      <td style={tdStyle}>{p.name}</td>
+                      <td style={tdStyle}>{personLabel(p.name, p.employee_code)}</td>
                       <td style={tdStyle}><Badge label={label} hex={p.kind === 'join' ? '#16A34A' : '#DC2626'} /></td>
                       <td style={tdStyle}>{fmtDate(p.date)}</td>
                       <td style={tdStyle}>{p.department || '—'}</td>
@@ -396,7 +381,7 @@ export default function HrDashboardPage() {
               <MiniTable head={['Employee', 'Ends', 'When']} colSpan={3} count={d.probation.count} empty={d.probation.items.length ? null : 'No probation periods end in the next 30 days.'}>
                 {d.probation.items.map((p) => (
                   <tr key={p.user_id} onClick={() => router.push(recordPath('/dashboard/hr/employees', p, 'user_id'))} style={{ cursor: 'pointer' }}>
-                    <td style={tdStyle}>{p.name}</td>
+                    <td style={tdStyle}>{personLabel(p.name, p.employee_code)}</td>
                     <td style={tdStyle}>{fmtDate(p.probation_end_date)}</td>
                     <td style={{ ...tdStyle, color: p.days_left < 0 ? DANGER.primary : p.days_left <= 7 ? WARNING.hover : TEXT.body, fontWeight: p.days_left <= 7 ? 700 : 400 }}>{daysLabel(p.days_left)}</td>
                   </tr>
@@ -405,23 +390,6 @@ export default function HrDashboardPage() {
               {d.probation.overdue_count > 0 && (
                 <p style={{ fontSize: 11.5, color: TEXT.muted, margin: '8px 0 0' }}>
                   Overdue ones are still on probation after their end date. Record a Confirmation under Lifecycle, or extend the end date on the profile.
-                </p>
-              )}
-            </Card>
-
-            <Card tour="hr-dash-card-documents" title="Documents expiring (30 days)">
-              <MiniTable head={['Employee', 'Document', 'Expires']} colSpan={3} count={d.documents.expiring_count} empty={d.documents.items.length ? null : 'No employee documents expire in the next 30 days.'}>
-                {d.documents.items.map((doc) => (
-                  <tr key={doc.document_id} onClick={() => router.push(recordPath('/dashboard/hr/employees', doc, 'user_id'))} style={{ cursor: 'pointer' }}>
-                    <td style={tdStyle}>{doc.name}</td>
-                    <td style={tdStyle}>{doc.document_type} — {doc.document_name}</td>
-                    <td style={{ ...tdStyle, color: doc.days_left <= 7 ? DANGER.primary : TEXT.body }}>{fmtDate(doc.expiry_date)} ({daysLabel(doc.days_left)})</td>
-                  </tr>
-                ))}
-              </MiniTable>
-              {d.documents.expired_count > 0 && (
-                <p style={{ fontSize: 11.5, color: DANGER.primary, margin: '8px 0 0' }}>
-                  {d.documents.expired_count} document{d.documents.expired_count === 1 ? ' has' : 's have'} already expired. Open the employee&apos;s Documents tab to upload the renewed copy.
                 </p>
               )}
             </Card>
@@ -435,7 +403,7 @@ export default function HrDashboardPage() {
                       {v.visitor_company && <span style={{ color: TEXT.muted }}> · {v.visitor_company}</span>}
                       {(v.number_of_persons || 1) > 1 && <span style={{ color: TEXT.muted }}> (+{(v.number_of_persons || 1) - 1})</span>}
                     </td>
-                    <td style={tdStyle}>{v.host_name}</td>
+                    <td style={tdStyle}>{personLabel(v.host_name, v.host_code)}</td>
                     <td style={tdStyle}>{fmtTime(v.check_in_at)}</td>
                     <td style={tdStyle}>{v.badge_no || '—'}</td>
                   </tr>

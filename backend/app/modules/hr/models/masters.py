@@ -52,3 +52,25 @@ class HrShift(Base, TimestampMixin):
     is_night: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
     branch_id: Mapped[int | None] = mapped_column(ForeignKey("branches.id"), index=True, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true", nullable=False)
+
+
+class HrWorkSite(Base, TimestampMixin):
+    """A work site (e.g. a customer's yard where contract labour is deployed).
+    HR adds one from the Add Employee form's Plant / Site dropdown by typing its
+    name; it is then offered in that dropdown next to the plants. Plants
+    themselves stay in Organization › Plants — they carry GST, stores and
+    calendars. branch_id: the plant it falls under, if any."""
+
+    __tablename__ = "hr_work_sites"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    branch_id: Mapped[int | None] = mapped_column(ForeignKey("branches.id"), index=True, nullable=True)
+    name: Mapped[str] = mapped_column(String(150), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true", nullable=False)
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    # Punch location (HR › Masters › Punch Locations): a phone check-in within
+    # radius_m metres of this point is accepted at once; farther needs a reason
+    # and the reporting manager's approval (services/geo_punch.py).
+    latitude: Mapped[Decimal | None] = mapped_column(Numeric(10, 7), nullable=True)
+    longitude: Mapped[Decimal | None] = mapped_column(Numeric(10, 7), nullable=True)
+    radius_m: Mapped[int] = mapped_column(Integer, default=200, server_default="200", nullable=False)

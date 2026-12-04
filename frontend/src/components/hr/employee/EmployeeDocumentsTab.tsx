@@ -11,21 +11,32 @@ import DateField from '@/components/erp/DateField'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
 import MessageDialog from '@/components/erp/MessageDialog'
 import FileUploadField from '@/components/shared/FileUploadField'
-import { openAttachmentBlob } from '@/hooks/useAttachmentBlobUrl'
+import AttachmentPreviewDialog, { PreviewFile } from '@/components/shared/AttachmentPreview'
 import { useCan } from '@/lib/permissions'
 import { extractErrorMessages } from '@/lib/validation'
 import { sectionStyle, linkActionStyle, dangerActionStyle, ErrorBanner, formatDate } from '@/components/hr/masters/masterUi'
 
 const DOCUMENT_TYPES = [
   'ID Proof', 'Address Proof', 'PAN Card', 'Aadhaar Card', 'Passport', 'Driving Licence', 'Offer Letter', 'Appointment Letter',
-  'Educational Certificate', 'Experience Letter', 'Relieving Letter', 'Medical Certificate', 'Bank Details', 'Photograph',
+  'Educational Certificate', 'Experience Letter', 'Relieving Letter', 'Previous Employment', 'Medical Certificate', 'Bank Details', 'Photograph',
   'Confirmation Letter', 'Increment / Promotion Letter', 'Warning / Disciplinary', 'Other',
+]
+// Papers from the employee's past employers (backend PREVIOUS_EMPLOYMENT_TYPE): company name required, period optional.
+const PREVIOUS_EMPLOYMENT = 'Previous Employment'
+const PREVIOUS_EMPLOYMENT_KINDS = [
+  'Experience letter', 'Relieving letter', 'Payslips (last 3 months)', 'Offer / appointment letter', 'Form 16', 'Service certificate', 'Other',
 ]
 // "HR Only" hides the file from the employee's own My HR page.
 const CONFIDENTIALITY_LEVELS = ['Confidential', 'Internal', 'HR Only']
 
 function emptyMeta() {
-  return { document_type: 'ID Proof', document_name: '', document_number: '', issue_date: '', expiry_date: '', issuing_authority: '', confidentiality: 'Confidential', tags: '', remarks: '' }
+  return { document_type: 'ID Proof', document_name: '', document_number: '', issue_date: '', expiry_date: '', issuing_authority: '', confidentiality: 'Confidential', tags: '', remarks: '', previous_company: '', period_from: '', period_to: '' }
+}
+
+/** Only the fields that belong to the chosen type go to the server. */
+function metaForUpload(meta: ReturnType<typeof emptyMeta>, prevKind: string): Record<string, string> {
+  if (meta.document_type !== PREVIOUS_EMPLOYMENT) return { ...meta, previous_company: '', period_from: '', period_to: '' }
+  return { ...meta, document_name: prevKind === 'Other' ? meta.document_name : prevKind, document_number: '', issuing_authority: '', expiry_date: '' }
 }
 
 function expiryInfo(expiry?: string | null): { label: string; hex: string } | null {
@@ -57,12 +68,15 @@ export default function EmployeeDocumentsTab({ userId, mode = 'hr' }: { userId: 
   const [loadError, setLoadError] = useState<string[]>([])
   const [showForm, setShowForm] = useState(false)
   const [file, setFile] = useState<File | null>(null)
+  // Previous Employment: more files of the same kind (e.g. three payslips), each saved as its own document.
+  const [moreFiles, setMoreFiles] = useState<File[]>([])
+  const [prevKind, setPrevKind] = useState(PREVIOUS_EMPLOYMENT_KINDS[0])
   const [meta, setMeta] = useState(emptyMeta())
+  const isPrevEmp = meta.document_type === PREVIOUS_EMPLOYMENT
   const [saving, setSaving] = useState(false)
   const [formErrors, setFormErrors] = useState<string[]>([])
   const [deleteTarget, setDeleteTarget] = useState<UserDocument | null>(null)
   const [actionErrors, setActionErrors] = useState<string[]>([])
-  const [opening, setOpening] = useState<number | null>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -80,38 +94,55 @@ export default function EmployeeDocumentsTab({ userId, mode = 'hr' }: { userId: 
 
   const submit = async () => {
     const problems: string[] = []
+    const all = [file, ...(isPrevEmp ? moreFiles : [])].filter((f): f is File => !!f)
     if (!file) problems.push('Choose the file to upload.')
-    if (!meta.document_name.trim()) problems.push('Enter a document name (e.g. "PAN card").')
-    if (meta.issue_date && meta.expiry_date && meta.expiry_date < meta.issue_date) problems.push('Expiry date is before the issue date. Check both dates.')
-    if (file && file.size > 25 * 1024 * 1024) problems.push(`"${file.name}" is ${(file.size / 1024 / 1024).toFixed(1)} MB; the limit is 25 MB. Compress or split it first.`)
+    if (isPrevEmp) {
+      if (!meta.previous_company.trim()) problems.push('Enter the previous company\'s name — the employer that issued this document.')
+      if (prevKind === 'Other' && !meta.document_name.trim()) problems.push('Enter a document name (e.g. "Bonus letter").')
+      if (meta.period_from && meta.period_to && meta.period_to < meta.period_from) problems.push('Period "To" is before "From". Check both dates.')
+    } else if (!meta.document_name.trim()) problems.push('Enter a document name (e.g. "PAN card").')
+    if (!isPrevEmp && meta.issue_date && meta.expiry_date && meta.expiry_date < meta.issue_date) problems.push('Expiry date is before the issue date. Check both dates.')
+    all.filter((f) => f.size > 100 * 1024 * 1024).forEach((f) => problems.push(`"${f.name}" is ${(f.size / 1024 / 1024).toFixed(1)} MB; the limit is 100 MB. Compress or split it first.`))
     if (problems.length) { setFormErrors(problems); return }
     setSaving(true)
     setFormErrors([])
+    const payload = metaForUpload(meta, prevKind)
+    let done = 0
     try {
-      await hrApi.uploadEmployeeDocument(userId, file as File, meta)
+      // One document per file, in order; on a failure the files not yet saved stay in the form.
+      for (const f of all) {
+        await hrApi.uploadEmployeeDocument(userId, f, payload)
+        done += 1
+      }
       setFile(null)
+      setMoreFiles([])
       setMeta(emptyMeta())
       setShowForm(false)
       load()
     } catch (err) {
-      setFormErrors(extractErrorMessages(err, "Couldn't upload the document."))
+      const left = all.slice(done)
+      setFile(left[0] ?? null)
+      setMoreFiles(left.slice(1))
+      const reason = extractErrorMessages(err, `Couldn't upload "${all[done]?.name ?? 'the document'}".`)
+      setFormErrors(done ? [`${done} of ${all.length} files were saved. "${all[done].name}" and the files after it were not:`, ...reason] : reason)
+      if (done) load()
     } finally {
       setSaving(false)
     }
   }
 
-  const cancelForm = () => { setShowForm(false); setFile(null); setMeta(emptyMeta()); setFormErrors([]) }
-
-  const openDoc = async (d: UserDocument) => {
-    setOpening(d.id)
-    try {
-      await openAttachmentBlob(() => (isHrMode ? hrApi.getEmployeeDocumentBlob(userId, d.id) : hrApi.getMyDocumentBlob(d.id)))
-    } catch (err) {
-      setActionErrors(extractErrorMessages(err, `Couldn't open "${d.document_name}".`))
-    } finally {
-      setOpening(null)
-    }
+  const cancelForm = () => { setShowForm(false); setFile(null); setMoreFiles([]); setMeta(emptyMeta()); setFormErrors([]) }
+  const pickType = (t: string) => {
+    // Payslips and Form 16 carry salary details, so past-employer papers start as HR Only (HR can change it).
+    setMeta({ ...meta, document_type: t, confidentiality: t === PREVIOUS_EMPLOYMENT ? 'HR Only' : meta.confidentiality })
+    if (t !== PREVIOUS_EMPLOYMENT) setMoreFiles([])
   }
+
+  // Open = the portal's in-app viewer (previous / next, Download), same as everywhere else.
+  const [previewAt, setPreviewAt] = useState<number | null>(null)
+  const openDoc = (d: UserDocument) => setPreviewAt(docs.findIndex((x) => x.id === d.id))
+  const previewFiles: PreviewFile[] = docs.map((d) => ({ id: d.id, filename: d.filename, content_type: d.content_type, size: d.size }))
+  const previewBlob = (f: PreviewFile) => (isHrMode ? hrApi.getEmployeeDocumentBlob(userId, f.id) : hrApi.getMyDocumentBlob(f.id))
 
   const doDelete = async () => {
     if (!deleteTarget) return
@@ -143,6 +174,8 @@ export default function EmployeeDocumentsTab({ userId, mode = 'hr' }: { userId: 
         )}
       </div>
 
+      <AttachmentPreviewDialog files={previewFiles} startIndex={previewAt} onClose={() => setPreviewAt(null)} getBlob={previewBlob}
+        getPreviewUrl={() => Promise.reject(new Error('Shown from the file itself.'))} />
       <MessageDialog open={actionErrors.length > 0} variant="error" title="Document Error" message={actionErrors} onClose={() => setActionErrors([])} />
       <ConfirmDialog
         open={!!deleteTarget}
@@ -169,16 +202,26 @@ export default function EmployeeDocumentsTab({ userId, mode = 'hr' }: { userId: 
                 <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 12 }}>
                   <div data-tour="hr-doc-type" style={{ flex: '0 1 220px', minWidth: 190 }}>
                     <label style={sheetLabel}>Document Type <Req /></label>
-                    <Select style={sheetInput} value={meta.document_type} onChange={(e) => setMeta({ ...meta, document_type: e.target.value })}>
+                    <Select style={sheetInput} value={meta.document_type} onChange={(e) => pickType(e.target.value)}>
                       {DOCUMENT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
                     </Select>
                   </div>
-                  <div data-tour="hr-doc-name" style={{ flex: '1 1 200px', maxWidth: 300 }}>
-                    <label style={sheetLabel}>Document Name <Req /></label>
-                    <input style={sheetInput} value={meta.document_name} onChange={(e) => setMeta({ ...meta, document_name: e.target.value })} placeholder="PAN card" />
-                  </div>
+                  {isPrevEmp && (
+                    <div data-tour="hr-doc-prev-kind" style={{ flex: '0 1 220px', minWidth: 190 }}>
+                      <label style={sheetLabel}>Document <Req /></label>
+                      <Select style={sheetInput} value={prevKind} onChange={(e) => setPrevKind(e.target.value)}>
+                        {PREVIOUS_EMPLOYMENT_KINDS.map((k) => <option key={k} value={k}>{k}</option>)}
+                      </Select>
+                    </div>
+                  )}
+                  {(!isPrevEmp || prevKind === 'Other') && (
+                    <div data-tour="hr-doc-name" style={{ flex: '1 1 200px', maxWidth: 300 }}>
+                      <label style={sheetLabel}>Document Name <Req /></label>
+                      <input style={sheetInput} value={meta.document_name} onChange={(e) => setMeta({ ...meta, document_name: e.target.value })} placeholder={isPrevEmp ? 'Bonus letter' : 'PAN card'} />
+                    </div>
+                  )}
                 </div>
-                <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+                {!isPrevEmp && <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
                   <div data-tour="hr-doc-number" style={{ flex: '0 1 200px', minWidth: 170 }}>
                     <label style={sheetLabel}>Document Number</label>
                     <input style={sheetInput} value={meta.document_number} onChange={(e) => setMeta({ ...meta, document_number: e.target.value })} />
@@ -187,8 +230,27 @@ export default function EmployeeDocumentsTab({ userId, mode = 'hr' }: { userId: 
                     <label style={sheetLabel}>Issuing Authority</label>
                     <input style={sheetInput} value={meta.issuing_authority} onChange={(e) => setMeta({ ...meta, issuing_authority: e.target.value })} />
                   </div>
-                </div>
+                </div>}
               </SheetSection>
+              {isPrevEmp ? (
+                <SheetSection icon="calendar" title="Previous company">
+                  <div data-tour="hr-doc-prev-company" style={{ maxWidth: 360, marginBottom: 12 }}>
+                    <label style={sheetLabel}>Company Name <Req /></label>
+                    <input style={sheetInput} value={meta.previous_company} onChange={(e) => setMeta({ ...meta, previous_company: e.target.value })} placeholder="ABC Engineering Pvt Ltd" />
+                  </div>
+                  <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+                    <div data-tour="hr-doc-prev-from" style={{ flex: '0 1 160px', minWidth: 150 }}>
+                      <label style={sheetLabel}>From <Optional /></label>
+                      <DateField value={meta.period_from} onChange={(v) => setMeta({ ...meta, period_from: v })} />
+                    </div>
+                    <div data-tour="hr-doc-prev-to" style={{ flex: '0 1 160px', minWidth: 150 }}>
+                      <label style={sheetLabel}>To <Optional /></label>
+                      <DateField value={meta.period_to} onChange={(v) => setMeta({ ...meta, period_to: v })} />
+                    </div>
+                  </div>
+                  <p style={sheetHint}>The period the document covers, e.g. the employment dates on an experience letter or the months of the payslips.</p>
+                </SheetSection>
+              ) : (
               <SheetSection icon="calendar" title="Validity">
                 <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
                   <div data-tour="hr-doc-issue-date" style={{ flex: '0 1 160px', minWidth: 150 }}>
@@ -201,13 +263,29 @@ export default function EmployeeDocumentsTab({ userId, mode = 'hr' }: { userId: 
                   </div>
                 </div>
               </SheetSection>
+              )}
             </>}
             right={<>
               <SheetSection icon="clip" title="File">
                 <div data-tour="hr-doc-file">
                   <label style={sheetLabel}>File <Req /></label>
                   <FileUploadField file={file} onChange={setFile} onRemove={() => setFile(null)} uploading={saving} accept="image/*,.pdf,.doc,.docx,.xls,.xlsx" />
-                  <p style={sheetHint}>Up to 25 MB.</p>
+                  {isPrevEmp && file && <>
+                    {moreFiles.map((f, i) => (
+                      <div key={`${f.name}-${i}`} style={{ marginTop: 8 }}>
+                        <FileUploadField file={f} onChange={(nf) => setMoreFiles(moreFiles.map((x, j) => (j === i && nf ? nf : x)))}
+                          onRemove={() => setMoreFiles(moreFiles.filter((_, j) => j !== i))} uploading={saving} accept="image/*,.pdf,.doc,.docx,.xls,.xlsx" />
+                      </div>
+                    ))}
+                    <div data-tour="hr-doc-more-files" style={{ marginTop: 8 }}>
+                      <FileUploadField file={null} onChange={(nf) => { if (nf) setMoreFiles([...moreFiles, nf]) }} disabled={saving} accept="image/*,.pdf,.doc,.docx,.xls,.xlsx" />
+                    </div>
+                  </>}
+                  <p style={sheetHint}>
+                    {isPrevEmp
+                      ? 'Upload papers from the employee’s past employers: experience or relieving letter, last 3 payslips, offer or appointment letter, Form 16 or service certificate. You can add several files (e.g. three payslips); each is saved as its own document. Up to 100 MB each.'
+                      : 'Up to 100 MB.'}
+                  </p>
                 </div>
               </SheetSection>
               <SheetSection icon="shield" title="Visibility">
@@ -253,12 +331,13 @@ export default function EmployeeDocumentsTab({ userId, mode = 'hr' }: { userId: 
                     {exp && <span style={pillStyle(exp.hex)}>{exp.label}</span>}
                   </div>
                   <p style={{ fontSize: 12, color: TEXT.muted, margin: 0 }}>
-                    {[d.filename, formatSize(d.size), d.document_number ? `No. ${d.document_number}` : '', d.issue_date ? `Issued ${formatDate(d.issue_date)}` : '', d.issuing_authority || '', `Added ${formatDate(d.created_at)}`].filter(Boolean).join(' · ')}
+                    {[d.previous_company ? `${d.previous_company}${d.period_from || d.period_to ? ` (${d.period_from ? formatDate(d.period_from) : '…'} – ${d.period_to ? formatDate(d.period_to) : '…'})` : ''}` : '',
+                      d.filename, formatSize(d.size), d.document_number ? `No. ${d.document_number}` : '', d.issue_date ? `Issued ${formatDate(d.issue_date)}` : '', d.issuing_authority || '', `Added ${formatDate(d.created_at)}`].filter(Boolean).join(' · ')}
                   </p>
                   {d.remarks && <p style={{ fontSize: 12, color: TEXT.secondary, margin: '3px 0 0' }}>{d.remarks}</p>}
                 </div>
                 <div style={{ display: 'flex', gap: 14, flex: 'none' }}>
-                  {canOpen && <button type="button" data-tour="hr-doc-open" style={linkActionStyle} disabled={opening === d.id} onClick={() => openDoc(d)}>{opening === d.id ? 'Opening…' : 'Open'}</button>}
+                  {canOpen && <button type="button" data-tour="hr-doc-open" style={linkActionStyle} onClick={() => openDoc(d)}>View</button>}
                   {isHrMode && canDelete('hr', 'employees', d.created_by_id ?? null) && canFeature('hr', 'employees', 'documents', 'delete') && <button type="button" data-tour="hr-doc-delete" style={dangerActionStyle} onClick={() => setDeleteTarget(d)}>Delete</button>}
                 </div>
               </div>

@@ -12,19 +12,18 @@ from sqlalchemy import func, or_, true
 from sqlalchemy.orm import Session
 
 from app.modules.main.models.user import User
-from app.modules.main.models.user_document import UserDocument
 from app.modules.organization.models.branch import Branch
 from app.modules.organization.models.department import Department
 from app.modules.hr.models.asset import HrAsset
 from app.modules.hr.models.attendance import HrAttendance, HrAttendanceRegularization
 from app.modules.hr.models.employee_profile import HrEmployeeProfile
-from app.modules.hr.models.expense import HrExpenseClaim
 from app.modules.hr.models.holiday import HrHoliday
 from app.modules.hr.models.leave import HrLeaveRequest, HrLeaveType
 from app.modules.hr.models.lifecycle import HrLifecycleEvent, HrChecklistItem
 from app.modules.hr.models.masters import HrDesignation
 from app.modules.hr.models.travel import HrTravelRequest
 from app.modules.hr.models.visitor import HrVisitor
+from app.modules.hr.services.admin_common import employee_codes
 from app.modules.hr.services.calendar import today_ist
 from app.modules.hr.services.approvals import employee_scope_filter, worker_scope_filter
 from app.modules.hr.services.employees import people_filter
@@ -54,11 +53,11 @@ def _headcount_query(db: Session):
             func.coalesce(Department.name, func.nullif(func.trim(User.department), ""), "Unassigned").label("department"),
             func.coalesce(Branch.name, "Unassigned").label("branch"),
         )
-        .outerjoin(P, P.user_id == User.id)
+        .join(P, P.user_id == User.id)  # HR records only, not every Microsoft account (owner, 2026-12-04)
         .outerjoin(Department, Department.id == P.department_id)
         .outerjoin(Branch, Branch.id == branch_expr)
         .filter(people_filter(), User.is_active.is_(True))
-        .filter(or_(P.id.is_(None), P.employment_status != "exited"))
+        .filter(P.employment_status != "exited")
     )
 
 
@@ -123,7 +122,7 @@ def build_dashboard(db: Session, today: date | None = None, user: User | None = 
     P = HrEmployeeProfile
     joiner_rows = (
         db.query(User.id, User.name, User.date_of_joining, Department.name, HrDesignation.name, User.department, User.designation)
-        .outerjoin(P, P.user_id == User.id)
+        .join(P, P.user_id == User.id)
         .outerjoin(Department, Department.id == P.department_id)
         .outerjoin(HrDesignation, HrDesignation.id == P.designation_id)
         .filter(people_filter(), User.date_of_joining >= month_start, User.date_of_joining <= month_end)
@@ -232,16 +231,10 @@ def build_dashboard(db: Session, today: date | None = None, user: User | None = 
         .filter(HrChecklistItem.status == "pending", HrLifecycleEvent.status.in_(OPEN_EVENT_STATUSES))
         .scalar() or 0
     )
-    claims_to_pay, claims_to_pay_amount = S(db.query(
-        func.count(HrExpenseClaim.id), func.coalesce(func.sum(HrExpenseClaim.total_amount), 0)
-    ), HrExpenseClaim).filter(HrExpenseClaim.status == "approved").one()
     approvals = {
         "leave": _pending(HrLeaveRequest, "pending"),
         "regularization": _pending(HrAttendanceRegularization, "pending"),
         "travel": _pending(HrTravelRequest, "pending"),
-        "expense": _pending(HrExpenseClaim, "submitted"),
-        "claims_to_pay": int(claims_to_pay or 0),
-        "claims_to_pay_amount": float(claims_to_pay_amount or 0),
         "checklist_items_pending": int(pending_checklist),
     }
 
@@ -308,15 +301,16 @@ def build_dashboard(db: Session, today: date | None = None, user: User | None = 
 
     # ------------------------------------------------------------- visitors
     inside_rows = (
-        S(db.query(HrVisitor, User.name), HrVisitor)
+        S(db.query(HrVisitor, User.name, HrEmployeeProfile.employee_code), HrVisitor)
         .join(User, User.id == HrVisitor.host_user_id)
+        .outerjoin(HrEmployeeProfile, HrEmployeeProfile.user_id == User.id)
         .filter(HrVisitor.status == "checked_in")
         .order_by(HrVisitor.check_in_at.asc().nullslast())
         .all()
     )
     visitors = {
         "inside_now": len(inside_rows),
-        "persons_inside": sum(int(v.number_of_persons or 1) for v, _ in inside_rows),
+        "persons_inside": sum(int(v.number_of_persons or 1) for v, _, _ in inside_rows),
         "expected_today": int(
             S(db.query(func.count(HrVisitor.id)), HrVisitor)
             .filter(HrVisitor.status == "expected", HrVisitor.expected_at.isnot(None),
@@ -325,27 +319,9 @@ def build_dashboard(db: Session, today: date | None = None, user: User | None = 
         ),
         "inside": [
             {"id": v.id, "visit_no": v.visit_no, "visitor_name": v.visitor_name, "visitor_company": v.visitor_company,
-             "host_name": host, "check_in_at": v.check_in_at, "badge_no": v.badge_no, "number_of_persons": v.number_of_persons}
-            for v, host in inside_rows[:LIST_LIMIT]
-        ],
-    }
-
-    # -------------------------------------------------- expiring documents
-    doc_q = (
-        db.query(UserDocument, User.name)
-        .join(User, User.id == UserDocument.user_id)
-        .filter(User.is_active.is_(True), UserDocument.expiry_date.isnot(None), UserDocument.expiry_date <= window_end)
-        .filter(emp_scope if emp_scope is not None else true())
-    )
-    expired_count = doc_q.filter(UserDocument.expiry_date < today).count()
-    doc_rows = doc_q.filter(UserDocument.expiry_date >= today).order_by(UserDocument.expiry_date.asc()).all()
-    documents = {
-        "expiring_count": len(doc_rows),
-        "expired_count": int(expired_count),
-        "items": [
-            {"document_id": d.id, "user_id": d.user_id, "name": name, "document_type": d.document_type,
-             "document_name": d.document_name, "expiry_date": d.expiry_date, "days_left": (d.expiry_date - today).days}
-            for d, name in doc_rows[:LIST_LIMIT]
+             "host_name": host, "host_code": host_code, "check_in_at": v.check_in_at, "badge_no": v.badge_no,
+             "number_of_persons": v.number_of_persons}
+            for v, host, host_code in inside_rows[:LIST_LIMIT]
         ],
     }
 
@@ -372,6 +348,12 @@ def build_dashboard(db: Session, today: date | None = None, user: User | None = 
     # Profiles HR hasn't created yet — the biggest data-quality gap early on.
     missing_profiles = sum(1 for r in people if r.status == "no_profile")
 
+    # Work ID beside every person listed, one query for all the lists.
+    person_rows = [*joiners, *exits, *on_leave, *probation["items"]]
+    codes = employee_codes(db, [r.get("user_id") for r in person_rows])
+    for r in person_rows:
+        r["employee_code"] = codes.get(r.get("user_id"))
+
     return {
         "today": today,
         "month_start": month_start,
@@ -388,7 +370,6 @@ def build_dashboard(db: Session, today: date | None = None, user: User | None = 
         "lifecycle": lifecycle,
         "assets": assets,
         "visitors": visitors,
-        "documents": documents,
         "probation": probation,
     }
 

@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useAuth } from '@/hooks/useAuth'
 import { useCan } from '@/lib/permissions'
 import { hrApi } from '@/lib/api'
-import { HrAttendanceDay, HrAttendanceMonth, HrAttendanceRegularization, HrAttendanceToday } from '@/types'
+import { HrAttendanceDay, HrAttendanceDayDetail, HrAttendanceMonth, HrAttendanceRegularization, HrAttendanceToday, HrGeoCheck, HrPunchEvent } from '@/types'
 import { TEXT, GLASS, SHADOWS, BORDER } from '@/lib/theme'
 import { primaryBtnStyle, secondaryBtnStyle, RowCount, pillStyle } from '@/components/shared/ui'
 import HrNav from '@/components/hr/HrNav'
@@ -35,6 +35,56 @@ function dmy(iso: string | null) {
   return iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : '—'
 }
 
+// ── Phone (GPS) punch ──
+// The position is read once, at the moment of Check in / Check out (no
+// tracking). The server checks it again against HR's punch locations.
+const MAX_ACCURACY_M = 50
+type Fix = { latitude: number; longitude: number; accuracy_m: number }
+
+function readPosition(): Promise<Fix> {
+  return new Promise((resolve, reject) => {
+    if (typeof window !== 'undefined' && !window.isSecureContext) {
+      reject(new Error('The browser shares your location only on a secure (https) page. Open the portal from its https address and try again.'))
+      return
+    }
+    if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
+      reject(new Error("This browser can't read your location. Open the portal in Chrome (Android) or Safari (iPhone) with location turned on."))
+      return
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude, accuracy_m: Math.round(pos.coords.accuracy * 10) / 10 }),
+      (err) => {
+        if (err.code === err.PERMISSION_DENIED) {
+          reject(new Error('Location is blocked for this site, so attendance cannot be marked. Tap the lock icon next to the web address › Permissions (Site settings) › Location › Allow, then press the button again. On iPhone also check Settings › Privacy › Location Services › Safari Websites = While Using the App.'))
+        } else if (err.code === err.TIMEOUT) {
+          reject(new Error('Your phone took too long to find its location. Turn on location (GPS), step near a window or outside, and try again.'))
+        } else {
+          reject(new Error('Your phone could not find its location. Turn on location and "precise location" for the browser, then try again.'))
+        }
+      },
+      { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 },
+    )
+  })
+}
+
+const PUNCH_STATUS: Record<string, { label: string; hex: string }> = {
+  verified: { label: 'Counts', hex: '#16A34A' },
+  pending: { label: 'Waiting for manager', hex: '#F59E0B' },
+  rejected: { label: 'Rejected — does not count', hex: '#DC2626' },
+}
+const SOURCE_LABELS: Record<string, string> = { biometric: 'Machine', gps: 'Phone', manual: 'Entered by HR' }
+
+function hoursText(minutes: number | null | undefined) {
+  if (minutes == null) return '—'
+  return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, '0')}m`
+}
+
+function punchWhere(p: HrPunchEvent) {
+  if (p.source !== 'gps') return p.device_id || '—'
+  const where = p.location_name ? `${p.distance_m ?? '?'} m from ${p.location_name}` : 'No punch location set up'
+  return where + (p.accuracy_m != null ? ` (±${Math.round(p.accuracy_m)} m)` : '')
+}
+
 export default function MyAttendancePage() {
   // Self-service: any logged-in user.
   const { user, isLoading } = useAuth()
@@ -59,6 +109,15 @@ export default function MyAttendancePage() {
   const [regSaving, setRegSaving] = useState(false)
   const [regError, setRegError] = useState<string[]>([])
   const [cancelTarget, setCancelTarget] = useState<HrAttendanceRegularization | null>(null)
+  // Day view (calendar click).
+  const [dayOpen, setDayOpen] = useState<string | null>(null)
+  const [dayDetail, setDayDetail] = useState<HrAttendanceDayDetail | null>(null)
+  const [dayError, setDayError] = useState<string[]>([])
+  // Punch outside every punch location: reason popup.
+  const [outside, setOutside] = useState<{ kind: 'in' | 'out'; fix: Fix; check: HrGeoCheck } | null>(null)
+  const [outsideReason, setOutsideReason] = useState('')
+  const [outsideSaving, setOutsideSaving] = useState(false)
+  const [outsideError, setOutsideError] = useState<string[]>([])
 
   const loadToday = useCallback(() => hrApi.getMyAttendanceToday().then(setToday), [])
   const loadMonth = useCallback(() => hrApi.getMyAttendanceMonth(year, month).then(setMonthData), [year, month])
@@ -72,18 +131,70 @@ export default function MyAttendancePage() {
       .finally(() => setLoading(false))
   }, [user, loadToday, loadMonth, loadRegs])
 
+  const savePunch = async (kind: 'in' | 'out', fix: Fix, reason: string | null) => {
+    const payload = { ...fix, reason }
+    const res: HrAttendanceToday = kind === 'in' ? await hrApi.checkIn(payload) : await hrApi.checkOut(payload)
+    setToday(res)
+    const what = kind === 'in' ? 'Check-in' : 'Check-out'
+    const at = res.punch?.time || (kind === 'in' ? res.day.check_in_time : res.day.check_out_time) || ''
+    if (res.punch?.status === 'pending') {
+      setNotice(`${what} at ${at} was sent to your reporting manager for approval. It counts in your attendance once approved.`)
+    } else {
+      setNotice(`${what} at ${at}${res.punch?.location_name ? ` at ${res.punch.location_name}` : ''} saved.`)
+    }
+    loadMonth().catch(() => undefined)
+  }
+
   const punch = async (kind: 'in' | 'out') => {
     setBusy(true); setError([]); setNotice('')
     try {
-      const res: HrAttendanceToday = kind === 'in' ? await hrApi.checkIn() : await hrApi.checkOut()
-      setToday(res)
-      setNotice(kind === 'in' ? `Checked in at ${res.day.check_in_time}.` : `Checked out at ${res.day.check_out_time}.`)
-      loadMonth().catch(() => undefined)
+      let fix: Fix
+      try {
+        fix = await readPosition()
+      } catch (e) {
+        setError([(e as Error).message])
+        return
+      }
+      if (fix.accuracy_m > MAX_ACCURACY_M) {
+        setError([`Your location is only accurate to about ${Math.round(fix.accuracy_m)} m; it must be ${MAX_ACCURACY_M} m or better. Turn on precise location (GPS), step outside or near a window, wait a few seconds and press ${kind === 'in' ? 'Check in' : 'Check out'} again.`])
+        return
+      }
+      const check = await hrApi.geoCheck(fix)
+      if (!check.inside) {
+        setOutsideReason('')
+        setOutsideError([])
+        setOutside({ kind, fix, check })
+        return
+      }
+      await savePunch(kind, fix, null)
     } catch (err) {
       setError(extractErrorMessages(err, kind === 'in' ? 'Check-in failed.' : 'Check-out failed.'))
     } finally {
       setBusy(false)
     }
+  }
+
+  const submitOutside = async () => {
+    if (!outside) return
+    if (!outsideReason.trim()) { setOutsideError(['Type the reason you are outside the punch locations (e.g. customer site visit).']); return }
+    setOutsideSaving(true); setOutsideError([])
+    try {
+      await savePunch(outside.kind, outside.fix, outsideReason.trim())
+      setOutside(null)
+    } catch (err) {
+      setOutsideError(extractErrorMessages(err, 'The punch could not be saved.'))
+    } finally {
+      setOutsideSaving(false)
+    }
+  }
+
+  const openDay = (d: HrAttendanceDay) => {
+    setDayOpen(d.date)
+    setDayDetail(null)
+    setDayError([])
+    hrApi.getMyAttendanceDay(d.date)
+      .then(setDayDetail)
+      .catch((err) => setDayError(extractErrorMessages(err, `Could not load ${dmy(d.date)}.`)))
   }
 
   const openReg = (d?: HrAttendanceDay) => {
@@ -205,6 +316,16 @@ export default function MyAttendancePage() {
                 <span style={{ fontSize: 13, color: '#16A34A', fontWeight: 600 }}>Done for today</span>
               ) : null}
             </div>
+            {(today.punches || []).filter((p) => p.status === 'pending').map((p) => (
+              <div key={p.id} style={{ flexBasis: '100%', fontSize: 12.5, color: '#B45309' }}>
+                {p.direction === 'out' ? 'Check-out' : 'Check-in'} at {p.time} is waiting for your reporting manager&apos;s approval ({punchWhere(p)}). It counts once approved.
+              </div>
+            ))}
+            {(today.can_check_in || today.can_check_out) && !today.on_leave && (
+              <div style={{ flexBasis: '100%', fontSize: 12, color: TEXT.muted }}>
+                Your phone&apos;s location is read once, when you press the button. Allow location for this site when the browser asks.
+              </div>
+            )}
           </>
         ) : null}
       </div>
@@ -270,13 +391,125 @@ export default function MyAttendancePage() {
             year={year}
             month={month}
             days={monthData.days}
-            onDayClick={(d) => { if (can('hr', 'me', 'create') && d.date <= todayIso && d.source !== 'leave') openReg(d) }}
+            selectedDate={dayOpen}
+            onDayClick={openDay}
           />
         ) : (
           <div style={{ ...sectionStyle, fontSize: 13, color: TEXT.muted }}>Loading month…</div>
         )}
       </div>
-      <p style={{ fontSize: 12, color: TEXT.muted, margin: '0 0 20px' }}>Click a past day to ask for a correction.</p>
+      <p style={{ fontSize: 12, color: TEXT.muted, margin: '0 0 20px' }}>Click a day to see its punches and details; past days can be corrected from there.</p>
+
+      {dayOpen && (
+        <FormSheet width={680} tour="hr-myatt-day-sheet" icon="calendar" title={`Attendance · ${dmy(dayOpen)}`}
+          subtitle={dayDetail?.shift ? `${dayDetail.shift.name}: ${dayDetail.shift.start_time}–${dayDetail.shift.end_time} (${dayDetail.shift.grace_minutes} min grace)` : 'No shift on this day'}
+          onClose={() => setDayOpen(null)} busy={false}
+          footer={<>
+            <button type="button" style={sheetBtn('secondary', SHEET.INK, false)} onClick={() => setDayOpen(null)}>Close</button>
+            {dayDetail?.can_request_correction && can('hr', 'me', 'create') && dayOpen <= todayIso && (
+              <button type="button" data-tour="hr-myatt-day-correction" style={sheetBtn('primary', SHEET.BLUE, false)}
+                onClick={() => { const d = dayDetail.day; setDayOpen(null); openReg(d) }}>
+                <SheetIcon name="edit" size={16} />Request correction
+              </button>
+            )}
+          </>}>
+          <div style={{ padding: '20px 24px' }}>
+            {dayError.length > 0 && (
+              <div style={{ padding: '10px 14px', marginBottom: 16, borderRadius: 10, background: 'rgba(220,38,38,0.08)', border: '1px solid rgba(220,38,38,0.2)', color: '#b91c1c', fontSize: 13 }}>
+                {dayError.join(' ')}
+              </div>
+            )}
+            {!dayDetail && dayError.length === 0 && <div style={{ fontSize: 13, color: TEXT.muted }}>Loading…</div>}
+            {dayDetail && (() => {
+              const d = dayDetail.day
+              const label = d.leave_pending ? 'Absent (leave pending)' : d.status ? ATT_LABELS[d.status] || d.status : 'Upcoming'
+              return (
+                <>
+                  <SheetSection icon="check" title="Day">
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 12 }}>
+                      <div><div style={sheetLabel}>Status</div><div style={{ fontSize: 14, fontWeight: 700, color: TEXT.heading }}>{label}{d.holiday_name ? ` · ${d.holiday_name}` : ''}</div></div>
+                      <div><div style={sheetLabel}>Check-in</div><div style={{ fontSize: 14, fontWeight: 700, color: TEXT.heading }}>{d.check_in_time || '--:--'}{d.late_minutes ? <span style={{ fontSize: 12, color: '#DC2626' }}> · late {d.late_minutes} min</span> : null}</div></div>
+                      <div><div style={sheetLabel}>Check-out</div><div style={{ fontSize: 14, fontWeight: 700, color: TEXT.heading }}>{d.check_out_time || '--:--'}</div></div>
+                      <div><div style={sheetLabel}>Worked</div><div style={{ fontSize: 14, fontWeight: 700, color: TEXT.heading }}>{hoursText(dayDetail.worked_minutes)}</div></div>
+                    </div>
+                    {d.leave_pending && <p style={{ fontSize: 12.5, color: '#B45309', margin: '10px 0 0' }}>Your leave request for this day is still waiting for approval, so the day counts as absent until it is approved.</p>}
+                    {d.remarks && <p style={{ fontSize: 12.5, color: TEXT.muted, margin: '10px 0 0' }}>{d.remarks}</p>}
+                  </SheetSection>
+                  <SheetSection icon="clock" title="Punches">
+                    {dayDetail.punches.length === 0 ? (
+                      <p style={{ fontSize: 13, color: TEXT.muted, margin: 0 }}>No punches on this day.</p>
+                    ) : (
+                      <div style={{ overflowX: 'auto' }}>
+                        <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 520 }}>
+                          <thead><tr>{['Time', 'In / Out', 'From', 'Where', 'Status'].map((h, hi) => <th key={h} style={{ textAlign: 'left', padding: '6px 10px', fontSize: 11, fontWeight: 600, textTransform: 'uppercase', color: TEXT.muted }}>{h}{hi === 0 && <RowCount count={dayDetail.punches.length} />}</th>)}</tr></thead>
+                          <tbody>
+                            {dayDetail.punches.map((p) => (
+                              <tr key={p.id}>
+                                <td style={{ ...td, fontWeight: 600 }}>{p.time}</td>
+                                <td style={td}>{p.direction === 'in' ? 'In' : p.direction === 'out' ? 'Out' : '—'}</td>
+                                <td style={td}>{SOURCE_LABELS[p.source] || p.source}</td>
+                                <td style={td}>
+                                  {punchWhere(p)}
+                                  {p.map_url && <> · <a href={p.map_url} target="_blank" rel="noopener noreferrer" style={{ color: '#FF6A2A', fontWeight: 600 }}>Map</a></>}
+                                  {p.reason && <div style={{ fontSize: 12, color: TEXT.muted }}>Reason: {p.reason}</div>}
+                                </td>
+                                <td style={td}><span style={pillStyle((PUNCH_STATUS[p.status] || PUNCH_STATUS.verified).hex)}>{(PUNCH_STATUS[p.status] || PUNCH_STATUS.verified).label}</span></td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </SheetSection>
+                  {dayDetail.regularizations.length > 0 && (
+                    <SheetSection icon="history" title="Correction requests">
+                      {dayDetail.regularizations.map((r) => (
+                        <div key={r.id} style={{ fontSize: 13, color: TEXT.body, marginBottom: 8 }}>
+                          <strong>{r.request_no}</strong> · asked for {ATT_LABELS[r.requested_status] || r.requested_status} ({r.check_in_time || '--'} – {r.check_out_time || '--'}) ·{' '}
+                          <span style={pillStyle(STATUS_HEX[r.status])}>{STATUS_LABELS[r.status] || r.status}</span>
+                          {r.decision_remarks && <div style={{ fontSize: 12, color: TEXT.muted }}>“{r.decision_remarks}”</div>}
+                        </div>
+                      ))}
+                    </SheetSection>
+                  )}
+                </>
+              )
+            })()}
+          </div>
+        </FormSheet>
+      )}
+
+      {outside && (
+        <FormSheet width={560} tour="hr-myatt-outside-sheet" icon="location" iconColor="#F59E0B"
+          title={`${outside.kind === 'in' ? 'Check in' : 'Check out'} outside the punch locations`}
+          subtitle="Your reporting manager approves this punch. It counts in your attendance once approved."
+          onClose={() => setOutside(null)} busy={outsideSaving}
+          footer={<>
+            <button type="button" style={sheetBtn('secondary', SHEET.INK, outsideSaving)} disabled={outsideSaving} onClick={() => setOutside(null)}>Cancel</button>
+            <button type="button" data-tour="hr-myatt-outside-submit" disabled={outsideSaving} style={sheetBtn('primary', SHEET.BLUE, outsideSaving)} onClick={submitOutside}>
+              <SheetIcon name="send" size={16} />{outsideSaving ? 'Sending…' : 'Send for approval'}
+            </button>
+          </>}>
+          <div style={{ padding: '20px 24px' }}>
+            {outsideError.length > 0 && (
+              <div style={{ padding: '10px 14px', marginBottom: 16, borderRadius: 10, background: 'rgba(220,38,38,0.08)', border: '1px solid rgba(220,38,38,0.2)', color: '#b91c1c', fontSize: 13 }}>
+                {outsideError.join(' ')}
+              </div>
+            )}
+            <SheetSection icon="location" title="Where you are">
+              <p style={{ fontSize: 13, color: TEXT.body, margin: 0 }}>
+                {outside.check.message}
+                {' '}<a href={`https://www.google.com/maps?q=${outside.fix.latitude},${outside.fix.longitude}`} target="_blank" rel="noopener noreferrer" style={{ color: '#FF6A2A', fontWeight: 600 }}>See on map</a>
+              </p>
+            </SheetSection>
+            <SheetSection icon="chat" title="Reason">
+              <label style={sheetLabel}>Reason <Req /></label>
+              <input data-tour="hr-myatt-outside-reason" style={sheetInput} value={outsideReason} onChange={(e) => setOutsideReason(e.target.value)} maxLength={500}
+                placeholder="e.g. Commissioning at customer site, Nagpur" />
+            </SheetSection>
+          </div>
+        </FormSheet>
+      )}
 
       <h3 style={{ fontSize: 15, fontWeight: 700, color: TEXT.heading, margin: '0 0 10px' }}>My correction requests</h3>
       <div data-tour="hr-myatt-regs-table" style={{ borderRadius: 18, background: GLASS.card, backdropFilter: GLASS.blur, WebkitBackdropFilter: GLASS.blur, border: `1px solid ${GLASS.border}`, boxShadow: SHADOWS.glass(), overflow: 'auto', maxHeight: 'calc(100vh - 320px)' }}>

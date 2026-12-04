@@ -133,7 +133,10 @@ def link(db: Session, profile: HrEmployeeProfile, user: User, role=None, actor: 
 
 def link_pending_profile(db: Session, user: User) -> bool:
     """Called when a User row is first created (sign-in, Azure sync): adopt
-    the HR record waiting for this email, if any. Does not commit."""
+    the HR record waiting for this email, if any. Does not commit.
+
+    Switched off (owner, 2026-12-04): HR records are not linked to Microsoft accounts."""
+    return False
     if not user.email or db.query(HrEmployeeProfile.id).filter(HrEmployeeProfile.user_id == user.id).first():
         return False
     profile = (

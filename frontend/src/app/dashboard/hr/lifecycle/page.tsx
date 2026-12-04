@@ -31,6 +31,11 @@ const cardStyle: React.CSSProperties = {
 const td: React.CSSProperties = { padding: '10px 14px', fontSize: 13, color: TEXT.body, borderTop: `1px solid ${BORDER.light}` }
 
 const fmtDate = (d: string | null) => (d ? d.split('-').reverse().join('-') : '—')
+/** "Name (WF-00001)" — the Employee ID only when the person has one. */
+const subjectLabel = (e: HrLifecycleEvent) => {
+  const name = e.subject_name || '—'
+  return e.employee_code ? `${name} (${e.employee_code})` : name
+}
 
 export default function HrLifecyclePage() {
   const { isAuthorized, isLoading } = useRequireApp('hr')
@@ -39,7 +44,6 @@ export default function HrLifecyclePage() {
 
   const [events, setEvents] = useState<HrLifecycleEvent[]>([])
   const [counts, setCounts] = useState<HrLifecycleCounts | null>(null)
-  const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string[]>([])
   const [search, setSearch] = useState('')
   const [debounced, setDebounced] = useState('')
@@ -56,21 +60,22 @@ export default function HrLifecyclePage() {
     hrApi.getLifecycleCounts().then(setCounts).catch(() => setCounts(null))
   }, [isAuthorized])
 
+  // The list API returns 200 events by default — ask for its maximum (1000) so the list and its count aren't cut short.
+  const queryKey = JSON.stringify({ limit: 1000, event_type: typeFilter || undefined, open_only: statusFilter === 'open' || undefined,
+    status: statusFilter && statusFilter !== 'open' ? statusFilter : undefined, q: debounced.trim() || undefined })
+  // Loading until the answer for the current filters has arrived (no setState inside the effect body).
+  const [loadedKey, setLoadedKey] = useState<string | null>(null)
+  const loading = loadedKey !== queryKey
+
   useEffect(() => {
     if (!isAuthorized) return
-    setLoading(true)
-    setError([])
-    // The list API returns 200 events by default — ask for its maximum (1000) so the list and its count aren't cut short.
-    const params: Record<string, unknown> = { limit: 1000 }
-    if (typeFilter) params.event_type = typeFilter
-    if (statusFilter === 'open') params.open_only = true
-    else if (statusFilter) params.status = statusFilter
-    if (debounced.trim()) params.q = debounced.trim()
-    hrApi.listLifecycleEvents(params)
-      .then((data) => setEvents(Array.isArray(data) ? data : []))
-      .catch((err) => setError(extractErrorMessages(err, 'Could not load lifecycle events.')))
-      .finally(() => setLoading(false))
-  }, [isAuthorized, typeFilter, statusFilter, debounced])
+    let live = true
+    hrApi.listLifecycleEvents(JSON.parse(queryKey))
+      .then((data) => { if (live) { setEvents(Array.isArray(data) ? data : []); setError([]) } })
+      .catch((err) => { if (live) setError(extractErrorMessages(err, 'Could not load lifecycle events.')) })
+      .finally(() => { if (live) setLoadedKey(queryKey) })
+    return () => { live = false }
+  }, [isAuthorized, queryKey])
 
   if (isLoading || !isAuthorized) return null
 
@@ -126,7 +131,7 @@ export default function HrLifecyclePage() {
         <input
           data-tour="hr-lc-search"
           style={{ ...inputStyle, flex: '1 1 240px', maxWidth: 340 }}
-          placeholder="Search event no, employee or candidate…"
+          placeholder="Search event no, employee name or Employee ID…"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
@@ -178,10 +183,10 @@ export default function HrLifecyclePage() {
                       </span>
                     </td>
                     <td style={td}>
-                      <div style={{ fontWeight: 600, color: TEXT.heading }}>{e.subject_name || '—'}</div>
+                      <div style={{ fontWeight: 600, color: TEXT.heading }}>{subjectLabel(e)}</div>
                       <div style={{ fontSize: 11.5, color: TEXT.muted }}>
-                        {e.employee_code ? `${e.employee_code} · ` : ''}{e.subject_email || ''}
-                        {e.event_type === 'joining' && !e.user_id && <span style={{ color: '#B45309', fontWeight: 600 }}> · not linked yet</span>}
+                        {e.subject_email || (e.has_login === false ? 'No portal login' : '')}
+                        {e.event_type === 'joining' && !e.user_id && !e.profile_id && <span style={{ color: '#B45309', fontWeight: 600 }}> · not linked yet</span>}
                       </div>
                     </td>
                     <td style={{ ...td, whiteSpace: 'nowrap' }}>{fmtDate(e.event_type === 'exit' ? (e.last_working_day || e.effective_date) : e.effective_date)}</td>

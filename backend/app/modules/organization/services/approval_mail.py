@@ -164,7 +164,8 @@ def send_now(step_id: int, user_id: int) -> bool:
 # ── Details shown in the mail and on the page ────────────────────────────
 
 _LINE_PROVIDERS: dict[str, Callable[[Session, ApprovalRequest, User], dict | None]] = {}
-_PROVIDER_MODULES = ("app.modules.p2p.approval_mail_lines", "app.modules.accounts.approval_mail_lines")
+_PROVIDER_MODULES = ("app.modules.p2p.approval_mail_lines", "app.modules.accounts.approval_mail_lines",
+                     "app.modules.hr.approval_mail_lines")
 _providers_loaded = False
 
 

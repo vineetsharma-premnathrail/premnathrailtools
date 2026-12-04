@@ -137,10 +137,17 @@ export default function HrLifecycleDetailPage() {
           </div>
           {event && (
             <p style={{ fontSize: 13.5, color: TEXT.muted, margin: '4px 0 0' }}>
-              <b style={{ color: TEXT.heading }}>{event.subject_name || '—'}</b>
-              {event.employee_code ? ` · ${event.employee_code}` : ''}{event.subject_email ? ` · ${event.subject_email}` : ''}
-              {isHr && event.user_id && (
-                <span data-tour="hr-lcd-employee-link" onClick={() => router.push(recordPath('/dashboard/hr/employees', event, 'user_id'))} style={{ marginLeft: 8, color: '#FF6A2A', fontWeight: 600, cursor: 'pointer' }}>Employee record</span>
+              <b style={{ color: TEXT.heading }}>{event.subject_name || '—'}{event.employee_code ? ` (${event.employee_code})` : ''}</b>
+              {event.subject_email ? ` · ${event.subject_email}` : (event.has_login === false && event.profile_id ? ' · No portal login' : '')}
+              {isHr && (event.user_id || event.profile_id) && (
+                <span
+                  data-tour="hr-lcd-employee-link"
+                  // People without a login open on the workers page; account holders on the employee page.
+                  onClick={() => router.push(event.user_id
+                    ? recordPath('/dashboard/hr/employees', event, 'user_id')
+                    : recordPath('/dashboard/hr/employees/workers', event, 'profile_id'))}
+                  style={{ marginLeft: 8, color: '#FF6A2A', fontWeight: 600, cursor: 'pointer' }}
+                >Employee record</span>
               )}
             </p>
           )}

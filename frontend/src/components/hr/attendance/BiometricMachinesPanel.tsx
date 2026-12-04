@@ -1,0 +1,223 @@
+'use client'
+
+import { useCallback, useEffect, useRef, useState } from 'react'
+import Select from '@/components/shared/Select'
+import { hrBiometricApi } from '@/lib/api'
+import { extractErrorMessages } from '@/lib/validation'
+import { secondaryBtnStyle, primaryBtnStyle, RowCount } from '@/components/shared/ui'
+import { SheetSection, SheetIcon, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
+import { TEXT } from '@/lib/theme'
+import { Banner, Pill, PortalModal, h3, hint, sectionStyle, tableWrap, td, th } from '@/components/hr/hcmUi'
+
+type Test = { result: 'passed' | 'failed' | 'waiting'; seconds?: number; at: string; picked_up?: boolean } | null
+type Device = {
+  id: number; serial_no: string; name: string | null; direction: 'in' | 'out' | 'both'; is_active: boolean
+  first_seen_at: string | null; last_seen_at: string | null; last_punch_upload_at: string | null; last_ip: string | null; approved: boolean
+  state: 'online' | 'offline' | 'never' | 'switched_off'; seconds_since_seen: number | null; test: Test
+}
+type Status = { server_address: string; online_window_seconds: number; test_timeout_seconds: number; devices: Device[] }
+type Code = { code: string; machine_name: string | null; punches: number; last_punch: string | null; employee: { name: string; employee_code: string | null } | null }
+
+const STATE: Record<Device['state'], { label: string; hex: string }> = {
+  online: { label: 'Connected', hex: '#16A34A' },
+  offline: { label: 'Not connected', hex: '#DC2626' },
+  never: { label: 'Never connected', hex: '#64748B' },
+  switched_off: { label: 'Switched off', hex: '#64748B' },
+}
+const DIRECTION_LABEL = { in: 'In only', out: 'Out only', both: 'In and out' }
+
+function ago(sec: number | null) {
+  if (sec == null) return 'never'
+  if (sec < 60) return `${sec} sec ago`
+  if (sec < 3600) return `${Math.floor(sec / 60)} min ago`
+  if (sec < 86400) return `${Math.floor(sec / 3600)} hr ago`
+  return `${Math.floor(sec / 86400)} day(s) ago`
+}
+function when(iso: string | null) {
+  if (!iso) return '—'
+  return new Date(iso).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
+}
+
+function TestLine({ d }: { d: Device }) {
+  const t = d.test
+  if (!t) return null
+  if (t.result === 'passed') return <span style={{ color: '#166534' }}>Connection check passed — the machine answered in {t.seconds} sec.</span>
+  if (t.result === 'waiting') return <span style={{ color: TEXT.secondary }}>{t.picked_up ? 'Machine got the check, waiting for its answer…' : 'Waiting for the machine to pick up the check (about 10 sec)…'}</span>
+  return (
+    <span style={{ color: '#b91c1c' }}>
+      {t.picked_up
+        ? 'Connection check failed: the machine got the check but did not answer. Restart the machine and check again.'
+        : 'Connection check failed: the machine did not contact the portal. Check its power, network cable / Wi-Fi and the Cloud Server (ADMS) address on the machine.'}
+    </span>
+  )
+}
+
+/** HR › Attendance › Biometric punches: are the eSSL machines connected, and are their punches arriving? */
+export default function BiometricMachinesPanel() {
+  const [status, setStatus] = useState<Status | null>(null)
+  const [error, setError] = useState<string[]>([])
+  const [ok, setOk] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [edit, setEdit] = useState<{ d: Device; name: string; direction: Device['direction']; is_active: boolean } | null>(null)
+  const [codes, setCodes] = useState<{ not_linked: number; items: Code[] } | null>(null)
+  const [showCodes, setShowCodes] = useState(false)
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const load = useCallback(async () => {
+    try { setStatus(await hrBiometricApi.status()); setError([]) }
+    catch (err) { setError(extractErrorMessages(err, "Couldn't load the biometric machines.")) }
+  }, [])
+  const loadCodes = useCallback(async () => {
+    try { setCodes(await hrBiometricApi.codes()) } catch { /* the codes list is extra; the main status shows any error */ }
+  }, [])
+
+  // Refresh every 30 s; every 3 s while a connection check is waiting.
+  const waiting = !!status?.devices.some((d) => d.test?.result === 'waiting')
+  useEffect(() => {
+    load(); loadCodes()
+  }, [load, loadCodes])
+  useEffect(() => {
+    timer.current = setTimeout(load, waiting ? 3000 : 30000)
+    return () => { if (timer.current) clearTimeout(timer.current) }
+  }, [status, waiting, load])
+
+  const check = async (d: Device) => {
+    setBusy(true); setOk('')
+    try { await hrBiometricApi.testConnection(d.id); await load() }
+    catch (err) { setError(extractErrorMessages(err, `Couldn't start the connection check for ${d.name || d.serial_no}.`)) }
+    finally { setBusy(false) }
+  }
+  const approve = async (d: Device) => {
+    setBusy(true); setOk('')
+    try {
+      const r = await hrBiometricApi.approveDevice(d.id)
+      setOk(`Machine ${d.serial_no} approved. ${r.reprocess.added} punch(es) it had already sent are now in attendance.`)
+      setError([]); await load(); await loadCodes()
+    } catch (err) { setError(extractErrorMessages(err, `Couldn't approve machine ${d.serial_no}.`)) }
+    finally { setBusy(false) }
+  }
+  const save = async () => {
+    if (!edit) return
+    setBusy(true)
+    try {
+      await hrBiometricApi.updateDevice(edit.d.id, { name: edit.name.trim() || null, direction: edit.direction, is_active: edit.is_active })
+      setEdit(null); setOk('Machine saved.'); await load()
+    } catch (err) { setError(extractErrorMessages(err, "Couldn't save the machine.")) }
+    finally { setBusy(false) }
+  }
+  const reread = async () => {
+    setBusy(true); setOk('')
+    try {
+      const r = await hrBiometricApi.reprocess()
+      setOk(`Machine punches re-read: ${r.added} new punch(es) added, ${r.duplicates} already there, ${r.days_evaluated} day(s) updated.`
+        + (r.unlinked_punches ? ` ${r.unlinked_punches} punch(es) still have a User ID that matches no Employee ID (${r.unlinked_codes.slice(0, 10).join(', ')}).` : ''))
+      setError([]); await loadCodes()
+    } catch (err) { setError(extractErrorMessages(err, "Couldn't re-read the machine punches.")) }
+    finally { setBusy(false) }
+  }
+
+  const devices = status?.devices ?? []
+  const notLinked = (codes?.items ?? []).filter((c) => !c.employee)
+  return (
+    <div style={{ marginBottom: 20 }}>
+      <Banner errors={error} ok={ok} />
+      <div style={sectionStyle}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 6 }}>
+          <h3 style={{ ...h3, margin: 0, flex: 1 }}>Biometric machines</h3>
+          <button type="button" style={secondaryBtnStyle} disabled={busy} onClick={() => { load(); loadCodes() }}>Refresh</button>
+          <button type="button" style={secondaryBtnStyle} disabled={busy} onClick={reread}>Re-read machine punches</button>
+        </div>
+        <p style={hint}>Machines send punches to the portal by themselves. Connected = the machine contacted the portal in the last {Math.round((status?.online_window_seconds ?? 180) / 60)} minutes. Punches go straight into attendance.</p>
+
+        {status && !devices.length && (
+          <div style={{ ...sectionStyle, marginBottom: 12 }}>
+            <strong>No machine has connected yet.</strong> On the machine open Comm. › Cloud Server Setting (ADMS) and enter
+            server address <b>{status.server_address}</b>, port 443 with HTTPS on (or 80), then restart the machine. It appears here within a minute.
+          </div>
+        )}
+
+        {devices.map((d) => {
+          const s = STATE[d.state]
+          return (
+            <div key={d.id} style={{ border: '1px solid rgba(15,23,42,.08)', borderRadius: 10, padding: '12px 14px', marginBottom: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <strong style={{ fontSize: 14 }}>{d.name || d.serial_no}</strong>
+                {d.name && <span style={{ fontSize: 12, color: TEXT.muted }}>{d.serial_no}</span>}
+                <Pill label={s.label} hex={s.hex} />
+                {!d.approved && <Pill label="New — waiting for approval" hex="#D97706" />}
+                <span style={{ flex: 1 }} />
+                {!d.approved && (
+                  <button type="button" style={primaryBtnStyle} disabled={busy} onClick={() => approve(d)}>Approve machine</button>
+                )}
+                <button type="button" style={primaryBtnStyle} disabled={busy || !d.is_active || d.test?.result === 'waiting'} onClick={() => check(d)}>
+                  {d.test?.result === 'waiting' ? 'Checking…' : 'Check connection'}
+                </button>
+                <button type="button" style={secondaryBtnStyle} disabled={busy} onClick={() => setEdit({ d, name: d.name || '', direction: d.direction, is_active: d.is_active })}>Edit</button>
+              </div>
+              <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap', fontSize: 12.5, color: TEXT.secondary, marginTop: 8 }}>
+                <span>Last contact: <b>{ago(d.seconds_since_seen)}</b></span>
+                <span>Last punches received: <b>{when(d.last_punch_upload_at)}</b></span>
+                <span>Direction: <b>{DIRECTION_LABEL[d.direction]}</b></span>
+              </div>
+              {!d.approved && (
+                <div style={{ fontSize: 12.5, marginTop: 6, color: '#92400E' }}>
+                  A new machine contacted the portal{d.last_ip ? ` from network ${d.last_ip}` : ''}. Approve it only if serial no. {d.serial_no} is on one of our machines (label on the back / Menu › System Info). Its punches are kept and go into attendance when you approve.
+                </div>
+              )}
+              {d.test && <div style={{ fontSize: 12.5, marginTop: 6 }}><TestLine d={d} /></div>}
+            </div>
+          )
+        })}
+
+        {codes && codes.items.length > 0 && (
+          <div style={{ fontSize: 12.5, marginTop: 4 }}>
+            {notLinked.length
+              ? <button type="button" style={{ ...secondaryBtnStyle, color: '#b91c1c' }} onClick={() => setShowCodes(!showCodes)}>{notLinked.length} machine User ID(s) match no employee {showCodes ? '▲' : '▼'}</button>
+              : <span style={{ color: '#166534' }}>All {codes.items.length} User IDs on the machines match an employee.</span>}
+          </div>
+        )}
+        {showCodes && notLinked.length > 0 && (
+          <>
+            <p style={{ ...hint, marginTop: 10 }}>These punches are kept but not in attendance. Give the person this number as Employee ID (HR › Employees), or change the User ID on the machine, then press Re-read machine punches.</p>
+            <div style={{ ...tableWrap, maxHeight: 280 }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 480 }}>
+                <thead><tr><th style={th}>User ID on machine <RowCount count={notLinked.length} /></th><th style={th}>Name on machine</th><th style={th}>Punches</th><th style={th}>Last punch</th></tr></thead>
+                <tbody>
+                  {notLinked.map((c) => (
+                    <tr key={c.code}><td style={td}>{c.code}</td><td style={td}>{c.machine_name || '—'}</td><td style={td}>{c.punches}</td><td style={td}>{c.last_punch || '—'}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </div>
+
+      <PortalModal open={!!edit} icon="edit" title={edit ? `Machine ${edit.d.serial_no}` : ''} subtitle="Name it after where it is, and say whether it is for coming in, going out, or both."
+        onClose={() => setEdit(null)} busy={busy}
+        footer={<>
+          <button type="button" style={sheetBtn('secondary', SHEET.INK)} onClick={() => setEdit(null)}>Cancel</button>
+          <button type="button" style={sheetBtn('primary', SHEET.BLUE)} disabled={busy} onClick={save}><SheetIcon name="check" size={16} />Save</button>
+        </>}>
+        {edit && (
+          <SheetSection icon="edit" title="Machine">
+            <label style={sheetLabel}>Name</label>
+            <input style={sheetInput} value={edit.name} maxLength={100} placeholder="e.g. Main gate" onChange={(e) => setEdit({ ...edit, name: e.target.value })} />
+            <label style={{ ...sheetLabel, marginTop: 12 }}>Direction</label>
+            <Select value={edit.direction} onValueChange={(v) => setEdit({ ...edit, direction: v as Device['direction'] })}>
+              <option value="both">In and out (first punch = in, last = out)</option>
+              <option value="in">In only</option>
+              <option value="out">Out only</option>
+            </Select>
+            <label style={{ ...sheetLabel, marginTop: 12 }}>Accept punches</label>
+            <Select value={edit.is_active ? 'on' : 'off'} onValueChange={(v) => setEdit({ ...edit, is_active: v === 'on' })}>
+              <option value="on">On — punches go into attendance</option>
+              <option value="off">Off — refuse this machine</option>
+            </Select>
+            <p style={sheetHint}>A new direction applies to punches received from now on.</p>
+          </SheetSection>
+        )}
+      </PortalModal>
+    </div>
+  )
+}

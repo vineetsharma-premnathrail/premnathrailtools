@@ -29,7 +29,7 @@ const TABS = [
   { href: '/dashboard/hr/holidays', label: 'Holidays', icon: 'calendar', subtabKey: 'holidays', subtabKeys: ['holidays', 'me'], hrOnly: false },
   { href: '/dashboard/hr/assets', label: 'Assets', icon: 'laptop', subtabKey: 'assets', hrOnly: true },
   { href: '/dashboard/hr/visitors', label: 'Visitors', icon: 'badge', subtabKey: 'visitors', hrOnly: true },
-  { href: '/dashboard/hr/travel', label: 'Travel & Claims', icon: 'plane', subtabKey: 'travel', hrOnly: true },
+  { href: '/dashboard/hr/travel', label: 'Travel', icon: 'plane', subtabKey: 'travel', hrOnly: true },
   // Safety: every employee can report an incident (My HR); the register needs HR › Safety.
   { href: '/dashboard/hr/safety', label: 'Safety', icon: 'shield', subtabKey: 'safety', subtabKeys: ['safety', 'me'], hrOnly: false },
   { href: '/dashboard/hr/reports', label: 'Reports', icon: 'report', subtabKey: 'reports', hrOnly: true },

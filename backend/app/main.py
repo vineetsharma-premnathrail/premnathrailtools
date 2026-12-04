@@ -240,9 +240,10 @@ from app.modules.rnd.models.requirement import RndRequirement, RndRequirementRev
 from app.modules.rnd.models.task_approval import RndTaskApproval
 from app.modules.rnd.models.technical_offer import RndTechnicalOffer
 from app.modules.rnd.models.project_task import RndProjectTask, RndProjectTaskEvent
-from app.modules.hr.models.masters import HrGrade, HrDesignation, HrShift
+from app.modules.hr.models.masters import HrGrade, HrDesignation, HrShift, HrWorkSite
 from app.modules.hr.models.holiday import HrHoliday
 from app.modules.hr.models.employee_profile import HrEmployeeProfile
+from app.modules.hr.models.org_structure import HrPosition, HrPositionAssignment, HrReportingChange, HrOrgChange, HrOrgSnapshot  # noqa: F401
 from app.modules.hr.models.lifecycle import HrLifecycleEvent, HrChecklistTemplate, HrChecklistItem
 from app.modules.hr.models.leave import HrLeaveType, HrLeaveBalance, HrLeaveRequest
 from app.modules.hr.models.attendance import HrAttendance, HrAttendanceRegularization
@@ -257,6 +258,7 @@ from app.modules.hr.models.roster import HrShiftPattern, HrShiftRoster
 from app.modules.hr.models.punch import HrPunch
 from app.modules.hr.models.attendance_period import HrAttendancePeriod
 from app.modules.hr.models.statutory_register import HrStatutoryRegister
+from app.modules.hr.models.biometric import HrBiometricDevice, HrAdmsRequest
 from app.modules.main.routes import auth as auth_routes
 from app.modules.main.routes import app_lock as app_lock_routes
 from app.modules.main.routes import users as users_routes
@@ -505,7 +507,9 @@ from app.modules.organization.routes import security as organization_security_ro
 from app.modules.organization.routes import mobile_app as organization_mobile_app_routes
 from app.modules.organization.services.approval_engine import run_escalations
 from app.modules.hr.routes import employees as hr_employees_routes
+from app.modules.hr.routes import employee_import as hr_employee_import_routes
 from app.modules.hr.routes import masters as hr_masters_routes
+from app.modules.hr.routes import org_chart as hr_org_chart_routes
 from app.modules.hr.routes import lifecycle as hr_lifecycle_routes
 from app.modules.hr.routes import leave as hr_leave_routes
 from app.modules.hr.routes import attendance as hr_attendance_routes
@@ -524,6 +528,7 @@ from app.modules.hr.routes import punches as hr_punches_routes
 from app.modules.hr.routes import attendance_periods as hr_attendance_periods_routes
 from app.modules.hr.routes import registers as hr_registers_routes
 from app.modules.hr.routes import expense_posting as hr_expense_posting_routes
+from app.modules.hr.routes import adms as hr_adms_routes
 from app.modules.typing_assist.routes import router as typing_assist_router
 from app.middleware.error_handler import setup_error_handlers, LoggingMiddleware
 from app.middleware.owasp import OWASPMiddleware
@@ -863,8 +868,10 @@ app.include_router(organization_delegations_routes.router, prefix="/api/v1")
 app.include_router(organization_desktop_app_routes.router, prefix="/api/v1")
 app.include_router(organization_security_routes.router, prefix="/api/v1")
 app.include_router(organization_mobile_app_routes.router, prefix="/api/v1")
+app.include_router(hr_employee_import_routes.router, prefix="/api/v1", dependencies=[_Depends(require_hr_module)])  # before /hr/employees/{id}
 app.include_router(hr_employees_routes.router, prefix="/api/v1", dependencies=[_Depends(require_hr_module)])
 app.include_router(hr_masters_routes.router, prefix="/api/v1", dependencies=[_Depends(require_hr_module)])
+app.include_router(hr_org_chart_routes.router, prefix="/api/v1", dependencies=[_Depends(require_hr_module)])
 app.include_router(hr_lifecycle_routes.router, prefix="/api/v1", dependencies=[_Depends(require_hr_module)])
 app.include_router(hr_leave_routes.router, prefix="/api/v1", dependencies=[_Depends(require_hr_module)])
 app.include_router(hr_attendance_routes.router, prefix="/api/v1", dependencies=[_Depends(require_hr_module)])
@@ -885,6 +892,9 @@ app.include_router(hr_attendance_periods_routes.router, prefix="/api/v1", depend
 app.include_router(hr_registers_routes.router, prefix="/api/v1", dependencies=[_Depends(require_hr_module)])
 # Finance screen for HR claims (PR05): accounts permissions, no HR app needed.
 app.include_router(hr_expense_posting_routes.router, prefix="/api/v1")
+app.include_router(hr_adms_routes.router, prefix="/api/v1", dependencies=[_Depends(require_hr_module)])
+# Biometric machines push to /iclock/* (no /api prefix, no sign-in: a new machine waits for HR approval).
+app.include_router(hr_adms_routes.device_router)
 # Typing assist: word suggestions + "did you mean" / similar-record lookups (read-only).
 app.include_router(typing_assist_router, prefix="/api/v1")
 

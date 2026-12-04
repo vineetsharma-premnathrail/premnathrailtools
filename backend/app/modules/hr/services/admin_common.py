@@ -5,8 +5,10 @@ validation helpers whose error messages say what is wrong and how to fix it.
 from collections.abc import Iterable
 
 from fastapi import HTTPException
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from app.modules.hr.models.employee_profile import HrEmployeeProfile
 from app.modules.main.models.user import User
 from app.modules.organization.models.branch import Branch
 
@@ -24,6 +26,38 @@ def branches_by_id(db: Session, ids: Iterable[int | None]) -> dict[int, Branch]:
     if not wanted:
         return {}
     return {b.id: b for b in db.query(Branch).filter(Branch.id.in_(wanted)).all()}
+
+
+def employee_codes(db: Session, ids: Iterable[int | None]) -> dict[int, str]:
+    """Work ID (HR employee code) per user id, one query for a whole page of
+    records, so lists and pickers can show "Name (Work ID)"."""
+    wanted = {i for i in ids if i}
+    if not wanted:
+        return {}
+    rows = (
+        db.query(HrEmployeeProfile.user_id, HrEmployeeProfile.employee_code)
+        .filter(HrEmployeeProfile.user_id.in_(wanted), HrEmployeeProfile.employee_code.isnot(None))
+        .all()
+    )
+    return {uid: code for uid, code in rows if code}
+
+
+def work_id_user_ids(db: Session, term: str):
+    """Sub-query of user ids whose Work ID matches an escaped ILIKE term, for
+    `User.id.in_(...)` inside a list search."""
+    return db.query(HrEmployeeProfile.user_id).filter(
+        HrEmployeeProfile.user_id.isnot(None), HrEmployeeProfile.employee_code.ilike(term, escape="\\"),
+    )
+
+
+def user_ids_matching(db: Session, term: str) -> list[int]:
+    """User ids whose name, email or Work ID matches an escaped ILIKE term."""
+    return [
+        uid for (uid,) in db.query(User.id).filter(or_(
+            User.name.ilike(term, escape="\\"), User.email.ilike(term, escape="\\"),
+            User.id.in_(work_id_user_ids(db, term)),
+        )).all()
+    ]
 
 
 def display_name(user: User | None) -> str | None:

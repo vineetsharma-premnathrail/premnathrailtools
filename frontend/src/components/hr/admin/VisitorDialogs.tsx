@@ -4,11 +4,12 @@ import Select from '@/components/shared/Select'
 import { useEffect, useState } from 'react'
 import { hrApi } from '@/lib/api'
 import { extractErrorMessages } from '@/lib/validation'
-import type { HrVisitor, HrBranchLookup, DirectoryUser } from '@/types'
+import type { HrVisitor, HrBranchLookup, HrLookupUser } from '@/types'
 import DateField from '@/components/erp/DateField'
 import SearchableSelect from '@/components/erp/SearchableSelect'
 import { SheetColumns, SheetSection, SheetIcon, Optional, Req, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
 import { FormDialog, ErrorBanner, todayIso } from './adminUi'
+import { personLabel } from '@/components/hr/masters/masterUi'
 
 export const ID_PROOF_TYPES = ['Aadhaar', 'PAN', 'Driving Licence', 'Passport', 'Voter ID', 'Company ID', 'Other']
 
@@ -37,7 +38,7 @@ export function RegisterVisitorDialog({
   open: boolean
   isHr: boolean
   selfId: number
-  people: DirectoryUser[]
+  people: HrLookupUser[]
   branches: HrBranchLookup[]
   onClose: () => void
   onSaved: (v: HrVisitor) => void
@@ -122,7 +123,7 @@ export function RegisterVisitorDialog({
             <div data-tour="hr-visitor-form-host-plant" style={row}>
               {isHr && (
                 <Fld label="Host (meeting)" req basis={240} grow max={340}>
-                  <SearchableSelect value={f.host_user_id} onChange={set('host_user_id')} placeholder="Search employee…" options={people.map((p) => ({ value: String(p.id), label: `${p.name}${p.department ? ` · ${p.department}` : ''}` }))} />
+                  <SearchableSelect value={f.host_user_id} onChange={set('host_user_id')} placeholder="Search employee…" options={people.map((p) => ({ value: String(p.id), label: `${personLabel(p.name, p.employee_code)}${p.department ? ` · ${p.department}` : ''}` }))} />
                 </Fld>
               )}
               <Fld label="Plant" basis={190}>
@@ -195,7 +196,7 @@ export function EditVisitorDialog({
 }: {
   visitor: HrVisitor | null
   isHr: boolean
-  people: DirectoryUser[]
+  people: HrLookupUser[]
   branches: HrBranchLookup[]
   onClose: () => void
   onSaved: (v: HrVisitor) => void
@@ -303,7 +304,7 @@ export function EditVisitorDialog({
             <div style={row}>
               {isHr && (
                 <Fld label="Host (meeting)" req basis={240} grow max={340}>
-                  <SearchableSelect value={f.host_user_id} onChange={set('host_user_id')} placeholder="Search employee…" options={people.map((p) => ({ value: String(p.id), label: `${p.name}${p.department ? ` · ${p.department}` : ''}` }))} />
+                  <SearchableSelect value={f.host_user_id} onChange={set('host_user_id')} placeholder="Search employee…" options={people.map((p) => ({ value: String(p.id), label: `${personLabel(p.name, p.employee_code)}${p.department ? ` · ${p.department}` : ''}` }))} />
                 </Fld>
               )}
               <Fld label="Plant" basis={190}>
@@ -381,7 +382,7 @@ export function CheckInDialog({ visitor, onClose, onDone }: { visitor: HrVisitor
     <FormDialog
       open={!!visitor}
       title={`Check in ${visitor?.visitor_name || ''}`}
-      subtitle={visitor ? `Meeting ${visitor.host_name || 'host'}${visitor.visitor_company ? ` · ${visitor.visitor_company}` : ''}. The host gets a notification.` : undefined}
+      subtitle={visitor ? `Meeting ${personLabel(visitor.host_name, visitor.host_code, 'host')}${visitor.visitor_company ? ` · ${visitor.visitor_company}` : ''}. The host gets a notification.` : undefined}
       icon="check"
       iconColor="#16A34A"
       onClose={onClose}

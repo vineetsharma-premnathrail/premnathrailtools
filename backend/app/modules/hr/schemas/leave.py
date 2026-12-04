@@ -8,17 +8,16 @@ LeaveSession = Literal["full", "first_half", "second_half"]
 
 
 # ── Leave types ──────────────────────────────────────────────────────────
+# 2026-12-04 (owner): every leave type is paid and has no per-type rules, so
+# Create/Update take only code, name, annual quota, half days, order and
+# active. Old clients sending is_paid / carry-forward / document / gender /
+# max-stretch fields are ignored (pydantic drops unknown fields); the columns
+# stay in the table and in the response.
 class HrLeaveTypeCreate(BaseModel):
     code: str = Field(..., min_length=1, max_length=20)
     name: str = Field(..., min_length=1, max_length=100)
     annual_quota: Decimal = Field(Decimal("0"), ge=0, le=365)
-    is_paid: bool = True
-    carry_forward: bool = False
-    max_carry_forward: Decimal = Field(Decimal("0"), ge=0, le=365)
     allow_half_day: bool = True
-    requires_document_after_days: int | None = Field(None, ge=0, le=365)
-    gender_restriction: Literal["female", "male"] | None = None
-    max_consecutive_days: int | None = Field(None, ge=1, le=365)
     is_active: bool = True
     sort_order: int = 0
 
@@ -32,13 +31,7 @@ class HrLeaveTypeUpdate(BaseModel):
     code: str | None = Field(None, min_length=1, max_length=20)
     name: str | None = Field(None, min_length=1, max_length=100)
     annual_quota: Decimal | None = Field(None, ge=0, le=365)
-    is_paid: bool | None = None
-    carry_forward: bool | None = None
-    max_carry_forward: Decimal | None = Field(None, ge=0, le=365)
     allow_half_day: bool | None = None
-    requires_document_after_days: int | None = Field(None, ge=0, le=365)
-    gender_restriction: Literal["female", "male"] | None = None
-    max_consecutive_days: int | None = Field(None, ge=1, le=365)
     is_active: bool | None = None
     sort_order: int | None = None
 

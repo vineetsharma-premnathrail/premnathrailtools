@@ -15,8 +15,6 @@ from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.audit import record_audit
-from app.core.permission_registry import can_feature
-from app.core.permissions import require_feature_action
 from app.core.data_scope import apply_scope
 from app.modules.hr.services import approvals as hr_approvals
 from app.core.config import settings
@@ -35,7 +33,9 @@ from app.modules.hr.schemas.expense import (
 from app.modules.hr.services.access import (
     can_decide, can_hr, ensure_can_decide, is_hr_for, require_hr_tab, require_me_create, require_me_edit, require_me_view,
 )
-from app.modules.hr.services.admin_common import users_by_id, display_name, require_choice, require_sharepoint
+from app.modules.hr.services.admin_common import (
+    users_by_id, display_name, employee_codes, user_ids_matching, require_choice, require_sharepoint,
+)
 from app.modules.hr.services.expenses import (
     RECEIPT_REQUIRED_ABOVE, EDITABLE_STATUSES, receipt_required, recompute_total, fmt_inr,
     ensure_owner_can_edit, validate_for_submit,
@@ -49,11 +49,26 @@ router = APIRouter(prefix="/hr/expenses", tags=["HR"])
 
 # HR-team gate for this file: hr app + Permission Matrix › HR › travel.
 require_hr = require_hr_tab("travel")
-require_claim_payment = require_feature_action("hr", "travel", "claim_payment", "edit")  # record payment
+# Record payment of an old claim: HR › Travel › Edit (the separate "Record claim
+# payment" feature was removed with the claim screens, 2026-12-04).
+require_claim_payment = require_hr_tab("travel", "edit")
 # Claims are self-service: the owner builds/edits/submits/withdraws their own
 # claim with hr:me:create / hr:me:edit (withdrawing is an edit, not a delete).
 
 MAX_RECEIPT_BYTES = 10 * 1024 * 1024
+
+# 2026-12-04 (owner #24): expense claims are no longer filed in the portal.
+# The screens are gone; old claims and their Finance postings stay in the
+# database and can still be read, decided and marked paid. Creating a new
+# claim or submitting one refuses with 410 Gone.
+CLAIMS_RETIRED_DETAIL = (
+    "Expense claims are no longer filed in the portal. Submit travel and other expenses "
+    "the way HR / Accounts have told you to; existing claims stay on record."
+)
+
+
+def _claims_retired() -> None:
+    raise HTTPException(status_code=410, detail=CLAIMS_RETIRED_DETAIL)
 
 
 # ── helpers ─────────────────────────────────────────────────────────────────
@@ -87,12 +102,14 @@ def _to_responses(db: Session, viewer: User, claims: list[HrExpenseClaim], with_
     areqs = hr_approvals.latest_by_entity(db, ENTITY, [c.id for c in claims])
     trip_ids = {c.travel_request_id for c in claims if c.travel_request_id}
     trips = {t.id: t for t in db.query(HrTravelRequest).filter(HrTravelRequest.id.in_(trip_ids)).all()} if trip_ids else {}
+    codes = employee_codes(db, [c.user_id for c in claims])
     hr = is_hr_for(viewer, "travel")
     out = []
     for c in claims:
         resp = HrExpenseClaimResponse.model_validate(c)
         u = users.get(c.user_id)
         resp.user_name = display_name(u)
+        resp.employee_code = codes.get(c.user_id)
         resp.user_email = u.email if u else None
         resp.user_department = u.department if u else None
         resp.approver_name = display_name(users.get(c.approver_id))
@@ -109,7 +126,7 @@ def _to_responses(db: Session, viewer: User, claims: list[HrExpenseClaim], with_
         resp.can_edit = c.user_id == viewer.id and c.status in EDITABLE_STATUSES and can_hr(viewer, "me", "edit")
         resp.can_decide = _can_decide(db, viewer, c, areqs)
         resp.approval_request_id = areqs[c.id].id if c.id in areqs else None
-        resp.can_mark_paid = hr and can_feature(viewer, "hr", "travel", "claim_payment", "edit") and c.status == "approved" and c.user_id != viewer.id and not c.posted_je_id
+        resp.can_mark_paid = hr and can_hr(viewer, "travel", "edit") and c.status == "approved" and c.user_id != viewer.id and not c.posted_je_id
         resp.can_cancel = c.user_id == viewer.id and c.status in ("draft", "rejected", "submitted") and can_hr(viewer, "me", "edit")
         out.append(resp)
     return out
@@ -258,6 +275,7 @@ async def create_claim(
     db: Session = Depends(get_db),
     user: User = Depends(require_me_create),
 ):
+    _claims_retired()
     _validate_trip(db, user, payload.travel_request_id)
     claim = HrExpenseClaim(
         claim_no=next_sequential_id(db, prefix=f"EXP-{date.today().year}-", column=HrExpenseClaim.claim_no),
@@ -301,7 +319,7 @@ async def list_claims(
         q = q.filter(HrExpenseClaim.claim_date <= date_to)
     if search and search.strip():
         term = f"%{like_escape(search.strip())}%"
-        uids = [u.id for u in db.query(User.id).filter(or_(User.name.ilike(term, escape="\\"), User.email.ilike(term, escape="\\"))).all()]
+        uids = user_ids_matching(db, term)
         conds = [HrExpenseClaim.claim_no.ilike(term, escape="\\"), HrExpenseClaim.title.ilike(term, escape="\\"), HrExpenseClaim.payment_reference.ilike(term, escape="\\")]
         if uids:
             conds.append(HrExpenseClaim.user_id.in_(uids))
@@ -500,6 +518,7 @@ async def submit_claim(
     user: User = Depends(require_me_edit),
     background_tasks: BackgroundTasks = None,
 ):
+    _claims_retired()
     claim = _get(db, claim_id, lock=True)
     ensure_owner_can_edit(claim, user.id)
     validate_for_submit(claim)

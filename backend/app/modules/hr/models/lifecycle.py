@@ -15,8 +15,11 @@ CHECKLIST_ITEM_STATUSES = ("pending", "done", "not_applicable")
 
 
 class HrLifecycleEvent(Base, TimestampMixin):
-    """Joiner / mover / leaver event (LC-YYYY-NNNN). `user_id` is nullable
-    because a joining can be started before the Azure account exists — then
+    """Joiner / mover / leaver event (LC-YYYY-NNNN). The person is the HR
+    employee record (`profile_id`); `user_id` is set too when they have a
+    portal account. A person without a login (factory, housekeeping, contract
+    staff) has `profile_id` only. Both are nullable because a joining can be
+    started before the record or the Azure account exists — then
     candidate_name/candidate_email identify the person."""
 
     __tablename__ = "hr_lifecycle_events"
@@ -25,6 +28,10 @@ class HrLifecycleEvent(Base, TimestampMixin):
     event_no: Mapped[str] = mapped_column(String(30), unique=True, index=True, nullable=False)
     event_type: Mapped[str] = mapped_column(String(20), index=True, nullable=False)
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), index=True, nullable=True)
+    profile_id: Mapped[int | None] = mapped_column(
+        ForeignKey("hr_employee_profiles.id", ondelete="SET NULL", name="fk_hr_lifecycle_events_profile_id"),
+        index=True, nullable=True,
+    )
     candidate_name: Mapped[str | None] = mapped_column(String(150), nullable=True)
     candidate_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     status: Mapped[str] = mapped_column(String(20), default="in_progress", server_default="in_progress", index=True, nullable=False)

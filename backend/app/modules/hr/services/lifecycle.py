@@ -29,6 +29,7 @@ from app.modules.hr.models.masters import HrDesignation, HrGrade
 from app.modules.hr.models.travel import HrTravelRequest
 from app.modules.hr.services import approvals as hr_approvals_svc
 from app.modules.hr.services.employee_sync import apply_org_fields
+from app.modules.hr.services.employees import _check_department_plant
 from app.modules.hr.services.exit_guard import revoke_user_sessions
 from app.modules.main.models.user import User
 from app.modules.organization.models.branch import Branch
@@ -104,6 +105,42 @@ def get_profile(db: Session, user_id: int | None) -> HrEmployeeProfile | None:
     return db.query(HrEmployeeProfile).filter(HrEmployeeProfile.user_id == user_id).first()
 
 
+def event_profile(db: Session, event: HrLifecycleEvent) -> HrEmployeeProfile | None:
+    """The HR employee record an event is about: its profile_id, else the
+    account holder's profile (events raised before profile_id existed)."""
+    if event.profile_id:
+        p = db.get(HrEmployeeProfile, event.profile_id)
+        if p is not None:
+            return p
+    return get_profile(db, event.user_id)
+
+
+def profile_label(db: Session, profile: HrEmployeeProfile | None) -> str:
+    """Name of an HR record: the account holder's name, else the record's full name."""
+    if profile is None:
+        return "—"
+    if profile.user_id:
+        u = db.get(User, profile.user_id)
+        if u:
+            return user_label(u)
+    if profile.full_name:
+        return profile.full_name
+    return f"Employee {profile.employee_code}" if profile.employee_code else f"Employee record #{profile.id}"
+
+
+def validate_department_plant(db: Session, department_id: int | None, branch_id: int | None,
+                              profile: HrEmployeeProfile | None, user: User | None) -> None:
+    """A department tied to one plant can't be given to someone at another
+    (same rule as HR › Employees). Checked only when the event changes the
+    department or the plant; the unchanged one is taken from the person's
+    record today."""
+    if not department_id and not branch_id:
+        return
+    dept = department_id or (profile.department_id if profile else None) or (user.department_id if user else None)
+    plant = branch_id or (profile.branch_id if profile else None) or (user.branch_id if user else None)
+    _check_department_plant(db, dept, plant)
+
+
 def match_department_id(db: Session, department_name: str | None) -> int | None:
     """Department whose name equals the free-text User.department
     (case-insensitive). None when there's no single obvious match."""
@@ -128,6 +165,15 @@ def snapshot_from_fields(db: Session, event: HrLifecycleEvent, user: User) -> No
     event.from_grade_id = profile.grade_id if profile else None
     event.from_branch_id = (profile.branch_id if profile else None) or user.branch_id
     event.from_manager_id = user.reporting_manager_id
+
+
+def snapshot_from_profile(event: HrLifecycleEvent, profile: HrEmployeeProfile) -> None:
+    """from_* columns for a person without a portal login (all on the HR record)."""
+    event.from_department_id = profile.department_id
+    event.from_designation_id = profile.designation_id
+    event.from_grade_id = profile.grade_id
+    event.from_branch_id = profile.branch_id
+    event.from_manager_id = profile.reporting_manager_id
 
 
 def seed_checklist(db: Session, event: HrLifecycleEvent) -> list[HrChecklistItem]:
@@ -191,6 +237,10 @@ def subject_name(db: Session, event: HrLifecycleEvent) -> str:
         u = db.get(User, event.user_id)
         if u:
             return user_label(u)
+    if event.profile_id:
+        p = db.get(HrEmployeeProfile, event.profile_id)
+        if p is not None and (p.full_name or p.employee_code):
+            return profile_label(db, p)
     return event.candidate_name or event.candidate_email or "candidate"
 
 
@@ -601,7 +651,77 @@ def ensure_joining_can_activate(user: User, profile: HrEmployeeProfile | None) -
     )
 
 
+def _check_code_free(db: Session, code: str | None, own_profile_id: int | None) -> None:
+    if not code or not code.strip():
+        return
+    q = db.query(HrEmployeeProfile).filter(func.lower(HrEmployeeProfile.employee_code) == code.strip().lower())
+    if own_profile_id:
+        q = q.filter(HrEmployeeProfile.id != own_profile_id)
+    clash = q.first()
+    if clash:
+        raise HTTPException(status_code=409, detail=f"Work ID '{code.strip()}' is already used by {profile_label(db, clash)}. Enter a different Work ID.")
+
+
+def _joining_employment_type(payload, profile: HrEmployeeProfile | None) -> str:
+    # Not bound by the Employees > Employment Type visibility rule (owner decision pending).
+    employment_type = payload.employment_type or (profile.employment_type if profile else None) or "permanent"
+    if employment_type not in EMPLOYMENT_TYPES:
+        raise HTTPException(status_code=400, detail=f"Employment type '{employment_type}' isn't valid. Use one of: {', '.join(EMPLOYMENT_TYPES)}.")
+    return employment_type
+
+
+def complete_worker_joining(db: Session, event: HrLifecycleEvent, payload, actor: User) -> dict:
+    """Joining (rehire) of an HR record without a portal login: everything
+    lives on the HR record, including manager and date of joining."""
+    profile = _require_event_profile(db, event)
+    name = profile_label(db, profile)
+    if profile.employment_status not in ("onboarding", "exited"):
+        raise HTTPException(
+            status_code=409,
+            detail=(f"{name} is already an employee with status '{profile.employment_status}'. A joining is only for new hires or "
+                    "rehires — use a transfer or promotion event to change their department, plant or manager."),
+        )
+    employment_type = _joining_employment_type(payload, profile)
+    _check_code_free(db, payload.employee_code, profile.id)
+    validate_refs(db, department_id=event.to_department_id, branch_id=event.to_branch_id, designation_id=event.to_designation_id,
+                  grade_id=event.to_grade_id, manager_id=event.to_manager_id, actor=actor)
+    validate_department_plant(db, event.to_department_id, event.to_branch_id, profile, None)
+    rehire = profile.employment_status == "exited"
+    on_probation = employment_type in PROBATION_TYPES or bool(payload.probation_end_date)
+    doj = event.effective_date or date.today()
+    profile.employment_type = employment_type
+    profile.employment_status = "active"
+    profile.probation_status = "on_probation" if on_probation else "not_applicable"
+    if payload.employee_code:
+        profile.employee_code = payload.employee_code.strip()
+    if payload.probation_end_date:
+        profile.probation_end_date = payload.probation_end_date
+    changes = [f"Employee record updated — status active, employment type {employment_type}{', on probation' if on_probation else ''}",
+               f"Date of joining set to {doj.strftime('%d-%m-%Y')}"]
+    changes += _apply_worker_org(db, event, profile)
+    profile.date_of_joining = doj
+    if rehire:
+        profile.date_of_exit = None
+        profile.exit_reason = None
+        changes.append("Rehire: previous exit cleared")
+    profile.updated_by_id = actor.id
+    return {"changes": changes, "profile_id": profile.id, "employment_status": profile.employment_status,
+            "probation_status": profile.probation_status}
+
+
 def complete_joining(db: Session, event: HrLifecycleEvent, payload, actor: User) -> dict:
+    if not event.user_id and not event.profile_id:
+        # Raised for a name: completing it creates the HR employee record (no portal account, owner 2026-12-04).
+        name = (event.candidate_name or "").strip()
+        if not name:
+            raise HTTPException(status_code=400, detail=f"{event.event_no} has no joiner name. Edit the event, enter the name, then complete it.")
+        profile = HrEmployeeProfile(user_id=None, full_name=name, employment_status="onboarding", org_fields_locked=True,
+                                    created_by_id=actor.id, updated_by_id=actor.id)
+        db.add(profile)
+        db.flush()
+        event.profile_id = profile.id
+    if not event.user_id and event.profile_id:
+        return complete_worker_joining(db, event, payload, actor)
     if not event.user_id:
         raise HTTPException(
             status_code=400,
@@ -621,20 +741,11 @@ def complete_joining(db: Session, event: HrLifecycleEvent, payload, actor: User)
                 "hires or rehires — use a transfer or promotion event to change their department, designation or manager."
             ),
         )
-    # Not bound by the Employees > Employment Type visibility rule (owner decision pending).
-    employment_type = payload.employment_type or (profile.employment_type if profile else None) or "permanent"
-    if employment_type not in EMPLOYMENT_TYPES:
-        raise HTTPException(status_code=400, detail=f"Employment type '{employment_type}' isn't valid. Use one of: {', '.join(EMPLOYMENT_TYPES)}.")
-    if payload.employee_code:
-        clash = db.query(HrEmployeeProfile).filter(
-            func.lower(HrEmployeeProfile.employee_code) == payload.employee_code.strip().lower(),
-            HrEmployeeProfile.user_id != user.id,
-        ).first()
-        if clash:
-            other = db.get(User, clash.user_id)
-            raise HTTPException(status_code=409, detail=f"Employee code '{payload.employee_code}' is already used by {user_label(other)}. Enter a different code.")
+    employment_type = _joining_employment_type(payload, profile)
+    _check_code_free(db, payload.employee_code, profile.id if profile else None)
     validate_refs(db, department_id=event.to_department_id, branch_id=event.to_branch_id, designation_id=event.to_designation_id,
                   grade_id=event.to_grade_id, manager_id=event.to_manager_id, subject_user_id=user.id, actor=actor)
+    validate_department_plant(db, event.to_department_id, event.to_branch_id, profile, user)
 
     created = False
     if not profile:
@@ -710,17 +821,17 @@ def complete_joining(db: Session, event: HrLifecycleEvent, payload, actor: User)
 
 
 def complete_confirmation(db: Session, event: HrLifecycleEvent, payload, actor: User) -> dict:
-    user = db.get(User, event.user_id)
-    profile = get_profile(db, event.user_id)
+    profile = event_profile(db, event)
+    name = subject_name(db, event)
     if not profile:
         raise HTTPException(
             status_code=409,
-            detail=f"{user_label(user)} has no employee profile yet, so there is no probation to confirm. Create their profile in HR > Employees first.",
+            detail=f"{name} has no employee profile yet, so there is no probation to confirm. Create their profile in HR > Employees first.",
         )
     if profile.probation_status != "on_probation" and profile.employment_status != "onboarding":
         raise HTTPException(
             status_code=409,
-            detail=f"{user_label(user)}'s probation status is '{profile.probation_status.replace('_', ' ')}', not on probation, so there is nothing to confirm. Cancel this event if it was raised by mistake.",
+            detail=f"{name}'s probation status is '{profile.probation_status.replace('_', ' ')}', not on probation, so there is nothing to confirm. Cancel this event if it was raised by mistake.",
         )
     confirm_date = event.effective_date or date.today()
     changes = [f"Probation: {profile.probation_status.replace('_', ' ')} → confirmed", f"Confirmation date set to {confirm_date.strftime('%d-%m-%Y')}"]
@@ -729,6 +840,7 @@ def complete_confirmation(db: Session, event: HrLifecycleEvent, payload, actor: 
     profile.employment_status = "active"
     profile.probation_status = "confirmed"
     profile.confirmation_date = confirm_date
+    profile.probation_end_date = confirm_date  # one date: probation ends on the confirmation date
     profile.updated_by_id = actor.id
     return {"changes": changes}
 
@@ -769,8 +881,58 @@ def _clear_flags(db: Session, user: User, flags, actor: User, event: HrLifecycle
     return [ROLE_FLAG_LABELS[f] for f in cleared]
 
 
+def _require_event_profile(db: Session, event: HrLifecycleEvent) -> HrEmployeeProfile:
+    profile = event_profile(db, event)
+    if profile is None:
+        raise HTTPException(
+            status_code=409,
+            detail=(f"The HR employee record of {event.event_no} no longer exists — it may have been deleted in HR > Employees. "
+                    "Cancel this event and raise a new one for the right employee."),
+        )
+    return profile
+
+
+def _apply_worker_org(db: Session, event: HrLifecycleEvent, profile: HrEmployeeProfile) -> list[str]:
+    """Write the event's to_* fields onto an HR record without a login; returns the change lines."""
+    changes: list[str] = []
+    for label, attr, new_id, model in (
+        ("Department", "department_id", event.to_department_id, Department),
+        ("Plant", "branch_id", event.to_branch_id, Branch),
+        ("Designation", "designation_id", event.to_designation_id, HrDesignation),
+    ):
+        if new_id and getattr(profile, attr) != new_id:
+            changes.append(f"{label}: {_name_of(db, model, getattr(profile, attr)) or '—'} → {_name_of(db, model, new_id)}")
+            setattr(profile, attr, new_id)
+    if event.to_grade_id and profile.grade_id != event.to_grade_id:
+        changes.append(f"Grade: {_name_of(db, HrGrade, profile.grade_id, 'code') or '—'} → {_name_of(db, HrGrade, event.to_grade_id, 'code')}")
+        profile.grade_id = event.to_grade_id
+    if event.to_manager_id and profile.reporting_manager_id != event.to_manager_id:
+        changes.append(f"Reporting manager: {_name_of(db, User, profile.reporting_manager_id) or '—'} → {_name_of(db, User, event.to_manager_id)}")
+        profile.reporting_manager_id = event.to_manager_id
+    return changes
+
+
+def complete_worker_move(db: Session, event: HrLifecycleEvent, payload, actor: User) -> dict:
+    """Transfer or promotion of an HR record without a portal login. Such a
+    person holds no approvals or head slots, so there is nothing to hand over."""
+    profile = _require_event_profile(db, event)
+    if not any((event.to_department_id, event.to_branch_id, event.to_designation_id, event.to_grade_id, event.to_manager_id)):
+        raise HTTPException(
+            status_code=400,
+            detail="Nothing to apply — set at least one of the new department, plant, grade or reporting manager on this event, then complete it.",
+        )
+    validate_refs(db, department_id=event.to_department_id, branch_id=event.to_branch_id, designation_id=event.to_designation_id,
+                  grade_id=event.to_grade_id, manager_id=event.to_manager_id, actor=actor)
+    validate_department_plant(db, event.to_department_id, event.to_branch_id, profile, None)
+    changes = _apply_worker_org(db, event, profile)
+    profile.updated_by_id = actor.id
+    return {"changes": changes, "conflicts": [], "profile_id": profile.id}
+
+
 def complete_move(db: Session, event: HrLifecycleEvent, payload, actor: User) -> dict:
     """Transfer or promotion: apply the to_* fields to profile + user."""
+    if not event.user_id:
+        return complete_worker_move(db, event, payload, actor)
     user = db.get(User, event.user_id)
     to_fields = (event.to_department_id, event.to_branch_id, event.to_designation_id, event.to_grade_id, event.to_manager_id)
     if not any(to_fields):
@@ -780,6 +942,7 @@ def complete_move(db: Session, event: HrLifecycleEvent, payload, actor: User) ->
         )
     validate_refs(db, department_id=event.to_department_id, branch_id=event.to_branch_id, designation_id=event.to_designation_id,
                   grade_id=event.to_grade_id, manager_id=event.to_manager_id, subject_user_id=user.id, actor=actor)
+    validate_department_plant(db, event.to_department_id, event.to_branch_id, event_profile(db, event), user)
     bad_flags = [f for f in payload.clear_head_flags if f not in HEAD_FLAGS]
     if bad_flags:
         raise HTTPException(status_code=400, detail=f"Unknown head flag(s) {', '.join(bad_flags)}. Use any of: {', '.join(HEAD_FLAGS)}.")
@@ -858,9 +1021,51 @@ def complete_move(db: Session, event: HrLifecycleEvent, payload, actor: User) ->
     return {"changes": changes, "conflicts": conflicts}
 
 
+def complete_worker_exit(db: Session, event: HrLifecycleEvent, payload, actor: User) -> dict:
+    """Exit of an HR record without a portal login: no account, approvals or
+    assets to deal with — close the record and the person's other open events."""
+    profile = _require_event_profile(db, event)
+    pending = [i for i in event.items if i.status == "pending"]
+    if pending and not payload.force:
+        raise HTTPException(
+            status_code=409,
+            detail=(f"Can't complete the exit yet: {len(pending)} checklist item(s) still pending. Mark them done or not applicable "
+                    "— or tick 'Complete anyway' and give the reason."),
+        )
+    if payload.force and not (payload.force_reason or "").strip():
+        raise HTTPException(status_code=400, detail="You chose to complete the exit anyway — write the reason in the remarks box so it's on record.")
+    exit_date = event.last_working_day or event.effective_date or date.today()
+    old_status = profile.employment_status
+    profile.employment_status = "exited"
+    profile.date_of_exit = exit_date
+    profile.exit_reason = event.exit_reason or event.exit_type
+    profile.updated_by_id = actor.id
+    changes = [f"Employee record marked exited on {exit_date.strftime('%d-%m-%Y')} (was '{old_status}')"]
+    cancelled = []
+    for other in db.query(HrLifecycleEvent).filter(
+        HrLifecycleEvent.profile_id == profile.id, HrLifecycleEvent.id != event.id,
+        HrLifecycleEvent.status.in_(("draft", "in_progress", "scheduled")),
+    ).all():
+        other.status = "cancelled"
+        other.cancelled_reason = f"Cancelled automatically — employee exited ({event.event_no})."
+        cancelled.append(f"{EVENT_TYPE_LABELS.get(other.event_type, other.event_type)} {other.event_no}")
+    if cancelled:
+        changes.append(f"{len(cancelled)} other open lifecycle event(s) cancelled: {', '.join(cancelled)}")
+    summary: dict[str, Any] = {
+        "changes": changes, "conflicts": [], "cancelled_requests": cancelled, "profile_id": profile.id,
+        "pending_checklist_items": [i.title for i in pending], "outstanding_assets": [], "warnings": [],
+    }
+    if payload.force:
+        summary["forced"] = True
+        summary["force_reason"] = payload.force_reason.strip()
+    return summary
+
+
 def complete_exit(db: Session, event: HrLifecycleEvent, payload, actor: User) -> dict:
     """The leaver path. Everything happens in the caller's single
     transaction: reassign, cancel, deactivate, revoke, audit, notify."""
+    if not event.user_id:
+        return complete_worker_exit(db, event, payload, actor)
     user = db.get(User, event.user_id)
     if user.id == actor.id:
         raise HTTPException(status_code=403, detail="You can't complete your own exit. Another HR user has to do it.")
@@ -1179,8 +1384,11 @@ def schedule_event(db: Session, event: HrLifecycleEvent, payload, actor: User) -
             )
         validate_refs(db, department_id=event.to_department_id, branch_id=event.to_branch_id, designation_id=event.to_designation_id,
                       grade_id=event.to_grade_id, manager_id=event.to_manager_id, subject_user_id=event.user_id, actor=actor)
+        validate_department_plant(db, event.to_department_id, event.to_branch_id, event_profile(db, event),
+                                  db.get(User, event.user_id) if event.user_id else None)
+        same_person = (HrLifecycleEvent.user_id == event.user_id) if event.user_id else (HrLifecycleEvent.profile_id == event.profile_id)
         other = db.query(HrLifecycleEvent).filter(
-            HrLifecycleEvent.user_id == event.user_id, HrLifecycleEvent.id != event.id,
+            same_person, HrLifecycleEvent.id != event.id,
             HrLifecycleEvent.event_type.in_(("transfer", "promotion")), HrLifecycleEvent.status == "scheduled",
         ).first()
         if other:
@@ -1216,14 +1424,14 @@ def complete_event(db: Session, event: HrLifecycleEvent, payload, actor: User, *
         )
     if event.status == "draft":
         raise HTTPException(status_code=409, detail=f"{event.event_no} is still a draft. Start it (set it to In progress) before completing it.")
-    if event.event_type != "joining" and not event.user_id:
+    if event.event_type != "joining" and not event.user_id and not event.profile_id:
         raise HTTPException(status_code=400, detail=f"{event.event_no} has no employee on it. Cancel it and raise a new one for the right employee.")
     if event.user_id and event.user_id == actor.id:
         raise HTTPException(status_code=403, detail="You can't complete a lifecycle event about yourself. Another HR user has to do it.")
-    if event.event_type != "joining" and event.user_id:
+    if event.event_type != "joining" and (event.user_id or event.profile_id):
         # Another event (e.g. the exit) may have closed the employment while
         # this one was open: a leaver can't be confirmed, moved or exited again.
-        prof = get_profile(db, event.user_id)
+        prof = event_profile(db, event)
         if prof is not None and prof.employment_status == "exited":
             raise HTTPException(
                 status_code=409,

@@ -58,6 +58,8 @@ const nextConfig: NextConfig = {
   async rewrites() {
     return [
       { source: "/api/:path*", destination: "http://127.0.0.1:8000/api/:path*" },
+      // eSSL biometric machines (ADMS push) - a new machine waits for HR approval.
+      { source: "/iclock/:path*", destination: "http://127.0.0.1:8000/iclock/:path*" },
     ];
   },
   async headers() {

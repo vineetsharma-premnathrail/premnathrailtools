@@ -5,9 +5,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useRequireApp } from '@/hooks/useAuth'
 import { useCan } from '@/lib/permissions'
-import { hrApi, usersApi } from '@/lib/api'
+import { hrApi } from '@/lib/api'
 import { extractErrorMessages } from '@/lib/validation'
-import type { HrAsset, HrBranchLookup, DirectoryUser } from '@/types'
+import type { HrAsset, HrBranchLookup, HrLookupUser } from '@/types'
 import HrNav from '@/components/hr/HrNav'
 import SearchableSelect from '@/components/erp/SearchableSelect'
 import { AssetFormDialog, ASSET_CATEGORY_LABELS, ASSET_CONDITION_LABELS } from '@/components/hr/admin/AssetDialogs'
@@ -16,6 +16,7 @@ import {
   tableWrapStyle, thStyle, tdStyle, linkActionStyle, fmtDate, todayIso,
 } from '@/components/hr/admin/adminUi'
 import { TEXT } from '@/lib/theme'
+import { personLabel } from '@/components/hr/masters/masterUi'
 import { recordPath } from '@/lib/recordRef'
 import { RowCount } from '@/components/shared/ui'
 
@@ -32,7 +33,7 @@ export default function HrAssetsPage() {
   const [error, setError] = useState<string[]>([])
   const [notice, setNotice] = useState('')
   const [branches, setBranches] = useState<HrBranchLookup[]>([])
-  const [people, setPeople] = useState<DirectoryUser[]>([])
+  const [people, setPeople] = useState<HrLookupUser[]>([])
 
   const [search, setSearch] = useState('')
   const [debounced, setDebounced] = useState('')
@@ -50,7 +51,7 @@ export default function HrAssetsPage() {
   useEffect(() => {
     if (!isAuthorized) return
     hrApi.branchLookup().then(setBranches).catch(() => setBranches([]))
-    usersApi.directory().then(setPeople).catch(() => setPeople([]))
+    hrApi.getLookups().then((lk) => setPeople(lk.users)).catch(() => setPeople([]))
   }, [isAuthorized])
 
   const load = useCallback(() => {
@@ -135,7 +136,7 @@ export default function HrAssetsPage() {
             value={holderId}
             onChange={setHolderId}
             placeholder="Any holder"
-            options={[{ value: '', label: 'Any holder' }, ...people.map((p) => ({ value: String(p.id), label: p.name }))]}
+            options={[{ value: '', label: 'Any holder' }, ...people.map((p) => ({ value: String(p.id), label: personLabel(p.name, p.employee_code) }))]}
           />
         </div>
         {filtersActive && (
@@ -174,7 +175,7 @@ export default function HrAssetsPage() {
                   <td style={tdStyle}>
                     {a.current_holder_name ? (
                       <>
-                        <div>{a.current_holder_name}</div>
+                        <div>{personLabel(a.current_holder_name, a.current_holder_code)}</div>
                         <div style={{ fontSize: 12, color: TEXT.muted }}>
                           since {fmtDate(a.issued_on)}
                           {a.expected_return_on && a.expected_return_on < todayIso() && (

@@ -62,6 +62,9 @@ class HrChecklistTaskResponse(HrChecklistItemResponse):
 
 class HrLifecycleEventCreate(BaseModel):
     event_type: str
+    # The HR employee record (HR › Employees) — also people without a portal
+    # login. For an account holder user_id may be sent instead (or as well).
+    profile_id: int | None = None
     user_id: int | None = None
     candidate_name: str | None = Field(default=None, max_length=150)
     candidate_email: str | None = Field(default=None, max_length=255)
@@ -138,6 +141,7 @@ class HrLifecycleEventResponse(BaseModel):
     event_no: str
     event_type: str
     user_id: int | None = None
+    profile_id: int | None = None
     candidate_name: str | None = None
     candidate_email: str | None = None
     status: str
@@ -177,6 +181,8 @@ class HrLifecycleEventResponse(BaseModel):
     user_name: str | None = None
     user_email: str | None = None
     employee_code: str | None = None
+    # False = an HR record without a portal login (link to HR › Employees › workers).
+    has_login: bool = True
     from_department_name: str | None = None
     to_department_name: str | None = None
     from_branch_name: str | None = None

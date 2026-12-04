@@ -103,7 +103,7 @@ def form12(db: Session, branch_id: int, as_of: date, show_personal: bool = True)
         shift = cache.shift_on(ctx, as_of)
         personal = p is not None and show_personal
         rows.append([
-            str(i), u.name or u.email, (p.employee_code if p else None) or "", "",  # father's/husband's name: not held by the portal
+            str(i), u.name or u.email, (p.employee_code if p else None) or "", (p.father_name or "") if personal else "",
             _fmt(p.date_of_birth) if personal else "", _age(p.date_of_birth if personal else None, as_of),
             ((p.gender or "").title() if personal else ""), (p.permanent_address or p.current_address or "") if personal else "",
             _fmt(u.date_of_joining), (desig.get(p.designation_id) if p and p.designation_id else None) or (u.designation or ""),
@@ -112,8 +112,8 @@ def form12(db: Session, branch_id: int, as_of: date, show_personal: bool = True)
     return {
         "title": "FORM 12 — REGISTER OF ADULT WORKERS", "number": f"F12-{branch.code or branch.id}-{as_of:%Y%m%d}",
         "intro": "Prescribed under section 62 of the Factories Act, 1948 and the Factories Rules of the State. "
-                 "Father's / husband's name is not held in the portal — fill it in Word before signing."
-                 + ("" if show_personal else " Date of birth, age, sex and address are left blank: your role does not have "
+                 "Father's name comes from the employee record; a blank one can be filled in Word before signing."
+                 + ("" if show_personal else " Father's name, date of birth, age, sex and address are left blank: your role does not have "
                     "HR › Employees › Personal details & contact › View (ask an admin to grant it in Organization › Role & Permissions)."),
         "facts": _facts(db, branch, f"As on {_fmt(as_of)}"),
         "sections": [{"heading": f"Adult workers ({len(rows)})",

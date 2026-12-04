@@ -205,3 +205,69 @@ def test_the_asker_withdraws_and_nobody_else_can(client, db):
     assert [x["status"] for x in listed] == ["withdrawn"]
     again = client.post(f"{RFQS}/{w['rfq_id']}/reopen-requests/{rid}/withdraw", headers=h(w["buyer"]))
     assert again.status_code == 409 and "already withdrawn" in again.json()["detail"]
+
+
+# ── Admin revert of awards at any stage (owner, 2026-12-04) ──────────────────
+
+def _admin_revert(client, w, who, reason=REASON, ids=None):
+    return client.post(f"{RFQS}/{w['rfq_id']}/admin-revert-awards", headers=h(who),
+                       json={"reason": reason, "vendor_quotation_ids": ids})
+
+
+def test_only_an_admin_reverts_awards_and_needs_a_reason(client, db):
+    w = _sent(client, db, "ar1")
+    r = _admin_revert(client, w, w["buyer"])
+    assert r.status_code == 403 and "Only a portal admin" in r.json()["detail"]
+    r = _admin_revert(client, w, w["d1"])
+    assert r.status_code == 403
+    short = _admin_revert(client, w, w["head"], reason="oops")
+    assert short.status_code == 422 and "at least 10 characters" in short.json()["detail"]
+    db.expire_all()
+    assert db.query(RFQVendorHandoff).one().withdrawn_at is None
+
+
+def test_admin_reverts_after_send_and_po_and_the_purchaser_awards_again(client, db):
+    w = _sent(client, db, "ar2")
+    up = desk_upload(client, db, w["hid"], w["d1"], w, tally="TALLY-AR2")
+    assert up.status_code == 200, up.text
+    po_id = up.json()["id"]
+    assert _ask(client, w, w["buyer"]).status_code == 200  # a pending reopen is overtaken by the admin
+    r = _admin_revert(client, w, w["head"])
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["stage"] == "selection" and body["awarded_line_count"] == 0
+    db.expire_all()
+    assert db.get(P2PPurchaseOrder, po_id).status == "cancelled"
+    assert db.query(RFQVendorHandoff).one().withdrawn_at is not None
+    assert db.query(RFQReopenRequest).one().status != "pending"
+    assert db.query(ApprovalRequest).filter_by(entity_type="p2p_rfq_reopen", status="pending").count() == 0
+    note = db.query(Notification).filter_by(user_id=w["buyer"].id, notification_type="p2p_rfq_awards_cleared").one()
+    assert "Cancel Tally PO TALLY-AR2 in Tally too" in note.message
+    # The purchaser records a quote again and awards again.
+    again_quote = client.put(f"{RFQS}/{w['rfq_id']}/line-quotations/{w['q1']['id']}", headers=h(w["buyer"]), json={
+        "vendor_id": w["v1"].id, "items": [{"pr_item_id": w["l1"], "unit_price": 90, "gst_rate": 18},
+                                           {"pr_item_id": w["l2"], "unit_price": 45, "gst_rate": 18}]})
+    assert again_quote.status_code == 200, again_quote.text
+    qi = next(i["id"] for i in again_quote.json()["items"] if i["pr_item_id"] == w["l1"])
+    again = client.post(f"{RFQS}/{w['rfq_id']}/awards", json={"awards": [{"pr_item_id": w["l1"], "vendor_quotation_item_id": qi}]},
+                        headers=h(w["buyer"]))
+    assert again.status_code == 200, again.text
+
+
+def test_admin_revert_is_blocked_by_goods_on_the_po(client, db):
+    w = _sent(client, db, "ar3")
+    up = desk_upload(client, db, w["hid"], w["d1"], w, tally="TALLY-AR3")
+    po_id = up.json()["id"]
+    db.add(P2PGoodsReceipt(grn_number="GRN-AR3-1", purchase_order_id=po_id, received_date=date.today(), status="draft"))
+    db.commit()
+    r = _admin_revert(client, w, w["head"])
+    assert r.status_code == 409 and "GRN-AR3-1" in r.json()["detail"] and "short-close" in r.json()["detail"]
+
+
+def test_admin_reverts_awards_before_send(client, db):
+    w = world(client, db, "ar4")
+    r = _admin_revert(client, w, w["head"])
+    assert r.status_code == 200, r.text
+    assert r.json()["awarded_line_count"] == 0
+    nothing = _admin_revert(client, w, w["head"])
+    assert nothing.status_code == 409 and "nothing to revert" in nothing.json()["detail"]

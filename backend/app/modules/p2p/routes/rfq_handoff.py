@@ -4,6 +4,7 @@
     POST /p2p/rfqs/{id}/send-to-accounts                hand the awarded vendors to Accounts (+ mail with the vendor files)
     POST /p2p/rfqs/{id}/handoffs/{hid}/resend-mail      mail Accounts again (after fixing a mailbox)
     POST /p2p/rfqs/{id}/back-to-quotes                  before Send to Accounts: clear the awards, no approval
+    POST /p2p/rfqs/{id}/admin-revert-awards             admin only, any stage: clear the awards (cancels POs, withdraws hand-offs)
     GET  /p2p/rfqs/{id}/reopen-requests                 requests to take vendors back from Accounts
     POST /p2p/rfqs/{id}/reopen-requests                 ask (decided on the approval engine: Accounts, then the RFQ's buyer)
     POST /p2p/rfqs/{id}/reopen-requests/{rid}/withdraw  the person who asked takes it back
@@ -140,6 +141,21 @@ def back_to_quotes(rfq_id: int, payload: BackToQuotesPayload, db: Session = Depe
         notify_user(db, user_id=rfq.buyer_id, title=f"Awards of RFQ {rfq.rfq_number} taken back",
                     message=f"{user.name or user.email} took the awards of {names} back to the quotes on RFQ {rfq.rfq_number}. Reason: {reason}",
                     notification_type="p2p_rfq_awards_cleared", entity_type="rfq", entity_id=rfq.id)
+    db.commit()
+    db.refresh(rfq)
+    return mask_for(user, "rfq", _to_response(db, rfq))
+
+
+@router.post("/{rfq_id}/admin-revert-awards", response_model=RFQResponse)
+def admin_revert_awards(rfq_id: int, payload: BackToQuotesPayload, db: Session = Depends(get_db),
+                        user: User = Depends(_p2p_tab("rfq", "view"))):
+    """Admin only (owner, 2026-12-04): revert the awards at any stage, no approval - also after Send to Accounts or after a PO
+    was made (its PO is cancelled). The RFQ goes back to Vendor selection for its purchaser to quote and award again."""
+    rfq = _get_rfq_or_404(db, rfq_id, user)
+    pr = _get_pr_for_rfq(db, rfq)
+    pr = po_split.lock_pr(db, pr.id)
+    rfq = _reload_rfq(db, rfq.id)
+    rfq_reopen.admin_revert_awards(db, rfq, pr, user, payload.vendor_quotation_ids, payload.reason)
     db.commit()
     db.refresh(rfq)
     return mask_for(user, "rfq", _to_response(db, rfq))

@@ -64,7 +64,7 @@ def test_new_keys_resolve_to_tabs_and_hold_the_coded_values():
         assert tab in MODULES[module]["actions"], key
         assert VISIBILITY[key]["label"]
     cat = visibility.catalog()
-    assert cat[EMP_KEY]["options"]["worker_type"]["values"] == dict(WORKER_TYPES)
+    assert cat[EMP_KEY]["options"]["worker_type"]["values"] == {k: v for k, v in WORKER_TYPES.items() if k != "contract"}  # retired 2026-12-04
     assert cat[EMP_KEY]["options"]["employment_type"]["values"] == dict(FORM_EMPLOYMENT_TYPES)
     assert cat[EMP_KEY]["options"]["attendance_policy"]["values"] == dict(ATTENDANCE_POLICIES)
     assert set(cat[LEAVE_KEY]["options"]["session"]["values"]) == set(LEAVE_SESSIONS)
@@ -82,7 +82,7 @@ def test_employee_sections_follow_the_workforce_form_and_lock_required_ones():
     for key, label in WORKFORCE_SECTIONS.items():
         assert sections[key]["label"] == label
     locked = {k for k, s in sections.items() if s["locked"] and s["screen"] == "form"}
-    assert locked == {"classification", "organization", "personal", "access", "contractor", "compliance", "exit"}
+    assert locked == {"classification", "organization", "personal", "compliance", "exit"}  # Portal Access 12-03, Contractor 12-04 removed
     assert "on screen only" in sections["statutory_ids"]["hint"]
 
 
@@ -153,10 +153,10 @@ def _hr(db, email="hr.vis@premnathrail.com"):
 def test_worker_create_refuses_a_category_the_role_does_not_offer(client, db):
     hr = _hr(db)
     _give(db, hr, _role(db, "Workshop HR", EMP_KEY, {"options": {"worker_type": ["factory", "housekeeping"]}}))
-    r = client.post(WORKERS, json={"full_name": "Sample Worker", "worker_type": "contract", "is_draft": True}, headers=hdr(hr))
+    r = client.post(WORKERS, json={"full_name": "Sample Worker", "worker_type": "pantry", "is_draft": True}, headers=hdr(hr))
     assert r.status_code == 422, r.text
     assert r.json()["detail"] == (
-        "Worker Category 'Contract labour' isn't available to your role — you can pick: Factory / workshop, "
+        "Worker Category 'Pantry' isn't available to your role — you can pick: Factory / workshop, "
         "Housekeeping / cleaning. " + WIDEN + f"{MODULES['hr']['label']} › Employees › Visibility.")
     r = client.post(WORKERS, json={"full_name": "Sample Worker", "worker_type": "factory", "is_draft": True}, headers=hdr(hr))
     assert r.status_code == 201, r.text
@@ -177,30 +177,48 @@ def test_worker_create_default_category_is_checked_too(client, db):
     assert r.status_code == 422 and "Worker Category 'Factory / workshop' isn't available" in r.json()["detail"]
 
 
-def test_account_holder_profile_default_category_is_checked_on_create(client, db):
-    """PATCH /hr/employees/{user_id} with no worker_type would store the column default 'office'."""
+def test_account_holder_without_hr_record_is_not_made_one(client, db):
+    """Owner, 2026-12-04: HR records are not created from Microsoft (portal) accounts."""
     hr = _hr(db)
     emp = make_user(db, "sample.emp@premnathrail.com", apps=())
-    _give(db, hr, _role(db, "Factory HR", EMP_KEY, {"options": {"worker_type": ["factory"]}}))
-    r = client.patch(f"{EMPLOYEES}/{emp.id}", json={"employment_status": "active"}, headers=hdr(hr))
-    assert r.status_code == 422 and "Worker Category 'Office staff' isn't available" in r.json()["detail"]
-    r = client.patch(f"{EMPLOYEES}/{emp.id}", json={"employment_status": "active", "worker_type": "factory", "is_draft": True}, headers=hdr(hr))
-    assert r.status_code == 200, r.text
-
+    r = client.patch(f"{EMPLOYEES}/{emp.id}", json={"employment_status": "active", "worker_type": "factory"}, headers=hdr(hr))
+    assert r.status_code == 422 and "not linked to Microsoft" in r.json()["detail"]
+    r = client.post(WORKERS, json={"full_name": "Sample Worker", "worker_type": "factory", "is_draft": True, "link_user_id": emp.id},
+                    headers=hdr(hr))
+    assert r.status_code == 422 and "not linked to Microsoft" in r.json()["detail"]
 
 def test_worker_edit_checks_only_a_changed_category(client, db):
     hr = _hr(db)
-    r = client.post(WORKERS, json={"full_name": "Sample Worker", "worker_type": "contract", "is_draft": True}, headers=hdr(hr))
+    r = client.post(WORKERS, json={"full_name": "Sample Worker", "worker_type": "pantry", "is_draft": True}, headers=hdr(hr))
     assert r.status_code == 201, r.text
     pid = r.json()["profile_id"]
     # The role is narrowed AFTER the record was created with a now-disallowed category.
     _give(db, hr, _role(db, "Narrowed HR", EMP_KEY, {"options": {"worker_type": ["factory"]}}))
-    r = client.patch(f"{WORKERS}/{pid}", json={"worker_type": "contract", "work_location": "Gate 2"}, headers=hdr(hr))
+    r = client.patch(f"{WORKERS}/{pid}", json={"worker_type": "pantry", "work_location": "Gate 2"}, headers=hdr(hr))
     assert r.status_code == 200, r.text  # unchanged category is not refused
     r = client.patch(f"{WORKERS}/{pid}", json={"worker_type": "office"}, headers=hdr(hr))
     assert r.status_code == 422 and "Worker Category 'Office staff' isn't available" in r.json()["detail"]
     r = client.patch(f"{WORKERS}/{pid}", json={"worker_type": "factory"}, headers=hdr(hr))
     assert r.status_code == 200 and r.json()["worker_type"] == "factory"
+
+
+def test_contract_labour_is_retired_but_an_older_record_keeps_it(client, db):
+    """No labour through contractors (owner, 2026-12-04): no record is newly put in Contract labour."""
+    from app.modules.hr.models.employee_profile import HrEmployeeProfile
+    hr = _hr(db)
+    r = client.post(WORKERS, json={"full_name": "Sample Worker", "worker_type": "contract", "is_draft": True}, headers=hdr(hr))
+    assert r.status_code == 422 and "'Contract labour' is no longer used" in r.json()["detail"]
+    r = client.post(WORKERS, json={"full_name": "Sample Worker", "worker_type": "factory", "is_draft": True}, headers=hdr(hr))
+    pid = r.json()["profile_id"]
+    r = client.patch(f"{WORKERS}/{pid}", json={"worker_type": "contract"}, headers=hdr(hr))
+    assert r.status_code == 422 and "no longer used" in r.json()["detail"]
+    db.get(HrEmployeeProfile, pid).worker_type = "contract"  # an older record
+    db.commit()
+    r = client.patch(f"{WORKERS}/{pid}", json={"worker_type": "contract", "full_name": "Sample Worker Two"}, headers=hdr(hr))
+    assert r.status_code == 200, r.text
+    rules = client.get(f"{EMPLOYEES}/form-rules", headers=hdr(hr)).json()
+    assert "contract" in rules["worker_types"] and "contract" not in rules["form_worker_types"]
+    assert not [f for f in rules["fields"] if f["section"] == "contractor" and f["visible"] != []]
 
 
 def test_form_rules_carry_allowed_values_and_keep_the_full_lists(client, db):

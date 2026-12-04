@@ -175,12 +175,6 @@ const config: TourConfig = {
       why: 'Completion is one controlled action, so the profile, approvals and access all change together, on the same date, with one audit record.',
     },
     {
-      target: 'hr-lcd-link-user',
-      title: 'Joining: link the portal user',
-      purpose: 'A new joiner\'s portal account appears only after their first Microsoft sign-in. Use "Find by email" to link it automatically, or pick the user and click Link.',
-      after: 'The event is then tied to the real portal user, and "Complete joining" becomes available.',
-    },
-    {
       target: 'hr-lcd-join-employment-type',
       title: 'Joining: Employment type',
       purpose: 'The kind of employment the person joins on.',
@@ -195,7 +189,7 @@ const config: TourConfig = {
     },
     {
       target: 'hr-lcd-join-employee-code',
-      title: 'Joining: Employee code',
+      title: 'Joining: Employee ID',
       purpose: 'The permanent staff number printed on the ID card and used in ADP payroll.',
       whatToEnter: 'The company code format.',
       validExample: 'PRL-1042',

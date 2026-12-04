@@ -853,6 +853,7 @@ function PaymentsPage() {
         actions={vis.preview ? undefined : <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           {can('accounts', 'payment_runs', 'view') && <Link href="/dashboard/finance/payments/runs" style={{ ...secondaryBtnStyle, textDecoration: 'none' }}>Payment runs</Link>}
           {canFeature('accounts', 'payments', 'advances', 'view') && <Link href="/dashboard/finance/payments/advances" style={{ ...secondaryBtnStyle, textDecoration: 'none' }}>Advances & write-offs</Link>}
+          {can('accounts', 'payments', 'view') && <Link href="/dashboard/finance/payments/old-hr-claims" style={{ ...secondaryBtnStyle, textDecoration: 'none' }}>Old HR claims</Link>}
           {!showForm && can('accounts', 'payments', 'create') && <button data-tour="fin-pay-new-btn" style={primaryBtnStyle} onClick={() => { setShowForm(true); setFormError(null) }}>+ New voucher</button>}
         </div>}
       />

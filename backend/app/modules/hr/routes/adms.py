@@ -1,0 +1,385 @@
+"""HR — eSSL / ZKTeco biometric machines (ADMS "PUSH" protocol), Phase 0: raw receiver.
+
+Machine-facing (no sign-in possible). Any machine that has the portal's address
+reaches it, from any network (owner, 2026-12-04: no office-IP list). A new serial
+number waits for HR's one-time Approve: its uploads are stored and acknowledged,
+but punches enter attendance only after approval (approval re-reads them).
+- GET  /iclock/cdata?SN=..&options=all   handshake -> "GET OPTION FROM: <SN>" settings text
+- POST /iclock/cdata?SN=..&table=ATTLOG   punch batch (one punch per line) -> "OK: <lines>"
+- GET  /iclock/getrequest?SN=..           heartbeat / command poll -> "OK" (no commands yet)
+- POST /iclock/devicecmd?SN=..            command results -> "OK"
+- GET|POST /iclock/registry?SN=..         newer firmware registration -> "OK"
+  (".aspx" variants of each path are accepted: some eSSL firmware calls those.)
+
+HR-facing (signed in, Attendance › Biometric punches › import permission):
+- GET   /api/v1/hr/biometric/status               machines with Connected / Not connected state
+- GET   /api/v1/hr/biometric/devices              machines seen so far
+- POST  /api/v1/hr/biometric/devices/{id}/approve accept a new machine (re-reads its punches)
+- POST  /api/v1/hr/biometric/devices/{id}/test    connection check (INFO command round trip)
+- PATCH /api/v1/hr/biometric/devices/{id}         name / direction / on-off
+- POST  /api/v1/hr/biometric/reprocess            re-read every stored punch batch
+- GET   /api/v1/hr/biometric/codes                machine User IDs vs Employee IDs
+- GET   /api/v1/hr/biometric/adms-log             raw requests, newest first
+
+Every request is saved and committed BEFORE the machine is told OK: the machine
+only moves its upload pointer on OK, so a failed save makes it send the batch
+again instead of losing it. Raw rows are never changed or deleted.
+
+Note on "GET must not write": the machine protocol uses GET for its handshake
+and heartbeat, so these two GET handlers record last-seen time / the handshake.
+"""
+from __future__ import annotations
+
+import logging
+import re
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import PlainTextResponse
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from app.core.permissions import require_feature_action
+from app.db.session import get_db
+from app.middleware.owasp import _client_ip
+from app.core.audit import record_audit
+from app.modules.hr.models.biometric import DEVICE_DIRECTIONS, HrAdmsRequest, HrBiometricDevice
+from app.modules.hr.services import biometric as bio
+from app.modules.main.models.user import User
+
+logger = logging.getLogger(__name__)
+
+device_router = APIRouter(tags=["HR biometric machines"], include_in_schema=False)
+router = APIRouter(prefix="/hr/biometric", tags=["HR"])
+# Same permission as the existing punch-log import (core/features/hr.py).
+require_punch_import = require_feature_action("hr", "attendance", "punches", "import")
+
+ENDPOINTS = {"cdata", "getrequest", "devicecmd", "registry"}
+MAX_BODY = 2 * 1024 * 1024  # a punch batch is a few KB; anything this large is not a machine batch
+SERIAL_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
+_CMD_ID = re.compile(r"(?:^|[&\s])ID=(\d{1,9})")
+
+
+def _text(body: str, status: int = 200) -> PlainTextResponse:
+    return PlainTextResponse(body, status_code=status)
+
+
+def handshake_options(serial_no: str, stamp: str | None) -> str:
+    """Settings returned on the machine's handshake.
+
+    Stamp/ATTLOGStamp: where to continue punch uploads ("None" = send every
+    punch stored in the machine; used on first contact). TransFlag asks for
+    punches and user records (PIN + name, for mapping PINs to employees) - not
+    fingerprint/face templates or photos. Realtime=1 sends each punch within seconds.
+    """
+    s = stamp or "None"
+    return "\n".join([
+        f"GET OPTION FROM: {serial_no}",
+        f"Stamp={s}",
+        f"ATTLOGStamp={s}",
+        "OpStamp=9999",
+        "OPERLOGStamp=9999",
+        "ATTPHOTOStamp=None",
+        "ErrorDelay=30",
+        "Delay=10",
+        "TransTimes=00:00;14:05",
+        "TransInterval=1",
+        "TransFlag=TransData AttLog OpLog EnrollUser ChgUser",
+        "Realtime=1",
+        "Encrypt=0",
+    ]) + "\n"
+
+
+@device_router.api_route("/iclock/{endpoint}", methods=["GET", "POST"])
+async def adms_receiver(endpoint: str, request: Request, db: Session = Depends(get_db)):
+    name = endpoint.lower().removesuffix(".aspx")
+    if name not in ENDPOINTS:
+        return _text(f"'/iclock/{endpoint[:40]}' is not a biometric machine address this portal answers.", 404)
+
+    ip = _client_ip(request)
+    serial_no = (request.query_params.get("SN") or "").strip()
+    if not SERIAL_RE.match(serial_no):
+        return _text("The machine did not send a valid serial number (SN=...). "
+                     "Check the machine's ADMS settings and firmware.", 400)
+
+    raw = await request.body() if request.method == "POST" else b""
+    if len(raw) > MAX_BODY:
+        # No OK: the machine keeps the data and retries; nothing is lost.
+        logger.warning("[ADMS] body too large | sn=%s bytes=%d", serial_no, len(raw))
+        return _text(f"Upload of {len(raw)} bytes is larger than the {MAX_BODY} byte limit for one batch.", 413)
+
+    now = datetime.now(timezone.utc)
+    device = db.query(HrBiometricDevice).filter(HrBiometricDevice.serial_no == serial_no).first()
+    if device is None:
+        device = HrBiometricDevice(serial_no=serial_no, first_seen_at=now)
+        db.add(device)
+        logger.info("[ADMS] new machine sn=%s ip=%s - waiting for HR approval", serial_no, ip)
+    elif not device.is_active:
+        return _text(f"Machine {serial_no} is switched off in the portal (HR › Attendance › Biometric machines). "
+                     "Switch it on there to accept its punches.", 403)
+    device.last_seen_at = now
+    device.last_ip = ip
+
+    table = (request.query_params.get("table") or "").strip()[:30] or None
+    body = raw.decode("utf-8", errors="replace")
+    lines = [ln for ln in body.splitlines() if ln.strip()]
+    log_it = True
+
+    if name == "getrequest":
+        info = request.query_params.get("INFO")
+        if info and info[:2000] != device.last_info:
+            device.last_info = info[:2000]  # firmware / counts changed: keep one row of it
+        else:
+            log_it = False  # plain heartbeat every few seconds: last-seen only
+        reply = "OK"
+        if device.test_requested_at and not device.test_sent_at and device.test_cmd_id:
+            # HR asked "Check connection": hand the machine a harmless INFO command.
+            reply = f"C:{device.test_cmd_id}:INFO\n"
+            device.test_sent_at = now
+            log_it = True
+    elif name == "devicecmd":
+        m = _CMD_ID.search(body)
+        if m and device.test_cmd_id and int(m.group(1)) == device.test_cmd_id and not device.test_answered_at:
+            device.test_answered_at = now
+            device.test_reply = body[:2000]
+        reply = "OK"
+    elif name == "cdata" and request.method == "GET":
+        reply = handshake_options(serial_no, device.last_attlog_stamp)
+    elif name == "cdata":
+        stamp = (request.query_params.get("Stamp") or "").strip()
+        if table and table.upper() == "ATTLOG" and stamp and len(stamp) <= 40:
+            device.last_attlog_stamp = stamp
+        reply = f"OK: {len(lines)}"
+    else:
+        reply = "OK"
+
+    if log_it:
+        db.add(HrAdmsRequest(
+            serial_no=serial_no, method=request.method, endpoint=name, table_name=table,
+            query_string=str(request.url.query)[:4000] or None, remote_ip=ip,
+            content_type=(request.headers.get("content-type") or "")[:100] or None,
+            body=body or None, body_bytes=len(raw), line_count=len(lines), reply=reply,
+        ))
+    db.commit()  # saved before the machine hears OK
+
+    if (name == "cdata" and request.method == "POST" and (table or "").upper() == "ATTLOG" and lines
+            and device.approved_at is not None):
+        # Raw batch is safe; now turn it into punches + attendance. A failure here never
+        # loses data: "Re-read machine punches" runs the same step over the raw log.
+        try:
+            res = bio.ingest_attlog(db, device, body)
+            bio.evaluate(db, res.days)
+            db.commit()
+            if res.unlinked:
+                logger.info("[ADMS] sn=%s punches with unknown User IDs: %s", serial_no, sorted(res.unlinked)[:20])
+        except Exception:  # noqa: BLE001 - the machine must still get its OK
+            db.rollback()
+            logger.exception("[ADMS] sn=%s punches stored raw but not converted", serial_no)
+    return _text(reply)
+
+
+def _device_out(db: Session, d: HrBiometricDevice, now: datetime) -> dict:
+    last_batch = (db.query(HrAdmsRequest.received_at)
+                  .filter(HrAdmsRequest.serial_no == d.serial_no, HrAdmsRequest.endpoint == "cdata",
+                          HrAdmsRequest.method == "POST", HrAdmsRequest.table_name.ilike("ATTLOG"))
+                  .order_by(HrAdmsRequest.id.desc()).first())
+    return {
+        "id": d.id, "serial_no": d.serial_no, "name": d.name, "direction": d.direction, "is_active": d.is_active,
+        "first_seen_at": d.first_seen_at, "last_seen_at": d.last_seen_at, "last_ip": d.last_ip,
+        "last_info": d.last_info, "last_attlog_stamp": d.last_attlog_stamp,
+        "last_punch_upload_at": last_batch[0] if last_batch else None,
+        "approved": d.approved_at is not None, "approved_at": d.approved_at,
+        **bio.connection_state(d, now),
+    }
+
+
+@router.get("/devices")
+def list_devices(db: Session = Depends(get_db), _user: User = Depends(require_punch_import)):
+    now = datetime.now(timezone.utc)
+    rows = db.query(HrBiometricDevice).order_by(HrBiometricDevice.serial_no.asc()).all()
+    return [_device_out(db, d, now) for d in rows]
+
+
+@router.get("/status")
+def receiver_status(request: Request, db: Session = Depends(get_db), _user: User = Depends(require_punch_import)):
+    """Set-up checklist + every machine's live state, for the Biometric machines panel."""
+    now = datetime.now(timezone.utc)
+    devices = [_device_out(db, d, now) for d in
+               db.query(HrBiometricDevice).order_by(HrBiometricDevice.serial_no.asc()).all()]
+    return {
+        "server_address": request.headers.get("x-forwarded-host") or request.url.hostname,
+        "online_window_seconds": int(bio.ONLINE_WINDOW.total_seconds()),
+        "test_timeout_seconds": int(bio.TEST_TIMEOUT.total_seconds()),
+        "devices": devices,
+    }
+
+
+def _get_device(db: Session, device_id: int) -> HrBiometricDevice:
+    d = db.get(HrBiometricDevice, device_id)
+    if d is None:
+        raise HTTPException(status_code=404, detail=f"Biometric machine #{device_id} doesn't exist. Refresh the page.")
+    return d
+
+
+@router.post("/devices/{device_id}/test")
+def test_connection(device_id: int, db: Session = Depends(get_db), user: User = Depends(require_punch_import)):
+    """Queue a harmless INFO command; the machine answers on its next heartbeat (about 10 s)."""
+    d = _get_device(db, device_id)
+    if not d.is_active:
+        raise HTTPException(status_code=409, detail=f"Machine {d.name or d.serial_no} is switched off in the portal. "
+                                                    "Switch it on first, then check the connection.")
+    now = datetime.now(timezone.utc)
+    d.test_cmd_id = int(now.timestamp()) % 1_000_000_000
+    d.test_requested_at, d.test_sent_at, d.test_answered_at, d.test_reply = now, None, None, None
+    record_audit(db, entity_type="hr_biometric_device", entity_id=d.id, action="connection_test", module_key="hr",
+                 summary=f"Connection check asked for biometric machine {d.name or d.serial_no}", user_id=user.id)
+    db.commit()
+    return _device_out(db, d, now)
+
+
+@router.post("/devices/{device_id}/approve")
+def approve_device(device_id: int, db: Session = Depends(get_db), user: User = Depends(require_punch_import)):
+    """Accept a new machine once; the punches it already sent go into attendance now."""
+    d = _get_device(db, device_id)
+    if d.approved_at is not None:
+        raise HTTPException(status_code=409, detail=f"Machine {d.name or d.serial_no} is already approved.")
+    d.approved_at, d.approved_by_id = datetime.now(timezone.utc), user.id
+    db.flush()
+    res = bio.reprocess_all(db, serial_no=d.serial_no)
+    record_audit(db, entity_type="hr_biometric_device", entity_id=d.id, action="approved", module_key="hr",
+                 summary=(f"Biometric machine {d.serial_no} approved (last IP {d.last_ip or '-'}); "
+                          f"{res['added']} stored punch(es) moved into attendance"), user_id=user.id)
+    db.commit()
+    return {**_device_out(db, d, datetime.now(timezone.utc)), "reprocess": res}
+
+
+class DevicePatch(BaseModel):
+    name: str | None = Field(None, max_length=100)
+    direction: str | None = None
+    is_active: bool | None = None
+
+
+@router.patch("/devices/{device_id}")
+def update_device(device_id: int, payload: DevicePatch, db: Session = Depends(get_db),
+                  user: User = Depends(require_punch_import)):
+    d = _get_device(db, device_id)
+    changes = []
+    data = payload.model_dump(exclude_unset=True)
+    if "name" in data:
+        new = (data["name"] or "").strip() or None
+        if new != d.name:
+            changes.append(f"name '{d.name or '-'}' → '{new or '-'}'")
+            d.name = new
+    if data.get("direction") is not None:
+        if data["direction"] not in DEVICE_DIRECTIONS:
+            raise HTTPException(status_code=400, detail="Direction must be In, Out or Both (in / out / both).")
+        if data["direction"] != d.direction:
+            changes.append(f"direction {d.direction} → {data['direction']}")
+            d.direction = data["direction"]
+    if data.get("is_active") is not None and data["is_active"] != d.is_active:
+        changes.append("switched on" if data["is_active"] else "switched off")
+        d.is_active = data["is_active"]
+    if changes:
+        record_audit(db, entity_type="hr_biometric_device", entity_id=d.id, action="updated", module_key="hr",
+                     summary=f"Biometric machine {d.serial_no}: " + "; ".join(changes), user_id=user.id)
+        db.commit()
+    return _device_out(db, d, datetime.now(timezone.utc))
+
+
+@router.post("/reprocess")
+def reprocess(db: Session = Depends(get_db), user: User = Depends(require_punch_import)):
+    """Read every stored machine punch again - after fixing Employee IDs, or if a batch failed to convert."""
+    res = bio.reprocess_all(db)
+    record_audit(db, entity_type="hr_punch", entity_id=None, action="imported", module_key="hr",
+                 summary=(f"Machine punches re-read: {res['added']} new punch(es), {res['duplicates']} already stored, "
+                          f"{res['unlinked_punches']} with unknown User IDs; {res['days_evaluated']} day(s) evaluated"),
+                 user_id=user.id)
+    db.commit()
+    return res
+
+
+_USER_LINE = re.compile(r"(?:^|\s)PIN=([^\t\r\n]*)")
+_NAME = re.compile(r"\tName=([^\t\r\n]*)")
+CODE_SCAN_LIMIT = 5000  # newest raw uploads read for the code list (Phase 0 view)
+
+
+def _sort_key(code: str):
+    return (0, int(code), "") if code.isdigit() else (1, 0, code.upper())
+
+
+@router.get("/codes")
+def machine_codes(db: Session = Depends(get_db), _user: User = Depends(require_punch_import)):
+    """Every User ID the machines have sent (punches or user records) and the employee
+    whose Employee ID it is - or 'not linked', so HR can fix the Employee ID or the machine User ID."""
+    from app.modules.hr.models.employee_profile import HrEmployeeProfile
+
+    seen: dict[str, dict] = {}
+    rows = (db.query(HrAdmsRequest.serial_no, HrAdmsRequest.table_name, HrAdmsRequest.body)
+            .filter(HrAdmsRequest.endpoint == "cdata", HrAdmsRequest.method == "POST", HrAdmsRequest.body.isnot(None))
+            .order_by(HrAdmsRequest.id.desc()).limit(CODE_SCAN_LIMIT).all())
+    for serial_no, table, body in reversed(rows):  # oldest first, so "last punch" ends on the newest
+        is_attlog = (table or "").upper() == "ATTLOG"
+        for line in body.splitlines():
+            if is_attlog:
+                parts = line.split("\t")
+                code = parts[0].strip()
+                if not code or not code.isalnum():
+                    continue
+                e = seen.setdefault(code, {"code": code, "machine_name": None, "punches": 0, "last_punch": None, "machines": set()})
+                e["punches"] += 1
+                e["last_punch"] = parts[1].strip() if len(parts) > 1 else e["last_punch"]
+                e["machines"].add(serial_no)
+            else:
+                m = _USER_LINE.search(line)
+                if not m or not m.group(1).strip().isalnum():
+                    continue
+                code = m.group(1).strip()
+                e = seen.setdefault(code, {"code": code, "machine_name": None, "punches": 0, "last_punch": None, "machines": set()})
+                n = _NAME.search(line)
+                if n and n.group(1).strip():
+                    e["machine_name"] = n.group(1).strip()
+                e["machines"].add(serial_no)
+
+    P = HrEmployeeProfile
+    # The machine User ID is the Employee ID (owner, 2026-12-04); a code saved earlier in the old
+    # Biometric Code field still links, but an Employee ID match wins.
+    linked: dict[str, HrEmployeeProfile] = {}
+    if seen:
+        for p in db.query(P).filter(P.biometric_code.isnot(None)).all():
+            linked[p.biometric_code.strip().upper()] = p
+        for p in db.query(P).filter(P.employee_code.isnot(None)).all():
+            linked[p.employee_code.strip().upper()] = p
+    out = []
+    for code in sorted(seen, key=_sort_key):
+        e = seen[code]
+        p = linked.get(code.upper())
+        out.append({
+            "code": code, "machine_name": e["machine_name"], "punches": e["punches"], "last_punch": e["last_punch"],
+            "machines": sorted(s for s in e["machines"] if s),
+            "employee": {"profile_id": p.id, "user_id": p.user_id, "name": p.full_name, "employee_code": p.employee_code} if p else None,
+        })
+    return {"total": len(out), "not_linked": sum(1 for r in out if r["employee"] is None), "items": out}
+
+
+@router.get("/adms-log")
+def adms_log(
+    serial_no: str | None = Query(None, max_length=40),
+    table: str | None = Query(None, max_length=30),
+    skip: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=500),
+    db: Session = Depends(get_db),
+    _user: User = Depends(require_punch_import),
+):
+    q = db.query(HrAdmsRequest)
+    if serial_no:
+        q = q.filter(HrAdmsRequest.serial_no == serial_no)
+    if table:
+        q = q.filter(HrAdmsRequest.table_name == table)
+    total = q.count()
+    rows = q.order_by(HrAdmsRequest.id.desc()).offset(skip).limit(limit).all()  # a log: newest first
+    return {"total": total, "items": [{
+        "id": r.id, "received_at": r.received_at, "serial_no": r.serial_no, "method": r.method,
+        "endpoint": r.endpoint, "table_name": r.table_name, "query_string": r.query_string,
+        "remote_ip": r.remote_ip, "content_type": r.content_type, "body": r.body,
+        "body_bytes": r.body_bytes, "line_count": r.line_count, "reply": r.reply,
+    } for r in rows]}

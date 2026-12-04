@@ -19,6 +19,7 @@ import PromptDialog from '@/components/erp/PromptDialog'
 import DateField from '@/components/erp/DateField'
 import SearchableSelect from '@/components/erp/SearchableSelect'
 import { extractErrorMessages } from '@/lib/validation'
+import { personLabel } from '@/components/hr/masters/masterUi'
 
 const STATUS_LABELS: Record<string, string> = { pending: 'Pending', approved: 'Approved', rejected: 'Rejected', cancelled: 'Cancelled' }
 const STATUS_HEX: Record<string, string> = { pending: '#F59E0B', approved: '#16A34A', rejected: '#DC2626', cancelled: '#64748B' }
@@ -156,7 +157,7 @@ export default function HrLeavePage() {
 
   const activeTypes = useMemo(() => types.filter((t) => t.is_active), [types])
   const employeeOptions = useMemo(
-    () => (lookups?.employees || []).map((e) => ({ value: String(e.user_id), label: `${e.user_name}${e.employee_code ? ` (${e.employee_code})` : ''} — ${e.user_email}` })),
+    () => (lookups?.employees || []).map((e) => ({ value: String(e.user_id), label: `${personLabel(e.user_name, e.employee_code)} — ${e.user_email}` })),
     [lookups],
   )
 
@@ -408,7 +409,7 @@ export default function HrLeavePage() {
                     <VisTd vis={vis} table="balances" k="pending" style={{ ...td, textAlign: 'right', color: Number(b.pending) > 0 ? '#B45309' : TEXT.muted }}>{num(b.pending)}</VisTd>
                     <td style={{ ...td, fontWeight: 800, color: TEXT.heading, textAlign: 'right' }}>{b.is_paid === false ? '—' : num(b.available)}</td>
                     <td style={td}>
-                      {canAdjust && <button type="button" data-tour="hr-leave-bal-adjust-link" style={linkBtn('#E85A1F')} onClick={() => { setModalErrors([]); setAdjust({ user_id: String(b.user_id), leave_type_id: String(b.leave_type_id), year: b.year, delta: '', reason: '', label: `${b.user_name} · ${b.leave_type_name} · ${b.year} (available ${num(b.available)})` }) }}>Adjust</button>}
+                      {canAdjust && <button type="button" data-tour="hr-leave-bal-adjust-link" style={linkBtn('#E85A1F')} onClick={() => { setModalErrors([]); setAdjust({ user_id: String(b.user_id), leave_type_id: String(b.leave_type_id), year: b.year, delta: '', reason: '', label: `${personLabel(b.user_name, b.employee_code)} · ${b.leave_type_name} · ${b.year} (available ${num(b.available)})` }) }}>Adjust</button>}
                     </td>
                   </tr>
                 ))}

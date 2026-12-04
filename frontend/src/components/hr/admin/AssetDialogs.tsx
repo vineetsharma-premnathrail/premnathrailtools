@@ -4,11 +4,12 @@ import Select from '@/components/shared/Select'
 import { useEffect, useState } from 'react'
 import { hrApi } from '@/lib/api'
 import { extractErrorMessages } from '@/lib/validation'
-import type { HrAsset, HrBranchLookup, DirectoryUser } from '@/types'
+import type { HrAsset, HrBranchLookup, HrLookupUser } from '@/types'
 import DateField from '@/components/erp/DateField'
 import SearchableSelect from '@/components/erp/SearchableSelect'
 import { SheetColumns, SheetSection, SheetIcon, Optional, Req, SHEET, sheetBtn, sheetInput, sheetLabel } from '@/components/shared/FormSheet'
 import { FormDialog, ErrorBanner, todayIso, fmtDate } from './adminUi'
+import { personLabel } from '@/components/hr/masters/masterUi'
 
 export const ASSET_CATEGORY_LABELS: Record<string, string> = {
   laptop: 'Laptop', desktop: 'Desktop', mobile: 'Mobile', sim: 'SIM Card', tablet: 'Tablet', monitor: 'Monitor',
@@ -163,7 +164,7 @@ export function IssueAssetDialog({
 }: {
   open: boolean
   asset: HrAsset | null
-  people: DirectoryUser[]
+  people: HrLookupUser[]
   onClose: () => void
   onDone: (a: HrAsset) => void
 }) {
@@ -216,7 +217,7 @@ export function IssueAssetDialog({
         <SheetSection icon="user" title="Issue To">
           <div data-tour="hr-asset-issue-to">
             <label style={sheetLabel}>Employee <Req /></label>
-            <SearchableSelect value={userId} onChange={setUserId} placeholder="Search employee…" options={people.map((p) => ({ value: String(p.id), label: `${p.name}${p.department ? ` · ${p.department}` : ''} (${p.email})` }))} />
+            <SearchableSelect value={userId} onChange={setUserId} placeholder="Search employee…" options={people.map((p) => ({ value: String(p.id), label: `${personLabel(p.name, p.employee_code)}${p.department ? ` · ${p.department}` : ''} · ${p.email}` }))} />
           </div>
         </SheetSection>
         <SheetSection icon="calendar" title="Handover">

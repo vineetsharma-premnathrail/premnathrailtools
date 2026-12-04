@@ -7,12 +7,12 @@ const config: TourConfig = {
     {
       target: 'hr-nav-me',
       title: 'My HR',
-      purpose: 'Your own self-service corner: profile, leave, attendance, travel, expense claims, assets and visitors. Every employee sees this tab.',
+      purpose: 'Your own self-service corner: profile, leave, attendance, travel, assets and visitors. Every employee sees this tab.',
     },
     {
       target: 'hr-nav-approvals',
       title: 'Approvals',
-      purpose: 'Requests waiting for YOUR decision as a reporting manager — leave, attendance corrections, travel and expense claims of people who report to you.',
+      purpose: 'Requests waiting for YOUR decision as a reporting manager — leave, attendance corrections and travel of people who report to you.',
     },
     {
       target: 'hr-nav-org_chart',
@@ -48,11 +48,6 @@ const config: TourConfig = {
       target: 'hr-me-tab-travel',
       title: 'Travel',
       purpose: 'Raise a travel request before an official trip.',
-    },
-    {
-      target: 'hr-me-tab-claims',
-      title: 'Expense Claims',
-      purpose: 'Claim back money you spent on company work, with receipts.',
     },
     {
       target: 'hr-me-tab-assets',

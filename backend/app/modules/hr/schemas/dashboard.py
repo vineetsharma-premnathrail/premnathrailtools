@@ -19,6 +19,7 @@ class HrDashboardHeadcount(BaseModel):
 class HrDashboardPerson(BaseModel):
     user_id: int | None = None
     name: str
+    employee_code: str | None = None  # Work ID
     date: dt.date | None = None
     department: str | None = None
     designation: str | None = None
@@ -31,6 +32,7 @@ class HrDashboardOnLeave(BaseModel):
     request_id: int
     user_id: int
     name: str
+    employee_code: str | None = None  # Work ID
     leave_type: str
     leave_type_name: str
     from_date: dt.date
@@ -59,9 +61,6 @@ class HrDashboardApprovals(BaseModel):
     leave: HrDashboardPending
     regularization: HrDashboardPending
     travel: HrDashboardPending
-    expense: HrDashboardPending
-    claims_to_pay: int
-    claims_to_pay_amount: float
     checklist_items_pending: int
 
 
@@ -98,6 +97,7 @@ class HrDashboardVisitor(BaseModel):
     visitor_name: str
     visitor_company: str | None = None
     host_name: str
+    host_code: str | None = None  # Work ID of the host
     check_in_at: dt.datetime | None = None
     badge_no: str | None = None
     number_of_persons: int | None = None
@@ -110,25 +110,10 @@ class HrDashboardVisitors(BaseModel):
     inside: list[HrDashboardVisitor]
 
 
-class HrDashboardDocument(BaseModel):
-    document_id: int
-    user_id: int
-    name: str
-    document_type: str
-    document_name: str
-    expiry_date: dt.date
-    days_left: int
-
-
-class HrDashboardDocuments(BaseModel):
-    expiring_count: int
-    expired_count: int
-    items: list[HrDashboardDocument]
-
-
 class HrDashboardProbationItem(BaseModel):
     user_id: int
     name: str
+    employee_code: str | None = None  # Work ID
     probation_end_date: dt.date
     days_left: int
     employment_status: str
@@ -156,5 +141,4 @@ class HrDashboardResponse(BaseModel):
     lifecycle: HrDashboardLifecycle
     assets: HrDashboardAssets
     visitors: HrDashboardVisitors
-    documents: HrDashboardDocuments
     probation: HrDashboardProbation

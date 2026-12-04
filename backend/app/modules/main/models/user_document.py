@@ -31,6 +31,11 @@ class UserDocument(Base, TimestampMixin):
     issue_date: Mapped[Date | None] = mapped_column(Date, nullable=True)
     expiry_date: Mapped[Date | None] = mapped_column(Date, nullable=True)
     issuing_authority: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    # Document type "Previous Employment" (papers from a past employer): the
+    # employer's name and the optional period the document covers.
+    previous_company: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    period_from: Mapped[Date | None] = mapped_column(Date, nullable=True)
+    period_to: Mapped[Date | None] = mapped_column(Date, nullable=True)
     filename: Mapped[str] = mapped_column(String(255), nullable=False)
     content_type: Mapped[str | None] = mapped_column(String(255), nullable=True)
     size: Mapped[int | None] = mapped_column(Integer, nullable=True)

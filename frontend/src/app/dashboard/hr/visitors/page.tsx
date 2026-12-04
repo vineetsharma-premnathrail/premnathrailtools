@@ -5,9 +5,9 @@ import { useCallback, useEffect, useState } from 'react'
 import { useAuth } from '@/hooks/useAuth'
 import { canActOnTab } from '@/lib/tabAccess'
 import { useCan } from '@/lib/permissions'
-import { hrApi, usersApi } from '@/lib/api'
+import { hrApi } from '@/lib/api'
 import { extractErrorMessages } from '@/lib/validation'
-import type { HrVisitor, HrVisitorBoard, HrBranchLookup, DirectoryUser } from '@/types'
+import type { HrVisitor, HrVisitorBoard, HrBranchLookup, HrLookupUser } from '@/types'
 import HrNav from '@/components/hr/HrNav'
 import MyHrTabs from '@/components/hr/MyHrTabs'
 import DateField from '@/components/erp/DateField'
@@ -20,6 +20,7 @@ import {
   tableWrapStyle, thStyle, tdStyle, linkActionStyle, fmtDateTime, fmtTime, todayIso, fmtDate,
 } from '@/components/hr/admin/adminUi'
 import { TEXT, BORDER } from '@/lib/theme'
+import { personLabel } from '@/components/hr/masters/masterUi'
 
 const STATUS_LABELS: Record<string, string> = { expected: 'Expected', checked_in: 'Inside', checked_out: 'Checked Out', cancelled: 'Cancelled' }
 const STATUS_HEX: Record<string, string> = { expected: '#F59E0B', checked_in: '#16A34A', checked_out: '#64748B', cancelled: '#94A3B8' }
@@ -34,7 +35,7 @@ function VisitorCard({ v, actions }: { v: HrVisitor; actions?: React.ReactNode }
         {v.badge_no && <span style={{ fontSize: 11, fontWeight: 700, color: '#2563EB' }}>Badge {v.badge_no}</span>}
       </div>
       {v.visitor_company && <span style={{ fontSize: 12, color: TEXT.muted }}>{v.visitor_company}</span>}
-      <span style={{ fontSize: 12, color: TEXT.body }}>Meeting <b>{v.host_name || '—'}</b>{v.host_department ? ` · ${v.host_department}` : ''}</span>
+      <span style={{ fontSize: 12, color: TEXT.body }}>Meeting <b>{personLabel(v.host_name, v.host_code)}</b>{v.host_department ? ` · ${v.host_department}` : ''}</span>
       {v.purpose && <span style={{ fontSize: 12, color: TEXT.muted }}>{v.purpose}</span>}
       <span style={{ fontSize: 11.5, color: TEXT.muted }}>
         {v.status === 'expected' && (v.expected_at ? `Expected ${fmtTime(v.expected_at)}` : 'Time not given')}
@@ -83,7 +84,7 @@ export default function HrVisitorsPage() {
   const [error, setError] = useState<string[]>([])
   const [notice, setNotice] = useState('')
   const [branches, setBranches] = useState<HrBranchLookup[]>([])
-  const [people, setPeople] = useState<DirectoryUser[]>([])
+  const [people, setPeople] = useState<HrLookupUser[]>([])
   const [registerOpen, setRegisterOpen] = useState(false)
   const [checkInFor, setCheckInFor] = useState<HrVisitor | null>(null)
   const [editFor, setEditFor] = useState<HrVisitor | null>(null)
@@ -114,7 +115,7 @@ export default function HrVisitorsPage() {
   useEffect(() => {
     if (!user) return
     hrApi.branchLookup().then(setBranches).catch(() => setBranches([]))
-    if (isHr) usersApi.directory().then(setPeople).catch(() => setPeople([]))
+    if (isHr) hrApi.getLookups().then((lk) => setPeople(lk.users)).catch(() => setPeople([]))
   }, [user, isHr])
 
   const loadBoard = useCallback(() => {
@@ -251,7 +252,7 @@ export default function HrVisitorsPage() {
                 <span style={{ fontSize: 12, color: TEXT.muted }}>to</span>
                 <div style={{ flex: '0 1 150px' }}><DateField value={dateTo} onChange={setDateTo} /></div>
                 <div data-tour="hr-visitors-host-filter" style={{ flex: '0 1 200px', minWidth: 170 }}>
-                  <SearchableSelect value={hostF} onChange={setHostF} placeholder="Any host" options={[{ value: '', label: 'Any host' }, ...people.map((p) => ({ value: String(p.id), label: p.name }))]} />
+                  <SearchableSelect value={hostF} onChange={setHostF} placeholder="Any host" options={[{ value: '', label: 'Any host' }, ...people.map((p) => ({ value: String(p.id), label: personLabel(p.name, p.employee_code) }))]} />
                 </div>
                 <Select data-tour="hr-visitors-plant-filter" style={{ ...filterInputStyle, flex: '0 1 160px' }} value={branchF} onChange={(e) => setBranchF(e.target.value)}>
                   <option value="">All plants</option>
@@ -282,7 +283,7 @@ export default function HrVisitorsPage() {
                       <div style={{ fontWeight: 600 }}>{v.visitor_name}{v.number_of_persons > 1 ? ` +${v.number_of_persons - 1}` : ''}</div>
                       <div style={{ fontSize: 12, color: TEXT.muted }}>{[v.visitor_company, v.visitor_phone].filter(Boolean).join(' · ') || '—'}</div>
                     </td>
-                    <td style={tdStyle}>{v.host_name || '—'}</td>
+                    <td style={tdStyle}>{personLabel(v.host_name, v.host_code)}</td>
                     <td style={{ ...tdStyle, maxWidth: 220 }}>{v.purpose || '—'}</td>
                     <td style={{ ...tdStyle, whiteSpace: 'nowrap' }}>{fmtDateTime(v.expected_at)}</td>
                     <td style={{ ...tdStyle, whiteSpace: 'nowrap' }}>{fmtDateTime(v.check_in_at)}</td>

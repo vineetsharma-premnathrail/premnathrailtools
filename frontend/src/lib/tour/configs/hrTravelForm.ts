@@ -30,8 +30,8 @@ const config: TourConfig = {
     },
     {
       target: 'hr-travel-form-dates',
-      title: 'Depart and Return dates',
-      purpose: 'Depart is the day you leave (required). Return is the day you come back — leave blank for a one-way or same-day trip.',
+      title: 'Departure and return date and time',
+      purpose: 'Departure date is the day you leave (required). Return date is the day you come back — leave blank for a one-way trip. The times are optional; on a same-day trip the return time must be after the departure time.',
       required: true,
       validExample: 'Depart 20-10-2026, Return 22-10-2026',
       invalidExample: 'Return before Depart',

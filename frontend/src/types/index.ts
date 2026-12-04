@@ -2364,6 +2364,10 @@ export interface UserDocument {
   issue_date?: string | null
   expiry_date?: string | null
   issuing_authority?: string | null
+  /** document_type "Previous Employment": the past employer and the period the paper covers */
+  previous_company?: string | null
+  period_from?: string | null
+  period_to?: string | null
   filename: string
   content_type?: string | null
   size?: number | null
@@ -6022,6 +6026,17 @@ export interface HrEmployeeProfile {
   has_login?: boolean
   profile_id?: number | null
   worker_type?: string
+  /** Worker category 'Other': what HR typed. */
+  worker_type_other?: string | null
+  first_name?: string | null
+  middle_name?: string | null
+  last_name?: string | null
+  /** Supervisor's HR record (records without a portal login). */
+  reporting_profile_id?: number | null
+  work_site_id?: number | null
+  work_site_name?: string | null
+  gender_other?: string | null
+  marital_status_other?: string | null
   contractor_name?: string | null
   contractor_worker_id?: string | null
   contractor_contact_person?: string | null
@@ -6032,8 +6047,11 @@ export interface HrEmployeeProfile {
   portal_access?: boolean
   work_email?: string | null
   attendance_policy?: string | null
+  biometric_code?: string | null
   weekly_off?: string | null
   ot_eligible?: boolean | null
+  pf_applicable?: boolean | null
+  esic_applicable?: boolean | null
   medical_fitness_date?: string | null
   safety_induction_date?: string | null
   documents_received?: string[]
@@ -6061,6 +6079,8 @@ export interface HrEmployeeProfile {
   office_location?: string | null
   reporting_manager_id?: number | null
   reporting_manager_name?: string | null
+  /** Work ID of the reporting manager. */
+  reporting_manager_code?: string | null
   reporting_manager_email?: string | null
   date_of_joining?: string | null
   user_department?: string | null
@@ -6098,7 +6118,10 @@ export interface HrEmployeeProfile {
   current_address?: string | null
   permanent_address?: string | null
   pan_number?: string | null
+  aadhaar_number?: string | null
   aadhaar_last4?: string | null
+  family_members?: HrFamilyMember[] | null
+  father_name?: string | null
   uan_number?: string | null
   esic_number?: string | null
   direct_reports_count: number
@@ -6152,10 +6175,32 @@ export interface HrFormField {
   used_by: string
   edit: string
 }
+// HR › Employees › Import from Excel — one checked row (preview) or saved / skipped row (commit).
+export interface HrEmployeeImportRow {
+  row: number
+  name: string
+  worker_type: string | null
+  worker_type_label: string | null
+  employee_code: string | null
+  profile_id: number | null
+  status: 'ok' | 'error'
+  errors: { column: string | null; message: string }[]
+}
+export interface HrEmployeeImportResult {
+  total: number
+  ok: number
+  errors: number
+  created: number
+  committed: boolean
+  unknown_columns: string[]
+  rows: HrEmployeeImportRow[]
+}
 export interface HrFormRules {
   sections: Record<string, string>
   fields: HrFormField[]
   worker_types: Record<string, string>
+  /** Categories a new choice may take (Contract labour retired 2026-12-04). */
+  form_worker_types?: Record<string, string>
   /** Types the form offers (older records may hold others). */
   employment_types: Record<string, string>
   employment_statuses: string[]
@@ -6165,6 +6210,8 @@ export interface HrFormRules {
   emergency_relations: string[]
   attendance_policies: Record<string, string>
   documents: Record<string, string>
+  /** Document type → what to upload (shown under the type picker). */
+  document_help?: Record<string, string>
   /** Statutory / identity papers — stored HR Only. */
   sensitive_documents: string[]
   /** Document type → when it is required (same condition language as fields). */
@@ -6189,6 +6236,8 @@ export interface HrEmployeeListResponse {
 export interface HrDirectoryEntry {
   id: number
   name: string
+  /** Work ID (HR employee code). */
+  employee_code?: string | null
   designation?: string | null
   department?: string | null
   branch?: string | null
@@ -6252,12 +6301,17 @@ export interface HrLookupOption {
   name: string
   code?: string | null
   is_active: boolean
+  /** Departments: the plant they belong to (null = every plant). */
+  branch_id?: number | null
+  /** Shifts: start–end time, e.g. "09:00–17:30". */
+  time_range?: string | null
 }
 
 export interface HrLookupUser {
   id: number
   name: string
   email: string
+  employee_code?: string | null
   designation?: string | null
   department?: string | null
   is_active: boolean
@@ -6271,6 +6325,28 @@ export interface HrLookups {
   grades: HrLookupOption[]
   shifts: HrLookupOption[]
   users: HrLookupUser[]
+  /** Sites under a plant (branch_id), added from the employee form. */
+  work_sites?: HrLookupOption[]
+  /** HR's own employee records, with or without a portal login (supervisor picker). */
+  people?: HrLookupPerson[]
+}
+
+/** One line of an employee record's History section (GET /hr/employees/profiles/{id}/history). */
+export interface HrEmployeeHistoryEntry {
+  id: number
+  kind: 'record' | 'lifecycle' | 'document'
+  title: string
+  changes: { field: string; from: string; to: string }[]
+  by: string
+  at: string | null
+}
+
+export interface HrLookupPerson {
+  profile_id: number
+  user_id: number | null
+  employee_code: string | null
+  name: string
+  is_active: boolean
 }
 // ── hr:lifecycle (B) ──
 export type HrLifecycleEventType = 'joining' | 'confirmation' | 'transfer' | 'promotion' | 'exit'
@@ -6321,6 +6397,8 @@ export interface HrLifecycleEvent {
   event_no: string
   event_type: HrLifecycleEventType
   user_id: number | null
+  /** The HR employee record (HR › Employees); the only link for people without a portal login. */
+  profile_id?: number | null
   candidate_name: string | null
   candidate_email: string | null
   status: HrLifecycleStatus
@@ -6354,6 +6432,8 @@ export interface HrLifecycleEvent {
   user_name: string | null
   user_email: string | null
   employee_code: string | null
+  /** False = an HR record without a portal login (HR › Employees › workers page). */
+  has_login?: boolean
   from_department_name: string | null
   to_department_name: string | null
   from_branch_name: string | null
@@ -6379,6 +6459,20 @@ export interface HrLifecycleCounts {
   total: number
 }
 
+/** One family member on an HR employee record (hr_employee_profiles.family_members). */
+export interface HrFamilyMember {
+  relation: string
+  /** Relation 'other': as typed. */
+  relation_other?: string | null
+  name: string
+  mobile?: string | null
+  date_of_birth?: string | null
+  occupation?: string | null
+  address?: string | null
+  is_emergency_contact?: boolean
+  is_dependent?: boolean
+}
+
 export interface HrLifecycleMetaOption { value: string; label: string }
 export interface HrLifecycleMeta {
   event_types: HrLifecycleMetaOption[]
@@ -6392,7 +6486,12 @@ export interface HrLifecycleMeta {
   branches: { id: number; name: string; code: string }[]
   designations: { id: number; name: string; code: string }[]
   grades: { id: number; name: string; code: string; level: number }[]
-  users: { id: number; name: string; email: string; designation: string | null; department: string | null }[]
+  users: { id: number; name: string; email: string; designation: string | null; department: string | null; employee_code?: string | null }[]
+  /** HR employee records an event can be raised for — account holders and people without a login. */
+  employees?: {
+    profile_id: number; user_id: number | null; name: string; employee_code: string | null
+    department: string | null; branch: string | null; has_login: boolean; employment_status: string
+  }[]
 }
 
 export interface HrLifecycleImpact {
@@ -6556,6 +6655,69 @@ export interface HrAttendanceDay {
   late_minutes: number | null
   /** Who stored the row (HR marker / the employee / import) — delete is own entries only. */
   marked_by_id?: number | null
+  /** No attendance on a working day but a leave request still pending: counted absent, shown "Absent (leave pending)". */
+  leave_pending?: boolean
+  status_label?: string | null
+}
+
+/** A raw time event (biometric machine or phone GPS punch). */
+export interface HrPunchEvent {
+  id: number
+  punched_at: string
+  time: string
+  direction: 'in' | 'out' | null
+  source: 'biometric' | 'manual' | 'gps' | string
+  /** Only verified punches count; pending waits for the reporting manager; rejected never counts. */
+  status: 'verified' | 'pending' | 'rejected'
+  device_id: string | null
+  latitude: number | null
+  longitude: number | null
+  accuracy_m: number | null
+  location_id: number | null
+  location_name: string | null
+  distance_m: number | null
+  reason: string | null
+  map_url: string | null
+}
+
+export interface HrGeoPunchPayload {
+  latitude: number | null
+  longitude: number | null
+  accuracy_m: number | null
+  reason?: string | null
+  remarks?: string | null
+}
+
+export interface HrGeoCheck {
+  inside: boolean
+  locations_defined: boolean
+  location_id: number | null
+  location_name: string | null
+  distance_m: number | null
+  radius_m: number | null
+  message: string | null
+}
+
+export interface HrGeoPunchApproval extends HrPunchEvent {
+  date: string
+  user_id: number
+  user_name: string | null
+  employee_code: string | null
+  approval_request_id: number | null
+  can_decide: boolean
+}
+
+export interface HrPunchLocation {
+  id: number
+  name: string
+  branch_id: number | null
+  branch_name: string | null
+  latitude: number | null
+  longitude: number | null
+  radius_m: number
+  is_active: boolean
+  map_url: string | null
+  employees: number
 }
 
 export interface HrAttendanceCounts {
@@ -6592,6 +6754,23 @@ export interface HrAttendanceToday {
   can_check_in: boolean
   can_check_out: boolean
   on_leave: boolean
+  /** Today's punches that count or wait for approval (rejected ones left out). */
+  punches?: HrPunchEvent[]
+  pending_punches?: number
+  /** Only on a check-in / check-out response: the punch just saved and where it was. */
+  punch?: HrPunchEvent
+  position?: HrGeoCheck
+}
+
+/** My Attendance › one day (calendar click). */
+export interface HrAttendanceDayDetail {
+  date: string
+  day: HrAttendanceDay
+  shift: { id: number; name: string; start_time: string; end_time: string; grace_minutes: number } | null
+  punches: HrPunchEvent[]
+  worked_minutes: number | null
+  regularizations: HrAttendanceRegularization[]
+  can_request_correction: boolean
 }
 
 export interface HrAttendanceEmployee {
@@ -6696,6 +6875,8 @@ export interface HrAssetAssignment {
   remarks?: string | null
   created_at?: string | null
   user_name?: string | null
+  /** Work ID of the holder. */
+  employee_code?: string | null
   user_email?: string | null
   issued_by_name?: string | null
   received_by_name?: string | null
@@ -6730,6 +6911,8 @@ export interface HrAsset {
   branch_name?: string | null
   current_holder_name?: string | null
   current_holder_email?: string | null
+  /** Work ID of the holder. */
+  current_holder_code?: string | null
   issued_on?: string | null
   expected_return_on?: string | null
   created_by_name?: string | null
@@ -6762,6 +6945,8 @@ export interface HrVisitor {
   updated_at?: string | null
   host_name?: string | null
   host_department?: string | null
+  /** Work ID of the host. */
+  host_code?: string | null
   branch_name?: string | null
   created_by_name?: string | null
 }
@@ -6782,6 +6967,9 @@ export interface HrTravelRequest {
   to_city: string
   depart_date: string
   return_date?: string | null
+  /** Time of day 'HH:MM:SS' (optional). */
+  depart_time?: string | null
+  return_time?: string | null
   travel_mode: string
   accommodation_required: boolean
   advance_required: string | number
@@ -6795,6 +6983,8 @@ export interface HrTravelRequest {
   created_at?: string | null
   updated_at?: string | null
   user_name?: string | null
+  /** Work ID of the employee. */
+  employee_code?: string | null
   user_email?: string | null
   user_department?: string | null
   approver_name?: string | null
@@ -6804,6 +6994,22 @@ export interface HrTravelRequest {
   approval_request_id?: number | null
   can_cancel: boolean
   can_edit: boolean
+  /** Tickets / bookings / letters on the request. */
+  attachments?: HrTravelAttachment[]
+  /** Viewer may add files (the traveller, or HR travel team). */
+  can_attach?: boolean
+}
+export interface HrTravelAttachment {
+  id: number
+  travel_request_id: number
+  doc_type: string
+  filename: string
+  file_size?: number | null
+  uploaded_by_id?: number | null
+  uploaded_by_name?: string | null
+  created_at?: string | null
+  /** Only the uploader, while the request is pending. */
+  can_delete: boolean
 }
 // ── hr:expenses (D) ──
 export interface HrExpenseClaimItem {
@@ -6839,6 +7045,8 @@ export interface HrExpenseClaim {
   created_at?: string | null
   updated_at?: string | null
   user_name?: string | null
+  /** Work ID of the employee. */
+  employee_code?: string | null
   user_email?: string | null
   user_department?: string | null
   approver_name?: string | null
@@ -6871,6 +7079,7 @@ export interface HrDashboardCount { label: string; count: number }
 export interface HrDashboardPerson {
   user_id?: number | null
   name: string
+  employee_code?: string | null
   date?: string | null
   department?: string | null
   designation?: string | null
@@ -6882,6 +7091,7 @@ export interface HrDashboardOnLeave {
   request_id: number
   user_id: number
   name: string
+  employee_code?: string | null
   leave_type: string
   leave_type_name: string
   from_date: string
@@ -6905,22 +7115,15 @@ export interface HrDashboardVisitor {
   visitor_name: string
   visitor_company?: string | null
   host_name: string
+  host_code?: string | null
   check_in_at?: string | null
   badge_no?: string | null
   number_of_persons?: number | null
 }
-export interface HrDashboardDocument {
-  document_id: number
-  user_id: number
-  name: string
-  document_type: string
-  document_name: string
-  expiry_date: string
-  days_left: number
-}
 export interface HrDashboardProbationItem {
   user_id: number
   name: string
+  employee_code?: string | null
   probation_end_date: string
   days_left: number
   employment_status: string
@@ -6951,15 +7154,11 @@ export interface HrDashboard {
     leave: HrDashboardPending
     regularization: HrDashboardPending
     travel: HrDashboardPending
-    expense: HrDashboardPending
-    claims_to_pay: number
-    claims_to_pay_amount: number
     checklist_items_pending: number
   }
   lifecycle: { total_open: number; by_type: HrDashboardCount[]; events: HrDashboardEvent[] }
   assets: { total: number; issued: number; in_stock: number; under_repair: number; lost: number; retired: number; held_by_inactive: number }
   visitors: { inside_now: number; persons_inside: number; expected_today: number; inside: HrDashboardVisitor[] }
-  documents: { expiring_count: number; expired_count: number; items: HrDashboardDocument[] }
   probation: { count: number; overdue_count: number; items: HrDashboardProbationItem[] }
 }
 

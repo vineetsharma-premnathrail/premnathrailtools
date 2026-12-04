@@ -22,7 +22,9 @@ import SearchableSelect from '@/components/erp/SearchableSelect'
 import { extractErrorMessages } from '@/lib/validation'
 import RosterPanel from '@/components/hr/attendance/RosterPanel'
 import PunchImportPanel from '@/components/hr/attendance/PunchImportPanel'
+import BiometricMachinesPanel from '@/components/hr/attendance/BiometricMachinesPanel'
 import PeriodsPanel from '@/components/hr/attendance/PeriodsPanel'
+import { personLabel } from '@/components/hr/masters/masterUi'
 
 const ATT_LABELS: Record<string, string> = {
   present: 'Present', absent: 'Absent', half_day: 'Half day', on_leave: 'On leave', holiday: 'Holiday',
@@ -53,12 +55,13 @@ function dmy(iso: string | null) {
 function localIso(d = new Date()) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
-function Badge({ status, computed }: { status: string | null; computed?: boolean }) {
+function Badge({ status, computed, leavePending }: { status: string | null; computed?: boolean; leavePending?: boolean }) {
   if (!status) return <span style={{ fontSize: 12, color: TEXT.muted }}>—</span>
   const hex = ATT_HEX[status] || '#64748B'
   return (
     <span style={{ ...pillStyle(hex), fontStyle: computed ? 'italic' : 'normal', border: computed ? `1px dashed ${hex}66` : 'none' }}>
-      {ATT_LABELS[status] || status}
+      {/* No attendance + a leave request still waiting: counted absent. */}
+      {leavePending ? 'Absent (leave pending)' : ATT_LABELS[status] || status}
     </span>
   )
 }
@@ -201,7 +204,7 @@ export default function HrAttendancePage() {
   }, [isAuthorized, tab, loadRegister, loadMonth, loadSummary, loadRegs])
 
   const employeeOptions = useMemo(
-    () => (lookups?.employees || []).map((e) => ({ value: String(e.user_id), label: `${e.user_name}${e.employee_code ? ` (${e.employee_code})` : ''} — ${e.department_name || e.user_email}` })),
+    () => (lookups?.employees || []).map((e) => ({ value: String(e.user_id), label: `${personLabel(e.user_name, e.employee_code)} — ${e.department_name || e.user_email}` })),
     [lookups],
   )
   const departments = useMemo(() => (lookups?.departments || []).filter((d) => !branchId || !d.branch_id || String(d.branch_id) === branchId), [lookups, branchId])
@@ -402,7 +405,7 @@ export default function HrAttendancePage() {
                     <td style={{ ...td, fontSize: 12.5 }}>{r.department_name || '—'}<div style={{ fontSize: 11.5, color: TEXT.muted }}>{r.branch_name || ''}</div></td>
                     <td style={{ ...td, fontSize: 12.5 }}>{r.shift_name || '—'}</td>
                     <td data-tour="hr-att-status-badge" style={td}>
-                      <Badge status={r.status} computed={r.computed} />
+                      <Badge status={r.status} computed={r.computed} leavePending={r.leave_pending} />
                       {r.holiday_name && <div style={{ fontSize: 11, color: TEXT.muted, marginTop: 3 }}>{r.holiday_name}</div>}
                     </td>
                     <td style={td}>
@@ -436,7 +439,7 @@ export default function HrAttendancePage() {
             <>
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 10 }}>
                 <span style={{ fontSize: 13.5, fontWeight: 700, color: TEXT.heading }}>
-                  {monthData.user_name}{monthData.employee_code ? ` (${monthData.employee_code})` : ''}
+                  {personLabel(monthData.user_name, monthData.employee_code)}
                   <span style={{ fontWeight: 400, color: TEXT.muted }}> · {monthData.department_name || '—'} · {monthData.shift_name || 'no shift'}</span>
                 </span>
                 <AttendanceLegend counts={monthData.counts} />
@@ -561,7 +564,7 @@ export default function HrAttendancePage() {
       )}
 
       {tab === 'roster' && tabOk('roster') && <RosterPanel />}
-      {tab === 'punches' && tabOk('punches') && <PunchImportPanel />}
+      {tab === 'punches' && tabOk('punches') && <><BiometricMachinesPanel /><PunchImportPanel /></>}
       {tab === 'periods' && tabOk('periods') && <PeriodsPanel />}
       {tab === 'corrections' && (
         <>
@@ -582,7 +585,7 @@ export default function HrAttendancePage() {
                 ) : regs.map((r) => (
                   <tr key={r.id}>
                     <td style={{ ...td, fontWeight: 600, color: TEXT.heading }}>{r.request_no}</td>
-                    <td style={td}><div style={{ fontWeight: 600 }}>{r.user_name}</div><div style={{ fontSize: 11.5, color: TEXT.muted }}>Approver: {r.approver_name || 'HR'}</div></td>
+                    <td style={td}><div style={{ fontWeight: 600 }}>{personLabel(r.user_name, r.employee_code)}</div><div style={{ fontSize: 11.5, color: TEXT.muted }}>Approver: {r.approver_name || 'HR'}</div></td>
                     <td style={td}>{dmy(r.attendance_date)}</td>
                     <td style={td}>{r.current_status ? ATT_LABELS[r.current_status] : 'Not marked'}</td>
                     <td style={{ ...td, fontWeight: 600 }}>{ATT_LABELS[r.requested_status]}</td>

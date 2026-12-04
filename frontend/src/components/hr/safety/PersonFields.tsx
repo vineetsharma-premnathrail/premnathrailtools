@@ -5,6 +5,7 @@ import SearchableSelect from '@/components/erp/SearchableSelect'
 import { Req, sheetInput, sheetLabel } from '@/components/shared/FormSheet'
 import DateField from '@/components/erp/DateField'
 import { SafetyMeta } from './types'
+import { personLabel } from '@/components/hr/masters/masterUi'
 
 export interface PersonForm {
   person_type: string
@@ -61,7 +62,7 @@ export default function PersonFields({ value, onChange, meta }: { value: PersonF
         <div style={{ flex: '1 1 240px', maxWidth: 320 }}>
           <label style={label}>Employee <Req /></label>
           <SearchableSelect value={value.user_id} onChange={(v) => set('user_id', v)} placeholder="Pick the employee…"
-            options={meta.employees.map((u) => ({ value: String(u.id), label: `${u.name} (${u.email})` }))} />
+            options={meta.employees.map((u) => ({ value: String(u.id), label: `${personLabel(u.name, u.employee_code)} · ${u.email}` }))} />
         </div>
       ) : (
         <>

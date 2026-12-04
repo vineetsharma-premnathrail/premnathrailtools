@@ -1,6 +1,7 @@
 """Finance side of HR expense claims (PR05 posting).
 
-- GET  /accounts/hr-claims?status=approved|paid      claims with their posting state
+- GET  /accounts/hr-claims?status=approved|paid      old claims with their posting state (claim entry was
+                                                      removed from HR; Finance settles the approved ones)
 - POST /accounts/hr-claims/{id}/post                  (re)post the approval journal   accounts:journal_vouchers:create
 - POST /accounts/hr-claims/{id}/pay                   payment voucher clearing the payable  accounts:payments:create
 
@@ -8,9 +9,9 @@ Registered without the HR module gate: these are Finance screens.
 """
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -47,7 +48,8 @@ def _out(db: Session, c: HrExpenseClaim) -> dict:
             "total_amount": float(c.total_amount or 0), "status": c.status, "cost_center_id": c.cost_center_id,
             "posted_je_id": c.posted_je_id, "posted_je_number": je.entry_number if je else None,
             "payment_voucher_id": c.payment_voucher_id, "payment_voucher_number": pv.payment_number if pv else None,
-            "posting_error": c.posting_error, "paid_on": c.paid_on, "payment_reference": c.payment_reference}
+            "posting_error": c.posting_error, "paid_on": c.paid_on, "payment_reference": c.payment_reference,
+            "claim_date": c.claim_date}
 
 
 def _get(db: Session, claim_id: int) -> HrExpenseClaim:
@@ -58,10 +60,18 @@ def _get(db: Session, claim_id: int) -> HrExpenseClaim:
 
 
 @router.get("")
-async def list_claims(status: str = Query("approved"), db: Session = Depends(get_db), _user: User = Depends(require_view)):
+async def list_claims(status: str = Query("approved"), paid_within_days: int = Query(90, ge=1, le=3650),
+                      db: Session = Depends(get_db), _user: User = Depends(require_view)):
+    """Old (pre-removal) HR expense claims Finance still has to settle.
+
+    approved = approved but not paid yet (all of them); paid = paid in the last
+    ``paid_within_days`` days. Sorted by claim number ascending."""
     if status not in ("approved", "paid"):
-        raise HTTPException(status_code=400, detail="Status must be 'approved' (to pay) or 'paid'.")
-    rows = db.query(HrExpenseClaim).filter(HrExpenseClaim.status == status).order_by(HrExpenseClaim.claim_date.desc()).limit(500).all()
+        raise HTTPException(status_code=400, detail="Status must be 'approved' (waiting for payment) or 'paid'.")
+    q = db.query(HrExpenseClaim).filter(HrExpenseClaim.status == status)
+    if status == "paid":
+        q = q.filter(HrExpenseClaim.paid_on >= today_ist() - timedelta(days=paid_within_days))
+    rows = q.order_by(HrExpenseClaim.claim_no.asc()).limit(500).all()
     return [_out(db, c) for c in rows]
 
 
@@ -90,8 +100,7 @@ async def post_claim(claim_id: int, db: Session = Depends(get_db), user: User = 
 
 
 @router.post("/{claim_id}/pay")
-async def pay_claim(claim_id: int, payload: HrClaimPayPayload, db: Session = Depends(get_db), user: User = Depends(require_pay),
-                    background_tasks: BackgroundTasks = None):
+async def pay_claim(claim_id: int, payload: HrClaimPayPayload, db: Session = Depends(get_db), user: User = Depends(require_pay)):
     c = _get(db, claim_id)
     try:
         pv = svc.pay(db, c, user, bank_account_id=payload.bank_account_id, payment_mode=payload.payment_mode,
@@ -104,14 +113,5 @@ async def pay_claim(claim_id: int, payload: HrClaimPayPayload, db: Session = Dep
     notify_user(db, c.user_id, "Expense claim paid",
                 f"{c.claim_no} for ₹{float(c.total_amount or 0):,.2f} was paid on {c.paid_on:%d-%m-%Y} (voucher {pv.payment_number}).",
                 "hr_expense_paid", entity_type="hr_expense_claim", entity_id=c.id)
-    from app.modules.hr.services import role_events
-    claimant = db.get(User, c.user_id)
-    role_events.fire(
-        db, background_tasks, "claim_paid", title=f"Expense claim paid — {c.claim_no}",
-        message=(f"{claimant.name if claimant else 'An employee'}'s claim {c.claim_no} for ₹{float(c.total_amount or 0):,.2f} "
-                 f"was paid by Finance on {c.paid_on:%d-%m-%Y} (voucher {pv.payment_number})."),
-        entity_type="hr_expense_claim", entity_id=c.id, actor=user,
-        can_open=role_events.employee_opener(db, claimant), skip={c.user_id},
-    )
     db.commit()
     return _out(db, c)

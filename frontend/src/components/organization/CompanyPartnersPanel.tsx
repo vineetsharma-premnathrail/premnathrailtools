@@ -5,7 +5,8 @@ import { organizationApi, usersApi } from '@/lib/api'
 import { extractErrorMessages } from '@/lib/validation'
 import { DirectoryUser } from '@/types'
 import { TEXT, BORDER } from '@/lib/theme'
-import { FormSheet, SheetSection, SheetIcon, SHEET, sheetBtn, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
+import { FormSheet, SheetSection, SheetIcon, SHEET, sheetBtn, sheetLabel, sheetHint, sheetInput } from '@/components/shared/FormSheet'
+import Select from '@/components/shared/Select'
 import TeamMemberPicker from '@/components/rnd/TeamMemberPicker'
 import { secondaryBtnStyle, smallSecondaryBtnStyle, smallDangerBtnStyle, Pill } from '@/components/shared/ui'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
@@ -15,6 +16,30 @@ import { RecordLink, useUserPath } from '@/components/crm/RecordLink'
 type Partner = {
   id: number; name: string; email: string; designation?: string | null; is_active: boolean
   has_signature?: boolean; signature_uploaded_at?: string | null
+  reports_to_id?: number | null
+}
+
+/** Directors in hierarchy order: each top-level Director followed by the ones under them, with their depth. */
+function treeOrder(partners: Partner[]): { p: Partner; depth: number }[] {
+  const ids = new Set(partners.map((p) => p.id))
+  const kids = new Map<number | null, Partner[]>()
+  for (const p of partners) {
+    const parent = p.reports_to_id != null && ids.has(p.reports_to_id) ? p.reports_to_id : null
+    kids.set(parent, [...(kids.get(parent) || []), p])
+  }
+  const out: { p: Partner; depth: number }[] = []
+  const seen = new Set<number>()
+  const walk = (parent: number | null, depth: number) => {
+    for (const p of kids.get(parent) || []) {
+      if (seen.has(p.id)) continue
+      seen.add(p.id)
+      out.push({ p, depth })
+      walk(p.id, depth + 1)
+    }
+  }
+  walk(null, 0)
+  for (const p of partners) if (!seen.has(p.id)) out.push({ p, depth: 0 })
+  return out
 }
 
 /**
@@ -181,6 +206,28 @@ export default function CompanyPartnersPanel({ sectionStyle }: { sectionStyle: R
     }
   }
 
+  // Director hierarchy popup: one "Reports to" per Director.
+  const [hierOpen, setHierOpen] = useState(false)
+  const [hierDraft, setHierDraft] = useState<Record<number, number | null>>({})
+  const openHierarchy = () => {
+    setError('')
+    setHierDraft(Object.fromEntries(partners.map((p) => [p.id, p.reports_to_id ?? null])))
+    setHierOpen(true)
+  }
+  const saveHierarchy = async () => {
+    setSaving(true)
+    setError('')
+    try {
+      setPartners(await organizationApi.setDirectorHierarchy(partners.map((p) => ({ user_id: p.id, reports_to_id: hierDraft[p.id] ?? null }))))
+      setHierOpen(false)
+    } catch (err) {
+      setError(extractErrorMessages(err, 'Could not save the Director hierarchy.').join(' '))
+    } finally {
+      setSaving(false)
+    }
+  }
+  const nameOf = (id: number | null | undefined) => partners.find((x) => x.id === id)?.name
+
   const save = async () => {
     setSaving(true)
     setError('')
@@ -199,7 +246,12 @@ export default function CompanyPartnersPanel({ sectionStyle }: { sectionStyle: R
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 6, flexWrap: 'wrap' }}>
         <h2 style={{ fontSize: 12, fontWeight: 700, color: TEXT.muted, textTransform: 'uppercase', margin: 0 }}>Directors</h2>
         {canEdit && (
-          <button type="button" data-tour="org-info-partners-manage" onClick={startEdit} style={secondaryBtnStyle}>{partners.length ? 'Manage directors' : '+ Add directors'}</button>
+          <span style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {partners.length > 1 && (
+              <button type="button" data-tour="org-info-partners-hierarchy" onClick={openHierarchy} style={secondaryBtnStyle}>Set hierarchy</button>
+            )}
+            <button type="button" data-tour="org-info-partners-manage" onClick={startEdit} style={secondaryBtnStyle}>{partners.length ? 'Manage directors' : '+ Add directors'}</button>
+          </span>
         )}
       </div>
       <p style={{ fontSize: 12.5, color: TEXT.secondary, margin: '0 0 14px', lineHeight: 1.5 }}>
@@ -227,7 +279,36 @@ export default function CompanyPartnersPanel({ sectionStyle }: { sectionStyle: R
         onCancel={() => setStampRemoving(false)}
       />
 
-      {error && !editing && <p style={{ fontSize: 12.5, color: '#b91c1c', margin: '0 0 10px' }}>{error}</p>}
+      {hierOpen && (
+        <FormSheet width={580} tour="org-info-partners-hierarchy-form" icon="users" title="Director hierarchy" subtitle="Who each Director reports to. Shown here and on the HR org chart." onClose={() => setHierOpen(false)} busy={saving}
+          footer={<>
+            <button type="button" onClick={() => setHierOpen(false)} disabled={saving} style={sheetBtn('secondary', SHEET.INK, saving)}>Cancel</button>
+            <button type="button" onClick={saveHierarchy} disabled={saving} style={sheetBtn('primary', SHEET.BLUE, saving)}><SheetIcon name="check" size={16} />{saving ? 'Saving…' : 'Save hierarchy'}</button>
+          </>}>
+          <div style={{ padding: '20px 24px' }}>
+            {error && (
+              <div style={{ padding: '10px 14px', marginBottom: 16, borderRadius: 10, background: 'rgba(220,38,38,0.08)', border: '1px solid rgba(220,38,38,0.2)', color: '#b91c1c', fontSize: 13 }}>{error}</div>
+            )}
+            <SheetSection icon="users" title="Reports to">
+              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(140px, 1fr) minmax(180px, 1.3fr)', gap: '10px 14px', alignItems: 'center' }}>
+                {partners.map((p) => (
+                  <div key={p.id} style={{ display: 'contents' }}>
+                    <label style={{ ...sheetLabel, margin: 0 }} htmlFor={`dir-rt-${p.id}`}>{p.name}</label>
+                    <Select id={`dir-rt-${p.id}`} style={sheetInput} value={hierDraft[p.id] ?? ''}
+                      onChange={(e) => setHierDraft((d) => ({ ...d, [p.id]: e.target.value ? Number(e.target.value) : null }))}>
+                      <option value="">Top level</option>
+                      {partners.filter((o) => o.id !== p.id).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+                    </Select>
+                  </div>
+                ))}
+              </div>
+              <p style={sheetHint}>Example: set two Directors to report to the Chairman, and leave the Chairman at Top level. This sets the reporting line only. Any one Director can still give the final approval on purchase orders.</p>
+            </SheetSection>
+          </div>
+        </FormSheet>
+      )}
+
+      {error && !editing && !hierOpen && <p style={{ fontSize: 12.5, color: '#b91c1c', margin: '0 0 10px' }}>{error}</p>}
 
       {canEdit && (
         <div data-tour="org-info-company-stamp" style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap', padding: '12px 14px', margin: '0 0 16px', borderRadius: 12, border: `1px solid ${BORDER.normal}`, background: 'rgba(255,255,255,0.55)' }}>
@@ -283,9 +364,11 @@ export default function CompanyPartnersPanel({ sectionStyle }: { sectionStyle: R
         <p style={{ fontSize: 13, color: TEXT.muted }}>No directors set yet{canEdit ? ' — use “+ Add directors” to pick them from the user list.' : '.'}</p>
       ) : (
         <div style={{ borderTop: `1px solid ${BORDER.normal}` }}>
-          {partners.map((p) => (
-            <div key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 0', borderBottom: `1px solid ${BORDER.normal}`, flexWrap: 'wrap', minHeight: 44 }}>
+          {treeOrder(partners).map(({ p, depth }) => (
+            <div key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 0', paddingLeft: depth * 24, borderBottom: `1px solid ${BORDER.normal}`, flexWrap: 'wrap', minHeight: 44 }}>
+              {depth > 0 && <span aria-hidden style={{ color: TEXT.muted, fontSize: 13 }}>↳</span>}
               <span style={{ fontSize: 13.5, fontWeight: 600, color: TEXT.heading }}><RecordLink href={userPath(p)} style={{ color: TEXT.heading }} title="Open the user">{p.name}</RecordLink></span>
+              {depth > 0 && nameOf(p.reports_to_id) && <span style={{ fontSize: 12, color: TEXT.muted }}>reports to {nameOf(p.reports_to_id)}</span>}
               {!p.is_active && <Pill label="Inactive" hex="#b91c1c" />}
               <span style={{ fontSize: 12.5, color: TEXT.secondary }}>{[p.designation, p.email].filter(Boolean).join(' · ')}</span>
               <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }} data-tour="org-info-partner-signature">

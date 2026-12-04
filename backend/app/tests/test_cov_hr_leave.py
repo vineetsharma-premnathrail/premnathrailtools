@@ -130,7 +130,9 @@ def test_allot_carry_forward_capped_at_max(client, db):
     assert bal(db, small, el).opening == Decimal("4")
 
 
-def test_allot_skips_gender_restricted_types(client, db):
+def test_allot_ignores_old_gender_rule(client, db):
+    """2026-12-04: leave types have no rules any more; a legacy gender value
+    no longer keeps anyone from their allotment."""
     hr = make_user(db, "hr.gender@premnathrail.com")
     woman = make_user(db, "she.emp@premnathrail.com")
     man = make_user(db, "he.emp@premnathrail.com")
@@ -140,8 +142,8 @@ def test_allot_skips_gender_restricted_types(client, db):
     r = client.post(f"{L}/balances/allot", json={"year": 2026}, headers=hdr(hr))
     assert r.status_code == 200, r.text
     assert bal(db, woman, ml).allotted == Decimal("182")
-    assert db.query(HrLeaveBalance).filter_by(user_id=man.id).count() == 0
-    assert r.json()["skipped_gender"] == 2  # man + hr (no gender recorded)
+    assert bal(db, man, ml).allotted == Decimal("182")
+    assert r.json()["skipped_gender"] == 0
 
 
 def test_allot_without_active_types_explains(client, db):
@@ -475,14 +477,15 @@ def test_count_leave_days_unit(db):
     assert errs and "before the 'from' date" in errs[0]
 
 
-def test_leave_type_rules_document_and_max_stretch(client, db, org):
+def test_old_leave_type_rules_no_longer_block(client, db, org):
+    """2026-12-04: document-after / max-stretch values left on a type from
+    before no longer block a request (a document is always optional)."""
     emp = org["emp"]
     sl = make_leave_type(db, "SL", "Sick Leave", 12, requires_document_after_days=2, max_consecutive_days=3)
     make_balance(db, emp, sl, allotted=12)
-    r = apply(client, emp, sl, date(2026, 11, 2), date(2026, 11, 5))  # 4 days
-    detail = r.json()["detail"]
-    assert r.status_code == 400
-    assert "at most 3 days" in detail and "supporting document" in detail
+    r = apply(client, emp, sl, date(2026, 11, 2), date(2026, 11, 5))  # 4 days, no document
+    assert r.status_code == 200, r.text
+    assert Decimal(str(r.json()["days"])) == Decimal("4")
 
 
 # ─────────────────────────── access split ───────────────────────────

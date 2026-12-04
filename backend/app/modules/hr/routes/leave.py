@@ -41,11 +41,13 @@ from app.modules.hr.services import role_events
 from app.modules.hr.services.access import (
     can_decide, can_hr, ensure_can_decide, ensure_self_or_hr, is_hr_for, require_hr_tab, require_me_view,
 )
+from app.modules.hr.services.admin_common import work_id_user_ids
 from app.modules.hr.services.calendar import CalendarCache, today_ist
 from app.modules.hr.services.leave import (
     ZERO,
     allot_year,
     apply_leave_to_attendance,
+    ensure_paid_leave,
     evaluate_application,
     fmt_date,
     fmt_days,
@@ -87,31 +89,22 @@ async def list_leave_types(
     # (router-level require_hr_module) is enough to read active types.
     user: User = Depends(get_current_user),
 ):
+    # The company's one leave type (owner, 2026-12-04): made on first use, no migration.
+    ensure_paid_leave(db)
+    db.commit()
     q = db.query(HrLeaveType)
     if not (include_inactive and is_hr_for(user, ("leave", "masters"))):
         q = q.filter(HrLeaveType.is_active.is_(True))
     return q.order_by(HrLeaveType.sort_order.asc(), HrLeaveType.name.asc()).all()
 
 
-def _check_type_rules(lt: HrLeaveType) -> None:
-    if lt.carry_forward and Decimal(lt.max_carry_forward or 0) <= 0:
-        raise HTTPException(
-            status_code=400,
-            detail=f"{lt.name} is set to carry forward but the carry-forward cap is 0. Enter the most days that may carry into next year, or turn carry forward off.",
-        )
-    if not lt.is_paid and Decimal(lt.annual_quota or 0) > 0:
-        raise HTTPException(
-            status_code=400,
-            detail=f"{lt.name} is unpaid, so it has no balance to allot. Set the annual quota to 0 or mark it as paid.",
-        )
-
-
+# Leave types are always paid and carry no per-type rules (owner, 2026-12-04):
+# the schemas accept code, name, annual quota, half days, order and active only.
 @router.post("/types", response_model=HrLeaveTypeResponse)
 async def create_leave_type(payload: HrLeaveTypeCreate, db: Session = Depends(get_db), _user: User = Depends(require_hr_masters_create)):
     if db.query(HrLeaveType).filter(HrLeaveType.code == payload.code).first():
         raise HTTPException(status_code=409, detail=f"Leave type code '{payload.code}' is already used. Pick a different code.")
-    lt = HrLeaveType(**payload.model_dump())
-    _check_type_rules(lt)
+    lt = HrLeaveType(**payload.model_dump(), is_paid=True)
     db.add(lt)
     db.commit()
     db.refresh(lt)
@@ -128,10 +121,10 @@ async def update_leave_type(type_id: int, payload: HrLeaveTypeUpdate, db: Sessio
         if db.query(HrLeaveType).filter(HrLeaveType.code == data["code"], HrLeaveType.id != lt.id).first():
             raise HTTPException(status_code=409, detail=f"Leave type code '{data['code']}' is already used. Pick a different code.")
     for k, v in data.items():
-        if k in ("code", "name", "annual_quota", "is_paid", "carry_forward", "max_carry_forward", "allow_half_day", "is_active", "sort_order") and v is None:
+        if v is None:
             continue
         setattr(lt, k, v)
-    _check_type_rules(lt)
+    lt.is_paid = True
     db.commit()
     db.refresh(lt)
     return lt
@@ -197,7 +190,9 @@ async def list_balances(
         q = q.filter(HrLeaveBalance.leave_type_id == leave_type_id)
     if search and search.strip():
         term = f"%{like_escape(search.strip())}%"
-        q = q.join(User, User.id == HrLeaveBalance.user_id).filter(or_(User.name.ilike(term, escape="\\"), User.email.ilike(term, escape="\\")))
+        q = q.join(User, User.id == HrLeaveBalance.user_id).filter(or_(
+            User.name.ilike(term, escape="\\"), User.email.ilike(term, escape="\\"), User.id.in_(work_id_user_ids(db, term)),
+        ))
     rows = q.all()
     res = _balance_responses(db, rows)
     res.sort(key=lambda r: ((r.user_name or "").lower(), r.leave_type_code or ""))
@@ -401,7 +396,8 @@ async def list_requests(
     if search and search.strip():
         term = f"%{like_escape(search.strip())}%"
         q = q.join(User, User.id == HrLeaveRequest.user_id).filter(
-            or_(User.name.ilike(term, escape="\\"), User.email.ilike(term, escape="\\"), HrLeaveRequest.request_no.ilike(term, escape="\\"))
+            or_(User.name.ilike(term, escape="\\"), User.email.ilike(term, escape="\\"), HrLeaveRequest.request_no.ilike(term, escape="\\"),
+                User.id.in_(work_id_user_ids(db, term)))
         )
     rows = q.order_by(HrLeaveRequest.from_date.desc(), HrLeaveRequest.id.desc()).limit(limit).all()
     return _request_responses(db, rows, user)
@@ -603,7 +599,7 @@ def _approve_pending(db: Session, req: HrLeaveRequest, user: User, remarks: str 
                 status_code=400,
                 detail=(
                     f"{applicant.name}'s {lt.name} balance is now {fmt_days(bal.available)} but this leave needs "
-                    f"{fmt_days(ev.days)}. Reject it and ask them to re-apply for fewer days (or as Leave Without Pay), "
+                    f"{fmt_days(ev.days)}. Reject it and ask them to re-apply for fewer days, "
                     "or ask HR to adjust the balance first."
                 ),
             )

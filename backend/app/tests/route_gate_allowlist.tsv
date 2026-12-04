@@ -265,3 +265,7 @@ GET	/api/v1/typing-assist/similar	OK-INTERNAL	service.ensure_kind_allowed: same 
 GET	/api/v1/typing-assist/vocabulary	OK-INTERNAL	service adds each source only when caller may view that module (tab View + data scope)
 GET	/api/v1/users/directory	OK-INTERNAL	deliberate employee directory for pickers: id, name, email, department, designation, plant, manager flags only (no phone, roles, permissions); active users only
 GET	/health	PUBLIC	health check / root, no data
+GET	/api/v1/approvals/returned	SELF-SERVICE	engine.returned_to_me: caller's own requests returned for changes
+GET	/api/v1/p2p/purchase-orders/to-send-to-vendor	SELF-SERVICE	only POs whose purchaser is the caller (po_terms.po_buyer_id == user.id); numbers/vendor only, no prices
+POST	/api/v1/p2p/rfqs/mail-preview	OK-INTERNAL	_p2p_tab('rfq','create') + ensure_pr_in_scope; nothing saved or sent
+POST	/api/v1/p2p/rfqs/{rfq_id}/admin-revert-awards	OK-INTERNAL	_p2p_tab('rfq','view') + data scope; rfq_reopen.admin_revert_awards refuses anyone but a portal admin (is_admin_user)

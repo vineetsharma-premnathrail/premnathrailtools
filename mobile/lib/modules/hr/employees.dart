@@ -163,7 +163,7 @@ class _EmployeesPageState extends State<EmployeesPage> {
   Json? _lookups;
   Json? _stats;
   int? _dept, _desig, _branch;
-  String? _status, _type, _worker, _profile;
+  String? _status, _type, _worker;
   String _account = 'active';
   int _rev = 0;
 
@@ -181,7 +181,7 @@ class _EmployeesPageState extends State<EmployeesPage> {
 
   void _clear() => setState(() {
         _dept = _desig = _branch = null;
-        _status = _type = _worker = _profile = null;
+        _status = _type = _worker = null;
         _account = 'active';
       });
 
@@ -195,10 +195,10 @@ class _EmployeesPageState extends State<EmployeesPage> {
 
   @override
   Widget build(BuildContext context) {
-    final filters = _dept != null || _desig != null || _branch != null || _status != null || _type != null || _worker != null || _profile != null || _account != 'active';
+    final filters = _dept != null || _desig != null || _branch != null || _status != null || _type != null || _worker != null || _account != 'active';
     final s = _stats;
     return ApiListView(
-      key: ValueKey('emp_${_dept}_${_desig}_${_branch}_${_status}_${_type}_${_worker}_${_profile}_${_account}_$_rev'),
+      key: ValueKey('emp_${_dept}_${_desig}_${_branch}_${_status}_${_type}_${_worker}_${_account}_$_rev'),
       paged: true,
       pageSize: 50,
       searchHint: 'Search name, email or employee code…',
@@ -206,7 +206,7 @@ class _EmployeesPageState extends State<EmployeesPage> {
         final d = mapOf(await Api.get('/hr/employees', query: {
           'page': page, 'page_size': 50, 'sort': 'name', 'order': 'asc', 'user_status': _account, 'search': q,
           'department_id': _dept, 'branch_id': _branch, 'designation_id': _desig, 'employment_status': _status,
-          'employment_type': _type, 'worker_type': _worker, if (_profile != null) 'has_profile': _profile == 'yes',
+          'employment_type': _type, 'worker_type': _worker, 'has_profile': true,
         }));
         if (page == 1 && mounted) setState(() => _stats = d);
         return ApiPage.from(d);
@@ -214,7 +214,7 @@ class _EmployeesPageState extends State<EmployeesPage> {
       emptyText: filters ? 'Nobody matches these filters.' : 'No employees found. People appear here once they sign in to the portal or an admin runs "Sync Azure Users".',
       header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         PageHeader('Employees',
-            subtitle: 'Every portal user with their HR profile, plus workshop and contract staff who have no portal login. Open someone to view or edit their record.',
+            subtitle: 'Every HR employee record. Open someone to view or edit their record.',
             actions: [
               if (Perm.can('hr', 'employees', 'create'))
                 headerButton('Add Employee', () async {
@@ -225,11 +225,7 @@ class _EmployeesPageState extends State<EmployeesPage> {
         padded(Align(alignment: Alignment.centerLeft, child: headerButton('View Org Chart', widget.openOrgChart, primary: false))),
         if (s != null)
           TileGrid([
-            StatTile(label: 'Active people', value: numTxt(s['total_users']), onTap: _clear),
-            StatTile(label: 'With HR profile', value: numTxt(s['with_profile']), color: hexColor('#16A34A'), selected: _profile == 'yes',
-                onTap: () => setState(() => _profile = 'yes')),
-            StatTile(label: 'Profile missing', value: numTxt(s['without_profile']), color: toNum(s['without_profile']) > 0 ? hexColor('#EA580C') : null,
-                selected: _profile == 'no', onTap: () => setState(() => _profile = 'no')),
+            StatTile(label: 'Employees', value: numTxt(s['with_profile']), onTap: _clear),
           ]),
         ExpansionTile(
           title: Text(filters ? 'Filters (on)' : 'Filters', style: const TextStyle(fontWeight: FontWeight.w600)),
@@ -242,9 +238,7 @@ class _EmployeesPageState extends State<EmployeesPage> {
               AppSelect<int>(label: 'All plants', value: _branch, options: _lk('branches'), onChanged: (o) => setState(() => _branch = o?.value)),
               AppSelect<String>(label: 'Any status', value: _status, options: optionsOf(employmentStatusLabels), onChanged: (o) => setState(() => _status = o?.value)),
               AppSelect<String>(label: 'Any type', value: _type, options: optionsOf(employmentTypeLabels), onChanged: (o) => setState(() => _type = o?.value)),
-              AppSelect<String>(label: 'Any worker type', value: _worker, options: optionsOf(workerTypeLabels), onChanged: (o) => setState(() => _worker = o?.value)),
-              AppSelect<String>(label: 'Profile: any', value: _profile, options: const [Option('yes', 'Has HR profile'), Option('no', 'Profile missing')],
-                  onChanged: (o) => setState(() => _profile = o?.value)),
+              AppSelect<String>(label: 'Any worker type', value: _worker, options: optionsOf({for (final e in workerTypeLabels.entries) if (e.key != 'contract') e.key: e.value}), onChanged: (o) => setState(() => _worker = o?.value)),
               AppSelect<String>(label: 'Accounts', value: _account, clearable: false,
                   options: const [Option('active', 'Active accounts'), Option('inactive', 'Deactivated accounts'), Option('all', 'All accounts')],
                   onChanged: (o) => setState(() => _account = o?.value ?? 'active')),

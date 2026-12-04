@@ -18,6 +18,7 @@ import { FormSheet, SheetColumns, SheetSection, SheetIcon, Req, SHEET, sheetBtn,
 import { AddMoreButton, RemoveValueButton, ValueRow, canAddMore } from '@/components/shared/MoreValuesButtons'
 import { useCan } from '@/lib/permissions'
 import { VendorContact } from '@/types'
+import { INDIA_STATES, INDIA_CITIES_BY_STATE, GST_STATE_BY_CODE, PAN_RE } from '@/lib/indiaPlaces'
 
 // Several contact people, each with several phones and emails (owner, 2026-12-01). The first is the main contact
 // (RFQ / PO mails use its first email). Each contact keeps at least one phone box and one email box.
@@ -34,7 +35,7 @@ const contactsFromVendor = (v?: ProcurementVendor): ContactForm[] => {
 type PendingDoc = { key: number; docType: string; file: File }
 const DOC_ACCEPT = '.pdf,.jpg,.jpeg,.png,.docx,.xlsx'
 
-type FieldKey = 'name' | 'address' | 'city' | 'state' | 'pin_code' | 'gstin' | 'website'
+type FieldKey = 'name' | 'address' | 'city' | 'state' | 'pin_code' | 'gstin' | 'pan' | 'website'
 const FIELDS: { key: FieldKey; label: string; flex: string; max: number }[] = [
   { key: 'name', label: 'Company name', flex: '1 1 100%', max: 520 },
   { key: 'address', label: 'Address', flex: '1 1 100%', max: 640 },
@@ -42,8 +43,10 @@ const FIELDS: { key: FieldKey; label: string; flex: string; max: number }[] = [
   { key: 'state', label: 'State', flex: '0 1 150px', max: 220 },
   { key: 'pin_code', label: 'PIN', flex: '0 1 100px', max: 120 },
   { key: 'gstin', label: 'GSTIN', flex: '0 1 200px', max: 220 },
+  { key: 'pan', label: 'PAN', flex: '0 1 150px', max: 180 },
   { key: 'website', label: 'Website', flex: '1 1 220px', max: 300 },
 ]
+const STATE_OPTS = INDIA_STATES.map((s) => ({ value: s, label: s }))
 
 const STATUS_OPTS = [{ value: 'active', label: 'Active' }, { value: 'inactive', label: 'Inactive' }, { value: 'blocked', label: 'Blocked' }]
 const MSME_CAT_OPTS = [{ value: '', label: 'Not an MSME' }, { value: 'micro', label: 'Micro' }, { value: 'small', label: 'Small' }, { value: 'medium', label: 'Medium' }]
@@ -115,6 +118,29 @@ export default function VendorFormDialog({ vendor, onClose, onSaved }: {
   useEscapeKey(true, close)
   const set = (k: string, v: string) => setForm((s) => ({ ...s, [k]: v }))
   const isMsme = !!form.msme_category
+  // GSTIN carries the PAN (characters 3-12) and the state (first 2 digits): fill them when they are blank
+  // or still hold the value an earlier GSTIN filled in.
+  const setGstin = (raw: string) => setForm((s) => {
+    const g = raw.toUpperCase().replace(/\s/g, '')
+    const next: Record<string, string> = { ...s, gstin: g }
+    const oldPan = s.gstin.length === 15 ? s.gstin.slice(2, 12) : ''
+    const oldState = GST_STATE_BY_CODE[s.gstin.slice(0, 2)] || ''
+    if (g.length === 15) {
+      if (!s.pan || s.pan === oldPan) next.pan = g.slice(2, 12)
+      const st = GST_STATE_BY_CODE[g.slice(0, 2)]
+      if (st && (!s.state || s.state === oldState)) {
+        next.state = st
+        if (s.state !== st && s.city && !(INDIA_CITIES_BY_STATE[st] || []).includes(s.city)) next.city = ''
+      }
+    }
+    return next
+  })
+  const setState = (st: string) => setForm((s) => ({
+    ...s, state: st, city: s.city && (INDIA_CITIES_BY_STATE[st] || []).includes(s.city) ? s.city : (st === s.state ? s.city : ''),
+  }))
+  const stateOpts = form.state && !INDIA_STATES.includes(form.state) ? [{ value: form.state, label: form.state }, ...STATE_OPTS] : STATE_OPTS
+  const cityOpts = [...new Set([...(form.city ? [form.city] : []), ...(INDIA_CITIES_BY_STATE[form.state] || []).slice().sort((a, b) => a.localeCompare(b))])]
+    .map((c) => ({ value: c, label: c }))
   const textField = (key: FieldKey, label: string) => (
     <div key={key} style={{ minWidth: 0 }}>
       <label style={sheetLabel}>{label}</label>
@@ -132,6 +158,11 @@ export default function VendorFormDialog({ vendor, onClose, onSaved }: {
       if (bad) { setError(`${who}, email '${bad.trim()}': ${VALIDATION_MESSAGES.email}`); return }
     }
     if (form.gstin.trim() && form.gstin.trim().length !== 15) { setError(`GSTIN: ${VALIDATION_MESSAGES.gst}`); return }
+    const pan = form.pan.trim().toUpperCase()
+    if (pan && !PAN_RE.test(pan)) { setError(`PAN '${pan}' is not valid — a PAN is 10 characters: 5 letters, 4 digits, 1 letter (e.g. AAACP1234C).`); return }
+    if (pan && form.gstin.trim().length === 15 && form.gstin.trim().toUpperCase().slice(2, 12) !== pan) {
+      setError(`PAN ${pan} does not match the GSTIN — characters 3 to 12 of GSTIN ${form.gstin.trim().toUpperCase()} are ${form.gstin.trim().toUpperCase().slice(2, 12)}. Correct the PAN or the GSTIN.`); return
+    }
     if (form.pin_code.trim() && !isValidPinCode(form.pin_code)) { setError(`PIN: ${VALIDATION_MESSAGES.pin}`); return }
     if (form.msme_category && form.payment_days.trim() !== '' && Number(form.payment_days) > 45) { setError('MSME vendors must be paid within 45 days — enter 45 or less.'); return }
     // Required for a new vendor; an older vendor with nothing recorded can be edited without it.
@@ -193,9 +224,18 @@ export default function VendorFormDialog({ vendor, onClose, onSaved }: {
               </div>
               <VendorReferralSection bare value={referral} onChange={setReferral} required={!vendor || !!vendor.referral_type} tour="vendor-form-referred-by"
                 current={vendor?.referred_by_user_id ? { id: vendor.referred_by_user_id, name: vendor.referred_by_user_name || 'Former employee' } : null} />
-              {textField('gstin', 'GSTIN')}
+              <div style={{ minWidth: 0 }}>
+                <label style={sheetLabel}>GSTIN</label>
+                <input value={form.gstin} maxLength={15} placeholder="15 characters" onChange={(e) => setGstin(e.target.value)} aria-label="GSTIN" style={sheetInput} />
+              </div>
+              <div style={{ minWidth: 0 }} data-tour="vendor-form-pan">
+                <label style={sheetLabel}>PAN</label>
+                <input value={form.pan} maxLength={10} placeholder="AAACP1234C" aria-label="PAN"
+                  onChange={(e) => set('pan', e.target.value.toUpperCase().replace(/\s/g, ''))} style={sheetInput} />
+              </div>
               {textField('website', 'Website')}
             </div>
+            <p style={sheetHint}>Typing the GSTIN fills the PAN and the State automatically.</p>
           </SheetSection>
           <SheetSection icon="contact" title="Contact persons">
             {contacts.map((c, i) => (
@@ -239,8 +279,15 @@ export default function VendorFormDialog({ vendor, onClose, onSaved }: {
           <SheetSection icon="location" title="Address">
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12 }}>
               <div style={{ gridColumn: '1 / -1' }}>{textField('address', 'Address')}</div>
-              {textField('city', 'City')}
-              {textField('state', 'State')}
+              <div style={{ minWidth: 0 }} data-tour="vendor-form-state">
+                <label style={sheetLabel}>State</label>
+                <SearchableSelect value={form.state} onChange={setState} options={stateOpts} placeholder="Pick state" ariaLabel="State" />
+              </div>
+              <div style={{ minWidth: 0 }} data-tour="vendor-form-city">
+                <label style={sheetLabel}>City</label>
+                <SearchableSelect value={form.city} onChange={(v: string) => set('city', v)} onKeepTyped={(t) => set('city', t)} typeIn
+                  options={cityOpts} disabled={!form.state} placeholder={form.state ? 'Pick or type city' : 'Pick state first'} ariaLabel="City" />
+              </div>
               {textField('pin_code', 'PIN')}
             </div>
           </SheetSection>

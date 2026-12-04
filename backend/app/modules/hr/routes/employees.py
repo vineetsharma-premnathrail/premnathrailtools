@@ -31,6 +31,7 @@ from app.modules.hr.schemas.employee_profile import (
     HrEmployeeListResponse, HrDirectoryEntry, HrOrgChartResponse, HrWorkerCreate, HrWorkerUpdate,
 )
 from app.modules.hr.services import employees as svc
+from app.modules.hr.services import induction_certificate as induction_cert  # also registers its Word document
 from app.modules.hr.services.approvals import (
     employee_scope_filter, ensure_employee_in_scope, ensure_worker_in_scope, worker_scope_filter,
 )
@@ -57,7 +58,7 @@ require_org_chart = require_hr_tab(("org_chart", "me"))
 # Feature gates inside the employee record (core/features/hr.py): the
 # statutory IDs are the sensitive switch, the rest of the PII is the
 # "personal" section, HR remarks their own section.
-STATUTORY_FIELDS = ("pan_number", "aadhaar_last4", "uan_number", "esic_number")
+STATUTORY_FIELDS = ("pan_number", "aadhaar_number", "aadhaar_last4", "uan_number", "esic_number")
 PERSONAL_FIELDS = tuple(f for f in PII_FIELDS if f not in STATUTORY_FIELDS)
 _FEATURE_FIELDS = (("personal", PERSONAL_FIELDS), ("statutory_ids", STATUTORY_FIELDS), ("hr_notes", ("notes",)))
 
@@ -104,7 +105,9 @@ def _drop_ungranted(viewer: User, payload, creating: bool) -> None:
 
 # Documents with confidentiality HR_ONLY_CONFIDENTIALITY (services/access.py)
 # are visible to HR only — never listed on the employee's own My HR page.
-MAX_DOCUMENT_BYTES = 25 * 1024 * 1024
+MAX_DOCUMENT_BYTES = 100 * 1024 * 1024  # owner, 2026-12-04 (was 25 MB)
+# Papers from an employee's past employers: need the company name, period optional.
+PREVIOUS_EMPLOYMENT_TYPE = "Previous Employment"
 
 
 def _get_user_or_404(db: Session, user_id: int) -> User:
@@ -193,6 +196,7 @@ async def _store_document(
     folder_owner: str, document_type: str | None, document_name: str | None, document_number: str | None,
     issue_date: date | None, expiry_date: date | None, issuing_authority: str | None, confidentiality: str | None,
     tags: str | None, remarks: str | None, checklist_key: str | None,
+    previous_company: str | None = None, period_from: date | None = None, period_to: date | None = None,
 ) -> UserDocument:
     """Validate, upload to SharePoint and record one employee document — for a
     portal account (user_id) or an HR record without one (profile_id). With a
@@ -217,7 +221,17 @@ async def _store_document(
             detail=f"Expiry date ({expiry_date.strftime('%d-%m-%Y')}) is before the issue date ({issue_date.strftime('%d-%m-%Y')}). Check both dates.",
         )
     if file.size is not None and file.size > MAX_DOCUMENT_BYTES:
-        raise HTTPException(status_code=413, detail=f"'{file.filename}' is {file.size / 1024 / 1024:.1f} MB; the limit is 25 MB. Compress or split the file and upload again.")
+        raise HTTPException(status_code=413, detail=f"'{file.filename}' is {file.size / 1024 / 1024:.1f} MB; the limit is 100 MB. Compress or split the file and upload again.")
+    previous_company = (previous_company or "").strip() or None
+    if document_type.strip() == PREVIOUS_EMPLOYMENT_TYPE:
+        if not previous_company:
+            raise HTTPException(status_code=422, detail="Enter the previous company's name — the employer that issued this document "
+                                                        "(e.g. 'ABC Engineering Pvt Ltd').")
+        if period_from and period_to and period_to < period_from:
+            raise HTTPException(status_code=422, detail=f"Period 'To' ({period_to.strftime('%d-%m-%Y')}) is before 'From' "
+                                                        f"({period_from.strftime('%d-%m-%Y')}). Check both dates.")
+    else:  # company / period only describe previous-employment papers
+        previous_company, period_from, period_to = None, None, None
     _require_sharepoint()
 
     tag_list = [t.strip() for t in tags.split(",") if t.strip()] if tags else None
@@ -233,6 +247,9 @@ async def _store_document(
         issue_date=issue_date,
         expiry_date=expiry_date,
         issuing_authority=(issuing_authority or "").strip() or None,
+        previous_company=previous_company,
+        period_from=period_from,
+        period_to=period_to,
         filename=file.filename or "document",
         content_type=file.content_type,
         confidentiality=confidentiality or None,
@@ -260,7 +277,8 @@ async def _store_document(
         summary=f"Uploaded {document.document_type} '{document.document_name}' for {owner_name}",
         new_value={"user_id": user_id, "hr_profile_id": profile_id, "document_type": document.document_type,
                    "document_name": document.document_name, "checklist_key": checklist_key,
-                   "expiry_date": expiry_date, "confidentiality": document.confidentiality},
+                   "expiry_date": expiry_date, "confidentiality": document.confidentiality,
+                   "previous_company": previous_company, "period_from": period_from, "period_to": period_to},
         user_id=user.id,
     )
     db.commit()
@@ -274,6 +292,7 @@ async def _store_document(
 async def list_employees(
     search: str | None = Query(None, description="Name, email or employee code"),
     department_id: int | None = Query(None),
+    department_name: str | None = Query(None, max_length=120, description="Department name, matched in every plant"),
     branch_id: int | None = Query(None),
     designation_id: int | None = Query(None),
     employment_status: str | None = Query(None),
@@ -308,7 +327,7 @@ async def list_employees(
         employment_status=employment_status, employment_type=employment_type, has_profile=has_profile,
         user_status=user_status, manager_id=manager_id, sort=sort, order="desc" if order == "desc" else "asc",
         page=page, page_size=page_size, scope=employee_scope_filter(db, _user),
-        worker_scope=worker_scope_filter(db, _user), worker_type=worker_type,
+        worker_scope=worker_scope_filter(db, _user), worker_type=worker_type, department_name=department_name,
     )
     return HrEmployeeListResponse(
         items=items, total=total, page=page, page_size=page_size,
@@ -336,17 +355,46 @@ async def update_my_profile(payload: HrEmployeeSelfUpdate, db: Session = Depends
         raise HTTPException(status_code=403, detail=f"You can't change {', '.join(sorted(extra))} yourself. Ask HR to update it.")
     profile = svc.get_profile(db, user.id)
     if profile is None:
-        # Self-created profile: HR hasn't taken ownership of the org fields
-        # yet, so leave Azure sync in charge of them (org_fields_locked=False).
-        profile = HrEmployeeProfile(user_id=user.id, employment_status="active", org_fields_locked=False, created_by_id=user.id)
-        svc.prefill_new_profile(db, user, profile)
-        db.add(profile)
+        # A portal account is not an HR record (owner, 2026-12-04): HR creates the record, it is never self-created.
+        raise HTTPException(status_code=404, detail="You have no HR employee record yet. HR creates it under HR > Employees; ask HR.")
     for k, v in data.items():
         setattr(profile, k, v)
     profile.updated_by_id = user.id
     db.commit()
     db.refresh(profile)
     return svc.build_profile_response(db, user, profile, include_hr_fields=False)
+
+
+async def _replace_document(db: Session, user: User, old: UserDocument, file: UploadFile, *, owner_name: str,
+                            user_id: int | None, profile_id: int | None, folder_owner: str, remarks: str | None) -> UserDocument:
+    """HR swaps the file of any document (whoever uploaded it): the new file keeps the old one's type and
+    checklist key and starts again as Awaiting verification; the old file and row are removed. Audited."""
+    new = await _store_document(
+        db, user, file, owner_name=owner_name, user_id=user_id, profile_id=profile_id, folder_owner=folder_owner,
+        document_type=old.document_type, document_name=old.document_name, document_number=None, issue_date=None,
+        expiry_date=None, issuing_authority=None, confidentiality=old.confidentiality, tags=None,
+        remarks=remarks if remarks is not None else old.remarks, checklist_key=old.checklist_key,
+        previous_company=old.previous_company, period_from=old.period_from, period_to=old.period_to,
+    )
+    # Older records shared one folder per employee: only remove the file once nothing else points at it.
+    shared = bool(old.sharepoint_path) and db.query(UserDocument.id).filter(
+        UserDocument.sharepoint_path == old.sharepoint_path, UserDocument.id != old.id).first() is not None
+    if settings.SHAREPOINT_SITE_ID and old.sharepoint_path and not shared:
+        try:
+            await delete_file_from_sharepoint(settings.SHAREPOINT_SITE_ID, old.sharepoint_path)
+        except HTTPException:
+            pass  # file already gone in SharePoint — the record is still replaced
+    record_audit(
+        db, entity_type="user_document", entity_id=new.id, action="replace", module_key="hr",
+        summary=f"Replaced {old.document_type} '{old.filename}' with '{new.filename}' ({owner_name})",
+        old_value={"document_id": old.id, "filename": old.filename, "checklist_key": old.checklist_key,
+                   "verification_status": old.verification_status},
+        new_value={"document_id": new.id, "filename": new.filename}, user_id=user.id,
+    )
+    db.delete(old)
+    db.commit()
+    db.refresh(new)
+    return _with_verifier(db, [new])[0]
 
 
 @router.get("/me/documents", response_model=list[UserDocumentResponse])
@@ -511,6 +559,9 @@ async def upload_worker_document(
     tags: str | None = Form(None),
     remarks: str | None = Form(None),
     checklist_key: str | None = Form(None),
+    previous_company: str | None = Form(None),
+    period_from: date | None = Form(None),
+    period_to: date | None = Form(None),
     db: Session = Depends(get_db),
     user: User = Depends(require_hr),
 ):
@@ -522,7 +573,20 @@ async def upload_worker_document(
         folder_owner=f"record-{profile_id}", document_type=document_type, document_name=document_name,
         document_number=document_number, issue_date=issue_date, expiry_date=expiry_date, issuing_authority=issuing_authority,
         confidentiality=confidentiality, tags=tags, remarks=remarks, checklist_key=checklist_key,
+        previous_company=previous_company, period_from=period_from, period_to=period_to,
     )
+
+
+@router.post("/workers/{profile_id}/documents/{document_id}/replace", response_model=UserDocumentResponse)
+async def replace_worker_document(profile_id: int, document_id: int, file: UploadFile = File(...), remarks: str | None = Form(None),
+                                  db: Session = Depends(get_db), user: User = Depends(require_hr_edit)):
+    """Replace a document's file (HR, any document). The new file is verified again."""
+    ensure_feature_action(user, "hr", "employees", "documents", "create")
+    profile = svc.get_worker(db, profile_id)
+    ensure_worker_in_scope(db, user, profile)
+    old = _worker_document_or_404(db, profile, document_id)
+    return await _replace_document(db, user, old, file, owner_name=profile.full_name or f"record #{profile_id}", user_id=None,
+                                   profile_id=profile_id, folder_owner=f"record-{profile_id}", remarks=remarks)
 
 
 @router.get("/workers/{profile_id}/documents/{document_id}/content")
@@ -584,8 +648,10 @@ async def upsert_employee_profile(
     row; reporting manager and date of joining are written to User."""
     target = _get_user_or_404(db, user_id)
     ensure_employee_in_scope(db, user, target)
-    # Creating the HR profile is 'create' on Employees; changing an existing one is 'edit'.
-    ensure_tab_action(user, "hr", "employees", "create" if svc.get_profile(db, user_id) is None else "edit")
+    if svc.get_profile(db, user_id) is None:
+        # A Microsoft account is never turned into an HR record (owner, 2026-12-04); older linked records stay editable.
+        raise HTTPException(status_code=422, detail=svc.NO_ACCOUNT_LINK)
+    ensure_tab_action(user, "hr", "employees", "edit")
     if target.id == user.id:
         raise HTTPException(
             status_code=403,
@@ -652,6 +718,9 @@ async def upload_employee_document(
     tags: str | None = Form(None),
     remarks: str | None = Form(None),
     checklist_key: str | None = Form(None, description="Joining-document checklist item this file satisfies"),
+    previous_company: str | None = Form(None, description="Document type Previous Employment: the past employer"),
+    period_from: date | None = Form(None),
+    period_to: date | None = Form(None),
     db: Session = Depends(get_db),
     user: User = Depends(require_hr),
 ):
@@ -664,7 +733,23 @@ async def upload_employee_document(
         document_type=document_type, document_name=document_name, document_number=document_number, issue_date=issue_date,
         expiry_date=expiry_date, issuing_authority=issuing_authority, confidentiality=confidentiality, tags=tags,
         remarks=remarks, checklist_key=checklist_key,
+        previous_company=previous_company, period_from=period_from, period_to=period_to,
     )
+
+
+@router.post("/{user_id}/documents/{document_id}/replace", response_model=UserDocumentResponse)
+async def replace_employee_document(user_id: int, document_id: int, file: UploadFile = File(...), remarks: str | None = Form(None),
+                                    db: Session = Depends(get_db), user: User = Depends(require_hr_edit)):
+    """Replace a document's file (HR, any document). The new file is verified again."""
+    ensure_feature_action(user, "hr", "employees", "documents", "create")
+    target = _get_user_or_404(db, user_id)
+    ensure_employee_in_scope(db, user, target)
+    _ensure_not_own_record(user, target, "replace documents")
+    old = db.query(UserDocument).filter(UserDocument.id == document_id, UserDocument.user_id == user_id).first()
+    if not old:
+        raise HTTPException(status_code=404, detail=f"Document #{document_id} isn't on this employee's record. It may have been deleted — refresh the page.")
+    return await _replace_document(db, user, old, file, owner_name=target.name, user_id=user_id, profile_id=None,
+                                   folder_owner=str(user_id), remarks=remarks)
 
 
 @router.get("/{user_id}/documents/{document_id}/content")
@@ -712,3 +797,55 @@ async def delete_employee_document(user_id: int, document_id: int, db: Session =
     db.delete(document)
     db.commit()
     return {"ok": True}
+
+
+# =================================================================== HR: History
+
+@router.get("/profiles/{profile_id}/history")
+async def employee_record_history(profile_id: int, db: Session = Depends(get_db), user: User = Depends(require_hr)):
+    """Every change to one employee record, newest first: record edits
+    (incl. lifecycle completions and imports), lifecycle events and documents.
+    Read from the audit trail; sections the viewer's role hides stay hidden."""
+    from app.modules.hr.services.employee_history import employee_history
+
+    ensure_feature_action(user, "hr", "employees", "history", "view")
+    profile = db.get(HrEmployeeProfile, profile_id)
+    if profile is None:
+        raise HTTPException(status_code=404, detail=f"Employee record #{profile_id} does not exist. It may have been removed — go back to the Employees list and refresh.")
+    if profile.user_id is not None:
+        ensure_employee_in_scope(db, user, _get_user_or_404(db, profile.user_id))
+    else:
+        ensure_worker_in_scope(db, user, profile)
+    hidden = {f for fk, fields in _FEATURE_FIELDS if not can_feature(user, "hr", "employees", fk, "view") for f in fields}
+    return employee_history(db, profile, hidden)
+
+
+# =================================================================== HR: Induction certificate
+
+@router.get("/profiles/{profile_id}/induction-certificate.pdf")
+async def induction_certificate_pdf(profile_id: int, db: Session = Depends(get_db), user: User = Depends(require_hr)):
+    """The company Induction certificate as a PDF — the Word document of record
+    (with its edits) once one was saved, otherwise rendered from the record.
+    The app shows it in its viewer (Preview) and saves the same bytes (Download)."""
+    from app.core.safe_errors import internal_error
+    from app.modules.hr.services.calendar import now_ist
+    from app.modules.quality.reports.render import render_pdf
+
+    ensure_feature_action(user, "hr", "employees", "documents", "export")
+    profile = induction_cert.load_profile(db, profile_id, user)
+    spec = induction_cert.certificate_spec(db, profile)
+
+    def render() -> bytes:
+        try:
+            return render_pdf(spec, f"Generated {now_ist():%d-%m-%Y %H:%M} by {user.name or user.email} from the Premnath Rail portal.")
+        except Exception as e:  # noqa: BLE001 — surface the real reason
+            raise internal_error("Couldn't build the Induction certificate PDF.", e)
+
+    try:
+        from app.modules.main.services import managed_documents
+    except ImportError:  # pragma: no cover
+        managed_documents = None
+    pdf = (await managed_documents.pdf_of_record(db, induction_cert.ENTITY, profile.id, induction_cert.revision(profile), render=render)
+           if managed_documents else render())
+    return Response(content=pdf, media_type="application/pdf",
+                    headers={"Content-Disposition": f'inline; filename="{induction_cert.certificate_filename(profile)}.pdf"'})

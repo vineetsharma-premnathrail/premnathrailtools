@@ -37,7 +37,9 @@ STATUS_ALIASES = {
     "wfh": "work_from_home", "work from home": "work_from_home", "work_from_home": "work_from_home",
 }
 
-SUMMARY_KEYS = ("present", "absent", "half_day", "on_leave", "holiday", "weekly_off", "on_duty", "work_from_home", "unmarked")
+LEAVE_PENDING_LABEL = "Absent (leave pending)"
+
+SUMMARY_KEYS = ("present", "absent","half_day", "on_leave", "holiday", "weekly_off", "on_duty", "work_from_home", "unmarked")
 
 
 def month_bounds(year: int, month: int) -> tuple[date, date]:
@@ -137,6 +139,9 @@ class DayView:
     day_kind: str = "working"
     late_minutes: int | None = None
     marked_by_id: int | None = None  # creator of the stored row (delete = own entries only)
+    # No attendance on a working day but a leave request still waiting for
+    # approval: counted as absent, labelled "Absent (leave pending)".
+    leave_pending: bool = False
 
     def as_dict(self) -> dict:
         return {
@@ -144,6 +149,8 @@ class DayView:
             "check_in": self.check_in, "check_out": self.check_out, "check_in_time": fmt_time(self.check_in),
             "check_out_time": fmt_time(self.check_out), "remarks": self.remarks, "holiday_name": self.holiday_name,
             "day_kind": self.day_kind, "late_minutes": self.late_minutes, "marked_by_id": self.marked_by_id,
+            "leave_pending": self.leave_pending,
+            "status_label": LEAVE_PENDING_LABEL if self.leave_pending else STATUS_LABELS.get(self.status or "", None),
         }
 
 
@@ -161,6 +168,8 @@ def day_view(cache: CalendarCache, ctx: EmployeeContext, d: date, row: HrAttenda
         return DayView(date=d, status="holiday", computed=True, holiday_name=hol_name, day_kind=kind)
     if kind == "weekly_off":
         return DayView(date=d, status="weekly_off", computed=True, day_kind=kind)
+    if d <= today and cache.leave_pending(ctx.user.id, d):
+        return DayView(date=d, status="absent", computed=True, day_kind=kind, leave_pending=True)
     return DayView(date=d, status="unmarked" if d <= today else None, computed=True, day_kind=kind)
 
 

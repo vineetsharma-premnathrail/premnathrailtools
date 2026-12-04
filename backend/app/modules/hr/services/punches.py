@@ -226,11 +226,14 @@ class DayResult:
 
 
 def derive_day(db: Session, cache: CalendarCache, user: User, d: date, rules: PunchRules, trules: TimeRules,
-               actor: User) -> DayResult:
+               actor: User | None) -> DayResult:
     ctx = cache.context(user)
     shift = cache.shift_on(ctx, d)
     w_start, w_end = _window(d, shift)
-    punches = (db.query(HrPunch).filter(HrPunch.user_id == user.id, HrPunch.punched_at >= w_start, HrPunch.punched_at < w_end)
+    # Only verified punches count: a phone punch outside every punch location
+    # waits for the manager ('pending') and a rejected one never counts.
+    punches = (db.query(HrPunch).filter(HrPunch.user_id == user.id, HrPunch.punched_at >= w_start, HrPunch.punched_at < w_end,
+                                        HrPunch.status == "verified")
                .order_by(HrPunch.punched_at.asc()).all())
     res = DayResult(user_id=user.id, date=d, action="none")
     if not punches:
@@ -289,14 +292,15 @@ def derive_day(db: Session, cache: CalendarCache, user: User, d: date, rules: Pu
     row.check_in = ci_t
     row.check_out = co_t
     row.shift_id = shift.id if shift else None
-    row.marked_by_id = actor.id
-    row.remarks = ("Biometric punches" + (": " + " ".join(res.exceptions) if res.exceptions else ""))[:1000]
+    row.marked_by_id = actor.id if actor else None  # None = machine push (services/biometric.py)
+    label = "Phone punches" if all(p.source == "gps" for p in kept) else "Biometric punches"
+    row.remarks = (label + (": " + " ".join(res.exceptions) if res.exceptions else ""))[:1000]
     res.action = "created" if created else "updated"
     res.status = status
     return res
 
 
-def derive_days(db: Session, pairs, actor: User) -> list[DayResult]:
+def derive_days(db: Session, pairs, actor: User | None) -> list[DayResult]:
     cache = CalendarCache(db)
     rules, trules = PunchRules.load(db), TimeRules.load(db)
     users: dict[int, User] = {}

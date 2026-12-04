@@ -38,9 +38,9 @@ const config: TourConfig = {
     {
       target: 'hr-lc-search',
       title: 'Search',
-      purpose: 'Finds events by event number, employee name, employee code or candidate name.',
-      whatToEnter: 'Any part of the number or name. The list refreshes a moment after you stop typing.',
-      validExample: 'LC-2026-0012 or "verma"',
+      purpose: 'Finds events by event number, employee name, Employee ID or candidate name — also for people without a portal login.',
+      whatToEnter: 'Any part of the number, name or Employee ID. The list refreshes a moment after you stop typing.',
+      validExample: 'LC-2026-0012, WF-00001 or "verma"',
     },
     {
       target: 'hr-lc-type-filter',

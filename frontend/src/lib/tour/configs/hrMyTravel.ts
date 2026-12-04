@@ -15,7 +15,7 @@ const config: TourConfig = {
     {
       target: 'hr-me-tab-travel',
       title: 'Travel tab',
-      purpose: 'Your business-trip requests. Approval comes before the trip; the money you spend is claimed afterwards under Expense Claims.',
+      purpose: 'Your business-trip requests. Approval comes before the trip; keep the tickets, bookings and approval letters with the request.',
       why: 'Pre-approval controls travel cost before it is spent (and lets accounts plan any advance), instead of finding out only when the bills arrive.',
     },
     {
@@ -33,8 +33,8 @@ const config: TourConfig = {
     {
       target: 'hr-mytravel-table',
       title: 'My travel requests',
-      purpose: 'Each request with its route and purpose, dates, mode, estimated cost and advance, approver (with their remark) and status.',
-      after: 'Row actions: "Edit" while it is still pending; "Claim expenses" once approved or completed (takes you to Expense Claims, where you link the claim to this trip); "Cancel" to withdraw it with an optional reason.',
+      purpose: 'Each request with its route and purpose, departure and return date and time, mode, estimated cost and advance, approver (with their remark) and status.',
+      after: 'Row actions: "Files" (or a click on the row) opens the request, where you view, download or add tickets, bookings and approval letters; "Edit" while it is still pending; "Cancel" to withdraw it with an optional reason.',
     },
   ],
 }

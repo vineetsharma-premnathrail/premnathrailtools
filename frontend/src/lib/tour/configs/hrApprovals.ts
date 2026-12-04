@@ -7,7 +7,7 @@ const config: TourConfig = {
     {
       target: 'hr-appr-header',
       title: 'Your approvals inbox',
-      purpose: 'Everything waiting for YOUR decision in one place: leave, attendance corrections, travel requests, expense claims, and joining/exit checklist tasks assigned to you. Sections with nothing pending are hidden, so an empty page means you are all caught up.',
+      purpose: 'Everything waiting for YOUR decision in one place: leave, attendance corrections, travel requests and joining/exit checklist tasks assigned to you. Sections with nothing pending are hidden, so an empty page means you are all caught up.',
       why: 'Requests go to the employee\'s reporting manager. If an employee has no manager set, the request comes to HR instead (marked "No reporting manager — HR decides").',
     },
     {
@@ -44,26 +44,14 @@ const config: TourConfig = {
       purpose: 'Business trips your team wants to make: route, dates, purpose, mode of travel and estimated cost / advance asked.',
     },
     {
+      target: 'hr-appr-travel-open',
+      title: 'Trip details and files',
+      purpose: 'Opens the full request: departure and return date and time, cost, and the attached tickets, bookings or approval letters to view or download.',
+    },
+    {
       target: 'hr-appr-travel-approve',
       title: 'Approve / Reject trip',
       purpose: 'Approve lets the trip go ahead (HR / admin then books tickets and pays any advance). Reject needs a reason so they can re-plan.',
-    },
-    {
-      target: 'hr-appr-expense-section',
-      title: 'Expense claims',
-      purpose: 'Money your team spent on company work and wants back: claim title, number of lines, linked trip if any, and total amount. The header shows the total pending value.',
-    },
-    {
-      target: 'hr-appr-expense-lines',
-      title: 'Show lines & receipts',
-      purpose: 'Opens each expense line — date, category, description, amount — with a link to view its receipt. Lines marked "Missing" need a receipt but have none.',
-      why: 'Check receipts before approving: a claim without bills is the most common audit finding.',
-    },
-    {
-      target: 'hr-appr-expense-approve',
-      title: 'Approve / Reject claim',
-      purpose: 'Approve confirms the amount is genuine. Reject asks for corrections (reason required) — the employee can fix and resubmit.',
-      after: 'Approving does not pay the employee. HR records the payment separately after the money is actually paid.',
     },
     {
       target: 'hr-appr-checklist-section',

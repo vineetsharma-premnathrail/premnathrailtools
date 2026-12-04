@@ -9,7 +9,6 @@ const TABS = [
   { href: '/dashboard/hr/me/leave', label: 'Leave' },
   { href: '/dashboard/hr/me/attendance', label: 'Attendance' },
   { href: '/dashboard/hr/me/travel', label: 'Travel' },
-  { href: '/dashboard/hr/me/claims', label: 'Expense Claims' },
   { href: '/dashboard/hr/me/assets', label: 'My Assets' },
   // Non-HR users see "My Visitors" (pre-register / list their own) here;
   // HR users get the full gate board.

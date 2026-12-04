@@ -29,18 +29,8 @@ register_event(
     "an employee raises a travel request", ("travel", "approve"),
     default_channels=("bell", "teams"), kind="approval",
 )
-register_event(
-    "hr", "claim_submitted", "Expense claim waiting for approval",
-    "an employee submits (or resubmits) an expense claim", ("travel", "approve"),
-    default_channels=("bell", "teams"), kind="approval",
-)
 
 # ── assignments / work to do ─────────────────────────────────────────────
-register_event(
-    "hr", "claim_ready_for_payment", "Expense claim approved — ready to pay",
-    "an expense claim is approved and waits for payment", ("travel", "claim_payment", "edit"),
-    kind="assignment",
-)
 register_event(
     "hr", "capa_assigned", "Safety CAPA action assigned",
     "a corrective / preventive action is added to an incident or handed to a new owner", ("safety", "capa", "view"),
@@ -58,11 +48,8 @@ register_event(
     "a safety incident (injury, near miss, dangerous occurrence …) is reported", ("safety", "view"),
     default_channels=("bell", "teams"), kind="info",
 )
-register_event(
-    "hr", "claim_paid", "Expense claim paid",
-    "an expense claim is marked paid (HR) or paid by a Finance payment voucher", ("travel", "view"),
-    kind="info",
-)
+# Expense-claim events (claim_submitted / claim_ready_for_payment / claim_paid)
+# were removed 2026-12-04: claims are no longer filed in the portal.
 register_event(
     "hr", "period_locked", "Attendance period locked for payroll",
     "a month's attendance is locked for the ADP payroll cut-off", ("attendance", "periods", "view"),

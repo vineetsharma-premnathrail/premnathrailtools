@@ -79,7 +79,7 @@ Future<Json?> showCompletionForm(BuildContext context, Json e, Json? meta0) asyn
             HintText(t == 'exit'
                 ? 'Review everything the leaver still holds. Completion reassigns it to the handover person, all in one go.'
                 : t == 'joining'
-                    ? 'Once the checklist is done and the portal user is linked, complete the joining to set up the employee record.'
+                    ? 'Once the checklist is done, complete the joining — it creates or activates the HR employee record.'
                     : 'Review, then complete to apply the change.'),
             if (impactText.isNotEmpty) DetailSection('What this affects', children: [Text(impactText, style: const TextStyle(fontSize: 13))]),
             if (t == 'joining') ...[
@@ -136,7 +136,6 @@ Future<Json?> showCompletionForm(BuildContext context, Json e, Json? meta0) asyn
         if ((t == 'transfer' || t == 'promotion') && (headSlots == 'reassign' || reassign) && handover == null) {
           throw 'Pick the successor to hand the department head slot / pending approvals to.';
         }
-        if (t == 'joining' && e['user_id'] == null) throw 'Link the portal user first.';
         final payload = <String, dynamic>{};
         if (t == 'exit') payload.addAll({'handover_to_id': handover, 'force': force, 'force_reason': force ? forceReason.text.trim() : null});
         if (t == 'joining') {

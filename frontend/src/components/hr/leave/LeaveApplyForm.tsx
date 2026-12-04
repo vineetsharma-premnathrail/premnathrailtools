@@ -9,7 +9,7 @@ import { VisOptionValues, VisSection } from '@/lib/visibilityComponents'
 import PreviewSafeSheet from '@/lib/visibilityPreviews/PreviewSafeSheet'
 import { sampleLeavePreview } from '@/lib/hrPreviewSamples'
 import { HrLeavePreview, HrLeaveType } from '@/types'
-import { SheetColumns, SheetSection, SheetIcon, Optional, Req, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
+import { SheetColumns, SheetSection, SheetIcon, Optional, Req, SHEET, sheetBtn, sheetInput, sheetLabel } from '@/components/shared/FormSheet'
 import DateField from '@/components/erp/DateField'
 import { extractErrorMessages } from '@/lib/validation'
 import { useFormDraft } from '@/lib/formDraft'
@@ -165,10 +165,15 @@ export default function LeaveApplyForm({
           <VisSection vis={vis} k="leave">
           <SheetSection icon="calendar" title="Leave">
             <div style={{ maxWidth: 320, marginBottom: 12 }}>
-              <label style={sheetLabel}>Leave type <Req /></label>
-              <Select data-tour="hr-leave-form-type" style={sheetInput} value={leaveTypeId} onChange={(e) => setLeaveTypeId(e.target.value)}>
-                {types.map((t) => <option key={t.id} value={t.id}>{t.name} ({t.code}){t.is_paid ? '' : ' — unpaid'}</option>)}
-              </Select>
+              <label style={sheetLabel}>Leave type{types.length > 1 && <> <Req /></>}</label>
+              {/* One active type (the company uses Paid Leave only, 2026-12-04): preselected, shown as text. */}
+              {types.length === 1 ? (
+                <div data-tour="hr-leave-form-type" style={{ fontSize: 14, fontWeight: 600, color: SHEET.INK, padding: '6px 0' }}>{types[0].name}</div>
+              ) : (
+                <Select data-tour="hr-leave-form-type" style={sheetInput} value={leaveTypeId} onChange={(e) => setLeaveTypeId(e.target.value)}>
+                  {types.map((t) => <option key={t.id} value={t.id}>{t.name} ({t.code}){t.is_paid ? '' : ' — unpaid'}</option>)}
+                </Select>
+              )}
             </div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
               <div data-tour="hr-leave-form-from" style={{ flex: '0 1 160px', minWidth: 150 }}>
@@ -251,9 +256,6 @@ export default function LeaveApplyForm({
           <VisSection vis={vis} k="document">
           <SheetSection icon="clip" title="Supporting Document" extra={preview?.document_required ? <Req /> : <Optional />}>
             <input ref={fileRef} data-tour="hr-leave-form-document" type="file" accept="image/*,.pdf,.doc,.docx" onChange={(e) => setFile(e.target.files?.[0] || null)} style={sheetInput} />
-            {lt?.requires_document_after_days != null && (
-              <p style={sheetHint}>Required for {lt.name} longer than {fmtDays(lt.requires_document_after_days)} (e.g. a medical certificate).</p>
-            )}
           </SheetSection>
           </VisSection>
         </>}

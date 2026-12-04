@@ -343,6 +343,131 @@ def _decided(db: Session, req: ApprovalRequest, outcome: str, actor: User) -> No
                         notification_type="p2p_po_cancelled_after_approval", entity_type="rfq", entity_id=rfq.id)
 
 
+# ── Admin: revert the awards at any stage (owner, 2026-12-04) ─────────────────
+
+def _live_pos_of_quotes(db: Session, rfq: RFQ, quotes: list[VendorQuotation]) -> list[P2PPurchaseOrder]:
+    """Every live PO behind these quotes: the ones Accounts made from a hand-off, and the ones whose lines point at
+    the quotes' lines (an older RFQ's PO uploaded by the purchaser)."""
+    by_id: dict[int, P2PPurchaseOrder] = {}
+    by_quote = rfq_handoff.live_pos_of(db, [rfq.id])
+    for vq in quotes:
+        for po in by_quote.get((rfq.id, vq.id), []):
+            by_id[po.id] = po
+    qi_ids = [qi.id for vq in quotes for qi in vq.items]
+    if qi_ids:
+        from app.modules.p2p.models.purchase_order import P2PPurchaseOrderItem
+        rows = (db.query(P2PPurchaseOrder)
+                .join(P2PPurchaseOrderItem, P2PPurchaseOrderItem.purchase_order_id == P2PPurchaseOrder.id)
+                .filter(P2PPurchaseOrderItem.vendor_quotation_item_id.in_(qi_ids), P2PPurchaseOrder.status != "cancelled")
+                .distinct().all())
+        for po in rows:
+            by_id[po.id] = po
+    return [by_id[k] for k in sorted(by_id)]
+
+
+def admin_revert_awards(db: Session, rfq: RFQ, pr, user: User, vendor_quotation_ids: list[int] | None, reason: str) -> str:
+    """Admin only, no approval: take the awards of these vendors (None = every awarded vendor) back at ANY stage - also after
+    Send to Accounts and after a PO was made. Live POs of the vendors are cancelled (their approval requests with them), the
+    hand-offs are withdrawn, a pending 'Ask to reopen' request is cancelled, the awards are cleared and the RFQ goes back to
+    Vendor selection, so its purchaser can record quotes, add a new vendor and award again. A PO with goods received, a bill,
+    a payment or other bookings still blocks (those can't be undone by clearing an award): Accounts short-close it instead.
+    The caller holds the requisition lock and has re-read the RFQ; flushes, never commits. Returns the summary."""
+    from app.core.permission_registry import is_admin_user
+    from app.modules.p2p.pre_po import reopen_receipt_for_cancelled_po
+
+    if not is_admin_user(user):
+        raise HTTPException(status_code=403, detail=(
+            "Only a portal admin can revert awards after they are saved or sent to Accounts. Before Send to Accounts the purchaser "
+            "can use 'Back to quotes'; after it, use 'Ask to reopen' (Accounts and the purchaser approve), or ask an admin."))
+    reason = (reason or "").strip()
+    if len(reason) < MIN_REASON:
+        raise HTTPException(status_code=422, detail=(
+            f"Write why the awards are reverted (at least {MIN_REASON} characters) - the purchaser and Accounts read it, "
+            "and it is kept on the RFQ's history."))
+    if rfq.status != "locked":
+        raise HTTPException(status_code=409, detail=f"RFQ {rfq.rfq_number} is still a draft - nothing is awarded on it yet.")
+    quotes = {vq.id: vq for vq in rfq.vendor_quotations}
+    if vendor_quotation_ids is not None:
+        for vqid in vendor_quotation_ids:
+            if vqid not in quotes:
+                raise HTTPException(status_code=422, detail=f"Quotation #{vqid} is not on RFQ {rfq.rfq_number} - reload the page and pick again.")
+        targets = [quotes[i] for i in dict.fromkeys(vendor_quotation_ids)]
+    else:
+        targets = list(quotes.values())
+    from app.modules.p2p.quotation_compare import awarded_qty_of
+
+    handoffs = [h for vq in targets if (h := rfq_handoff.live_handoff(db, rfq.id, vq.id)) is not None]
+    sent_ids = {h.vendor_quotation_id for h in handoffs}
+    targets = [vq for vq in targets if vq.id in sent_ids or any(awarded_qty_of(qi) > _EPS for qi in vq.items)]
+    if not targets:
+        raise HTTPException(status_code=409, detail=(
+            f"Nothing is awarded on RFQ {rfq.rfq_number}{'' if vendor_quotation_ids is None else ' to those vendors'} - there is nothing to revert."))
+
+    pos = _live_pos_of_quotes(db, rfq, targets)
+    if pos:
+        pos = (db.query(P2PPurchaseOrder).filter(P2PPurchaseOrder.id.in_([p.id for p in pos]), P2PPurchaseOrder.status != "cancelled")
+               .order_by(P2PPurchaseOrder.id).populate_existing().with_for_update().all())
+    ensure_can_be_taken_back(db, pos)
+
+    who = user.name or user.email
+    names = ", ".join(vq.vendor_name for vq in targets)
+    # A pending 'Ask to reopen' is overtaken by the admin's decision: cancel it first (its hook frees the hand-offs).
+    pending = rfq_handoff.pending_reopen(db, rfq.id)
+    if pending is not None:
+        live = db.get(ApprovalRequest, pending.approval_request_id) if pending.approval_request_id else engine.latest_request(db, REOPEN_ENTITY, rfq.id)
+        if live is not None and live.status == "pending":
+            engine.cancel(db, live.id, user, f"Overtaken: an admin reverted the awards - {reason}", force=True)
+        if pending.status == "pending":
+            pending.status, pending.decided_at = "withdrawn", datetime.now(timezone.utc)
+            pending.decided_summary = f"Overtaken: {who} (admin) reverted the awards of {names}."
+            for h in db.query(RFQVendorHandoff).filter(RFQVendorHandoff.reopen_request_id == pending.id).all():
+                h.reopen_request_id = None
+
+    was_approved = [po for po in pos if po.status != "draft" and po_split.po_is_released(db, po)]
+    tally: list[str] = []
+    for po in pos:
+        po.status = "cancelled"  # first: the approval request cancelled below then finds nothing to decide on the PO
+        engine.cancel_for_entity(db, rfq_handoff.PO_ENTITY, po.id, user, f"Awards reverted by an admin: {reason}")
+        reopen_receipt_for_cancelled_po(db, po, user)
+        db.add(AuditLog(entity_type="p2p_request", entity_id=pr.id, action="po_cancelled_award_reverted", performed_by_id=user.id,
+                        summary=(f"PO '{po.po_number}' ({po.vendor_name or 'vendor'}) was cancelled because {who} (admin) reverted the "
+                                 f"awards of {names} on RFQ {rfq.rfq_number}: {reason}")))
+        if po.external_ref:
+            tally.append(po.external_ref)
+    now = datetime.now(timezone.utc)
+    for h in handoffs:
+        h.withdrawn_at = now
+        h.withdrawn_reason = f"Awards reverted by {who} (admin): {reason}"
+    for vq in targets:
+        _clear_awards(vq)
+    db.flush()
+    summary = (f"{who} (admin) reverted the awards of {names} on RFQ {rfq.rfq_number}"
+               + (f"; PO(s) {', '.join(p.po_number for p in pos)} cancelled" if pos else "")
+               + ("; taken back from Accounts" if handoffs else "")
+               + f". The purchaser can record quotes, add vendors and award again. Reason: {reason}")
+    rfq_handoff.recompute(db, rfq)
+    po_split.rollup_pr_status(db, pr, user.id, force=True)
+    rfq_handoff.audit(db, rfq, "awards_reverted_admin", user, summary)
+
+    tally_note = f" Cancel Tally PO {', '.join(tally)} in Tally too." if tally else ""
+    if rfq.buyer_id and rfq.buyer_id != user.id:
+        notify_user(db, rfq.buyer_id, title=f"RFQ {rfq.rfq_number}: awards reverted by an admin",
+                    message=f"{summary}{tally_note}", notification_type="p2p_rfq_awards_cleared", entity_type="rfq", entity_id=rfq.id)
+    if handoffs or pos:
+        for uid in ({pr.requested_by_id, *rfq_handoff.po_desk_user_ids(db)} - {None, user.id, rfq.buyer_id}):
+            notify_user(db, uid, title=f"RFQ {rfq.rfq_number}: {names} taken back by an admin", message=f"{summary}{tally_note}",
+                        notification_type="p2p_rfq_reopen_decided", entity_type="rfq", entity_id=rfq.id)
+    if was_approved:
+        partners = [uid for (uid,) in db.query(User.id).filter(User.is_partner.is_(True), User.is_active.is_(True)).all()]
+        listing = "; ".join(f"{p.po_number} ({p.vendor_name or 'vendor'})" for p in was_approved)
+        for uid in partners:
+            notify_user(db, uid, title=f"Approved PO cancelled - RFQ {rfq.rfq_number}",
+                        message=f"{who} (admin) reverted the awards of {names}, so the fully approved PO {listing} was cancelled. "
+                                f"Reason given: {reason}.{tally_note}",
+                        notification_type="p2p_po_cancelled_after_approval", entity_type="rfq", entity_id=rfq.id)
+    return summary + tally_note
+
+
 register_transaction(TransactionType(
     key=REOPEN_KEY, module_key="p2p", subtab_key="rfq", label="RFQ reopen after Send to Accounts",
     entity_type=REOPEN_ENTITY, url="/dashboard/p2p/rfq/{id}",

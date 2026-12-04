@@ -25,6 +25,7 @@ import DiscardPoDraftDialog, { DiscardPoDraftTarget } from '@/components/p2p/Dis
 import SendToAccountsDialog from '@/components/p2p/SendToAccountsDialog'
 import BackToQuotesDialog from '@/components/p2p/BackToQuotesDialog'
 import ReopenRequestDialog from '@/components/p2p/ReopenRequestDialog'
+import AdminRevertAwardsDialog from '@/components/p2p/AdminRevertAwardsDialog'
 import RfqHandoffPanel from '@/components/p2p/RfqHandoffPanel'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
 import { FormSheet, SheetSection, SheetIcon, SheetError, SHEET, sheetBtn, sheetLabel } from '@/components/shared/FormSheet'
@@ -119,6 +120,8 @@ export default function RfqDetailPage() {
   const [sendOpen, setSendOpen] = useState(false)
   const [backOpen, setBackOpen] = useState(false)
   const [reopenOpen, setReopenOpen] = useState(false)
+  // Admin only (owner, 2026-12-04): revert the awards at any stage, no approval.
+  const [adminRevertOpen, setAdminRevertOpen] = useState(false)
   const [withdrawOpen, setWithdrawOpen] = useState(false)
   const [resendBusyId, setResendBusyId] = useState<number | null>(null)
   const [stageNotice, setStageNotice] = useState<{ text: string; ok: boolean } | null>(null)
@@ -464,6 +467,10 @@ export default function RfqDetailPage() {
         <BackToQuotesDialog rfq={rfq} onClose={() => setBackOpen(false)}
           onDone={() => { setBackOpen(false); setStageNotice({ ok: true, text: 'The awards were cleared. Choose the vendors again on Line quotes & comparison.' }); load() }} />
       )}
+      {adminRevertOpen && (
+        <AdminRevertAwardsDialog rfq={rfq} onClose={() => setAdminRevertOpen(false)}
+          onDone={() => { setAdminRevertOpen(false); setStageNotice({ ok: true, text: `The awards were reverted. ${rfq.buyer_name || 'The purchaser'} can now record quotes, add a vendor and award again.` }); load() }} />
+      )}
       {reopenOpen && (
         <ReopenRequestDialog rfqId={rfq.id} rfqNumber={rfq.rfq_number}
           vendors={liveHandoffs.map((h) => ({ vendor_quotation_id: h.vendor_quotation_id, vendor_name: h.vendor_name, po_numbers: h.po_numbers }))}
@@ -639,6 +646,13 @@ export default function RfqDetailPage() {
                 )}
               </div>
               {(sendReason || backReason) && <p style={{ fontSize: 12, color: TEXT.muted, margin: '8px 0 0' }}>{[sendReason && `Send to Accounts for PO: ${sendReason}`, backReason && `Back to quotes: ${backReason}`].filter(Boolean).join(' ')}</p>}
+            </div>
+          )}
+          {isAdmin && rfq.status === 'locked' && (awardsSaved || liveHandoffs.length > 0) && (
+            <div data-tour="rfq-detail-admin-revert" style={{ marginTop: 14, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+              <button type="button" data-tour="rfq-detail-admin-revert-btn" disabled={busy} title="Admin only: clear the awards at any stage, without approval (cancels the vendor's PO and takes it back from Accounts)"
+                onClick={() => { setStageNotice(null); setAdminRevertOpen(true) }} style={{ ...ghostBtn, color: '#b91c1c', borderColor: 'rgba(185,28,28,0.35)', opacity: busy ? 0.55 : 1 }}>Revert awards (admin)</button>
+              <span style={{ fontSize: 12, color: TEXT.muted }}>Opens quotes, new vendors and awards again for {rfq.buyer_name || 'the purchaser'}.</span>
             </div>
           )}
           {rfqPos.length > 0 && (

@@ -8,6 +8,7 @@ import HrNav from '@/components/hr/HrNav'
 import DesignationsMaster from '@/components/hr/masters/DesignationsMaster'
 import GradesMaster from '@/components/hr/masters/GradesMaster'
 import ShiftsMaster from '@/components/hr/masters/ShiftsMaster'
+import PunchLocationsMaster from '@/components/hr/masters/PunchLocationsMaster'
 import LeaveTypesMaster from '@/components/hr/masters/LeaveTypesMaster'
 import ChecklistTemplatesMaster from '@/components/hr/masters/ChecklistTemplatesMaster'
 
@@ -15,6 +16,7 @@ const SECTIONS = [
   { key: 'designations', label: 'Designations' },
   { key: 'grades', label: 'Grades' },
   { key: 'shifts', label: 'Shifts' },
+  { key: 'punch_locations', label: 'Punch Locations' },
   { key: 'leave_types', label: 'Leave Types' },
   { key: 'checklists', label: 'Checklist Templates' },
 ] as const
@@ -36,7 +38,7 @@ export default function HrMastersPage() {
           HR &amp; Administration
         </p>
         <h1 style={{ fontSize: 24, fontWeight: 700, color: TEXT.heading, margin: '0 0 4px' }}>Masters</h1>
-        <p style={{ fontSize: 13.5, color: TEXT.muted, margin: 0 }}>Designations, grades, shifts, leave types and lifecycle checklist templates.</p>
+        <p style={{ fontSize: 13.5, color: TEXT.muted, margin: 0 }}>Designations, grades, shifts, punch locations, leave types and lifecycle checklist templates.</p>
       </div>
 
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 20 }}>
@@ -65,6 +67,7 @@ export default function HrMastersPage() {
       {active === 'designations' && <DesignationsMaster />}
       {active === 'grades' && <GradesMaster />}
       {active === 'shifts' && <ShiftsMaster />}
+      {active === 'punch_locations' && <PunchLocationsMaster />}
       {active === 'leave_types' && <LeaveTypesMaster />}
       {active === 'checklists' && <ChecklistTemplatesMaster />}
     </div>

@@ -184,6 +184,11 @@ Future<Json?> openEmployeeForm(BuildContext context, {required EmployeeFormMode 
             padding: const EdgeInsets.only(top: 8),
             child: Text('$n${str(mapOf(rules['sections'])[key]).isEmpty ? humanize(key) : mapOf(rules['sections'])[key]}',
                 style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Brand.heading)));
+        // New choices exclude retired categories (Contract labour, 2026-12-04); an older record keeps its own.
+        final workerTypes = {...coded(rules['form_worker_types'] ?? rules['worker_types'])};
+        if (val('worker_type').isNotEmpty && !workerTypes.containsKey(val('worker_type'))) {
+          workerTypes[val('worker_type')] = labelOf(workerTypeLabels, val('worker_type'));
+        }
         final types = {...coded(rules['employment_types'])};
         if (val('employment_type').isNotEmpty && !types.containsKey(val('employment_type'))) {
           types[val('employment_type')] = labelOf(employmentTypeLabels, val('employment_type'));
@@ -203,7 +208,7 @@ Future<Json?> openEmployeeForm(BuildContext context, {required EmployeeFormMode 
           if (isWorker) text('full_name', hint: 'As on Aadhaar'),
           if (visible('worker_type'))
             AppSelect<String>(
-                label: label('worker_type'), required: true, value: val('worker_type'), clearable: false, options: optionsOf(coded(rules['worker_types'])),
+                label: label('worker_type'), required: true, value: val('worker_type'), clearable: false, options: optionsOf(workerTypes),
                 onChanged: (o) => setS(() {
                       ctrls['worker_type']!.text = o?.value ?? 'office';
                       if (isNew) {

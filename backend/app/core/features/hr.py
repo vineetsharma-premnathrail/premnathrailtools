@@ -38,6 +38,9 @@ register_features(
              "The employee's monthly attendance calendar on the employee record."),
     _feature("assets", "Assets sub-tab", "subtab", {"view": "view"},
              "Company assets issued to / returned by the employee, on the employee record."),
+    _feature("history", "History", "section", {"view": "view"},
+             "Every change to the employee record (who changed what, from what to what, when), plus lifecycle "
+             "events and document uploads. Sections the role can't see stay hidden here too."),
 )
 
 register_features(
@@ -65,8 +68,6 @@ register_features(
     "hr", "travel",
     _feature("complete_trip", "Mark trip completed", "action", {"view": "view", "edit": "edit"},
              "Close an approved travel request once the trip is over."),
-    _feature("claim_payment", "Record claim payment", "action", {"view": "view", "edit": "edit"},
-             "Mark an approved expense claim as paid (date, mode, reference). Nobody can mark their own claim paid."),
 )
 
 register_features(
@@ -117,21 +118,19 @@ register_visibility(
     screens=(("form", "Add / Edit Employee form"), ("detail", "Employee page"), ("list", "Employees list")),
     sections=(
         # Add / Edit Employee form (components/hr/employee/EmployeeProfileForm.tsx)
-        ("classification", WORKFORCE_SECTIONS["classification"], "Workforce ID, name, worker category, employment type, designation, status, joining date.", True, "form"),
+        ("classification", WORKFORCE_SECTIONS["classification"], "Employee ID, name, worker category, employment type, status, joining date.", True, "form"),
         ("organization", WORKFORCE_SECTIONS["organization"], "Plant, department, grade, manager, probation, contract dates, shift, attendance policy.", True, "form"),
-        ("personal", WORKFORCE_SECTIONS["personal"], "Mobile, personal email, date of birth, addresses, emergency contact — required for workshop and contract staff.", True, "form"),
-        ("access", WORKFORCE_SECTIONS["access"], "Portal access, work email and application role of a record without an account.", True, "form"),
-        ("contractor", WORKFORCE_SECTIONS["contractor"], "Contractor company and worker details — required for contract labour.", True, "form"),
+        ("personal", WORKFORCE_SECTIONS["personal"], "Mobile, personal email, father's name, date of birth, addresses, emergency contact — required for workshop and contract staff.", True, "form"),
         ("statutory_ids", "Statutory IDs (PAN, Aadhaar, UAN, ESIC)",
          "The PAN / Aadhaar / UAN / ESIC row inside Statutory & Compliance." + _ON_SCREEN
          + " To blank the numbers for a role, use the 'Statutory IDs' feature switch instead.", False, "form"),
         ("compliance", WORKFORCE_SECTIONS["compliance"], "Safety induction and medical clearance — required for shop-floor staff.", True, "form"),
-        ("documents", WORKFORCE_SECTIONS["documents"], "The joining-documents checklist on the form (the record's Documents sub-tab still shows them)." + _ON_SCREEN, False, "form"),
+        ("documents", WORKFORCE_SECTIONS["documents"], "The employee photo at the top and the joining-documents checklist on the form (the record's Documents sub-tab still shows them)." + _ON_SCREEN, False, "form"),
         ("exit", WORKFORCE_SECTIONS["exit"], "Last working day and exit reason — required once the status is Exited.", True, "form"),
         ("admin", WORKFORCE_SECTIONS["admin"], "HR remarks and the 'HR owns department / designation / manager / plant' switch." + _ON_SCREEN, False, "form"),
         # Employee page (dashboard/hr/employees/[id], Profile tab). The 'Personal details' / 'Statutory IDs' /
         # 'HR remarks' features still decide who gets the data at all; this only hides a block on screen.
-        ("detail_header", "Employee header", "Name, status, designation · department · plant, workforce ID, joining date and manager.", True, "detail"),
+        ("detail_header", "Employee header", "Name, status, designation · department · plant, employee ID, joining date and manager.", True, "detail"),
         ("detail_employment", "Employment", "Worker category, employment type, grade, work location, shift, probation, contract period.", True, "detail"),
         ("detail_exit", "Exit", "Last working day, exit reason and clearance (shown once the person has left)." + _ON_SCREEN, False, "detail"),
         ("detail_attendance", "Attendance setup", "Attendance policy, weekly off and overtime eligibility." + _ON_SCREEN, False, "detail"),
@@ -144,7 +143,7 @@ register_visibility(
         ("detail_hr_notes", "HR notes & account", "Portal account, org-field ownership, HR remarks, created / updated." + _ON_SCREEN, False, "detail"),
     ),
     options=(
-        ("worker_type", "Worker Category", dict(WORKER_TYPES),
+        ("worker_type", "Worker Category", {k: v for k, v in WORKER_TYPES.items() if k != "contract"},
          "Who the person is to the company. A category not allowed here is also refused by the server.", "form"),
         ("employment_type", "Employment Type", dict(FORM_EMPLOYMENT_TYPES),
          "Terms of employment offered on the form (older records may hold Intern / Consultant).", "form"),
@@ -152,7 +151,7 @@ register_visibility(
          "How the person's attendance is captured.", "form"),
     ),
     tables=(
-        ("employees", "Employees list", {"department": "Department", "designation": "Designation", "plant": "Plant",
+        ("employees", "Employees list", {"department": "Department", "plant": "Plant",
                                          "manager": "Manager", "joined": "Joined"}, "list"),
     ),
 )

@@ -27,7 +27,8 @@ from app.core.permissions import ensure_can_delete
 from app.modules.hr.services.access import require_hr_tab, require_me_view
 from app.modules.hr.services.calendar import today_ist
 from app.modules.hr.services.admin_common import (
-    users_by_id, branches_by_id, display_name, require_active_user, require_branch, require_choice,
+    users_by_id, branches_by_id, display_name, employee_codes, user_ids_matching,
+    require_active_user, require_branch, require_choice,
 )
 from app.modules.main.models.user import User
 from app.modules.main.routes.auth import get_current_user
@@ -54,11 +55,13 @@ def _open_assignment(asset: HrAsset) -> HrAssetAssignment | None:
 
 def _assignment_responses(db: Session, rows: list[HrAssetAssignment], with_asset: bool = False) -> list[HrAssetAssignmentResponse]:
     users = users_by_id(db, [x for r in rows for x in (r.user_id, r.issued_by_id, r.received_by_id)])
+    codes = employee_codes(db, [r.user_id for r in rows])
     out = []
     for r in rows:
         resp = HrAssetAssignmentResponse.model_validate(r)
         u = users.get(r.user_id)
         resp.user_name = display_name(u)
+        resp.employee_code = codes.get(r.user_id)
         resp.user_email = u.email if u else None
         resp.issued_by_name = display_name(users.get(r.issued_by_id))
         resp.received_by_name = display_name(users.get(r.received_by_id))
@@ -75,12 +78,14 @@ def _assignment_responses(db: Session, rows: list[HrAssetAssignment], with_asset
 def _to_responses(db: Session, assets: list[HrAsset], with_history: bool = False) -> list[HrAssetResponse]:
     users = users_by_id(db, [x for a in assets for x in (a.current_holder_id, a.created_by_id)])
     branches = branches_by_id(db, [a.branch_id for a in assets])
+    codes = employee_codes(db, [a.current_holder_id for a in assets])
     out = []
     for a in assets:
         resp = HrAssetResponse.model_validate(a)
         holder = users.get(a.current_holder_id)
         resp.current_holder_name = display_name(holder)
         resp.current_holder_email = holder.email if holder else None
+        resp.current_holder_code = codes.get(a.current_holder_id)
         resp.created_by_name = display_name(users.get(a.created_by_id))
         b = branches.get(a.branch_id)
         resp.branch_name = b.name if b else None
@@ -257,7 +262,7 @@ async def list_assets(
         q = q.filter(HrAsset.current_holder_id == holder_id)
     if search and search.strip():
         term = f"%{like_escape(search.strip())}%"
-        holder_ids = [u.id for u in db.query(User.id).filter(or_(User.name.ilike(term, escape="\\"), User.email.ilike(term, escape="\\"))).all()]
+        holder_ids = user_ids_matching(db, term)
         conds = [
             HrAsset.asset_code.ilike(term, escape="\\"), HrAsset.name.ilike(term, escape="\\"), HrAsset.serial_number.ilike(term, escape="\\"),
             HrAsset.make.ilike(term, escape="\\"), HrAsset.model.ilike(term, escape="\\"), HrAsset.invoice_no.ilike(term, escape="\\"),

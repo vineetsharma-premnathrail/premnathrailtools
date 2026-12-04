@@ -305,7 +305,8 @@ export default function SearchableSelect({
             disabled={disabled}
             // Closed: shows the picked value. Open: shows what is being typed (empty = whole list).
             value={open ? query : selectedLabel}
-            placeholder={open && selectedLabel ? selectedLabel : shownPlaceholder}
+            // Open: an empty box to type in — no hint text (owner, 2026-12-04).
+            placeholder={open ? '' : shownPlaceholder}
             onChange={(e) => { setQuery(e.target.value); queryRef.current = e.target.value; onKeepTyped?.(e.target.value); setActive(0); onSearch?.(e.target.value); if (!open) setOpen(true) }}
             style={{ flex: 1, minWidth: 0, border: 'none', outline: 'none', background: 'transparent', padding: 0, margin: 0, font: 'inherit', color: '#1f1108', boxShadow: 'none', textOverflow: 'ellipsis' }}
           />

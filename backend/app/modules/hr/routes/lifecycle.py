@@ -10,7 +10,7 @@ from app.core.like import like_escape
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, or_
+from sqlalchemy import and_, func, or_, select, true
 from sqlalchemy.orm import Session
 
 from app.core import assignee_rules
@@ -42,7 +42,6 @@ from app.modules.main.models.user import User
 from app.modules.main.routes.auth import get_current_user
 from app.modules.organization.models.branch import Branch
 from app.modules.organization.models.department import Department
-from app.utils.notifications import notify_user
 
 router = APIRouter(prefix="/hr/lifecycle", tags=["HR"])
 
@@ -115,6 +114,27 @@ def _onboarding_profile_has_hr_data(db: Session, profile: HrEmployeeProfile, tar
     return False
 
 
+def _resolve_subject(db: Session, profile_id: int | None, user_id: int | None) -> tuple[User | None, HrEmployeeProfile | None]:
+    """The person an event is raised for: an HR employee record (profile_id),
+    an account holder (user_id), or both. Returns (account or None, record or None)."""
+    profile: HrEmployeeProfile | None = None
+    if profile_id:
+        profile = db.get(HrEmployeeProfile, profile_id)
+        if profile is None:
+            raise HTTPException(status_code=400, detail=f"HR employee record #{profile_id} doesn't exist — it may have been deleted. Pick the employee from the list again.")
+        if user_id and profile.user_id != user_id:
+            raise HTTPException(status_code=400, detail="The picked employee record and portal account don't belong to the same person. Pick the employee from the list again.")
+        user_id = profile.user_id
+    subject: User | None = None
+    if user_id:
+        subject = db.get(User, user_id)
+        if not subject:
+            raise HTTPException(status_code=400, detail=f"User #{user_id} doesn't exist. Pick the employee from the list again.")
+        if profile is None:
+            profile = svc.get_profile(db, subject.id)
+    return subject, profile
+
+
 def _get_event(db: Session, event_id: int, user: User | None = None) -> HrLifecycleEvent:
     ev = db.get(HrLifecycleEvent, event_id)
     if not ev:
@@ -177,6 +197,8 @@ def _lookup_names(db: Session, events: list[HrLifecycleEvent]) -> dict[str, dict
         "grades": {g.id: f"{g.code} — {g.name}" for g in db.query(HrGrade).filter(HrGrade.id.in_(grade_ids)).all()} if grade_ids else {},
         "codes": dict(db.query(HrEmployeeProfile.user_id, HrEmployeeProfile.employee_code).filter(
             HrEmployeeProfile.user_id.in_({e.user_id for e in events if e.user_id})).all()) if any(e.user_id for e in events) else {},
+        "profiles": {p.id: p for p in db.query(HrEmployeeProfile).filter(
+            HrEmployeeProfile.id.in_({e.profile_id for e in events if e.profile_id})).all()} if any(e.profile_id for e in events) else {},
     }
 
 
@@ -187,9 +209,11 @@ def _event_response(db: Session, ev: HrLifecycleEvent, user: User, *, with_items
     u, n = names["users"], names
     resp.user_name = u.get(ev.user_id)
     resp.user_email = n["emails"].get(ev.user_id)
-    resp.subject_name = resp.user_name or ev.candidate_name or ev.candidate_email
-    resp.subject_email = resp.user_email or ev.candidate_email
-    resp.employee_code = n["codes"].get(ev.user_id)
+    prof = n.get("profiles", {}).get(ev.profile_id) if ev.profile_id else None
+    resp.subject_name = resp.user_name or (prof.full_name if prof else None) or ev.candidate_name or ev.candidate_email
+    resp.subject_email = resp.user_email or (ev.candidate_email if not prof else None)
+    resp.employee_code = (prof.employee_code if prof else None) or n["codes"].get(ev.user_id)
+    resp.has_login = bool(ev.user_id or (prof is not None and prof.user_id))
     resp.from_department_name = n["depts"].get(ev.from_department_id)
     resp.to_department_name = n["depts"].get(ev.to_department_id)
     resp.from_branch_name = n["branches"].get(ev.from_branch_id)
@@ -226,20 +250,60 @@ def _event_response(db: Session, ev: HrLifecycleEvent, user: User, *, with_items
 
 # ── Meta / lookups ──────────────────────────────────────────────────────
 
+def _meta_employees(db: Session, viewer: User, include_profile_id: int | None, include_user_id: int | None) -> list[dict]:
+    """HR employee records the lifecycle picker offers: everyone not exited —
+    account holders and people without a login — within the viewer's HR data
+    access, plus the include_* record (an exited employee being rehired)."""
+    P = HrEmployeeProfile
+    u_expr = _hr_scope.employee_scope_filter(db, viewer)
+    w_expr = _hr_scope.worker_scope_filter(db, viewer)
+    in_scope = or_(
+        and_(P.user_id.isnot(None), P.user_id.in_(select(User.id).where(u_expr)) if u_expr is not None else true()),
+        and_(P.user_id.is_(None), w_expr if w_expr is not None else true()),
+    )
+    extras = [P.id == include_profile_id] if include_profile_id else []
+    if include_user_id:
+        extras.append(P.user_id == include_user_id)
+    cond = and_(P.employment_status != "exited", in_scope)
+    rows = (
+        db.query(P, User).outerjoin(User, User.id == P.user_id)
+        .filter(or_(cond, *extras) if extras else cond).all()
+    )
+    dept_ids = {p.department_id for p, _ in rows if p.department_id}
+    branch_ids = {p.branch_id for p, _ in rows if p.branch_id}
+    depts = {d.id: d.name for d in db.query(Department).filter(Department.id.in_(dept_ids)).all()} if dept_ids else {}
+    branches = {b.id: b.name for b in db.query(Branch).filter(Branch.id.in_(branch_ids)).all()} if branch_ids else {}
+    out = []
+    for p, u in rows:
+        name = (u.name or u.email) if u is not None else (p.full_name or (f"Employee {p.employee_code}" if p.employee_code else f"Employee record #{p.id}"))
+        out.append({
+            "profile_id": p.id, "user_id": p.user_id, "name": name, "employee_code": p.employee_code,
+            "department": depts.get(p.department_id), "branch": branches.get(p.branch_id),
+            "has_login": p.user_id is not None, "employment_status": p.employment_status,
+        })
+    out.sort(key=lambda e: ((e["name"] or "").lower(), e["employee_code"] or ""))
+    return out
+
+
 @router.get("/meta")
 async def lifecycle_meta(
     include_user_id: int | None = None,
+    include_profile_id: int | None = None,
     db: Session = Depends(get_db),
     _user: User = Depends(require_hr_app),  # also used by Masters › Checklist Templates
 ):
-    """Enumerations plus the lookup lists the lifecycle forms need. Pickers
-    list active users only; `include_user_id` adds one more (e.g. an exited
-    employee being rehired, whose account is inactive)."""
+    """Enumerations plus the lookup lists the lifecycle forms need.
+    `employees` = the HR employee records an event can be raised for (also
+    people without a portal login). `users` = active portal accounts, for
+    managers, handover people and checklist owners. `include_user_id` /
+    `include_profile_id` add one more (e.g. an exited employee being rehired)."""
     users = db.query(User).filter(User.is_active == True).order_by(User.name).all()  # noqa: E712
     if include_user_id and all(u.id != include_user_id for u in users):
         extra = db.get(User, include_user_id)
         if extra:
             users.append(extra)
+    codes = dict(db.query(HrEmployeeProfile.user_id, HrEmployeeProfile.employee_code).filter(
+        HrEmployeeProfile.user_id.in_([u.id for u in users]), HrEmployeeProfile.employee_code.isnot(None)).all()) if users else {}
     return {
         "event_types": [{"value": t, "label": svc.EVENT_TYPE_LABELS[t]} for t in LIFECYCLE_EVENT_TYPES],
         "statuses": list(LIFECYCLE_STATUSES),
@@ -259,9 +323,11 @@ async def lifecycle_meta(
             for g in db.query(HrGrade).filter(HrGrade.is_active == True).order_by(HrGrade.level, HrGrade.code).all()  # noqa: E712
         ],
         "users": [
-            {"id": u.id, "name": u.name, "email": u.email, "designation": u.designation, "department": u.department}
+            {"id": u.id, "name": u.name, "email": u.email, "designation": u.designation, "department": u.department,
+             "employee_code": codes.get(u.id)}
             for u in users
         ],
+        "employees": _meta_employees(db, _user, include_profile_id, include_user_id),
     }
 
 
@@ -312,6 +378,7 @@ async def list_events(
     event_type: str | None = None,
     status_filter: str | None = Query(None, alias="status"),
     user_id: int | None = None,
+    profile_id: int | None = None,
     q: str | None = None,
     open_only: bool = False,
     limit: int = Query(200, ge=1, le=1000),
@@ -329,14 +396,25 @@ async def list_events(
         query = query.filter(HrLifecycleEvent.status.in_(OPEN_STATUSES))
     if user_id:
         query = query.filter(HrLifecycleEvent.user_id == user_id)
+    if profile_id:
+        query = query.filter(HrLifecycleEvent.profile_id == profile_id)
     if q and q.strip():
         like = f"%{like_escape(q.strip().lower())}%"
         matching_users = db.query(User.id).filter(or_(func.lower(User.name).like(like, escape="\\"), func.lower(User.email).like(like, escape="\\")))
+        # Name of a record without a login, or the Work ID (WF-00001) of anyone.
+        matching_profiles = select(HrEmployeeProfile.id).where(or_(
+            func.lower(HrEmployeeProfile.full_name).like(like, escape="\\"),
+            func.lower(HrEmployeeProfile.employee_code).like(like, escape="\\"),
+        ))
+        coded_users = select(HrEmployeeProfile.user_id).where(
+            HrEmployeeProfile.user_id.isnot(None), func.lower(HrEmployeeProfile.employee_code).like(like, escape="\\"))
         query = query.filter(or_(
             func.lower(HrLifecycleEvent.event_no).like(like, escape="\\"),
             func.lower(HrLifecycleEvent.candidate_name).like(like, escape="\\"),
             func.lower(HrLifecycleEvent.candidate_email).like(like, escape="\\"),
             HrLifecycleEvent.user_id.in_(matching_users),
+            HrLifecycleEvent.user_id.in_(coded_users),
+            HrLifecycleEvent.profile_id.in_(matching_profiles),
         ))
     events = query.order_by(HrLifecycleEvent.created_at.desc(), HrLifecycleEvent.id.desc()).limit(limit).all()
     names = _lookup_names(db, events) if events else None
@@ -361,35 +439,44 @@ async def create_event(payload: HrLifecycleEventCreate, db: Session = Depends(ge
     if payload.status not in (None, "draft", "in_progress"):
         raise HTTPException(status_code=400, detail="A new lifecycle event can only start as 'draft' or 'in_progress'.")
 
-    subject: User | None = None
-    if payload.user_id:
-        subject = db.get(User, payload.user_id)
-        if not subject:
-            raise HTTPException(status_code=400, detail=f"User #{payload.user_id} doesn't exist. Pick the employee from the list again.")
+    subject, subject_profile = _resolve_subject(db, payload.profile_id, payload.user_id)
+    if subject_profile is not None and subject is None:
+        # A person without a portal login (factory, housekeeping, contract staff).
+        _hr_scope.ensure_worker_in_scope(db, user, subject_profile)
+    if subject:
         if subject.id == user.id:
             raise HTTPException(status_code=403, detail="You can't raise a lifecycle event about yourself. Ask another HR user to raise it.")
         # HR data access: the creator becomes an owner of the event (created_by_id),
         # so without this an HR user could raise — and later complete — an exit
         # or transfer for an employee outside their scope.
         _hr_scope.ensure_employee_in_scope(db, user, subject)
+    worker = subject_profile if subject is None else None
     if payload.event_type == "joining":
-        if not subject and not (payload.candidate_name or "").strip():
-            raise HTTPException(status_code=400, detail="Enter the new joiner's name (and email, so the portal user can be linked later), or pick an existing portal user.")
+        if not subject and not worker and not (payload.candidate_name or "").strip():
+            raise HTTPException(status_code=400, detail="Enter the new joiner's name, or pick their HR employee record.")
+        if worker is not None and worker.employment_status not in ("onboarding", "exited"):
+            raise HTTPException(status_code=409, detail=f"{svc.profile_label(db, worker)} is already an employee. Use a transfer or promotion event instead of a joining.")
         if subject and svc.get_profile(db, subject.id) and svc.get_profile(db, subject.id).employment_status not in ("onboarding", "exited"):
             raise HTTPException(status_code=409, detail=f"{svc.user_label(subject)} is already an employee. Use a transfer or promotion event instead of a joining.")
+        if subject and svc.get_profile(db, subject.id) is None:
+            # Joining creates an HR record; a Microsoft account is never made one (owner, 2026-12-04).
+            raise HTTPException(status_code=400, detail="Raise the joining for the new joiner's name, or pick their HR employee record. "
+                                                        "A portal (Microsoft) account is not made an HR employee.")
         if subject:
             svc.ensure_joining_can_activate(subject, svc.get_profile(db, subject.id))
     else:
-        if not subject:
+        if not subject and not worker:
             raise HTTPException(status_code=400, detail=f"Pick the employee this {svc.EVENT_TYPE_LABELS[payload.event_type].lower()} is for.")
-        if is_exited(db, subject.id):
-            raise HTTPException(status_code=409, detail=f"{svc.user_label(subject)} has already exited. To bring them back, raise a joining event (rehire).")
+        who = svc.user_label(subject) if subject else svc.profile_label(db, worker)
+        if (subject and is_exited(db, subject.id)) or (worker is not None and worker.employment_status == "exited"):
+            raise HTTPException(status_code=409, detail=f"{who} has already exited. To bring them back, raise a joining event (rehire).")
+        same_person = (HrLifecycleEvent.user_id == subject.id) if subject else (HrLifecycleEvent.profile_id == worker.id)
         dup = db.query(HrLifecycleEvent).filter(
-            HrLifecycleEvent.user_id == subject.id, HrLifecycleEvent.event_type == payload.event_type,
+            same_person, HrLifecycleEvent.event_type == payload.event_type,
             HrLifecycleEvent.status.in_(OPEN_STATUSES + ("scheduled",)),
         ).first()
         if dup:
-            raise HTTPException(status_code=409, detail=f"{svc.user_label(subject)} already has an open {payload.event_type} event ({dup.event_no}). Finish or cancel that one first.")
+            raise HTTPException(status_code=409, detail=f"{who} already has an open {payload.event_type} event ({dup.event_no}). Finish or cancel that one first.")
     if payload.event_type == "exit" and not payload.last_working_day and not payload.effective_date:
         raise HTTPException(status_code=400, detail="Enter the last working day for the exit.")
     if payload.resignation_date and payload.last_working_day and payload.last_working_day < payload.resignation_date:
@@ -397,6 +484,7 @@ async def create_event(payload: HrLifecycleEventCreate, db: Session = Depends(ge
     svc.validate_refs(db, department_id=payload.to_department_id, branch_id=payload.to_branch_id,
                       designation_id=payload.to_designation_id, grade_id=payload.to_grade_id,
                       manager_id=payload.to_manager_id, subject_user_id=subject.id if subject else None, actor=user)
+    svc.validate_department_plant(db, payload.to_department_id, payload.to_branch_id, subject_profile, subject)
     if payload.handover_to_id:
         if subject and payload.handover_to_id == subject.id:
             raise HTTPException(status_code=400, detail="The handover person can't be the employee themself. Pick their successor or manager.")
@@ -407,7 +495,8 @@ async def create_event(payload: HrLifecycleEventCreate, db: Session = Depends(ge
         event_no=svc.next_event_no(db),
         event_type=payload.event_type,
         user_id=subject.id if subject else None,
-        candidate_name=(payload.candidate_name or "").strip() or (subject.name if subject else None),
+        profile_id=subject_profile.id if subject_profile else None,
+        candidate_name=(payload.candidate_name or "").strip() or (subject.name if subject else None) or (worker.full_name if worker else None),
         candidate_email=(payload.candidate_email or "").strip().lower() or (subject.email if subject else None),
         status=payload.status or "in_progress",
         effective_date=payload.effective_date or (payload.last_working_day if payload.event_type == "exit" else None),
@@ -420,17 +509,19 @@ async def create_event(payload: HrLifecycleEventCreate, db: Session = Depends(ge
     )
     if subject:
         svc.snapshot_from_fields(db, ev, subject)
+    elif worker is not None:
+        svc.snapshot_from_profile(ev, worker)
     db.add(ev)
     items = svc.seed_checklist(db, ev)
     db.flush()
-    if payload.event_type == "exit" and subject:
+    if payload.event_type == "exit" and subject_profile is not None:
         # Serving notice from here on — HR screens show it, P2P etc. don't care.
-        profile = svc.get_profile(db, subject.id)
-        if profile and profile.employment_status == "active":
-            profile.employment_status = "notice"
-            profile.updated_by_id = user.id
+        if subject_profile.employment_status == "active":
+            subject_profile.employment_status = "notice"
+            subject_profile.updated_by_id = user.id
     if payload.event_type == "joining" and subject:
         _ensure_onboarding_profile(db, subject, user)
+        ev.profile_id = ev.profile_id or (svc.get_profile(db, subject.id).id if svc.get_profile(db, subject.id) else None)
     if ev.status == "in_progress":
         svc.notify_item_owners(db, ev, items, user.id)
     db.commit()
@@ -463,6 +554,9 @@ async def update_event(event_id: int, payload: HrLifecycleEventUpdate, db: Sessi
     svc.validate_refs(db, department_id=updates.get("to_department_id"), branch_id=updates.get("to_branch_id"),
                       designation_id=updates.get("to_designation_id"), grade_id=updates.get("to_grade_id"),
                       manager_id=updates.get("to_manager_id"), subject_user_id=ev.user_id, actor=user)
+    if "to_department_id" in updates or "to_branch_id" in updates:
+        svc.validate_department_plant(db, updates.get("to_department_id", ev.to_department_id), updates.get("to_branch_id", ev.to_branch_id),
+                                      svc.event_profile(db, ev), db.get(User, ev.user_id) if ev.user_id else None)
     if updates.get("handover_to_id"):
         if updates["handover_to_id"] == ev.user_id:
             raise HTTPException(status_code=400, detail="The handover person can't be the employee themself. Pick their successor or manager.")
@@ -495,10 +589,10 @@ async def cancel_event(event_id: int, payload: HrLifecycleEventCancelPayload, db
     ev.status = "cancelled"
     ev.cancelled_reason = payload.reason.strip()
     restored = ""
-    if ev.event_type == "exit" and ev.user_id:
+    if ev.event_type == "exit" and (ev.user_id or ev.profile_id):
         # Exit withdrawn — take them off notice again. Probation status is
         # its own field, so someone on probation stays on probation.
-        profile = svc.get_profile(db, ev.user_id)
+        profile = svc.event_profile(db, ev)
         if profile and profile.employment_status == "notice":
             profile.employment_status = "active"
             profile.updated_by_id = user.id
@@ -521,6 +615,8 @@ async def cancel_event(event_id: int, payload: HrLifecycleEventCancelPayload, db
                 ev.remarks = f"{ev.remarks}\n{note}" if ev.remarks else note
                 restored = "; onboarding HR profile kept (it has data)"
             else:
+                if ev.profile_id == profile.id:
+                    ev.profile_id = None
                 db.delete(profile)
                 restored = "; empty onboarding HR profile removed"
     record_audit(
@@ -534,12 +630,20 @@ async def cancel_event(event_id: int, payload: HrLifecycleEventCancelPayload, db
 
 @router.post("/events/{event_id}/link-user", response_model=HrLifecycleEventResponse)
 async def link_user(event_id: int, payload: HrLifecycleEventLinkUserPayload, db: Session = Depends(get_db), user: User = Depends(require_hr_edit)):
-    """Attach the portal user to a joining that was started from a candidate
-    name/email, once their Microsoft account exists."""
+    """Retired (owner, 2026-12-04): joinings are not linked to Microsoft accounts. Completing a joining
+    raised for a name creates the HR employee record."""
+    raise HTTPException(status_code=410, detail="Joinings are no longer linked to portal (Microsoft) accounts. Complete the "
+                                                "joining - it creates the HR employee record.")
     ev = _get_event(db, event_id, user)
     _ensure_open(ev, "linked")
     if ev.event_type != "joining":
         raise HTTPException(status_code=400, detail="Only a joining event can be linked to a portal user — other events are always raised for an existing employee.")
+    if ev.profile_id and not ev.user_id:
+        raise HTTPException(
+            status_code=400,
+            detail=(f"This joining is for the HR record of {svc.subject_name(db, ev)}, who has no portal login. Give them portal access "
+                    "on their record in HR > Employees; the account links there."),
+        )
     if payload.user_id:
         target = db.get(User, payload.user_id)
         if not target:
@@ -576,6 +680,8 @@ async def link_user(event_id: int, payload: HrLifecycleEventLinkUserPayload, db:
     ev.candidate_email = target.email.lower() if target.email else ev.candidate_email
     svc.snapshot_from_fields(db, ev, target)
     _ensure_onboarding_profile(db, target, user)
+    linked = svc.get_profile(db, target.id)
+    ev.profile_id = linked.id if linked else None
     record_audit(
         db, entity_type=svc.ENTITY_TYPE, entity_id=ev.id, action="linked", module_key=svc.MODULE_KEY,
         summary=f"{ev.event_no} linked to portal user {svc.user_label(target)} ({target.email})", user_id=user.id,

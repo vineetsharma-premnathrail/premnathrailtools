@@ -1932,6 +1932,11 @@ export const rfqApi = {
     const { data } = await apiClient.post(`/p2p/rfqs/${id}/back-to-quotes`, body)
     return data
   },
+  /** Admin only, any stage, no approval: revert the awards (cancels the vendors' POs, takes them back from Accounts). Reason 10+ characters. */
+  adminRevertAwards: async (id: number, body: { reason: string; vendor_quotation_ids: number[] | null }): Promise<import('@/types').RFQ> => {
+    const { data } = await apiClient.post(`/p2p/rfqs/${id}/admin-revert-awards`, body)
+    return data
+  },
   listReopenRequests: async (id: number): Promise<import('@/types').RFQReopenRequest[]> => {
     const { data } = await apiClient.get(`/p2p/rfqs/${id}/reopen-requests`)
     return data
@@ -3346,6 +3351,11 @@ export const organizationApi = {
     const { data } = await apiClient.put('/organization/company/partners', { user_ids: userIds })
     return data
   },
+  // Which Director reports to which (null = top level). Returns the updated director list.
+  setDirectorHierarchy: async (lines: { user_id: number; reports_to_id: number | null }[]) => {
+    const { data } = await apiClient.put('/organization/company/partners/hierarchy', { lines })
+    return data
+  },
   // A Partner's signature image (stamped on the POs they approve). Returns the updated partner list.
   partnerSignature: async (userId: number): Promise<Blob> =>
     (await apiClient.get(`/organization/company/partners/${userId}/signature`, { responseType: 'blob' })).data,
@@ -4091,8 +4101,30 @@ export const hrApi = {
     const { data } = await apiClient.post('/hr/employees/workers', payload)
     return data
   },
+  // Import from Excel (HR › Employees): template, preview (nothing saved), commit (valid rows saved).
+  getEmployeeImportTemplate: async (): Promise<Blob> => {
+    const { data } = await apiClient.get('/hr/employees/import/template', { responseType: 'blob', timeout: 120000 })
+    return data as Blob
+  },
+  previewEmployeeImport: async (file: File): Promise<import('@/types').HrEmployeeImportResult> => {
+    const formData = new FormData()
+    formData.append('file', file)
+    const { data } = await apiClient.post('/hr/employees/import/preview', formData, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 180000 })
+    return data
+  },
+  commitEmployeeImport: async (file: File): Promise<import('@/types').HrEmployeeImportResult> => {
+    const formData = new FormData()
+    formData.append('file', file)
+    const { data } = await apiClient.post('/hr/employees/import/commit', formData, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 180000 })
+    return data
+  },
   getWorker: async (profileId: number): Promise<import('@/types').HrEmployeeProfile> => {
     const { data } = await apiClient.get(`/hr/employees/workers/${profileId}`)
+    return data
+  },
+  /** History section: every change to one employee record, newest first. */
+  getEmployeeHistory: async (profileId: number): Promise<import('@/types').HrEmployeeHistoryEntry[]> => {
+    const { data } = await apiClient.get(`/hr/employees/profiles/${profileId}/history`)
     return data
   },
   saveWorker: async (profileId: number, payload: Record<string, unknown>): Promise<import('@/types').HrEmployeeProfile> => {
@@ -4125,7 +4157,7 @@ export const hrApi = {
     Object.entries(meta).forEach(([k, v]) => { if (v) formData.append(k, v) })
     const { data } = await apiClient.post(`/hr/employees/${userId}/documents`, formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
-      timeout: 120000,
+      timeout: 600000,
     })
     return data
   },
@@ -4147,7 +4179,7 @@ export const hrApi = {
     Object.entries(meta).forEach(([k, v]) => { if (v) formData.append(k, v) })
     const { data } = await apiClient.post(`/hr/employees/workers/${profileId}/documents`, formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
-      timeout: 120000,
+      timeout: 600000,
     })
     return data
   },
@@ -4155,8 +4187,28 @@ export const hrApi = {
     const { data } = await apiClient.get(`/hr/employees/workers/${profileId}/documents/${documentId}/content`, { responseType: 'blob', timeout: 60000 })
     return data
   },
+  // Company Induction certificate (PDF of the Word document of record), keyed by HR profile id.
+  getInductionCertificatePdf: async (profileId: number): Promise<Blob> => {
+    const { data } = await apiClient.get(`/hr/employees/profiles/${profileId}/induction-certificate.pdf`, { responseType: 'blob', timeout: 120000 })
+    return data
+  },
   deleteWorkerDocument: async (profileId: number, documentId: number) => {
     await apiClient.delete(`/hr/employees/workers/${profileId}/documents/${documentId}`)
+  },
+  /** HR replaces a document's file (any document); the new file keeps the type and is verified again. */
+  replaceEmployeeDocument: async (userId: number, documentId: number, file: File, remarks?: string): Promise<import('@/types').UserDocument> => {
+    const form = new FormData()
+    form.append('file', file)
+    if (remarks) form.append('remarks', remarks)
+    const { data } = await apiClient.post(`/hr/employees/${userId}/documents/${documentId}/replace`, form, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 600000 })
+    return data
+  },
+  replaceWorkerDocument: async (profileId: number, documentId: number, file: File, remarks?: string): Promise<import('@/types').UserDocument> => {
+    const form = new FormData()
+    form.append('file', file)
+    if (remarks) form.append('remarks', remarks)
+    const { data } = await apiClient.post(`/hr/employees/workers/${profileId}/documents/${documentId}/replace`, form, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 600000 })
+    return data
   },
   /** HR verification of an employee document (rejection needs remarks). */
   verifyEmployeeDocument: async (userId: number, documentId: number, payload: { status: string; remarks?: string }) => {
@@ -4179,6 +4231,16 @@ export const hrApi = {
   /** Departments, plants, designations, grades, shifts and people for HR form dropdowns (hr app only). */
   getLookups: async (params: Record<string, unknown> = {}): Promise<import('@/types').HrLookups> => {
     const { data } = await apiClient.get('/hr/masters/lookups', { params })
+    return data
+  },
+  /** Add a site under a plant by name (employee form); the same name again returns the existing site. */
+  addWorkSite: async (payload: { branch_id: number | null; name: string }): Promise<import('@/types').HrLookupOption> => {
+    const { data } = await apiClient.post('/hr/masters/work-sites', payload)
+    return data
+  },
+  /** Add a department to a plant by name (employee form); the same name again returns the existing one. */
+  addDepartment: async (payload: { branch_id: number | null; name: string }): Promise<import('@/types').HrLookupOption> => {
+    const { data } = await apiClient.post('/hr/masters/departments', payload)
     return data
   },
   listGrades: async (params: Record<string, unknown> = {}): Promise<import('@/types').HrGrade[]> => {
@@ -4227,7 +4289,7 @@ export const hrApi = {
     await apiClient.delete(`/hr/masters/shifts/${id}`)
   },
   // ── hr:lifecycle (B) ──
-  getLifecycleMeta: async (params: { include_user_id?: number } = {}) => {
+  getLifecycleMeta: async (params: { include_user_id?: number; include_profile_id?: number } = {}) => {
     const { data } = await apiClient.get('/hr/lifecycle/meta', { params })
     return data
   },
@@ -4337,8 +4399,17 @@ export const hrApi = {
   // ── hr:attendance (C) ──
   getAttendanceLookups: async () => { const { data } = await apiClient.get('/hr/attendance/lookups'); return data },
   getMyAttendanceToday: async () => { const { data } = await apiClient.get('/hr/attendance/me/today'); return data },
-  checkIn: async (remarks?: string) => { const { data } = await apiClient.post('/hr/attendance/me/check-in', { remarks: remarks || null }); return data },
-  checkOut: async (remarks?: string) => { const { data } = await apiClient.post('/hr/attendance/me/check-out', { remarks: remarks || null }); return data },
+  // Phone (GPS) punch: the position is read at the moment of the punch; reason only when outside every punch location.
+  checkIn: async (payload: import('@/types').HrGeoPunchPayload) => { const { data } = await apiClient.post('/hr/attendance/me/check-in', payload); return data },
+  checkOut: async (payload: import('@/types').HrGeoPunchPayload) => { const { data } = await apiClient.post('/hr/attendance/me/check-out', payload); return data },
+  geoCheck: async (payload: import('@/types').HrGeoPunchPayload): Promise<import('@/types').HrGeoCheck> => { const { data } = await apiClient.post('/hr/attendance/me/geo-check', payload); return data },
+  getMyAttendanceDay: async (date: string): Promise<import('@/types').HrAttendanceDayDetail> => { const { data } = await apiClient.get('/hr/attendance/me/day', { params: { date } }); return data },
+  listGeoPunchesPendingForMe: async (): Promise<import('@/types').HrGeoPunchApproval[]> => { const { data } = await apiClient.get('/hr/punches/geo/pending-for-me'); return data },
+  approveGeoPunch: async (id: number, remarks?: string) => { const { data } = await apiClient.post(`/hr/punches/geo/${id}/approve`, { remarks: remarks || null }); return data },
+  rejectGeoPunch: async (id: number, remarks: string) => { const { data } = await apiClient.post(`/hr/punches/geo/${id}/reject`, { remarks }); return data },
+  listPunchLocations: async (): Promise<import('@/types').HrPunchLocation[]> => { const { data } = await apiClient.get('/hr/masters/punch-locations'); return data },
+  createPunchLocation: async (payload: Record<string, unknown>): Promise<import('@/types').HrPunchLocation> => { const { data } = await apiClient.post('/hr/masters/punch-locations', payload); return data },
+  updatePunchLocation: async (id: number, payload: Record<string, unknown>): Promise<import('@/types').HrPunchLocation> => { const { data } = await apiClient.patch(`/hr/masters/punch-locations/${id}`, payload); return data },
   getMyAttendanceMonth: async (year: number, month: number) => { const { data } = await apiClient.get('/hr/attendance/me/month', { params: { year, month } }); return data },
   getEmployeeAttendanceMonth: async (userId: number, year: number, month: number) => { const { data } = await apiClient.get('/hr/attendance/month', { params: { user_id: userId, year, month } }); return data },
   getAttendanceRegister: async (params: Record<string, unknown> = {}) => { const { data } = await apiClient.get('/hr/attendance/register', { params }); return data },
@@ -4403,6 +4474,16 @@ export const hrApi = {
   rejectTravel: async (id: number, remarks: string): Promise<import('@/types').HrTravelRequest> => { const { data } = await apiClient.post(`/hr/travel/${id}/reject`, { remarks }); return data },
   cancelTravel: async (id: number, remarks?: string): Promise<import('@/types').HrTravelRequest> => { const { data } = await apiClient.post(`/hr/travel/${id}/cancel`, { remarks: remarks || null }); return data },
   completeTravel: async (id: number, remarks?: string): Promise<import('@/types').HrTravelRequest> => { const { data } = await apiClient.post(`/hr/travel/${id}/complete`, { remarks: remarks || null }); return data },
+  // Tickets / bookings / approval letters on a travel request (2026-12-04).
+  uploadTravelAttachments: async (id: number, files: File[], docType = 'other'): Promise<import('@/types').HrTravelRequest> => {
+    const formData = new FormData()
+    files.forEach((f) => formData.append('files', f))
+    formData.append('doc_type', docType)
+    const { data } = await apiClient.post(`/hr/travel/${id}/attachments`, formData, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 180000 })
+    return data
+  },
+  getTravelAttachmentBlob: async (id: number, attachmentId: number): Promise<Blob> => { const { data } = await apiClient.get(`/hr/travel/${id}/attachments/${attachmentId}`, { responseType: 'blob', timeout: 120000 }); return data },
+  deleteTravelAttachment: async (id: number, attachmentId: number): Promise<import('@/types').HrTravelRequest> => { const { data } = await apiClient.delete(`/hr/travel/${id}/attachments/${attachmentId}`); return data },
   // ── hr:expenses (D) ──
   listClaims: async (params: Record<string, unknown> = {}): Promise<import('@/types').HrExpenseClaim[]> => { const { data } = await apiClient.get('/hr/expenses', { params }); return data },
   myClaims: async (params: Record<string, unknown> = {}): Promise<import('@/types').HrExpenseClaim[]> => { const { data } = await apiClient.get('/hr/expenses/mine', { params }); return data },
@@ -4518,6 +4599,16 @@ export const hrPunchApi = {
   },
   list: async (params: Record<string, unknown>) => { const { data } = await apiClient.get('/hr/punches', { params }); return data },
   evaluate: async (payload: Record<string, unknown>) => { const { data } = await apiClient.post('/hr/punches/evaluate', payload); return data },
+}
+
+/** eSSL biometric machines (ADMS push): status, connection check, settings, re-read punches. */
+export const hrBiometricApi = {
+  status: async () => { const { data } = await apiClient.get('/hr/biometric/status'); return data },
+  codes: async () => { const { data } = await apiClient.get('/hr/biometric/codes'); return data },
+  approveDevice: async (id: number) => { const { data } = await apiClient.post(`/hr/biometric/devices/${id}/approve`); return data },
+  testConnection: async (id: number) => { const { data } = await apiClient.post(`/hr/biometric/devices/${id}/test`); return data },
+  updateDevice: async (id: number, payload: { name?: string | null; direction?: string; is_active?: boolean }) => { const { data } = await apiClient.patch(`/hr/biometric/devices/${id}`, payload); return data },
+  reprocess: async () => { const { data } = await apiClient.post('/hr/biometric/reprocess'); return data },
 }
 
 export const hrPeriodApi = {

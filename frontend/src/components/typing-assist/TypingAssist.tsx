@@ -144,6 +144,21 @@ function setNative(el: Field, value: string): void {
   el.dispatchEvent(new Event('input', { bubbles: true }))
 }
 
+/**
+ * Whole-app text case, applied when the person leaves the field (never while typing, so the caret never jumps):
+ * one-line box → Title Case, text area → Sentence case. Stays out of search boxes, code / serial / amount
+ * fields and everything the assist already skips (passwords, e-mail, phone, ids, R&D calculators,
+ * [data-no-assist]). A field can opt out with data-text-case="none".
+ */
+function applyTextCase(el: Field): void {
+  if (el.closest('[data-text-case="none"]')) return
+  const isSearch = el instanceof HTMLInputElement && ((el.getAttribute('type') || '').toLowerCase() === 'search' || /^search|^filter|^type to/i.test(el.getAttribute('placeholder') || ''))
+  if (isSearch || fieldMeta(el).codeLabel) return
+  if (el instanceof HTMLInputElement && E.isCodeLikeValue(el.value) && /\d/.test(el.value)) return
+  const next = el instanceof HTMLTextAreaElement ? E.toSentenceCase(el.value) : E.toTitleCase(el.value)
+  if (next !== el.value) setNative(el, next)
+}
+
 const DYM_PAGES: Record<string, SimilarKind> = {
   '/dashboard/store': 'item',
   '/dashboard/p2p/vendors': 'vendor',
@@ -421,6 +436,7 @@ export default function TypingAssist() {
     const onFocusOut = (e: FocusEvent) => {
       const el = asField(e.target)
       if (!el || !eligible(el)) return
+      applyTextCase(el)
       if (st.settings.suggest) {
         // Only finished words are learned (on the space / punctuation that ended them), never the half-typed tail.
         if (E.rememberValue(st.history, historyKeyOf(el), el.value)) storage.set(keyOf('history'), JSON.stringify(st.history))

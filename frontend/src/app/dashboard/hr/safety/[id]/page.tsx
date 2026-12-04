@@ -19,6 +19,7 @@ import ConfirmDialog from '@/components/erp/ConfirmDialog'
 import { FormSheet, SheetSection, SheetIcon, Req, SHEET, sheetBtn, sheetInput, sheetLabel } from '@/components/shared/FormSheet'
 import ApprovalPanel from '@/components/shared/ApprovalPanel'
 import ManagedDocumentPanel from '@/components/shared/ManagedDocumentPanel'
+import { personLabel } from '@/components/hr/masters/masterUi'
 import { dangerBtnStyle, primaryBtnStyle, secondaryBtnStyle, smallSecondaryBtnStyle, pillStyle, DetailCard, DetailSummary, DetailGroup, DetailRow } from '@/components/shared/ui'
 import PersonFields, { EMPTY_PERSON, PersonForm, personToPayload } from '@/components/hr/safety/PersonFields'
 import { SafetyIncident, SafetyMeta, SafetyPerson, TYPE_LABELS, downloadBlob } from '@/components/hr/safety/types'
@@ -118,7 +119,7 @@ export default function SafetyIncidentPage() {
   if (isLoading || !isAuthorized) return null
   if (linkError) return (<div><HrNav /><InvalidRecordLink message={linkError} listHref="/dashboard/hr/safety" listLabel="Back" /></div>)
 
-  const userOptions = (meta?.employees || []).map((u) => ({ value: String(u.id), label: `${u.name} (${u.email})` }))
+  const userOptions = (meta?.employees || []).map((u) => ({ value: String(u.id), label: `${personLabel(u.name, u.employee_code)} · ${u.email}` }))
   const leadOptions = userOptions.filter((o) => allowLead(Number(o.value)) || o.value === lead)
   const ownerOptions = userOptions.filter((o) => allowOwner(Number(o.value)))
   const closedish = inc?.status === 'closed' || inc?.status === 'closure_pending'
@@ -217,7 +218,7 @@ export default function SafetyIncidentPage() {
             {inc.persons.length === 0 && !personEdit && <p style={{ fontSize: 13, color: TEXT.muted, margin: 0 }}>Nobody recorded yet{canPeople && !closedish ? ' — use + Add person for anyone injured or involved' : ''}.</p>}
             {inc.persons.map((p) => (
               <div key={p.id} style={{ display: 'flex', gap: 10, flexWrap: 'wrap', fontSize: 13, padding: '8px 0', borderTop: `1px solid ${BORDER.light}`, alignItems: 'baseline' }}>
-                <b style={{ color: TEXT.heading, minWidth: 160 }}>{p.display_name || '—'}{p.employee_code ? ` · ${p.employee_code}` : ''}</b>
+                <b style={{ color: TEXT.heading, minWidth: 160 }}>{personLabel(p.display_name, p.employee_code)}</b>
                 <span>{OUTCOME_LABELS[p.outcome] || p.outcome}</span>
                 <span style={{ color: TEXT.muted }}>{[p.injury_nature, p.body_part].filter(Boolean).join(', ')}</span>
                 {p.outcome === 'lost_time' && <span>{p.lost_days} day(s) lost · back {fmtD(p.return_to_work_date)}</span>}

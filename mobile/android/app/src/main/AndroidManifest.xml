@@ -5,6 +5,11 @@
          install the new version downloaded from the portal. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+    <!-- My HR › Attendance: the phone's position is read once, when Check in /
+         Check out is pressed (lib/modules/hr/attendance.dart). No background
+         tracking, so no ACCESS_BACKGROUND_LOCATION. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <application
         android:label="Premnath ERP"
         android:name="${applicationName}"

@@ -239,9 +239,10 @@ from app.modules.rnd.models.requirement import RndRequirement, RndRequirementRev
 from app.modules.rnd.models.task_approval import RndTaskApproval
 from app.modules.rnd.models.technical_offer import RndTechnicalOffer
 from app.modules.rnd.models.project_task import RndProjectTask, RndProjectTaskEvent
-from app.modules.hr.models.masters import HrGrade, HrDesignation, HrShift
+from app.modules.hr.models.masters import HrGrade, HrDesignation, HrShift, HrWorkSite
 from app.modules.hr.models.holiday import HrHoliday
 from app.modules.hr.models.employee_profile import HrEmployeeProfile
+from app.modules.hr.models.org_structure import HrPosition, HrPositionAssignment, HrReportingChange, HrOrgChange, HrOrgSnapshot  # noqa: F401
 from app.modules.hr.models.lifecycle import HrLifecycleEvent, HrChecklistTemplate, HrChecklistItem
 from app.modules.hr.models.leave import HrLeaveType, HrLeaveBalance, HrLeaveRequest
 from app.modules.hr.models.attendance import HrAttendance, HrAttendanceRegularization
@@ -256,6 +257,7 @@ from app.modules.hr.models.roster import HrShiftPattern, HrShiftRoster
 from app.modules.hr.models.punch import HrPunch
 from app.modules.hr.models.attendance_period import HrAttendancePeriod
 from app.modules.hr.models.statutory_register import HrStatutoryRegister
+from app.modules.hr.models.biometric import HrBiometricDevice, HrAdmsRequest
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.

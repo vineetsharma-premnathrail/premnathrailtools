@@ -140,7 +140,7 @@ const employmentTypeLabels = {
   'intern': 'Intern', 'consultant': 'Consultant',
 };
 const workerTypeLabels = {
-  'office': 'Office staff', 'factory': 'Factory / workshop', 'housekeeping': 'Housekeeping / cleaning',
+  'office': 'Office staff', 'factory': 'Factory / workshop', 'housekeeping': 'Housekeeping / cleaning', 'pantry': 'Pantry',
   'contract': 'Contract labour', 'other': 'Other',
 };
 const recordStatusLabels = {'draft': 'Draft', 'incomplete': 'Incomplete', 'complete': 'Complete'};
@@ -826,8 +826,10 @@ class AttendanceCalendar extends StatelessWidget {
                           style: const TextStyle(fontSize: 8.5, fontWeight: FontWeight.w700, color: Brand.danger)),
                   ]),
                   if (status.isNotEmpty)
-                    Text(attShort[status] ?? status,
-                        maxLines: 1,
+                    // Absent, but a leave request for the day still waits for approval.
+                    // (Full label "Absent (leave pending)" is too wide for a cell.)
+                    Text(d['leave_pending'] == true ? 'Leave pending' : attShort[status] ?? status,
+                        maxLines: d['leave_pending'] == true ? 2 : 1,
                         overflow: TextOverflow.clip,
                         style: TextStyle(
                             fontSize: 9.5, fontWeight: FontWeight.w700, color: status == 'unmarked' ? Brand.muted : c)),

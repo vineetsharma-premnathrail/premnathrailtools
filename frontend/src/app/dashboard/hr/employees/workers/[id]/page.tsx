@@ -12,11 +12,13 @@ import HrNav from '@/components/hr/HrNav'
 import EmployeeProfileView, { EmployeeHeaderSummary } from '@/components/hr/employee/EmployeeProfileView'
 import { extractErrorMessages } from '@/lib/validation'
 import {
-  sectionStyle, ErrorBanner, Avatar, StatusPill, EMPLOYMENT_STATUS_LABELS, EMPLOYMENT_STATUS_HEX, WORKER_TYPE_LABELS, WORKER_TYPE_HEX,
+  sectionStyle, ErrorBanner, StatusPill, EMPLOYMENT_STATUS_LABELS, EMPLOYMENT_STATUS_HEX, WORKER_TYPE_LABELS, WORKER_TYPE_HEX,
 } from '@/components/hr/masters/masterUi'
 import { useRecordId } from '@/lib/recordRef'
 import InvalidRecordLink from '@/components/erp/InvalidRecordLink'
+import { EmployeeHeaderPhoto } from '@/components/hr/employee/EmployeePhotoSlot'
 import JoiningDocumentsChecklist, { DocumentOwner, UploadFailedNotice } from '@/components/hr/employee/JoiningDocumentsChecklist'
+import EmployeeHistorySection from '@/components/hr/employee/EmployeeHistorySection'
 
 /** An employee with no portal account (workshop / contract labour). Only the
  *  profile exists for them — leave, attendance and documents are tied to a
@@ -56,7 +58,7 @@ export default function HrWorkerDetailPage() {
 
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16, marginBottom: 18, flexWrap: 'wrap' }}>
         <div style={{ display: 'flex', gap: 14, alignItems: 'center', minWidth: 0 }}>
-          {emp && <Avatar name={emp.name} url={null} id={emp.profile_id ?? undefined} size={52} />}
+          {emp && <EmployeeHeaderPhoto owner={owner} name={emp.name} />}
           <div style={{ minWidth: 0 }}>
             <p style={{ fontSize: 11.5, fontWeight: 600, letterSpacing: '.05em', textTransform: 'uppercase', color: TEXT.muted, margin: '0 0 4px' }}>
               HR &amp; Administration · Employee
@@ -95,6 +97,8 @@ export default function HrWorkerDetailPage() {
           />
         </div>
       )}
+
+      {emp && <EmployeeHistorySection profileId={emp.profile_id ?? id} reloadKey={`${emp.updated_at || ''}|${emp.documents_received?.length ?? 0}`} />}
     </div>
   )
 }

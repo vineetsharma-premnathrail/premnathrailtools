@@ -96,6 +96,14 @@ export function titleCase(s?: string | null): string {
   return s.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
 }
 
+/** How a person is shown in every HR picker and list: "Name (Work ID)", e.g.
+ *  "Vineet (WF-00001)". Pickers use it as the option label, so typing the
+ *  Work ID in the search box finds the person too. No code → just the name. */
+export function personLabel(name?: string | null, code?: string | null, fallback = '—'): string {
+  const n = (name || '').trim() || fallback
+  return code ? `${n} (${code})` : n
+}
+
 const AVATAR_COLORS = ['#FF7A45', '#2563EB', '#16A34A', '#7C3AED', '#0891B2', '#DB2777', '#CA8A04', '#475569']
 
 export function initials(name?: string | null): string {
@@ -132,10 +140,10 @@ export const EMPLOYMENT_STATUS_HEX: Record<string, string> = {
 // Workforce type (backend WORKER_TYPES). Not the same as employment type:
 // 'contract' here is a contractor's worker, not our fixed-term employee.
 export const WORKER_TYPE_LABELS: Record<string, string> = {
-  office: 'Office staff', factory: 'Factory / workshop', housekeeping: 'Housekeeping / cleaning', contract: 'Contract labour', other: 'Other',
+  office: 'Office staff', factory: 'Factory / workshop', housekeeping: 'Housekeeping / cleaning', pantry: 'Pantry', contract: 'Contract labour', other: 'Other',
 }
 export const WORKER_TYPE_HEX: Record<string, string> = {
-  office: '#2563EB', factory: '#EA580C', housekeeping: '#0D9488', contract: '#7C3AED', other: '#64748B',
+  office: '#2563EB', factory: '#EA580C', housekeeping: '#0D9488', pantry: '#B45309', contract: '#7C3AED', other: '#64748B',
 }
 // Dynamic workforce form record state (backend workforce_rules.record_status).
 export const RECORD_STATUS_LABELS: Record<string, string> = { draft: 'Draft', incomplete: 'Incomplete', complete: 'Complete' }

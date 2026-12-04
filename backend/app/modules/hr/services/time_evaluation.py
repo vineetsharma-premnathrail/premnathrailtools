@@ -153,6 +153,7 @@ class DayEval:
     ot_claimed_minutes: int | None = None
     ot_approved_minutes: int | None = None
     notes: list[str] = field(default_factory=list)
+    leave_pending: bool = False  # absent day covered by a leave request still waiting for approval
 
     def as_dict(self) -> dict:
         def hm(dt):
@@ -167,7 +168,7 @@ class DayEval:
             "ot_daily_minutes": self.ot_daily_minutes, "ot_weekly_minutes": self.ot_weekly_minutes, "ot_minutes": self.ot_minutes,
             "ot_request_id": self.ot_request_id, "ot_request_no": self.ot_request_no, "ot_status": self.ot_status,
             "ot_claimed_minutes": self.ot_claimed_minutes, "ot_approved_minutes": self.ot_approved_minutes,
-            "notes": self.notes,
+            "notes": self.notes, "leave_pending": self.leave_pending,
         }
 
 
@@ -219,7 +220,8 @@ def evaluate_range(cache: CalendarCache, ctx: EmployeeContext, start: date, end:
         # Worked shift on the attendance row → roster (PT01) → profile default.
         shift = (cache.shift(row.shift_id) if row is not None else None) or cache.shift_on(ctx, d)
         ev = evaluate_day(d, view.status, view.day_kind, row, shift, rules, today)
-        wk = d - timedelta(days=d.weekday())
+        ev.leave_pending = view.leave_pending
+        wk =d - timedelta(days=d.weekday())
         before = regular.get(wk, 0)
         after = before + ev.worked_minutes - ev.ot_daily_minutes
         regular[wk] = after

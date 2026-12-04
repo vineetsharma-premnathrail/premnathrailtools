@@ -162,6 +162,41 @@ def get_or_create_balance(db: Session, user_id: int, leave_type_id: int, year: i
     return bal
 
 
+PAID_LEAVE_CODE = "PL"
+PAID_LEAVE_NAME = "Paid Leave"
+
+
+def ensure_paid_leave(db: Session) -> HrLeaveType:
+    """The company uses one leave type, "Paid Leave" (owner, 2026-12-04).
+    Idempotent and migration-free: finds it by name (any case) or code PL,
+    re-activates it and keeps it paid; creates it (quota 0 — HR sets the
+    annual quota in HR › Masters › Leave Types) only when it is missing.
+    Other leave types and their balances/requests are never touched.
+    Flushes, never commits: the caller's transaction decides."""
+    from sqlalchemy import func
+    from sqlalchemy.exc import IntegrityError
+
+    lt = (
+        db.query(HrLeaveType).filter(func.lower(HrLeaveType.name) == PAID_LEAVE_NAME.lower())
+        .order_by(HrLeaveType.id).first()
+        or db.query(HrLeaveType).filter(HrLeaveType.code == PAID_LEAVE_CODE).first()
+    )
+    if lt is not None:
+        if not lt.is_active or not lt.is_paid:
+            lt.is_active = True
+            lt.is_paid = True
+            db.flush()
+        return lt
+    lt = HrLeaveType(code=PAID_LEAVE_CODE, name=PAID_LEAVE_NAME, annual_quota=ZERO, is_paid=True, carry_forward=False,
+                     max_carry_forward=ZERO, allow_half_day=True, is_active=True, sort_order=0)
+    try:
+        with db.begin_nested():  # two first visits at once: the loser re-reads the winner's row
+            db.add(lt)
+    except IntegrityError:
+        lt = db.query(HrLeaveType).filter(HrLeaveType.code == PAID_LEAVE_CODE).one()
+    return lt
+
+
 def pending_days(db: Session, user_id: int, leave_type_id: int, year: int, exclude_id: int | None = None) -> Decimal:
     q = db.query(HrLeaveRequest).filter(
         HrLeaveRequest.user_id == user_id,
@@ -241,29 +276,10 @@ def evaluate_application(
         )
         return ev
 
-    if leave_type.gender_restriction:
-        want = leave_type.gender_restriction.lower()
-        if not ctx.gender:
-            ev.errors.append(
-                f"{leave_type.name} is only for {want} employees, and HR hasn't recorded your gender yet. "
-                "Ask HR to update your employee profile."
-            )
-        elif ctx.gender != want:
-            ev.errors.append(f"{leave_type.name} is only available to {want} employees.")
-
-    if leave_type.max_consecutive_days and days > leave_type.max_consecutive_days:
-        ev.errors.append(
-            f"{leave_type.name} can be taken for at most {fmt_days(leave_type.max_consecutive_days)} at a stretch, "
-            f"but this request is {fmt_days(days)}. Shorten it or split it with another leave type."
-        )
-
-    if leave_type.requires_document_after_days is not None and days > leave_type.requires_document_after_days:
-        ev.document_required = True
-        if not has_attachment:
-            ev.errors.append(
-                f"{leave_type.name} longer than {fmt_days(leave_type.requires_document_after_days)} needs a supporting "
-                f"document (e.g. a medical certificate). Attach the document to submit this {fmt_days(days)} request."
-            )
+    # 2026-12-04 (owner): one leave type, Paid Leave, with no per-type rules.
+    # The old rule columns (gender_restriction, max_consecutive_days,
+    # requires_document_after_days) stay in the table but no longer block a
+    # request; a supporting document is always optional.
 
     clashes = _overlaps(db, ctx.user.id, from_date, to_date, from_session, to_session, exclude_request_id)
     if clashes:
@@ -283,7 +299,7 @@ def evaluate_application(
         if bal is None:
             ev.errors.append(
                 f"No {leave_type.name} balance has been allotted to you for {from_date.year}. "
-                "Ask HR to allot this year's leave, or apply as Leave Without Pay."
+                "Ask HR to allot this year's leave (HR › Leave › Allot year) or adjust your balance."
             )
         elif days > available - pend:
             if pend > 0:
@@ -295,7 +311,7 @@ def evaluate_application(
             else:
                 ev.errors.append(
                     f"Your {leave_type.name} balance is {fmt_days(available)} but {fmt_days(days)} were requested. "
-                    "Pick fewer days, apply the rest as Leave Without Pay, or ask HR to adjust your balance."
+                    "Pick fewer days, or ask HR to adjust your balance."
                 )
     return ev
 
@@ -418,7 +434,6 @@ def allot_year(
             detail="There are no active leave types to allot. Activate a leave type in HR Masters → Leave Types first.",
         )
 
-    cache = CalendarCache(db)
     existing = {
         (b.user_id, b.leave_type_id): b
         for b in db.query(HrLeaveBalance).filter(HrLeaveBalance.year == year).all()
@@ -429,12 +444,10 @@ def allot_year(
     }
     created = updated = unchanged = skipped_gender = skipped_not_joined = 0
     employees = active_employees(db)
-    for user, profile in employees:
-        ctx = cache.context(user, profile, load_profile=False)
+    for user, _profile in employees:
         for lt in types:
-            if lt.gender_restriction and ctx.gender != lt.gender_restriction.lower():
-                skipped_gender += 1
-                continue
+            # gender_restriction is no longer a rule (2026-12-04): every active
+            # employee gets the quota; skipped_gender stays 0 in the summary.
             quota = _prorated_quota(Decimal(lt.annual_quota or 0), user.date_of_joining, year) if prorate_joiners else Decimal(lt.annual_quota or 0)
             if quota is None:
                 skipped_not_joined += 1

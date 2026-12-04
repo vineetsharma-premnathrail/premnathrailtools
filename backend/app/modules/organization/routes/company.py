@@ -170,7 +170,10 @@ def _partner_rows(db: Session) -> list[dict]:
     from app.modules.organization.models.partner_signature import PartnerSignature
     rows = db.query(User).filter(User.is_partner.is_(True)).order_by(User.name).all()
     sigs = {s.user_id: s for s in db.query(PartnerSignature).filter(PartnerSignature.user_id.in_([u.id for u in rows])).all()} if rows else {}
+    ids = {u.id for u in rows}
     return [{"id": u.id, "name": u.name, "email": u.email, "designation": u.designation, "is_active": u.is_active,
+             # The Director above this one (None = top level). A manager who is not a Director is not shown here.
+             "reports_to_id": u.reporting_manager_id if u.reporting_manager_id in ids else None,
              "has_signature": u.id in sigs,
              "signature_uploaded_at": sigs[u.id].uploaded_at.isoformat() if u.id in sigs else None} for u in rows]
 
@@ -230,6 +233,64 @@ async def set_partners(payload: PartnersUpdate, background_tasks: BackgroundTask
         alert_security(db, USER_ACCESS, "Company Directors changed",
                        f"{user.name or user.email} {' and '.join(parts)} as Director (the top approval level).",
                        link="/dashboard/organization/info", actor=user, extra_recipients=removed)
+    return _partner_rows(db)
+
+
+# ── Director hierarchy (owner, 2026-12-04) ──────────────────────────────────
+# Which Director reports to which, e.g. two Directors under the Chairman. Stored in the
+# Director's own users.reporting_manager_id, so the HR org chart draws it with no extra
+# wiring; the Azure sync leaves a Director's line alone (main/services/azure_sync.py).
+# Display and reporting line only: final approval stays "any one Director".
+
+class DirectorLine(BaseModel):
+    user_id: int
+    reports_to_id: int | None = None
+
+
+class DirectorHierarchyUpdate(BaseModel):
+    lines: list[DirectorLine]
+
+
+@router.put("/partners/hierarchy")
+async def set_director_hierarchy(payload: DirectorHierarchyUpdate, db: Session = Depends(get_db),
+                                 user: User = Depends(require_feature_action("organization", "info", "partners", "edit"))):
+    directors = {u.id: u for u in db.query(User).filter(User.is_partner.is_(True)).all()}
+    wanted: dict[int, int | None] = {}
+    for line in payload.lines:
+        if line.user_id not in directors:
+            raise HTTPException(status_code=422, detail="One of the people in the list is no longer a Director. Refresh the page and set the hierarchy again.")
+        if line.reports_to_id is not None and line.reports_to_id not in directors:
+            raise HTTPException(status_code=422, detail=f"{directors[line.user_id].name} can only report to another Director. Pick a Director or 'Top level'.")
+        if line.reports_to_id == line.user_id:
+            raise HTTPException(status_code=422, detail=f"{directors[line.user_id].name} can't report to themselves. Pick another Director or 'Top level'.")
+        wanted[line.user_id] = line.reports_to_id
+    # The resulting line for every Director (unlisted ones keep theirs), then a loop check.
+    final = {uid: wanted.get(uid, u.reporting_manager_id if u.reporting_manager_id in directors else None) for uid, u in directors.items()}
+    for start in final:
+        seen, cur = set(), start
+        while cur is not None:
+            if cur in seen:
+                names = " → ".join(directors[i].name or directors[i].email for i in seen)
+                raise HTTPException(status_code=422, detail=f"These Directors report to each other in a circle ({names}). Set at least one of them to 'Top level'.")
+            seen.add(cur)
+            cur = final.get(cur)
+    if not any(v is None for v in final.values()) and final:
+        raise HTTPException(status_code=422, detail="At least one Director must be at the top level.")
+    changed = []
+    for uid, mgr in wanted.items():
+        u = directors[uid]
+        old = u.reporting_manager_id if u.reporting_manager_id in directors else None
+        if old == mgr:
+            continue
+        if not is_admin_user(user) and uid == user.id:
+            raise HTTPException(status_code=403, detail="You can't change your own place in the Director hierarchy. Ask an admin or another person who manages Directors.")
+        u.reporting_manager_id = mgr
+        changed.append(f"{u.name or u.email} → {directors[mgr].name if mgr else 'Top level'}")
+    if changed:
+        company = db.query(Company).first()
+        db.add(AuditLog(entity_type="company", entity_id=company.id if company else 0, action="director_hierarchy_updated",
+                        performed_by_id=user.id, summary=f"{user.name or user.email} set the Director hierarchy: {'; '.join(changed)}"))
+    db.commit()
     return _partner_rows(db)
 
 

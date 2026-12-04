@@ -15,8 +15,14 @@ const config: TourConfig = {
       purpose: 'Returns to the employee record without saving.',
     },
     {
+      target: 'hr-prof-photo',
+      title: 'Employee Photo',
+      whatToEnter: 'A recent passport-size colour photo on a plain background (JPG / PNG, up to 10 MB).',
+      after: 'The photo is saved as the "Employee Photo" document; HR verifies it in Documents like any other paper. On a new employee it uploads when the record is saved.',
+    },
+    {
       target: 'hr-prof-employee-code',
-      title: 'Employee Code',
+      title: 'Employee ID',
       whatToEnter: 'The company\'s unique staff number for this person. Letters are turned to capitals automatically.',
       validExample: 'PRT-0123',
       invalidExample: 'A code already given to someone else — it must be unique.',
@@ -34,12 +40,9 @@ const config: TourConfig = {
       purpose: 'The kind of contract.',
       options: [
         { value: 'Permanent', meaning: 'Regular on-roll employee.' },
-        { value: 'Probation', meaning: 'On-roll, hired on probation terms.' },
-        { value: 'Contract', meaning: 'Fixed-term or through a contractor.' },
-        { value: 'Trainee', meaning: 'Apprentice / graduate trainee.' },
-        { value: 'Intern', meaning: 'Short-term student internship.' },
-        { value: 'Consultant', meaning: 'External professional paid fees, not salary.' },
+        { value: 'Trainee / Apprentice', meaning: 'Apprentice / graduate trainee.' },
       ],
+      why: 'Every person is on our own rolls; the company takes no labour through contractors.',
     },
     {
       target: 'hr-prof-employment-status',
@@ -56,14 +59,8 @@ const config: TourConfig = {
     {
       target: 'hr-prof-department',
       title: 'Department',
-      whatToEnter: 'Pick the department (type to search). If the person\'s Azure account already names one, the matching department is pre-selected for a new profile.',
+      whatToEnter: "Pick the plant first; the list then shows only that plant's departments (type to search). Changing the plant clears a department of another plant.",
       why: 'Copied onto the person\'s portal account, so department-head approvals in other modules (e.g. P2P purchase requests) route correctly.',
-    },
-    {
-      target: 'hr-prof-designation',
-      title: 'Designation',
-      whatToEnter: 'The job title. Missing titles are added under HR → Masters → Designations.',
-      after: 'If the designation has a default grade and Grade is empty, the grade is filled in for you.',
     },
     {
       target: 'hr-prof-grade',
@@ -74,7 +71,7 @@ const config: TourConfig = {
     {
       target: 'hr-prof-reporting-manager',
       title: 'Reporting Manager',
-      whatToEnter: 'The person this employee reports to. Leave empty only for the top of the organisation.',
+      whatToEnter: 'The person this employee reports to, picked from the HR employee records — search by Employee ID in the first box or by name in the second; either fills the other. Leave empty only for the top of the organisation.',
       why: 'Leave, attendance corrections, travel and expense approvals all go to this person. With no manager, requests fall to HR.',
     },
     {
@@ -88,12 +85,6 @@ const config: TourConfig = {
       title: 'Shift',
       purpose: 'Working hours from HR → Masters → Shifts (e.g. General 09:00–17:30).',
       why: 'Attendance uses the shift to decide late arrival, half day and overtime.',
-    },
-    {
-      target: 'hr-prof-work-location',
-      title: 'Work Location',
-      whatToEnter: 'Free text for where exactly the person sits or works.',
-      validExample: 'Shop floor, Bay 2',
     },
     {
       target: 'hr-prof-probation-end-date',
@@ -130,6 +121,12 @@ const config: TourConfig = {
       title: 'Date of Birth',
       whatToEnter: 'Must be in the past.',
       why: 'Used for PF/ESIC records and retirement age.',
+    },
+    {
+      target: 'hr-prof-father-name',
+      title: "Father's Name",
+      whatToEnter: "Father's full name as on Aadhaar. Required for workshop, housekeeping, pantry and contract staff.",
+      why: 'Printed on the statutory Register of Adult Workers and PF / ESIC forms.',
     },
     {
       target: 'hr-prof-blood-group',
@@ -186,12 +183,20 @@ const config: TourConfig = {
       invalidExample: 'ABCD1234F',
     },
     {
-      target: 'hr-prof-aadhaar-last-4-only',
-      title: 'Aadhaar (last 4 only)',
-      whatToEnter: 'Only the last 4 digits.',
-      validExample: '1234',
-      invalidExample: '1234 5678 9012',
-      why: 'Privacy law (Aadhaar Act) — the full number is never stored in the portal.',
+      target: 'hr-prof-aadhaar-number',
+      title: 'Aadhaar Number',
+      whatToEnter: 'The full 12-digit Aadhaar number from the card. It is shown masked; the eye button reveals it.',
+      validExample: '2345 6789 0123',
+      invalidExample: '1234 5678 901 (11 digits, or starting with 0 or 1)',
+      why: 'Identity check and PF / ESIC KYC. A typing mistake is caught by the Aadhaar check digit.',
+    },
+    {
+      target: 'hr-prof-family-members',
+      title: 'Family members',
+      whatToEnter: 'Father, mother, wife / husband and others: relation, name, mobile and date of birth. For Other, type the relation. The × on the top-right corner of a card removes it.',
+      validExample: 'Father · Sample Name · 98765 43210',
+      invalidExample: 'Relation Other with nothing typed',
+      why: 'Statutory forms (PF / ESIC nomination) and insurance cover need the family details.',
     },
     {
       target: 'hr-prof-uan-pf',
