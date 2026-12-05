@@ -4072,6 +4072,8 @@ export const feedbackApi = {
 // HR & Administration. Each feature owner adds its methods directly under
 // its own marker line below (keep the marker). Backend routers live in
 // backend/app/modules/hr/routes/*, all under /api/v1/hr/...
+export type HrLinkableRecord = { id: number; full_name: string | null; employee_code: string | null; work_email: string | null }
+
 export const hrApi = {
   // ── hr:settings (shared settings framework) ──
   getSettings: async (): Promise<import('@/types').SettingsPayload> => { const { data } = await apiClient.get('/hr/settings'); return data },
@@ -4129,6 +4131,21 @@ export const hrApi = {
   },
   saveWorker: async (profileId: number, payload: Record<string, unknown>): Promise<import('@/types').HrEmployeeProfile> => {
     const { data } = await apiClient.patch(`/hr/employees/workers/${profileId}`, payload)
+    return data
+  },
+  /** Admin only (Organization › Users › user): the HR record linked to an account, or null. */
+  hrRecordOfAccount: async (userId: number): Promise<HrLinkableRecord | null> => {
+    const { data } = await apiClient.get(`/hr/employees/by-account/${userId}/record`)
+    return data
+  },
+  /** Admin only: HR records with no portal account yet (not exited). */
+  linkableHrRecords: async (search?: string): Promise<HrLinkableRecord[]> => {
+    const { data } = await apiClient.get('/hr/employees/linkable-records', { params: { search: search || undefined } })
+    return data
+  },
+  /** Admin only: link a portal account to an HR record (no role is given). */
+  linkHrRecord: async (profileId: number, userId: number): Promise<{ profile_id: number; user_id: number }> => {
+    const { data } = await apiClient.post(`/hr/employees/workers/${profileId}/account`, { user_id: userId })
     return data
   },
   getMyProfile: async (): Promise<import('@/types').HrEmployeeProfile> => {

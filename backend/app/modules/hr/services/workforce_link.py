@@ -109,9 +109,11 @@ def _give_role(db: Session, user: User, role, actor: User | None) -> None:
     ))
 
 
-def link(db: Session, profile: HrEmployeeProfile, user: User, role=None, actor: User | None = None) -> None:
+def link(db: Session, profile: HrEmployeeProfile, user: User, role=None, actor: User | None = None,
+         give_role: bool = True) -> None:
     """Attach a no-login record to `user` and give it the record's
-    application role. Does not commit."""
+    application role (give_role=False: the admin attach, which grants no role).
+    Does not commit."""
     from app.modules.hr.services.employee_sync import apply_org_fields
     from app.modules.main.models.role import Role
 
@@ -128,6 +130,8 @@ def link(db: Session, profile: HrEmployeeProfile, user: User, role=None, actor: 
         user.reporting_manager_id = profile.reporting_manager_id
     db.flush()
     apply_org_fields(db, user, profile)
+    if not give_role:
+        return
     _give_role(db, user, role if role is not None else (db.get(Role, profile.portal_role_id) if profile.portal_role_id else None), actor)
 
 

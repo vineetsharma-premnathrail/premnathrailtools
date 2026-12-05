@@ -516,6 +516,86 @@ async def update_worker(profile_id: int, payload: HrWorkerUpdate, db: Session = 
     return _record_response(db, profile, user)
 
 
+# =================================================================== admin: attach a portal account to an HR record
+# Owner, 2026-12-05 (reverses the 2026-12-04 "never linked" rule): only a portal
+# admin attaches a Microsoft account to an HR record, by hand. Never automatic,
+# never by work email. Attaching gives no role; roles stay in Users & Roles.
+
+ATTACH_ADMIN_ONLY = "Only a portal admin can attach a Microsoft account to an HR record. Ask an admin to do it from the record's Portal account section."
+
+
+class AttachAccountIn(BaseModel):
+    user_id: int
+
+
+def _require_admin(user: User) -> None:
+    from app.core.permission_registry import is_admin_user
+
+    if not is_admin_user(user):
+        raise HTTPException(status_code=403, detail=ATTACH_ADMIN_ONLY)
+
+
+@router.get("/linkable-records")
+async def linkable_records(search: str | None = Query(None), db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """HR records with no portal account yet, not exited (admin only). The
+    admin picks one from Organization > Users > the user's profile."""
+    _require_admin(user)
+    from sqlalchemy import func, or_
+
+    P = HrEmployeeProfile
+    q = db.query(P).filter(P.user_id.is_(None), P.employment_status != "exited")
+    term = (search or "").strip().lower()
+    if term:
+        q = q.filter(or_(func.lower(P.full_name).contains(term), func.lower(P.employee_code).contains(term),
+                         func.lower(P.work_email).contains(term)))
+    rows = q.order_by(P.employee_code.asc(), P.full_name.asc()).limit(1000).all()
+    return [{"id": p.id, "full_name": p.full_name, "employee_code": p.employee_code, "work_email": p.work_email} for p in rows]
+
+
+@router.get("/by-account/{user_id}/record")
+async def record_of_account(user_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """The HR record attached to an account, or null (admin only)."""
+    _require_admin(user)
+    p = db.query(HrEmployeeProfile).filter(HrEmployeeProfile.user_id == user_id).first()
+    return None if p is None else {"id": p.id, "full_name": p.full_name, "employee_code": p.employee_code, "work_email": p.work_email}
+
+
+@router.post("/workers/{profile_id}/account")
+async def attach_account(profile_id: int, payload: AttachAccountIn, db: Session = Depends(get_db), user: User = Depends(require_hr)):
+    """Attach a Microsoft account to an HR record that has none (admin only).
+    From then on the record is that account's HR profile: machine punches with
+    the record's Employee ID count in the account's attendance."""
+    _require_admin(user)
+    from app.modules.hr.services import workforce_link
+
+    profile = db.query(HrEmployeeProfile).filter(HrEmployeeProfile.id == profile_id).with_for_update().first()
+    if profile is None:
+        raise HTTPException(status_code=404, detail=f"HR record #{profile_id} doesn't exist. Go back to the Employees list and refresh.")
+    name = profile.full_name or "This record"
+    code = f" ({profile.employee_code})" if profile.employee_code else ""
+    if profile.user_id:
+        current = db.get(User, profile.user_id)
+        raise HTTPException(status_code=409, detail=f"{name}{code} already has the portal account {current.email if current else '#' + str(profile.user_id)}.")
+    if profile.employment_status == "exited":
+        raise HTTPException(status_code=409, detail=f"{name}{code} is marked Exited. Rehire them through HR > Lifecycle first, then attach the account.")
+    account = db.get(User, payload.user_id)
+    if account is None:
+        raise HTTPException(status_code=404, detail="That portal account doesn't exist any more. Refresh the list and pick again.")
+    if not account.is_active:
+        raise HTTPException(status_code=409, detail=f"{account.email} is deactivated. Re-activate it in Organization > Users first, or pick another account.")
+    other = db.query(HrEmployeeProfile).filter(HrEmployeeProfile.user_id == account.id).first()
+    if other is not None:
+        other_code = f" ({other.employee_code})" if other.employee_code else ""
+        raise HTTPException(status_code=409, detail=f"{account.email} already has its own HR record: {other.full_name or account.name}{other_code}. "
+                                                    "One account belongs to one employee. Use that record, or remove the duplicate first.")
+    workforce_link.link(db, profile, account, role=None, actor=user, give_role=False)
+    record_audit(db, entity_type="hr_employee_profile", entity_id=profile.id, action="account_attached", module_key="hr",
+                 summary=f"Portal account {account.email} attached to HR record {name}{code} by {user.name}",
+                 old_value={"user_id": None}, new_value={"user_id": account.id}, user_id=user.id)
+    db.commit()
+    return {"profile_id": profile.id, "user_id": account.id, "user_name": account.name, "user_email": account.email}
+
+
 # =================================================================== HR: documents of employees without a portal account
 
 def _worker_document_or_404(db: Session, profile: HrEmployeeProfile, document_id: int) -> UserDocument:

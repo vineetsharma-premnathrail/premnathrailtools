@@ -21,6 +21,7 @@ import { extractErrorMessages } from '@/lib/validation'
 import { useCan } from '@/lib/permissions'
 import { useSodGuard } from '@/components/organization/useSodGuard'
 import AccessGovernancePanel from '@/components/organization/AccessGovernancePanel'
+import HrRecordLinkPanel from '@/components/organization/HrRecordLinkPanel'
 import AccessTruthNote, { EffectiveAccess } from '@/components/organization/AccessTruthNote'
 import { moduleWords } from '@/lib/permissionWords'
 import { governedUsersApi } from '@/lib/basisApi'
@@ -185,6 +186,8 @@ function UserDetailsTab({ user, isSelf, onRefresh }: { user: User; isSelf: boole
   // Approval stages this person takes part in — only for the deactivate warning and the "waiting" pill.
   const [approvesIn, setApprovesIn] = useState<ApprovesInUser | null>(null)
   const [askDeactivate, setAskDeactivate] = useState(false)
+  const { user: me } = useCan()
+  const meIsAdmin = me?.role === 'admin'
 
   useEffect(() => {
     approvalsApi.approvesInUser(user.id).then(setApprovesIn).catch(() => setApprovesIn(null))
@@ -237,7 +240,7 @@ function UserDetailsTab({ user, isSelf, onRefresh }: { user: User; isSelf: boole
         </button> : undefined}
       />
       <div data-tour="org-user-details-grid">
-        <DetailGroup title="Work & contact" last>
+        <DetailGroup title="Work & contact" last={!meIsAdmin}>
           <DetailRow label="Designation">{user.designation}</DetailRow>
           <DetailRow label="Department">{user.department}</DetailRow>
           <DetailRow label="Office location">{user.office_location}</DetailRow>
@@ -246,6 +249,8 @@ function UserDetailsTab({ user, isSelf, onRefresh }: { user: User; isSelf: boole
           <DetailRow label="Date of joining">{user.date_of_joining ? formatDate(user.date_of_joining) : null}</DetailRow>
           <DetailRow label="Phone">{user.phone}</DetailRow>
         </DetailGroup>
+        {/* Only a portal admin links an account to its HR employee record (owner, 2026-12-05). */}
+        {meIsAdmin && <HrRecordLinkPanel user={user} />}
       </div>
     </DetailCard>
   )
