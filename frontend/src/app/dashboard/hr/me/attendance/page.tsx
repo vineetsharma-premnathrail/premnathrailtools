@@ -476,7 +476,15 @@ export default function MyAttendancePage() {
                   </SheetSection>
                   <SheetSection icon="clock" title="Punches">
                     {dayDetail.punches.length === 0 ? (
-                      <p style={{ fontSize: 13, color: TEXT.muted, margin: 0 }}>No punches on this day.</p>
+                      <>
+                        <p style={{ fontSize: 13, color: TEXT.muted, margin: 0 }}>No punches on this day.</p>
+                        {dayOpen <= todayIso && (
+                          <p style={{ fontSize: 12.5, color: TEXT.muted, margin: '6px 0 0' }}>
+                            Punched on the biometric machine but nothing shows? The machine&apos;s User ID for you must be exactly your Employee ID
+                            {monthData?.employee_code ? <> (<b>{monthData.employee_code}</b>)</> : ' (none is set on your employee record yet)'}. Ask HR to match them; your punches are kept and appear here once they do.
+                          </p>
+                        )}
+                      </>
                     ) : (
                       <div style={{ overflowX: 'auto' }}>
                         <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 520 }}>
