@@ -163,10 +163,9 @@ def apply_verified(db: Session, p: HrPunch, actor: User) -> None:
             row.check_out = p.punched_at
         db.flush()
         return
-    pairs = {(p.user_id, d)}
-    if p.direction == "out":
-        pairs.add((p.user_id, d - timedelta(days=1)))  # may close a night shift that began the day before
-    derive_days(db, pairs, actor)
+    # Any early-morning punch may be the previous day's last punch (overnight
+    # work / night shift), whatever direction was tapped.
+    derive_days(db, {(p.user_id, d), (p.user_id, d - timedelta(days=1))}, actor)
 
 
 def day_punches(db: Session, user_id: int, d: date) -> list[HrPunch]:

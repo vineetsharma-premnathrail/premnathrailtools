@@ -86,6 +86,9 @@ export default function OvertimeApprovals() {
                     {o.current_ot_minutes != null && o.current_ot_minutes !== o.claimed_minutes && (
                       <div style={{ fontSize: 11, color: '#B45309', fontWeight: 600 }}>Punches now give {hhmm(o.current_ot_minutes)}</div>
                     )}
+                    {o.quarter_note && (
+                      <div style={{ fontSize: 11, fontWeight: 500, color: o.quarter_note.includes('over the quarterly limit') ? '#B91C1C' : TEXT.muted, maxWidth: 220 }}>{o.quarter_note}</div>
+                    )}
                   </td>
                   <td style={td}>
                     {o.can_decide && <input value={minutes[o.id] ?? String(o.claimed_minutes)} onChange={(e) => setMinutes({ ...minutes, [o.id]: e.target.value.replace(/\D/g, '').slice(0, 4) })} style={{ width: 70, padding: '6px 8px', borderRadius: 8, border: `1px solid ${BORDER.normal}`, fontSize: 12.5 }} />}

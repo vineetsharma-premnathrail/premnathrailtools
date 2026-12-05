@@ -38,7 +38,7 @@ from app.modules.hr.services.calendar import CalendarCache, EmployeeContext, tod
 from app.modules.hr.services.leave import fmt_date
 from app.modules.hr.services.lookup import department_names, profiles_by_user, user_department_name, users_by_id
 from app.modules.hr.services.time_evaluation import (
-    TimeRules, attach_overtime, evaluate_range, evaluation_rows, fmt_hours, totals,
+    TimeRules, attach_overtime, evaluate_range, evaluation_rows, fmt_hours, quarter_bounds, quarter_label, totals,
 )
 from app.modules.main.models.user import User
 from app.modules.main.routes.auth import get_current_user
@@ -57,7 +57,38 @@ LIVE = ("pending", "approved")
 
 def _rules_out(r: TimeRules) -> dict:
     return {"ot_daily_threshold_minutes": r.daily_ot, "ot_weekly_threshold_minutes": r.weekly_ot,
-            "ot_minimum_minutes": r.ot_min, "rest_interval_minutes": r.rest, "standard_day_minutes": r.standard_day}
+            "ot_minimum_minutes": r.ot_min, "rest_interval_minutes": r.rest, "standard_day_minutes": r.standard_day,
+            "ot_daily_cap_minutes": r.ot_daily_cap, "ot_quarter_cap_minutes": r.ot_quarter_cap,
+            "ot_quarter_cap_action": r.ot_cap_action}
+
+
+def ot_used_in_quarter(db: Session, user_id: int, d: date, *, with_pending: bool, exclude_id: int | None = None) -> int:
+    """Overtime minutes already taken in d's quarter: approved, plus pending
+    claims when `with_pending` (a new claim must fit beside them)."""
+    start, end = quarter_bounds(d)
+    q = db.query(HrOvertime).filter(HrOvertime.user_id == user_id, HrOvertime.work_date >= start, HrOvertime.work_date <= end,
+                                    HrOvertime.status.in_(LIVE if with_pending else ("approved",)))
+    if exclude_id is not None:
+        q = q.filter(HrOvertime.id != exclude_id)
+    return sum((r.approved_minutes or r.claimed_minutes or 0) if r.status == "approved" else (r.claimed_minutes or 0)
+               for r in q.all())
+
+
+def _quarter_check(rules: TimeRules, used: int, minutes: int, d: date, who: str) -> str | None:
+    """None when `minutes` fit in the quarter; otherwise the message (raised
+    as 400 in block mode, returned as a warning in warn mode)."""
+    cap = rules.ot_quarter_cap
+    if cap <= 0 or used + minutes <= cap:
+        return None
+    left = max(0, cap - used)
+    msg = (f"{who} {fmt_hours(used)} h of overtime in {quarter_label(d)}; the quarterly limit is {fmt_hours(cap)} h "
+           f"(HR settings, Factories Act s.64), so only {fmt_hours(left)} h ({left} minutes) remain"
+           f" — {fmt_hours(minutes)} h is too much.")
+    if rules.ot_cap_action == "block":
+        raise HTTPException(status_code=400, detail=msg + (
+            f" Claim or approve at most {left} minutes." if left else
+            " No more overtime can be claimed or approved this quarter; HR can change the limit in HR settings."))
+    return msg
 
 
 def _live_ot(db: Session, user_ids: list[int], start: date, end: date) -> dict[int, dict[date, HrOvertime]]:
@@ -209,6 +240,18 @@ def _ot_responses(db: Session, rows: list[HrOvertime], viewer: User) -> list[HrO
             evrows = evaluation_rows(db, [uid], start, end)
             for ev in evaluate_range(cache, ctx, start, end, evrows, rules):
                 current[(uid, ev.date)] = ev
+    # Quarterly limit (pending rows only): what is already approved in that quarter.
+    qrules = TimeRules.load(db) if any(r.status == "pending" for r in rows) else None
+    qnotes: dict[int, str] = {}
+    if qrules is not None and qrules.ot_quarter_cap > 0:
+        for r in rows:
+            if r.status != "pending":
+                continue
+            used = ot_used_in_quarter(db, r.user_id, r.work_date, with_pending=False, exclude_id=r.id)
+            over = used + r.claimed_minutes > qrules.ot_quarter_cap
+            qnotes[r.id] = (f"{quarter_label(r.work_date)}: {fmt_hours(used)} h of {fmt_hours(qrules.ot_quarter_cap)} h already approved"
+                            + (f" — this request goes over the quarterly limit"
+                               + (" and can't be approved in full" if qrules.ot_cap_action == "block" else "") if over else ""))
     out = []
     for r in rows:
         u, p = users.get(r.user_id), profiles.get(r.user_id)
@@ -225,6 +268,7 @@ def _ot_responses(db: Session, rows: list[HrOvertime], viewer: User) -> list[HrO
             "check_in_time": evd.get("check_in_time"), "check_out_time": evd.get("check_out_time"),
             "can_decide": r.status == "pending" and hr_approvals.can_decide_engine(db, viewer, areq),
             "approval_request_id": areq.id if areq else None,
+            "quarter_note": qnotes.get(r.id),
             "can_cancel": r.status == "pending" and (
                 can_hr(viewer, "me", "edit") if viewer.id == r.user_id else can_hr(viewer, "attendance", "edit")),
         }))
@@ -310,7 +354,11 @@ async def claim_overtime(payload: HrOvertimeCreate, db: Session = Depends(get_db
         raise HTTPException(status_code=400, detail=(
             f"You can claim at most {ev.ot_minutes} minutes for {fmt_date(d)} — that is what your check-in/check-out "
             "gives. If the times are wrong, regularize the day first."))
+    warn = _quarter_check(TimeRules.load(db), ot_used_in_quarter(db, user.id, d, with_pending=True), minutes, d, "You already have")
     ot = _raise_ot(db, user, d, minutes, ev.ot_minutes, payload.reason.strip(), "self", user)
+    if warn:
+        record_audit(db, entity_type=OT_ENTITY, entity_id=ot.id, action="over_quarter_limit", module_key="hr",
+                     summary=f"{ot.request_no} claimed over the quarterly overtime limit: {warn}", user_id=user.id)
     db.commit()
     return _ot_responses(db, [ot], user)[0]
 
@@ -343,8 +391,16 @@ async def generate_overtime(payload: HrOvertimeGeneratePayload, db: Session = De
             if ev.ot_status in LIVE or ev.ot_status == "rejected":
                 skipped += 1
                 continue
+            minutes = ev.ot_minutes
+            if rules.ot_quarter_cap > 0 and rules.ot_cap_action == "block":
+                left = rules.ot_quarter_cap - ot_used_in_quarter(db, ctx.user.id, ev.date, with_pending=True)
+                if left < max(rules.ot_min, 1):
+                    errors.append(f"{ctx.user.name} — {fmt_date(ev.date)}: the quarterly overtime limit of "
+                                  f"{fmt_hours(rules.ot_quarter_cap)} h for {quarter_label(ev.date)} is used up, so no request was raised.")
+                    continue
+                minutes = min(minutes, left)
             try:
-                ot = _raise_ot(db, ctx.user, ev.date, ev.ot_minutes, ev.ot_minutes,
+                ot = _raise_ot(db, ctx.user, ev.date, minutes, ev.ot_minutes,
                                f"Raised by {user.name} from time evaluation", "evaluation", user)
                 raised.append(ot.request_no)
             except HTTPException as exc:
@@ -411,8 +467,15 @@ def _finish_ot(db: Session, ot: HrOvertime, actor: User, outcome: str, comment: 
     ot.decided_at = datetime.now(timezone.utc)
     ot.decision_remarks = (comment or "").strip() or None
     if outcome == "approved":
+        minutes = min(ot.approved_minutes or ot.claimed_minutes, ot.claimed_minutes)
+        rules = TimeRules.load(db)
+        used = ot_used_in_quarter(db, ot.user_id, ot.work_date, with_pending=False, exclude_id=ot.id)
+        warn = _quarter_check(rules, used, minutes, ot.work_date, "The employee already has approved")
+        if warn:
+            ot.decision_remarks = ((ot.decision_remarks + " — ") if ot.decision_remarks else "") + "Over the quarterly limit: " + warn
+            ot.decision_remarks = ot.decision_remarks[:1000]
         ot.status = "approved"
-        ot.approved_minutes = min(ot.approved_minutes or ot.claimed_minutes, ot.claimed_minutes)
+        ot.approved_minutes = minutes
     elif outcome in ("rejected", "returned"):
         ot.status = "rejected"
         ot.approved_minutes = None
@@ -458,6 +521,10 @@ async def approve_overtime(ot_id: int, payload: HrOvertimeDecisionPayload | None
     remarks = (payload.remarks or "").strip() or None
     if payload.approved_minutes and payload.approved_minutes < ot.claimed_minutes and not remarks:
         raise HTTPException(status_code=400, detail="Say why you are approving fewer minutes than claimed, so the employee knows.")
+    rules = TimeRules.load(db)
+    if rules.ot_cap_action == "block":
+        _quarter_check(rules, ot_used_in_quarter(db, ot.user_id, ot.work_date, with_pending=False, exclude_id=ot.id),
+                       ot.approved_minutes or ot.claimed_minutes, ot.work_date, "The employee already has approved")
     db.flush()  # the engine callback re-reads the row
     if not hr_approvals.decide(db, OT_ENTITY, ot.id, user, True, remarks, what="overtime request"):
         raise HTTPException(status_code=409, detail=f"{ot.request_no} has no open approval — ask an admin to check it in Organization › My Approvals.")

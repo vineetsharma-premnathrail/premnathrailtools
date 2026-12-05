@@ -247,6 +247,8 @@ export interface OvertimeRequest {
   worked_minutes: number | null
   can_decide: boolean
   can_cancel: boolean
+  /** Pending only: overtime already approved in the quarter vs the legal limit. */
+  quarter_note?: string | null
 }
 
 /** 475 → "7:55" */

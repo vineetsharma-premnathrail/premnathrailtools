@@ -38,6 +38,36 @@ _SPECS = [
     SettingSpec("punch_duplicate_window_minutes", "time", "Punches: ignore repeats within (minutes)", "int", 2, min=0, max=30,
                 help="Two punches of the same employee closer than this are one swipe pressed twice; the second is "
                      "listed as a duplicate and ignored."),
+    SettingSpec("punch_day_start_hour", "time", "Punches: a new day starts at (hour, employees without a shift)", "int", 5,
+                min=0, max=12,
+                help="For an employee without a shift, punches before this hour belong to the previous day. With 5, a "
+                     "day worked from 9:00 to 4:00 the next morning is one day with 4:00 as check-out, and a 9:00 punch "
+                     "the next morning starts the next day. Use 0 to keep the calendar day (midnight to midnight)."),
+    SettingSpec("punch_early_in_minutes", "time", "Punches: a shift day starts this long before the shift (minutes)", "int", 240,
+                min=30, max=720,
+                help="For an employee with a shift, the day begins this many minutes before the shift start and runs "
+                     "until the next day begins. With a 9:00 shift and 240, punches from 5:00 count for that day; a "
+                     "punch at 4:00 the next morning is still that day's check-out."),
+    SettingSpec("punch_max_day_minutes", "time", "Punches: flag a day longer than (minutes, first to last punch)", "int", 1200,
+                min=600, max=1440,
+                help="If the first and last punch of a day are further apart than this (20 hours = 1200), the day is "
+                     "listed as an exception: an OUT punch was probably missed. The day is still built; HR checks it."),
+    # Overtime caps (Factories Act s.64/65 + state rules).
+    SettingSpec("ot_daily_cap_minutes", "time", "Most overtime counted in one day (minutes, 0 = no limit)", "int", 0,
+                min=0, max=960,
+                help="Overtime above this in a single day is not counted or claimable; the day shows a note. Factories "
+                     "Act s.54/56: work in a day is limited (normally 9 h, spread-over 10.5 h; state exemptions allow "
+                     "more), so e.g. 180 caps overtime at 3 hours a day. 0 = no daily limit."),
+    SettingSpec("ot_quarter_cap_minutes", "time", "Most overtime in a quarter (minutes, 0 = no limit)", "int", 3000,
+                min=0, max=20000,
+                help="Legal limit on overtime per quarter (Jan–Mar, Apr–Jun, Jul–Sep, Oct–Dec). Factories Act s.64 "
+                     "rules: 50 hours = 3000 minutes; several states allow more (e.g. 75, 115, 125 or 144 hours) — "
+                     "set your state's figure. Counts approved overtime, plus pending claims when a new claim is made."),
+    SettingSpec("ot_quarter_cap_action", "time", "When the quarterly limit is reached", "select", "block",
+                options=[("block", "Block — no overtime beyond the limit can be claimed or approved"),
+                         ("warn", "Warn only — allow it, but show and record a warning")],
+                help="Block: claims and approvals beyond the remaining quarterly overtime are refused with the hours "
+                     "left. Warn: they go through, the approver sees the warning and the audit log records it."),
 ]
 
 register_module_settings(ModuleSettingsDef(

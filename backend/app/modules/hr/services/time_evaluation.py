@@ -45,6 +45,9 @@ class TimeRules:
     ot_min: int = 15
     rest: int = 30
     standard_day: int = 480
+    ot_daily_cap: int = 0          # 0 = no daily limit
+    ot_quarter_cap: int = 3000     # Factories Act s.64 rules: 50 h a quarter; 0 = no limit
+    ot_cap_action: str = "block"   # block | warn
 
     @classmethod
     def load(cls, db: Session) -> "TimeRules":
@@ -64,7 +67,32 @@ class TimeRules:
             ot_min=val("ot_minimum_minutes", d.ot_min),
             rest=val("rest_interval_minutes", d.rest),
             standard_day=val("standard_day_minutes", d.standard_day),
+            ot_daily_cap=val("ot_daily_cap_minutes", d.ot_daily_cap),
+            ot_quarter_cap=val("ot_quarter_cap_minutes", d.ot_quarter_cap),
+            ot_cap_action=_text(db, "ot_quarter_cap_action", d.ot_cap_action, ("block", "warn")),
         )
+
+
+def _text(db: Session, key: str, default: str, allowed: tuple[str, ...]) -> str:
+    from app.modules.hr.settings import get_setting
+
+    try:
+        v = get_setting(db, key)
+    except Exception:  # noqa: BLE001 — settings table unavailable: default
+        return default
+    return v if v in allowed else default
+
+
+def quarter_bounds(d: date) -> tuple[date, date]:
+    """Factories Act quarter: Jan–Mar, Apr–Jun, Jul–Sep, Oct–Dec."""
+    first = date(d.year, 3 * ((d.month - 1) // 3) + 1, 1)
+    nxt = date(first.year + (first.month == 10), (first.month + 2) % 12 + 1, 1)
+    return first, nxt - timedelta(days=1)
+
+
+def quarter_label(d: date) -> str:
+    start, end = quarter_bounds(d)
+    return f"{start:%b}–{end:%b %Y}"
 
 
 def as_ist(dt: datetime | None) -> datetime | None:
@@ -228,6 +256,10 @@ def evaluate_range(cache: CalendarCache, ctx: EmployeeContext, start: date, end:
         if ev.has_punches:
             ev.ot_weekly_minutes = max(0, after - rules.weekly_ot) - max(0, before - rules.weekly_ot)
         total = ev.ot_daily_minutes + ev.ot_weekly_minutes
+        if rules.ot_daily_cap > 0 and total > rules.ot_daily_cap:
+            ev.notes.append(f"Overtime limited to {fmt_hours(rules.ot_daily_cap)} h a day (HR settings); "
+                            f"{fmt_hours(total - rules.ot_daily_cap)} h above it is not counted.")
+            total = rules.ot_daily_cap
         ev.ot_minutes = total if total >= max(rules.ot_min, 1) else 0
         if d >= start:
             out.append(ev)

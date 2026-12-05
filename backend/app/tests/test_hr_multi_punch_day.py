@@ -60,7 +60,7 @@ def test_short_day_not_absent_while_running_then_judged_after(db, monkeypatch):
     assert row.status == "present" and "in progress" in (row.remarks or "")
 
     # Next day: the hourly job judges the finished day.
-    _Clock.now_value = datetime(2026, 10, 7, 0, 20, tzinfo=IST)
+    _Clock.now_value = datetime(2026, 10, 7, 5, 20, tzinfo=IST)  # the day ends at 05:00 (day-start hour)
     monkeypatch.setattr("app.modules.hr.services.calendar.today_ist", lambda: date(2026, 10, 7))
     assert svc.close_finished_days(db) >= 1
     row = _day(db, emp, d)

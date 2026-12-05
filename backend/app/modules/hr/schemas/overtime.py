@@ -62,3 +62,5 @@ class HrOvertimeResponse(BaseModel):
     can_decide: bool = False
     can_cancel: bool = False
     approval_request_id: int | None = None
+    # Pending only: overtime already approved in the quarter vs the legal limit.
+    quarter_note: str | None = None

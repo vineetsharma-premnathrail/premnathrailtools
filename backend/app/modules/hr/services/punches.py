@@ -56,6 +56,15 @@ class PunchRules:
     full_day: int = 360
     half_day: int = 240
     dup_window: int = 2
+    # Overnight work (owner, 2026-12-05): a day runs from its start to the next
+    # day's start, so a 4 AM punch after a 9 AM check-in closes that day.
+    day_start_hour: int = 5        # no shift: the day starts at 05:00
+    early_in: int = 240            # shift: the day starts 4 h before shift start
+    max_day: int = 1200            # first → last punch longer than 20 h = flagged
+
+    @property
+    def day_start(self) -> timedelta:
+        return timedelta(hours=self.day_start_hour)
 
     @classmethod
     def load(cls, db: Session) -> "PunchRules":
@@ -70,7 +79,10 @@ class PunchRules:
 
         d = cls()
         return cls(full_day=val("punch_full_day_minutes", d.full_day), half_day=val("punch_half_day_minutes", d.half_day),
-                   dup_window=val("punch_duplicate_window_minutes", d.dup_window))
+                   dup_window=val("punch_duplicate_window_minutes", d.dup_window),
+                   day_start_hour=val("punch_day_start_hour", d.day_start_hour),
+                   early_in=val("punch_early_in_minutes", d.early_in),
+                   max_day=val("punch_max_day_minutes", d.max_day))
 
 
 def parse_timestamp(value) -> datetime | None:
@@ -205,15 +217,25 @@ def import_punches(db: Session, rows: list[dict], actor: User, *, dry_run: bool,
     return res
 
 
-def _window(d: date, shift) -> tuple[datetime, datetime]:
+def _day_anchor(d: date, shift, rules: PunchRules) -> datetime:
+    """When day d starts for punches: `early_in` minutes before the shift
+    start, or the day-start hour when the employee has no shift."""
     if shift is None:
-        start = datetime.combine(d, time(0, 0)).replace(tzinfo=IST)
-        return start, start + timedelta(days=1)
+        return datetime.combine(d, time(0, 0)).replace(tzinfo=IST) + rules.day_start
     s = datetime.combine(d, shift.start_time.replace(tzinfo=None)).replace(tzinfo=IST)
-    e = datetime.combine(d, shift.end_time.replace(tzinfo=None)).replace(tzinfo=IST)
-    if e <= s:
-        e += timedelta(days=1)
-    return s - timedelta(hours=4), e + timedelta(hours=6)
+    return s - timedelta(minutes=max(rules.early_in, 0))
+
+
+def _window(d: date, shift, next_shift, rules: PunchRules) -> tuple[datetime, datetime]:
+    """Day d owns the punches from its start up to the NEXT day's start, so
+    the windows touch: a punch is never in two days or in none. A 9:00 shift
+    (start 05:00) keeps a 04:00 punch of the next morning as its check-out;
+    a 09:00 punch the next morning opens the next day."""
+    start = _day_anchor(d, shift, rules)
+    end = _day_anchor(d + timedelta(days=1), next_shift, rules)
+    if end - start < timedelta(hours=12):  # odd roster change (e.g. night → early morning): keep a sane day
+        end = start + timedelta(hours=24)
+    return start, end
 
 
 @dataclass
@@ -229,7 +251,7 @@ def derive_day(db: Session, cache: CalendarCache, user: User, d: date, rules: Pu
                actor: User | None) -> DayResult:
     ctx = cache.context(user)
     shift = cache.shift_on(ctx, d)
-    w_start, w_end = _window(d, shift)
+    w_start, w_end = _window(d, shift, cache.shift_on(ctx, d + timedelta(days=1)), rules)
     # Only verified punches count: a phone punch outside every punch location
     # waits for the manager ('pending') and a rejected one never counts.
     punches = (db.query(HrPunch).filter(HrPunch.user_id == user.id, HrPunch.punched_at >= w_start, HrPunch.punched_at < w_end,
@@ -237,6 +259,13 @@ def derive_day(db: Session, cache: CalendarCache, user: User, d: date, rules: Pu
                .order_by(HrPunch.punched_at.asc()).all())
     res = DayResult(user_id=user.id, date=d, action="none")
     if not punches:
+        # An entry built from punches that now belong to the day before (an
+        # overnight check-out, before the day-start rule) is removed.
+        stale = db.query(HrAttendance).filter(HrAttendance.user_id == user.id, HrAttendance.attendance_date == d,
+                                              HrAttendance.source == "import").first()
+        if stale is not None and not period_lock.is_locked(db, user.id, d):
+            db.delete(stale)
+            res.action = "removed"
         return res
     # Debounce double swipes.
     kept: list[HrPunch] = []
@@ -256,6 +285,11 @@ def derive_day(db: Session, cache: CalendarCache, user: User, d: date, rules: Pu
     day_open = datetime.now(IST) < w_end
     if not co_t and not day_open:
         res.exceptions.append("Missing OUT punch — only one punch was recorded. Regularize the day or add the punch.")
+    if co_t and (co_t - ci_t) > timedelta(minutes=rules.max_day):
+        res.exceptions.append(
+            f"{(co_t - ci_t).total_seconds() / 3600:.1f} h between the first punch ({ci_t:%d-%m %H:%M}) and the last "
+            f"({co_t:%d-%m %H:%M}) — longer than the {rules.max_day // 60} h limit, so an OUT punch is probably missing. "
+            "Check the day and regularize it if needed.")
 
     row = db.query(HrAttendance).filter(HrAttendance.user_id == user.id, HrAttendance.attendance_date == d).first()
     if row is not None and row.source in PROTECTED_SOURCES:
