@@ -732,7 +732,10 @@ async def upsert_employee_profile(
         # A Microsoft account is never turned into an HR record (owner, 2026-12-04); older linked records stay editable.
         raise HTTPException(status_code=422, detail=svc.NO_ACCOUNT_LINK)
     ensure_tab_action(user, "hr", "employees", "edit")
-    if target.id == user.id:
+    from app.core.permission_registry import is_admin_user
+
+    # A portal admin may change everything, their own record included (owner, 2026-12-05).
+    if target.id == user.id and not is_admin_user(user):
         raise HTTPException(
             status_code=403,
             detail=(

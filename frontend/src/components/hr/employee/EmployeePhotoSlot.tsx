@@ -8,6 +8,7 @@ import { extractErrorMessages } from '@/lib/validation'
 import { SHEET, sheetBtn, sheetHint } from '@/components/shared/FormSheet'
 import { DocumentOwner, StagedDocument, uploadChecklistFile } from '@/components/hr/employee/JoiningDocumentsChecklist'
 import { Avatar } from '@/components/hr/masters/masterUi'
+import ConfirmDialog from '@/components/erp/ConfirmDialog'
 
 const MAX_BYTES = 10 * 1024 * 1024
 
@@ -27,11 +28,13 @@ export default function EmployeePhotoSlot({ owner, name, staged, onStage, refres
   const seeDocs = canFeature('hr', 'employees', 'documents', 'view')
   const openFiles = canFeature('hr', 'employees', 'documents', 'export')
   const canUpload = can('hr', 'employees', owner ? 'edit' : 'create') && canFeature('hr', 'employees', 'documents', 'create')
+  const canDelete = canFeature('hr', 'employees', 'documents', 'delete')
   const [photoDoc, setPhotoDoc] = useState<UserDocument | null>(null)
   const [savedUrl, setSavedUrl] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [tick, setTick] = useState(0)
+  const [askRemove, setAskRemove] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
   const stagedPhoto = staged.find((s) => s.key === 'photo') || null
 
@@ -83,6 +86,24 @@ export default function EmployeePhotoSlot({ owner, name, staged, onStage, refres
     } finally { setBusy(false) }
   }
 
+  // Remove: a photo picked on a new record is just dropped; a saved one is deleted from Documents.
+  const remove = async () => {
+    setAskRemove(false)
+    setError('')
+    if (stagedPhoto) { onStage(staged.filter((s) => s.key !== 'photo')); return }
+    if (!owner || !photoDoc) return
+    setBusy(true)
+    try {
+      await (owner.kind === 'user' ? hrApi.deleteEmployeeDocument(owner.id, photoDoc.id) : hrApi.deleteWorkerDocument(owner.id, photoDoc.id))
+      setPhotoDoc(null)
+      setSavedUrl('')
+      setTick((t) => t + 1)
+      onChanged?.()
+    } catch (err) {
+      setError(extractErrorMessages(err, "Couldn't remove the photo.")[0])
+    } finally { setBusy(false) }
+  }
+
   const initials = (name || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase()).join('') || '?'
   const hasPhoto = !!stagedPhoto || !!photoDoc
 
@@ -102,10 +123,18 @@ export default function EmployeePhotoSlot({ owner, name, staged, onStage, refres
           <>
             <input ref={fileRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={(e) => pick(e.target.files?.[0])} />
             <button type="button" disabled={busy} onClick={() => fileRef.current?.click()} style={sheetBtn('secondary', SHEET.BLUE, busy)}>
-              {busy ? 'Uploading…' : hasPhoto ? 'Change Photo' : 'Upload Photo'}
+              {busy ? 'Saving…' : hasPhoto ? 'Change Photo' : 'Upload Photo'}
             </button>
           </>
         )}
+        {hasPhoto && (stagedPhoto || canDelete) && (
+          <button type="button" disabled={busy} onClick={() => setAskRemove(true)} style={{ ...sheetBtn('secondary', '#DC2626', busy), marginTop: 6 }}>
+            Remove Photo
+          </button>
+        )}
+        <ConfirmDialog open={askRemove} title="Remove the employee photo?" confirmLabel="Remove"
+          message={stagedPhoto ? 'The picked photo will not be uploaded.' : `The photo of ${name || 'this employee'} is deleted from the record's Documents. You can upload a new one any time.`}
+          onConfirm={remove} onCancel={() => setAskRemove(false)} />
         <p style={{ ...sheetHint, margin: '6px 0 0' }}>
           {stagedPhoto ? 'Uploads when the record is saved.'
             : photoDoc && !openFiles ? 'A photo is on the record; your role cannot open employee files.'

@@ -20,7 +20,7 @@ from app.core.data_scope import apply_scope
 from app.modules.hr.services import approvals as hr_approvals
 from app.core.sequential_id import next_sequential_id
 from app.db.session import get_db
-from app.modules.hr.models.travel import HrTravelAttachment, HrTravelRequest, TRAVEL_DOC_TYPES, TRAVEL_MODES, TRAVEL_STATUSES
+from app.modules.hr.models.travel import HrTravelAttachment, HrTravelRequest, TRAVEL_MODES, TRAVEL_STATUSES
 from app.modules.hr.services.calendar import today_ist
 from app.modules.hr.schemas.travel import (
     HrTravelAttachmentResponse, HrTravelRequestCreate, HrTravelRequestUpdate, HrTravelRequestDecisionPayload,
@@ -63,6 +63,21 @@ MAX_FILES_PER_UPLOAD = 10
 ATTACHABLE_STATUSES = ("pending", "approved", "completed")
 DOC_TYPE_LABELS = {"ticket": "Ticket", "booking": "Booking", "approval_letter": "Approval letter",
                    "itinerary": "Itinerary", "visa": "Visa / permit", "other": "Other"}
+
+
+def _doc_type(value: str | None) -> str:
+    """The document type is typed by the person (owner, 2026-12-05): a known
+    type or label maps to its key, anything else is kept as typed."""
+    text = " ".join((value or "").split())
+    if not text:
+        raise HTTPException(status_code=422, detail="Type the document type (for example Ticket, Hotel booking, Approval letter).")
+    low = text.lower()
+    for key, label in DOC_TYPE_LABELS.items():
+        if low in (key, label.lower()):
+            return key
+    if len(text) > 30:
+        raise HTTPException(status_code=422, detail=f"Document type is {len(text)} characters; keep it to 30 or fewer.")
+    return text
 
 
 def _can_attach(viewer: User, tr: HrTravelRequest) -> bool:
@@ -431,7 +446,7 @@ hr_approvals.register_hr_type(
     context_fields={
         "advance_required": {"label": "Advance required (₹)", "type": "number"},
         "travel_mode": {"label": "Travel mode", "type": "choice", "choices": list(TRAVEL_MODES),
-                        "choice_labels": {"air": "Air", "train": "Train", "bus": "Bus", "car": "Car",
+                        "choice_labels": {"cab": "Cab", "air": "Air", "train": "Train", "bus": "Bus", "car": "Car",
                                           "company_vehicle": "Company vehicle", "other": "Other"}},
     },
 )
@@ -564,7 +579,7 @@ async def upload_travel_attachments(
         raise HTTPException(status_code=403, detail="Only the employee who raised this travel request or the HR travel team can add files to it.")
     if tr.status not in ATTACHABLE_STATUSES:
         raise HTTPException(status_code=409, detail=f"{tr.request_no} is {tr.status}, so files can no longer be added to it.")
-    require_choice(doc_type, TRAVEL_DOC_TYPES, "document type")
+    doc_type = _doc_type(doc_type)
     files = [f for f in files if f is not None and (f.filename or "").strip()]
     if not files:
         raise HTTPException(status_code=400, detail="No file was received. Choose at least one file to attach.")

@@ -103,10 +103,13 @@ def test_attach_view_and_delete_travel_files(client, db, org, fake_sharepoint):
     assert r.status_code == 403
     assert client.delete(f"{T}/{tr['id']}/attachments/{first}", headers=hdr(other)).status_code in (403, 404)
 
-    # Bad document type and empty file are refused with the reason.
+    # Document type is typed (2026-12-05): a blank or over-long type is refused, an empty file too.
     r = client.post(f"{T}/{tr['id']}/attachments", files=[("files", ("x.pdf", b"%PDF", "application/pdf"))],
-                    data={"doc_type": "selfie"}, headers=hdr(emp))
-    assert r.status_code == 400
+                    data={"doc_type": "   "}, headers=hdr(emp))
+    assert r.status_code == 422 and "Type the document type" in r.json()["detail"]
+    r = client.post(f"{T}/{tr['id']}/attachments", files=[("files", ("x.pdf", b"%PDF", "application/pdf"))],
+                    data={"doc_type": "x" * 31}, headers=hdr(emp))
+    assert r.status_code == 422 and "30 or fewer" in r.json()["detail"]
     r = client.post(f"{T}/{tr['id']}/attachments", files=[("files", ("empty.pdf", b"", "application/pdf"))],
                     headers=hdr(emp))
     assert r.status_code == 400 and "is empty" in r.json()["detail"]

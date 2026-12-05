@@ -7,7 +7,7 @@ from sqlalchemy.sql import func
 from app.db.base import Base
 from app.db.mixins import TimestampMixin
 
-TRAVEL_MODES = ("air", "train", "bus", "car", "company_vehicle", "other")
+TRAVEL_MODES = ("cab", "air", "train", "bus", "car", "company_vehicle", "other")
 TRAVEL_STATUSES = ("pending", "approved", "rejected", "cancelled", "completed")
 
 

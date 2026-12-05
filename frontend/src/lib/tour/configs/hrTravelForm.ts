@@ -41,8 +41,9 @@ const config: TourConfig = {
       title: 'Mode',
       purpose: 'How you will travel.',
       options: [
+        { value: 'Cab', meaning: 'Taxi / cab (default).' },
         { value: 'Air', meaning: 'Flight — usually needs stronger justification because of cost.' },
-        { value: 'Train', meaning: 'Rail travel (default).' },
+        { value: 'Train', meaning: 'Rail travel.' },
         { value: 'Bus', meaning: 'Public or private bus.' },
         { value: 'Own / hired car', meaning: 'Your own vehicle or a taxi/hired car — fuel or hire is claimed later.' },
         { value: 'Company vehicle', meaning: 'A company car / pool vehicle — no ticket cost.' },
@@ -55,13 +56,6 @@ const config: TourConfig = {
       purpose: 'Your best estimate of the whole trip — tickets, hotel, food, local travel.',
       validExample: '12500',
       why: 'Lets the approver see the money involved before saying yes, and later compare against the actual claim.',
-    },
-    {
-      target: 'hr-travel-form-advance',
-      title: 'Advance needed (₹)',
-      purpose: 'Cash you need paid before the trip. Leave 0 if you will pay yourself and claim later.',
-      validExample: '5000',
-      why: 'An advance is money the company pays upfront; it is settled against your expense claim after the trip.',
     },
     {
       target: 'hr-travel-form-project',

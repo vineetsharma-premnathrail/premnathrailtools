@@ -1,5 +1,6 @@
 'use client'
 
+import RememberedInput, { rememberValues } from '@/components/shared/RememberedInput'
 import Select from '@/components/shared/Select'
 import { useEffect, useRef, useState } from 'react'
 import { hrApi } from '@/lib/api'
@@ -15,13 +16,24 @@ import { DetailGroup, DetailRow, smallDangerBtnStyle, smallPrimaryBtnStyle } fro
 import { TEXT } from '@/lib/theme'
 
 export const TRAVEL_MODE_LABELS: Record<string, string> = {
-  air: 'Air', train: 'Train', bus: 'Bus', car: 'Own / hired car', company_vehicle: 'Company vehicle', other: 'Other',
+  cab: 'Cab', air: 'Air', train: 'Train', bus: 'Bus', car: 'Own / hired car', company_vehicle: 'Company vehicle', other: 'Other',
 }
 export const TRAVEL_STATUS_LABELS: Record<string, string> = { pending: 'Pending', approved: 'Approved', rejected: 'Rejected', cancelled: 'Cancelled', completed: 'Completed' }
 export const TRAVEL_STATUS_HEX: Record<string, string> = { pending: '#F59E0B', approved: '#2563EB', rejected: '#DC2626', cancelled: '#64748B', completed: '#16A34A' }
 export const TRAVEL_DOC_TYPE_LABELS: Record<string, string> = {
   ticket: 'Ticket', booking: 'Hotel / cab booking', approval_letter: 'Approval letter', itinerary: 'Itinerary', visa: 'Visa / permit', other: 'Other',
 }
+/** Document type is typed (owner, 2026-12-05); earlier typed values and the
+ *  usual types come up as suggestions. Stored as typed (known types map to their key). */
+function DocTypeInput({ value, onChange, tour }: { value: string; onChange: (v: string) => void; tour?: string }) {
+  return (
+    <>
+      <RememberedInput storageKey="travel.doctype" tour={tour} ariaLabel="Document type" maxLength={30} value={value} onChange={onChange}
+        placeholder="e.g. Ticket, Hotel booking, Cab bill" defaults={Object.values(TRAVEL_DOC_TYPE_LABELS)} />
+    </>
+  )
+}
+
 const TRAVEL_FILE_ACCEPT = 'image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt'
 const MAX_TRAVEL_FILE_MB = 10
 
@@ -66,7 +78,7 @@ export function TravelFormDialog({
   onSaved: (t: HrTravelRequest, note?: string) => void
 }) {
   const blank = {
-    purpose: '', from_city: '', to_city: '', depart_date: '', depart_time: '', return_date: '', return_time: '', travel_mode: 'train',
+    purpose: '', from_city: '', to_city: '', depart_date: '', depart_time: '', return_date: '', return_time: '', travel_mode: 'cab',
     accommodation_required: false, advance_required: '', estimated_cost: '', project_reference: '',
   }
   const [f, setF] = useState(blank)
@@ -74,14 +86,14 @@ export function TravelFormDialog({
   const [error, setError] = useState<string[]>([])
   // Files picked on a new request; uploaded right after it is created.
   const [files, setFiles] = useState<File[]>([])
-  const [docType, setDocType] = useState('ticket')
+  const [docType, setDocType] = useState('Ticket')
   const fileInput = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     if (!open) return
     setError([])
     setFiles([])
-    setDocType('ticket')
+    setDocType('Ticket')
     setF(request ? {
       purpose: request.purpose, from_city: request.from_city, to_city: request.to_city, depart_date: request.depart_date,
       depart_time: hhmm(request.depart_time), return_date: request.return_date || '', return_time: hhmm(request.return_time),
@@ -116,11 +128,13 @@ export function TravelFormDialog({
     }
     try {
       let t = request ? await hrApi.updateTravel(request.id, payload) : await hrApi.createTravel(payload)
+      rememberValues('travel.city', payload.from_city, payload.to_city)
       let note: string | undefined
       if (!request && files.length) {
         // The request is already submitted; a failed upload must not undo it.
         try {
           t = await hrApi.uploadTravelAttachments(t.id, files, docType)
+          rememberValues('travel.doctype', docType)
         } catch (err) {
           note = `${t.request_no} was submitted, but the files were not attached: ${extractErrorMessages(err, 'the upload failed.').join(' ')} Open the request and add them again.`
         }
@@ -155,8 +169,8 @@ export function TravelFormDialog({
             <label style={sheetLabel}>Purpose <Req /></label>
             <textarea rows={2} data-tour="hr-travel-form-purpose" style={{ ...sheetInput, resize: 'vertical' }} value={f.purpose} onChange={(e) => set('purpose')(e.target.value)} placeholder="Customer site visit, vendor audit, training…" />
             <div style={{ ...row, marginTop: 12 }}>
-              <Fld label="From" req basis={180} grow max={260}><input data-tour="hr-travel-form-from" style={sheetInput} value={f.from_city} onChange={(e) => set('from_city')(e.target.value)} /></Fld>
-              <Fld label="To" req basis={180} grow max={260}><input data-tour="hr-travel-form-to" style={sheetInput} value={f.to_city} onChange={(e) => set('to_city')(e.target.value)} /></Fld>
+              <Fld label="From" req basis={180} grow max={260}><RememberedInput storageKey="travel.city" tour="hr-travel-form-from" ariaLabel="From" value={f.from_city} onChange={set('from_city')} /></Fld>
+              <Fld label="To" req basis={180} grow max={260}><RememberedInput storageKey="travel.city" tour="hr-travel-form-to" ariaLabel="To" value={f.to_city} onChange={set('to_city')} /></Fld>
             </div>
           </SheetSection>
           <SheetSection icon="calendar" title="Schedule">
@@ -182,11 +196,9 @@ export function TravelFormDialog({
           </SheetSection>
         </>}
         right={<>
-          <SheetSection icon="rupee" title="Cost & Advance">
+          <SheetSection icon="rupee" title="Cost">
             <label style={sheetLabel}>Estimated cost (₹)</label>
             <input data-tour="hr-travel-form-cost" style={sheetInput} inputMode="decimal" value={f.estimated_cost} onChange={(e) => set('estimated_cost')(money(e.target.value))} />
-            <label style={{ ...sheetLabel, marginTop: 14 }}>Advance needed (₹)</label>
-            <input data-tour="hr-travel-form-advance" style={sheetInput} inputMode="decimal" value={f.advance_required} onChange={(e) => set('advance_required')(money(e.target.value))} placeholder="0" />
           </SheetSection>
           <SheetSection icon="link" title="Reference" extra={<Optional />}>
             <label style={sheetLabel}>Project / reference</label>
@@ -196,9 +208,7 @@ export function TravelFormDialog({
             <SheetSection icon="clip" title="Documents" extra={<Optional />}>
               <p style={{ fontSize: 12, color: TEXT.muted, margin: '0 0 10px' }}>Tickets, bookings or an approval letter. You can also add files later from the request.</p>
               <label style={sheetLabel}>Document type</label>
-              <Select data-tour="hr-travel-form-doc-type" style={sheetInput} value={docType} onChange={(e) => setDocType(e.target.value)}>
-                {Object.entries(TRAVEL_DOC_TYPE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-              </Select>
+              <DocTypeInput tour="hr-travel-form-doc-type" value={docType} onChange={setDocType} />
               <label style={{ ...sheetLabel, marginTop: 12 }}>Files (up to {MAX_TRAVEL_FILE_MB} MB each)</label>
               <input ref={fileInput} type="file" multiple accept={TRAVEL_FILE_ACCEPT} data-tour="hr-travel-form-files" style={sheetInput}
                 onChange={(e) => { const picked = Array.from(e.target.files || []); setFiles((cur) => [...cur, ...picked]); if (fileInput.current) fileInput.current.value = '' }} />
@@ -237,7 +247,7 @@ export function TravelSummary({ t }: { t: HrTravelRequest }) {
 /** Files on a travel request: list with View / Download, Remove for the
  *  uploader while pending, and Add for the traveller or HR. */
 export function TravelFiles({ request, onChanged }: { request: HrTravelRequest; onChanged: (t: HrTravelRequest) => void }) {
-  const [docType, setDocType] = useState('ticket')
+  const [docType, setDocType] = useState('Ticket')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string[]>([])
   const [notice, setNotice] = useState('')
@@ -252,6 +262,7 @@ export function TravelFiles({ request, onChanged }: { request: HrTravelRequest; 
     setBusy(true); setError([]); setNotice('')
     try {
       const t = await hrApi.uploadTravelAttachments(request.id, picked, docType)
+      rememberValues('travel.doctype', docType)
       setNotice(`${picked.length} file${picked.length === 1 ? '' : 's'} attached.`)
       onChanged(t)
     } catch (err) {
@@ -303,9 +314,7 @@ export function TravelFiles({ request, onChanged }: { request: HrTravelRequest; 
       {request.can_attach && (
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
           <div style={{ flex: '0 1 200px', minWidth: 160 }}>
-            <Select data-tour="hr-travel-files-type" style={sheetInput} value={docType} onChange={(e) => setDocType(e.target.value)}>
-              {Object.entries(TRAVEL_DOC_TYPE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-            </Select>
+            <DocTypeInput tour="hr-travel-files-type" value={docType} onChange={setDocType} />
           </div>
           <input ref={fileInput} type="file" multiple accept={TRAVEL_FILE_ACCEPT} style={{ display: 'none' }}
             onChange={(e) => upload(Array.from(e.target.files || []))} />
