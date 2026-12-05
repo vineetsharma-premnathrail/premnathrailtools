@@ -41,30 +41,69 @@ function dmy(iso: string | null) {
 const MAX_ACCURACY_M = 50
 type Fix = { latitude: number; longitude: number; accuracy_m: number }
 
-function readPosition(): Promise<Fix> {
-  return new Promise((resolve, reject) => {
-    if (typeof window !== 'undefined' && !window.isSecureContext) {
-      reject(new Error('The browser shares your location only on a secure (https) page. Open the portal from its https address and try again.'))
-      return
+const TEAMS_BLOCKED = 'Teams is not allowed to use your location, so attendance cannot be marked. Phone: Settings › Apps › Teams › Permissions › Location = Allow, with precise location on. '
+  + 'Teams on a computer: open this app’s “…” menu › App permissions › Location = On, and turn on Windows Settings › Privacy › Location. Then press the button again.'
+
+function browserPosition(highAccuracy: boolean): Promise<GeolocationPosition> {
+  return new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(resolve, reject,
+    { enableHighAccuracy: highAccuracy, timeout: highAccuracy ? 20000 : 15000, maximumAge: 0 }))
+}
+
+/** Teams mobile does not hand the page's own location call to the phone; inside
+ *  Teams the location is asked through Teams itself (TeamsJS geoLocation).
+ *  Returns null when that is not available here (browser, or an older Teams). */
+async function teamsPosition(): Promise<Fix | null> {
+  const { looksLikeTeams, initTeams } = await import('@/lib/teamsAuth')
+  if (!looksLikeTeams()) return null
+  const teams = await initTeams()
+  if (!teams) return null
+  let supported = false
+  try { supported = teams.geoLocation.isSupported() } catch { supported = false }
+  if (!supported) return null
+  let allowed = false
+  try { allowed = (await teams.geoLocation.hasPermission()) || (await teams.geoLocation.requestPermission()) } catch { allowed = false }
+  if (!allowed) throw new Error(TEAMS_BLOCKED)
+  const loc = await teams.geoLocation.getCurrentLocation()
+  // Teams on a computer gives no accuracy; then the browser's own reading is used.
+  if (loc.accuracy == null || !(loc.accuracy > 0)) return null
+  return { latitude: loc.latitude, longitude: loc.longitude, accuracy_m: Math.round(loc.accuracy * 10) / 10 }
+}
+
+async function readPosition(): Promise<Fix> {
+  if (typeof window !== 'undefined' && !window.isSecureContext) {
+    throw new Error('The browser shares your location only on a secure (https) page. Open the portal from its https address and try again.')
+  }
+  let teamsFailed = false
+  try {
+    const fix = await teamsPosition()
+    if (fix) return fix
+  } catch (e) {
+    if ((e as Error).message === TEAMS_BLOCKED) throw e
+    teamsFailed = true // Teams could not read it; try the page's own location below
+  }
+  if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
+    throw new Error("This browser can't read your location. Open the portal in Chrome (Android) or Safari (iPhone) with location turned on.")
+  }
+  let pos: GeolocationPosition
+  try {
+    pos = await browserPosition(true)
+  } catch (first) {
+    const err = first as GeolocationPositionError
+    if (err.code === err.PERMISSION_DENIED) {
+      throw new Error(teamsFailed ? TEAMS_BLOCKED : 'Location is blocked for this site, so attendance cannot be marked. Tap the lock icon next to the web address › Permissions (Site settings) › Location › Allow, then press the button again. On iPhone also check Settings › Privacy › Location Services › Safari Websites = While Using the App.')
     }
-    if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
-      reject(new Error("This browser can't read your location. Open the portal in Chrome (Android) or Safari (iPhone) with location turned on."))
-      return
+    // GPS gave no fix: one more try with Wi-Fi / mobile-network location.
+    try {
+      pos = await browserPosition(false)
+    } catch (second) {
+      const err2 = second as GeolocationPositionError
+      if (err2.code === err2.TIMEOUT || err.code === err.TIMEOUT) {
+        throw new Error('Your phone took too long to find its location. Turn on location (GPS), step near a window or outside, and try again.')
+      }
+      throw new Error('Your phone could not find its location. Turn on Location (GPS) in the phone’s quick settings, turn on Wi-Fi (it helps find the location even when not connected), and allow precise location for this browser; then try again.')
     }
-    navigator.geolocation.getCurrentPosition(
-      (pos) => resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude, accuracy_m: Math.round(pos.coords.accuracy * 10) / 10 }),
-      (err) => {
-        if (err.code === err.PERMISSION_DENIED) {
-          reject(new Error('Location is blocked for this site, so attendance cannot be marked. Tap the lock icon next to the web address › Permissions (Site settings) › Location › Allow, then press the button again. On iPhone also check Settings › Privacy › Location Services › Safari Websites = While Using the App.'))
-        } else if (err.code === err.TIMEOUT) {
-          reject(new Error('Your phone took too long to find its location. Turn on location (GPS), step near a window or outside, and try again.'))
-        } else {
-          reject(new Error('Your phone could not find its location. Turn on location and "precise location" for the browser, then try again.'))
-        }
-      },
-      { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 },
-    )
-  })
+  }
+  return { latitude: pos.coords.latitude, longitude: pos.coords.longitude, accuracy_m: Math.round(pos.coords.accuracy * 10) / 10 }
 }
 
 const PUNCH_STATUS: Record<string, { label: string; hex: string }> = {
