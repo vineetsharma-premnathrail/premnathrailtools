@@ -69,6 +69,8 @@ export default function RndPmProjectTasksPage() {
     remove: rndApi.deleteProjectTask,
     docBlob: (d) => rndApi.getDocumentContent(d.id),
     docPreview: (d) => rndApi.previewDocument(d.id),
+    docDelete: (d) => rndApi.deleteDocument(d.id),
+    docReplace: (d, file) => rndApi.replaceDocument(d.id, file),
   }), [pmProjectId])
 
   useEffect(() => {

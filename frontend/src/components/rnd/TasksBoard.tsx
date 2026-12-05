@@ -70,6 +70,9 @@ export interface TaskApi {
   docBlob: (d: RndWorkDocument) => Promise<Blob>
   /** Microsoft-viewer link for Word / Excel / PowerPoint in the in-portal viewer. */
   docPreview: (d: RndWorkDocument) => Promise<{ getUrl: string }>
+  /** Remove a task file / put a new file in its place — omit to hide the buttons. */
+  docDelete?: (d: RndWorkDocument) => Promise<unknown>
+  docReplace?: (d: RndWorkDocument, file: File) => Promise<unknown>
 }
 
 export interface TaskLabels {
@@ -222,15 +225,59 @@ const todayIso = () => {
 }
 
 /** Task files: each with View (in-portal viewer) and Download (original name and format, unchanged). */
-function DocChips({ docs, api }: { docs: RndWorkDocument[]; api: TaskApi }) {
+function DocChips({ docs, api, canChange, onChanged }: {
+  docs: RndWorkDocument[]
+  api: TaskApi
+  /** Whether this person may delete / replace the file (the server checks again). */
+  canChange?: (d: RndWorkDocument) => boolean
+  onChanged?: () => void
+}) {
+  const [busyId, setBusyId] = useState<number | null>(null)
+  const [error, setError] = useState<string | string[]>('')
+  const [confirmDoc, setConfirmDoc] = useState<RndWorkDocument | null>(null)
+  const editable = (d: RndWorkDocument) => !!onChanged && !!canChange?.(d)
+  const run = async (d: RndWorkDocument, fn: () => Promise<unknown>, fallback: string) => {
+    setBusyId(d.id)
+    setError('')
+    try {
+      await fn()
+      onChanged?.()
+    } catch (e) {
+      setError(extractErrorMessages(e, fallback))
+    } finally {
+      setBusyId(null)
+    }
+  }
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-start' }}>
+      {error && <SheetError error={error} />}
       {docs.map((d) => (
-        <span key={d.id} title={d.uploaded_by ? `Uploaded by ${d.uploaded_by}` : undefined} style={{ maxWidth: '100%' }}>
+        <span key={d.id} title={d.uploaded_by ? `Uploaded by ${d.uploaded_by}` : undefined} style={{ maxWidth: '100%', display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
           <FileViewDownload file={{ id: d.id, filename: d.name, size: d.file_size }}
             getBlob={() => api.docBlob(d)} getPreviewUrl={() => api.docPreview(d)} />
+          {editable(d) && api.docReplace && (
+            <label title="Put a new file in place of this one" aria-disabled={busyId === d.id}
+              style={{ ...sheetBtn('secondary', SHEET.INK, busyId === d.id), padding: '4px 10px', fontSize: 12, cursor: busyId === d.id ? 'wait' : 'pointer' }}>
+              <SheetIcon name="upload" size={13} /> {busyId === d.id ? 'Working…' : 'Replace'}
+              <input type="file" hidden disabled={busyId === d.id} onChange={(e) => {
+                const f = e.target.files?.[0]
+                e.target.value = ''
+                if (f && api.docReplace) run(d, () => api.docReplace!(d, f), 'Could not replace the file.')
+              }} />
+            </label>
+          )}
+          {editable(d) && api.docDelete && (
+            <button type="button" disabled={busyId === d.id} onClick={() => setConfirmDoc(d)} aria-label={`Delete ${d.name}`}
+              style={{ ...sheetBtn('ghost', '#DC2626', busyId === d.id), padding: '4px 8px', fontSize: 12 }}>
+              <SheetIcon name="trash" size={13} /> Delete
+            </button>
+          )}
         </span>
       ))}
+      <ConfirmDialog open={!!confirmDoc} title="Delete file" danger confirmLabel="Delete"
+        message={confirmDoc ? `Remove “${confirmDoc.name}” from this task? This can't be undone from here.` : ''}
+        onCancel={() => setConfirmDoc(null)}
+        onConfirm={() => { const d = confirmDoc; setConfirmDoc(null); if (d && api.docDelete) run(d, () => api.docDelete!(d), 'Could not delete the file.') }} />
     </div>
   )
 }
@@ -952,7 +999,8 @@ export function TaskView({
             {docCount(task) === 0 ? <p style={{ fontSize: 13, color: MUTED }}>No files yet.{canShare ? ' Share files with “Upload files” — they are posted on the task’s activity.' : ''}</p> : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                 {fileGroups.filter(([, d]) => d.length).map(([title, docs]) => (
-                  <div key={title}><p style={smallLabel}>{title} ({docs.length})</p><DocChips docs={docs} api={api} /></div>
+                  <div key={title}><p style={smallLabel}>{title} ({docs.length})</p><DocChips docs={docs} api={api} onChanged={onCreated}
+                    canChange={(d) => user?.role === 'admin' || canReview || (!!d.uploaded_by_id && d.uploaded_by_id === userId)} /></div>
                 ))}
               </div>
             )}

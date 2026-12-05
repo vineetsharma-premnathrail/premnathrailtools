@@ -3694,6 +3694,14 @@ export const rndApi = {
   getWorkDocumentBlob: async (id: number): Promise<Blob> => { const { data } = await apiClient.get(`/rnd/requirement-work/documents/${id}/content`, { responseType: 'blob', timeout: 300000 }); return data },
   /** Microsoft-viewer link for Word / Excel / PowerPoint in the in-portal viewer. */
   previewWorkDocument: async (id: number): Promise<{ getUrl: string }> => { const { data } = await apiClient.get(`/rnd/requirement-work/documents/${id}/preview`); return data },
+  /** A requirement task's file: remove it from the task / put a new file in its place. */
+  deleteTaskWorkDocument: async (id: number) => { const { data } = await apiClient.delete(`/rnd/requirement-work/task-documents/${id}`); return data },
+  replaceTaskWorkDocument: async (id: number, file: File) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    const { data } = await apiClient.post(`/rnd/requirement-work/task-documents/${id}/replace`, fd, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 300000 })
+    return data
+  },
   // Tasks
   listTasks: async (source: string, id: number): Promise<import('@/types').RndTask[]> => { const { data } = await apiClient.get(`/rnd/requirement-work/${source}/${id}/tasks`); return data },
   myTasks: async (includeDone = false): Promise<import('@/types').RndTask[]> => { const { data } = await apiClient.get('/rnd/requirement-work/tasks/mine', { params: includeDone ? { include_done: true } : undefined }); return data },
@@ -4013,6 +4021,13 @@ export const rndApi = {
   previewDocument: async (id: number): Promise<{ getUrl: string }> => { const { data } = await apiClient.get(`/rnd/documents/${id}/preview`); return data },
   deleteDocument: async (id: number) => {
     const { data } = await apiClient.delete(`/rnd/documents/${id}`)
+    return data
+  },
+  /** Put a new file in place of an R&D document (same record, e.g. a task's drawing). */
+  replaceDocument: async (id: number, file: File) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    const { data } = await apiClient.post(`/rnd/documents/${id}/replace`, fd, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 300000 })
     return data
   },
 }

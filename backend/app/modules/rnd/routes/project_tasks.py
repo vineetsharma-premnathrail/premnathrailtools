@@ -454,6 +454,7 @@ def _serialize(db: Session, tasks: list[RndProjectTask]) -> list[dict]:
     for d in docs:
         dd = {
             "id": d.id, "name": d.file_name, "file_size": d.file_size, "uploaded_by": d.uploaded_by_name,
+            "uploaded_by_id": d.uploaded_by_id,
             "uploaded_at": d.created_at.isoformat() if d.created_at else None, "category": d.task_doc_role,
         }
         doc_dicts[d.id] = dd

@@ -45,6 +45,8 @@ export function requirementTaskApi(source: 'inquiry' | 'tender', recordId: numbe
     remove: rndApi.deleteTask,
     docBlob: (d) => rndApi.getWorkDocumentBlob(d.id),
     docPreview: (d) => rndApi.previewWorkDocument(d.id),
+    docDelete: (d) => rndApi.deleteTaskWorkDocument(d.id),
+    docReplace: (d, file) => rndApi.replaceTaskWorkDocument(d.id, file),
     // Requirement files (business team, R&D documents, offers); task files come from the main task itself.
     docSources: async () => (await rndApi.listAllRequirementDocuments(source, recordId)).filter((d) => d.group !== 'task'),
   }

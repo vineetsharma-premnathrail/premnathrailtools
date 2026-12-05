@@ -1060,6 +1060,8 @@ export interface RndWorkDocument {
   name: string
   file_size: number | null
   uploaded_by: string | null
+  /** Task files: who uploaded it (Delete / Replace buttons). */
+  uploaded_by_id?: number | null
   uploaded_at: string | null
   category: string | null
   // all-documents list only: where the file came from, and a short description.

@@ -296,16 +296,34 @@ async def get_document_content(document_id: int, db: Session = Depends(get_db), 
     )
 
 
-@router.delete("/{document_id}")
-async def delete_document(
-    document_id: int,
-    db: Session = Depends(get_db),
-    user: User = Depends(require_app_access("rnd")),
-):
-    doc = _get_or_404(db, document_id, user=user)
-    # One rule (owner 2026-11-14, same on the Documents tab and the record pages):
-    # 'Delete' on R&D › Documents AND (you uploaded the file — the company delete
-    # rule — or you lead the project / manage the task's project, or are admin).
+def _ensure_can_remove(db: Session, doc: RndDocument, user: User, verb: str = "delete") -> None:
+    """Delete and Replace share one rule (owner 2026-11-14, same on the Documents tab and the record pages):
+    'Delete' on R&D › Documents AND (you uploaded the file — the company delete
+    rule — or you lead the project / manage the task's project, or are admin).
+    A task's file (owner 2026-12-05): whoever uploaded it, the person who gave
+    the task (or its main task), whoever manages the task's project, or admin."""
+    if doc.task_id:
+        from app.modules.rnd.models.project_task import RndProjectTask
+        task = db.query(RndProjectTask).filter(RndProjectTask.id == doc.task_id).first()
+        givers = {task.created_by_id} if task else set()
+        if task and task.parent_task_id:
+            main = db.query(RndProjectTask).filter(RndProjectTask.id == task.parent_task_id).first()
+            if main:
+                givers |= {main.created_by_id, main.assigned_to_id}
+        if is_admin_user(user) or (doc.uploaded_by_id and doc.uploaded_by_id == user.id) or user.id in givers:
+            return
+        if doc.machine_id or doc.pm_project_id:
+            from app.modules.rnd.routes.project_tasks import _machine_parent, _pm_parent
+            parent = _machine_parent(db, doc.machine_id, user) if doc.machine_id else _pm_parent(db, doc.pm_project_id, user)
+            if parent.can_manage(user):
+                return
+        else:
+            project = db.query(RndProject).filter(RndProject.id == doc.project_id).first() if doc.project_id else None
+            if project is not None and roles.can_manage(user, project):
+                return
+        raise HTTPException(status_code=403, detail=(
+            f"You can {verb} only the task files you uploaded — '{doc.title}' was uploaded by {doc.uploaded_by_name or 'someone else'}. "
+            f"Ask them, the person who gave the task or the project lead / R&D head to {verb} it."))
     ensure_tab_action(user, "rnd", "documents", "delete")
     own = doc.uploaded_by_id is not None and doc.uploaded_by_id == user.id
     if not own and (doc.pm_project_id or doc.machine_id):
@@ -314,8 +332,8 @@ async def delete_document(
         from app.modules.rnd.routes.project_tasks import _machine_parent, _pm_parent
         parent = _machine_parent(db, doc.machine_id, user) if doc.machine_id else _pm_parent(db, doc.pm_project_id, user)
         if not parent.can_manage(user):
-            raise HTTPException(status_code=403, detail=f"You can delete only the files you uploaded — '{doc.title}' was uploaded by "
-                                                        f"{doc.uploaded_by_name or 'someone else'}. Ask them, an R&D head or the project manager of {parent.project_number} to remove it.")
+            raise HTTPException(status_code=403, detail=f"You can {verb} only the files you uploaded — '{doc.title}' was uploaded by "
+                                                        f"{doc.uploaded_by_name or 'someone else'}. Ask them, an R&D head or the project manager of {parent.project_number} to {verb} it.")
     project = db.query(RndProject).filter(RndProject.id == doc.project_id).first() if doc.project_id else None
     if project is not None:
         ensure_can_change(db, user, project, default="organization", action="remove files from")
@@ -323,11 +341,15 @@ async def delete_document(
         lead_names = ", ".join(n for n in user_names(db, roles.lead_ids(project)).values()) or "the project lead"
         raise HTTPException(
             status_code=403,
-            detail=f"You can delete only the files you uploaded — '{doc.title}' was uploaded by {doc.uploaded_by_name or 'someone else'}. "
-                   f"Ask them or a project lead of {project.project_number} ({lead_names}) to remove it.",
+            detail=f"You can {verb} only the files you uploaded — '{doc.title}' was uploaded by {doc.uploaded_by_name or 'someone else'}. "
+                   f"Ask them or a project lead of {project.project_number} ({lead_names}) to {verb} it.",
         )
     if not own and not project and not doc.pm_project_id and not doc.machine_id and not is_admin_user(user):
-        raise HTTPException(status_code=403, detail=f"You can delete only the files you uploaded — ask {doc.uploaded_by_name or 'its uploader'} or an admin to remove '{doc.title}'.")
+        raise HTTPException(status_code=403, detail=f"You can {verb} only the files you uploaded — ask {doc.uploaded_by_name or 'its uploader'} or an admin to {verb} '{doc.title}'.")
+
+
+async def _drop_sharepoint_file(db: Session, doc: RndDocument) -> None:
+    """Remove the stored file unless another document row still points at it."""
     # A file shared from here onto a task is the same SharePoint item (no copy) — keep it while a task still has it.
     shared = doc.sharepoint_path and db.query(RndDocument.id).filter(
         RndDocument.sharepoint_path == doc.sharepoint_path, RndDocument.id != doc.id, RndDocument.is_deleted == False,  # noqa: E712
@@ -337,7 +359,58 @@ async def delete_document(
             await delete_file_from_sharepoint(settings.SHAREPOINT_SITE_ID, doc.sharepoint_path)
         except Exception:
             pass  # DB removal proceeds even if the SharePoint delete fails
+
+
+@router.delete("/{document_id}")
+async def delete_document(
+    document_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_app_access("rnd")),
+):
+    doc = _get_or_404(db, document_id, user=user)
+    _ensure_can_remove(db, doc, user)
+    await _drop_sharepoint_file(db, doc)
     doc.is_deleted = True
     doc.deleted_at = datetime.now(timezone.utc)
     db.commit()
     return {"message": f"'{doc.title}' deleted"}
+
+
+@router.post("/{document_id}/replace", response_model=RndDocumentResponse)
+async def replace_document(
+    document_id: int,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_app_access("rnd")),
+):
+    """Swap the file of a document (e.g. a task's drawing after a correction):
+    same row, same task / project, new file. Same rule as Delete: 'Delete' on
+    R&D › Documents and you uploaded it or manage the project / task."""
+    doc = _get_or_404(db, document_id, user=user)
+    _ensure_can_remove(db, doc, user, verb="replace")
+    if not file or not file.filename:
+        raise HTTPException(status_code=422, detail="Choose the new file to put in place of the old one.")
+    if not settings.SHAREPOINT_SITE_ID:
+        raise HTTPException(status_code=503, detail=_STORAGE_NOT_CONFIGURED)
+    folder = (doc.sharepoint_path or "").rsplit("/", 1)[0] if doc.sharepoint_path and "/" in doc.sharepoint_path else None
+    if not folder:
+        number = _project_numbers(db, [doc]).get(_key(doc) or ("", 0)) or "RnD"
+        folder = build_sharepoint_folder_path(user.name or user.email or "", "RnD", number, root_folder="RnD-media")
+    result = await upload_file_to_sharepoint(settings.SHAREPOINT_SITE_ID, folder, file)
+    old_name = doc.file_name
+    await _drop_sharepoint_file(db, doc)  # the old file (kept if another document still uses it)
+    if doc.title == old_name:  # task files are titled by their file name
+        doc.title = result["name"]
+    doc.file_name = result["name"]
+    doc.sharepoint_path = result["path"]
+    doc.sharepoint_url = result.get("webUrl")
+    doc.file_size = result.get("size")
+    doc.mime_type = file.content_type
+    doc.uploaded_by_id = user.id
+    doc.uploaded_by_name = user.name or user.email
+    from app.core.audit import record_audit
+    record_audit(db, entity_type="rnd_document", entity_id=doc.id, action="replaced", module_key="rnd",
+                 summary=f"File '{old_name}' replaced with '{doc.file_name}'", user_id=user.id)
+    db.commit()
+    db.refresh(doc)
+    return _to_response(db, doc)

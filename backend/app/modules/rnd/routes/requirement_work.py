@@ -202,7 +202,7 @@ def _link_documents(db: Session, picked: list[CrmDocument], *, task_id: int, cat
 
 
 def _doc_dict(d: CrmDocument) -> dict:
-    return {"id": d.id, "name": d.file_name, "file_size": d.file_size, "uploaded_by": d.uploaded_by_name,
+    return {"id": d.id, "name": d.file_name, "file_size": d.file_size, "uploaded_by": d.uploaded_by_name, "uploaded_by_id": d.created_by_id,
             "uploaded_at": d.created_at.isoformat() if d.created_at else None, "category": d.doc_category}
 
 
@@ -688,6 +688,69 @@ async def document_download_url(document_id: int, db: Session = Depends(get_db),
     if not settings.SHAREPOINT_SITE_ID:
         raise HTTPException(status_code=503, detail="SharePoint site is not configured")
     return {"url": await get_download_url(settings.SHAREPOINT_SITE_ID, doc.sharepoint_path or ""), "file_name": doc.file_name}
+
+
+def _task_doc_for_change(db: Session, user: User, document_id: int, verb: str) -> tuple[CrmDocument, RndRequirementTask | None]:
+    """A requirement task's file may be deleted / replaced (owner 2026-12-05) by
+    whoever uploaded it, the person who gave the task (or its main task), the
+    R&D head or admin — and only while they may open it."""
+    doc = db.query(CrmDocument).filter(CrmDocument.id == document_id, CrmDocument.is_deleted == False).first()  # noqa: E712
+    if not doc:
+        raise HTTPException(status_code=404, detail="This file was already deleted — refresh the page.")
+    if doc.related_sub_module != TASK_DOC:
+        raise HTTPException(status_code=400, detail=f"'{doc.file_name}' isn't a task file. Requirement documents are managed on the requirement's Documents tab.")
+    _ensure_can_open(db, user, doc)
+    task = db.query(RndRequirementTask).filter(RndRequirementTask.id == doc.related_sub_id).first()
+    givers = {task.created_by_id} if task else set()
+    if task and task.parent_task_id:
+        main = db.query(RndRequirementTask).filter(RndRequirementTask.id == task.parent_task_id).first()
+        if main:
+            givers |= {main.created_by_id, main.assigned_to_id}
+    if not (doc.created_by_id == user.id or user.id in givers or ra.is_head(db, user)):
+        raise HTTPException(status_code=403, detail=(
+            f"You can {verb} only the task files you uploaded — '{doc.file_name}' was added by {doc.uploaded_by_name or 'someone else'}. "
+            f"Ask them, the person who gave the task or the R&D head to {verb} it."))
+    return doc, task
+
+
+@router.delete("/task-documents/{document_id}")
+async def delete_task_document(document_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Remove a file from a task. The SharePoint file is kept (task files may be shared
+    to other tasks as the same item), only this task's link to it is removed."""
+    doc, task = _task_doc_for_change(db, user, document_id, "delete")
+    doc.is_deleted, doc.deleted_at = True, datetime.now(timezone.utc)
+    if task is not None:
+        _event(db, task, "edited", user, f"Removed file \"{doc.file_name}\".")
+    db.add(AuditLog(entity_type=f"rnd_req_{doc.related_module}", entity_id=doc.related_id, action="task_document_deleted", module_key="rnd",
+                    summary=f"{_name(user)} removed \"{doc.file_name}\" from task {task.title if task else doc.related_sub_id}.", performed_by_id=user.id))
+    db.commit()
+    return {"message": f"'{doc.file_name}' removed from the task"}
+
+
+@router.post("/task-documents/{document_id}/replace")
+async def replace_task_document(document_id: int, file: UploadFile = File(...), db: Session = Depends(get_db),
+                                user: User = Depends(get_current_user)):
+    """Put a new file in place of a task file: same task, same place in the list."""
+    doc, task = _task_doc_for_change(db, user, document_id, "replace")
+    if not file or not file.filename:
+        raise HTTPException(status_code=422, detail="Choose the new file to put in place of the old one.")
+    record = _record(db, doc.related_module, doc.related_id)
+    new = await _store_files(db, source=doc.related_module, record=record, files=[file], sub_module=TASK_DOC, sub_id=doc.related_sub_id,
+                             category=doc.doc_category or "rnd_task", user=user, folder=f"rnd-tasks/{doc.related_sub_id}")
+    if not new:
+        raise HTTPException(status_code=422, detail="Choose the new file to put in place of the old one.")
+    n, old_name = new[0], doc.file_name
+    # Keep the row (and its id) — swap the file it points at.
+    doc.file_name, doc.file_path, doc.sharepoint_path, doc.sharepoint_url = n.file_name, n.file_path, n.sharepoint_path, n.sharepoint_url
+    doc.file_size, doc.mime_type, doc.uploaded_by_name, doc.created_by_id = n.file_size, n.mime_type, n.uploaded_by_name, user.id
+    db.delete(n)
+    if task is not None:
+        _event(db, task, "edited", user, f"Replaced file \"{old_name}\" with \"{doc.file_name}\".")
+    db.add(AuditLog(entity_type=f"rnd_req_{doc.related_module}", entity_id=doc.related_id, action="task_document_replaced", module_key="rnd",
+                    summary=f"{_name(user)} replaced \"{old_name}\" with \"{doc.file_name}\" on task {task.title if task else doc.related_sub_id}.",
+                    performed_by_id=user.id))
+    db.commit()
+    return _doc_dict(doc)
 
 
 # ── tasks ─────────────────────────────────────────────────────────────────
