@@ -4605,6 +4605,7 @@ export const hrPunchApi = {
 export const hrBiometricApi = {
   status: async () => { const { data } = await apiClient.get('/hr/biometric/status'); return data },
   codes: async () => { const { data } = await apiClient.get('/hr/biometric/codes'); return data },
+  punches: async (date: string) => { const { data } = await apiClient.get('/hr/biometric/punches', { params: { date } }); return data },
   approveDevice: async (id: number) => { const { data } = await apiClient.post(`/hr/biometric/devices/${id}/approve`); return data },
   testConnection: async (id: number) => { const { data } = await apiClient.post(`/hr/biometric/devices/${id}/test`); return data },
   updateDevice: async (id: number, payload: { name?: string | null; direction?: string; is_active?: boolean }) => { const { data } = await apiClient.patch(`/hr/biometric/devices/${id}`, payload); return data },

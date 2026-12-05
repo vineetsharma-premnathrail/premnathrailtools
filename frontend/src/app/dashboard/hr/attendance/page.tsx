@@ -23,6 +23,7 @@ import { extractErrorMessages } from '@/lib/validation'
 import RosterPanel from '@/components/hr/attendance/RosterPanel'
 import PunchImportPanel from '@/components/hr/attendance/PunchImportPanel'
 import BiometricMachinesPanel from '@/components/hr/attendance/BiometricMachinesPanel'
+import MachinePunchesList from '@/components/hr/attendance/MachinePunchesList'
 import PeriodsPanel from '@/components/hr/attendance/PeriodsPanel'
 import { personLabel } from '@/components/hr/masters/masterUi'
 
@@ -564,7 +565,7 @@ export default function HrAttendancePage() {
       )}
 
       {tab === 'roster' && tabOk('roster') && <RosterPanel />}
-      {tab === 'punches' && tabOk('punches') && <><BiometricMachinesPanel mode="punch_ids" /><PunchImportPanel /></>}
+      {tab === 'punches' && tabOk('punches') && <><MachinePunchesList /><BiometricMachinesPanel mode="punch_ids" /><PunchImportPanel /></>}
       {tab === 'periods' && tabOk('periods') && <PeriodsPanel />}
       {tab === 'corrections' && (
         <>

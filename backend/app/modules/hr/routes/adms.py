@@ -19,6 +19,7 @@ HR-facing (signed in, Attendance › Biometric punches › import permission):
 - PATCH /api/v1/hr/biometric/devices/{id}         name / direction / on-off
 - POST  /api/v1/hr/biometric/reprocess            re-read every stored punch batch
 - GET   /api/v1/hr/biometric/codes                machine User IDs vs Employee IDs
+- GET   /api/v1/hr/biometric/punches?date=        every machine punch of one day, linked or not
 - GET   /api/v1/hr/biometric/adms-log             raw requests, newest first
 
 Every request is saved and committed BEFORE the machine is told OK: the machine
@@ -32,7 +33,7 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse
@@ -359,6 +360,65 @@ def machine_codes(db: Session = Depends(get_db), _user: User = Depends(require_p
             "employee": {"profile_id": p.id, "user_id": p.user_id, "name": p.full_name, "employee_code": p.employee_code} if p else None,
         })
     return {"total": len(out), "not_linked": sum(1 for r in out if r["employee"] is None), "items": out}
+
+
+_PUNCH_STATE = {"0": "In", "1": "Out", "2": "Break out", "3": "Break in", "4": "Overtime in", "5": "Overtime out"}
+_VERIFY = {"0": "Password", "1": "Finger", "2": "Card", "3": "Password", "4": "Card", "15": "Face", "25": "Palm"}
+PUNCH_SCAN_LIMIT = 5000  # newest raw ATTLOG uploads read for the day list
+
+
+@router.get("/punches")
+def machine_punches(
+    punch_date: date = Query(..., alias="date"),
+    db: Session = Depends(get_db),
+    _user: User = Depends(require_punch_import),
+):
+    """Every punch the machines sent for one day, read from the raw uploads - linked to an
+    employee or not - so HR sees exactly what each machine recorded."""
+    from app.modules.hr.models.employee_profile import HrEmployeeProfile
+
+    day = punch_date.isoformat()
+    rows = (db.query(HrAdmsRequest.serial_no, HrAdmsRequest.table_name, HrAdmsRequest.body)
+            .filter(HrAdmsRequest.endpoint == "cdata", HrAdmsRequest.method == "POST", HrAdmsRequest.body.isnot(None))
+            .order_by(HrAdmsRequest.id.desc()).limit(PUNCH_SCAN_LIMIT).all())
+    names: dict[str, str] = {}
+    found: dict[tuple[str, str, str], dict] = {}  # (machine, User ID, time) -> row; a resent batch shows once
+    for serial_no, table, body in reversed(rows):
+        if (table or "").upper() != "ATTLOG":
+            for line in body.splitlines():
+                m, n = _USER_LINE.search(line), _NAME.search(line)
+                if m and n and m.group(1).strip() and n.group(1).strip():
+                    names[m.group(1).strip()] = n.group(1).strip()
+            continue
+        for line in body.splitlines():
+            parts = line.split("\t")
+            if len(parts) < 2 or not parts[1].strip().startswith(day):
+                continue
+            code, at = parts[0].strip(), parts[1].strip()
+            if not code:
+                continue
+            found[(serial_no, code, at)] = {
+                "time": at[11:16], "punched_at": at, "code": code, "machine_serial": serial_no,
+                "state": _PUNCH_STATE.get(parts[2].strip(), parts[2].strip()) if len(parts) > 2 else None,
+                "verified_by": _VERIFY.get(parts[3].strip(), parts[3].strip()) if len(parts) > 3 else None,
+            }
+
+    P = HrEmployeeProfile
+    linked: dict[str, HrEmployeeProfile] = {}
+    if found:
+        for p in db.query(P).filter(P.biometric_code.isnot(None), P.user_id.isnot(None)).all():
+            linked[p.biometric_code.strip().upper()] = p
+        for p in db.query(P).filter(P.employee_code.isnot(None), P.user_id.isnot(None)).all():
+            linked[p.employee_code.strip().upper()] = p
+    machine_names = {d.serial_no: d.name for d in db.query(HrBiometricDevice).all()}
+    items = []
+    for (serial_no, code, at), r in sorted(found.items(), key=lambda kv: (kv[0][2], _sort_key(kv[0][1]))):
+        p = linked.get(code.upper())
+        items.append({
+            **r, "machine_name": machine_names.get(serial_no) or serial_no, "name_on_machine": names.get(code),
+            "employee": {"user_id": p.user_id, "name": p.full_name, "employee_code": p.employee_code} if p else None,
+        })
+    return {"date": day, "total": len(items), "not_linked": sum(1 for i in items if i["employee"] is None), "items": items}
 
 
 @router.get("/adms-log")

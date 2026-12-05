@@ -204,6 +204,27 @@ def test_connection_check_round_trip(client, db, office_ip):
     assert devs[0]["test"]["result"] == "passed"
 
 
+def test_day_punch_list_shows_linked_and_unlinked(client, db, office_ip):
+    """HR › Attendance › Biometric punches › All machine punches: every punch of one day."""
+    _employee(db, "1001", "ramesh@example.com")
+    other_day = "1001\t2026-12-03 18:00:00\t1\t1\t0\t0\n"
+    client.post(f"/iclock/cdata?SN={SN}&table=ATTLOG", content=ATTLOG + other_day, headers={"Content-Type": "text/plain"})
+    client.post(f"/iclock/cdata?SN={SN}&table=ATTLOG", content=ATTLOG, headers={"Content-Type": "text/plain"})  # resent
+    client.post(f"/iclock/cdata?SN={SN}&table=OPERLOG", content="USER PIN=1002\tName=Suresh\tPri=0\n",
+                headers={"Content-Type": "text/plain"})
+    admin = _user(db, "hradmin5@example.com", role="admin")
+    r = client.get("/api/v1/hr/biometric/punches?date=2026-12-04", headers=_auth(admin))
+    assert r.status_code == 200
+    body = r.json()
+    assert body["total"] == 2 and body["not_linked"] == 1  # resent batch counted once; 12-03 left out
+    first, second = body["items"]
+    assert (first["time"], first["code"], first["state"], first["verified_by"]) == ("09:15", "1001", "In", "Face")
+    assert first["employee"]["employee_code"] == "1001" and first["machine_name"] == SN
+    assert second["employee"] is None and second["name_on_machine"] == "Suresh"
+    plain = _user(db, "plain5@example.com")
+    assert client.get("/api/v1/hr/biometric/punches?date=2026-12-04", headers=_auth(plain)).status_code == 403
+
+
 def test_large_first_upload_passes_request_filter(client, db, office_ip):
     """A first upload holds every punch in the machine: above the 512 KB JSON cap,
     within the 2 MB batch limit. Refusing it would make the machine resend it forever."""
