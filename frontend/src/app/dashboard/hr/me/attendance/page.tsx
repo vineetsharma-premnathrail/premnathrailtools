@@ -1,7 +1,8 @@
 'use client'
 
 import Select from '@/components/shared/Select'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import { windowsAppCheckInBlocked } from '@/components/erp/desktopNotifications'
 import { useAuth } from '@/hooks/useAuth'
 import { useCan } from '@/lib/permissions'
 import { hrApi } from '@/lib/api'
@@ -16,6 +17,9 @@ import ConfirmDialog from '@/components/erp/ConfirmDialog'
 import MyTimeEvaluation from '@/components/hr/time/MyTimeEvaluation'
 import DateField from '@/components/erp/DateField'
 import { extractErrorMessages } from '@/lib/validation'
+
+// Nothing to listen to: whether this is the Windows app never changes while the page is open.
+const noSubscribe = () => () => {}
 
 const STATUS_LABELS: Record<string, string> = { pending: 'Pending', approved: 'Approved', rejected: 'Rejected', cancelled: 'Cancelled' }
 const STATUS_HEX: Record<string, string> = { pending: '#F59E0B', approved: '#16A34A', rejected: '#DC2626', cancelled: '#64748B' }
@@ -157,6 +161,9 @@ export default function MyAttendancePage() {
   const [outsideReason, setOutsideReason] = useState('')
   const [outsideSaving, setOutsideSaving] = useState(false)
   const [outsideError, setOutsideError] = useState<string[]>([])
+
+  // Windows app: check-in is off until the app can read location (owner, 2026-12-05).
+  const appBlocked = useSyncExternalStore(noSubscribe, windowsAppCheckInBlocked, () => false)
 
   const loadToday = useCallback(() => hrApi.getMyAttendanceToday().then(setToday), [])
   const loadMonth = useCallback(() => hrApi.getMyAttendanceMonth(year, month).then(setMonthData), [year, month])
@@ -347,6 +354,11 @@ export default function MyAttendancePage() {
             <div data-tour="hr-myatt-punch" style={{ display: 'flex', gap: 10 }}>
               {today.on_leave ? (
                 <span style={{ fontSize: 13, color: TEXT.muted }}>You&apos;re on approved leave today.</span>
+              ) : appBlocked && ((today.can_check_in && can('hr', 'me', 'create')) || (today.can_check_out && can('hr', 'me', 'edit'))) ? (
+                <button type="button" disabled aria-disabled="true" title="Check in from your phone"
+                  style={{ ...primaryBtn, opacity: 0.45, cursor: 'not-allowed' }}>
+                  {today.can_check_in ? 'Check in' : 'Check out'}
+                </button>
               ) : today.can_check_in && can('hr', 'me', 'create') ? (
                 <button type="button" disabled={busy} style={{ ...primaryBtn, opacity: busy ? 0.6 : 1 }} onClick={() => punch('in')}>{busy ? 'Saving…' : 'Check in'}</button>
               ) : today.can_check_out && can('hr', 'me', 'edit') ? (
@@ -360,7 +372,11 @@ export default function MyAttendancePage() {
                 {p.direction === 'out' ? 'Check-out' : 'Check-in'} at {p.time} is waiting for your reporting manager&apos;s approval ({punchWhere(p)}). It counts once approved.
               </div>
             ))}
-            {(today.can_check_in || today.can_check_out) && !today.on_leave && (
+            {appBlocked && (today.can_check_in || today.can_check_out) && !today.on_leave ? (
+              <div role="status" style={{ flexBasis: '100%', padding: '10px 14px', borderRadius: 10, background: 'rgba(245,158,11,0.10)', border: '1px solid rgba(245,158,11,0.35)', color: '#92400E', fontSize: 13 }}>
+                <strong>Attendance can&apos;t be marked from the Windows app yet.</strong> Check in and out from your phone: open the portal in your phone&apos;s browser, in Teams on your phone, or in the Premnath ERP Android app. Your biometric machine punches still count as usual.
+              </div>
+            ) : (today.can_check_in || today.can_check_out) && !today.on_leave && (
               <div style={{ flexBasis: '100%', fontSize: 12, color: TEXT.muted }}>
                 Your phone&apos;s location is read once, when you press the button. Allow location for this site when the browser asks.
               </div>

@@ -23,6 +23,9 @@ interface PremnathrailDesktopBridge {
   showWindow(): void
   /** Unread bell count → taskbar badge + tray tooltip. */
   setUnreadCount(count: number): void
+  /** True once a Windows app build can read the PC's location for attendance
+   *  check-in. Absent in every build so far, so check-in stays off in the app. */
+  locationReady?: boolean
 }
 declare global {
   interface Window { premnathrailDesktop?: PremnathrailDesktopBridge }
@@ -30,6 +33,19 @@ declare global {
 
 export function desktopBridge(): PremnathrailDesktopBridge | undefined {
   return typeof window === 'undefined' ? undefined : window.premnathrailDesktop
+}
+
+/** Running inside the Windows app (desktop/, Electron)? Older builds have no
+ *  bridge, so the Electron user agent is checked too. */
+export function inWindowsApp(): boolean {
+  if (typeof window === 'undefined') return false
+  return !!window.premnathrailDesktop || /\bElectron\//.test(window.navigator.userAgent)
+}
+
+/** Attendance check-in from the Windows app is switched off until a build that
+ *  can read location ships (owner, 2026-12-05). Browsers and Teams are unaffected. */
+export function windowsAppCheckInBlocked(): boolean {
+  return inWindowsApp() && !window.premnathrailDesktop?.locationReady
 }
 
 export function desktopSupported(): boolean {
