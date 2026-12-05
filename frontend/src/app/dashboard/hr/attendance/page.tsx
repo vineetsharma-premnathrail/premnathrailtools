@@ -38,7 +38,8 @@ const ATT_HEX: Record<string, string> = {
 const SOURCE_LABELS: Record<string, string> = { manual: 'HR', self: 'Self', regularization: 'Correction', leave: 'Leave', import: 'Import' }
 const REG_LABELS: Record<string, string> = { pending: 'Pending', approved: 'Approved', rejected: 'Rejected', cancelled: 'Cancelled' }
 const REG_HEX: Record<string, string> = { pending: '#F59E0B', approved: '#16A34A', rejected: '#DC2626', cancelled: '#64748B' }
-const MARKABLE = ['present', 'absent', 'half_day', 'on_duty', 'work_from_home', 'holiday', 'weekly_off'] as const
+// On duty and Work from home are no longer marked (owner, 2026-12-05); old days keep them.
+const MARKABLE: readonly string[] = ['present', 'absent', 'half_day', 'holiday', 'weekly_off']
 
 const inputStyle: React.CSSProperties = {
   width: '100%', padding: '9px 12px', borderRadius: 10, border: `1px solid ${BORDER.normal}`,
@@ -483,13 +484,13 @@ export default function HrAttendancePage() {
           <div data-tour="hr-att-summary-table" style={tableWrap}>
             <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 1100 }}>
               <thead>
-                <tr>{['Employee', 'Department', 'Present', 'Half day', 'Absent', 'Leave', 'On duty', 'WFH', 'Holiday', 'Weekly off', 'Not marked', 'Late', 'Present eq.'].map((h, i) => <th key={h} style={th}>{h}{i === 0 && <RowCount count={summary.length} />}</th>)}</tr>
+                <tr>{['Employee', 'Department', 'Present', 'Half day', 'Absent', 'Leave', 'Holiday', 'Weekly off', 'Not marked', 'Late', 'Present eq.'].map((h, i) => <th key={h} style={th}>{h}{i === 0 && <RowCount count={summary.length} />}</th>)}</tr>
               </thead>
               <tbody>
                 {sumLoading ? (
-                  <tr><td colSpan={13} style={{ padding: 20, textAlign: 'center', fontSize: 13, color: TEXT.muted }}>Loading…</td></tr>
+                  <tr><td colSpan={11} style={{ padding: 20, textAlign: 'center', fontSize: 13, color: TEXT.muted }}>Loading…</td></tr>
                 ) : summary.length === 0 ? (
-                  <tr><td colSpan={13} style={{ padding: 20, textAlign: 'center', fontSize: 13, color: TEXT.muted }}>No employees match these filters.</td></tr>
+                  <tr><td colSpan={11} style={{ padding: 20, textAlign: 'center', fontSize: 13, color: TEXT.muted }}>No employees match these filters.</td></tr>
                 ) : summary.map((s) => (
                   <tr key={s.user_id} onClick={() => { setMonthUser(String(s.user_id)); setTab('month') }} style={{ cursor: 'pointer' }}>
                     <td style={td}><div style={{ fontWeight: 600, color: TEXT.heading }}>{s.user_name}</div><div style={{ fontSize: 11.5, color: TEXT.muted }}>{s.employee_code || s.user_email}</div></td>
@@ -498,8 +499,6 @@ export default function HrAttendancePage() {
                     <td style={td}>{s.half_day}</td>
                     <td style={{ ...td, color: s.absent ? '#DC2626' : TEXT.body, fontWeight: s.absent ? 700 : 400 }}>{s.absent}</td>
                     <td style={td}>{s.on_leave}</td>
-                    <td style={td}>{s.on_duty}</td>
-                    <td style={td}>{s.work_from_home}</td>
                     <td style={td}>{s.holiday}</td>
                     <td style={td}>{s.weekly_off}</td>
                     <td style={{ ...td, color: s.unmarked ? '#B45309' : TEXT.muted }}>{s.unmarked}</td>
@@ -624,7 +623,7 @@ export default function HrAttendancePage() {
                 <div style={{ flex: '1 1 180px', maxWidth: 220 }}>
                   <label style={sheetLabel}>Status <Req /></label>
                   <Select data-tour="hr-att-edit-status" style={sheetInput} value={edit.status} onChange={(e) => setEdit({ ...edit, status: e.target.value })}>
-                    {MARKABLE.map((s) => <option key={s} value={s}>{ATT_LABELS[s]}</option>)}
+                    {(MARKABLE.includes(edit.status) ? MARKABLE : [...MARKABLE, edit.status]).map((s) => <option key={s} value={s}>{ATT_LABELS[s] || s}</option>)}
                   </Select>
                 </div>
                 <div style={{ flex: '0 1 120px', minWidth: 110 }}>

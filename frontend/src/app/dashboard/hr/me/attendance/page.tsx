@@ -410,8 +410,6 @@ export default function MyAttendancePage() {
                   <Select data-tour="hr-myatt-reg-status" style={sheetInput} value={regStatus} onChange={(e) => setRegStatus(e.target.value)}>
                     <option value="present">Present</option>
                     <option value="half_day">Half day</option>
-                    <option value="on_duty">On duty (outside office)</option>
-                    <option value="work_from_home">Work from home</option>
                   </Select>
                 </div>
               </div>

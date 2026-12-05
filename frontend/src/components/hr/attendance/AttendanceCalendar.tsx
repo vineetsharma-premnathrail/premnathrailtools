@@ -20,7 +20,10 @@ const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 export const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 
 export function AttendanceLegend({ counts }: { counts?: HrAttendanceCounts | null }) {
-  const keys = ['present', 'half_day', 'absent', 'on_leave', 'on_duty', 'work_from_home', 'holiday', 'weekly_off', 'unmarked'] as const
+  // On duty / WFH are not shown as standing chips; they appear only in a month
+  // that actually has such a day, so an old record is never left unexplained.
+  const keys = (['present', 'half_day', 'absent', 'on_leave', 'on_duty', 'work_from_home', 'holiday', 'weekly_off', 'unmarked'] as const)
+    .filter((k) => (k !== 'on_duty' && k !== 'work_from_home') || (counts?.[k] ?? 0) > 0)
   return (
     <div data-tour="hr-att-legend" style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
       {keys.map((k) => (
