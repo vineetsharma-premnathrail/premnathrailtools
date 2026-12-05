@@ -12,6 +12,7 @@ import { extractErrorMessages } from '@/lib/validation'
 import { useCan } from '@/lib/permissions'
 import { sectionStyle, tableWrapStyle, thStyle, tdStyle, linkActionStyle, mutedActionStyle, ErrorBanner, ActiveBadge, Modal, MasterToolbar } from './masterUi'
 import { RowCount } from '@/components/shared/ui'
+import LocationMapPicker from '@/components/shared/LocationMapPicker'
 
 type Form = { id: number | null; name: string; branch_id: string; latitude: string; longitude: string; radius_m: string; is_active: boolean }
 const EMPTY: Form = { id: null, name: '', branch_id: '', latitude: '', longitude: '', radius_m: '200', is_active: true }
@@ -33,6 +34,8 @@ export default function PunchLocationsMaster() {
   const [formErrors, setFormErrors] = useState<string[]>([])
   const [toggleTarget, setToggleTarget] = useState<HrPunchLocation | null>(null)
   const [actionErrors, setActionErrors] = useState<string[]>([])
+  const [locating, setLocating] = useState(false)
+  const [locateNote, setLocateNote] = useState<{ ok: boolean; text: string } | null>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -57,6 +60,7 @@ export default function PunchLocationsMaster() {
 
   const openEdit = (r?: HrPunchLocation) => {
     setFormErrors([])
+    setLocateNote(null)
     setForm(r ? {
       id: r.id, name: r.name, branch_id: r.branch_id ? String(r.branch_id) : '', latitude: r.latitude != null ? String(r.latitude) : '',
       longitude: r.longitude != null ? String(r.longitude) : '', radius_m: String(r.radius_m || 200), is_active: r.is_active,
@@ -69,6 +73,37 @@ export default function PunchLocationsMaster() {
     const m = v.match(/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/)
     if (m) setForm({ ...form, latitude: m[1], longitude: m[2] })
     else setForm({ ...form, latitude: v.replace(/[^0-9.-]/g, '') })
+  }
+
+  // HR standing at the place: read this device's position into the form.
+  const useMyLocation = () => {
+    if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
+      setLocateNote({ ok: false, text: 'This browser cannot read location. Pick the spot on the map instead.' })
+      return
+    }
+    setLocating(true); setLocateNote(null)
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLocating(false)
+        const lat = Math.round(pos.coords.latitude * 1e7) / 1e7
+        const lng = Math.round(pos.coords.longitude * 1e7) / 1e7
+        setForm((f) => (f ? { ...f, latitude: String(lat), longitude: String(lng) } : f))
+        const acc = Math.round(pos.coords.accuracy)
+        setLocateNote(acc > 50
+          ? { ok: false, text: `Position filled, but only accurate to about ${acc} m (a laptop usually guesses from Wi-Fi). Check the pin on the map and drag it to the right spot.` }
+          : { ok: true, text: `Position filled (accurate to about ${acc} m). Check the pin on the map.` })
+      },
+      (err) => {
+        setLocating(false)
+        setLocateNote({
+          ok: false,
+          text: err.code === err.PERMISSION_DENIED
+            ? 'Location is blocked for this site. Tap the lock icon next to the web address › Site settings › Location › Allow, then press the button again — or pick the spot on the map.'
+            : 'Could not read the location. Turn on location (GPS) and try again, or pick the spot on the map.',
+        })
+      },
+      { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 },
+    )
   }
 
   const save = async () => {
@@ -134,7 +169,7 @@ export default function PunchLocationsMaster() {
         onCancel={() => setToggleTarget(null)}
       />
 
-      <Modal open={!!form} icon={form?.id ? 'edit' : 'location'} title={form?.id ? 'Edit Punch Location' : 'Add Punch Location'}
+      <Modal open={!!form} width={640} icon={form?.id ? 'edit' : 'location'} title={form?.id ? 'Edit Punch Location' : 'Add Punch Location'}
         subtitle="A phone check-in within the allowed distance of this point counts at once." onClose={() => setForm(null)} busy={saving}
         footer={<>
           <button type="button" onClick={() => setForm(null)} disabled={saving} style={sheetBtn('secondary', SHEET.INK, saving)}>Cancel</button>
@@ -159,6 +194,23 @@ export default function PunchLocationsMaster() {
               </div>
             </SheetSection>
             <SheetSection icon="location" title="Map position">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
+                <button type="button" onClick={useMyLocation} disabled={locating || saving} style={sheetBtn('secondary', SHEET.INK, locating || saving)}>
+                  <SheetIcon name="location" size={16} />{locating ? 'Reading location…' : 'Use my current location'}
+                </button>
+                <span style={{ fontSize: 12.5, color: TEXT.muted }}>or click the map / drag the pin</span>
+              </div>
+              {locateNote && (
+                <p role="status" style={{ fontSize: 12.5, margin: '0 0 10px', color: locateNote.ok ? '#15803D' : '#B45309' }}>{locateNote.text}</p>
+              )}
+              <div style={{ marginBottom: 12 }}>
+                <LocationMapPicker
+                  latitude={form.latitude === '' ? null : Number(form.latitude)}
+                  longitude={form.longitude === '' ? null : Number(form.longitude)}
+                  radiusM={Number(form.radius_m) || 200}
+                  onPick={(lat, lng) => { setLocateNote(null); setForm((f) => (f ? { ...f, latitude: String(lat), longitude: String(lng) } : f)) }}
+                />
+              </div>
               <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
                 <div style={{ flex: '1 1 150px' }}>
                   <label style={sheetLabel}>Latitude <Req /></label>
@@ -174,7 +226,7 @@ export default function PunchLocationsMaster() {
                 </div>
               </div>
               <p style={{ ...sheetHint, margin: '8px 0 0' }}>
-                In Google Maps, long-press the spot and copy the two numbers shown; pasting &quot;28.6139, 77.2090&quot; into Latitude fills both boxes. 200 m suits most plants; use more for a large yard.
+                The circle on the map is the allowed distance. You can also paste &quot;28.6139, 77.2090&quot; from Google Maps into Latitude to fill both boxes. 200 m suits most plants; use more for a large yard.
                 {form.latitude && form.longitude && <> {' '}<a href={`https://www.google.com/maps?q=${form.latitude},${form.longitude}`} target="_blank" rel="noopener noreferrer" style={{ color: '#FF6A2A', fontWeight: 600 }}>Check on map</a></>}
               </p>
             </SheetSection>

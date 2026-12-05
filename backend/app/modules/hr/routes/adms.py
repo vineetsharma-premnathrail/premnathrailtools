@@ -115,7 +115,7 @@ async def adms_receiver(endpoint: str, request: Request, db: Session = Depends(g
         db.add(device)
         logger.info("[ADMS] new machine sn=%s ip=%s - waiting for HR approval", serial_no, ip)
     elif not device.is_active:
-        return _text(f"Machine {serial_no} is switched off in the portal (HR › Attendance › Biometric machines). "
+        return _text(f"Machine {serial_no} is switched off in the portal (HR › Masters › Biometric Machines). "
                      "Switch it on there to accept its punches.", 403)
     device.last_seen_at = now
     device.last_ip = ip

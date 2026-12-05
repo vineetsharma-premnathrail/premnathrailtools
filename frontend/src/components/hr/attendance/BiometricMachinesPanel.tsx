@@ -52,8 +52,11 @@ function TestLine({ d }: { d: Device }) {
   )
 }
 
-/** HR › Attendance › Biometric punches: are the eSSL machines connected, and are their punches arriving? */
-export default function BiometricMachinesPanel() {
+/** eSSL machines, in two places:
+ *  - mode 'connection' = HR › Masters › Biometric Machines: is each machine connected, approve, check, edit;
+ *  - mode 'punch_ids'  = HR › Attendance › Biometric punches: re-read punches, User IDs that match no employee. */
+export default function BiometricMachinesPanel({ mode }: { mode: 'connection' | 'punch_ids' }) {
+  const connection = mode === 'connection'
   const [status, setStatus] = useState<Status | null>(null)
   const [error, setError] = useState<string[]>([])
   const [ok, setOk] = useState('')
@@ -71,15 +74,16 @@ export default function BiometricMachinesPanel() {
     try { setCodes(await hrBiometricApi.codes()) } catch { /* the codes list is extra; the main status shows any error */ }
   }, [])
 
-  // Refresh every 30 s; every 3 s while a connection check is waiting.
+  // Connection view refreshes every 30 s; every 3 s while a connection check is waiting.
   const waiting = !!status?.devices.some((d) => d.test?.result === 'waiting')
   useEffect(() => {
-    load(); loadCodes()
-  }, [load, loadCodes])
+    if (connection) load(); else loadCodes()
+  }, [connection, load, loadCodes])
   useEffect(() => {
+    if (!connection) return
     timer.current = setTimeout(load, waiting ? 3000 : 30000)
     return () => { if (timer.current) clearTimeout(timer.current) }
-  }, [status, waiting, load])
+  }, [connection, status, waiting, load])
 
   const check = async (d: Device) => {
     setBusy(true); setOk('')
@@ -92,7 +96,7 @@ export default function BiometricMachinesPanel() {
     try {
       const r = await hrBiometricApi.approveDevice(d.id)
       setOk(`Machine ${d.serial_no} approved. ${r.reprocess.added} punch(es) it had already sent are now in attendance.`)
-      setError([]); await load(); await loadCodes()
+      setError([]); await load()
     } catch (err) { setError(extractErrorMessages(err, `Couldn't approve machine ${d.serial_no}.`)) }
     finally { setBusy(false) }
   }
@@ -123,20 +127,24 @@ export default function BiometricMachinesPanel() {
       <Banner errors={error} ok={ok} />
       <div style={sectionStyle}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 6 }}>
-          <h3 style={{ ...h3, margin: 0, flex: 1 }}>Biometric machines</h3>
-          <button type="button" style={secondaryBtnStyle} disabled={busy} onClick={() => { load(); loadCodes() }}>Refresh</button>
-          <button type="button" style={secondaryBtnStyle} disabled={busy} onClick={reread}>Re-read machine punches</button>
+          <h3 style={{ ...h3, margin: 0, flex: 1 }}>{connection ? 'Biometric machines' : 'Machine punches'}</h3>
+          <button type="button" style={secondaryBtnStyle} disabled={busy} onClick={() => (connection ? load() : loadCodes())}>Refresh</button>
+          {!connection && <button type="button" style={secondaryBtnStyle} disabled={busy} onClick={reread}>Re-read machine punches</button>}
         </div>
-        <p style={hint}>Machines send punches to the portal by themselves. Connected = the machine contacted the portal in the last {Math.round((status?.online_window_seconds ?? 180) / 60)} minutes. Punches go straight into attendance.</p>
+        <p style={hint}>
+          {connection
+            ? <>Machines send punches to the portal by themselves. Connected = the machine contacted the portal in the last {Math.round((status?.online_window_seconds ?? 180) / 60)} minutes. Punches go straight into attendance.</>
+            : <>Punches from the biometric machines arrive here by themselves. A machine&apos;s User ID must be the person&apos;s Employee ID. Machines are added and checked in HR › Masters › Biometric Machines.</>}
+        </p>
 
-        {status && !devices.length && (
+        {connection && status && !devices.length && (
           <div style={{ ...sectionStyle, marginBottom: 12 }}>
             <strong>No machine has connected yet.</strong> On the machine open Comm. › Cloud Server Setting (ADMS) and enter
             server address <b>{status.server_address}</b>, port 443 with HTTPS on (or 80), then restart the machine. It appears here within a minute.
           </div>
         )}
 
-        {devices.map((d) => {
+        {connection && devices.map((d) => {
           const s = STATE[d.state]
           return (
             <div key={d.id} style={{ border: '1px solid rgba(15,23,42,.08)', borderRadius: 10, padding: '12px 14px', marginBottom: 10 }}>
@@ -169,14 +177,17 @@ export default function BiometricMachinesPanel() {
           )
         })}
 
-        {codes && codes.items.length > 0 && (
+        {!connection && codes && codes.items.length === 0 && (
+          <div style={{ fontSize: 12.5, color: TEXT.muted }}>No punches have arrived from a machine yet.</div>
+        )}
+        {!connection && codes && codes.items.length > 0 && (
           <div style={{ fontSize: 12.5, marginTop: 4 }}>
             {notLinked.length
               ? <button type="button" style={{ ...secondaryBtnStyle, color: '#b91c1c' }} onClick={() => setShowCodes(!showCodes)}>{notLinked.length} machine User ID(s) match no employee {showCodes ? '▲' : '▼'}</button>
               : <span style={{ color: '#166534' }}>All {codes.items.length} User IDs on the machines match an employee.</span>}
           </div>
         )}
-        {showCodes && notLinked.length > 0 && (
+        {!connection && showCodes && notLinked.length > 0 && (
           <>
             <p style={{ ...hint, marginTop: 10 }}>These punches are kept but not in attendance. Give the person this number as Employee ID (HR › Employees), or change the User ID on the machine, then press Re-read machine punches.</p>
             <div style={{ ...tableWrap, maxHeight: 280 }}>

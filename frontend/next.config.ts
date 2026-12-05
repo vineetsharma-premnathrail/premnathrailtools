@@ -72,8 +72,8 @@ const nextConfig: NextConfig = {
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "Content-Security-Policy", value: ENFORCED_CSP },
           { key: "Strict-Transport-Security", value: "max-age=31536000; includeSubDomains" },
-          // The app uses the camera only (live photo capture); same value as src/proxy.ts.
-          { key: "Permissions-Policy", value: "camera=(self), microphone=(), geolocation=(), payment=(), usb=()" },
+          // Camera (live photo capture) and location (phone Check in / Check out); same value as src/proxy.ts.
+          { key: "Permissions-Policy", value: "camera=(self), microphone=(), geolocation=(self), payment=(), usb=()" },
         ],
       },
     ];

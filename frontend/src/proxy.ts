@@ -57,12 +57,13 @@ function scriptPolicy(nonce: string, isDev: boolean): string {
 }
 
 // Browsers ignore HSTS over plain http (local dev), so it is always sent.
-// Permissions-Policy: the app uses the camera (live photo capture, components/CameraCapture.tsx) and nothing
-// else, so camera is limited to the portal itself; microphone/geolocation/payment/usb are not used anywhere.
+// Permissions-Policy: the app uses the camera (live photo capture, components/CameraCapture.tsx) and the
+// location (phone Check in / Check out, dashboard/hr/me/attendance), both limited to the portal itself;
+// microphone/payment/usb are not used anywhere. geolocation=() here blocks phone punches outright.
 const STATIC_SECURITY_HEADERS: Record<string, string> = {
   'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
   'X-Content-Type-Options': 'nosniff',
-  'Permissions-Policy': 'camera=(self), microphone=(), geolocation=(), payment=(), usb=()',
+  'Permissions-Policy': 'camera=(self), microphone=(), geolocation=(self), payment=(), usb=()',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
 }
 

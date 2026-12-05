@@ -564,7 +564,7 @@ export default function HrAttendancePage() {
       )}
 
       {tab === 'roster' && tabOk('roster') && <RosterPanel />}
-      {tab === 'punches' && tabOk('punches') && <><BiometricMachinesPanel /><PunchImportPanel /></>}
+      {tab === 'punches' && tabOk('punches') && <><BiometricMachinesPanel mode="punch_ids" /><PunchImportPanel /></>}
       {tab === 'periods' && tabOk('periods') && <PeriodsPanel />}
       {tab === 'corrections' && (
         <>

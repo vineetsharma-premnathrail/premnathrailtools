@@ -35,7 +35,8 @@
     "identity"
   ],
   "devicePermissions": [
-    "media"
+    "media",
+    "geolocation"
   ],
   "validDomains": [
     "erp.premnathrailtools.cloud"
