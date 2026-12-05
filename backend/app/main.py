@@ -11,6 +11,7 @@ from app.tasks.followup_reminders import send_activity_followup_reminders
 from app.tasks.po_overdue_reminders import send_po_overdue_reminders
 from app.tasks.rfq_reminders import send_rfq_reminders
 from app.tasks.hr_reminders import send_hr_reminders
+from app.tasks.hr_attendance_close import close_attendance_days
 from app.tasks.pm_reminders import send_pm_reminders
 from app.tasks.design_reminders import send_design_reminders
 from app.tasks.quality_reminders import send_quality_reminders
@@ -981,6 +982,12 @@ async def startup():
         send_hr_reminders,
         CronTrigger(hour=9, minute=0),
         id="hr_reminders",
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        close_attendance_days,
+        CronTrigger(minute=20),  # hourly: a day is judged (Half day / Absent) once its window has ended
+        id="hr_attendance_close_days",
         replace_existing=True,
     )
     scheduler.add_job(

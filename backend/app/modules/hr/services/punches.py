@@ -246,20 +246,16 @@ def derive_day(db: Session, cache: CalendarCache, user: User, d: date, rules: Pu
             res.exceptions.append(f"Duplicate punch at {as_ist(p.punched_at):%H:%M} ignored (within {rules.dup_window} min of the previous).")
             continue
         kept.append(p)
-    ins = [p for p in kept if p.direction == "in"]
-    outs = [p for p in kept if p.direction == "out"]
-    undirected = [p for p in kept if p.direction is None]
-    ci = (ins[0] if ins else (undirected[0] if undirected else None))
-    co = (outs[-1] if outs else (undirected[-1] if len(undirected) > 1 else None))
-    ci_t = as_ist(ci.punched_at) if ci else None
-    co_t = as_ist(co.punched_at) if co else None
-    if ci_t and co_t and co_t <= ci_t:
-        res.exceptions.append(f"The last OUT ({co_t:%H:%M}) is before the first IN ({ci_t:%H:%M}) — check the device direction setting.")
-        co_t = None
-    if ci_t and not co_t:
-        res.exceptions.append("Missing OUT punch — only an IN was recorded. Regularize the day or add the punch.")
-    if co_t and not ci_t:
-        res.exceptions.append("Missing IN punch — only an OUT was recorded. Regularize the day or add the punch.")
+    # People punch several times a day (owner, 2026-12-05): the FIRST punch of
+    # the day is the check-in and the LAST punch is the check-out, whatever
+    # direction the machine or phone gave them.
+    ci_t = as_ist(kept[0].punched_at)
+    co_t = as_ist(kept[-1].punched_at) if len(kept) > 1 else None
+    # A day is judged (Absent / Half day / missing OUT) only once its window is
+    # over; until then a short day is just "in progress", never Absent.
+    day_open = datetime.now(IST) < w_end
+    if not co_t and not day_open:
+        res.exceptions.append("Missing OUT punch — only one punch was recorded. Regularize the day or add the punch.")
 
     row = db.query(HrAttendance).filter(HrAttendance.user_id == user.id, HrAttendance.attendance_date == d).first()
     if row is not None and row.source in PROTECTED_SOURCES:
@@ -276,6 +272,9 @@ def derive_day(db: Session, cache: CalendarCache, user: User, d: date, rules: Pu
         status = "present"  # one punch: present, flagged; time evaluation reports the missing punch
     elif kind != "working":
         status = "present"
+    elif day_open:
+        status = "present"
+        res.exceptions.append("Day in progress — Absent / Half day is decided after the day ends.")
     elif worked >= rules.full_day:
         status = "present"
     elif worked >= rules.half_day:
@@ -315,3 +314,20 @@ def derive_days(db: Session, pairs, actor: User | None) -> list[DayResult]:
             out.append(r)
     db.flush()
     return out
+
+
+def close_finished_days(db: Session) -> int:
+    """Hourly job: judge the days whose window has ended since the last punch
+    (a short day becomes Half day / Absent only then). Re-derives the last
+    three days of everyone who punched in them; derive_day keeps protected
+    entries (leave, HR marks, corrections) and locked months untouched."""
+
+    from app.modules.hr.services.calendar import today_ist
+
+    today = today_ist()
+    since = datetime.combine(today - timedelta(days=3), time(0, 0)).replace(tzinfo=IST)
+    uids = [r[0] for r in db.query(HrPunch.user_id).filter(HrPunch.punched_at >= since, HrPunch.status == "verified").distinct().all()]
+    pairs = {(uid, today - timedelta(days=k)) for uid in uids for k in (1, 2)}
+    changed = sum(1 for r in derive_days(db, pairs, None) if r.action in ("created", "updated"))
+    db.commit()
+    return changed
