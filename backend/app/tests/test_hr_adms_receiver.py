@@ -195,10 +195,26 @@ def test_connection_check_round_trip(client, db, office_ip):
     assert cmd.startswith("C:") and cmd.strip().endswith(":INFO")
     cmd_id = cmd.split(":")[1]
     assert client.get(f"/iclock/getrequest?SN={SN}").text == "OK"  # sent once only
-    client.post(f"/iclock/devicecmd?SN={SN}", content=f"ID={cmd_id}&Return=0&CMD=INFO\n",
-                headers={"Content-Type": "text/plain"})
+    # eSSL firmware 8.0.4.3 (pushver 2.4.1) sends command replies as application/octet-stream;
+    # the request filter refused that with 415 on 2026-12-05, so the check never passed.
+    r = client.post(f"/iclock/devicecmd.aspx?SN={SN}", content=f"ID={cmd_id}&Return=0&CMD=INFO\n",
+                    headers={"Content-Type": "application/octet-stream"})
+    assert r.status_code == 200 and r.text == "OK"
     devs = client.get("/api/v1/hr/biometric/devices", headers=_auth(admin)).json()
     assert devs[0]["test"]["result"] == "passed"
+
+
+def test_large_first_upload_passes_request_filter(client, db, office_ip):
+    """A first upload holds every punch in the machine: above the 512 KB JSON cap,
+    within the 2 MB batch limit. Refusing it would make the machine resend it forever."""
+    line = "1001\t2026-12-04 09:15:00\t0\t15\t0\t0\n"
+    body = line * (600 * 1024 // len(line) + 1)
+    r = client.post(f"/iclock/cdata.aspx?SN={SN}&table=ATTLOG&Stamp=9999", content=body,
+                    headers={"Content-Type": "application/octet-stream"})
+    assert r.status_code == 200 and r.text.startswith("OK: ")
+    too_big = line * (2 * 1024 * 1024 // len(line) + 1)
+    r = client.post(f"/iclock/cdata?SN={SN}&table=ATTLOG", content=too_big, headers={"Content-Type": "text/plain"})
+    assert r.status_code == 413  # no OK: the machine keeps the batch, nothing is lost
 
 
 def test_approval_moves_earlier_punches_into_attendance(client, db):

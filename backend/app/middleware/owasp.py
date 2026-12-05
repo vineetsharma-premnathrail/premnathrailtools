@@ -86,6 +86,9 @@ RECORD_PATH_RE = re.compile(r"/\d+(?:/|$)")
 # A04 — Max body sizes
 MAX_BODY_BYTES = 10 * 1024 * 1024 * 1024   # 10 GB (file uploads)
 MAX_JSON_BYTES = 512 * 1024                 # 512 KB (JSON payloads)
+# Biometric machines (/iclock/*): a first upload can hold every punch stored in the
+# machine; the route caps one batch at the same 2 MB (hr/routes/adms.py MAX_BODY).
+MAX_DEVICE_BYTES = 2 * 1024 * 1024
 
 
 class _NonFiniteNumber(ValueError):
@@ -629,13 +632,20 @@ class OWASPMiddleware(BaseHTTPMiddleware):
             except ValueError:
                 return JSONResponse(status_code=400, content={"detail": "Bad request."})
             content_type = request.headers.get("content-type", "")
-            limit = MAX_BODY_BYTES if "multipart" in content_type else MAX_JSON_BYTES
+            if path.startswith("/iclock/"):
+                limit = MAX_DEVICE_BYTES
+            else:
+                limit = MAX_BODY_BYTES if "multipart" in content_type else MAX_JSON_BYTES
             if size > limit:
                 logger.warning("[A04] Body too large | ip=%s size=%d limit=%d path=%s", ip, size, limit, path)
                 return JSONResponse(status_code=413, content={"detail": "Request body too large."})
 
         # ── A08: Content-Type allowlist on mutating requests ─────────────
-        if method in ("POST", "PATCH", "PUT") and content_length and int(content_length) > 0:
+        # Biometric machines send plain text with whatever Content-Type their firmware
+        # uses (command replies come as application/octet-stream); the /iclock route
+        # reads the body as text only and never parses it as JSON or a form.
+        if (method in ("POST", "PATCH", "PUT") and content_length and int(content_length) > 0
+                and not path.startswith("/iclock/")):
             ct = request.headers.get("content-type", "").split(";")[0].strip().lower()
             if not ct:
                 logger.warning("[A08] Missing Content-Type | ip=%s path=%s", ip, path)
