@@ -678,13 +678,26 @@ async def create_project_task(
         notify_user(db, assignee.id, title=f"New task on {project.project_number} — {project.title}",
                     message=f"{_name(user)} assigned you \"{title}\" — due {due.strftime('%d %b %Y')}." + (f" Remarks: {task.remarks}" if task.remarks else ""),
                     notification_type="rnd_project_task_assigned", entity_type=project.entity_type, entity_id=project.id)
+    mgr = _tell_reports_to(db, project, assignee, user, f"\"{title}\" on {project.project_number} — {project.title}, due {due.strftime('%d %b %Y')}", "task")
     _broadcast(
         db, project, "project_task_assigned", title=f"{_name(assignee)} got a task on {project.project_number}",
         message=f"{_name(user)} assigned {_name(assignee)} \"{title}\" on {project.project_number} — {project.title}, due {due.strftime('%d %b %Y')}.",
-        actor=user, skip_user_ids={assignee.id}, background_tasks=background_tasks,
+        actor=user, skip_user_ids={assignee.id, *mgr}, background_tasks=background_tasks,
     )
     db.commit()
     return _serialize(db, [task])[0]
+
+
+def _tell_reports_to(db: Session, project: TaskParent, assignee: User, user: User, what: str, kind: str) -> set[int]:
+    """The assignee's Reports-to manager (Organization › Department) hears that
+    their person got a task (owner, 2026-12-05). Returns who was told."""
+    mgr = assignee.reporting_manager_id
+    if not mgr or mgr in (assignee.id, user.id):
+        return set()
+    notify_user(db, mgr, title=f"{_name(assignee)} (reports to you) got a {kind} on {project.project_number}",
+                message=f"{_name(user)} assigned {_name(assignee)} {what}.",
+                notification_type="rnd_task_assigned_manager", entity_type=project.entity_type, entity_id=project.id)
+    return {mgr}
 
 
 @router.post("/projects/{project_id}/tasks")
@@ -788,10 +801,11 @@ async def create_subtask(
         notify_user(db, assignee.id, title=f"New sub-task on {project.project_number} — {project.title}",
                     message=f"{_name(user)} assigned you \"{title}\" (part of \"{parent.title}\") — due {due.strftime('%d %b %Y')}.",
                     notification_type="rnd_project_task_assigned", entity_type=project.entity_type, entity_id=project.id)
+    mgr = _tell_reports_to(db, project, assignee, user, f"\"{title}\" (part of \"{parent.title}\") on {project.project_number}, due {due.strftime('%d %b %Y')}", "sub-task")
     _broadcast(
         db, project, "project_task_assigned", title=f"{_name(assignee)} got a sub-task on {project.project_number}",
         message=f"{_name(user)} assigned {_name(assignee)} \"{title}\" (part of \"{parent.title}\") on {project.project_number}, due {due.strftime('%d %b %Y')}.",
-        actor=user, skip_user_ids={assignee.id}, background_tasks=background_tasks,
+        actor=user, skip_user_ids={assignee.id, *mgr}, background_tasks=background_tasks,
     )
     db.commit()
     return _serialize(db, [task])[0]

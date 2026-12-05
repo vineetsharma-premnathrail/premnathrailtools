@@ -80,6 +80,11 @@ register_direct(
     default_channels=BELL_TEAMS, kind="assignment",
 )
 register_direct(
+    "rnd", "rnd_task_assigned_manager", "Someone who reports to you got a task",
+    "The assignee's Reports-to manager (Organization › Department)",
+    "anyone gives a task or sub-task (requirement or project) to a person who reports to you",
+)
+register_direct(
     "rnd", "rnd_task_assigned_head", "Your team member got a requirement task",
     "The assignee's department head(s)",
     "someone in your department is given a task or sub-task on a customer requirement",

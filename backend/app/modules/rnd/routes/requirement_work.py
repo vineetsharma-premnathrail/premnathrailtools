@@ -920,6 +920,13 @@ def _after_assign(db: Session, task: RndRequirementTask, assignee: User, user: U
         _notify(db, heads, task.source, task.record_id, title=f"{_name(assignee)} got a {kind} on {ref}",
                 message=f"{_name(user)} assigned {_name(assignee)} ({assignee.department or 'R&D'}) \"{task.title}\" — due {task.due_date.strftime('%d %b %Y')}.",
                 notification_type="rnd_task_assigned_head")
+    # The assignee's Reports-to manager (Organization › Department) hears too (owner, 2026-12-05).
+    mgr = assignee.reporting_manager_id
+    if mgr and mgr not in {assignee.id, user.id, *heads}:
+        heads = heads | {mgr}  # role subscribers below skip them as well
+        _notify(db, [mgr], task.source, task.record_id, title=f"{_name(assignee)} (reports to you) got a {kind} on {ref}",
+                message=f"{_name(user)} assigned {_name(assignee)} \"{task.title}\" — due {task.due_date.strftime('%d %b %Y')}.",
+                notification_type="rnd_task_assigned_manager")
     # Role subscribers (R&D › Requirements › Tasks) who can open this requirement;
     # the assignee and their heads were told above.
     rnd_events.requirement_event(

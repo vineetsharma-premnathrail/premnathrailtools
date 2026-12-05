@@ -52,3 +52,21 @@ def test_task_file_replace_and_delete(client, db, tor_env, files):
     db.expire_all()
     assert db.get(CrmDocument, doc["id"]).is_deleted is True
     assert client.delete(f"{WORK}/task-documents/{doc['id']}", headers=auth(head)).status_code == 404
+
+
+def test_reports_to_manager_hears_when_their_person_gets_a_task(client, db, tor_env):
+    from app.modules.main.models.notification import Notification
+
+    bd, head, eng, other, inq = _setup(client, db)
+    eng.reporting_manager_id = other.id  # Organization › Department › Reports to
+    db.commit()
+    assert _new_task(client, inq, head, eng).status_code == 200
+    got = db.query(Notification).filter(Notification.user_id == other.id,
+                                        Notification.notification_type == "rnd_task_assigned_manager").all()
+    assert len(got) == 1 and "reports to you" in got[0].title
+    # The assigner is never told about their own action.
+    eng.reporting_manager_id = head.id
+    db.commit()
+    assert _new_task(client, inq, head, eng).status_code == 200
+    assert db.query(Notification).filter(Notification.user_id == head.id,
+                                         Notification.notification_type == "rnd_task_assigned_manager").count() == 0
