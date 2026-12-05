@@ -715,8 +715,6 @@ def submit_po(db: Session, pr: P2PRequest, po: P2PPurchaseOrder, submitter: User
     """Send a PO into approval (PO → issued; the requisition's header status is
     rolled up from all its POs, so it shows po_raised while this one waits).
     Each PO has its own approval request. Flushes, never commits."""
-    from app.modules.p2p.purpose import check_po_charge
-    check_po_charge(db, pr, po)
     seed_workflows(db)
     pr.approval_scheme = ENGINE_SCHEME
     po.status = "issued"

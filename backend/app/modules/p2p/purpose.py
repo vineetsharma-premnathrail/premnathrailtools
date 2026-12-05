@@ -99,7 +99,8 @@ VALID_CHARGED_TO: dict[str, tuple[str, ...]] = {
     "customer_order": ("work_order", "internal_order", "sales_order", "order_project"),
     "machine_project": ("work_order", "internal_order", "sales_order", "order_project"),
     "development": ("rnd_project", "internal_order", "work_order"),
-    "department": ("internal_order", "cost_center"),
+    # No cost centre on any requisition or PO (owner, 2026-12-05).
+    "department": ("internal_order",),
     "capital": ("internal_order", "work_order"),
     "stock": (),
 }
@@ -226,6 +227,9 @@ def derive(code: str, rules: dict) -> dict:
         else:
             rules[field] = rules[dflt]
             rules[f"{field}_locked"] = bool(rules[lock] and rules[dflt])
+    # Cost centre is never asked on a PR or PO (owner, 2026-12-05), even if an
+    # older saved purpose rule still lists it; old PRs carrying one stay valid.
+    rules["charged_to_kinds"] = [k for k in rules["charged_to_kinds"] if k != "cost_center"]
     allowed: list = list(rules["charged_to_kinds"])
     allowed += [k for k in _LEGACY_EXTRA_KINDS.get(code, ()) if k not in allowed]
     if not rules["charged_required"]:
@@ -409,16 +413,6 @@ def _po_cost_center_from_pr(_mapper, connection, target: P2PPurchaseOrder) -> No
             .where(func.lower(Department.name) == row[2].strip().lower(), CostCenter.status == "active")).all()
         if len(ids) == 1:
             target.cost_center_id = ids[0][0]
-
-
-def check_po_charge(db, pr: P2PRequest, po: P2PPurchaseOrder) -> None:
-    """400 when a department running-cost PO goes for approval with no cost
-    centre (an internal order also counts as a charge)."""
-    if pr.purpose == "department" and not po.cost_center_id and not po.internal_order_id:
-        raise HTTPException(status_code=400, detail=(
-            f"PO '{po.po_number}' is for department OPEX ({pr.department or 'no department'}) but has no cost "
-            "centre — pick the cost centre on the PO before sending it for approval. If the department has none, ask "
-            "Finance to set one up in Organization › Cost centres."))
 
 
 def check_cost_center(db, cost_center_id: int | None) -> None:

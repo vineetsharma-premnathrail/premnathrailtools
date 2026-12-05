@@ -40,7 +40,7 @@ def test_department_running_cost_takes_no_cost_centre_and_is_inhouse(client, db)
     assert r.status_code == 400 and "can't be charged to a internal order" in r.json()["detail"], r.text
 
 
-def test_department_po_gets_the_department_cost_centre_and_needs_one(client, db):
+def test_department_po_gets_the_department_cost_centre_but_never_needs_one(client, db):
     dept = Department(name="Administration", code="ADMIN")
     db.add(dept)
     db.flush()
@@ -60,7 +60,7 @@ def test_department_po_gets_the_department_cost_centre_and_needs_one(client, db)
     assert po.external_ref == "PO-ADM-1"
     assert po.cost_center_id == cc.id
 
-    # No cost centre for the department -> the PO can't go for approval, and says why.
+    # No cost centre for the department -> the PO still goes for approval (owner 2026-12-05: no cost centre on PR/PO).
     req2 = _requester(db, "purpose.req5@premnathrail.com")
     req2.department = "Canteen"
     db.commit()
@@ -70,7 +70,8 @@ def test_department_po_gets_the_department_cost_centre_and_needs_one(client, db)
     set_po_workflow(db, [u.id for u in pr2["_po_approvers"].values()], buyer)
     rfq = rfq_for_pr(db, pr2["id"], buyer.id)
     r = post_upload_po(client, buyer, rfq.id, upload_po_details(db, pr2["id"], unit_price=10), "PO-ADM-2")
-    assert r.status_code == 400 and "has no cost centre" in r.json()["detail"] and "Canteen" in r.json()["detail"], r.text
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "issued" and r.json()["cost_center_id"] is None
 
 
 def test_capital_needs_internal_order_and_stock_takes_no_charge(client, db, monkeypatch):

@@ -41,7 +41,7 @@ const typeLabel = (t: string) => { const s = t.replace(/_/g, ' '); return s.char
 const PURPOSE_HINTS: Record<string, string> = {
   machine_project: 'Service work on a project: spares, repair, warranty, commissioning support. Pick the project (any stage); every line is for it.',
   development: 'New product development (R&D).',
-  // The cost centre is picked by Purchase on the PO (your department's by default), not here.
+  // No cost centre on a requisition or PO (owner, 2026-12-05).
   department: "Day-to-day requirement of a department: cleaning material, stationery, small tools, office repairs, AMC, housekeeping.",
   capital: "Something the company owns and uses for years (machine, laptop, AC, welding set).",
   stock: 'Store requirement for consumables (fasteners, oil, gloves).',

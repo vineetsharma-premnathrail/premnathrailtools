@@ -8,7 +8,6 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { rfqApi, p2pApi, vendorsApi, storeApi, organizationApi } from '@/lib/api'
-import { accountAssignmentApi } from '@/lib/mmLogisticsApi'
 import { mmQuotationsApi, Comparison } from '@/lib/mmPurchasingApi'
 import { P2PRequest, RFQ, PrTracker, ProcurementVendor } from '@/types'
 import { FormSheet, SheetColumns, SheetSection, SheetIcon, Req, Optional, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint, FileDropZone } from '@/components/shared/FormSheet'
@@ -45,8 +44,6 @@ export default function UploadPODialog({ rfq, pr, onClose, onUploaded }: {
   const [vendorId, setVendorId] = useState('')
   const [storeId, setStoreId] = useState('')
   const [expected, setExpected] = useState('')
-  const [costCenterId, setCostCenterId] = useState('')
-  const [costCenters, setCostCenters] = useState<{ id: number; label: string }[]>([])
   const [rows, setRows] = useState<Record<string, Row>>({})
   const [vendors, setVendors] = useState<ProcurementVendor[]>([])
   const [stores, setStores] = useState<Store[]>([])
@@ -137,17 +134,10 @@ export default function UploadPODialog({ rfq, pr, onClose, onUploaded }: {
   const qtyOf = (l: POLine) => (rowOf(l).qty != null && rowOf(l).qty !== '' ? Number(rowOf(l).qty) : l.max)
   const setRow = (l: POLine, patch: Partial<Row>) => setRows((p) => ({ ...p, [`${vKey}:${l.prItemId}`]: { ...(p[`${vKey}:${l.prItemId}`] || {}), ...patch } }))
 
-  // A department running-cost requisition's PO is charged to a cost centre; ask when the PR doesn't name one.
-  const charge = pr as unknown as { cost_center_id?: number | null; internal_order_id?: number | null }
-  const needsCostCenter = pr.purpose === 'department' && !charge.internal_order_id && !charge.cost_center_id
-
   useEffect(() => {
     let cancelled = false
     if (pickFromMaster) {
       vendorsApi.list({ status: 'active' }).then((v) => { if (!cancelled) setVendors(v || []) }).catch(() => { if (!cancelled) setVendors([]) })
-    }
-    if (needsCostCenter) {
-      accountAssignmentApi.options('cost_center').then((r) => { if (!cancelled) setCostCenters(r.options || []) }).catch(() => { if (!cancelled) setCostCenters([]) })
     }
     // Ship to: the plant the requisition names ("Name (CODE)") and its first store.
     Promise.all([storeApi.listLocations(undefined, { allPlants: true }), organizationApi.listBranches()])
@@ -162,11 +152,11 @@ export default function UploadPODialog({ rfq, pr, onClose, onUploaded }: {
       })
       .catch(() => { if (!cancelled) setStores([]) })
     return () => { cancelled = true }
-  }, [pickFromMaster, needsCostCenter, pr.items])
+  }, [pickFromMaster, pr.items])
 
-  const draft = useFormDraft(`p2p-upload-po-${pr.id}-${rfq.id}`, { tallyNo, vendorKey, tier, reason, vendorId, storeId, expected, costCenterId, rows }, (d) => {
+  const draft = useFormDraft(`p2p-upload-po-${pr.id}-${rfq.id}`, { tallyNo, vendorKey, tier, reason, vendorId, storeId, expected, rows }, (d) => {
     setTallyNo(d.tallyNo); setVendorKey(d.vendorKey || ''); setTier(d.tier || 'L1'); setReason(d.reason || ''); setVendorId(d.vendorId || '')
-    setStoreId(d.storeId); setExpected(d.expected); setCostCenterId(d.costCenterId || ''); setRows(d.rows || {})
+    setStoreId(d.storeId); setExpected(d.expected); setRows(d.rows || {})
   })
 
   const ticked = lines.filter(isOn)
@@ -190,7 +180,6 @@ export default function UploadPODialog({ rfq, pr, onClose, onUploaded }: {
     if (showTiers && tier !== 'L1' && !reason.trim()) problems.push(`You picked the ${tier} vendor instead of L1 (lowest) — write the reason.`)
     if (pickFromMaster && !vendorId) problems.push('Pick the vendor the PO is placed with.')
     if (!storeId) problems.push('Pick the store the goods are delivered to.')
-    if (needsCostCenter && !costCenterId) problems.push('Pick the cost centre this department purchase is charged to.')
     if (!ticked.length) problems.push('Tick at least one line to put on this PO.')
     const badQty = ticked.filter((l) => !(qtyOf(l) > 0) || qtyOf(l) > l.max + EPS).map((l) => `${l.itemName} (up to ${fmt(l.max)})`)
     if (badQty.length) problems.push(`Quantity must be more than 0 and not above what is left to order for: ${badQty.join(', ')}.`)
@@ -208,7 +197,6 @@ export default function UploadPODialog({ rfq, pr, onClose, onUploaded }: {
         vendor_quotation_id: awardMode && selectedVendor ? selectedVendor.vqId : undefined,
         vendor_tier: showTiers ? tier : undefined,
         selection_reason: showTiers && tier !== 'L1' ? reason.trim() : undefined,
-        cost_center_id: needsCostCenter ? Number(costCenterId) : undefined,
         vendor_id: pickFromMaster ? Number(vendorId) : undefined,
         ship_to_location_id: Number(storeId),
         expected_delivery: expected || undefined,
@@ -320,14 +308,6 @@ export default function UploadPODialog({ rfq, pr, onClose, onUploaded }: {
               <label style={sheetLabel}>Expected delivery <Optional /></label>
               <DateField value={expected} onChange={setExpected} />
             </div>
-            {needsCostCenter && (
-              <div style={{ marginTop: 12 }}>
-                <label style={sheetLabel}>Cost centre (charged to) <Req /></label>
-                <SearchableSelect value={costCenterId} onChange={setCostCenterId} placeholder="Search cost centre…"
-                  options={costCenters.map((c) => ({ value: String(c.id), label: c.label }))} />
-                <p style={sheetHint}>A department running-cost purchase is charged to a cost centre; Finance books the invoice to it.</p>
-              </div>
-            )}
           </SheetSection>
         </>}
       />

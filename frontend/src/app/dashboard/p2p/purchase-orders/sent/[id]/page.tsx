@@ -238,7 +238,6 @@ export default function SentToAccountsEntryPage() {
           <DetailRow label="Project / charged to">{h.pr.project_label}</DetailRow>
           <DetailRow label="Requester">{h.pr.requester_name}</DetailRow>
           <DetailRow label="Purchaser">{h.rfq.buyer_name}</DetailRow>
-          {h.pr.needs_cost_center && <DetailRow label="Cost centre">Not named on the requisition: pick one when you upload the PO.</DetailRow>}
         </DetailGroup>
         <DetailGroup title="Vendor">
           <DetailRow label="Vendor">{h.vendor.id ? <RecordLink base={RECORD_BASE.vendor} row={h.vendor} allowed={can('p2p', 'vendors', 'view')} title="Open the vendor">{h.vendor.name}</RecordLink> : h.vendor.name}</DetailRow>

@@ -1298,8 +1298,6 @@ async def _perform_upload(db: Session, background_tasks: BackgroundTasks, rfq: R
         _attach_tally_pdf(db, pr, po, user, ref, stored, tally_sha)
         if desk:
             _check_po_ready_for_approval(db, po)
-            from app.modules.p2p.purpose import check_po_charge
-            check_po_charge(db, pr, po)
             po.waiting_on = "buyer_terms"
             _write_pr_audit(db, pr.id, "po_uploaded_for_terms", user,
                             summary=f"{user.name or user.email} (Accounts) uploaded Tally PO {ref} as '{po.po_number}' for {pr.p2p_number}; "

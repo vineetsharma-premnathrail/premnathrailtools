@@ -177,7 +177,7 @@ def detail(db: Session, h: RFQVendorHandoff) -> dict:
                 "late_delivery_clause": rfq.late_delivery_clause, "buyer_id": rfq.buyer_id,
                 "buyer_name": rfq_handoff.user_label(db, rfq.buyer_id)},
         "pr": {"id": pr.id, "number": pr.p2p_number, "purpose": pr.purpose, "project_label": pr.project_label,
-               "requester_name": rfq_handoff.user_label(db, pr.requested_by_id), "needs_cost_center": pr.purpose == "department"},
+               "requester_name": rfq_handoff.user_label(db, pr.requested_by_id)},
         "vendor": {"id": h.vendor_id, "name": h.vendor_name, "gstin": vendor.gstin if vendor else None,
                    "status": vendor.status if vendor else None, "is_new": bool(h.is_new_vendor)},
         "vendor_quotation_id": h.vendor_quotation_id,

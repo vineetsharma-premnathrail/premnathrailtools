@@ -8,7 +8,6 @@
 
 import { useEffect, useState } from 'react'
 import { p2pApi, poDeskApi, storeApi, organizationApi } from '@/lib/api'
-import { accountAssignmentApi } from '@/lib/mmLogisticsApi'
 import { PoDeskHandoffDetail, P2PRequest } from '@/types'
 import { FormSheet, SheetColumns, SheetSection, SheetIcon, Req, Optional, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint, FileDropZone } from '@/components/shared/FormSheet'
 import { RowCount } from '@/components/shared/ui'
@@ -40,21 +39,15 @@ export default function PoDeskUploadDialog({ handoff, onClose, onUploaded }: {
   const [files, setFiles] = useState<File[]>([])
   const [storeId, setStoreId] = useState('')
   const [expected, setExpected] = useState('')
-  const [costCenterId, setCostCenterId] = useState('')
-  const [costCenters, setCostCenters] = useState<{ id: number; label: string }[]>([])
   const [stores, setStores] = useState<Store[]>([])
   const [rows, setRows] = useState<Record<number, Row>>({})
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
   const lines = handoff.lines.filter((l) => l.remaining_qty > EPS)
-  const needsCostCenter = !!handoff.pr.needs_cost_center
 
   useEffect(() => {
     let cancelled = false
-    if (needsCostCenter) {
-      accountAssignmentApi.options('cost_center').then((r) => { if (!cancelled) setCostCenters(r.options || []) }).catch(() => { if (!cancelled) setCostCenters([]) })
-    }
     // Ship to: the plant the requisition names ("Name (CODE)") and its first store (the PR is readable by Accounts).
     Promise.all([
       storeApi.listLocations(undefined, { allPlants: true }),
@@ -70,10 +63,10 @@ export default function PoDeskUploadDialog({ handoff, onClose, onUploaded }: {
       if (first) setStoreId((cur) => cur || String(first.id))
     }).catch(() => { if (!cancelled) setStores([]) })
     return () => { cancelled = true }
-  }, [needsCostCenter, handoff.pr.id])
+  }, [handoff.pr.id])
 
-  const draft = useFormDraft(`po-sent-upload-${handoff.id}`, { tallyNo, storeId, expected, costCenterId, rows }, (d) => {
-    setTallyNo(d.tallyNo || ''); setStoreId(d.storeId || ''); setExpected(d.expected || ''); setCostCenterId(d.costCenterId || ''); setRows(d.rows || {})
+  const draft = useFormDraft(`po-sent-upload-${handoff.id}`, { tallyNo, storeId, expected, rows }, (d) => {
+    setTallyNo(d.tallyNo || ''); setStoreId(d.storeId || ''); setExpected(d.expected || ''); setRows(d.rows || {})
   })
 
   const rowOf = (id: number): Row => rows[id] || {}
@@ -96,7 +89,6 @@ export default function PoDeskUploadDialog({ handoff, onClose, onUploaded }: {
     if (!tallyNo.trim()) problems.push('Enter the Tally PO number — the voucher number of this PO in Tally.')
     if (!files.length) problems.push('Attach the Tally PO print as a PDF (print it from Tally to PDF).')
     if (!storeId) problems.push('Pick the store the goods are delivered to.')
-    if (needsCostCenter && !costCenterId) problems.push('Pick the cost centre this department purchase is charged to.')
     if (!ticked.length) problems.push('Tick at least one line to put on this PO.')
     const badQty = ticked.filter((l) => { const q = qtyOf(l.pr_item_id, l.remaining_qty); return !(q > 0) || q > l.remaining_qty + EPS }).map((l) => `${l.item_name} (up to ${fmt(l.remaining_qty)})`)
     if (badQty.length) problems.push(`Quantity must be more than 0 and not above what is left to order for: ${badQty.join(', ')}.`)
@@ -111,7 +103,6 @@ export default function PoDeskUploadDialog({ handoff, onClose, onUploaded }: {
     try {
       await poDeskApi.uploadPO(handoff.id, tallyNo.trim(), {
         vendor_quotation_id: handoff.vendor_quotation_id,
-        cost_center_id: needsCostCenter ? Number(costCenterId) : undefined,
         ship_to_location_id: Number(storeId),
         expected_delivery: handoff.delivery_days != null ? undefined : (expected || undefined),
         lines: ticked.map((l) => ({
@@ -178,14 +169,6 @@ export default function PoDeskUploadDialog({ handoff, onClose, onUploaded }: {
                 {handoff.rfq.delivery_lead_time && <p style={sheetHint}>Vendor&apos;s lead time: {handoff.rfq.delivery_lead_time}</p>}
               </>}
             </div>
-            {needsCostCenter && (
-              <div style={{ marginTop: 12 }}>
-                <label style={sheetLabel}>Cost centre (charged to) <Req /></label>
-                <SearchableSelect value={costCenterId} onChange={setCostCenterId} placeholder="Search cost centre…" ariaLabel="Cost centre"
-                  options={costCenters.map((c) => ({ value: String(c.id), label: c.label }))} />
-                <p style={sheetHint}>A department running-cost purchase is charged to a cost centre; Finance books the invoice to it.</p>
-              </div>
-            )}
           </SheetSection>
         </>}
       />

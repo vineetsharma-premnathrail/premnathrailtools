@@ -2066,7 +2066,7 @@ export interface PoDeskHandoffDetail {
   withdrawn_at?: string | null
   withdrawn_reason?: string | null
   rfq: { id: number; number: string; payment_terms?: string | null; delivery_lead_time?: string | null; late_delivery_clause?: string | null; buyer_id?: number | null; buyer_name?: string | null }
-  pr: { id: number; number: string; purpose?: string | null; project_label?: string | null; requester_name?: string | null; needs_cost_center?: boolean }
+  pr: { id: number; number: string; purpose?: string | null; project_label?: string | null; requester_name?: string | null }
   vendor: { id: number | null; name: string; gstin?: string | null; status?: string | null; is_new: boolean }
   vendor_quotation_id: number
   lines: SendToAccountsVendorLine[]
