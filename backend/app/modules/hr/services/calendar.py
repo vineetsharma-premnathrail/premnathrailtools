@@ -275,10 +275,14 @@ def daterange(start: date, end: date):
 
 
 def active_employees(db: Session) -> list[tuple[User, HrEmployeeProfile | None]]:
-    """Active portal users who are not marked exited in HR."""
+    """Active portal users who have an HR employee record that is not exited.
+
+    A Microsoft account without an HR record is not an employee (owner,
+    2026-12-05): it stays out of the register, summary, roster, time evaluation
+    and leave allotment until HR / an admin gives it a record."""
     rows = (
         db.query(User, HrEmployeeProfile)
-        .outerjoin(HrEmployeeProfile, HrEmployeeProfile.user_id == User.id)
+        .join(HrEmployeeProfile, HrEmployeeProfile.user_id == User.id)
         .filter(User.is_active.is_(True))
         .order_by(User.name.asc())
         .all()

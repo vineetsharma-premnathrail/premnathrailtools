@@ -77,6 +77,8 @@ def test_allot_year_prorates_joiners_and_is_idempotent(client, db):
     old = make_user(db, "old.timer@premnathrail.com", date_of_joining=date(2020, 1, 1))
     mid = make_user(db, "mid.year@premnathrail.com", date_of_joining=date(2026, 3, 20))
     future = make_user(db, "future.joiner@premnathrail.com", date_of_joining=date(2027, 2, 1))
+    for u in (hr, old, mid, future):  # only HR records get an allotment (2026-12-05)
+        make_profile(db, u)
     cl = make_leave_type(db, "CL", "Casual Leave", 12)
 
     r = client.post(f"{L}/balances/allot", json={"year": 2026}, headers=hdr(hr))
@@ -109,6 +111,8 @@ def test_allot_carry_forward_capped_at_max(client, db):
     big = make_user(db, "big.saver@premnathrail.com")
     small = make_user(db, "small.saver@premnathrail.com")
     none = make_user(db, "no.history@premnathrail.com")
+    for u in (hr, big, small, none):  # only HR records get an allotment (2026-12-05)
+        make_profile(db, u)
     el = make_leave_type(db, "EL", "Earned Leave", 15, carry_forward=True, max_carry_forward=Decimal("5"))
     make_balance(db, big, el, 2025, allotted=15, used=7)    # 8 left -> capped at 5
     make_balance(db, small, el, 2025, allotted=15, used=12)  # 3 left -> 3

@@ -60,7 +60,8 @@ def _company(db: Session, branch: Branch):
 
 def plant_employees(db: Session, branch_id: int, start: date, end: date) -> list[tuple[User, HrEmployeeProfile | None]]:
     slices = asg.as_of(db, end)
-    rows = db.query(User, HrEmployeeProfile).outerjoin(HrEmployeeProfile, HrEmployeeProfile.user_id == User.id).all()
+    # Only accounts with an HR record are employees (owner, 2026-12-05).
+    rows = db.query(User, HrEmployeeProfile).join(HrEmployeeProfile, HrEmployeeProfile.user_id == User.id).all()
     out = []
     for u, p in rows:
         if p is not None and p.employment_status == "exited" and p.date_of_exit and p.date_of_exit < start:

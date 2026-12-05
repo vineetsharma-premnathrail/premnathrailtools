@@ -318,6 +318,20 @@ def test_bulk_mark_skips_self_leave_and_existing(client, db, org):
     assert {s["user_id"] for s in body["skipped"]} == {hr.id, other.id, 999}
 
 
+def test_register_lists_only_accounts_with_an_hr_record(client, db, org):
+    """2026-12-05 owner: a Microsoft account without an HR record is not an
+    employee, so the register, summary and lookups leave it out."""
+    hr = org["hr"]
+    no_record = make_user(db, "azure.only@premnathrail.com", branch_id=org["plant"].id)
+    r = client.get(f"{A}/register", params={"date": "2026-10-05"}, headers=hdr(hr))
+    assert r.status_code == 200, r.text
+    ids = {it["user_id"] for it in r.json()["items"]}
+    assert org["emp"].id in ids
+    assert no_record.id not in ids and hr.id not in ids and org["mgr"].id not in ids
+    looked = client.get(f"{A}/lookups", headers=hdr(hr)).json()
+    assert {e["user_id"] for e in looked["employees"]} == {org["emp"].id}
+
+
 # ─────────────────────────── regularisation ───────────────────────────
 
 def test_regularisation_approve_writes_attendance(client, db, org):
