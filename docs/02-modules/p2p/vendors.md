@@ -6,9 +6,9 @@ status: Draft
 version: 1.0
 owner: Vineet Sharma (Project Lead)
 audience: Purchase team, Accounts team, product owner, developers, administrators
-last_verified: 2026-11-28
+last_verified: 2026-12-07
 review_cycle: Monthly
-source_commit: ff742397 plus uncommitted working-tree changes
+source_commit: 3cdd5ead plus uncommitted working-tree changes
 sources: backend/app/modules/p2p/routes/vendors.py, backend/app/modules/p2p/routes/vendor_duplicates.py, backend/app/modules/accounts/routes/vendors.py, backend/app/modules/accounts/models/vendor.py, backend/app/modules/accounts/models/vendor_document.py, backend/app/modules/accounts/services/gst.py, backend/app/modules/accounts/services/msme.py, frontend/src/app/dashboard/p2p/vendors/, frontend/src/components/p2p/VendorFormDialog.tsx, frontend/src/components/p2p/VendorDuplicatesDialog.tsx
 ---
 
@@ -26,10 +26,10 @@ The vendor master supports the Store/Purchase step: RFQ invitations, quotations,
 |---|---|---|---|---|
 | Vendors list | `/dashboard/p2p/vendors` | Table with the columns Code, Company, Contact, City, GSTIN, Referred by / Added by, Catalog, Status. The Status filter defaults to Active | + Add Vendor, search, Status filter, Find duplicates, Export, Import | `frontend/src/app/dashboard/p2p/vendors/page.tsx:90`, `frontend/src/app/dashboard/p2p/vendors/page.tsx:95`, `frontend/src/app/dashboard/p2p/vendors/page.tsx:115` |
 | Vendor detail | `/dashboard/p2p/vendors/[id]` | Contact, Address, GST & website, MSME & payment, Referral & record, the vendor's terms, then Documents and Catalog | Edit, Delete, upload and remove documents, catalog actions | `frontend/src/app/dashboard/p2p/vendors/[id]/page.tsx:171`, `frontend/src/app/dashboard/p2p/vendors/[id]/page.tsx:205`, `frontend/src/app/dashboard/p2p/vendors/[id]/page.tsx:242` |
-| Add or edit vendor | Form on the list and detail pages | Company, contact, address, GSTIN, website, MSME fields, payment days, the vendor's terms, referral, status | Save | `frontend/src/components/p2p/VendorFormDialog.tsx:20`, `frontend/src/components/p2p/VendorFormDialog.tsx:185` |
+| Add or edit vendor | Form on the list and detail pages | Company, contacts (a main contact and more), address with State and City pickers, GSTIN, PAN, website, MSME fields, payment days, the vendor's terms, referral, status | Save | `frontend/src/components/p2p/VendorFormDialog.tsx:20`, `frontend/src/components/p2p/VendorFormDialog.tsx:216` |
 | Find duplicate vendors | Dialog on the list page | Groups of vendors that look like the same company | Read only | `frontend/src/components/p2p/VendorDuplicatesDialog.tsx:51` |
 
-The list page is open to a user with `p2p:vendors:view`, to an admin, and to a user with the Accounts app (`frontend/src/app/dashboard/p2p/vendors/page.tsx:34`). The vendor form has no input for PAN, bank details, credit limit or ledger accounts: its field list holds only name, contact person, phone, email, address, city, state, PIN, GSTIN and website, plus the sections for MSME, terms, referral and status (`frontend/src/components/p2p/VendorFormDialog.tsx:20`).
+The list page is open to a user with `p2p:vendors:view`, to an admin, and to a user with the Accounts app (`frontend/src/app/dashboard/p2p/vendors/page.tsx:34`). The vendor form has no input for bank details, credit limit or ledger accounts: its field list holds name, address, PIN, GSTIN, PAN and website, the State and City pickers, the contact blocks, plus the sections for MSME, terms, referral and status (`frontend/src/components/p2p/VendorFormDialog.tsx:38`, `frontend/src/components/p2p/VendorFormDialog.tsx:46`). State is picked from a list of Indian states and City from the cities of that state (a city can also be typed; City stays disabled until a State is picked). Typing a 15-character GSTIN fills the PAN (characters 3 to 12) and the State (first two digits) when they are blank or still hold the value an earlier GSTIN filled in, and the form says so: "Typing the GSTIN fills the PAN and the State automatically." (`frontend/src/components/p2p/VendorFormDialog.tsx:121`, `frontend/src/components/p2p/VendorFormDialog.tsx:238`).
 
 Controls and the permission tick they need:
 
@@ -52,17 +52,17 @@ Where the status is enforced:
 
 | Use | Rule | Source |
 |---|---|---|
-| Invite to an RFQ | Only `active`; otherwise 400 | `backend/app/modules/p2p/routes/rfq_invites.py:58` |
+| Invite to an RFQ | Only `active`; otherwise 400 | `backend/app/modules/p2p/routes/rfq_invites.py:73` |
 | Record a quotation | Only `active`; otherwise 409 | `backend/app/modules/p2p/routes/mm_quotations.py:91` |
-| Send to Accounts, PO draft | Only `active` and present in the master; otherwise 409 | `backend/app/modules/p2p/routes/rfq.py:726`, `backend/app/modules/p2p/rfq_handoff.py:495` |
-| Attach a quotation file to a vendor from the master | Only `active`; otherwise 400 | `backend/app/modules/p2p/routes/rfq.py:737` |
+| Send to Accounts, PO draft | Only `active` and present in the master; otherwise 409 | `backend/app/modules/p2p/routes/rfq.py:723`, `backend/app/modules/p2p/rfq_handoff.py:554` |
+| Attach a quotation file to a vendor from the master | Only `active`; otherwise 400 | `backend/app/modules/p2p/routes/rfq.py:734` |
 | `GET /p2p/vendors/for-item` | Lists only `active` vendors that have an active catalog line linked to the item. The price-record list and `GET /p2p/info-records/for-item` do not filter by vendor status: they list vendors of any status and return `vendor_status` | `backend/app/modules/p2p/routes/vendors.py:263`, `backend/app/modules/p2p/routes/vendors.py:264`, `backend/app/modules/p2p/info_records.py:167`, `backend/app/modules/p2p/routes/info_records.py:212` |
 
 A vendor with status `blocked` can be set to another status in Procurement only by a user who also holds `accounts:vendors:edit`. The refusal is 403 "Vendor ... is blocked (by Finance), and only Finance can lift the block. ..." (`backend/app/modules/p2p/routes/vendors.py:395`). The list page uses a Blocked count chip and a Status filter with the options Active, Inactive, Blocked and All statuses (`frontend/src/app/dashboard/p2p/vendors/page.tsx:85`, `frontend/src/app/dashboard/p2p/vendors/page.tsx:95`).
 
 ### GST registration type
 
-The values are `regular`, `composition`, `unregistered`, `overseas` and `sez` (`backend/app/modules/accounts/models/vendor.py:11`). On create, a missing type becomes `regular` when a GSTIN is sent and `unregistered` otherwise (`backend/app/modules/p2p/routes/vendors.py:185`). The Procurement vendor form does not send the type, so it is set by this default on create and is not changed from Procurement afterwards (`frontend/src/components/p2p/VendorFormDialog.tsx:92`). The type matters at Send to Accounts: a new vendor of type other than `unregistered` or `overseas` needs a valid GSTIN and a GST certificate (`backend/app/modules/p2p/rfq_handoff.py:74`, `backend/app/modules/p2p/rfq_handoff.py:507`).
+The values are `regular`, `composition`, `unregistered`, `overseas` and `sez` (`backend/app/modules/accounts/models/vendor.py:11`). On create, a missing type becomes `regular` when a GSTIN is sent and `unregistered` otherwise (`backend/app/modules/p2p/routes/vendors.py:185`). The Procurement vendor form does not send the type, so it is set by this default on create and is not changed from Procurement afterwards (`frontend/src/components/p2p/VendorFormDialog.tsx:95`). The type matters at Send to Accounts: a new vendor of type other than `unregistered` or `overseas` needs a valid GSTIN on the master, and a GST certificate is listed among its papers, but the papers are optional at Send (`backend/app/modules/p2p/rfq_handoff.py:75`, `backend/app/modules/p2p/rfq_handoff.py:565`, `backend/app/modules/p2p/rfq_handoff.py:577`).
 
 ### Vendor code
 
@@ -76,8 +76,8 @@ The code is `V-` followed by a number with at least four digits. The next code i
 |---|---|---|
 | Company name is required on create, and when it is sent on update | 422 "Vendor company name is required." | `backend/app/modules/p2p/routes/vendors.py:180`, `backend/app/modules/p2p/routes/vendors.py:182` |
 | Text fields are trimmed; a blank string becomes empty | none | `backend/app/modules/p2p/routes/vendors.py:177` |
-| GSTIN is validated (see 4.2) | 400 | `backend/app/modules/accounts/routes/vendors.py:32` |
-| A regular GST vendor must have a GSTIN when the type is sent with a blank GSTIN | 400 "A regular GST-registered vendor needs its GSTIN. If the vendor isn't registered, set the registration type to 'unregistered'." | `backend/app/modules/accounts/routes/vendors.py:44` |
+| GSTIN is validated (see 4.2) | 400 | `backend/app/modules/accounts/routes/vendors.py:33` |
+| A regular GST vendor must have a GSTIN when the type is sent with a blank GSTIN | 400 "A regular GST-registered vendor needs its GSTIN. If the vendor isn't registered, set the registration type to 'unregistered'." | `backend/app/modules/accounts/routes/vendors.py:52` |
 | MSME fields are validated (see 4.4) | 422 | `backend/app/modules/p2p/routes/vendors.py:402` |
 | Code and GSTIN must not belong to another vendor | 409 | `backend/app/modules/p2p/routes/vendors.py:205` |
 | Referral fields (see 4.5) | 422 | `backend/app/modules/p2p/routes/vendors.py:188` |
@@ -86,7 +86,7 @@ Procurement edits only the fields in its payload: code, name, contact name, phon
 
 Create writes an audit row `created` ("Vendor ... added by ...") and calls the notification rule `vendor_create` ("New Vendor Added"). Procurement settings define no such rule, so the call is forwarded to the role event `vendor_added` (`backend/app/modules/p2p/routes/vendors.py:284`, `backend/app/modules/p2p/routes/vendors.py:285`, `backend/app/core/notify_rules.py:74`, `backend/app/core/notify_rules.py:98`, `backend/app/core/notify_rules.py:102`). Update writes `updated` with the names of the changed fields (`backend/app/modules/p2p/routes/vendors.py:405`).
 
-The vendor's terms and conditions are used on the RFQ email only, never on the purchase order (`backend/app/modules/p2p/rfq_mail.py:113`, `backend/app/modules/p2p/settings.py:34`).
+The vendor's terms and conditions are used on the RFQ email only, never on the purchase order (`backend/app/modules/p2p/rfq_mail.py:89`, `backend/app/modules/p2p/rfq_mail.py:193`, `backend/app/modules/p2p/routes/rfq.py:1906`).
 
 ### 4.2 GSTIN rules
 
@@ -98,7 +98,7 @@ The GSTIN is normalised to upper case and validated in three steps (`backend/app
 | The first two digits must be a GST state code | "GSTIN '...' starts with '..', which is not a GST state code." | `backend/app/modules/accounts/services/gst.py:52` |
 | The check digit must be correct | "GSTIN '...' fails the GST check-digit test — it has a typo. ..." | `backend/app/modules/accounts/services/gst.py:54` |
 
-A blank GSTIN is accepted (it returns none) (`backend/app/modules/accounts/services/gst.py:44`). A failure answers 400 (`backend/app/modules/accounts/routes/vendors.py:36`). The vendor form also refuses a GSTIN that is not 15 characters before it calls the server (`frontend/src/components/p2p/VendorFormDialog.tsx:83`).
+A blank GSTIN is accepted (it returns none) (`backend/app/modules/accounts/services/gst.py:44`). A failure answers 400 (`backend/app/modules/accounts/routes/vendors.py:37`). The vendor form also refuses a GSTIN that is not 15 characters before it calls the server (`frontend/src/components/p2p/VendorFormDialog.tsx:86`).
 
 One GSTIN belongs to one vendor:
 
@@ -111,13 +111,13 @@ A vendor that already shares its GSTIN with another (older data) can still be ed
 
 ### 4.3 PAN rules
 
-The vendor table stores a PAN of up to 15 characters (`backend/app/modules/accounts/models/vendor.py:28`). The code derives and uses it as follows:
+The vendor table stores a PAN of up to 15 characters (`backend/app/modules/accounts/models/vendor.py:28`). The code derives, checks and uses it as follows:
 
 | Rule | Source |
 |---|---|
-| When a payload has a valid GSTIN and no PAN, the PAN is set to characters 3 to 12 of the GSTIN. This also happens on update: a Procurement update that carries a GSTIN and no PAN sets the PAN from the GSTIN | `backend/app/modules/accounts/routes/vendors.py:37`, `backend/app/modules/accounts/routes/vendors.py:38` |
-| A PAN typed by the caller is stored as sent. The code has no PAN format check in the vendor routes | `backend/app/modules/p2p/routes/vendors.py:89`, `backend/app/modules/accounts/routes/vendors.py:29` |
-| The vendor form does not offer a PAN input; the PAN is shown in the Excel export | `frontend/src/components/p2p/VendorFormDialog.tsx:20`, `backend/app/modules/p2p/routes/vendors.py:316` |
+| When a payload has a valid GSTIN and no PAN, the PAN is set to characters 3 to 12 of the GSTIN. This also happens on update: a Procurement update that carries a GSTIN and no PAN sets the PAN from the GSTIN | `backend/app/modules/accounts/routes/vendors.py:38`, `backend/app/modules/accounts/routes/vendors.py:39` |
+| A PAN typed by the caller is cleaned of spaces, upper-cased and must be 5 letters, 4 digits, 1 letter, otherwise 422 "PAN '...' is not valid - a PAN is 10 characters: 5 letters, 4 digits, 1 letter (e.g. AAACP1234C)." When a GSTIN is also present, characters 3 to 12 of the GSTIN must equal the PAN, otherwise 422 "PAN ... does not match GSTIN ... (its characters 3-12 are ...). Correct the PAN or the GSTIN." The Procurement vendor routes call this same function | `backend/app/modules/accounts/routes/vendors.py:40`, `backend/app/modules/accounts/routes/vendors.py:42`, `backend/app/modules/accounts/routes/vendors.py:44`, `backend/app/modules/p2p/routes/vendors.py:34`, `backend/app/modules/p2p/routes/vendors.py:194` |
+| The vendor form has a PAN input (up to 10 characters, upper-cased) and checks the same two rules before it calls the server, with the same texts (the form uses an en dash after "GSTIN" in the second one: "PAN ... does not match the GSTIN — characters 3 to 12 of GSTIN ... are ..."); the PAN is also in the Excel export | `frontend/src/components/p2p/VendorFormDialog.tsx:161`, `frontend/src/components/p2p/VendorFormDialog.tsx:231`, `backend/app/modules/p2p/routes/vendors.py:321` |
 | The same PAN on vendors with different GSTINs is not refused by any check in the vendor routes. The Find duplicates tool lists such groups as `same_pan` with the reason "often one company in several states" | `backend/app/modules/p2p/routes/vendor_duplicates.py:114`, `backend/app/modules/p2p/routes/vendor_duplicates.py:115` |
 
 ### 4.4 MSME and payment days
@@ -130,7 +130,7 @@ The vendor table stores a PAN of up to 15 characters (`backend/app/modules/accou
 | A vendor with an MSME category needs its Udyam number | 422 "... enterprise needs its Udyam registration number ..." | `backend/app/modules/accounts/services/msme.py:58` |
 | A vendor with an MSME category may not have payment days above 45 | 422 "Payment terms of N days aren't allowed for an MSME supplier ..." | `backend/app/modules/accounts/services/msme.py:27`, `backend/app/modules/accounts/services/msme.py:61` |
 
-The vendor form repeats the 45-day limit with the text "MSME vendors must be paid within 45 days — enter 45 or less." (`frontend/src/components/p2p/VendorFormDialog.tsx:85`).
+The vendor form repeats the 45-day limit with the text "MSME vendors must be paid within 45 days — enter 45 or less." (`frontend/src/components/p2p/VendorFormDialog.tsx:88`).
 
 ### 4.5 Referral
 
@@ -180,28 +180,28 @@ Access:
 
 A document that was shared with Accounts through Send to Accounts cannot be deleted while a hand-off points to it. The refusal is 409 "'...' was shared with Accounts on RFQ ... (Send to Accounts), so it is kept as the record of what Accounts checked. Upload the corrected file as a new document instead of deleting this one." (`backend/app/modules/p2p/routes/vendors.py:554`, `backend/app/modules/p2p/routes/vendors.py:557`). Each upload writes `document_added` and each removal `document_removed` (`backend/app/modules/p2p/routes/vendors.py:523`, `backend/app/modules/p2p/routes/vendors.py:561`).
 
-When a vendor is sent to Accounts, the documents named `cancelled_cheque`, `bank_proof` and `pan` are never attached to the email. Accounts opens them in the portal (`backend/app/modules/p2p/rfq_handoff.py:78`).
+When a vendor is sent to Accounts, the documents named `cancelled_cheque`, `bank_proof` and `pan` are never attached to the email. Accounts opens them in the portal (`backend/app/modules/p2p/rfq_handoff.py:79`).
 
 ## 7. Bank details and who may see them
 
 Bank details are not part of the Procurement vendor routes: the payload and the row of `/p2p/vendors` have no bank fields (`backend/app/modules/p2p/routes/vendors.py:78`, `backend/app/modules/p2p/routes/vendors.py:150`). They exist on the shared vendor table and are managed from Finance (`backend/app/modules/accounts/models/vendor.py:40`).
 
-A Procurement or Purchase user can still reach the Finance vendor list, because it accepts users of the Accounts, Procurement or Purchase apps (`backend/app/modules/accounts/routes/vendors.py:207`). The rules that protect the bank fields there are:
+A Procurement or Purchase user can still reach the Finance vendor list, because it accepts users of the Accounts, Procurement or Purchase apps (`backend/app/modules/accounts/routes/vendors.py:215`). The rules that protect the bank fields there are:
 
 | Rule | Source |
 |---|---|
-| The bank fields (bank name, account number, IFSC, account holder) are blanked for everybody except an admin and a user holding `accounts:vendors.bank_details:view`. The check fails closed: with no user the fields are hidden | `backend/app/modules/accounts/routes/vendors.py:64`, `backend/app/modules/accounts/routes/vendors.py:71` |
-| Entering bank details needs `accounts:vendors.bank_details:create` on a new vendor and `:edit` on an existing one | `backend/app/modules/accounts/routes/vendors.py:133`, `backend/app/modules/accounts/routes/vendors.py:137` |
-| A change to live bank details waits for a second person. Only the first entry on a vendor that has no bank details, no change waiting and no payment applies at once | `backend/app/modules/accounts/routes/vendors.py:140`, `backend/app/modules/accounts/routes/vendors.py:289` |
-| Approving or rejecting needs `accounts:vendors.bank_details:edit` granted through a role or extra; being an admin is not enough. The person who asked cannot approve the change | `backend/app/modules/accounts/routes/vendors.py:119`, `backend/app/modules/accounts/routes/vendors.py:346`, `backend/app/modules/accounts/routes/vendors.py:350` |
-| A pending account number is shown only as the last four digits after four dots | `backend/app/modules/accounts/routes/vendors.py:81` |
-| Audit lines name the changed fields only and never the account number | `backend/app/modules/accounts/routes/vendors.py:302` |
+| The bank fields (bank name, account number, IFSC, account holder) are blanked for everybody except an admin and a user holding `accounts:vendors.bank_details:view`. The check fails closed: with no user the fields are hidden | `backend/app/modules/accounts/routes/vendors.py:72`, `backend/app/modules/accounts/routes/vendors.py:79` |
+| Entering bank details needs `accounts:vendors.bank_details:create` on a new vendor and `:edit` on an existing one | `backend/app/modules/accounts/routes/vendors.py:141`, `backend/app/modules/accounts/routes/vendors.py:145` |
+| A change to live bank details waits for a second person. Only the first entry on a vendor that has no bank details, no change waiting and no payment applies at once | `backend/app/modules/accounts/routes/vendors.py:148`, `backend/app/modules/accounts/routes/vendors.py:297` |
+| Approving or rejecting needs `accounts:vendors.bank_details:edit` granted through a role or extra; being an admin is not enough. The person who asked cannot approve the change | `backend/app/modules/accounts/routes/vendors.py:127`, `backend/app/modules/accounts/routes/vendors.py:354`, `backend/app/modules/accounts/routes/vendors.py:358` |
+| A pending account number is shown only as the last four digits after four dots | `backend/app/modules/accounts/routes/vendors.py:89` |
+| Audit lines name the changed fields only and never the account number | `backend/app/modules/accounts/routes/vendors.py:310` |
 
 Documents of type `cancelled_cheque` and `bank_proof` are vendor files and follow the document rules in section 6.
 
 ## 8. Who can do what
 
-Procurement vendor routes use the tab `vendors` (labelled "Vendors") with the actions view, create, edit, delete, export and import (`backend/app/core/permission_registry.py:101`). The features under `vendors` are `documents`, `catalog`, `info_records` ("Item Rates tab") and `prices` ("Prices & rates") (`backend/app/core/features/p2p.py:106`).
+Procurement vendor routes use the tab `vendors` (labelled "Vendors") with the actions view, create, edit, delete, export and import (`backend/app/core/permission_registry.py:101`). The features under `vendors` are `documents`, `catalog`, `info_records` ("Item Rates tab") and `prices` ("Prices & rates") (`backend/app/core/features/p2p.py:112`).
 
 | Action | Permission | Data scope | Source |
 |---|---|---|---|
@@ -215,7 +215,7 @@ Procurement vendor routes use the tab `vendors` (labelled "Vendors") with the ac
 | Documents | See section 6 | None | `backend/app/modules/p2p/routes/vendors.py:486` |
 | Catalog lines | `p2p:vendors.catalog:*`, see [pricing-and-price-records.md](pricing-and-price-records.md) | None | `backend/app/modules/p2p/routes/vendors.py:600` |
 
-A feature action that a role never customised is inherited from a tab action: `documents` view from view, create from edit, delete from delete (`backend/app/core/features/p2p.py:108`). A feature check on the Vendors tab applies only to holders of `p2p:vendors:view`; the Purchase desk and Accounts, who read the master as a lookup, are not affected (`backend/app/modules/p2p/routes/vendors.py:66`, `backend/app/modules/p2p/routes/vendors.py:70`).
+A feature action that a role never customised is inherited from a tab action: `documents` view from view, create from edit, delete from delete (`backend/app/core/features/p2p.py:114`). A feature check on the Vendors tab applies only to holders of `p2p:vendors:view`; the Purchase desk and Accounts, who read the master as a lookup, are not affected (`backend/app/modules/p2p/routes/vendors.py:66`, `backend/app/modules/p2p/routes/vendors.py:70`).
 
 The Excel export has the columns Code, Company, Contact Person, Phone, Email, Address, City, State, PIN, GSTIN, PAN, GST Registration, Website, Status, Catalog Items, Documents, Terms & Conditions, Added On, Added By, Referred By. It accepts a search text, a list of ids, and a date range on the creation date (`backend/app/modules/p2p/routes/vendors.py:295`, `backend/app/modules/p2p/routes/vendors.py:316`). The import template has the columns Company Name *, Contact Person, Phone, Email, Address, City, State, PIN, GSTIN, Website, Terms & Conditions, Referred By. A new vendor from the import gets the next code and the status `active`. A row error is returned with its row number, starting at 2 (`backend/app/modules/p2p/routes/vendors.py:325`, `backend/app/modules/p2p/routes/vendors.py:349`, `backend/app/modules/p2p/routes/vendors.py:367`). The "Referred By" cell is read as: blank means not recorded; "Direct", "none" or "no referral" means direct; an active employee's email means that employee; anything else is an external referrer (`backend/app/modules/p2p/routes/vendors.py:192`).
 
@@ -224,19 +224,18 @@ The Excel export has the columns Code, Company, Contact Person, Phone, Email, Ad
 | Item | What the code shows | Source |
 |---|---|---|
 | Merge of duplicate vendors | The Find duplicates tool is a GET route that only reads and returns groups. No merge route exists in the vendor routes | `backend/app/modules/p2p/routes/vendor_duplicates.py:122`, `backend/app/modules/p2p/routes/vendors.py:228` |
-| Approval of a new vendor or of a Procurement vendor edit | No approval step in the Procurement vendor routes. Only the bank-detail change on the Finance side needs a second person | `backend/app/modules/p2p/routes/vendors.py:274`, `backend/app/modules/accounts/routes/vendors.py:140` |
+| Approval of a new vendor or of a Procurement vendor edit | No approval step in the Procurement vendor routes. Only the bank-detail change on the Finance side needs a second person | `backend/app/modules/p2p/routes/vendors.py:274`, `backend/app/modules/accounts/routes/vendors.py:148` |
 | Bank, credit limit and ledger fields in Procurement | Not in the Procurement payload or response | `backend/app/modules/p2p/routes/vendors.py:78`, `backend/app/modules/p2p/routes/vendors.py:150` |
-| PAN format check and PAN input in the Procurement form | None in the code | `backend/app/modules/accounts/routes/vendors.py:29`, `frontend/src/components/p2p/VendorFormDialog.tsx:20` |
 | Unique database index on GSTIN | The rule is enforced in code on save, not by an index in the model | `backend/app/modules/accounts/models/vendor.py:105`, `backend/app/modules/accounts/models/vendor.py:27` |
-| Vendor sign-in | The code has no vendor-facing portal. A search for `vendor_portal`, `vendor_token` and `vendor_access` in `backend/app` and `frontend/src` found no match. Vendors only receive RFQ emails. See [rfq-and-quotations.md](rfq-and-quotations.md) | Search result, no source line; the vendor email is built in `backend/app/modules/p2p/rfq_mail.py:49` |
+| Vendor sign-in | The code has no vendor-facing portal. A search for `vendor_portal`, `vendor_token` and `vendor_access` in `backend/app` and `frontend/src` found no match. Vendors only receive RFQ emails. See [rfq-and-quotations.md](rfq-and-quotations.md) | Search result, no source line; the vendor email is built in `backend/app/modules/p2p/rfq_mail.py:73` |
 
 ## 10. Links to other modules
 
 | Reads from / writes to | What | Source |
 |---|---|---|
-| Finance (Accounts) | The `vendors` table is shared. Finance owns bank, credit, ledger and approval of bank changes. Finance's vendor list is open to users of the Accounts, Procurement and Purchase apps | `backend/app/modules/accounts/models/vendor.py:14`, `backend/app/modules/accounts/routes/vendors.py:207` |
-| Procurement RFQ and quotations | Invitations, quotes, hand-off use the vendor id | `backend/app/modules/p2p/routes/rfq_invites.py:52`, `backend/app/modules/p2p/routes/mm_quotations.py:88` |
-| Procurement purchase orders | A blocked or inactive vendor gets no new PO | `backend/app/modules/p2p/routes/rfq.py:726` |
+| Finance (Accounts) | The `vendors` table is shared. Finance owns bank, credit, ledger and approval of bank changes. Finance's vendor list is open to users of the Accounts, Procurement and Purchase apps | `backend/app/modules/accounts/models/vendor.py:14`, `backend/app/modules/accounts/routes/vendors.py:215` |
+| Procurement RFQ and quotations | Invitations, quotes, hand-off use the vendor id | `backend/app/modules/p2p/routes/rfq_invites.py:67`, `backend/app/modules/p2p/routes/mm_quotations.py:88` |
+| Procurement purchase orders | A blocked or inactive vendor gets no new PO | `backend/app/modules/p2p/routes/rfq.py:723` |
 | Quality | The approved vendor list of Quality and supplier scorecards use the vendor id; a vendor used there cannot be deleted | `backend/app/modules/accounts/services/vendor_usage.py:31`, `backend/app/modules/accounts/services/vendor_usage.py:34` |
 | Store | Before-PO receipts, batches, material issues and job work receipts use the vendor id; a vendor used there cannot be deleted | `backend/app/modules/accounts/services/vendor_usage.py:36`, `backend/app/modules/accounts/services/vendor_usage.py:39` |
 | SharePoint | Vendor documents are stored in SharePoint | `backend/app/modules/p2p/routes/vendors.py:514` |
@@ -246,7 +245,7 @@ See [receipts.md](../store/receipts.md) for how the Store uses the vendor on a r
 
 ## Open questions
 
-1. GSTIN uniqueness for older data. The model check ignores an unchanged GSTIN, and the Procurement route check refuses any payload that carries a GSTIN another vendor holds (`backend/app/modules/p2p/routes/vendors.py:211`). The vendor form sends all form fields, so editing an older duplicate vendor from Procurement may be refused. Looked at the form payload build in `frontend/src/components/p2p/VendorFormDialog.tsx:92` and the two checks. The code does not show whether the owner wants this.
-2. PAN overwrite on update. A Procurement update that carries a GSTIN and no PAN sets the PAN from the GSTIN, replacing a PAN stored earlier (`backend/app/modules/accounts/routes/vendors.py:37`). Looked at `_clean_tax_fields` and the Procurement update route. The code does not say whether this is intended.
+1. GSTIN uniqueness for older data. The model check ignores an unchanged GSTIN, and the Procurement route check refuses any payload that carries a GSTIN another vendor holds (`backend/app/modules/p2p/routes/vendors.py:211`). The vendor form sends all form fields, so editing an older duplicate vendor from Procurement may be refused. Looked at the form payload build in `frontend/src/components/p2p/VendorFormDialog.tsx:95` and the two checks. The code does not show whether the owner wants this.
+2. PAN overwrite on update. A Procurement update that carries a GSTIN and no PAN sets the PAN from the GSTIN, replacing a PAN stored earlier (`backend/app/modules/accounts/routes/vendors.py:38`). Looked at `_clean_tax_fields` and the Procurement update route. The code does not say whether this is intended.
 3. Vendor statuses on import. An imported vendor is always `active` (`backend/app/modules/p2p/routes/vendors.py:367`). The code does not show whether imported vendors must be checked before use.
 4. Existing data. The code cannot show how many vendors in the live system share a GSTIN or a PAN. The Find duplicates tool lists them.

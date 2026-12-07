@@ -61,7 +61,8 @@ Future<int?> openPrForm(BuildContext context, {int? editId}) async {
   final plants = asList(data[3]).where((b) => jStr(b, 'status') != 'inactive').toList();
   final editing = editId != null ? asJson(data[4]) : null;
   if (editing != null && !jBool(editing, 'can_edit')) {
-    showSnack(context, jStr(editing, 'edit_block_reason') ?? '${editing['p2p_number']} can no longer be edited.', error: true);
+    showMessage(context, 'Cannot edit this requisition', jStr(editing, 'edit_block_reason') ?? '${editing['p2p_number']} can no longer be edited.',
+        danger: true);
     return null;
   }
   final byId = {for (final i in master) jInt(i, 'id'): i};
@@ -241,6 +242,7 @@ Future<int?> openPrForm(BuildContext context, {int? editId}) async {
   final status = jStr(editing, 'status');
   final inApproval = editing != null && (status == 'submitted' || status == 'approved');
   int? savedId;
+  String? uploadWarning;
 
   final title = editing == null
       ? 'New Purchase Requisition'
@@ -249,7 +251,7 @@ Future<int?> openPrForm(BuildContext context, {int? editId}) async {
           : 'Edit Purchase Requisition ${editing['p2p_number']}';
 
   Widget stockText(Json? m, _Line l) {
-    if (m == null) return const Hint('—');
+    if (m == null) return const SizedBox.shrink();
     final st = stock[jInt(m, 'id')];
     if (st == null) return const Hint('Checking…');
     if (st is! Json) return const Hint("Couldn't check — close and open the form to try again.", color: Color(0xFFB45309));
@@ -455,7 +457,7 @@ Future<int?> openPrForm(BuildContext context, {int? editId}) async {
           label: 'Remarks',
           controller: remarks,
           maxLines: 3,
-          hint: 'Why it is needed, references, anything the buyer should know…',
+          hint: 'Why it is needed, references, anything the purchaser should know…',
         ),
         const FormHeading('Attachments'),
         Row(children: [
@@ -476,25 +478,19 @@ Future<int?> openPrForm(BuildContext context, {int? editId}) async {
             const Icon(Icons.insert_drive_file_outlined, size: 18, color: Brand.muted),
             const SizedBox(width: 6),
             Expanded(child: Text(specNames[i], overflow: TextOverflow.ellipsis)),
-            IconButton(
-              tooltip: 'Remove',
-              icon: const Icon(Icons.close_rounded, size: 18),
-              onPressed: () => setS(() {
-                specFiles.removeAt(i);
-                specNames.removeAt(i);
-              }),
-            ),
+            linkBtn('Remove', () => setS(() {
+                  specFiles.removeAt(i);
+                  specNames.removeAt(i);
+                }), color: Brand.danger),
           ]),
-        const FormHeading('When I save'),
-        SegmentedButton<bool>(
-          segments: [
-            ButtonSegment(
-                value: false,
-                label: Text(editing != null && status != 'draft' ? 'Save & Submit for Approval' : 'Submit Purchase Requisition')),
-            const ButtonSegment(value: true, label: Text('Save as Draft')),
+        ChoicePills<bool>(
+          label: 'When I save',
+          options: [
+            Option(false, editing != null && status != 'draft' ? 'Save & Submit for Approval' : 'Submit Purchase Requisition'),
+            const Option(true, 'Save as Draft'),
           ],
-          selected: {asDraft},
-          onSelectionChanged: (s) => setS(() => asDraft = s.first),
+          value: asDraft,
+          onChanged: (v) => setS(() => asDraft = v),
         ),
         if (asDraft) const Hint('A draft is private to you — nobody is asked to approve it until you submit it.'),
       ];
@@ -574,16 +570,15 @@ Future<int?> openPrForm(BuildContext context, {int? editId}) async {
           await Api.post('/p2p/requests/$savedId/attachments',
               data: formData({'files': specFiles, 'doc_type': 'specification'}));
         } catch (e) {
-          if (context.mounted) {
-            showSnack(
-                context,
-                'Purchase Requisition ${pr['p2p_number']} was ${asDraft ? 'saved' : editing != null ? 'updated' : 'created'}, '
-                'but ${specFiles.length} file(s) failed to upload: ${ApiClient.describe(e)} Open the requisition and add them again.',
-                error: true);
-          }
+          // Shown after the form closes (a dialog over the closing form would be popped with it).
+          uploadWarning = 'Purchase Requisition ${pr['p2p_number']} was ${asDraft ? 'saved' : editing != null ? 'updated' : 'created'}, '
+              'but ${specFiles.length} file(s) failed to upload: ${ApiClient.describe(e)} Open the requisition and add them again.';
         }
       }
     },
   );
+  if (saved && uploadWarning != null && context.mounted) {
+    await showMessage(context, 'Files not uploaded', uploadWarning!, danger: true);
+  }
   return saved ? savedId : null;
 }

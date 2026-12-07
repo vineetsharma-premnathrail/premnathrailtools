@@ -30,7 +30,7 @@ const jobTabKeys = ['stages', 'details', 'bom', 'panels', 'cables', 'drawings', 
 void openElectricalJob(BuildContext context, Object? jobId, {String? tab, int? focusId}) {
   final id = asInt(jobId);
   if (id == null) {
-    showSnack(context, 'This record has no job attached - refresh the list and try again.', error: true);
+    showMessage(context, 'Could not open the job', 'This record has no job attached - refresh the list and try again.', danger: true);
     return;
   }
   openScreen(context, ElectricalJobScreen(jobId: id, initialTab: tab, focusId: focusId));
@@ -102,7 +102,7 @@ class _ElectricalJobScreenState extends State<ElectricalJobScreen> {
       final j = asJson(await Api.get('/electrical/jobs/${widget.jobId}'));
       if (mounted) setState(() => _job = j);
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) showMessage(context, 'Could not refresh the job', ApiClient.describe(e), danger: true);
     }
   }
 
@@ -135,7 +135,7 @@ class _ElectricalJobScreenState extends State<ElectricalJobScreen> {
       if (res is Map) _setJob(asJson(res));
       showSnack(context, success);
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) showMessage(context, 'Could not update the job', ApiClient.describe(e), danger: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -201,7 +201,8 @@ class _ElectricalJobScreenState extends State<ElectricalJobScreen> {
 
     return SubPage(
       title: jobNo.isEmpty ? 'Electrical Job' : jobNo,
-      bottom: actions.isEmpty ? null : bottomActions(actions),
+      // Portal: Close / Resume / Hold / Cancel / Delete sit in the header row.
+      actions: actions,
       body: RefreshIndicator(
         onRefresh: _pullRefresh,
         child: ListView(
@@ -209,28 +210,25 @@ class _ElectricalJobScreenState extends State<ElectricalJobScreen> {
           children: [
             if (_vis.showSection('detail_header')) _header(job),
             if (_lookupError != null)
-              Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 10), child: ErrorBanner(_lookupError!)),
+              Padding(padding: const EdgeInsets.only(bottom: 10), child: ErrorBanner(_lookupError!)),
             if (status == 'on_hold' && str(job['hold_reason']).isNotEmpty)
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                padding: const EdgeInsets.only(bottom: 10),
                 child: NoteBox('On hold: ${job['hold_reason']}', color: cPurple, textColor: const Color(0xFF7E22CE)),
               ),
             if (status == 'cancelled' && str(job['cancel_reason']).isNotEmpty)
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                padding: const EdgeInsets.only(bottom: 10),
                 child: NoteBox('Cancelled: ${job['cancel_reason']}', color: cRed, textColor: const Color(0xFFB91C1C)),
               ),
             if (_vis.showSection('detail_phase_tracker')) _PhaseTracker(job: job),
-            SizedBox(
-              height: 48,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                children: [for (final t in visibleTabs) segment(_tabLabel(t, job), active == t, () => _goToTab(t))],
-              ),
+            // Portal: text tabs with an orange underline.
+            UnderlineTabs.labels(
+              [for (final t in visibleTabs) _tabLabel(t, job)],
+              index: visibleTabs.indexOf(active).clamp(0, visibleTabs.isEmpty ? 0 : visibleTabs.length - 1),
+              onChanged: (i) => _goToTab(visibleTabs[i]),
             ),
-            const Divider(height: 1),
-            const SizedBox(height: 12),
+            const SizedBox(height: 16),
             if (_meta == null) const LoadingView() else _tabBody(active, job, _meta!, isWorking),
           ],
         ),
@@ -244,20 +242,17 @@ class _ElectricalJobScreenState extends State<ElectricalJobScreen> {
         .where((s) => s.isNotEmpty)
         .map((s) => ' · $s')
         .join();
+    // The SubPage header already shows the module and the job number.
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+      padding: const EdgeInsets.only(bottom: 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Caps('Electrical Module · RRV Electrical Job'),
-          const SizedBox(height: 6),
           Wrap(
             spacing: 8,
             runSpacing: 6,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Text(str(job['job_number']),
-                  style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: Brand.heading)),
               pill(job['status'], jobStatusLabels, jobStatusHex),
               tagPill('${priorityLabel(job['priority'])} priority', priorityHex[normalizePriority(job['priority'])]!),
               if (asBool(job['is_overdue'])) tagPill('Overdue', cRed),
@@ -341,7 +336,7 @@ class _ElectricalJobScreenState extends State<ElectricalJobScreen> {
       Navigator.of(context).pop(true);
     } catch (e) {
       if (mounted) {
-        showSnack(context, ApiClient.describe(e), error: true);
+        showMessage(context, 'Could not delete the job', ApiClient.describe(e), danger: true);
         setState(() => _busy = false);
       }
     }
@@ -399,9 +394,10 @@ class _PhaseTracker extends StatelessWidget {
               padding: const EdgeInsets.only(bottom: 8),
               child: Row(
                 children: [
-                  SizedBox(
-                    width: 150,
+                  Expanded(
+                    flex: 5,
                     child: Text('${phaseLabels[phase]} $done/${list.length}',
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 11.5,
@@ -409,7 +405,8 @@ class _PhaseTracker extends StatelessWidget {
                           color: current ? phaseHex[phase] : Brand.muted,
                         )),
                   ),
-                  Expanded(child: Bar(list.isEmpty ? 0 : done / list.length, color: phaseHex[phase]!)),
+                  const SizedBox(width: 8),
+                  Expanded(flex: 6, child: Bar(list.isEmpty ? 0 : done / list.length, color: phaseHex[phase]!)),
                 ],
               ),
             );
@@ -486,7 +483,7 @@ class _DetailsTab extends StatelessWidget {
           ]),
         if (vis.showSection('detail_remarks')) DetailSection('Remarks', children: [FieldRow('Remarks', job['remarks'])]),
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          padding: const EdgeInsets.only(bottom: 8),
           child: Muted('Created by ${txt(job['created_by_name'])}'
               '${job['created_at'] != null ? ' on ${fmtDateTime(job['created_at'])}' : ''}', size: 12),
         ),

@@ -9,6 +9,7 @@ import '../../ui/format.dart';
 import '../../ui/perms.dart';
 import '../../ui/widgets.dart';
 import 'store_common.dart';
+import 'store_quick_add.dart';
 import 'store_widgets.dart';
 
 export 'store_grn.dart' show GrnTab;
@@ -25,7 +26,7 @@ const _bpoNote =
     "Goods go into stock as soon as a receipt is saved — Free stock, or Quality stock for items that need a quality check — so they can be issued straight away. The GRN against Procurement's PO later settles the receipt; stock is not added a second time.";
 const _bpoFormNote =
     'Goods go into stock as soon as this is saved — Free stock, or Quality stock for items that need a quality check. Rate is optional; the PO rate replaces it when the PO is received.';
-const _docLabel = {'invoice': 'Invoice', 'challan': 'Challan', 'other': 'Other'};
+const _docLabel = {'invoice': 'Invoice', 'challan': 'Challan', 'po': 'PO', 'other': 'Other'};
 
 bool get _bpoCanCreate => can('grn', 'create') && canFeature('grn', 'before_po', 'create');
 
@@ -46,19 +47,19 @@ class _BeforePoTabState extends State<BeforePoTab> {
     if (!(can('grn', 'view') && canFeature('grn', 'before_po', 'view'))) {
       return const EmptyView("You don't have access to Before PO receipts — ask an admin to give you View on Store › GRN.");
     }
-    return Scaffold(
-      floatingActionButton: _bpoCanCreate
-          ? CreateFab(
-              label: 'Before PO receipt',
-              onPressed: () async {
-                final r = await openBeforePoForm(context);
-                if (r != null && context.mounted) {
-                  _list.currentState?.reload();
-                  openScreen(context, BeforePoDetailScreen(receiptId: toInt(r['id'])!));
-                }
-              })
-          : null,
-      body: ApiListView(
+    Future<void> add() async {
+      final r = await openBeforePoForm(context);
+      if (r != null && context.mounted) {
+        _list.currentState?.reload();
+        openScreen(context, BeforePoDetailScreen(receiptId: toInt(r['id'])!));
+      }
+    }
+
+    String docs(Json r) => [
+          if (r['delivery_challan_number'] != null) 'Challan ${r['delivery_challan_number']}',
+          if (r['vendor_invoice_number'] != null) 'Invoice ${r['vendor_invoice_number']}',
+        ].join(' · ');
+    return ApiListView(
         key: _list,
         searchHint: 'Receipt no., vendor, PO, item...',
         load: (page, q) async {
@@ -71,6 +72,7 @@ class _BeforePoTabState extends State<BeforePoTab> {
                 r['receipt_number'],
                 r['vendor_name'],
                 r['po_number'],
+                r['manual_po_number'],
                 r['p2p_number'],
                 r['delivery_challan_number'],
                 r['vendor_invoice_number'],
@@ -80,31 +82,45 @@ class _BeforePoTabState extends State<BeforePoTab> {
         },
         emptyText: _all.isEmpty
             ? 'No Before PO receipts yet. When goods arrive and no PO exists, record them with + Before PO receipt.'
-            : 'No receipt matches the search or the selected count — change the search, or tap the highlighted count again to show all.',
+            : 'No receipt matches the search or the selected count — change the search, or $tapWord the highlighted count again to show all.',
         header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const StorePageHeader('Before PO',
+          StorePageHeader('Before PO',
               subtitle:
-                  'Material that arrived before its purchase order — already in stock. Procurement makes the PO from these receipts.'),
+                  'Material that arrived before its purchase order — already in stock. Procurement makes the PO from these receipts.',
+              actions: [if (_bpoCanCreate) HeaderButton('+ Before PO receipt', onPressed: add)],
+              chips: [
+                for (final s in const ['pending_po', 'po_created', 'closed'])
+                  CountChip(_bpoLabel[s]!, _all.where((r) => r['status'] == s).length,
+                      rightGap: 0, color: _bpoColor[s], selected: _status == s, onTap: () {
+                    setState(() => _status = _status == s ? null : s);
+                    _list.currentState?.reload();
+                  }),
+              ]),
           if (!_bpoCanCreate)
             const Padding(
-                padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+                padding: EdgeInsets.only(bottom: 8),
                 child: Hint('Recording a receipt (it adds stock) needs Create permission on GRN.')),
-          const Padding(padding: EdgeInsets.fromLTRB(16, 0, 16, 4), child: InfoNote(_bpoNote, color: Color(0xFFEA580C))),
-          ChipRow([
-            for (final s in const ['pending_po', 'po_created', 'closed'])
-              CountChip(_bpoLabel[s]!, _all.where((r) => r['status'] == s).length,
-                  color: _bpoColor[s], selected: _status == s, onTap: () {
-                setState(() => _status = _status == s ? null : s);
-                _list.currentState?.reload();
-              }),
-          ]),
+          const Padding(padding: EdgeInsets.only(bottom: 12), child: InfoNote(_bpoNote, color: Color(0xFFEA580C))),
         ]),
+        columns: webNarrow(context)
+            ? null
+            : [
+                WebColumn<Json>('Receipt No.', cell: (r) => txt(r['receipt_number']), width: 140, link: true, sortKey: 'receipt_number'),
+                WebColumn<Json>('Vendor', cell: (r) => txt(r['vendor_name']), flex: 1, minWidth: 170),
+                WebColumn<Json>('Received on', cell: (r) => r['received_date'] == null ? '' : fmtDate(r['received_date']), width: 120),
+                WebColumn<Json>('Items', cell: (r) {
+                  final items = jsonList(r['items']);
+                  return '${items.length} · ${items.take(2).map((i) => i['item_name']).join(', ')}${items.length > 2 ? ' +${items.length - 2} more' : ''}';
+                }, flex: 1, minWidth: 200),
+                WebColumn<Json>('Challan / Invoice', cell: docs, width: 180),
+                WebColumn<Json>('PO', cell: (r) => r['po_number'] ?? r['manual_po_number'] ?? '', width: 130),
+                WebColumn<Json>('Status',
+                    cell: (r) => pill(_bpoLabel[r['status']] ?? humanize(r['status']), _bpoColor[r['status']] ?? cGrey), width: 120),
+              ],
+        onRowTap: (r, reload) => openThen(context, BeforePoDetailScreen(receiptId: toInt(r['id'])!), reload),
         itemBuilder: (ctx, r, reload) {
           final items = jsonList(r['items']);
-          final docs = [
-            if (r['delivery_challan_number'] != null) 'Challan ${r['delivery_challan_number']}',
-            if (r['vendor_invoice_number'] != null) 'Invoice ${r['vendor_invoice_number']}',
-          ].join(' · ');
+          final dc = docs(r);
           return RecordCard(
             code: txt(r['receipt_number']),
             title: txt(r['vendor_name']),
@@ -113,24 +129,32 @@ class _BeforePoTabState extends State<BeforePoTab> {
             trailing: pill(_bpoLabel[r['status']] ?? humanize(r['status']), _bpoColor[r['status']] ?? cGrey),
             meta: [
               ('Received on', fmtDate(r['received_date'])),
-              ('Challan / Invoice', docs.isEmpty ? '—' : docs),
-              ('PO', txt(r['po_number'])),
+              if (dc.isNotEmpty) ('Challan / Invoice', dc),
+              if ((r['po_number'] ?? r['manual_po_number']) != null) ('PO', txt(r['po_number'] ?? r['manual_po_number'])),
             ],
             onTap: () => openThen(ctx, BeforePoDetailScreen(receiptId: toInt(r['id'])!), reload),
           );
         },
-      ),
     );
   }
 }
 
 class _BpoLine {
   int? itemId;
+
+  /// Item type narrowing the item search (optional; not saved).
+  String? itemType;
+
+  /// The item was filled from an earlier bill of this vendor with the same Name on invoice.
+  bool auto = false;
   final invoiceName = TextEditingController();
   final qty = TextEditingController();
   final rate = TextEditingController();
   final remarks = TextEditingController();
 }
+
+/// "Name on invoice" key: spaces collapsed, lower case (portal billNameKey).
+String _billKey(String s) => s.trim().split(RegExp(r'\s+')).where((x) => x.isNotEmpty).join(' ').toLowerCase();
 
 // Item types a Before PO receipt may carry: the "stock" purpose's types;
 // types Store added beyond the standard five stay offered.
@@ -138,16 +162,22 @@ const _standardTypes = ['material', 'service', 'asset', 'consumable', 'tool_equi
 const _stockTypes = ['material', 'consumable', 'tool_equipment'];
 bool _typeFits(Object? t) => !_standardTypes.contains(t ?? '') || _stockTypes.contains(t ?? '');
 
-Future<Json?> openBeforePoForm(BuildContext context) async {
+/// [poNotInList]: opened from Record Goods Receipt › "PO not in list" — the goods
+/// came on a PO made outside the portal (Tally / vendor), so its PO number is required.
+Future<Json?> openBeforePoForm(BuildContext context, {bool poNotInList = false}) async {
   List<Json> vendors, locations;
+  Json meta = const {};
   try {
     vendors = (await Api.list('/store/material-issues/lookups/vendors')).rows
       ..sort((a, b) => '${a['label']}'.compareTo('${b['label']}'));
     await StoreData.items(activeOnly: true);
     locations = (await StoreData.locations()).where((l) => l['is_active'] != false).toList();
+    try {
+      meta = await StoreData.meta();
+    } catch (_) {}
   } catch (e) {
     if (context.mounted) {
-      showSnack(context, 'Could not load the form — close it and open it again. ${ApiClient.describe(e)}', error: true);
+      await showMessage(context, 'Could not load the form', '${ApiClient.describe(e)} Close it and open it again.', danger: true);
     }
     return null;
   }
@@ -159,6 +189,8 @@ Future<Json?> openBeforePoForm(BuildContext context) async {
   final own = isAdmin ? locations : (managed.isNotEmpty ? managed : locations);
   final locked = !isAdmin && own.length == 1 ? own.first : null;
   int? vendor;
+  // A vendor typed by name (not in the list): created in the background on save.
+  String newVendor = '';
   DateTime received = DateTime.now();
   int? loc = toInt(locked?['id']);
   // Tax invoice or delivery challan — only the chosen document's fields show and are saved.
@@ -166,34 +198,153 @@ Future<Json?> openBeforePoForm(BuildContext context) async {
   final challan = TextEditingController(), invoice = TextEditingController(), remarks = TextEditingController();
   DateTime? invoiceDate, challanDate;
   MultipartFile? invoiceFile, challanFile;
+  // PO not in the portal's PO list: number + date as printed on the PO, and its file.
+  final poNumber = TextEditingController();
+  DateTime? poDate;
+  MultipartFile? poFile;
   final lines = <_BpoLine>[_BpoLine()];
   Json? saved;
+  // Names on this vendor's earlier bills → item (Name on invoice remembered per vendor).
+  Map<String, int> billNames = const {};
+  final canAddItem = can('items', 'create');
+  final typeLabels = {for (final t in jsonList(meta['item_types'])) '${t['value']}': txt(t['label'])};
+  final stockTypes = {
+    for (final i in StoreData.itemById.values)
+      if (i['item_type'] != null && _typeFits(i['item_type']) && i['status'] != 'inactive') '${i['item_type']}',
+  }.toList()
+    ..sort((a, b) => (typeLabels[a] ?? a).compareTo(typeLabels[b] ?? b));
+
+  void fillFromBillNames(StateSetter setS) {
+    setS(() {
+      for (final l in lines) {
+        final hit = billNames[_billKey(l.invoiceName.text)];
+        if (l.itemId == null && hit != null && !lines.any((o) => o.itemId == hit)) {
+          l.itemId = hit;
+          l.auto = true;
+        }
+      }
+    });
+  }
+
+  Future<void> loadBillNames(int vendorId, StateSetter setS) async {
+    try {
+      final rows = jsonList(await Api.get('/store/pre-po-receipts/bill-names', query: {'vendor_id': vendorId}));
+      if (vendor != vendorId) return;
+      billNames = {
+        for (final r in rows)
+          if (toInt(r['store_item_id']) != null) '${r['name_key']}': toInt(r['store_item_id'])!,
+      };
+      // Names typed before the vendor was picked: fill the empty items now.
+      fillFromBillNames(setS);
+    } catch (_) {
+      billNames = const {};
+    }
+  }
+
+  // Typing the Name on invoice fills the item when this vendor's earlier bill used the same name.
+  void onInvoiceName(_BpoLine l, StateSetter setS) {
+    final hit = billNames[_billKey(l.invoiceName.text)];
+    final free = hit != null && !lines.any((o) => o != l && o.itemId == hit);
+    if (hit != null && free && (l.itemId == null || l.auto)) {
+      setS(() {
+        l.itemId = hit;
+        l.itemType = null;
+        l.auto = true;
+      });
+    } else if (hit == null && l.auto) {
+      setS(() {
+        l.itemId = null;
+        l.auto = false;
+      });
+    }
+  }
 
   Widget lineBox(int i, StateSetter setS) {
     final l = lines[i];
     final it = l.itemId == null ? null : StoreData.itemById[l.itemId];
     final used = {for (final x in lines) if (x != l && x.itemId != null) x.itemId};
     final tech = it == null ? '' : '${it['specification'] ?? it['description'] ?? '—'}';
+    final type = it?['item_type']?.toString() ?? l.itemType;
     return LineBox(
       key: ObjectKey(l),
       title: 'Line ${i + 1}',
       onRemove: lines.length == 1 ? null : () => setS(() => lines.remove(l)),
       children: [
+        // Type first: it narrows the item search (optional).
+        if (stockTypes.length > 1)
+          AppSelect<String>(
+            label: 'Item type',
+            value: type,
+            options: [for (final t in stockTypes) Option(t, typeLabels[t] ?? humanize(t))],
+            onChanged: (o) => setS(() {
+              l.itemType = o?.value;
+              if (it != null && it['item_type'] != o?.value) l.itemId = null;
+            }),
+          ),
+        AppTextField(
+            label: 'Name on invoice',
+            controller: l.invoiceName,
+            hint: 'As written on the bill',
+            onChanged: (_) => onInvoiceName(l, setS)),
+        if (l.auto && l.itemId != null)
+          const Hint("Filled from this vendor's earlier bill with the same name — change the item if it is wrong.",
+              color: cGreen),
         // One search over every stock item (code, name and technical details).
-        ItemSelect(
-          label: 'Item (Item Master)',
-          activeOnly: true,
-          value: l.itemId,
-          where: (x) => !used.contains(toInt(x['id'])) && _typeFits(x['item_type']),
-          onChanged: (x) => setS(() => l.itemId = toInt(x?['id'])),
-        ),
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(
+            child: ItemSelect(
+              label: 'Item (Item Master)',
+              activeOnly: true,
+              value: l.itemId,
+              where: (x) =>
+                  !used.contains(toInt(x['id'])) &&
+                  _typeFits(x['item_type']) &&
+                  (l.itemType == null || x['item_type'] == l.itemType),
+              onChanged: (x) => setS(() {
+                l.itemId = toInt(x?['id']);
+                l.auto = false;
+              }),
+            ),
+          ),
+          if (canAddItem) ...[
+            const SizedBox(width: 8),
+            SizedBox(
+              height: 48,
+              child: IconButton.outlined(
+                tooltip: 'Item not in the Item Master? Add it here',
+                icon: const Icon(Icons.add_rounded),
+                onPressed: () async {
+                  final made = await openQuickAddItem(context,
+                      allowedTypes: _typeFits,
+                      initialName: l.invoiceName.text,
+                      initialType: l.itemType,
+                      vendorId: vendor);
+                  if (made == null) return;
+                  final id = toInt(made['id']);
+                  if (lines.any((o) => o != l && o.itemId == id)) {
+                    if (context.mounted) {
+                      showMessage(context, 'Item already on this receipt',
+                          'That item is already on another line of this receipt — change the quantity there instead.',
+                          danger: true);
+                    }
+                    return;
+                  }
+                  setS(() {
+                    l.itemId = id;
+                    l.itemType = null;
+                    l.auto = false;
+                  });
+                },
+              ),
+            ),
+          ],
+        ]),
         AppTextField(
             key: ValueKey('tech-${l.itemId}'),
             label: 'Technical details',
             initialValue: tech,
             enabled: false,
             hint: 'Shows after the item is picked'),
-        AppTextField(label: 'Name on invoice', controller: l.invoiceName, hint: 'As written on the bill'),
         AppTextField(
             label: 'Quantity${it?['uom'] != null ? ' (${it!['uom']})' : ''}',
             required: true,
@@ -205,20 +356,61 @@ Future<Json?> openBeforePoForm(BuildContext context) async {
     );
   }
 
+  bool typingVendor = false;
+  final newVendorCtrl = TextEditingController();
   final ok = await showFormSheet(
     context,
-    title: 'Before PO receipt',
+    title: poNotInList ? 'Goods receipt — PO not in list' : 'Before PO receipt',
     saveLabel: 'Save receipt',
     builder: (ctx, setS) => [
-      const Hint('Goods that arrived before their purchase order'),
+      Hint(poNotInList
+          ? 'The PO was made outside the portal (Tally / vendor) — type its number and date.'
+          : 'Goods that arrived before their purchase order'),
       const InfoNote(_bpoFormNote, color: Color(0xFFEA580C)),
       const FormHeading('Receipt'),
-      AppSelect<int>(
-          label: 'Vendor',
-          required: true,
-          value: vendor,
-          options: idLabelOptions(vendors),
-          onChanged: (o) => setS(() => vendor = o?.value)),
+      if (!typingVendor) ...[
+        AppSelect<int>(
+            label: 'Vendor',
+            required: true,
+            value: vendor,
+            options: idLabelOptions(vendors),
+            onChanged: (o) {
+              setS(() {
+                vendor = o?.value;
+                billNames = const {};
+              });
+              if (o != null) loadBillNames(o.value, setS);
+            }),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(
+              onPressed: () => setS(() {
+                    typingVendor = true;
+                    vendor = null;
+                    billNames = const {};
+                  }),
+              child: const Text('Vendor not in the list? Type its name')),
+        ),
+      ] else ...[
+        AppTextField(
+            label: 'New vendor name',
+            required: true,
+            controller: newVendorCtrl,
+            onChanged: (v) => newVendor = v,
+            hint: 'As on the bill'),
+        const Hint(
+            'Not in the vendor list — it is added on save with this name; Procurement fills in GSTIN, address and bank details later.'),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(
+              onPressed: () => setS(() {
+                    typingVendor = false;
+                    newVendor = '';
+                    newVendorCtrl.clear();
+                  }),
+              child: const Text('Pick from the vendor list instead')),
+        ),
+      ],
       DateField(
           label: 'Received on', required: true, value: received, onChanged: (d) => setS(() => received = d ?? received)),
       if (locked != null)
@@ -234,12 +426,31 @@ Future<Json?> openBeforePoForm(BuildContext context) async {
           controller: remarks,
           maxLines: 3,
           hint: 'Condition on arrival, who brought it, why there is no PO yet…'),
+      // PO number / date / file only on "PO not in list" — a Before PO receipt has no PO yet.
+      if (poNotInList) ...[
+        const FormHeading('Purchase Order'),
+        AppTextField(
+            label: 'PO number', required: true, controller: poNumber, hint: 'As printed on the PO', onChanged: (_) => setS(() {})),
+        DateField(label: 'PO date', value: poDate, onChanged: (d) => setS(() => poDate = d)),
+        PillButton(poFile == null ? 'PO file' : 'PO: ${poFile!.filename}',
+            icon: Icons.attach_file_rounded,
+            onPressed: poNumber.text.trim().isEmpty
+                ? null
+                : () async {
+                    final f = await Files.pickFile(
+                        extensions: const ['pdf', 'jpg', 'jpeg', 'png', 'doc', 'docx', 'xls', 'xlsx']);
+                    if (f != null) setS(() => poFile = f);
+                  }),
+        const Hint(
+            "For a PO made in Tally or sent by the vendor, which is not in the portal's PO list. The number is shown on the receipt and can be searched."),
+      ],
       const FormHeading('Vendor Documents'),
-      const Caps('Goods came with'),
-      ChipRow([
-        for (final (v, label) in const [('invoice', 'Tax Invoice'), ('challan', 'Delivery Challan')])
-          CountChip(label, null, selected: docType == v, onTap: () => setS(() => docType = v)),
-      ]),
+      ChoicePills<String>(
+        label: 'Goods came with',
+        options: const [Option('invoice', 'Tax Invoice'), Option('challan', 'Delivery Challan')],
+        value: docType,
+        onChanged: (v) => setS(() => docType = v),
+      ),
       if (docType == 'invoice') ...[
         AppTextField(label: 'Invoice no.', controller: invoice, hint: 'As on the bill'),
         DateField(label: 'Invoice date', value: invoiceDate, onChanged: (d) => setS(() => invoiceDate = d)),
@@ -264,10 +475,15 @@ Future<Json?> openBeforePoForm(BuildContext context) async {
       for (var i = 0; i < lines.length; i++) lineBox(i, setS),
       AddLineButton('Add line', onPressed: () => setS(() => lines.add(_BpoLine()))),
       const Hint(
-          "Search the Item Master item by code, name or technical details, so Procurement's PO carries the same item. An item can be on one line only. Batch- or serial-controlled items cannot be booked here — record those with a GRN after the PO."),
+          "Search the Item Master item by code, name or technical details, so Procurement's PO carries the same item. Type the Name on invoice first: if this vendor's earlier bill used the same name, the item fills by itself. An item can be on one line only. Batch- or serial-controlled items cannot be booked here — record those with a GRN after the PO."),
     ],
     onSave: () async {
-      if (vendor == null) throw 'Pick the vendor the goods came from — Procurement makes the PO to this vendor.';
+      if (vendor == null && newVendor.trim().isEmpty) {
+        throw 'Pick the vendor the goods came from, or type its name with "Vendor not in the list?".';
+      }
+      if (poNotInList && poNumber.text.trim().isEmpty) {
+        throw 'Type the PO number as printed on the purchase order — or, if there is no PO at all, use Before PO instead.';
+      }
       if (locked == null && loc == null) {
         throw own.isNotEmpty
             ? "Pick the store the goods went into — the receipt puts them into that store's stock."
@@ -291,7 +507,9 @@ Future<Json?> openBeforePoForm(BuildContext context) async {
         }
       }
       saved = jsonMap(await Api.post('/store/pre-po-receipts', data: {
-        'vendor_id': vendor,
+        if (vendor != null) 'vendor_id': vendor else 'vendor_name': newVendor.trim(),
+        if (poNotInList) 'manual_po_number': blankToNull(poNumber.text),
+        if (poNotInList && poDate != null) 'manual_po_date': apiDate(poDate!),
         'received_date': apiDate(received),
         'store_location_id': loc,
         'delivery_challan_number': docType == 'challan' ? blankToNull(challan.text) : null,
@@ -315,10 +533,13 @@ Future<Json?> openBeforePoForm(BuildContext context) async {
   if (!ok || saved == null) return null;
   // The chosen document's file goes up after the receipt exists; a failed upload doesn't undo it.
   final notes = <String>[];
-  final file = docType == 'invoice' ? invoiceFile : challanFile;
-  if (file != null) {
+  for (final (file, type) in [
+    (docType == 'invoice' ? invoiceFile : challanFile, docType),
+    (poNotInList && poNumber.text.trim().isNotEmpty ? poFile : null, 'po'),
+  ]) {
+    if (file == null) continue;
     try {
-      await uploadMultipart('/store/pre-po-receipts/${saved!['id']}/attachments', file, fields: {'doc_type': docType});
+      await uploadMultipart('/store/pre-po-receipts/${saved!['id']}/attachments', file, fields: {'doc_type': type});
     } catch (e) {
       notes.add('${file.filename}: ${ApiClient.describe(e)}');
     }
@@ -353,7 +574,7 @@ class _BeforePoDetailScreenState extends State<BeforePoDetailScreen> {
           final base = '/store/pre-po-receipts/${r['id']}';
           String stockText(Json i) => i['receipt_posting'] == 'quality'
               ? 'Quality${i['inspection_lot_number'] != null ? ' — ${i['inspection_lot_number']}' : ''}'
-              : (i['receipt_posting'] == 'free' ? 'Free stock' : '—');
+              : (i['receipt_posting'] == 'free' ? 'Free stock' : '');
           Future<void> attach(String type) async {
             final res = await pickAndUpload(ctx, '$base/attachments', fields: {'doc_type': type});
             if (res != null) setState(() => _v++);
@@ -370,10 +591,8 @@ class _BeforePoDetailScreenState extends State<BeforePoDetailScreen> {
             if (done) setState(() => _v++);
           }
 
-          return SubPage(
-            title: txt(r['receipt_number']),
-            bottom: pending && _bpoCanCreate
-                ? ActionBar([
+          final acts = pending && _bpoCanCreate
+                ? [
                     secondaryAction('Cancel receipt', () async {
                       final reason = await promptDialog(ctx,
                           title: 'Cancel ${txt(r['receipt_number'])}?',
@@ -386,8 +605,12 @@ class _BeforePoDetailScreenState extends State<BeforePoDetailScreen> {
                       final ok = await runAction(ctx, () => Api.post('$base/cancel', data: {'reason': reason}));
                       if (ok) setState(() => _v++);
                     }, color: cRed),
-                  ])
-                : null,
+                  ]
+                : null;
+          return SubPage(
+            title: txt(r['receipt_number']),
+            actions: detailActions(ctx, acts),
+            bottom: phoneActionBar(ctx, acts),
             body: detailList([
               SummaryCard(
                 title: txt(r['receipt_number']),
@@ -399,35 +622,51 @@ class _BeforePoDetailScreenState extends State<BeforePoDetailScreen> {
               ),
               if (r['status'] == 'cancelled' && r['cancel_reason'] != null)
                 Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                    padding: const EdgeInsets.only(bottom: 12),
                     child: InfoNote('Cancelled — ${r['cancel_reason']}', color: cRed)),
               if (pending && !_bpoCanCreate)
                 const Padding(
-                    padding: EdgeInsets.fromLTRB(16, 0, 16, 12), child: Hint('Cancelling needs Create permission on GRN.')),
+                    padding: EdgeInsets.only(bottom: 12), child: Hint('Cancelling needs Create permission on GRN.')),
               DetailSection('Receipt', children: [
                 FieldRow('Vendor', r['vendor_name']),
                 FieldRow('Received on', fmtDate(r['received_date'])),
                 FieldRow('Store location', r['store_location_name']),
                 FieldRow('Delivery challan no.', r['delivery_challan_number']),
                 FieldRow('Vendor invoice no.', r['vendor_invoice_number']),
+                if (r['manual_po_number'] != null)
+                  FieldRow('PO no. (not in portal)',
+                      '${r['manual_po_number']}${r['manual_po_date'] != null ? ' dt. ${fmtDate(r['manual_po_date'])}' : ''}'),
                 FieldRow('Recorded by', r['created_by_name']),
-                FieldRow('Purchase request', r['p2p_number']),
-                FieldRow('Purchase order',
-                    r['po_number'] == null ? null : '${r['po_number']}${r['po_status'] != null ? ' · ${humanize(r['po_status'])}' : ''}'),
+                FieldRow('Purchase request',
+                    r['p2p_number'] == null ? null : RecLink(txt(r['p2p_number']), recPath('/dashboard/p2p', r['p2p_request_id']))),
+                FieldRow(
+                    'Purchase order',
+                    r['po_number'] == null
+                        ? null
+                        : RecLink('${r['po_number']}${r['po_status'] != null ? ' · ${humanize(r['po_status'])}' : ''}',
+                            recPath('/dashboard/p2p/purchase-orders', r['purchase_order_id']))),
                 if (r['remarks'] != null) FieldRow('Remarks', r['remarks']),
               ]),
               DetailSection('Items received (${items.length})', children: [
                 for (final i in items)
                   LineTile(
+                    onTap: itemPath(i['store_item_id']) == null
+                        ? null
+                        : () => openRecordLink(ctx, itemPath(i['store_item_id'])!),
                     title: '${txt(i['item_code'])} — ${txt(i['item_name'])}',
                     trailing: fmtQ(i['quantity'], i['unit']),
                     subtitle: i['invoice_item_name'] != null ? 'On invoice: ${i['invoice_item_name']}' : null,
                     facts: [
-                      if (items.any((x) => x['unit_rate'] != null))
-                        MiniFact('Rate', i['unit_rate'] != null ? fmtMoney(i['unit_rate']) : '—'),
-                      if (posted) MiniFact('Stock', stockText(i)),
+                      if (i['unit_rate'] != null) MiniFact('Rate', fmtMoney(i['unit_rate'])),
+                      if (posted && stockText(i).isNotEmpty) MiniFact('Stock', stockText(i)),
+                      if (posted &&
+                          i['receipt_posting'] == 'quality' &&
+                          i['inspection_lot_id'] != null &&
+                          Perm.can('quality', 'inspection_lots', 'view'))
+                        RecLink('Open quality lot', recPath('/dashboard/quality/lots', i['inspection_lot_id']),
+                            style: const TextStyle(fontSize: 13)),
                       if (posted) MiniFact('Settled by GRN', '${fmtQ(i['settled_qty'] ?? 0)} of ${fmtQ(i['quantity'])}'),
-                      MiniFact('Remarks', txt(i['remarks'])),
+                      if (i['remarks'] != null) MiniFact('Remarks', txt(i['remarks'])),
                     ],
                   ),
               ]),
@@ -484,20 +723,18 @@ class _ReturnsTabState extends State<ReturnsTab> {
   List<Json> _all = const [];
   String? _status;
 
+  Future<void> _new() async {
+    final r = await openReturnForm(context);
+    if (r != null && mounted) {
+      _list.currentState?.reload();
+      openScreen(context, ReturnDetailScreen(returnId: toInt(r['id'])!));
+    }
+  }
+
+  String _status2(Json r) => '${_retLabel[r['status']] ?? humanize(r['status'])}${r['can_act'] == true ? ' · your action' : ''}';
+
   @override
-  Widget build(BuildContext context) => Scaffold(
-        floatingActionButton: can('returns', 'create')
-            ? CreateFab(
-                label: 'New Return',
-                onPressed: () async {
-                  final r = await openReturnForm(context);
-                  if (r != null && context.mounted) {
-                    _list.currentState?.reload();
-                    openScreen(context, ReturnDetailScreen(returnId: toInt(r['id'])!));
-                  }
-                })
-            : null,
-        body: ApiListView(
+  Widget build(BuildContext context) => ApiListView(
           key: _list,
           load: (page, s) async {
             final p = await Api.list('/store/material-returns');
@@ -506,30 +743,43 @@ class _ReturnsTabState extends State<ReturnsTab> {
             return ApiPage(_status == null ? p.rows : p.rows.where((r) => r['status'] == _status).toList());
           },
           emptyText: _status != null
-              ? 'No returns in this status — tap the chip again to show all.'
+              ? 'No returns in this status — $tapWord the chip again to show all.'
               : 'No material returns yet${can('returns', 'create') ? ' — use + New Return when material comes back to a store.' : '.'}',
           header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            const StorePageHeader('Material Returns',
-                subtitle: 'Unused or faulty material coming back into a store; it posts to stock once approved.'),
-            ChipRow([
-              for (final e in _retLabel.entries)
-                CountChip(e.value, _all.where((r) => r['status'] == e.key).length,
-                    color: _retColor[e.key], selected: _status == e.key, onTap: () {
-                  setState(() => _status = _status == e.key ? null : e.key);
-                  _list.currentState?.reload();
-                }),
-            ]),
+            StorePageHeader('Material Returns',
+                subtitle: 'Unused or faulty material coming back into a store; it posts to stock once approved.',
+                actions: [if (can('returns', 'create')) HeaderButton('+ New Return', onPressed: _new)],
+                chips: [
+                  for (final e in _retLabel.entries)
+                    CountChip(e.value, _all.where((r) => r['status'] == e.key).length,
+                        rightGap: 0, color: _retColor[e.key], selected: _status == e.key, onTap: () {
+                      setState(() => _status = _status == e.key ? null : e.key);
+                      _list.currentState?.reload();
+                    }),
+                ]),
           ]),
+          columns: webNarrow(context)
+              ? null
+              : [
+                  WebColumn<Json>('Return #', cell: (r) => txt(r['return_number']), width: 140, link: true, sortKey: 'return_number'),
+                  WebColumn<Json>('Store', cell: (r) => txt(r['location_name']), width: 160),
+                  WebColumn<Json>('Source',
+                      cell: (r) => r['source_issue_number'] ?? r['source_description'] ?? r['source_type_label'] ?? '',
+                      flex: 1,
+                      minWidth: 180),
+                  WebColumn<Json>('Date', cell: (r) => fmtDate(r['return_date']), width: 110),
+                  WebColumn<Json>('Items', cell: (r) => '${jsonList(r['items']).length}', width: 80, numeric: true),
+                  WebColumn<Json>('Status', cell: (r) => pill(_status2(r), _retColor[r['status']] ?? cGrey), width: 200),
+                ],
+          onRowTap: (r, reload) => openThen(context, ReturnDetailScreen(returnId: toInt(r['id'])!), reload),
           itemBuilder: (ctx, r, reload) => RecordCard(
             code: txt(r['return_number']),
             title: txt(r['location_name']),
             subtitle: txt(r['source_issue_number'] ?? r['source_description'] ?? r['source_type_label']),
-            trailing: pill('${_retLabel[r['status']] ?? humanize(r['status'])}${r['can_act'] == true ? ' · your action' : ''}',
-                _retColor[r['status']] ?? cGrey),
+            trailing: pill(_status2(r), _retColor[r['status']] ?? cGrey),
             meta: [('Date', fmtDate(r['return_date'])), ('Items', '${jsonList(r['items']).length}')],
             onTap: () => openThen(ctx, ReturnDetailScreen(returnId: toInt(r['id'])!), reload),
           ),
-        ),
       );
 }
 
@@ -561,7 +811,7 @@ Future<Json?> openReturnForm(BuildContext context) async {
     sources = r[2] as List<Json>;
     conditions = r[3] as List<Json>;
   } catch (e) {
-    if (context.mounted) showSnack(context, "Couldn't load the form data: ${ApiClient.describe(e)}", error: true);
+    if (context.mounted) await showMessage(context, "Couldn't load the form data", ApiClient.describe(e), danger: true);
     return null;
   }
   if (!context.mounted) return null;
@@ -756,15 +1006,17 @@ class _ReturnDetailScreenState extends State<ReturnDetailScreen> {
           final from = r['source_issue_number'] != null
               ? ' against material issue ${r['source_issue_number']}'
               : (r['source_type_label'] != null ? ' from ${'${r['source_type_label']}'.toLowerCase()}' : '');
+          final acts = r['can_act'] == true
+              ? [secondaryAction('Reject', reject, color: cRed), primaryAction('Approve', approve)]
+              : null;
           return SubPage(
             title: txt(r['return_number']),
-            bottom: r['can_act'] == true
-                ? ActionBar([secondaryAction('Reject', reject, color: cRed), primaryAction('Approve', approve)])
-                : null,
+            actions: detailActions(ctx, acts),
+            bottom: phoneActionBar(ctx, acts),
             body: detailList([
               if (r['status'] == 'rejected' && r['rejected_reason'] != null)
                 Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                    padding: const EdgeInsets.only(bottom: 12),
                     child: InfoNote('Rejected — ${r['rejected_reason']}. Nothing was posted to stock.', color: cRed)),
               SummaryCard(
                 title: txt(r['return_number']),
@@ -776,8 +1028,11 @@ class _ReturnDetailScreenState extends State<ReturnDetailScreen> {
               DetailSection('Return', children: [
                 FieldRow('Store', r['location_name']),
                 FieldRow('Source', r['source_type_label'] ?? r['source_type']),
-                FieldRow(r['source_issue_number'] != null ? 'Material Issue' : 'Source Description',
-                    r['source_issue_number'] ?? r['source_description']),
+                FieldRow(
+                    r['source_issue_number'] != null ? 'Material Issue' : 'Source Description',
+                    r['source_issue_number'] != null
+                        ? RecLink(txt(r['source_issue_number']), recPath('/dashboard/store/issues', r['source_issue_id']))
+                        : r['source_description']),
                 FieldRow('Department', r['department_name']),
                 FieldRow('Reason', r['reason']),
                 FieldRow('Remarks', r['remarks']),
@@ -800,13 +1055,14 @@ class _ReturnDetailScreenState extends State<ReturnDetailScreen> {
               DetailSection('Items (${items.length})', children: [
                 for (final l in items)
                   LineTile(
+                    onTap: itemPath(l['item_id']) == null ? null : () => openRecordLink(ctx, itemPath(l['item_id'])!),
                     title: '${txt(l['item_code'])} — ${txt(l['item_name'])}',
                     trailing: fmtQ(l['quantity'], l['uom']),
                     extra: Padding(
                         padding: const EdgeInsets.only(top: 4),
                         child: pill(txt(l['condition_label'] ?? l['condition']), l['condition'] == 'good' ? cGreen : cAmber)),
                     facts: [
-                      MiniFact('Batch', txt(l['batch_number'])),
+                      if (l['batch_number'] != null) MiniFact('Batch', txt(l['batch_number'])),
                       if (l['remarks'] != null) MiniFact('Remarks', txt(l['remarks'])),
                     ],
                   ),

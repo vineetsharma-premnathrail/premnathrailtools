@@ -4,6 +4,7 @@ import '../../api/api.dart';
 import '../../ui/app_frame.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
+import '../../ui/perms.dart';
 import '../../ui/widgets.dart';
 import 'store_common.dart';
 
@@ -66,6 +67,32 @@ Future<void> _delete(BuildContext context, String what, Future<dynamic> Function
   }
 }
 
+/// Settings tab toolbar: the pill above names the page (no second title);
+/// one line of help and the "+ Add …" button on the right.
+class _SettingsBar extends StatelessWidget {
+  const _SettingsBar({this.subtitle, this.actions = const []});
+  final String? subtitle;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    if (subtitle == null && actions.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Wrap(
+        spacing: 12,
+        runSpacing: 8,
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          if (subtitle != null) ConstrainedBox(constraints: const BoxConstraints(maxWidth: 720), child: Hint(subtitle!)),
+          Wrap(spacing: 8, children: actions),
+        ],
+      ),
+    );
+  }
+}
+
 Widget _rowActions(BuildContext context, {VoidCallback? onEdit, VoidCallback? onDelete}) => Row(mainAxisSize: MainAxisSize.min, children: [
       if (onEdit != null) IconButton(tooltip: 'Edit', icon: const Icon(Icons.edit_outlined, size: 20), onPressed: onEdit),
       if (onDelete != null)
@@ -103,23 +130,20 @@ class _ItemTypesState extends State<_ItemTypes> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-        floatingActionButton: can('item_types', 'create') ? CreateFab(label: 'Add Item Type', onPressed: _edit) : null,
-        body: ApiListView(
+  Widget build(BuildContext context) => ApiListView(
           key: _list,
           load: (p, s) => Api.list('/store/item-types'),
           emptyText: 'No item types yet — use + Add Item Type to create the first one.',
-          header: const StorePageHeader('Item Types'),
+          header: _SettingsBar(actions: [if (can('item_types', 'create')) HeaderButton('+ Add Item Type', onPressed: _edit)]),
           itemBuilder: (ctx, t, reload) => RecordCard(
             title: txt(t['label']),
-            meta: [('Code Prefix', txt(t['prefix']))],
+            meta: [if (t['prefix'] != null) ('Code Prefix', txt(t['prefix']))],
             trailing: _rowActions(ctx,
                 onEdit: can('item_types', 'edit') ? () => _edit(t) : null,
                 onDelete: can('item_types', 'delete')
                     ? () => _delete(ctx, 'item type', () => Api.delete('/store/item-types/${Uri.encodeComponent('${t['value']}')}'), reload)
                     : null),
           ),
-        ),
       );
 }
 
@@ -161,23 +185,20 @@ class _UomsState extends State<_Uoms> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-        floatingActionButton: can('uoms', 'create') ? CreateFab(label: 'Add Unit', onPressed: _edit) : null,
-        body: ApiListView(
+  Widget build(BuildContext context) => ApiListView(
           key: _list,
           load: (p, s) => Api.list('/store/uoms'),
           emptyText: 'No units yet — use + Add Unit to create the first one.',
-          header: const StorePageHeader('Units of Measure'),
+          header: _SettingsBar(actions: [if (can('uoms', 'create')) HeaderButton('+ Add Unit', onPressed: _edit)]),
           itemBuilder: (ctx, u, reload) => RecordCard(
             code: txt(u['value']),
-            title: _name(u).isEmpty ? '—' : _name(u),
+            title: _name(u).isEmpty ? txt(u['value']) : _name(u),
             trailing: _rowActions(ctx,
                 onEdit: can('uoms', 'edit') ? () => _edit(u) : null,
                 onDelete: can('uoms', 'delete')
                     ? () => _delete(ctx, 'unit', () => Api.delete('/store/uoms/${Uri.encodeComponent('${u['value']}')}'), reload)
                     : null),
           ),
-        ),
       );
 }
 
@@ -293,9 +314,7 @@ class _CategoriesState extends State<_Categories> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-        floatingActionButton: can('categories', 'create') ? CreateFab(label: 'Add Category', onPressed: _edit) : null,
-        body: ApiListView(
+  Widget build(BuildContext context) => ApiListView(
           key: _list,
           load: (p, s) async {
             final r = await Api.list('/store/categories');
@@ -303,7 +322,7 @@ class _CategoriesState extends State<_Categories> {
             return r;
           },
           emptyText: 'No categories yet — use + Add Category to create the first one.',
-          header: const StorePageHeader('Categories'),
+          header: _SettingsBar(actions: [if (can('categories', 'create')) HeaderButton('+ Add Category', onPressed: _edit)]),
           itemBuilder: (ctx, c, reload) => Padding(
             padding: EdgeInsets.only(left: c['parent_id'] != null ? 16 : 0),
             child: RecordCard(
@@ -311,7 +330,7 @@ class _CategoriesState extends State<_Categories> {
               title: '${c['parent_id'] != null ? '↳ ' : ''}${txt(c['name'])}',
               subtitle: _typeLabel(c['item_type']),
               meta: [
-                ('Parent', txt(c['parent_name'])),
+                if (c['parent_name'] != null) ('Parent', txt(c['parent_name'])),
                 ('Purchase Ledger', c['parent_id'] != null ? 'Same as parent' : txt(c['purchase_gl_account_name'] ?? 'Finance default')),
                 ('Status', c['is_active'] == true ? 'Active' : 'Inactive'),
               ],
@@ -322,7 +341,6 @@ class _CategoriesState extends State<_Categories> {
                       : null),
             ),
           ),
-        ),
       );
 }
 
@@ -345,7 +363,9 @@ class _StoresState extends State<_Stores> {
     } catch (_) {}
     if (!mounted) return;
     final name = TextEditingController(), code = TextEditingController(), type = TextEditingController(), address = TextEditingController();
-    int? branch;
+    final scope = storeViewScope();
+    final ownPlantOnly = Perm.user['role'] != 'admin' && scope != 'organization' && scope != 'multi_plant';
+    int? branch = ownPlantOnly ? toInt(Perm.user['branch_id']) : null;
     final ok = await showFormSheet(
       context,
       title: 'Add Store',
@@ -355,12 +375,21 @@ class _StoresState extends State<_Stores> {
         const FormHeading('Basic Information'),
         AppTextField(label: 'Name', required: true, controller: name, hint: 'Main Store — Plant 1'),
         AppTextField(label: 'Code', required: true, controller: code, hint: 'WH-01'),
+        // Only an admin (or organization-wide Store access) adds a store in another plant — the server refuses it.
         AppSelect<int>(
           label: 'Branch',
           value: branch,
-          options: [for (final b in branches) if (toInt(b['id']) != null) Option(toInt(b['id'])!, txt(b['name']))],
+          options: [
+            for (final b in branches)
+              if (toInt(b['id']) != null && (!ownPlantOnly || toInt(b['id']) == toInt(Perm.user['branch_id'])))
+                Option(toInt(b['id'])!, txt(b['name'])),
+          ],
           onChanged: (o) => setS(() => branch = o?.value),
         ),
+        if (ownPlantOnly)
+          Hint(Perm.user['branch_id'] != null
+              ? "You can add a store only in your own plant — an admin adds stores for other plants and sets each store's manager."
+              : 'Your user has no plant — ask an admin to set it in Organization › Users before adding a store.'),
         AppTextField(label: 'Store Type', controller: type, hint: 'Raw Material, Finished Goods…'),
         const FormHeading('Address'),
         AppTextField(label: 'Address', controller: address, maxLines: 3),
@@ -384,13 +413,11 @@ class _StoresState extends State<_Stores> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-        floatingActionButton: can('warehouses', 'create') ? CreateFab(label: 'Add Store', onPressed: _add) : null,
-        body: ApiListView(
+  Widget build(BuildContext context) => ApiListView(
           key: _list,
           load: (p, s) => Api.list('/store/locations'),
           emptyText: 'No stores yet — use + Add Store to create the first one.',
-          header: const StorePageHeader('Stores'),
+          header: _SettingsBar(actions: [if (can('warehouses', 'create')) HeaderButton('+ Add Store', onPressed: _add)]),
           itemBuilder: (ctx, l, reload) => RecordCard(
             code: txt(l['code']),
             title: txt(l['name']),
@@ -401,7 +428,6 @@ class _StoresState extends State<_Stores> {
                     ? () => _delete(ctx, 'store', () => Api.delete('/store/locations/${l['id']}'), reload)
                     : null),
           ),
-        ),
       );
 }
 
@@ -453,15 +479,11 @@ class _IssueTypesState extends State<_IssueTypes> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-        floatingActionButton: can('issue_types', 'create') ? CreateFab(label: 'Add Issue Type', onPressed: _edit) : null,
-        body: ApiListView(
+  Widget build(BuildContext context) => ApiListView(
           key: _list,
           load: (p, s) async => ApiPage(await docTypes('issue', includeInactive: true)),
           emptyText: 'No issue types yet.',
-          header: const StorePageHeader('Issue Types',
-              subtitle:
-                  'Why material was issued (Production, Maintenance, Project…). Picked on every Material Issue, used for consumption reports.'),
+          header: _SettingsBar(subtitle: 'Why material was issued (Production, Maintenance, Project…). Picked on every Material Issue, used for consumption reports.', actions: [if (can('issue_types', 'create')) HeaderButton('+ Add Issue Type', onPressed: _edit)]),
           itemBuilder: (ctx, t, reload) => Opacity(
             opacity: t['is_active'] == true ? 1 : 0.55,
             child: RecordCard(
@@ -475,7 +497,6 @@ class _IssueTypesState extends State<_IssueTypes> {
                       : null),
             ),
           ),
-        ),
       );
 }
 

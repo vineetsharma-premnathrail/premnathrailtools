@@ -170,7 +170,7 @@ final erpModules = <ErpModule>[
     key: 'hr',
     menuLabel: 'HR & Admin',
     title: 'HR & Administration',
-    description: 'My HR self-service, approvals, employees, lifecycle, leave, attendance, assets, visitors, travel & claims.',
+    description: 'My HR self-service, approvals, employees, lifecycle, leave, attendance, assets, visitors, travel.',
     icon: Icons.badge_outlined,
     color: Color(0xFFDB2777),
     visibleFor: _app('hr'),

@@ -1,9 +1,9 @@
 # API reference: organization
 
-> **GENERATED FILE. Do not edit by hand.** Source: FastAPI route table (`app.main.app.routes`). Generated on 2026-11-28 from commit ff742397 plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: FastAPI route table (`app.main.app.routes`). Generated on 2026-12-07 from commit 3cdd5ead plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
-94 operations. **Access** shows the permission guards found on the route (module, tab, action taken from the guard); `login` means any signed-in user; `none declared` means the guard sits inside the handler.
+103 operations. **Access** shows the permission guards found on the route (module, tab, action taken from the guard); `login` means any signed-in user; `none declared` means the guard sits inside the handler.
 
 | Method | Path | Handler | Summary | Access | Request body | Response |
 |---|---|---|---|---|---|---|
@@ -16,6 +16,7 @@
 | POST | `/api/v1/approvals/requests/{request_id}/cancel` | `cancel_request` |  | login | CancelPayload |  |
 | POST | `/api/v1/approvals/requests/{request_id}/decide` | `decide_request` |  | login | DecisionPayload |  |
 | POST | `/api/v1/approvals/requests/{request_id}/steps/{step_id}/reassign` | `reassign_request_step` | Admin hands one open approval step to another person; the admin never decides it. | login | ReassignPayload |  |
+| GET | `/api/v1/approvals/returned` | `returned_to_me` | My requests returned for changes and not yet submitted again (dashboard › Needs your acti… | login |  |  |
 | GET | `/api/v1/approvals/types` | `approval_types` | Document types that go through approval (labels only) — for delegation pickers. | login |  |  |
 | GET | `/api/v1/desktop-app` | `info` |  | login |  |  |
 | POST | `/api/v1/desktop-app/complete` | `complete` |  | _admin; login | UploadComplete |  |
@@ -67,6 +68,14 @@
 | PATCH | `/api/v1/organization/company/financial-years/{fy_id}` | `update_financial_year` |  | require_feature_action(module=organization, tab=info, feature=financial_years, action=edit); login | CompanyFinancialYearUpdate | CompanyFinancialYearResponse |
 | GET | `/api/v1/organization/company/partners` | `list_partners` |  | require_feature_action(module=organization, tab=info, feature=partners, action=view); login |  |  |
 | PUT | `/api/v1/organization/company/partners` | `set_partners` |  | require_feature_action(module=organization, tab=info, feature=partners, action=edit); login | PartnersUpdate |  |
+| PUT | `/api/v1/organization/company/partners/hierarchy` | `set_director_hierarchy` |  | require_feature_action(module=organization, tab=info, feature=partners, action=edit); login | DirectorHierarchyUpdate |  |
+| DELETE | `/api/v1/organization/company/partners/{user_id}/signature` | `delete_partner_signature` |  | require_feature_action(module=organization, tab=info, feature=partners, action=edit); login |  |  |
+| GET | `/api/v1/organization/company/partners/{user_id}/signature` | `get_partner_signature` |  | require_feature_action(module=organization, tab=info, feature=partners, action=view); login |  |  |
+| PUT | `/api/v1/organization/company/partners/{user_id}/signature` | `set_partner_signature` |  | require_feature_action(module=organization, tab=info, feature=partners, action=edit); login | UploadFile |  |
+| DELETE | `/api/v1/organization/company/stamp` | `delete_company_stamp` |  | require_feature_action(module=organization, tab=info, feature=partners, action=edit); login |  |  |
+| GET | `/api/v1/organization/company/stamp` | `get_company_stamp` | The stamp image (PNG, transparent background) for the preview next to 'Upload stamp'. Onl… | require_feature_action(module=organization, tab=info, feature=partners, action=edit); login |  |  |
+| PUT | `/api/v1/organization/company/stamp` | `set_company_stamp` | Upload or replace the company stamp (PNG or JPG up to 2 MB; the white background is made … | require_feature_action(module=organization, tab=info, feature=partners, action=edit); login | UploadFile |  |
+| GET | `/api/v1/organization/company/stamp/info` | `get_company_stamp_info` | {has_stamp, width_px, height_px, original_filename, uploaded_at, uploaded_by_name} - no i… | require_feature_action(module=organization, tab=info, feature=partners, action=view); login |  |  |
 | GET | `/api/v1/organization/cost-centers` | `list_cost_centers` |  | _cost_center_reader; login |  | list |
 | POST | `/api/v1/organization/cost-centers` | `create_cost_center` |  | require_tab_action(module=organization, subtab=branches, action=edit); login | CostCenterCreate | CostCenterResponse |
 | DELETE | `/api/v1/organization/cost-centers/{cost_center_id}` | `delete_cost_center` |  | require_tab_action(module=organization, subtab=branches, action=edit); login |  |  |

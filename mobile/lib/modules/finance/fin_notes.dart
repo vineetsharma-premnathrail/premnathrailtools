@@ -6,6 +6,8 @@ import '../../ui/app_frame.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/perms.dart';
+import '../../ui/web_controls.dart' show FilterButton;
+import '../../ui/web_kit.dart' show AutoGrid;
 import '../../ui/widgets.dart';
 import 'fin_common.dart';
 
@@ -113,7 +115,7 @@ class SettlementsSection extends StatelessWidget {
           final rows = asRows(s.data);
           if (rows.isEmpty) children.add(Text(emptyText, style: const TextStyle(color: Brand.muted)));
           for (final r in rows) {
-            children.add(AmountRow('${fmtDate(r['allocation_date'])} · ${sourceLabel(r)} ${r['source_number'] ?? ''}', inr(r['amount'])));
+            children.add(AmountRow('${dmy(r['allocation_date'])} · ${sourceLabel(r)} ${r['source_number'] ?? ''}', inr(r['amount'])));
           }
         }
         return DetailSection(title, children: children);
@@ -151,60 +153,75 @@ class _NotesTabState extends State<NotesTab> {
   late final _k = _NoteKind(widget.noteType);
   String? _status;
 
+  // Portal list: "+ Raise debit note" right-aligned above a table (Note no.,
+  // Date, Party, Against, Reason, amounts in (₹), Status). The status filter
+  // sits behind the one Filter button.
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      floatingActionButton: finCan(_k.tab, 'create')
-          ? CreateFab(
-              label: _k.debit ? 'Raise debit note' : 'Issue credit note',
-              onPressed: () async {
-                if (await showNoteForm(context, widget.noteType)) _list.currentState?.reload();
-              })
-          : null,
-      body: ApiListView(
+    final canCreate = finCan(_k.tab, 'create');
+    return finListWithBar(
+      leading: [
+        FilterButton(
+          active: _status == null ? 0 : 1,
+          onClear: () => setState(() {
+            _status = null;
+            _list.currentState?.reload();
+          }),
+          builder: (ctx, setS) => [
+            AppSelect<String>(
+              label: 'Status',
+              value: _status,
+              options: [for (final e in _k.statusLabels.entries) Option(e.key, e.value)],
+              onChanged: (o) {
+                setState(() {
+                  _status = o?.value;
+                  _list.currentState?.reload();
+                });
+                setS(() {});
+              },
+            ),
+          ],
+        ),
+      ],
+      actions: [
+        if (canCreate)
+          HeaderButton(_k.debit ? '+ Raise debit note' : '+ Issue credit note', onPressed: () async {
+            if (await showNoteForm(context, widget.noteType)) _list.currentState?.reload();
+          }),
+      ],
+      child: ApiListView(
         key: _list,
         load: (p, s) async {
           final rows = sortByCode(asRows(await Api.get('/accounts/notes', query: {'note_type': widget.noteType})), 'note_number');
           return ApiPage(_status == null ? rows : rows.where((r) => r['status'] == _status).toList());
         },
-        header: ChipRow([
-          for (final e in _k.statusLabels.entries)
-            CountChip(e.value, null,
-                selected: _status == e.key,
-                color: kDocStatusHex[e.key],
-                onTap: () => setState(() {
-                      _status = _status == e.key ? null : e.key;
-                      _list.currentState?.reload();
-                    })),
-        ]),
         emptyText: _k.debit
             ? 'No debit notes yet — use + Raise debit note for a purchase return, rate difference or discount.'
             : 'No credit notes yet — use + Issue credit note for a return, rate difference or discount.',
-        itemBuilder: (ctx, n, reload) => RecordCard(
-          code: isDraftNumber(n['note_number']) ? 'Draft' : '${n['note_number']}',
-          title: txt(n['party_name']),
-          subtitle: n['original_invoice_number'] == null ? null : 'Against ${n['original_invoice_number']}',
-          trailing: Padding(
-            padding: const EdgeInsets.only(left: 8),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-              FinStatusPill(n['status'], labels: _k.statusLabels, colors: kDocStatusHex),
-              if (n['status'] == 'pending') ApprovalBadge(status: n['approval_status'] as String?, stage: n['approval_stage'] as String?),
-            ]),
-          ),
-          meta: [
-            ('Date', fmtDate(n['note_date'])),
-            ('Reason', kNoteReasonLabels['${n['reason']}'] ?? '${n['reason']}'),
-            ('Taxable', inr(n['taxable_amount'])),
-            ('GST', inr(n['gst_amount'])),
-            ('Total', inr(n['total_amount'])),
-            ('Unadjusted', inr(n['unadjusted_amount'])),
-          ],
-          onTap: () async {
-            await Navigator.of(ctx).push(MaterialPageRoute(builder: (_) => NoteScreen(noteId: toInt(n['id'])!, noteType: widget.noteType)));
-            reload();
-          },
-        ),
+        columns: [
+          WebColumn<Json>('Note no.',
+              cell: (n) => isDraftNumber(n['note_number']) ? 'Draft' : '${n['note_number']}', width: 150, link: true, sortKey: 'note_number'),
+          WebColumn<Json>('Date', cell: (n) => dmy(n['note_date']), width: 110),
+          WebColumn<Json>(_k.debit ? 'Vendor' : 'Customer', cell: (n) => n['party_name'], minWidth: 180, flex: 2),
+          WebColumn<Json>(_k.debit ? 'Against bill' : 'Against invoice', cell: (n) => n['original_invoice_number'], width: 150),
+          WebColumn<Json>('Reason', cell: (n) => kNoteReasonLabels['${n['reason']}'] ?? n['reason'], width: 150),
+          WebColumn<Json>('Taxable (₹)', cell: (n) => amt(n['taxable_amount']), numeric: true, width: 120),
+          WebColumn<Json>('GST (₹)', cell: (n) => amt(n['gst_amount']), numeric: true, width: 110),
+          WebColumn<Json>('Total (₹)', cell: (n) => amt(n['total_amount']), numeric: true, width: 120),
+          WebColumn<Json>('Unadjusted (₹)', cell: (n) => amt(n['unadjusted_amount']), numeric: true, width: 130),
+          WebColumn<Json>('Status',
+              cell: (n) => Wrap(spacing: 4, runSpacing: 4, children: [
+                    FinStatusPill(n['status'], labels: _k.statusLabels, colors: kDocStatusHex),
+                    if (n['status'] == 'pending')
+                      ApprovalBadge(status: n['approval_status'] as String?, stage: n['approval_stage'] as String?),
+                  ]),
+              width: 200),
+        ],
+        onRowTap: (n, reload) async {
+          await Navigator.of(context)
+              .push(MaterialPageRoute(builder: (_) => NoteScreen(noteId: toInt(n['id'])!, noteType: widget.noteType)));
+          reload();
+        },
       ),
     );
   }
@@ -252,10 +269,10 @@ class _NoteScreenState extends State<NoteScreen> {
         ];
         return SubPage(
           title: isDraftNumber(n['note_number']) ? 'Draft ${_k.word}' : '${n['note_number']}',
-          bottom: actions.isEmpty ? null : ActionBar(actions),
-          body: ListView(padding: const EdgeInsets.only(top: 12, bottom: 24), children: [
+          actions: actions,
+          body: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              padding: const EdgeInsets.only(bottom: 12),
               child: Wrap(spacing: 8, runSpacing: 6, children: [
                 FinStatusPill(n['status'], labels: _k.statusLabels, colors: kDocStatusHex),
                 if (pending) ApprovalBadge(status: n['approval_status'] as String?, stage: n['approval_stage'] as String?),
@@ -264,13 +281,13 @@ class _NoteScreenState extends State<NoteScreen> {
             if (pending && isMaker)
               const InfoBanner('You raised this note, so a different finance user must post it (maker-checker).'),
             if (pending) ApprovalPanel(entityType: 'accounts_party_note', entityId: toInt(n['id'])!, onChanged: reload),
+            AutoGrid(minWidth: (_) => 420, children: [
             DetailSection(_k.cap, children: [
               FieldRow(_k.debit ? 'Vendor' : 'Customer', n['party_name']),
               FieldRow(_k.debit ? 'Against bill' : 'Against invoice', n['original_invoice_number']),
-              FieldRow('Date', fmtDate(n['note_date'])),
+              FieldRow('Date', dmy(n['note_date'])),
               FieldRow('Reason', kNoteReasonLabels['${n['reason']}'] ?? n['reason']),
             ]),
-            TaxLinesView(lines: listOf(n['lines']), interstate: n['is_interstate'] == true),
             DetailSection('Tax', children: [
               FieldRow(_k.debit ? 'Vendor GSTIN' : 'Customer GSTIN', n['party_gstin']),
               FieldRow('Place of supply', n['place_of_supply_state_code']),
@@ -281,6 +298,9 @@ class _NoteScreenState extends State<NoteScreen> {
               AmountRow('Total', inr(n['total_amount']), bold: true),
               AmountRow('Unadjusted', inr(n['unadjusted_amount'])),
             ]),
+            ]),
+            const SizedBox(height: 12),
+            TaxLinesView(lines: listOf(n['lines']), interstate: n['is_interstate'] == true),
             DetailSection('Record', children: [
               FieldRow('Narration', n['narration']),
               FieldRow('Raised by', n['created_by_name']),
@@ -303,7 +323,9 @@ Future<bool> showNoteForm(BuildContext context, String noteType) async {
     setup = await FinSetup.load();
     docs = asRows(await Api.get(k.debit ? '/accounts/vendor-invoices' : '/accounts/ar-transactions', query: {'status': 'posted'}));
   } catch (e) {
-    if (context.mounted) showSnack(context, ApiClient.describe(e), error: true);
+    if (context.mounted) {
+      showMessage(context, 'Could not open the ${k.word} form', ApiClient.describe(e), danger: true);
+    }
     return false;
   }
   int? docId;
@@ -317,6 +339,7 @@ Future<bool> showNoteForm(BuildContext context, String noteType) async {
   final lines = [TaxLine()];
   final proof = <PickedProof>[];
   String warning = '';
+  String? vendorError;
   Json? doc() {
     for (final d in docs) {
       if (toInt(d['id']) == docId) return d;
@@ -364,7 +387,7 @@ Future<bool> showNoteForm(BuildContext context, String noteType) async {
               tone: Tone.warning),
         if (pastDeadline)
           InfoBanner(
-              'This note is dated after ${fmtDate(deadline)}, so GST on invoice ${d?['invoice_number']} can no longer be reduced — set the GST rate to 0% on every line (a financial credit note).',
+              'This note is dated after ${dmy(deadline)}, so GST on invoice ${d?['invoice_number']} can no longer be reduced — set the GST rate to 0% on every line (a financial credit note).',
               tone: Tone.warning),
         const Caps('Against'),
         AppSelect<int>(
@@ -376,7 +399,7 @@ Future<bool> showNoteForm(BuildContext context, String noteType) async {
               Option(
                 toInt(b['id'])!,
                 '${b['invoice_number']} — ${k.debit ? b['vendor_name'] ?? '' : b['customer_name'] ?? ''}',
-                subtitle: '${fmtDate(b['invoice_date'])} · ${inr(k.debit ? b['invoice_total'] : b['total_amount'])}',
+                subtitle: '${dmy(b['invoice_date'])} · ${inr(k.debit ? b['invoice_total'] : b['total_amount'])}',
               ),
           ],
           onChanged: (o) => setS(() => docId = o?.value),
@@ -384,15 +407,14 @@ Future<bool> showNoteForm(BuildContext context, String noteType) async {
         if (d != null)
           Align(
             alignment: Alignment.centerLeft,
-            child: TextButton(
-              onPressed: () => setS(() {
-                lines
-                  ..clear()
-                  ..addAll(listOf(d['lines']).map(TaxLine.fromJson));
-                if (lines.isEmpty) lines.add(TaxLine());
-              }),
-              child: Text('Copy lines from invoice ${d['invoice_number']}'),
-            ),
+            child: WebButton('Copy lines from invoice ${d['invoice_number']}',
+                small: true,
+                onPressed: () => setS(() {
+                      lines
+                        ..clear()
+                        ..addAll(listOf(d['lines']).map(TaxLine.fromJson));
+                      if (lines.isEmpty) lines.add(TaxLine());
+                    })),
           ),
         if (k.debit && docId == null)
           AppSelect<int>(
@@ -406,6 +428,7 @@ Future<bool> showNoteForm(BuildContext context, String noteType) async {
                 vendorId = o?.value;
                 vendorLabel = o?.label;
                 vendor = null;
+                vendorError = null;
               });
               if (o != null) {
                 try {
@@ -413,10 +436,15 @@ Future<bool> showNoteForm(BuildContext context, String noteType) async {
                   for (final r in rows) {
                     if (toInt(r['id']) == o.value) setS(() => vendor = r);
                   }
-                } catch (_) {}
+                } catch (e) {
+                  // Still saveable; the server works out CGST/SGST vs IGST.
+                  setS(() => vendorError =
+                      'Could not load the vendor\'s GST state, so the tax split preview is not shown: ${ApiClient.describe(e)}');
+                }
               }
             },
           ),
+        if (vendorError != null) ErrorBanner(vendorError!),
         const Caps('Note'),
         DateField(label: 'Note date', required: true, value: noteDate, onChanged: (v) => setS(() => noteDate = v ?? noteDate)),
         AppSelect<String>(
@@ -471,6 +499,12 @@ Future<bool> showNoteForm(BuildContext context, String noteType) async {
       warning = [proofWarning, submitWarning].where((s) => s.isNotEmpty).join(' ');
     },
   );
-  if (saved && context.mounted) showSnack(context, warning.isEmpty ? '${k.cap} saved.' : warning, error: warning.isNotEmpty);
+  if (saved && context.mounted) {
+    if (warning.isEmpty) {
+      showSnack(context, '${k.cap} saved.');
+    } else {
+      showMessage(context, '${k.cap} saved as a draft', warning, danger: true);
+    }
+  }
   return saved;
 }

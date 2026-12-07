@@ -89,10 +89,10 @@ class _MaintenanceSettingsScreenState extends State<MaintenanceSettingsScreen> {
         else if (type == 'multi_select')
           Wrap(spacing: 6, runSpacing: 6, children: [
             for (final o in _opts(spec))
-              FilterChip(
-                label: Text(o.label),
+              TogglePill(
+                text: o.label,
                 selected: multi.contains(o.value),
-                onSelected: (on) => setS(() => on ? multi.add(o.value) : multi.remove(o.value)),
+                onTap: () => setS(() => multi.contains(o.value) ? multi.remove(o.value) : multi.add(o.value)),
               ),
           ])
         else
@@ -196,7 +196,6 @@ class _MaintenanceSettingsScreenState extends State<MaintenanceSettingsScreen> {
     return ListView(
       padding: const EdgeInsets.only(bottom: 24),
       children: [
-        const MtHeader('Maintenance settings', caps: 'Maintenance Module'),
         if (!canEdit && str(p['editors_note']).isNotEmpty) NoteBanner(str(p['editors_note']), color: kBlue),
         if (_notice != null) NoteBanner(_notice!, color: kGreen),
         for (final g in groups)
@@ -219,7 +218,7 @@ class _MaintenanceSettingsScreenState extends State<MaintenanceSettingsScreen> {
                     trailing: [
                       if (editable) const Icon(Icons.edit_outlined, size: 18, color: Brand.muted),
                       if (canEdit && isDefault[s['key']] == false && s['locked'] != true)
-                        TextButton(onPressed: () => _reset(s), child: const Text('Reset')),
+                        WebButton('Reset', kind: WebButtonKind.ghost, small: true, onPressed: () => _reset(s)),
                     ],
                     onTap: editable ? () => _edit(s) : null,
                   );

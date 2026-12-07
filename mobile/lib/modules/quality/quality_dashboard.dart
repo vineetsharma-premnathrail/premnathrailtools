@@ -1,75 +1,39 @@
 import 'package:flutter/material.dart';
 
+import '../../ui/web_kit.dart' show AutoGrid, GlassBox;
+
 import '../../api/api.dart';
 import '../../theme.dart';
 import '../../ui/app_frame.dart';
 import '../../ui/perms.dart';
 import '../../ui/widgets.dart';
-import 'quality_capa.dart';
 import 'quality_common.dart';
-import 'quality_complaints.dart';
-import 'quality_first_articles.dart';
-import 'quality_in_process.dart';
-import 'quality_inspection_calls.dart';
 import 'quality_lots.dart';
-import 'quality_ncr.dart';
-import 'quality_supplier.dart';
 
 enum _Tone { bad, warn, neutral }
 
 class _Kpi {
-  const _Kpi(this.key, this.label, this.tone, {this.target, this.pct = false});
+  const _Kpi(this.key, this.label, this.tone, this.view, {this.pct = false});
   final String key;
   final String label;
   final _Tone tone;
-  final String? target;
+
+  /// The Incoming Inspection list filter the card opens (portal ?view=).
+  final String view;
   final bool pct;
 }
 
+// Live cards only (incoming inspection), the same six as the portal's
+// quality/page.tsx. Cards for NCR, CAPA, complaints, gates, first articles,
+// calls and vendors return when those parts of Quality go live.
 const _cards = [
-  _Kpi('lots_waiting', 'Lots waiting', _Tone.neutral, target: 'my_inspections'),
-  _Kpi('lots_overdue', 'Lots waiting too long', _Tone.bad, target: 'inspection_lots'),
-  _Kpi('open_ncrs', 'Open NCRs', _Tone.warn, target: 'ncr'),
-  _Kpi('critical_ncrs', 'Critical NCRs', _Tone.bad, target: 'ncr'),
-  _Kpi('major_ncrs', 'Major NCRs', _Tone.warn, target: 'ncr'),
-  _Kpi('minor_ncrs', 'Minor NCRs', _Tone.neutral, target: 'ncr'),
-  _Kpi('ncrs_awaiting_approval', 'Dispositions awaiting approval', _Tone.warn, target: 'ncr'),
-  _Kpi('month_rejection_rate', 'Rejection rate (this month)', _Tone.neutral, pct: true),
-  _Kpi('open_capas', 'Open CAPAs', _Tone.warn, target: 'capa'),
-  _Kpi('overdue_capas', 'Overdue CAPAs', _Tone.bad, target: 'capa'),
-  _Kpi('open_complaints', 'Open Complaints', _Tone.warn, target: 'complaints'),
-  _Kpi('gate_inspections_pending', 'In-process gates pending', _Tone.neutral, target: 'in_process_inspection'),
-  _Kpi('open_first_articles', 'First articles open', _Tone.warn, target: 'first_article'),
-  _Kpi('inspection_calls_next_7_days', 'Inspection calls (7 days)', _Tone.neutral, target: 'inspection_calls'),
-  _Kpi('vendors_on_watch', 'Vendors on watch', _Tone.warn, target: 'supplier_quality'),
-  _Kpi('vendors_blocked', 'Vendors blocked', _Tone.bad, target: 'supplier_quality'),
-  _Kpi('vendor_blocks_pending', 'Vendor blocks awaiting Partner', _Tone.warn, target: 'supplier_quality'),
+  _Kpi('lots_waiting', 'Lots waiting', _Tone.neutral, 'waiting'),
+  _Kpi('lots_in_inspection', 'In inspection', _Tone.neutral, 'in_inspection'),
+  _Kpi('lots_overdue', 'Lots waiting too long', _Tone.bad, 'overdue'),
+  _Kpi('month_lots_decided', 'Decided this month', _Tone.neutral, 'decided_month'),
+  _Kpi('month_rejected_qty', 'Rejected qty (this month)', _Tone.warn, 'rejected_month'),
+  _Kpi('month_rejection_rate', 'Rejection rate (this month)', _Tone.neutral, 'rejected_month', pct: true),
 ];
-
-/// Opens the tab a KPI card points at (portal: router.push(card.href)).
-Widget? _targetScreen(String key) {
-  switch (key) {
-    case 'my_inspections':
-      return const LotsTab(mine: true);
-    case 'inspection_lots':
-      return const LotsTab();
-    case 'ncr':
-      return const NcrTab();
-    case 'capa':
-      return const CapaTab();
-    case 'complaints':
-      return const ComplaintsTab();
-    case 'in_process_inspection':
-      return const InProcessTab();
-    case 'first_article':
-      return const FirstArticlesTab();
-    case 'inspection_calls':
-      return const InspectionCallsTab();
-    case 'supplier_quality':
-      return const SupplierQualityTab();
-  }
-  return null;
-}
 
 /// Quality dashboard (portal quality/page.tsx).
 class QualityDashboardTab extends StatelessWidget {
@@ -80,7 +44,8 @@ class QualityDashboardTab extends StatelessWidget {
     final see = Perm.can('quality', 'dashboard', 'view');
     final dept = str(Perm.user['department']);
     final header = PageHeader('Quality',
-        subtitle: '${dept.isNotEmpty ? '$dept — ' : ''}Inspection lots, NCRs and their dispositions, CAPA, complaints and supplier quality.');
+        eyebrow: 'Quality Module',
+        subtitle: '${dept.isNotEmpty ? '$dept — ' : ''}Incoming inspection of purchased items: lots waiting, in inspection and decided.');
     if (!see) {
       return ListView(children: [
         header,
@@ -97,17 +62,11 @@ class QualityDashboardTab extends StatelessWidget {
         padding: const EdgeInsets.only(bottom: 24),
         children: [
           header,
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: GridView.count(
-              crossAxisCount: 2,
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              mainAxisSpacing: 10,
-              crossAxisSpacing: 10,
-              childAspectRatio: 1.45,
-              children: [for (final c in _cards) _card(ctx, c, kpis[c.key])],
-            ),
+          AutoGrid(
+            // Portal grid auto-fill minmax(180px, 1fr), gap 14.
+            minWidth: (_) => 180,
+            gap: 14,
+            children: [for (final c in _cards) _card(ctx, c, kpis[c.key])],
           ),
         ],
       ),
@@ -118,28 +77,33 @@ class QualityDashboardTab extends StatelessWidget {
     final (bg, border, fg) = switch (c.tone) {
       _Tone.bad => (Brand.danger.withValues(alpha: 0.08), Brand.danger.withValues(alpha: 0.2), Brand.danger),
       _Tone.warn => (Brand.warning.withValues(alpha: 0.08), Brand.warning.withValues(alpha: 0.2), const Color(0xFFD97706)),
-      _Tone.neutral => (Colors.white, Brand.border, Brand.heading),
+      _Tone.neutral => (Web.glassCard, Web.glassBorder, Brand.heading),
     };
-    final target = c.target == null || !qualityTabVisible(c.target!) ? null : _targetScreen(c.target!);
-    return Material(
+    // Every card opens the Incoming Inspection list already filtered (portal lots?view=).
+    final canOpen = qualityTabVisible('inspection_lots');
+    final body = GlassBox(
+      radius: 18,
       color: bg,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: border)),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: target == null ? null : () => openScreen(context, SubPage(title: c.label, body: target)),
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Caps(c.label),
-              Text(value == null ? '—' : (c.pct ? '$value%' : '$value'),
-                  style: TextStyle(fontSize: 26, fontWeight: FontWeight.w700, color: fg)),
-            ],
-          ),
-        ),
+      borderColor: border,
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(c.label.toUpperCase(),
+              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, letterSpacing: .44, color: Brand.muted)),
+          const SizedBox(height: 8),
+          Text(value == null ? '—' : (c.pct ? '$value%' : '$value'),
+              style: TextStyle(fontSize: 28, fontWeight: FontWeight.w700, color: fg)),
+        ],
       ),
+    );
+    if (!canOpen) return body;
+    return WebTap(
+      radius: 18,
+      tooltip: 'Show these lots',
+      onTap: () => openScreen(context, SubPage(title: 'Incoming Inspection', body: LotsTab(initialView: c.view, embedded: true))),
+      builder: (_, _) => body,
     );
   }
 }

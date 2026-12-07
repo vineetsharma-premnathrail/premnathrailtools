@@ -930,6 +930,7 @@ def _carry_over_returned(db: Session, req: ApprovalRequest, tt: TransactionType)
     who = back.decided_by.name if back.decided_by else (back.approver.name if back.approver else "the approver")
     mine = [s for s in req.steps if s.sequence == rseq and s.approver_id in (back.approver_id, back.decided_by_id)]
     if mine:
+        _pin(req, rseq)
         for s in req.steps:
             if s.sequence == rseq and s not in mine and s.status == "waiting":
                 s.status = "skipped"
@@ -1127,6 +1128,7 @@ def reassign_pending(db: Session, from_user_id: int, to_user_id: int, actor: Use
     for step in steps:
         step.approver_id = to_user_id
         req = step.request
+        _pin(req, step.sequence)
         _audit(db, req, actor, "approval_reassigned",
                f"{actor.name} moved the '{step.stage_name}' approval of {req.reference or req.title} to user #{to_user_id}"
                + (f" ({reason})" if reason else ""))
@@ -1195,6 +1197,7 @@ def reassign_step(db: Session, request_id: int, step_id: int, to_user_id: int, a
                                                     "Role & Permissions first, or pick someone who has it.")
     old_name = step.approver.name if step.approver else "nobody"
     step.approver_id = target.id
+    _pin(req, step.sequence)
     _audit(db, req, actor, "approval_reassigned",
            f"{actor.name} (admin) moved the '{step.stage_name}' approval of {req.reference or req.title} "
            f"from {old_name} to {target.name}: {reason}")
@@ -1206,6 +1209,219 @@ def reassign_step(db: Session, request_id: int, step_id: int, to_user_id: int, a
     db.flush()
     db.refresh(step)
     return req
+
+
+# ── Live approvers (owner, 2026-12-07) ───────────────────────────────────
+# An open stage always follows the CURRENT setup: who holds the role / permission / flag, the department or plant
+# head, the reporting manager, active users. Removed people drop off every waiting approval, added people join it
+# (and are notified when the stage is already open). Decided stages never change. A stage an admin reassigned by
+# hand, or one sent back to the person who returned it, is pinned and left alone. People named on the workflow
+# itself (specific users) keep their place unless deactivated; workflow edits apply to new submissions only.
+
+def _pin(req: ApprovalRequest, sequence: int) -> None:
+    ctx = dict(req.context or {})
+    pins = set(ctx.get("_pinned_seqs") or [])
+    if sequence not in pins:
+        ctx["_pinned_seqs"] = sorted(pins | {sequence})
+        req.context = ctx
+
+
+def refresh_open_approvers(db: Session, actor: User | None = None, *, request_ids: list[int] | None = None,
+                           why: str = "the approver setup changed") -> int:
+    """Re-resolve the approvers of every open stage of pending requests. Returns how many requests changed.
+    Flushes nothing itself; the caller's transaction (or the save hook) commits it."""
+    q = db.query(ApprovalRequest).options(selectinload(ApprovalRequest.steps)).filter(ApprovalRequest.status == "pending")
+    if request_ids:
+        q = q.filter(ApprovalRequest.id.in_(request_ids))
+    reqs = q.all()
+    if not reqs:
+        return 0
+    wfs: dict[str, ApprovalWorkflow] = {}
+    users: dict[int, User] = {}
+    names: dict[int, str] = {}
+    changed = 0
+
+    def name(uid: int) -> str:
+        if uid not in names:
+            u = db.get(User, uid)
+            names[uid] = (u.name if u else None) or f"user #{uid}"
+        return names[uid]
+
+    for req in reqs:
+        if req.workflow_key not in wfs:
+            wfs[req.workflow_key] = ensure_workflow(db, req.workflow_key)
+        wf = wfs[req.workflow_key]
+        if not wf.is_active:
+            continue
+        ctx = req.context or {}
+        requester = db.get(User, req.requester_id) if req.requester_id else None
+        plan = plan_stages(db, wf, requester=requester, branch_id=req.branch_id, context=ctx,
+                           exclude_user_ids=ctx.get("_excluded_user_ids") or [], users=users)
+        by_seq = {p["stage"].sequence: p for p in plan}
+        pins = set(ctx.get("_pinned_seqs") or [])
+        notes: list[str] = []
+        for seq in sorted({st.sequence for st in req.steps}):
+            same = [st for st in req.steps if st.sequence == seq]
+            open_ = [st for st in same if st.status in ("waiting", "pending")]
+            p = by_seq.get(seq)
+            # Nothing open, pinned by hand, or the workflow was changed since (stage gone / renamed): leave it.
+            if not open_ or seq in pins or p is None or p["stage"].name != same[0].stage_name:
+                continue
+            done = {st.approver_id for st in same if st.status == "approved"}
+            if p["stage"].approver_rule == "specific_users":
+                # People named on the workflow keep their place (a workflow edit applies to new submissions);
+                # only someone deactivated drops off.
+                want = [i for i in _active(db, [st.approver_id for st in open_]) if i not in done]
+            else:
+                want = [i for i in p["approver_ids"] if i not in done]
+            also = [i for i in (p.get("also_ids") or []) if i not in want]
+            if not want and not done:
+                # Nobody holds it now: keep the step so the request is not lost; an admin reassigns it.
+                flagged = set(ctx.get("_no_approver_seqs") or [])
+                if seq not in flagged:
+                    ctx = {**ctx, "_no_approver_seqs": sorted(flagged | {seq})}
+                    req.context = ctx
+                    admins = [u.id for u in db.query(User).filter(User.is_active.is_(True)).all() if is_admin_user(u)]
+                    _notify(db, admins, f"No approver left: {req.title}",
+                            f"Nobody holds the '{same[0].stage_name}' approval of {req.reference or req.title} any more "
+                            f"({p.get('problem') or why}). Open it and use 'Reassign approver', or fix the setup.", req, teams=True)
+                    notes.append(f"nobody holds stage '{same[0].stage_name}' any more - waiting for an admin to reassign it")
+                continue
+            current = {st.approver_id: st for st in open_}
+            removed = [st for st in open_ if st.approver_id not in want]
+            added = [i for i in want if i not in current]
+            for st in open_:
+                if st.escalated_at is None and list(st.escalated_to_ids or []) != also:
+                    st.escalated_to_ids = also
+            if not removed and not added:
+                continue
+            tpl = open_[0]
+            active = seq == req.current_sequence
+            now = _now()
+            for st in removed:
+                req.steps.remove(st)  # never acted: the row goes (the change is on the audit trail)
+            new_steps = []
+            for uid in added:
+                st = ApprovalRequestStep(
+                    sequence=seq, stage_name=tpl.stage_name, approval_mode=tpl.approval_mode, approver_id=uid,
+                    status="pending" if active else "waiting", escalate_after_hours=tpl.escalate_after_hours,
+                    escalation_rule=tpl.escalation_rule, escalation_config=tpl.escalation_config or {}, escalated_to_ids=also,
+                )
+                if active:
+                    st.activated_at = tpl.activated_at or now
+                    st.due_at = tpl.due_at
+                req.steps.append(st)
+                new_steps.append(st)
+            if seq in set(ctx.get("_no_approver_seqs") or []):
+                ctx = {**ctx, "_no_approver_seqs": [x for x in ctx["_no_approver_seqs"] if x != seq]}
+                req.context = ctx
+            bits = []
+            if removed:
+                bits.append("removed " + ", ".join(name(st.approver_id) for st in removed if st.approver_id))
+            if added:
+                bits.append("added " + ", ".join(name(i) for i in added))
+            notes.append(f"stage '{tpl.stage_name}': {' and '.join(bits)}")
+            if active and new_steps:
+                db.flush()
+                for st in new_steps:
+                    people = [st.approver_id] + [d.delegate_id for d in _delegations_from(db, st.approver_id, req.workflow_key, req.module_key)]
+                    _queue_mail(db, st, people)
+                    _notify(db, people, f"Approval needed: {req.title}",
+                            f"{req.reference or req.title} is waiting for your approval ({tpl.stage_name}).", req, teams=True)
+            # An "every one must approve" stage whose remaining approvers all left is now complete.
+            left = [st for st in req.steps if st.sequence == seq and st.status in ("waiting", "pending")]
+            if active and not left and done:
+                nxt = min((st.sequence for st in req.steps if st.status == "waiting"), default=None)
+                who = actor or SimpleNamespace(id=None, name="System")
+                if nxt is None:
+                    _finish(db, req, "approved", who)
+                else:
+                    _activate(db, req, nxt)
+        if notes:
+            changed += 1
+            tt = _TYPES.get(req.workflow_key)
+            db.add(AuditLog(
+                entity_type=req.entity_type, entity_id=req.entity_id, action="approvers_updated", module_key=req.module_key,
+                subtab_key=tt.subtab_key if tt else None, performed_by_id=actor.id if actor else None,
+                summary=f"Approvers of {req.reference or req.title} updated because {why}: " + "; ".join(notes),
+            ))
+    return changed
+
+
+def _approver_setup_changed(session: Session) -> bool:
+    """Whether this flush changed anything that decides who approves."""
+    from sqlalchemy import inspect as sa_inspect
+
+    user_keys = {"is_active", "role", "reporting_manager_id", "branch_id", "department", "department_id", "roles",
+                 "erp_permissions", "granular_permissions", "service_permissions", "assigned_apps"}
+    # A workflow edit is not a trigger: it applies to the next submission, never to documents in flight.
+    watched_any = {"Role"}
+    heads = {"Department": {"head_user_id", "secondary_head_user_id", "additional_head_user_ids", "branch_id", "name"},
+             "Branch": {"head_user_id"}}
+    for obj in (*session.new, *session.dirty, *session.deleted):
+        kind = type(obj).__name__
+        if kind in watched_any:
+            return True
+        if kind == "User":
+            if obj in session.new or obj in session.deleted:
+                return True
+            attrs = sa_inspect(obj).attrs
+            for a in attrs:
+                if (a.key in user_keys or (a.key.startswith("is_") and a.key != "is_azure_admin")) and a.history.has_changes():
+                    return True
+        elif kind in heads:
+            attrs = sa_inspect(obj).attrs
+            if obj in session.new or obj in session.deleted or any(
+                    a.key in heads[kind] and a.history.has_changes() for a in attrs):
+                return True
+    return False
+
+
+def _on_after_flush(session: Session, _ctx) -> None:
+    if session.info.get("_approver_refresh_running"):
+        return
+    try:
+        if _approver_setup_changed(session):
+            session.info["_approver_refresh_due"] = True
+    except Exception:  # detection must never break a save
+        pass
+
+
+def _on_before_commit(session: Session) -> None:
+    """Runs the refresh inside the same transaction, just before it commits, when this transaction changed
+    the approver setup (roles, permissions, flags, heads, managers, active users, workflows)."""
+    if session.info.get("_approver_refresh_running"):
+        return
+    # The last changes are flushed (and detected) before deciding. A flush error (e.g. a stale-record save)
+    # propagates as-is: swallowing it would leave the transaction inactive and hide the real reason.
+    session.flush()
+    if not session.info.pop("_approver_refresh_due", False):
+        return
+    session.info["_approver_refresh_running"] = True
+    try:
+        with session.begin_nested():  # a failure undoes only the refresh, never the save itself
+            refresh_open_approvers(session, why="roles, permissions or approver setup changed")
+    except Exception:  # a refresh problem must never block the save that triggered it
+        import logging
+        logging.getLogger(__name__).exception("approver refresh failed")
+    finally:
+        session.info["_approver_refresh_running"] = False
+
+
+def _on_rollback(session: Session, *_a) -> None:
+    session.info.pop("_approver_refresh_due", None)
+
+
+def _register_refresh_hooks() -> None:
+    from sqlalchemy import event
+
+    if not event.contains(Session, "after_flush", _on_after_flush):
+        event.listen(Session, "after_flush", _on_after_flush)
+        event.listen(Session, "before_commit", _on_before_commit)
+        event.listen(Session, "after_rollback", _on_rollback)
+
+
+_register_refresh_hooks()
 
 
 # ── Read side ────────────────────────────────────────────────────────────

@@ -1,6 +1,6 @@
 # Code reference (backend): platform-tasks
 
-> **GENERATED FILE. Do not edit by hand.** Source: Python source parsed with `ast` (no code is executed). Generated on 2026-11-28 from commit ff742397 plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: Python source parsed with `ast` (no code is executed). Generated on 2026-12-07 from commit 3cdd5ead plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
 Public classes and functions with the first line of their docstring. Private names (leading `_`) are counted, not listed.
@@ -53,6 +53,12 @@ Daily gauge calibration reminders (wired up in app/main.py).
 - `send_gauge_reminders()`: 
 - _1 private name(s) not listed_
 
+### `app/tasks/hr_attendance_close.py`
+
+Hourly: judge attendance days whose window has ended (owner, 2026-12-05).
+
+- `close_attendance_days()`: 
+
 ### `app/tasks/hr_lifecycle_apply.py`
 
 Daily 00:30 IST (wired in app/main.py): effective-dated HR actions (SAP PA40).
@@ -67,7 +73,7 @@ Daily HR reminders (wired up in app/main.py's scheduler block).
 
 - `run_hr_reminders(db: Session, today: date \| None=None)`: Pure logic over an open session (tests call this directly).
 - `send_hr_reminders()`: Scheduler entry point — opens its own DB session.
-- _7 private name(s) not listed_
+- _8 private name(s) not listed_
 
 ### `app/tasks/maintenance_amc_reminders.py`
 

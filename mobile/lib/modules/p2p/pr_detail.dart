@@ -7,6 +7,8 @@ import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/widgets.dart';
 import 'p2p_common.dart';
+import 'po_accounts.dart' show moveToGrn;
+import 'po_vendor.dart';
 import 'pr_actions.dart';
 import 'pr_form.dart';
 import 'rfq.dart';
@@ -64,6 +66,22 @@ class _PrDetailScreenState extends State<PrDetailScreen> {
   final _issueQty = <int, TextEditingController>{};
   int _trackerKey = 0;
   String _poNotice = '';
+  String _tab = 'details';
+  final _approvalFutures = <int, Future<dynamic>>{};
+
+  bool get _allLines => P2pAccess.isAdmin || P2pAccess.feat('purchase_requisitions', 'all_lines', 'edit');
+
+  /// The viewer is the purchaser of the RFQ this PO was made on.
+  bool _iBuyPo(Json po) {
+    final r = _rfqs.where((x) => jInt(x, 'id') == jInt(po, 'rfq_id')).firstOrNull;
+    if (r == null) return false;
+    final owner = jInt(r, 'buyer_id') ?? jInt(r, 'created_by_id');
+    return owner != null && owner == P2pAccess.me;
+  }
+
+  /// The PO's purchaser (or the Purchase head) moves the delivery date while the goods are awaited.
+  bool _canRedate(Json po) =>
+      const ['issued', 'acknowledged', 'partially_fulfilled'].contains(jStr(po, 'status')) && (_allLines || _iBuyPo(po));
 
   bool get _viaPrTab => P2pAccess.can('purchase_requisitions', 'view');
   bool _prFeature(String f, String a) => !_viaPrTab || P2pAccess.feat('purchase_requisitions', f, a);
@@ -96,6 +114,7 @@ class _PrDetailScreenState extends State<PrDetailScreen> {
         _pos = live;
         _loadedPo = pr['purchase_order'] is Map ? asJson(pr['purchase_order']) : (live.firstOrNull ?? allPos.firstOrNull);
         _history = asList(results[2]).reversed.toList();
+        _approvalFutures.clear();
         _stock.clear();
         _trackerKey++;
       });
@@ -347,29 +366,35 @@ class _PrDetailScreenState extends State<PrDetailScreen> {
 
     final lineBuyers = items.map((it) => jStr(it, 'buyer_name') ?? jStr(pr, 'assigned_buyer_name')).whereType<String>().toSet().toList();
     final purpose = jStr(pr, 'purpose');
+    // Sub-tabs: one section at a time; a tab with nothing in it is not shown.
+    final tabs = [
+      ('details', 'Details', null as int?),
+      if (!isDraft) ('procurement', 'Procurement', null),
+      if (_seeHistory && _history.isNotEmpty) ('history', 'History', null),
+    ];
+    final tab = tabs.any((t) => t.$1 == _tab) ? _tab : 'details';
 
+    final bar = detailActions(context, actions);
     return SubPage(
       title: '${pr['p2p_number']}',
-      bottom: actionBar(actions),
+      actions: bar.header,
+      bottom: bar.bottom,
       body: RefreshIndicator(
         onRefresh: _load,
         child: ListView(
           padding: const EdgeInsets.only(top: 12, bottom: 24),
           children: [
             const Padding(
-              padding: EdgeInsets.fromLTRB(16, 0, 16, 10),
+              padding: EdgeInsets.only(bottom: 10),
               child: Hint('Purchase requisition — what is needed, who approves it, and how it is being bought.'),
             ),
-            if (poBlocked != null)
-              Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: NoteBox("Approve PO isn't available to you: $poBlocked", tone: NoteTone.warn)),
+            if (tabs.length > 1) SegmentRow(underline: true, items: tabs, selected: tab, onTap: (t) => setState(() => _tab = t)),
+            if (tab == 'details') ...[
+            if (poBlocked != null) NoteBox("Approve PO isn't available to you: $poBlocked", tone: NoteTone.warn),
             if (isDraft)
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 16),
-                child: NoteBox(
-                    "This is a draft — only you can see it, and nobody has been asked to approve it. Tap Submit for Approval when it's ready."),
-              ),
-            if (editLock != null)
-              Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: NoteBox('Editing is locked: $editLock', tone: NoteTone.warn)),
+              NoteBox(
+                  "This is a draft — only you can see it, and nobody has been asked to approve it. $tapWord Submit for Approval when it's ready."),
+            if (editLock != null) NoteBox('Editing is locked: $editLock', tone: NoteTone.warn),
             DetailSection(purposeLabels[purpose] ?? jStr(pr, 'category_label') ?? jStr(pr, 'category_code') ?? 'Requisition', children: [
               Text(
                 '${jStr(pr, 'requested_by_name') ?? 'Someone'}${jStr(pr, 'department') != null ? ' (${pr['department']})' : ''} asked for '
@@ -391,7 +416,7 @@ class _PrDetailScreenState extends State<PrDetailScreen> {
               FieldRow(
                   'Charged to',
                   pr['rnd_project_id'] != null
-                      ? 'R&D project: ${jStr(pr, 'rnd_project_label') ?? '#${pr['rnd_project_id']}'}'
+                      ? (jStr(pr, 'rnd_project_label') != null ? 'R&D project: ${pr['rnd_project_label']}' : 'R&D project')
                       : jStr(pr, 'project_label')),
               if (jStr(pr, 'order_project_number') != null) FieldRow('Project', pr['order_project_number']),
               FieldRow('Requirement type', jStr(pr, 'requirement_type')),
@@ -404,12 +429,20 @@ class _PrDetailScreenState extends State<PrDetailScreen> {
               FieldRow('Required by', pr['required_date'] == null ? null : fmtDate(pr['required_date'])),
               if (jStr(pr, 'remarks') != null) FieldRow('Remarks', pr['remarks']),
             ]),
+            _itemsSection(pr, items),
             if (prViaEngine)
               EngineApprovalSection(entityType: 'p2p_request', entityId: id, onChanged: _load)
             else
               _legacyApproval(pr, roles.map((r) => (r.role, r.label, r.id, r.name, r.at, r.comment)).toList()),
-            _itemsSection(pr, items),
-            if (!isDraft)
+            if (jList(pr, 'attachments').isNotEmpty && _prFeature('attachments', 'view'))
+              DetailSection('Attachments', children: [
+                for (final a in jList(pr, 'attachments'))
+                  linkBtn('${a['filename']} (${a['doc_type']})',
+                      () => openApiFile(context, '/p2p/requests/$id/attachments/${a['id']}/content', '${a['filename']}'),
+                      color: Brand.heading),
+              ]),
+            ],
+            if (tab == 'procurement') ...[
               TrackerSection(
                 key: ValueKey('tracker-$_trackerKey'),
                 prId: id,
@@ -423,16 +456,10 @@ class _PrDetailScreenState extends State<PrDetailScreen> {
                 rfqLinkable: _isPurchase && P2pAccess.can('rfq', 'view'),
                 onChanged: _load,
               ),
-            ..._rfqSections(pr),
-            ..._poSections(pr),
-            if (jList(pr, 'attachments').isNotEmpty && _prFeature('attachments', 'view'))
-              DetailSection('Attachments', children: [
-                for (final a in jList(pr, 'attachments'))
-                  linkBtn('${a['filename']} (${a['doc_type']})',
-                      () => openApiFile(context, '/p2p/requests/$id/attachments/${a['id']}/content', '${a['filename']}'),
-                      color: Brand.heading),
-              ]),
-            if (_seeHistory && _history.isNotEmpty)
+              ..._rfqSections(pr),
+              ..._poSections(pr),
+            ],
+            if (tab == 'history' && _seeHistory && _history.isNotEmpty)
               DetailSection('History', children: [
                 for (final h in _history)
                   Container(
@@ -669,10 +696,10 @@ class _PrDetailScreenState extends State<PrDetailScreen> {
                     })
               : null,
           children: [
-            const Hint('Every buyer raises their own RFQ for the lines they buy, and uploads the POs of that RFQ.'),
+            const Hint('Every purchaser raises their own RFQ for the lines they buy; the awarded vendors go to Accounts for the PO.'),
             const SizedBox(height: 8),
             if (_rfqs.isEmpty)
-              const Text('No RFQ has been raised on this requisition yet. A buyer picks their lines and raises one with Raise RFQ.'),
+              const Text('No RFQ has been raised on this requisition yet. A purchaser picks their lines and raises one with Raise RFQ.'),
             for (final r in _rfqs) _rfqCard(pr, r, allLines, canUploadRole, canOpen),
           ]));
     }
@@ -698,7 +725,8 @@ class _PrDetailScreenState extends State<PrDetailScreen> {
     final readable = _rfqIsMine(r);
     final mine = jInt(r, 'buyer_id') != null && jInt(r, 'buyer_id') == P2pAccess.me;
     final rs = jStr(r, 'status') ?? '';
-    final canUpload = canUploadRole && rs == 'locked' && (allLines || r['buyer_id'] == null || jInt(r, 'buyer_id') == P2pAccess.me);
+    // An RFQ with a stage hands its vendors to Accounts (Send to Accounts on the RFQ): Accounts upload the PO, not the purchaser.
+    final canUpload = canUploadRole && rs == 'locked' && r['stage'] == null && (allLines || r['buyer_id'] == null || jInt(r, 'buyer_id') == P2pAccess.me);
     final who = jStr(r, 'buyer_name') ?? jStr(r, 'created_by_name');
     final awarded = jStrings(r, 'awarded_vendors');
     return InnerCard(children: [
@@ -706,11 +734,12 @@ class _PrDetailScreenState extends State<PrDetailScreen> {
         Expanded(child: Text('${r['rfq_number']}', style: const TextStyle(fontWeight: FontWeight.w700, color: Brand.heading))),
         Pill(_rfqLabels[rs] ?? rs, Color(_rfqHex[rs] ?? 0xFF64748B)),
       ]),
-      if (!readable) Hint('RFQ of ${who ?? 'another buyer'}'),
+      if (!readable) Hint('RFQ of ${who ?? 'another purchaser'}'),
+      if (rs == 'locked' && r['stage'] != null) Pill(rfqStageWords(r).$1, rfqStageWords(r).$2),
       Text('Purchaser: ${who ?? '—'}${mine ? ' (you)' : ''}'),
       const SizedBox(height: 4),
       if (active.isEmpty)
-        Hint(its.isNotEmpty ? 'No lines left — moved to another buyer or withdrawn' : 'All lines of the requisition')
+        Hint(its.isNotEmpty ? 'No lines left — moved to another purchaser or withdrawn' : 'All lines of the requisition')
       else ...[
         for (final i in active)
           Text('${jStr(i, 'item_code') != null ? '${i['item_code']} — ' : ''}${i['item_name']} × ${fmtQty(i['quantity'])} ${jStr(i, 'unit') ?? ''}',
@@ -719,7 +748,7 @@ class _PrDetailScreenState extends State<PrDetailScreen> {
       ],
       const SizedBox(height: 4),
       if (!readable)
-        Hint('Quotes are kept by ${who ?? 'that buyer'}')
+        Hint('Quotes are kept by ${who ?? 'that purchaser'}')
       else ...[
         Hint(rs == 'draft'
             ? 'Not sent yet'
@@ -777,14 +806,11 @@ class _PrDetailScreenState extends State<PrDetailScreen> {
       out.add(DetailSection('Purchase Order ${po['po_number']}', children: [
         if (_pos.length > 1) ...[
           Hint('This requisition was split into ${_pos.length} purchase orders — pick one:'),
-          Wrap(spacing: 6, runSpacing: 6, children: [
-            for (final x in _pos)
-              ChoiceChip(
-                label: Text('${x['po_number']}${jStr(x, 'vendor_name') != null ? ' · ${x['vendor_name']}' : ''}'),
-                selected: jInt(x, 'id') == poId,
-                onSelected: (_) => setState(() => _pickedPo = jInt(x, 'id')),
-              ),
-          ]),
+          SegmentPills(
+            labels: [for (final x in _pos) '${x['po_number']}${jStr(x, 'vendor_name') != null ? ' · ${x['vendor_name']}' : ''}'],
+            index: _pos.indexWhere((x) => jInt(x, 'id') == poId).clamp(0, _pos.length - 1),
+            onChanged: (i) => setState(() => _pickedPo = jInt(_pos[i], 'id')),
+          ),
           const SizedBox(height: 8),
         ],
         if (_poNotice.isNotEmpty) NoteBox(_poNotice, tone: NoteTone.ok),
@@ -809,8 +835,35 @@ class _PrDetailScreenState extends State<PrDetailScreen> {
           Hint('PO date ${fmtDate(po['po_date'])}'),
           if (po['expected_delivery'] != null) Hint('· Delivery by ${fmtDate(po['expected_delivery'])}'),
         ]),
+        FieldRow('For project',
+            pr['rnd_project_id'] != null
+                ? (jStr(pr, 'rnd_project_label') != null ? 'R&D project: ${pr['rnd_project_label']}' : 'R&D project')
+                : jStr(pr, 'project_label')),
+        FieldRow('Requested by',
+            jStr(pr, 'requested_by_name') == null ? null : '${pr['requested_by_name']}${jStr(pr, 'department') != null ? ' · ${pr['department']}' : ''}'),
         FieldRow('Vendor', jStr(po, 'vendor_name')),
-        FieldRow('Expected delivery', po['expected_delivery'] == null ? null : fmtDate(po['expected_delivery'])),
+        if (jStr(po, 'plant_name') != null || jStr(po, 'ship_to_location_name') != null)
+          FieldRow(
+              'Ship to',
+              '${[jStr(po, 'plant_name'), jStr(po, 'ship_to_location_name')].whereType<String>().join(' · ')}\n'
+                  '${jStr(po, 'ship_to_address') ?? 'No address saved - add it in Organization › Branches › ${jStr(po, 'plant_name') ?? 'the plant'} › Addresses (or on the store).'}'),
+        FieldRow(
+            'Expected delivery',
+            Wrap(spacing: 10, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              Text(po['expected_delivery'] == null ? 'Not set' : fmtDate(po['expected_delivery']), style: const TextStyle(fontSize: 14)),
+              if (_canRedate(po))
+                secondaryBtn('Change', () async {
+                  if (await changePoDeliveryDate(context,
+                          prId: jInt(pr, 'id')!, poId: poId, poNumber: '${po['po_number']}', expectedDelivery: po['expected_delivery']) &&
+                      mounted) {
+                    setState(() => _poNotice = 'New delivery date saved for ${po['po_number']}. The requester was told.');
+                    _load();
+                  }
+                }),
+            ])),
+        if (po['closed_at'] != null)
+          FieldRow('Closed',
+              '${fmtDate(po['closed_at'])}${jStr(po, 'closed_by_name') != null ? ' by ${po['closed_by_name']}' : ''}${jStr(po, 'close_reason') != null ? ' — ${po['close_reason']}' : ''}'),
         if (seePrices) FieldRow('PO value (incl. tax)', total == null ? null : money(total)),
         if (seeDoc) FieldRow('Tally PO no.', jStr(po, 'external_ref')),
         if (seeDoc)
@@ -820,6 +873,33 @@ class _PrDetailScreenState extends State<PrDetailScreen> {
                   ? linkBtn('${po['document_filename']}',
                       () => openApiFile(context, '/p2p/rfqs/$docRfq/po-draft/$poId/document/content', '${po['document_filename']}'))
                   : const Hint('No document attached yet')),
+        if (ps != 'cancelled' && (_allLines || P2pAccess.can('purchase_orders', 'create') || P2pAccess.can('purchase_orders', 'edit') || _iBuyPo(po)))
+          FieldRow('Send to vendor', PoVendorActions(key: ValueKey('pva-$poId-$ps'), poId: poId, poNumber: '${po['po_number']}', onChanged: _load)),
+        if (ps != 'cancelled' && jBool(po, 'store_release_required') && po['released_to_store_at'] == null && (P2pAccess.isAdmin || _allLines || _iBuyPo(po)))
+          FieldRow(
+              'Store',
+              FutureBuilder<dynamic>(
+                key: ValueKey('grn-$poId-$_trackerKey'),
+                future: _approvalFutures.putIfAbsent(
+                    poId, () => Api.get('/approvals/entity/p2p_purchase_order/$poId').catchError((_) => <String, dynamic>{})),
+                builder: (ctx, s) {
+                  if (s.connectionState != ConnectionState.done) return const Hint('Checking the PO approval…');
+                  final approved = jStr(asJson(asJson(s.data)['current']), 'status') == 'approved';
+                  return approved
+                      ? Align(
+                          alignment: Alignment.centerLeft,
+                          child: primaryBtn('Move to GRN', _busy
+                              ? null
+                              : () async {
+                                  if (await moveToGrn(context, po) && mounted) _load();
+                                }),
+                        )
+                      : const Hint('Move to GRN opens once the PO is approved.');
+                },
+              )),
+        if (po['released_to_store_at'] != null)
+          FieldRow('Store',
+              'Sent to store ${fmtDate(po['released_to_store_at'])}${jStr(po, 'released_to_store_by_name') != null ? ' by ${po['released_to_store_by_name']}' : ''} - the store can receive it (GRN).'),
         for (var i = 0; i < lines.length; i++)
           InnerCard(children: [
             Text('${i + 1}. ${jStr(lines[i], 'item_code') != null ? '${lines[i]['item_code']} — ' : ''}${lines[i]['item_name']}'
@@ -851,7 +931,7 @@ class _PrDetailScreenState extends State<PrDetailScreen> {
       final shown = ids.isNotEmpty ? ids : [jInt(engine, 'po_id')!];
       if (shown.length > 1) {
         out.add(Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          padding: const EdgeInsets.only(bottom: 8),
           child: Hint('${shown.length} purchase orders of this requisition are waiting for approval. Each one is decided on its own below.'),
         ));
       }
@@ -922,7 +1002,7 @@ class _PrDetailScreenState extends State<PrDetailScreen> {
                     Wrap(spacing: 6, children: [Text(actor), pill])
                   else if (people.isNotEmpty)
                     Wrap(spacing: 6, children: [
-                      Text(people.map((p) => jStr(p, 'name') ?? 'User #${p['id']}').join(jStr(a, 'role') == 'director' ? ' / ' : ', ')),
+                      Text(people.map((p) => jStr(p, 'name') ?? 'Unnamed user').join(jStr(a, 'role') == 'director' ? ' / ' : ', ')),
                       pill,
                     ])
                   else
@@ -1128,7 +1208,7 @@ class _TrackerSectionState extends State<TrackerSection> {
       if (d == null && _error == null) const Hint('Loading procurement progress…'),
       if (_error != null)
         NoteBox(
-            '${ApiClient.describe(_error!)} Pull to refresh; if it keeps failing, ask an admin to check your access to this requisition.',
+            '${ApiClient.describe(_error!)} Open the requisition again; if it keeps failing, ask an admin to check your access to this requisition.',
             tone: NoteTone.error),
       if (d != null) ...[
         Wrap(spacing: 8, runSpacing: 4, children: [

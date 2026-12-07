@@ -36,6 +36,8 @@ export interface OrgNode {
   photo_url?: string | null
   work_email?: string | null
   has_login?: boolean
+  /** A Director (Organization › Company Info › Directors): always on the top row. */
+  is_director?: boolean
   /** Not sent by the API today; used only to hide contract labour if present. */
   worker_type?: string | null
   position_id?: number | null

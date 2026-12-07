@@ -6,9 +6,9 @@ status: Draft
 version: 1.0
 owner: Vineet Sharma (Project Lead)
 audience: Finance team, controllers, store managers, production planners, developers, administrators
-last_verified: 2026-11-28
+last_verified: 2026-12-07
 review_cycle: Monthly
-source_commit: ff742397 plus uncommitted working-tree changes
+source_commit: 3cdd5ead plus uncommitted working-tree changes
 sources: backend/app/modules/accounts/routes/product_costing.py, backend/app/modules/accounts/routes/inventory_accounting.py, backend/app/modules/accounts/services/inventory.py, backend/app/modules/accounts/models/inventory_valuation.py, backend/app/modules/accounts/schemas/inventory_valuation.py, backend/app/modules/accounts/models/settings.py, backend/app/modules/production/cost_estimating.py, backend/app/modules/production/models/cost_estimate.py, backend/app/modules/production/costing.py, backend/app/modules/store/services/stock_asof.py, backend/app/modules/store/services/valuation.py, backend/app/modules/store/settings.py, backend/app/core/permission_registry.py, backend/app/core/features/accounts_b.py, backend/app/core/events/accounts_b.py, backend/app/core/events/store.py, backend/app/modules/accounts/service.py, backend/app/modules/accounts/reports.py, frontend/src/app/dashboard/finance/inventory/page.tsx, frontend/src/app/dashboard/finance/costing/page.tsx, frontend/src/components/finance/ProductCostingTabs.tsx, frontend/src/lib/controllingCostingApi.ts
 ---
 

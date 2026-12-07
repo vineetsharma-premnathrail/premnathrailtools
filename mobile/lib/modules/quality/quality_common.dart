@@ -1,3 +1,4 @@
+import 'dart:io' show Platform;
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -77,7 +78,7 @@ const approvalRoleLabels = <String, String>{
   'quality_head': 'Quality head',
   'design': 'Design',
   'purchase': 'Purchase',
-  'partner': 'Partner',
+  'partner': 'Director',
 };
 const dispositionTypeLabels = <String, String>{
   'use_as_is': 'Use as is',
@@ -287,7 +288,7 @@ class ChipRow extends StatelessWidget {
         height: 44,
         child: ListView(
           scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
+          padding: const EdgeInsets.symmetric(vertical: 4),
           children: children,
         ),
       );
@@ -312,7 +313,7 @@ class FilterSelect extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      padding: const EdgeInsets.only(bottom: 8),
       child: AppSelect<String>(
         label: label,
         value: value,
@@ -326,7 +327,7 @@ class FilterSelect extends StatelessWidget {
 
 /// Header line used above a list ("Open inspection lots assigned to you…").
 class Hint extends StatelessWidget {
-  const Hint(this.text, {super.key, this.color = Brand.muted, this.padding = const EdgeInsets.fromLTRB(16, 0, 16, 8)});
+  const Hint(this.text, {super.key, this.color = Brand.muted, this.padding = const EdgeInsets.only(bottom: 8)});
   final String text;
   final Color color;
   final EdgeInsets padding;
@@ -352,12 +353,13 @@ class ActionWrap extends StatelessWidget {
 Widget primaryBtn(String label, VoidCallback? onPressed, {Color? color, IconData? icon}) => FilledButton.icon(
       style: FilledButton.styleFrom(
         backgroundColor: color ?? Brand.primary,
-        minimumSize: const Size(0, 40),
+        minimumSize: const Size(0, 34),
         padding: const EdgeInsets.symmetric(horizontal: 14),
-        textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+        textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       ),
       onPressed: onPressed,
-      icon: Icon(icon ?? Icons.check_rounded, size: 18),
+      icon: Icon(icon ?? Icons.check_rounded, size: 16),
       label: Text(label),
     );
 
@@ -365,13 +367,14 @@ Widget primaryBtn(String label, VoidCallback? onPressed, {Color? color, IconData
 Widget secondaryBtn(String label, VoidCallback? onPressed, {Color? color, IconData? icon}) => OutlinedButton.icon(
       style: OutlinedButton.styleFrom(
         foregroundColor: color ?? Brand.body,
-        minimumSize: const Size(0, 40),
+        minimumSize: const Size(0, 34),
         padding: const EdgeInsets.symmetric(horizontal: 14),
+        textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
         side: BorderSide(color: color?.withValues(alpha: 0.4) ?? Brand.border),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       ),
       onPressed: onPressed,
-      icon: Icon(icon ?? Icons.chevron_right_rounded, size: 18),
+      icon: Icon(icon ?? Icons.chevron_right_rounded, size: 16),
       label: Text(label),
     );
 
@@ -420,8 +423,17 @@ class KvRow extends StatelessWidget {
 // ── Photos ───────────────────────────────────────────────────────────────────
 
 /// Asks camera / gallery / files and returns the chosen images (empty when
-/// cancelled). Inspectors on the floor mostly use the camera.
+/// cancelled). Inspectors on the floor mostly use the camera. On Windows
+/// there is no camera choice: the file picker opens straight away.
 Future<List<MultipartFile>> choosePhotos(BuildContext context) async {
+  if (Platform.isWindows) {
+    try {
+      return await Files.pickFiles();
+    } catch (e) {
+      if (context.mounted) await showMessage(context, 'Could not add the files', ApiClient.describe(e), danger: true);
+      return [];
+    }
+  }
   final how = await showModalBottomSheet<String>(
     context: context,
     backgroundColor: Colors.white,
@@ -457,7 +469,7 @@ Future<List<MultipartFile>> choosePhotos(BuildContext context) async {
         return await Files.pickFiles();
     }
   } catch (e) {
-    if (context.mounted) showSnack(context, 'Could not get the photo. ${ApiClient.describe(e)}', error: true);
+    if (context.mounted) await showMessage(context, 'Could not get the photo', ApiClient.describe(e), danger: true);
   }
   return [];
 }
@@ -701,7 +713,7 @@ Future<Json?> runReturning(BuildContext context, Future<dynamic> Function() fn, 
     if (context.mounted && success != null) showSnack(context, success);
     return r is Map ? Map<String, dynamic>.from(r) : <String, dynamic>{};
   } catch (e) {
-    if (context.mounted) showSnack(context, ApiClient.describe(e), error: true);
+    if (context.mounted) showMessage(context, 'Action failed', ApiClient.describe(e), danger: true);
     return null;
   }
 }

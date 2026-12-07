@@ -5,6 +5,7 @@ import '../../theme.dart';
 import '../../ui/app_frame.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
+import '../../ui/web_controls.dart' show FilterButton;
 import '../../ui/widgets.dart';
 import 'crm_common.dart';
 
@@ -89,62 +90,84 @@ class _ProductsTabState extends State<ProductsTab> {
 
   @override
   Widget build(BuildContext context) {
+    final wide = !webNarrow(context);
+    // Portal products/page.tsx: title + "+ New Product" in the header, then
+    // search and ONE Filter button (Type, Status).
     final header = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      SizedBox(
-        height: 44,
-        child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 16), children: [
-          CountChip('All statuses', _all.length, selected: _status.isEmpty, onTap: () {
-            setState(() => _status = '');
-            _list.currentState?.reload();
-          }),
-          for (final e in productStatusLabels.entries)
-            CountChip(e.value, _all.where((p) => p['status'] == e.key).length,
-                color: productStatusColors[e.key], selected: _status == e.key, onTap: () {
-              setState(() => _status = _status == e.key ? '' : e.key);
+      PageHeader('Products', actions: [
+        if (CrmPerm.can('products', 'create')) HeaderButton('+ New Product', onPressed: _create),
+      ]),
+      Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          FilterButton(
+            active: (_type.isEmpty ? 0 : 1) + (_status.isEmpty ? 0 : 1),
+            onClear: () {
+              setState(() {
+                _type = '';
+                _status = '';
+              });
               _list.currentState?.reload();
-            }),
+            },
+            builder: (ctx, setS) => [
+              AppSelect<String>(
+                label: 'Type',
+                value: _type.isEmpty ? null : _type,
+                options: [for (final e in productTypeLabels.entries) Option(e.key, e.value)],
+                onChanged: (o) {
+                  setState(() => _type = o?.value ?? '');
+                  setS(() {});
+                  _list.currentState?.reload();
+                },
+              ),
+              AppSelect<String>(
+                label: 'Status',
+                value: _status.isEmpty ? null : _status,
+                options: [
+                  for (final e in productStatusLabels.entries)
+                    Option(e.key, '${e.value} (${_all.where((p) => p['status'] == e.key).length})'),
+                ],
+                onChanged: (o) {
+                  setState(() => _status = o?.value ?? '');
+                  setS(() {});
+                  _list.currentState?.reload();
+                },
+              ),
+            ],
+          ),
+          countLine('${_all.where((p) => _status.isEmpty || p['status'] == _status).length} products'),
         ]),
       ),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-        child: AppSelect<String>(
-          label: 'Type',
-          value: _type.isEmpty ? null : _type,
-          options: [for (final e in productTypeLabels.entries) Option(e.key, e.value)],
-          onChanged: (o) {
-            setState(() => _type = o?.value ?? '');
-            _list.currentState?.reload();
-          },
-        ),
-      ),
     ]);
-    return Scaffold(
-      backgroundColor: Brand.background,
-      floatingActionButton: CrmPerm.can('products', 'create') ? CreateFab(label: 'New Product', onPressed: _create) : null,
-      body: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        const PageHeader('Products', subtitle: 'CRM › Products'),
-        Expanded(
-          child: ApiListView(
-            key: _list,
-            searchHint: 'Search code, name or model…',
-            header: header,
-            emptyText: _type.isNotEmpty || _status.isNotEmpty
-                ? 'No products match these filters.'
-                : 'No products yet — add your first finished product (e.g. RRB Sanding Vehicle).',
-            load: _load,
-            itemBuilder: (ctx, p, reload) => RecordCard(
-              code: str(p['code']),
-              title: str(p['name']),
-              trailing: Padding(padding: const EdgeInsets.only(left: 8), child: productStatusPill(p['status'])),
-              meta: [
-                ('Type', productTypeLabels[str(p['product_type'])] ?? str(p['product_type'])),
-                ('Model', txt(p['model_number'])),
-              ],
-              onTap: () => openScreen(ctx, ProductScreen(id: asInt(p['id'])!, onChanged: _reloadAll)),
-            ),
-          ),
-        ),
-      ]),
+    void open(Json p) => openScreen(context, ProductScreen(id: asInt(p['id'])!, onChanged: _reloadAll));
+    return ApiListView(
+      key: _list,
+      searchHint: 'Search code, name or model…',
+      header: header,
+      emptyText: _type.isNotEmpty || _status.isNotEmpty
+          ? 'No products match these filters.'
+          : 'No products yet — add your first finished product (e.g. RRB Sanding Vehicle).',
+      load: _load,
+      columns: wide
+          ? [
+              WebColumn<Json>('Code', cell: (p) => p['code'], width: 130, link: true, sortKey: 'code'),
+              WebColumn<Json>('Name', cell: (p) => p['name'], flex: 2, minWidth: 220, sortKey: 'name'),
+              WebColumn<Json>('Type', cell: (p) => productTypeLabels[str(p['product_type'])] ?? str(p['product_type']), minWidth: 150),
+              WebColumn<Json>('Model', cell: (p) => p['model_number'], minWidth: 130),
+              WebColumn<Json>('Status', cell: (p) => productStatusPill(p['status']), width: 130),
+            ]
+          : null,
+      onRowTap: (p, _) => open(p),
+      itemBuilder: (ctx, p, reload) => RecordCard(
+        code: str(p['code']),
+        title: str(p['name']),
+        trailing: Padding(padding: const EdgeInsets.only(left: 8), child: productStatusPill(p['status'])),
+        meta: [
+          ('Type', productTypeLabels[str(p['product_type'])] ?? str(p['product_type'])),
+          if (str(p['model_number']).isNotEmpty) ('Model', str(p['model_number'])),
+        ],
+        onTap: () => open(p),
+      ),
     );
   }
 }
@@ -208,22 +231,25 @@ class _ProductScreenState extends State<ProductScreen> {
     final spec = str(p['technical_specification']).isNotEmpty
         ? str(p['technical_specification'])
         : jsonList(p['specifications']).map((r) => '${r['parameter']}: ${r['value']}${str(r['unit']).isEmpty ? '' : ' ${r['unit']}'}').join('\n');
+    // Header row: Edit, Delete, then Back (SubPage).
     final buttons = <Widget>[
-      if (p['status'] == 'development' && CrmPerm.canDelete('products', p['created_by_id'])) dangerBtn('Delete', _delete),
       if (CrmPerm.can('products', 'edit'))
-        primaryBtn('Edit', () async {
+        HeaderButton('Edit', primary: false, onPressed: () async {
           if (await showProductForm(context, initial: p) != null) {
             widget.onChanged?.call();
             _load();
           }
         }),
+      if (p['status'] == 'development' && CrmPerm.canDelete('products', p['created_by_id']))
+        HeaderButton('Delete', primary: false, danger: true, onPressed: _delete),
     ];
     return SubPage(
       title: '${p['code']} — ${p['name']}',
+      actions: buttons,
       body: RefreshIndicator(
         onRefresh: _load,
-        child: ListView(padding: const EdgeInsets.only(top: 12, bottom: 24), children: [
-          DetailSection(str(p['name']), children: [
+        child: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
+          DetailSection('', children: [
             if (str(p['short_description']).isNotEmpty) Text(str(p['short_description'])),
             const SizedBox(height: 6),
             Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
@@ -252,7 +278,6 @@ class _ProductScreenState extends State<ProductScreen> {
             ]),
         ]),
       ),
-      bottom: buttons.isEmpty ? null : actionBar(buttons),
     );
   }
 }
@@ -308,22 +333,22 @@ class _PriceConditionsPanelState extends State<PriceConditionsPanel> {
               : '${moneyIn(c['amount'], str(c['currency']))} / order';
 
   Future<void> _actions(Json c) async {
-    final choice = await showModalBottomSheet<String>(
-      context: context,
-      backgroundColor: Colors.white,
-      builder: (ctx) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          ListTile(leading: const Icon(Icons.currency_exchange_rounded), title: const Text('In other currencies'), onTap: () => Navigator.pop(ctx, 'fx')),
-          if (_canEdit) ListTile(leading: const Icon(Icons.edit_outlined), title: const Text('Edit'), onTap: () => Navigator.pop(ctx, 'edit')),
-          if (_canEdit && c['is_current'] == true && c['valid_to'] == null)
-            ListTile(leading: const Icon(Icons.event_busy_outlined), title: const Text('End today'), onTap: () => Navigator.pop(ctx, 'end')),
-          if (_canDel)
-            ListTile(
-                leading: const Icon(Icons.delete_outline_rounded, color: Brand.danger),
-                title: const Text('Delete', style: TextStyle(color: Brand.danger)),
-                onTap: () => Navigator.pop(ctx, 'delete')),
-        ]),
-      ),
+    final choice = await crmChoose<String>(
+      context,
+      _value(c),
+      [
+        const Option('fx', 'In other currencies'),
+        if (_canEdit) const Option('edit', 'Edit'),
+        if (_canEdit && c['is_current'] == true && c['valid_to'] == null) const Option('end', 'End today'),
+        if (_canDel) const Option('delete', 'Delete'),
+      ],
+      icons: const {
+        'fx': Icons.currency_exchange_rounded,
+        'edit': Icons.edit_outlined,
+        'end': Icons.event_busy_outlined,
+        'delete': Icons.delete_outline_rounded,
+      },
+      colors: const {'delete': Brand.danger},
     );
     if (!mounted || choice == null) return;
     switch (choice) {
@@ -354,8 +379,10 @@ class _PriceConditionsPanelState extends State<PriceConditionsPanel> {
       if (!mounted) return;
       await showDialog<void>(
         context: context,
+        barrierDismissible: false,
         builder: (ctx) => AlertDialog(
           title: const Text('In other currencies (Finance rate of the day)'),
+          scrollable: true,
           content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             if (rows.isEmpty) const Text('No other currency in Finance › Masters › Currencies & FX yet.'),
             for (final r in rows)
@@ -369,7 +396,7 @@ class _PriceConditionsPanelState extends State<PriceConditionsPanel> {
         ),
       );
     } catch (e) {
-      if (mounted) showSnack(context, 'Could not convert the price into other currencies. ${crmError(e)}', error: true);
+      if (mounted) showMessage(context, 'Could not convert the price', crmError(e), danger: true);
     }
   }
 
@@ -460,7 +487,11 @@ class _PriceConditionsPanelState extends State<PriceConditionsPanel> {
     if (_error != null && _rows == null) return ErrorBanner('Could not load the prices. ${crmError(_error!)}');
     final rows = _rows;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      AppSelect<String>(
+      Align(
+        alignment: Alignment.centerLeft,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 360),
+          child: AppSelect<String>(
         label: 'Country',
         value: _country.isEmpty ? null : _country,
         valueLabel: _country == '__list__' ? 'List price (no country)' : null,
@@ -469,6 +500,8 @@ class _PriceConditionsPanelState extends State<PriceConditionsPanel> {
           setState(() => _country = o?.value ?? '');
           _load();
         },
+      ),
+        ),
       ),
       CheckField(
           label: 'Valid today only',
@@ -491,17 +524,15 @@ class _PriceConditionsPanelState extends State<PriceConditionsPanel> {
         Note('No prices for this product${_currentOnly ? ' valid today' : ''}.')
       else
         for (final c in rows)
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text(_value(c), style: const TextStyle(fontWeight: FontWeight.w600)),
-            subtitle: Text([
+          ListRow(
+            title: _value(c),
+            sub: [
               str(c['country']).isEmpty ? 'All countries (list price)' : str(c['country']),
               if (c['min_price'] != null) 'Min. ${moneyIn(c['min_price'], str(c['currency']))}',
               '${fmtDate(c['valid_from'])} → ${c['valid_to'] == null ? 'Open' : fmtDate(c['valid_to'])}',
               if (str(c['remarks']).isNotEmpty) str(c['remarks']),
-            ].join('\n')),
-            isThreeLine: true,
-            trailing: const Icon(Icons.more_vert_rounded),
+            ].join(' · '),
+            trailing: const Icon(Icons.more_vert_rounded, size: 18, color: Brand.muted),
             onTap: () => _actions(c),
           ),
     ]);
@@ -520,7 +551,11 @@ Future<Json?> showProductForm(BuildContext context, {Json? initial}) async {
       statuses = jsonList(m['statuses']);
     }
   } catch (e) {
-    if (context.mounted) showSnack(context, 'Failed to load product types. ${crmError(e)}', error: true);
+    // Not fatal: the form falls back to the built-in type and status lists.
+    if (context.mounted) {
+      await showMessage(context, 'Could not load product types',
+          '${crmError(e)} The form opens with the standard types and statuses.', danger: true);
+    }
   }
   if (types.isEmpty) types = [for (final e in productTypeLabels.entries) {'value': e.key, 'label': e.value}];
   if (statuses.isEmpty) statuses = [for (final e in productStatusLabels.entries) {'value': e.key, 'label': e.value}];
@@ -682,9 +717,9 @@ Future<Json?> showProductForm(BuildContext context, {Json? initial}) async {
           });
         } catch (e) {
           if (context.mounted) {
-            showSnack(context,
+            showMessage(context, 'List price not saved',
                 "${saved!['code']} was saved, but its list price wasn't: ${crmError(e)} Open the product and add the price in its Pricing section.",
-                error: true);
+                danger: true);
           }
         }
       }

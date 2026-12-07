@@ -361,7 +361,7 @@ export default function NewStoreGrnPage() {
                 const ship = po1?.pre_po_store_location_id || po1?.ship_to_location_id
                 if (ship && locations.some((l) => l.id === ship)) setStoreLocationId(String(ship))
               }}
-              options={pos.map((p) => ({ value: String(p.id), label: `${p.po_number} — ${p.vendor_name || 'No vendor'}${p.p2p_number ? ` · PR ${p.p2p_number}` : ''}${p.pr_requested_by ? ` · for ${p.pr_requested_by}` : ''}${p.pr_charged_to ? ` · ${p.pr_charged_to}` : ''}` }))}
+              options={pos.map((p) => ({ value: String(p.id), label: `${p.po_number}${p.tally_po_number ? ` (Tally ${p.tally_po_number})` : ''} — ${p.vendor_name || 'No vendor'}${p.p2p_number ? ` · PR ${p.p2p_number}` : ''}${p.pr_requested_by ? ` · for ${p.pr_requested_by}` : ''}${p.pr_charged_to ? ` · ${p.pr_charged_to}` : ''}` }))}
               placeholder="Search by PO, vendor, PR number or requester…"
             />
           </div>

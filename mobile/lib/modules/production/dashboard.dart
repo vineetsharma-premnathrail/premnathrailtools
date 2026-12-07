@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../api/api.dart';
 import '../../theme.dart';
 import '../../ui/format.dart';
+import '../../ui/web_kit.dart' show AutoGrid;
 import '../../ui/widgets.dart';
 import 'prod_common.dart';
 import 'work_orders.dart';
@@ -30,12 +31,12 @@ class ProductionDashboardTab extends StatelessWidget {
         return ListView(
           padding: const EdgeInsets.only(bottom: 32),
           children: [
-            PageHeader('Production Dashboard', actions: [
+            PageHeader('Production Dashboard', eyebrow: 'Production Module', actions: [
               if (ProdPerm.can('work_orders', 'create'))
-                miniBtn('+ New Work Order', () async {
+                HeaderButton('+ New Work Order', onPressed: () async {
                   await openNewWorkOrder(ctx);
                   reload();
-                }, primary: true),
+                }),
             ]),
             KpiGrid([
               KpiCard('In Progress', fq(k['in_progress']),
@@ -52,9 +53,12 @@ class ProductionDashboardTab extends StatelessWidget {
               KpiCard('Masters', '${fq(k['active_boms'])} / ${fq(k['active_workstations'])}',
                   sub: 'Active BOMs / workstations', onTap: () => onGoTab('bom')),
             ]),
-            _orders('Due in the next 7 days', rowsOf(data['due_soon']), 'Nothing due this week.', open),
-            _orders('Recent work orders', rowsOf(data['recent']),
-                'No work orders yet — create a BOM, activate it, then raise a work order.', open),
+            // Portal: the two lists sit side by side (flex 1 1 380px).
+            AutoGrid(minWidth: (_) => 380, children: [
+              _orders('Due in the next 7 days', rowsOf(data['due_soon']), 'Nothing due this week.', open),
+              _orders('Recent work orders', rowsOf(data['recent']),
+                  'No work orders yet — create a BOM, activate it, then raise a work order.', open),
+            ]),
           ],
         );
       },

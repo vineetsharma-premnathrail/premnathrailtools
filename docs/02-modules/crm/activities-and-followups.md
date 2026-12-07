@@ -6,9 +6,9 @@ status: Draft
 version: 1.0
 owner: Vineet Sharma (Project Lead)
 audience: Business development users, sales managers, administrators, developers
-last_verified: 2026-11-28
+last_verified: 2026-12-07
 review_cycle: Monthly
-source_commit: ff742397 plus uncommitted working-tree changes
+source_commit: 3cdd5ead plus uncommitted working-tree changes
 sources: backend/app/modules/crm/routes/activities.py, backend/app/modules/crm/schemas/activity.py, backend/app/modules/crm/models/activity.py, backend/app/modules/crm/models/activity_attachment.py, backend/app/modules/crm/services/notify.py, backend/app/modules/crm/services/user_ref.py, backend/app/modules/crm/access.py, backend/app/modules/crm/reports/mom_docx.py, backend/app/tasks/followup_reminders.py, backend/app/tasks/tender_deadline_reminders.py, backend/app/core/jobs.py, backend/app/core/data_scope.py, backend/app/core/permissions.py, backend/app/core/features/crm.py, backend/app/core/events/crm.py, backend/app/core/events/direct_scheduled.py, backend/app/modules/main/routes/home.py, backend/app/main.py, frontend/src/app/dashboard/crm/followups/page.tsx, frontend/src/components/crm/ActivityForm.tsx, frontend/src/components/crm/ActivityViewDialog.tsx, frontend/src/components/crm/MomExportDialog.tsx, frontend/src/components/crm/changeRights.ts, frontend/src/components/crm/constants.ts, frontend/src/components/crm/InquiryDetailPanel.tsx, frontend/src/components/crm/TenderDetailPanel.tsx
 ---
 
@@ -261,7 +261,7 @@ The `MomItem` rows (observation, action plan, responsibility, target date as fre
 
 ### Daily reminder job
 
-One scheduled job, `activity_followup_reminders`, runs every day at 08:00 India time (the scheduler is created with the time zone `Asia/Kolkata`) (`backend/app/main.py:912`, `backend/app/main.py:940`, `backend/app/main.py:941`, `backend/app/main.py:942`, `backend/app/main.py:943`). It is registered for the job monitor with the label "CRM follow-up reminders", marked idempotent (re-runnable) in `JOB_INFO`, although only the direct follow-up reminders (`_already_sent_today`, `followup_reminders.py:44`) and the direct tender reminders (`tender_deadline_reminders.py:52`) are de-duplicated; the role events `followup_overdue`, `quotation_expiring` and the role part of `tender_submission_due` are not, so a re-run can notify role members again (`backend/app/core/jobs.py:28`). Re-running needs Edit on Organization › System Monitor (`backend/app/core/permission_registry.py:76`). The entry point opens its own database session, rolls back and logs on any exception (`backend/app/tasks/followup_reminders.py:149`, `backend/app/tasks/followup_reminders.py:157`).
+One scheduled job, `activity_followup_reminders`, runs every day at 08:00 India time (the scheduler is created with the time zone `Asia/Kolkata`) (`backend/app/main.py:925`, `backend/app/main.py:953`, `backend/app/main.py:954`, `backend/app/main.py:955`, `backend/app/main.py:956`). It is registered for the job monitor with the label "CRM follow-up reminders", marked idempotent (re-runnable) in `JOB_INFO`, although only the direct follow-up reminders (`_already_sent_today`, `followup_reminders.py:44`) and the direct tender reminders (`tender_deadline_reminders.py:52`) are de-duplicated; the role events `followup_overdue`, `quotation_expiring` and the role part of `tender_submission_due` are not, so a re-run can notify role members again (`backend/app/core/jobs.py:28`). Re-running needs Edit on Organization › System Monitor (`backend/app/core/permission_registry.py:76`). The entry point opens its own database session, rolls back and logs on any exception (`backend/app/tasks/followup_reminders.py:149`, `backend/app/tasks/followup_reminders.py:157`).
 
 The same run also performs the tender deadline reminders and the quotation validity reminder (section 8, "Other reminders in the same run"; the matrix is in [crm-settings-and-access.md](crm-settings-and-access.md)).
 

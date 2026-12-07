@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import '../../api/api.dart';
 import '../../theme.dart';
 import '../../ui/files.dart';
+import '../../ui/web_kit.dart' show AutoGrid;
 import '../../ui/widgets.dart';
 import 'org_common.dart';
 
@@ -79,20 +80,18 @@ class _OrgCockpitTabState extends State<OrgCockpitTab> {
         children: [
           PageHeader(
             'Management Cockpit',
+            eyebrow: 'Organization',
             subtitle:
                 'The order-to-cash flow at a glance${d != null ? ' · as of $asOfText (refreshes every $mins min)' : ''}.',
+            actions: [
+              HeaderButton(_loading ? 'Refreshing…' : 'Refresh now',
+                  primary: false, busy: _loading, onPressed: _loading ? null : () => _load(refresh: true)),
+            ],
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: PillButton(_loading ? 'Refreshing…' : 'Refresh now',
-                  icon: Icons.refresh_rounded, onPressed: _loading ? null : () => _load(refresh: true)),
-            ),
-          ),
-          if (_error.isNotEmpty) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 12), child: ErrorBanner(_error)),
+          if (_error.isNotEmpty) Padding(padding: const EdgeInsets.only(bottom: 12), child: ErrorBanner(_error)),
           if (d == null && _error.isEmpty) const LoadingView(),
-          for (var i = 0; i < kpis.length; i++) _Tile(k: kpis[i], step: i + 1),
+          if (kpis.isNotEmpty)
+            AutoGrid(minWidth: (_) => 240, children: [for (var i = 0; i < kpis.length; i++) _Tile(k: kpis[i], step: i + 1)]),
         ],
       ),
     );
@@ -113,8 +112,13 @@ class _Tile extends StatelessWidget {
     final alert = k['alert'] != null && k['alert'] != 0;
     final trend = jsonList(k['trend']);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-      child: Card(
+      padding: EdgeInsets.zero,
+      child: Container(
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: const Color(0xFFE2E8F0)),
+        ),
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Column(
@@ -141,7 +145,7 @@ class _Tile extends StatelessWidget {
                 Padding(
                   padding: const EdgeInsets.only(top: 4, bottom: 2),
                   child: Text(_show(k, k['value']),
-                      style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800, color: Brand.heading)),
+                      style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: Brand.heading)),
                 ),
                 if (delta != null)
                   Text('${delta >= 0 ? '▲' : '▼'} ${delta.abs()}% vs last month (${_show(k, prev)})',

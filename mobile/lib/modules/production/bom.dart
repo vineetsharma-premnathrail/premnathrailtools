@@ -5,6 +5,7 @@ import '../../theme.dart';
 import '../../ui/app_frame.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
+import '../../ui/web_controls.dart' show FilterButton;
 import '../../ui/widgets.dart';
 import 'prod_common.dart';
 import 'work_orders.dart';
@@ -45,59 +46,62 @@ class _BomTabState extends State<BomTab> {
   @override
   Widget build(BuildContext context) {
     final seeCosts = ProdPerm.feat('bom', 'costs', 'view');
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      floatingActionButton: ProdPerm.can('bom', 'create')
-          ? CreateFab(
-              label: 'New BOM',
-              onPressed: () async {
-                final id = await showBomForm(context);
-                if (id != null) {
-                  _reload();
-                  if (context.mounted) openScreen(context, BomDetail(id: id));
-                }
-              })
-          : null,
-      body: ApiListView(
-        key: _list,
-        searchHint: 'Search by BOM number or product…',
-        emptyText: 'No BOMs match this view — change the filters, or use “+ New BOM” to set up a product’s material list and routing.',
-        load: (p, s) => Api.list('/production/boms', query: {'status': _status, 'search': s}),
-        header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          if (ProdPerm.feat('bom', 'design_link', 'view')) _DesignSourcesPanel(canTransfer: ProdPerm.feat('bom', 'design_link', 'create')),
-          ChipRow([
-            CountChip('All statuses', null, selected: _status.isEmpty, onTap: () {
+    Future<void> open(Json b, VoidCallback reload) async {
+      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => BomDetail(id: idOf(b['id'])!)));
+      reload();
+    }
+
+    return ApiListView(
+      key: _list,
+      searchHint: 'Search by BOM number or product…',
+      emptyText: 'No BOMs match this view — change the filters, or use “+ New BOM” to set up a product’s material list and routing.',
+      load: (p, s) => Api.list('/production/boms', query: {'status': _status, 'search': s}),
+      header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        PageHeader('BOM & Routing', eyebrow: 'Production Module', actions: [
+          FilterButton(
+            active: countSet([_status]),
+            onClear: () {
               setState(() => _status = '');
               _reload();
-            }),
-            for (final k in const ['draft', 'active', 'obsolete'])
-              CountChip(_bomStatusLabels[k]!, null, selected: _status == k, color: _bomStatusHex[k], onTap: () {
-                setState(() => _status = _status == k ? '' : k);
+            },
+            builder: (ctx, setS) => [
+              filterSelect('Status', 'All statuses', _status,
+                  [for (final k in const ['draft', 'active', 'obsolete']) Option(k, _bomStatusLabels[k]!)], (v) {
+                setS(() => setState(() => _status = v));
                 _reload();
               }),
-          ]),
-          const SizedBox(height: 6),
+            ],
+          ),
+          if (ProdPerm.can('bom', 'create'))
+            HeaderButton('+ New BOM', onPressed: () async {
+              final id = await showBomForm(context);
+              if (id != null) {
+                _reload();
+                if (context.mounted) openScreen(context, BomDetail(id: id));
+              }
+            }),
         ]),
-        itemBuilder: (ctx, b, reload) => RecordCard(
-          code: '${b['bom_number']}',
-          title: '${txt(b['product_code'])} — ${txt(b['product_name'])}',
-          subtitle: b['design_bom_number'] != null
-              ? '${b['design_bom_number']} ${b['design_revision_label'] ?? ''}${b['design_outdated'] == true ? ' · Design changed (${b['latest_design_revision_label']})' : ''}'
-              : null,
-          trailing: _bomPill(b['status']),
-          meta: [
-            if (_vis.column('boms', 'version')) ('Version', 'v${b['version']}'),
-            if (_vis.column('boms', 'components')) ('Components', '${rowsOf(b['items']).length}'),
-            if (_vis.column('boms', 'operations')) ('Operations', '${rowsOf(b['operations']).length}'),
-            if (seeCosts) ('Std Cost / Unit', inr(_unitCost(b))),
-            if (_vis.column('boms', 'work_orders')) ('Work Orders', fq(b['work_order_count'])),
-          ],
-          onTap: () async {
-            await Navigator.of(ctx).push(MaterialPageRoute(builder: (_) => BomDetail(id: idOf(b['id'])!)));
-            reload();
-          },
-        ),
-      ),
+        if (ProdPerm.feat('bom', 'design_link', 'view')) _DesignSourcesPanel(canTransfer: ProdPerm.feat('bom', 'design_link', 'create')),
+      ]),
+      // Portal table: BOM Number, Product, Version, Components, Operations, Std Cost / Unit, Work Orders, Status.
+      columns: [
+        WebColumn<Json>('BOM Number', cell: (b) => '${b['bom_number']}', width: 140, link: true, sortKey: 'bom_number'),
+        WebColumn<Json>('Product',
+            cell: (b) => '${txt(b['product_code'])} — ${txt(b['product_name'])}'
+                '${b['design_bom_number'] != null ? '\n${b['design_bom_number']} ${b['design_revision_label'] ?? ''}${b['design_outdated'] == true ? ' · Design changed (${b['latest_design_revision_label']})' : ''}' : ''}',
+            minWidth: 220,
+            flex: 2),
+        if (_vis.column('boms', 'version')) WebColumn<Json>('Version', cell: (b) => 'v${b['version']}', width: 90),
+        if (_vis.column('boms', 'components'))
+          WebColumn<Json>('Components', cell: (b) => '${rowsOf(b['items']).length}', width: 110, numeric: true),
+        if (_vis.column('boms', 'operations'))
+          WebColumn<Json>('Operations', cell: (b) => '${rowsOf(b['operations']).length}', width: 110, numeric: true),
+        if (seeCosts) WebColumn<Json>('Std Cost / Unit', cell: (b) => inr(_unitCost(b)), width: 140, numeric: true),
+        if (_vis.column('boms', 'work_orders'))
+          WebColumn<Json>('Work Orders', cell: (b) => fq(b['work_order_count']), width: 120, numeric: true),
+        WebColumn<Json>('Status', cell: (b) => _bomPill(b['status']), width: 120),
+      ],
+      onRowTap: (b, reload) => open(b, reload),
     );
   }
 }

@@ -1,9 +1,16 @@
 # Code reference (backend): hr
 
-> **GENERATED FILE. Do not edit by hand.** Source: Python source parsed with `ast` (no code is executed). Generated on 2026-11-28 from commit ff742397 plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: Python source parsed with `ast` (no code is executed). Generated on 2026-12-07 from commit 3cdd5ead plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
 Public classes and functions with the first line of their docstring. Private names (leading `_`) are counted, not listed.
+
+### `app/modules/hr/approval_mail_lines.py`
+
+Details shown in the approval email / confirm page of an HR leave request
+
+- `leave_dates_text(lr: HrLeaveRequest)`: '05-11-2026 (first half)' or '02-11-2026 (from the second half) to 04-11-2026 (till the first half)…
+- _2 private name(s) not listed_
 
 ### `app/modules/hr/models/asset.py`
 
@@ -27,6 +34,13 @@ Attendance period lock before the ADP payroll cut-off (SAP PA03 control
 
 - class `HrAttendancePeriod(Base, TimestampMixin)`: 
 
+### `app/modules/hr/models/biometric.py`
+
+eSSL / ZKTeco biometric machines that push punches to the portal (ADMS "PUSH" protocol).
+
+- class `HrBiometricDevice(Base, TimestampMixin)`: 
+- class `HrAdmsRequest(Base)`: 
+
 ### `app/modules/hr/models/employee_profile.py`
 
 - class `HrEmployeeProfile(Base, TimestampMixin)`: HR-owned workforce record: one per portal user, plus people with no
@@ -49,7 +63,7 @@ Attendance period lock before the ADP payroll cut-off (SAP PA03 control
 
 ### `app/modules/hr/models/lifecycle.py`
 
-- class `HrLifecycleEvent(Base, TimestampMixin)`: Joiner / mover / leaver event (LC-YYYY-NNNN). `user_id` is nullable
+- class `HrLifecycleEvent(Base, TimestampMixin)`: Joiner / mover / leaver event (LC-YYYY-NNNN). The person is the HR
 - class `HrChecklistTemplate(Base, TimestampMixin)`: Default checklist line copied into every new lifecycle event of the
 - class `HrChecklistItem(Base, TimestampMixin)`: 
 
@@ -58,6 +72,17 @@ Attendance period lock before the ADP payroll cut-off (SAP PA03 control
 - class `HrGrade(Base, TimestampMixin)`: Employee grade/band (e.g. M1, E2). `level` orders grades for display
 - class `HrDesignation(Base, TimestampMixin)`: Job title master. Its `name` is mirrored onto User.designation by
 - class `HrShift(Base, TimestampMixin)`: Work shift. `branch_id` NULL means the shift applies at every plant.
+- class `HrWorkSite(Base, TimestampMixin)`: A work site (e.g. a customer's yard where contract labour is deployed).
+
+### `app/modules/hr/models/org_structure.py`
+
+HR Org Chart structure: positions, dated position holders, reporting-change
+
+- class `HrPosition(Base, TimestampMixin)`: 
+- class `HrPositionAssignment(Base, TimestampMixin)`: 
+- class `HrReportingChange(Base, TimestampMixin)`: 
+- class `HrOrgChange(Base)`: Append-only business log; never updated or deleted by the app.
+- class `HrOrgSnapshot(Base, TimestampMixin)`: 
 
 ### `app/modules/hr/models/overtime.py`
 
@@ -96,10 +121,29 @@ Generated statutory registers (Factories Act 1948 + State Factories Rules).
 ### `app/modules/hr/models/travel.py`
 
 - class `HrTravelRequest(Base, TimestampMixin)`: TR-YYYY-NNNN business travel request.
+- class `HrTravelAttachment(Base)`: A file on a travel request (ticket, hotel booking, approval letter...).
 
 ### `app/modules/hr/models/visitor.py`
 
 - class `HrVisitor(Base, TimestampMixin)`: Gate visitor log (VIS-YYYY-NNNN). Only the last 4 characters of the
+
+### `app/modules/hr/routes/adms.py`
+
+HR — eSSL / ZKTeco biometric machines (ADMS "PUSH" protocol), Phase 0: raw receiver.
+
+- `handshake_options(serial_no: str, stamp: str \| None)`: Settings returned on the machine's handshake.
+- `async adms_receiver(endpoint: str, request: Request, db: Session=Depends(get_db))`: 
+- `list_devices(db: Session=Depends(get_db), _user: User=Depends(require_punch_import))`: 
+- `receiver_status(request: Request, db: Session=Depends(get_db), _user: User=Depends(require_punch_import))`: Set-up checklist + every machine's live state, for the Biometric machines panel.
+- `test_connection(device_id: int, db: Session=Depends(get_db), user: User=Depends(require_punch_import))`: Queue a harmless INFO command; the machine answers on its next heartbeat (about 10 s).
+- `approve_device(device_id: int, db: Session=Depends(get_db), user: User=Depends(require_punch_import))`: Accept a new machine once; the punches it already sent go into attendance now.
+- class `DevicePatch(BaseModel)`: 
+- `update_device(device_id: int, payload: DevicePatch, db: Session=Depends(get_db), user: User=Depends(require_p…`: 
+- `reprocess(db: Session=Depends(get_db), user: User=Depends(require_punch_import))`: Read every stored machine punch again - after fixing Employee IDs, or if a batch failed to convert.
+- `machine_codes(db: Session=Depends(get_db), _user: User=Depends(require_punch_import))`: Every User ID the machines have sent (punches or user records) and the employee
+- `machine_punches(punch_date: date=Query(..., alias='date'), db: Session=Depends(get_db), _user: User=Depends(r…`: Every punch the machines sent for one day, read from the raw uploads - linked to an
+- `adms_log(serial_no: str \| None=Query(None, max_length=40), table: str \| None=Query(None, max_length=30), sk…`: 
+- _4 private name(s) not listed_
 
 ### `app/modules/hr/routes/assets.py`
 
@@ -126,8 +170,10 @@ HR & Administration — attendance register, self check-in/out and regularizatio
 
 - `async attendance_lookups(db: Session=Depends(get_db), _user: User=Depends(require_hr_app))`: Filters and employee pickers for the HR leave/attendance screens
 - `async my_today(db: Session=Depends(get_db), user: User=Depends(require_me_view))`: 
+- `async my_geo_check(payload: HrAttendanceCheckPayload, db: Session=Depends(get_db), user: User=Depends(require…`: Before a check-in / check-out: is this phone position inside a punch
 - `async my_check_in(payload: HrAttendanceCheckPayload \| None=None, db: Session=Depends(get_db), user: User=Dep…`: 
 - `async my_check_out(payload: HrAttendanceCheckPayload \| None=None, db: Session=Depends(get_db), user: User=De…`: 
+- `async my_day(attendance_date: date=Query(..., alias='date'), db: Session=Depends(get_db), user: User=Depends(…`: One day of My Attendance: status, shift, every punch (with where and
 - `async my_month(year: int \| None=Query(None), month: int \| None=Query(None), db: Session=Depends(get_db), us…`: 
 - `async employee_month(user_id: int=Query(...), year: int \| None=Query(None), month: int \| None=Query(None), …`: 
 - `async date_register(attendance_date: date \| None=Query(None, alias='date'), branch_id: int \| None=Query(Non…`: 
@@ -145,7 +191,7 @@ HR & Administration — attendance register, self check-in/out and regularizatio
 - `async approve_regularization(reg_id: int, payload: HrAttendanceRegularizationDecisionPayload \| None=None, db…`: 
 - `async reject_regularization(reg_id: int, payload: HrAttendanceRegularizationDecisionPayload, db: Session=Depe…`: 
 - `async cancel_regularization(reg_id: int, db: Session=Depends(get_db), user: User=Depends(get_current_user))`: 
-- _15 private name(s) not listed_
+- _17 private name(s) not listed_
 
 ### `app/modules/hr/routes/attendance_periods.py`
 
@@ -165,6 +211,15 @@ HR & Administration — HR dashboard.
 
 - `get_hr_dashboard(db: Session=Depends(get_db), _user: User=Depends(require_hr))`: Headcount, joiners/exits this month, leave and attendance today,
 
+### `app/modules/hr/routes/employee_import.py`
+
+HR › Employees › Import from Excel: template, preview (nothing saved) and commit.
+
+- `require_employee_create(user: User=Depends(require_hr))`: HR › Employees + the Create action (what + Add Employee needs).
+- `async employee_import_template(db: Session=Depends(get_db), _user: User=Depends(require_employee_create))`: Excel template: one column per field still asked on the Add Employee form, plus an
+- `async employee_import_preview(file: UploadFile=File(...), db: Session=Depends(get_db), user: User=Depends(req…`: Check every row exactly as a normal save would — nothing is saved.
+- `async employee_import_commit(file: UploadFile=File(...), db: Session=Depends(get_db), user: User=Depends(requ…`: Save the rows that pass (each through the Add Employee save); rows with a problem are skipped and l…
+
 ### `app/modules/hr/routes/employees.py`
 
 HR & Administration — employee directory and profiles.
@@ -181,9 +236,14 @@ HR & Administration — employee directory and profiles.
 - `async create_worker(payload: HrWorkerCreate, db: Session=Depends(get_db), user: User=Depends(require_hr))`: Add someone who works for us but has no work email / portal login —
 - `async get_worker(profile_id: int, db: Session=Depends(get_db), _user: User=Depends(require_hr))`: 
 - `async update_worker(profile_id: int, payload: HrWorkerUpdate, db: Session=Depends(get_db), user: User=Depends…`: 
+- class `AttachAccountIn(BaseModel)`: 
+- `async linkable_records(search: str \| None=Query(None), db: Session=Depends(get_db), user: User=Depends(get_c…`: HR records with no portal account yet, not exited (admin only). The
+- `async record_of_account(user_id: int, db: Session=Depends(get_db), user: User=Depends(get_current_user))`: The HR record attached to an account, or null (admin only).
+- `async attach_account(profile_id: int, payload: AttachAccountIn, db: Session=Depends(get_db), user: User=Depen…`: Attach a Microsoft account to an HR record that has none (admin only).
 - `async list_worker_documents(profile_id: int, db: Session=Depends(get_db), _user: User=Depends(require_hr))`: 
 - `async verify_worker_document(profile_id: int, document_id: int, payload: DocumentVerifyPayload, db: Session=D…`: HR marks a document Verified or Rejected (rejection needs remarks).
 - `async upload_worker_document(profile_id: int, file: UploadFile=File(...), document_type: str \| None=Form(Non…`: 
+- `async replace_worker_document(profile_id: int, document_id: int, file: UploadFile=File(...), remarks: str \| …`: Replace a document's file (HR, any document). The new file is verified again.
 - `async get_worker_document_content(profile_id: int, document_id: int, db: Session=Depends(get_db), _user: User…`: 
 - `async delete_worker_document(profile_id: int, document_id: int, db: Session=Depends(get_db), user: User=Depen…`: 
 - `async get_employee(user_id: int, db: Session=Depends(get_db), _user: User=Depends(require_hr))`: 
@@ -191,16 +251,19 @@ HR & Administration — employee directory and profiles.
 - `async list_employee_documents(user_id: int, db: Session=Depends(get_db), _user: User=Depends(require_hr))`: 
 - `async verify_employee_document(user_id: int, document_id: int, payload: DocumentVerifyPayload, db: Session=De…`: HR marks a document Verified or Rejected (rejection needs remarks).
 - `async upload_employee_document(user_id: int, file: UploadFile=File(...), document_type: str=Form(...), docume…`: 
+- `async replace_employee_document(user_id: int, document_id: int, file: UploadFile=File(...), remarks: str \| N…`: Replace a document's file (HR, any document). The new file is verified again.
 - `async get_employee_document_content(user_id: int, document_id: int, db: Session=Depends(get_db), _user: User=…`: 
 - `async delete_employee_document(user_id: int, document_id: int, db: Session=Depends(get_db), user: User=Depend…`: 
-- _13 private name(s) not listed_
+- `async employee_record_history(profile_id: int, db: Session=Depends(get_db), user: User=Depends(require_hr))`: Every change to one employee record, newest first: record edits
+- `async induction_certificate_pdf(profile_id: int, db: Session=Depends(get_db), user: User=Depends(require_hr))`: The company Induction certificate as a PDF — the Word document of record
+- _15 private name(s) not listed_
 
 ### `app/modules/hr/routes/expense_posting.py`
 
 Finance side of HR expense claims (PR05 posting).
 
 - class `HrClaimPayPayload(BaseModel)`: 
-- `async list_claims(status: str=Query('approved'), db: Session=Depends(get_db), _user: User=Depends(require_vie…`: 
+- `async list_claims(status: str=Query('approved'), paid_within_days: int=Query(90, ge=1, le=3650), db: Session=…`: Old (pre-removal) HR expense claims Finance still has to settle.
 - `async get_claim(claim_id: int, db: Session=Depends(get_db), _user: User=Depends(require_view))`: 
 - `async post_claim(claim_id: int, db: Session=Depends(get_db), user: User=Depends(require_post))`: 
 - `async pay_claim(claim_id: int, payload: HrClaimPayPayload, db: Session=Depends(get_db), user: User=Depends(re…`: 
@@ -229,7 +292,7 @@ HR & Administration — expense claims (EXP-YYYY-NNNN) with line items and
 - `async reject_claim(claim_id: int, payload: HrExpenseClaimDecisionPayload, db: Session=Depends(get_db), user: …`: 
 - `async cancel_claim(claim_id: int, payload: HrExpenseClaimDecisionPayload, db: Session=Depends(get_db), user: …`: 
 - `async mark_claim_paid(claim_id: int, payload: HrExpenseClaimMarkPaidPayload, db: Session=Depends(get_db), use…`: 
-- _13 private name(s) not listed_
+- _14 private name(s) not listed_
 
 ### `app/modules/hr/routes/holidays.py`
 
@@ -266,13 +329,13 @@ HR & Administration — leave types, balances and requests.
 - `async approve_request(request_id: int, payload: HrLeaveRequestDecisionPayload \| None=None, db: Session=Depen…`: 
 - `async reject_request(request_id: int, payload: HrLeaveRequestDecisionPayload, db: Session=Depends(get_db), us…`: 
 - `async cancel_request(request_id: int, payload: HrLeaveRequestDecisionPayload \| None=None, db: Session=Depend…`: 
-- _15 private name(s) not listed_
+- _14 private name(s) not listed_
 
 ### `app/modules/hr/routes/lifecycle.py`
 
 HR & Administration — joiner / mover / leaver events, checklist items and templates.
 
-- `async lifecycle_meta(include_user_id: int \| None=None, db: Session=Depends(get_db), _user: User=Depends(requ…`: Enumerations plus the lookup lists the lifecycle forms need. Pickers
+- `async lifecycle_meta(include_user_id: int \| None=None, include_profile_id: int \| None=None, db: Session=Dep…`: Enumerations plus the lookup lists the lifecycle forms need.
 - `async my_checklist_tasks(status_filter: str \| None=Query('pending', alias='status'), db: Session=Depends(get…`: Checklist items assigned to me on open lifecycle events.
 - `async lifecycle_counts(db: Session=Depends(get_db), _user: User=Depends(require_hr))`: 
 - `async list_events(event_type: str \| None=None, status_filter: str \| None=Query(None, alias='status'), user_…`: 
@@ -281,7 +344,7 @@ HR & Administration — joiner / mover / leaver events, checklist items and temp
 - `async get_event(event_id: int, db: Session=Depends(get_db), user: User=Depends(get_current_user))`: 
 - `async update_event(event_id: int, payload: HrLifecycleEventUpdate, db: Session=Depends(get_db), user: User=De…`: 
 - `async cancel_event(event_id: int, payload: HrLifecycleEventCancelPayload, db: Session=Depends(get_db), user: …`: 
-- `async link_user(event_id: int, payload: HrLifecycleEventLinkUserPayload, db: Session=Depends(get_db), user: U…`: Attach the portal user to a joining that was started from a candidate
+- `async link_user(event_id: int, payload: HrLifecycleEventLinkUserPayload, db: Session=Depends(get_db), user: U…`: Retired (owner, 2026-12-04): joinings are not linked to Microsoft accounts. Completing a joining
 - `async event_impact(event_id: int, db: Session=Depends(get_db), _user: User=Depends(require_hr))`: Preview of everything a completion would have to reassign, cancel or
 - `async complete_event(event_id: int, payload: HrLifecycleEventCompletePayload, db: Session=Depends(get_db), us…`: 
 - `async add_item(event_id: int, payload: HrChecklistItemCreate, db: Session=Depends(get_db), user: User=Depends…`: 
@@ -291,13 +354,18 @@ HR & Administration — joiner / mover / leaver events, checklist items and temp
 - `async create_template(payload: HrChecklistTemplateCreate, db: Session=Depends(get_db), _user: User=Depends(re…`: 
 - `async update_template(template_id: int, payload: HrChecklistTemplateUpdate, db: Session=Depends(get_db), _use…`: 
 - `async delete_template(template_id: int, db: Session=Depends(get_db), _user: User=Depends(require_hr_templates…`: Delete a template line. Checklist items already copied from it stay
-- _11 private name(s) not listed_
+- _13 private name(s) not listed_
 
 ### `app/modules/hr/routes/masters.py`
 
 HR & Administration — designations, grades and shifts masters.
 
 - `async get_lookups(include_inactive: bool=Query(False, description='Also return inactive masters and deactivat…`: Dropdown data for every HR form: departments, plants, designations,
+- `async add_work_site(payload: HrQuickAdd, db: Session=Depends(get_db), user: User=Depends(require_employee_cre…`: Add a site by name (Add Employee form, "+ Add site" in the Plant / Site dropdown). The
+- `async list_punch_locations(db: Session=Depends(get_db), _user: User=Depends(require_hr))`: Every site (with or without a map position), sorted by name.
+- `async create_punch_location(payload: HrPunchLocationCreate, db: Session=Depends(get_db), user: User=Depends(r…`: 
+- `async update_punch_location(site_id: int, payload: HrPunchLocationUpdate, db: Session=Depends(get_db), _user:…`: 
+- `async add_department(payload: HrQuickAdd, db: Session=Depends(get_db), _user: User=Depends(require_employee_c…`: Add a department by name (Add Employee form, "+ Add department" in the Department dropdown),
 - `async list_grades(include_inactive: bool=Query(True), search: str \| None=Query(None), db: Session=Depends(ge…`: 
 - `async create_grade(payload: HrGradeCreate, db: Session=Depends(get_db), _user: User=Depends(require_hr_create…`: 
 - `async update_grade(grade_id: int, payload: HrGradeUpdate, db: Session=Depends(get_db), _user: User=Depends(re…`: 
@@ -310,7 +378,7 @@ HR & Administration — designations, grades and shifts masters.
 - `async create_shift(payload: HrShiftCreate, db: Session=Depends(get_db), _user: User=Depends(require_hr_create…`: 
 - `async update_shift(shift_id: int, payload: HrShiftUpdate, db: Session=Depends(get_db), _user: User=Depends(re…`: 
 - `async delete_shift(shift_id: int, db: Session=Depends(get_db), _user: User=Depends(require_hr))`: 
-- _11 private name(s) not listed_
+- _14 private name(s) not listed_
 
 ### `app/modules/hr/routes/org_assignments.py`
 
@@ -326,6 +394,13 @@ HR — time-sliced org assignment (PA30 IT0001) and effective-dated actions (PA4
 - `async apply_now(event_id: int, payload: HrApplyNowPayload, db: Session=Depends(get_db), user: User=Depends(re…`: HR override: apply a scheduled move before its effective date
 - _4 private name(s) not listed_
 
+### `app/modules/hr/routes/org_chart.py`
+
+HR › Org Chart — the reporting tree only (owner, 2026-12-04: Positions,
+
+- `get_graph(include_workers: bool=True, include_contract: bool=False, db: Session=Depends(get_db), user: User=D…`: Everybody on the chart in one payload: people, their lines, team counts, departments, and what the …
+- `log_export(payload: ExportLogPayload, db: Session=Depends(get_db), user: User=Depends(require_export))`: The page exports PNG / PDF in the browser; this records that it happened (audit).
+
 ### `app/modules/hr/routes/punches.py`
 
 HR — biometric punch log import and evaluation (time events).
@@ -335,7 +410,11 @@ HR — biometric punch log import and evaluation (time events).
 - `async import_punch_log(file: UploadFile=File(...), dry_run: bool=Query(False), db: Session=Depends(get_db), u…`: 
 - `async list_punches(user_id: int=Query(...), from_date: date=Query(..., alias='from'), to_date: date=Query(...…`: 
 - `async evaluate_punches(payload: HrPunchEvaluatePayload, db: Session=Depends(get_db), user: User=Depends(requi…`: 
-- _2 private name(s) not listed_
+- class `HrGeoPunchDecisionPayload(BaseModel)`: 
+- `async geo_punches_pending_for_me(db: Session=Depends(get_db), user: User=Depends(get_current_user))`: Outside-location phone punches waiting for the signed-in user's decision.
+- `async approve_geo_punch(punch_id: int, payload: HrGeoPunchDecisionPayload \| None=None, db: Session=Depends(g…`: 
+- `async reject_geo_punch(punch_id: int, payload: HrGeoPunchDecisionPayload, db: Session=Depends(get_db), user: …`: 
+- _4 private name(s) not listed_
 
 ### `app/modules/hr/routes/registers.py`
 
@@ -407,11 +486,15 @@ HR & Administration › Safety — EHS incident register (SAP EHS CBIH).
 
 GET/PUT /hr/settings and POST /hr/settings/reset/{key} — the shared
 
+- class `ScenarioDay(BaseModel)`: 
+- class `ScenarioIn(BaseModel)`: 
+- `async sandwich_scenario(payload: ScenarioIn, db: Session=Depends(get_db), _user: User=Depends(require_hr_tab(…`: 
 
 ### `app/modules/hr/routes/time_evaluation.py`
 
 HR & Administration — time evaluation (SAP PT60) and overtime approvals.
 
+- `ot_used_in_quarter(db: Session, user_id: int, d: date, *, with_pending: bool, exclude_id: int \| None=None)`: Overtime minutes already taken in d's quarter: approved, plus pending
 - `async my_time_evaluation(year: int \| None=Query(None), month: int \| None=Query(None), db: Session=Depends(g…`: 
 - `async employee_time_evaluation(user_id: int, year: int \| None=Query(None), month: int \| None=Query(None), d…`: 
 - `async month_time_evaluation(year: int \| None=Query(None), month: int \| None=Query(None), branch_id: int \| …`: 
@@ -424,7 +507,7 @@ HR & Administration — time evaluation (SAP PT60) and overtime approvals.
 - `async approve_overtime(ot_id: int, payload: HrOvertimeDecisionPayload \| None=None, db: Session=Depends(get_d…`: 
 - `async reject_overtime(ot_id: int, payload: HrOvertimeDecisionPayload, db: Session=Depends(get_db), user: User…`: 
 - `async cancel_overtime(ot_id: int, db: Session=Depends(get_db), user: User=Depends(get_current_user))`: 
-- _14 private name(s) not listed_
+- _15 private name(s) not listed_
 
 ### `app/modules/hr/routes/travel.py`
 
@@ -441,7 +524,10 @@ HR & Administration — business travel requests (TR-YYYY-NNNN).
 - `async reject_travel_request(request_id: int, payload: HrTravelRequestDecisionPayload, db: Session=Depends(get…`: 
 - `async cancel_travel_request(request_id: int, payload: HrTravelRequestDecisionPayload, db: Session=Depends(get…`: 
 - `async complete_travel_request(request_id: int, payload: HrTravelRequestDecisionPayload, db: Session=Depends(g…`: 
-- _12 private name(s) not listed_
+- `async upload_travel_attachments(request_id: int, files: list[UploadFile]=File(...), doc_type: str=Form('other…`: Add one or more files. The traveller (hr:me:edit) or the HR travel team
+- `async get_travel_attachment(request_id: int, attachment_id: int, download: bool=Query(False), db: Session=Dep…`: File bytes through the backend (never the raw SharePoint link), so only
+- `async delete_travel_attachment(request_id: int, attachment_id: int, db: Session=Depends(get_db), user: User=D…`: The person who uploaded a file may remove it while the request is still pending.
+- _17 private name(s) not listed_
 
 ### `app/modules/hr/routes/visitors.py`
 
@@ -472,7 +558,7 @@ HR & Administration — visitor / gate management.
 
 - class `HrAttendanceCreate(BaseModel)`: Upsert one employee's attendance for one date (HR).
 - class `HrAttendanceBulkPayload(BaseModel)`: 
-- class `HrAttendanceCheckPayload(BaseModel)`: 
+- class `HrAttendanceCheckPayload(BaseModel)`: My HR check-in / check-out: the phone's position at that moment
 - class `HrAttendanceResponse(BaseModel)`: 
 - class `HrAttendanceRegularizationCreate(BaseModel)`: 
 - class `HrAttendanceRegularizationDecisionPayload(BaseModel)`: 
@@ -502,8 +588,6 @@ HR dashboard response DTOs (Integration agent).
 - class `HrDashboardAssets(BaseModel)`: 
 - class `HrDashboardVisitor(BaseModel)`: 
 - class `HrDashboardVisitors(BaseModel)`: 
-- class `HrDashboardDocument(BaseModel)`: 
-- class `HrDashboardDocuments(BaseModel)`: 
 - class `HrDashboardProbationItem(BaseModel)`: 
 - class `HrDashboardProbation(BaseModel)`: 
 - class `HrDashboardResponse(BaseModel)`: 
@@ -512,8 +596,12 @@ HR dashboard response DTOs (Integration agent).
 
 Schemas for HR employee profiles, the employee list, the directory and
 
+- `aadhaar_checksum_ok(number: str)`: 
+- `clean_aadhaar(v: str \| None)`: 12 digits, not starting with 0 or 1, valid check digit; else a plain-words error.
+- class `HrFamilyMember(BaseModel)`: One family member on the employee record (stored in hr_employee_profiles.family_members).
 - class `HrEmployeeProfileUpdate(_PersonalFields)`: HR create-or-update payload (PATCH /hr/employees/{user_id}); partial —
 - class `HrWorkerUpdate(HrEmployeeProfileUpdate)`: PATCH /hr/employees/workers/{profile_id} — an employee with no portal
+- `compose_name(m)`: full_name <-> first / middle / last. Parts win when any is sent.
 - class `HrWorkerCreate(HrWorkerUpdate)`: POST /hr/employees/workers — add someone who works for us but has no
 - class `HrEmployeeSelfUpdate(_PersonalFields)`: PATCH /hr/employees/me — personal fields only, never org fields.
 - class `HrEmployeeProfileResponse(BaseModel)`: Full employee record (user + profile), PII included. Only returned to
@@ -533,6 +621,15 @@ Schemas for HR employee profiles, the employee list, the directory and
 - class `HrExpenseClaimDecisionPayload(BaseModel)`: 
 - class `HrExpenseClaimMarkPaidPayload(BaseModel)`: 
 - class `HrExpenseClaimResponse(BaseModel)`: 
+
+### `app/modules/hr/schemas/geo_punch.py`
+
+HR › Masters › Punch Locations (hr_work_sites with a map position).
+
+- class `HrPunchLocationBase(BaseModel)`: 
+- class `HrPunchLocationCreate(HrPunchLocationBase)`: 
+- class `HrPunchLocationUpdate(HrPunchLocationBase)`: 
+- class `HrPunchLocationResponse(BaseModel)`: 
 
 ### `app/modules/hr/schemas/holiday.py`
 
@@ -587,7 +684,25 @@ Schemas for the HR masters: grades, designations and shifts.
 - class `HrLookupOption(BaseModel)`: 
 - class `HrLookupUser(BaseModel)`: 
 - class `HrLookupsResponse(BaseModel)`: Everything the HR forms need for their dropdowns in one call. The
+- class `HrLookupPerson(BaseModel)`: One HR employee record, with or without a portal login.
+- class `HrQuickAdd(BaseModel)`: Add a site / department by name, from the employee form. branch_id: the plant it falls
 - _3 private name(s) not listed_
+
+### `app/modules/hr/schemas/org_chart.py`
+
+HR › Org Chart — request and response schemas.
+
+- class `OrgInfo(BaseModel)`: 
+- class `OrgCounts(BaseModel)`: 
+- class `OrgNodeHr(BaseModel)`: Only returned to HR editors (HR › Org Chart › Edit).
+- class `OrgNodeOut(BaseModel)`: 
+- class `OrgEdgeOut(BaseModel)`: 
+- class `OrgDeptOut(BaseModel)`: 
+- class `OrgCan(BaseModel)`: 
+- class `OrgDataCheck(BaseModel)`: HR editors only: what the chart had to repair to draw itself.
+- class `OrgGraphOut(BaseModel)`: 
+- class `ExportLogPayload(_Strict)`: 
+- _1 private name(s) not listed_
 
 ### `app/modules/hr/schemas/overtime.py`
 
@@ -620,6 +735,7 @@ Schemas for the HR masters: grades, designations and shifts.
 - class `HrTravelRequestUpdate(BaseModel)`: 
 - class `HrTravelRequestDecisionPayload(BaseModel)`: 
 - class `HrTravelRequestResponse(BaseModel)`: 
+- class `HrTravelAttachmentResponse(BaseModel)`: 
 
 ### `app/modules/hr/schemas/visitor.py`
 
@@ -652,6 +768,9 @@ Shared helpers for the HR administration services (assets, visitors,
 
 - `users_by_id(db: Session, ids: Iterable[int \| None])`: One query for every user id referenced by a page of records.
 - `branches_by_id(db: Session, ids: Iterable[int \| None])`: 
+- `employee_codes(db: Session, ids: Iterable[int \| None])`: Work ID (HR employee code) per user id, one query for a whole page of
+- `work_id_user_ids(db: Session, term: str)`: Sub-query of user ids whose Work ID matches an escaped ILIKE term, for
+- `user_ids_matching(db: Session, term: str)`: User ids whose name, email or Work ID matches an escaped ILIKE term.
 - `display_name(user: User \| None)`: 
 - `require_active_user(db: Session, user_id: int, role: str='employee')`: Fetch a user that a record is being pointed at (holder, host...).
 - `require_branch(db: Session, branch_id: int \| None)`: 
@@ -722,6 +841,18 @@ Attendance helpers: upserts, computed day statuses, late detection,
 - `parse_time_cell(value: str)`: time, None for empty, or 'invalid'.
 - `read_csv(content: bytes)`: 
 
+### `app/modules/hr/services/biometric.py`
+
+eSSL / ZKTeco machines (ADMS push) — punches into attendance, connection state.
+
+- class `IngestResult()`: 
+- `code_map(db: Session)`: Machine User ID (upper-case) -> portal user id. Employee ID wins over an old Biometric Code.
+- `ingest_attlog(db: Session, device: HrBiometricDevice, body: str, codes: dict[str, int] \| None=None, seen: se…`: Store an ATTLOG batch as punches (flush only; the caller commits).
+- `evaluate(db: Session, days: set)`: Re-build attendance for the touched employee-days; returns days changed.
+- `reprocess_all(db: Session, serial_no: str \| None=None)`: Read every stored machine punch batch again (e.g. after Employee IDs were fixed).
+- `connection_state(d: HrBiometricDevice, now: datetime \| None=None)`: Plain status for one machine: online / offline / switched off, and the last test.
+- _1 private name(s) not listed_
+
 ### `app/modules/hr/services/calendar.py`
 
 Working-calendar helpers shared by leave and attendance.
@@ -732,6 +863,8 @@ Working-calendar helpers shared by leave and attendance.
 - `parse_weekly_off(text: str \| None)`: Weekday numbers named in a profile's weekly_off ("sun", "sat,sun").
 - class `EmployeeContext()`: 
 - class `CalendarCache()`: Per-request cache of plant working days and holidays.
+  - `prefetch_pending_leave(self, user_ids)`
+  - `leave_pending(self, user_id: int \| None, d: date)`
   - `working_days(self, branch_id: int \| None)`
   - `holidays(self, branch_id: int \| None, start: date, end: date)`
   - `departments(self)`
@@ -743,7 +876,7 @@ Working-calendar helpers shared by leave and attendance.
   - `context(self, user: User, profile: HrEmployeeProfile \| None=None, *, load_profile: bool=True)`
   - `day_kind(self, ctx: EmployeeContext, d: date)`
 - `daterange(start: date, end: date)`: 
-- `active_employees(db: Session)`: Active portal users who are not marked exited in HR.
+- `active_employees(db: Session)`: Active portal users who have an HR employee record that is not exited.
 - _1 private name(s) not listed_
 
 ### `app/modules/hr/services/dashboard.py`
@@ -752,6 +885,35 @@ HR dashboard aggregates (Integration agent).
 
 - `build_dashboard(db: Session, today: date \| None=None, user: User \| None=None)`: `user`: limit every number to that user's HR data access (Organization ›
 - _4 private name(s) not listed_
+
+### `app/modules/hr/services/employee_history.py`
+
+History section of an employee record (owner, 2026-12-04): every change
+
+- `employee_history(db: Session, profile: HrEmployeeProfile, hidden_fields: set[str])`: Newest first. `hidden_fields` = columns the viewer's role blanks.
+- _6 private name(s) not listed_
+
+### `app/modules/hr/services/employee_import.py`
+
+Bulk add of HR employee records (no portal login) from an Excel file.
+
+- `import_fields()`: The form fields the file carries, in form order.
+- `always_required(field: dict)`: Required for every record without a login, whatever the category.
+- `only_for_categories(field: dict)`: Worker categories a column applies to, when that depends on the category alone and is not every
+- `header_of(field: dict)`: 
+- `header_map()`: Normalised header (label or field key) -> field key.
+- `required_by_category()`: Worker category -> labels of the columns a normal save requires (with the file's defaults applied).
+- `read_rows(filename: str \| None, raw: bytes)`: (field keys found, [(excel row number, {field key: raw cell value})], unknown headers).
+- class `Masters()`: Plants, departments, grades, shifts and managers, loaded once per file.
+  - `plant(self, raw: str)`
+  - `department(self, raw: str, plant_id: int \| None)`
+  - `grade(self, raw: str)`
+  - `shift(self, raw: str)`
+  - `manager(self, raw: str)`
+- `build_payload(cells: dict[str, Any], m: Masters)`: Cell values -> HrWorkerCreate data (ids resolved, category defaults applied) + per-column errors.
+- `run_import(db: Session, filename: str \| None, raw: bytes, actor: User, commit: bool)`: Validate (and on commit, save) every row. Each row runs the real Add Employee save in a savepoint.
+- `build_template(db: Session)`: 
+- _8 private name(s) not listed_
 
 ### `app/modules/hr/services/employee_sync.py`
 
@@ -770,17 +932,23 @@ Business logic for the HR employee master: list/query, profile upsert,
 - `uploaded_documents(db: Session, pairs: list[tuple[int \| None, int \| None]])`: Per (user_id, profile_id) owner: document type → best verification
 - `build_profile_response(db: Session, user: User, profile: HrEmployeeProfile \| None, *, include_hr_fields: boo…`: `include_hr_fields=False` (the employee's own /me view) drops the
 - `build_worker_response(db: Session, profile: HrEmployeeProfile)`: Full record of an employee with no portal account (HR only).
+- `sync_probation(profile: HrEmployeeProfile)`: Probation end date and confirmation date are one date (owner, 2026-12-04): once the end
+- `fill_exit_date(profile: HrEmployeeProfile)`: Status Exited with no Last Working Day: today is used (owner, 2026-12-04). A Lifecycle Exit event
+- `check_aadhaar_unique(db: Session, profile: HrEmployeeProfile)`: One Aadhaar number belongs to one person: a second record with it is refused, naming the first.
 - `check_code_unique(db: Session, code: str, own_profile_id: int \| None)`: 
+- `check_biometric_code_unique(db: Session, code: str, own_profile_id: int \| None)`: One biometric machine User ID belongs to one person, or punches would land on the wrong employee.
+- `check_work_site(db: Session, site_id: int \| None, branch_id: int \| None)`: The work site must exist; one tied to a plant can't go with another plant.
+- `resolve_supervisor(db: Session, profile: HrEmployeeProfile \| None, supervisor_profile_id: int, name: str \| …`: The supervisor picked from HR's own records: must exist, not be the person, not have exited.
 - `validate_manager(db: Session, employee: User, manager_id: int, actor: User \| None=None)`: Reject self-management and reporting loops, explaining the chain. A non-admin `actor` can't name th…
 - `prefill_new_profile(db: Session, user: User, profile: HrEmployeeProfile)`: Seed a brand-new profile from the legacy User fields so creating it
 - `upsert_profile(db: Session, target: User, payload: HrEmployeeProfileUpdate, actor: User)`: Create or partially update `target`'s HR profile. Does not commit.
-- `next_workforce_id(db: Session)`: Next free WF-00001-style Workforce ID.
 - `finalize_record(db: Session, profile: HrEmployeeProfile, name: str \| None, user: User \| None=None, enforce:…`: Checks every save runs once the payload is applied. `user` = the
 - `get_worker(db: Session, profile_id: int)`: 
-- `upsert_worker(db: Session, profile: HrEmployeeProfile \| None, payload, actor: User)`: Create (profile None) or partially update an employee with no portal
+- `refuse_retired_worker_type(data: dict, profile: HrEmployeeProfile \| None)`: Contract labour is no longer a category (owner, 2026-12-04: no labour through contractors). An olde…
+- `upsert_worker(db: Session, profile: HrEmployeeProfile \| None, payload, actor: User, skip_required: frozenset…`: Create (profile None) or partially update an employee with no portal
 - `directory_entries(db: Session, search: str \| None=None, department: str \| None=None)`: 
 - `org_chart(db: Session)`: 
-- _3 private name(s) not listed_
+- _6 private name(s) not listed_
 
 ### `app/modules/hr/services/exit_guard.py`
 
@@ -811,6 +979,37 @@ Expense-claim rules shared by the claim routes.
 - `ensure_owner_can_edit(claim: HrExpenseClaim, user_id: int)`: 
 - `validate_for_submit(claim: HrExpenseClaim)`: 
 
+### `app/modules/hr/services/geo_punch.py`
+
+Phone (GPS) check-in / check-out — My HR › Attendance (owner, 2026-12-04).
+
+- `haversine_m(lat1: float, lng1: float, lat2: float, lng2: float)`: Great-circle distance in metres.
+- `map_url(lat: Any, lng: Any)`: 
+- `punch_locations(db: Session)`: Active sites that have a map position.
+- `validate_fix(latitude: float \| None, longitude: float \| None, accuracy_m: float \| None)`: 
+- `check_position(db: Session, latitude: float, longitude: float)`: Where the position is against the punch locations.
+- `outside_message(chk: dict)`: 
+- `day_of(p: HrPunch)`: 
+- `record_punch(db: Session, user: User, direction: str, now: datetime, *, latitude: float \| None, longitude: f…`: Store the punch (verified or pending) and, when pending, send it for
+- `apply_verified(db: Session, p: HrPunch, actor: User)`: Put a verified punch into the day's attendance.
+- `day_punches(db: Session, user_id: int, d: date)`: 
+- `punch_out(p: HrPunch, sites: dict[int, str])`: 
+- `site_names(db: Session)`: 
+- `on_decided(db: Session, areq, outcome: str, actor: User)`: Approval engine callback (hr.geo_punch).
+- _1 private name(s) not listed_
+
+### `app/modules/hr/services/induction_certificate.py`
+
+HR › Employees — company Induction certificate.
+
+- `load_profile(db: Session, profile_id: int, viewer: User)`: The employee record, after the viewer's data-scope check (portal account or record without one).
+- `employee_name(db: Session, profile: HrEmployeeProfile)`: 
+- `ensure_completed(db: Session, profile: HrEmployeeProfile)`: The induction date — or a 409 saying what HR must record first.
+- `revision(profile: HrEmployeeProfile)`: Changes when the induction date changes, so a Word copy made for an older
+- `certificate_spec(db: Session, profile: HrEmployeeProfile)`: Spec for quality/reports/render (render_docx / render_pdf).
+- `certificate_filename(profile: HrEmployeeProfile)`: 
+- _1 private name(s) not listed_
+
 ### `app/modules/hr/services/leave.py`
 
 Leave business rules: day counting, application checks, balance
@@ -822,14 +1021,17 @@ Leave business rules: day counting, application checks, balance
 - `count_leave_days(cache: CalendarCache, ctx: EmployeeContext, from_date: date, to_date: date, from_session: st…`: `sandwich=True` applies the sandwich rule (see module docstring).
 - `get_balance(db: Session, user_id: int, leave_type_id: int, year: int)`: 
 - `get_or_create_balance(db: Session, user_id: int, leave_type_id: int, year: int, actor_id: int \| None, lock: …`: `lock=True` takes a row lock (SELECT ... FOR UPDATE) so two concurrent
+- `ensure_paid_leave(db: Session)`: The company uses one leave type, "Paid Leave" (owner, 2026-12-04).
 - `pending_days(db: Session, user_id: int, leave_type_id: int, year: int, exclude_id: int \| None=None)`: 
 - `evaluate_application(db: Session, cache: CalendarCache, ctx: EmployeeContext, leave_type: HrLeaveType \| None…`: 
+- class `SandwichDay()`: One day of a sandwich check. `am` / `pm` = on leave in that half; `worked` = attendance shows they
+- `sandwich_charged(days: list[SandwichDay], scope: str='both_sides', half: str='adjacent_half')`: Indexes of the non-working days the sandwich rule turns into leave. Pure: the leave screens and the
 - `working_portions(ev_breakdown: list[DayPortion])`: 
 - `leave_attendance_conflicts(db: Session, req: HrLeaveRequest, portions: list[DayPortion])`: Days in `portions` that already have a non-leave attendance entry
 - `apply_leave_to_attendance(db: Session, req: HrLeaveRequest, leave_type: HrLeaveType, portions: list[DayPortio…`: Upsert hr_attendance for each leave day. Returns rows touched.
 - `remove_leave_attendance(db: Session, req: HrLeaveRequest)`: 
 - `allot_year(db: Session, year: int, actor: User, leave_type_ids: list[int] \| None=None, prorate_joiners: bool…`: Idempotent: re-running sets the same opening/allotted values again;
-- _2 private name(s) not listed_
+- _4 private name(s) not listed_
 
 ### `app/modules/hr/services/lifecycle.py`
 
@@ -838,9 +1040,13 @@ Joiner / mover / leaver business logic for HR lifecycle events.
 - `user_label(u: User \| None)`: 
 - `next_event_no(db: Session)`: 
 - `get_profile(db: Session, user_id: int \| None)`: 
+- `event_profile(db: Session, event: HrLifecycleEvent)`: The HR employee record an event is about: its profile_id, else the
+- `profile_label(db: Session, profile: HrEmployeeProfile \| None)`: Name of an HR record: the account holder's name, else the record's full name.
+- `validate_department_plant(db: Session, department_id: int \| None, branch_id: int \| None, profile: HrEmploye…`: A department tied to one plant can't be given to someone at another
 - `match_department_id(db: Session, department_name: str \| None)`: Department whose name equals the free-text User.department
 - `match_designation_id(db: Session, designation_name: str \| None)`: 
 - `snapshot_from_fields(db: Session, event: HrLifecycleEvent, user: User)`: Capture where the employee is today into the from_* columns.
+- `snapshot_from_profile(event: HrLifecycleEvent, profile: HrEmployeeProfile)`: from_* columns for a person without a portal login (all on the HR record).
 - `seed_checklist(db: Session, event: HrLifecycleEvent)`: Copy every active template for this event type onto the event.
 - `notify_item_owners(db: Session, event: HrLifecycleEvent, items: list[HrChecklistItem], actor_id: int \| None)`: 
 - `subject_name(db: Session, event: HrLifecycleEvent)`: 
@@ -854,13 +1060,16 @@ Joiner / mover / leaver business logic for HR lifecycle events.
 - `ensure_not_self_handover(actor: User \| None, handover_id: int \| None)`: A non-admin may not name themself the handover person on an exit or move: the leaver's reportees,
 - `validate_refs(db: Session, *, department_id=None, branch_id=None, designation_id=None, grade_id=None, manager…`: 
 - `ensure_joining_can_activate(user: User, profile: HrEmployeeProfile \| None)`: A joining may re-activate an account only for an exited rehire.
+- `complete_worker_joining(db: Session, event: HrLifecycleEvent, payload, actor: User)`: Joining (rehire) of an HR record without a portal login: everything
 - `complete_joining(db: Session, event: HrLifecycleEvent, payload, actor: User)`: 
 - `complete_confirmation(db: Session, event: HrLifecycleEvent, payload, actor: User)`: 
+- `complete_worker_move(db: Session, event: HrLifecycleEvent, payload, actor: User)`: Transfer or promotion of an HR record without a portal login. Such a
 - `complete_move(db: Session, event: HrLifecycleEvent, payload, actor: User)`: Transfer or promotion: apply the to_* fields to profile + user.
+- `complete_worker_exit(db: Session, event: HrLifecycleEvent, payload, actor: User)`: Exit of an HR record without a portal login: no account, approvals or
 - `complete_exit(db: Session, event: HrLifecycleEvent, payload, actor: User)`: The leaver path. Everything happens in the caller's single
 - `schedule_event(db: Session, event: HrLifecycleEvent, payload, actor: User)`: PA40 effective dating: a transfer / promotion / confirmation completed
 - `complete_event(db: Session, event: HrLifecycleEvent, payload, actor: User, *, apply_scheduled: bool=False)`: 
-- _12 private name(s) not listed_
+- _16 private name(s) not listed_
 
 ### `app/modules/hr/services/lookup.py`
 
@@ -871,6 +1080,17 @@ Small batch lookups used to fill display names on HR responses without
 - `branch_names(db: Session)`: 
 - `department_names(db: Session)`: 
 - `user_department_name(user: User \| None, profile: HrEmployeeProfile \| None, depts: dict[int, str])`: 
+
+### `app/modules/hr/services/org_chart.py`
+
+HR › Org Chart — the chart itself (one payload). Snapshots, positions screens and
+
+- `people_filter_portable()`: services.employees.people_filter() without Postgres-only split_part, so the same rule runs on SQLite
+- `node_key(user_id: int \| None, profile_id: int \| None)`: 
+- `viewer_can(user: User)`: 
+- `build_graph(db: Session, viewer: User \| None=None, *, include_vacant: bool=True, include_workers: bool=True,…`: The whole chart. `viewer` None = the public shape used for snapshots (no HR block, no `can`).
+- `record_export(db: Session, user: User, *, fmt: str, view: str, node_count: int)`: 
+- _5 private name(s) not listed_
 
 ### `app/modules/hr/services/period_lock.py`
 
@@ -892,6 +1112,7 @@ Attendance period lock (see models/attendance_period.py).
 Biometric punch import and day evaluation (SAP PT_ERL00 / time events).
 
 - class `PunchRules()`: 
+  - `day_start(self)`
   - `load(cls, db: Session)`
 - `parse_timestamp(value)`: 
 - `read_rows(filename: str, content: bytes)`: 
@@ -899,8 +1120,9 @@ Biometric punch import and day evaluation (SAP PT_ERL00 / time events).
 - `import_punches(db: Session, rows: list[dict], actor: User, *, dry_run: bool, in_scope: set[int] \| None)`: 
 - class `DayResult()`: 
 - `derive_day(db: Session, cache: CalendarCache, user: User, d: date, rules: PunchRules, trules: TimeRules, acto…`: 
-- `derive_days(db: Session, pairs, actor: User)`: 
-- _2 private name(s) not listed_
+- `derive_days(db: Session, pairs, actor: User \| None)`: 
+- `close_finished_days(db: Session)`: Hourly job: judge the days whose window has ended since the last punch
+- _3 private name(s) not listed_
 
 ### `app/modules/hr/services/registers.py`
 
@@ -963,6 +1185,8 @@ Time evaluation (SAP PT60 equivalent) — worked hours, short hours,
 
 - class `TimeRules()`: 
   - `load(cls, db: Session)`
+- `quarter_bounds(d: date)`: Factories Act quarter: Jan–Mar, Apr–Jun, Jul–Sep, Oct–Dec.
+- `quarter_label(d: date)`: 
 - `as_ist(dt: datetime \| None)`: Timestamps are stored tz-aware; SQLite hands them back naive (as the
 - `shift_span_minutes(shift: HrShift)`: 
 - `shift_planned_minutes(shift: HrShift \| None, rules: TimeRules)`: 
@@ -978,7 +1202,7 @@ Time evaluation (SAP PT60 equivalent) — worked hours, short hours,
 - `totals(days: list[DayEval])`: 
 - `man_minutes(db: Session, start: date, end: date, branch_id: int \| None=None)`: Total minutes worked by everyone (or one plant) in start..end — the
 - `fmt_hours(minutes: int \| None)`: 475 -> '7.92' (decimal hours, the ADP input format).
-- _2 private name(s) not listed_
+- _3 private name(s) not listed_
 
 ### `app/modules/hr/services/workforce_link.py`
 
@@ -986,7 +1210,7 @@ Portal provisioning for HR records created without an account.
 
 - `validate_work_email(db: Session, profile: HrEmployeeProfile)`: Check the work email and return the existing account it belongs to
 - `check_role(db: Session, role_id: int \| None, actor: User)`: The application role HR picked for the account — it must exist and be
-- `link(db: Session, profile: HrEmployeeProfile, user: User, role=None, actor: User \| None=None)`: Attach a no-login record to `user` and give it the record's
+- `link(db: Session, profile: HrEmployeeProfile, user: User, role=None, actor: User \| None=None, give_role: boo…`: Attach a no-login record to `user` and give it the record's
 - `link_pending_profile(db: Session, user: User)`: Called when a User row is first created (sign-in, Azure sync): adopt
 - _1 private name(s) not listed_
 
@@ -997,7 +1221,7 @@ Dynamic workforce form — field rules (SAP "screen modification" for the HR
 - `matches(cond: list[dict] \| None, ctx: dict)`: 
 - `context(profile, has_login: bool)`: 
 - `applies(cond: list[dict] \| None, ctx: dict)`: A required/complete condition: None = always, [] = never.
-- `missing(profile, has_login: bool, level: str, user=None)`: Labels of fields that are visible, required at `level` ('required' or
+- `missing(profile, has_login: bool, level: str, user=None, skip: frozenset[str]=frozenset())`: Labels of fields that are visible, required at `level` ('required' or
 - `required_document_keys(profile, has_login: bool)`: 
 - `missing_documents(profile, has_login: bool, uploaded: dict[str, str])`: Required documents not yet uploaded AND verified. `uploaded` = document
 - `pending_checks(profile, has_login: bool)`: Statuses that are filled in but still Pending.

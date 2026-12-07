@@ -58,7 +58,6 @@ class _OutstandingState extends State<_Outstanding> {
     final seeAp = finCanFeature('outstanding', 'payables', 'view');
     if (!seeAr && !seeAp) {
       return ListView(children: const [
-        SizedBox(height: 12),
         InfoBanner(
             'Your role can open Receivables & Payables but neither the customer nor the vendor view (Finance & Accounting › Receivables & Payables › '
             'Receivables / Payables). Ask an admin to grant one in Organization › Role & Permissions.',
@@ -67,24 +66,23 @@ class _OutstandingState extends State<_Outstanding> {
     }
     final keyDate = _asOf != null && apiDate(_asOf!).compareTo(todayIso()) < 0;
     return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
-      ChipRow([
-        if (seeAr)
-          CountChip('Receivables (customers)', null,
-              selected: _type == 'customer', onTap: () => setState(() {
-                    _type = 'customer';
-                    _filter = null;
-                  })),
-        if (seeAp)
-          CountChip('Payables (vendors)', null,
-              selected: _type == 'vendor', onTap: () => setState(() {
-                    _type = 'vendor';
-                    _filter = null;
-                  })),
-      ]),
-      padded(DateField(label: 'Key date (as of)', value: _asOf, onChanged: (d) => setState(() => _asOf = d))),
+      // Portal: Receivables / Payables pills, then the key-date field (fixed width).
+      if (seeAr && seeAp)
+        Padding(
+          padding: const EdgeInsets.only(top: 4, bottom: 8),
+          child: SegmentPills(
+            labels: const ['Receivables (customers)', 'Payables (vendors)'],
+            index: _type == 'customer' ? 0 : 1,
+            onChanged: (i) => setState(() {
+              _type = i == 0 ? 'customer' : 'vendor';
+              _filter = null;
+            }),
+          ),
+        ),
+      padded(DateField(label: 'Key date (as of)', value: _asOf, onChanged: (d) => setState(() => _asOf = d)), maxWidth: 240),
       if (keyDate)
         InfoBanner(
-            'Key-date view as of ${fmtDate(_asOf)}: only bills posted by then, at the amount that was still due then '
+            'Key-date view as of ${dmy(_asOf)}: only bills posted by then, at the amount that was still due then '
             '(settlements after the key date are added back), aged against the key date. Clear the date to see today.',
             tone: Tone.warning),
       InfoBanner(
@@ -109,25 +107,26 @@ class _OutstandingState extends State<_Outstanding> {
                   tone: _amber, active: _filter == 'advances', onTap: () => setState(() => _filter = _filter == 'advances' ? null : 'advances')),
               StatCard('Net', inr(t['net'] ?? 0)),
             ]),
-            if (rows.isEmpty)
-              EmptyView(_filter != null
-                  ? 'No ${_type == 'vendor' ? 'vendor' : 'customer'} matches this card. Tap the highlighted card again to show everyone.'
-                  : 'No ${_type == 'vendor' ? 'payables' : 'receivables'} outstanding.'),
-            for (final r in rows)
-              RecordCard(
-                title: '${r['party_name']}',
-                subtitle: '${r['open_bills']} open bill(s)',
-                meta: [
-                  ('Outstanding', inr(r['outstanding'])),
-                  for (final b in _buckets)
-                    if (toD(r[b]) != 0) (_bucketLabels[b]!, inr(r[b])),
-                  if (_type == 'customer' && toD(r['disputed']) != 0) ('Disputed', inr(r['disputed'])),
-                  if (toD(r['overdue']) != 0) ('Overdue', inr(r['overdue'])),
-                  if (toD(r['advances']) != 0) ('Advances', inr(r['advances'])),
-                  ('Net', inr(r['net'])),
-                ],
-                onTap: () => openScreen(ctx, _PartyScreen(partyType: _type, party: r, asOf: _asOf)),
-              ),
+            WebTable<Json>(
+              rows: rows,
+              emptyText: _filter != null
+                  ? 'No ${_type == 'vendor' ? 'vendor' : 'customer'} matches this card. $tapWord the highlighted card again to show everyone.'
+                  : 'No ${_type == 'vendor' ? 'payables' : 'receivables'} outstanding.',
+              onRowTap: (r) => openScreen(ctx, _PartyScreen(partyType: _type, party: r, asOf: _asOf)),
+              columns: [
+                WebColumn<Json>(_type == 'vendor' ? 'Vendor' : 'Customer', cell: (r) => r['party_name'], minWidth: 180, flex: 2, link: true),
+                WebColumn<Json>('Open bills', cell: (r) => '${r['open_bills'] ?? 0}', numeric: true, width: 96),
+                WebColumn<Json>('Outstanding (₹)', cell: (r) => amt(r['outstanding']), numeric: true, width: 140),
+                for (final b in _buckets)
+                  WebColumn<Json>(_bucketLabels[b]!, cell: (r) => amt(r[b], blankZero: true), numeric: true, width: 120),
+                if (_type == 'customer')
+                  WebColumn<Json>('Disputed (₹)', cell: (r) => amt(r['disputed'], blankZero: true), numeric: true, width: 120),
+                WebColumn<Json>('Overdue (₹)', cell: (r) => amt(r['overdue'], blankZero: true), numeric: true, width: 120),
+                WebColumn<Json>('Advances (₹)', cell: (r) => amt(r['advances'], blankZero: true), numeric: true, width: 120),
+                WebColumn<Json>('Net (₹)', cell: (r) => amt(r['net']), numeric: true, width: 130),
+              ],
+            ),
+            const SizedBox(height: 12),
             if (all.isNotEmpty)
               DetailSection(_filter != null ? 'Total (all parties)' : 'Total', children: [
                 AmountRow('Open bills', '${all.fold<int>(0, (s, r) => s + (toInt(r['open_bills']) ?? 0))}'),
@@ -174,20 +173,19 @@ class _PartyScreenState extends State<_PartyScreen> {
     final historical = widget.asOf != null && apiDate(widget.asOf!).compareTo(todayIso()) < 0;
     return SubPage(
       title: '${p['party_name']}',
-      bottom: finCan('payments', 'create')
-          ? ActionBar([
-              actionBtn(vendor ? 'Record payment' : 'Record receipt', () async {
-                if (await showPaymentVoucherForm(context,
-                    paymentType: widget.partyType,
-                    vendorId: vendor ? toInt(p['party_id']) : null,
-                    customerId: vendor ? null : toInt(p['party_id']),
-                    partyLabel: '${p['party_name']}')) {
-                  setState(() => _tick++);
-                }
-              }, primary: true),
-            ])
-          : null,
-      body: ListView(padding: const EdgeInsets.only(top: 12, bottom: 24), children: [
+      actions: [
+        if (finCan('payments', 'create'))
+          actionBtn(vendor ? 'Record payment' : 'Record receipt', () async {
+            if (await showPaymentVoucherForm(context,
+                paymentType: widget.partyType,
+                vendorId: vendor ? toInt(p['party_id']) : null,
+                customerId: vendor ? null : toInt(p['party_id']),
+                partyLabel: '${p['party_name']}')) {
+              setState(() => _tick++);
+            }
+          }, primary: true),
+      ],
+      body: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
         padded(Text(
             vendor
                 ? 'What we owe this vendor: open bills, advances and debit notes not yet set off, and the account statement.'
@@ -214,43 +212,52 @@ class _PartyScreenState extends State<_PartyScreen> {
                         ? 'No open bills — everything booked for this vendor is paid or set off.'
                         : 'No open invoices — everything billed to this customer is received or set off.',
                     style: const TextStyle(color: Brand.muted))),
-              for (final x in docs)
-                RecordCard(
-                  code: '${x['doc_number']}',
-                  title: 'Due ${inr(x['amount_due'])}',
-                  trailing: FinStatusPill(x['bucket'], labels: _bucketLabels, colors: _bucketHex),
-                  meta: [
-                    ('Date', fmtDate(x['doc_date'])),
-                    ('Due date', fmtDate(x['due_date'])),
-                    if ((toInt(x['days_overdue']) ?? 0) > 0) ('Days overdue', '${x['days_overdue']}'),
-                    ('Bill total', inr(x['total'])),
-                    if (toD(x['settled']) != 0) ('Settled', inr(x['settled'])),
-                    if (toD(x['disputed']) > 0) ('Disputed', inr(x['disputed'])),
+              if (docs.isNotEmpty)
+                WebTable<Json>(
+                  rows: docs,
+                  columns: [
+                    WebColumn<Json>('Bill no.', cell: (x) => x['doc_number'], width: 140, link: true),
+                    WebColumn<Json>('Date', cell: (x) => dmy(x['doc_date']), width: 110),
+                    WebColumn<Json>('Due date', cell: (x) => dmy(x['due_date']), width: 110),
+                    WebColumn<Json>('Days overdue',
+                        cell: (x) => (toInt(x['days_overdue']) ?? 0) > 0 ? '${x['days_overdue']}' : '', numeric: true, width: 110),
+                    WebColumn<Json>('Bucket', cell: (x) => FinStatusPill(x['bucket'], labels: _bucketLabels, colors: _bucketHex), width: 110),
+                    WebColumn<Json>('Bill total (₹)', cell: (x) => amt(x['total']), numeric: true, width: 130),
+                    WebColumn<Json>('Settled (₹)', cell: (x) => amt(x['settled'], blankZero: true), numeric: true, width: 120),
+                    WebColumn<Json>('Due (₹)',
+                        cell: (x) => toD(x['disputed']) > 0
+                            ? '${amt(x['amount_due'])} (disputed ${amt(x['disputed'])})'
+                            : amt(x['amount_due']),
+                        numeric: true,
+                        width: 150),
                   ],
                 ),
               if (credits.isNotEmpty) ...[
                 const SectionTitle('Open credits (advances / unadjusted notes)'),
-                for (final c in credits)
-                  RecordCard(
-                    code: '${c['doc_number']}',
-                    title: _creditKind(c),
-                    meta: [('Date', fmtDate(c['doc_date'])), ('Amount', inr(c['amount'])), ('Available to allocate', inr(c['available']))],
-                    trailing: !historical && docs.isNotEmpty && finCanFeature('payments', 'allocation', 'edit')
-                        ? TextButton(
-                            onPressed: () async {
-                              final ok = await showAllocateSheet(ctx,
-                                  sourceType: '${c['source_type']}',
-                                  sourceId: toInt(c['id'])!,
-                                  docNumber: '${c['doc_number']}',
-                                  available: toD(c['available']),
-                                  partyType: widget.partyType,
-                                  partyId: toInt(p['party_id'])!,
-                                  partyName: '${p['party_name']}');
-                              if (ok) setState(() => _tick++);
-                            },
-                            child: const Text('Set off'))
-                        : null,
-                  ),
+                WebTable<Json>(
+                  rows: credits,
+                  columns: [
+                    WebColumn<Json>('Document', cell: (c) => c['doc_number'], width: 140, link: true),
+                    WebColumn<Json>('Kind', cell: (c) => _creditKind(c), minWidth: 160),
+                    WebColumn<Json>('Date', cell: (c) => dmy(c['doc_date']), width: 110),
+                    WebColumn<Json>('Amount (₹)', cell: (c) => amt(c['amount']), numeric: true, width: 130),
+                    WebColumn<Json>('Available to allocate (₹)', cell: (c) => amt(c['available']), numeric: true, width: 170),
+                    if (!historical && docs.isNotEmpty && finCanFeature('payments', 'allocation', 'edit'))
+                      WebColumn<Json>('',
+                          cell: (c) => WebButton('Set off', small: true, onPressed: () async {
+                                final ok = await showAllocateSheet(ctx,
+                                    sourceType: '${c['source_type']}',
+                                    sourceId: toInt(c['id'])!,
+                                    docNumber: '${c['doc_number']}',
+                                    available: toD(c['available']),
+                                    partyType: widget.partyType,
+                                    partyId: toInt(p['party_id'])!,
+                                    partyName: '${p['party_name']}');
+                                if (ok) setState(() => _tick++);
+                              }),
+                          width: 110),
+                  ],
+                ),
                 padded(const Text(
                     "Set a credit off against this party's open bills with \"Set off\" — advances, notes and JV credits alike — so the open items match the party balance.",
                     style: TextStyle(fontSize: 12, color: Brand.muted))),
@@ -308,7 +315,7 @@ class _CollectionsState extends State<_Collections> {
     try {
       prop = asJson(await Api.get('/accounts/collections/dunning-proposal'));
     } catch (e) {
-      if (mounted) showSnack(context, 'Could not build the dunning proposal. ${ApiClient.describe(e)}', error: true);
+      if (mounted) showMessage(context, 'Could not build the dunning proposal', ApiClient.describe(e), danger: true);
       return;
     }
     final customers = listOf(prop['customers']);
@@ -328,13 +335,18 @@ class _CollectionsState extends State<_Collections> {
         Caps('Customers to remind — ${picked.length} of ${customers.length} ticked'),
         if (customers.isEmpty) const Text('No reminder is due today.'),
         for (final c in customers)
-          CheckboxListTile(
-            contentPadding: EdgeInsets.zero,
-            value: picked.contains(toInt(c['customer_id'])),
-            onChanged: (v) => setS(() => v == true ? picked.add(toInt(c['customer_id'])!) : picked.remove(toInt(c['customer_id']))),
-            title: Text('${c['customer_name']} · level ${c['level']} · ${inr(c['total_overdue'])}'),
-            subtitle: Text(listOf(c['items']).map((i) => '${i['invoice_number']} (${i['previous_level']}→${i['level']})').join(', ')),
-          ),
+          Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            CheckField(
+              label: '${c['customer_name']} · level ${c['level']} · ${inr(c['total_overdue'])}',
+              value: picked.contains(toInt(c['customer_id'])),
+              onChanged: (v) => setS(() => v == true ? picked.add(toInt(c['customer_id'])!) : picked.remove(toInt(c['customer_id']))),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(left: 32, top: 2),
+              child: Text(listOf(c['items']).map((i) => '${i['invoice_number']} (${i['previous_level']}→${i['level']})').join(', '),
+                  style: const TextStyle(fontSize: 12, color: Brand.muted)),
+            ),
+          ]),
       ],
       onSave: () async {
         if (picked.isEmpty) throw 'Tick at least one customer.';
@@ -346,10 +358,11 @@ class _CollectionsState extends State<_Collections> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      floatingActionButton: finCanFeature('collections', 'dunning', 'create') ? CreateFab(label: 'Run dunning', onPressed: _run) : null,
-      body: ApiLoader<(Json, List<Json>)>(
+    return finListWithBar(
+      actions: [
+        if (finCanFeature('collections', 'dunning', 'create')) HeaderButton('Dunning run', onPressed: _run),
+      ],
+      child: ApiLoader<(Json, List<Json>)>(
         key: ValueKey(_tick),
         load: () async => (
           asJson(await Api.get('/accounts/collections/worklist')),
@@ -359,7 +372,7 @@ class _CollectionsState extends State<_Collections> {
           final (w, letters) = data;
           final t = asJson(w['totals']);
           final rows = listOf(w['rows']).where((r) => !_highOnly || r['priority'] == 'high').toList();
-          return ListView(padding: const EdgeInsets.only(bottom: 88), children: [
+          return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
             const InfoBanner(
                 'Only the undisputed overdue amount is chased here — open disputes (Outstanding › Disputes) are left out of the worklist and of reminder letters. '
                 'Reminder levels and the minimum amount are set in Finance › Settings › Collections & dunning.'),
@@ -370,31 +383,38 @@ class _CollectionsState extends State<_Collections> {
                   tone: (toInt(t['high']) ?? 0) > 0 ? _red : null, active: _highOnly, onTap: () => setState(() => _highOnly = !_highOnly)),
               StatCard('Disputed (not chased)', inr(t['disputed'] ?? 0), tone: _purple),
             ]),
-            if (rows.isEmpty)
-              EmptyView(_highOnly
-                  ? 'No high-priority customers right now. Tap High priority again to show everyone.'
-                  : 'No customer has an undisputed overdue invoice.'),
-            for (final r in rows)
-              RecordCard(
-                title: '${r['customer_name']}',
-                trailing: FinStatusPill(r['priority'], labels: _priorityLabels, colors: _priorityHex),
-                meta: [
-                  ('Overdue', inr(r['overdue_amount'])),
-                  ('Invoices', '${r['invoices']}'),
-                  ('Oldest (days)', '${r['max_days_overdue']}'),
-                  ('Level', '${r['max_dunning_level'] ?? '—'}'),
-                  ('Last contact',
-                      r['last_contact_date'] != null ? '${fmtDate(r['last_contact_date'])} · ${_noteTypes['${r['last_contact_type']}'] ?? r['last_contact_type']}' : '—'),
-                  ('Promise to pay', r['open_promise_date'] != null ? '${inr(r['open_promise_amount'] ?? 0)} by ${fmtDate(r['open_promise_date'])}' : '—'),
-                  ('Next follow-up', fmtDate(r['next_follow_up'])),
-                  if ((toInt(r['broken_promises']) ?? 0) > 0) ('Broken promises', '${r['broken_promises']}'),
-                ],
-                onTap: () async {
-                  await Navigator.of(ctx).push(MaterialPageRoute(
-                      builder: (_) => _CustomerScreen(customerId: toInt(r['customer_id'])!, customerName: '${r['customer_name']}')));
-                  reload();
-                },
-              ),
+            WebTable<Json>(
+              rows: rows,
+              emptyText: _highOnly
+                  ? 'No high-priority customers right now. $tapWord High priority again to show everyone.'
+                  : 'No customer has an undisputed overdue invoice.',
+              onRowTap: (r) async {
+                await Navigator.of(ctx).push(MaterialPageRoute(
+                    builder: (_) => _CustomerScreen(customerId: toInt(r['customer_id'])!, customerName: '${r['customer_name']}')));
+                reload();
+              },
+              columns: [
+                WebColumn<Json>('Priority', cell: (r) => FinStatusPill(r['priority'], labels: _priorityLabels, colors: _priorityHex), width: 100),
+                WebColumn<Json>('Customer', cell: (r) => r['customer_name'], minWidth: 180, flex: 2, link: true),
+                WebColumn<Json>('Overdue (₹)', cell: (r) => amt(r['overdue_amount']), numeric: true, width: 130),
+                WebColumn<Json>('Invoices', cell: (r) => '${r['invoices'] ?? 0}', numeric: true, width: 90),
+                WebColumn<Json>('Oldest (days)', cell: (r) => '${r['max_days_overdue'] ?? ''}', numeric: true, width: 110),
+                WebColumn<Json>('Level', cell: (r) => r['max_dunning_level'], numeric: true, width: 80),
+                WebColumn<Json>('Last contact',
+                    cell: (r) => r['last_contact_date'] != null
+                        ? '${dmy(r['last_contact_date'])} · ${_noteTypes['${r['last_contact_type']}'] ?? r['last_contact_type']}'
+                        : null,
+                    minWidth: 160),
+                WebColumn<Json>('Promise to pay',
+                    cell: (r) => r['open_promise_date'] != null
+                        ? '${inr(r['open_promise_amount'] ?? 0)} by ${dmy(r['open_promise_date'])}'
+                        : null,
+                    minWidth: 160),
+                WebColumn<Json>('Next follow-up', cell: (r) => r['next_follow_up'] == null ? null : dmy(r['next_follow_up']), width: 120),
+                WebColumn<Json>('Broken promises',
+                    cell: (r) => (toInt(r['broken_promises']) ?? 0) > 0 ? '${r['broken_promises']}' : '', numeric: true, width: 120),
+              ],
+            ),
             if (_seeDunning) ...[
               const SectionTitle('Reminder letters'),
               _Letters(letters: letters, onChanged: () => setState(() => _tick++)),
@@ -415,37 +435,31 @@ class _Letters extends StatelessWidget {
   Widget build(BuildContext context) {
     final canCancel = finCanFeature('collections', 'dunning', 'cancel');
     if (letters.isEmpty) return padded(const Text('No reminder letters yet — run dunning to issue them.', style: TextStyle(color: Brand.muted)));
-    return Column(children: [
-      for (final l in letters)
-        RecordCard(
-          code: '${l['letter_number']}',
-          title: txt(l['customer_name']),
-          subtitle: l['status'] == 'cancelled' && l['cancelled_reason'] != null ? 'Cancelled: ${l['cancelled_reason']}' : null,
-          trailing: FinStatusPill(l['status'], labels: _letterLabels, colors: _letterHex),
-          meta: [
-            ('Date', fmtDate(l['letter_date'])),
-            ('Level', '${l['dunning_level']}'),
-            ('Overdue', inr(l['total_overdue'])),
-            ('Invoices', '${listOf(l['items']).length}'),
-          ],
-          onTap: () => showModalBottomSheet<void>(
-            context: context,
-            builder: (ctx) => SafeArea(
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                ListTile(
-                  leading: const Icon(Icons.picture_as_pdf_outlined),
-                  title: const Text('Download PDF'),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    finDownload(context, '/accounts/collections/letters/${l['id']}/letter.pdf', 'Reminder-${l['letter_number']}.pdf'.replaceAll('/', '-'));
-                  },
-                ),
-                if (canCancel && l['status'] == 'issued')
-                  ListTile(
-                    leading: const Icon(Icons.cancel_outlined, color: Brand.danger),
-                    title: const Text('Cancel letter'),
-                    onTap: () async {
-                      Navigator.pop(ctx);
+    // Portal: letters table with PDF / Cancel buttons in the row.
+    return WebTable<Json>(
+      rows: letters,
+      columns: [
+        WebColumn<Json>('Letter', cell: (l) => l['letter_number'], width: 140, link: true),
+        WebColumn<Json>('Customer', cell: (l) => l['customer_name'], minWidth: 160, flex: 2),
+        WebColumn<Json>('Date', cell: (l) => dmy(l['letter_date']), width: 110),
+        WebColumn<Json>('Level', cell: (l) => '${l['dunning_level'] ?? ''}', numeric: true, width: 70),
+        WebColumn<Json>('Overdue (₹)', cell: (l) => amt(l['total_overdue']), numeric: true, width: 130),
+        WebColumn<Json>('Invoices', cell: (l) => '${listOf(l['items']).length}', numeric: true, width: 90),
+        WebColumn<Json>('Status',
+            cell: (l) => l['status'] == 'cancelled' && l['cancelled_reason'] != null
+                ? Tooltip(
+                    message: 'Cancelled: ${l['cancelled_reason']}',
+                    child: FinStatusPill(l['status'], labels: _letterLabels, colors: _letterHex))
+                : FinStatusPill(l['status'], labels: _letterLabels, colors: _letterHex),
+            width: 110),
+        WebColumn<Json>('',
+            cell: (l) => Wrap(spacing: 6, runSpacing: 4, children: [
+                  WebButton('PDF',
+                      small: true,
+                      onPressed: () => finDownload(context, '/accounts/collections/letters/${l['id']}/letter.pdf',
+                          'Reminder-${l['letter_number']}.pdf'.replaceAll('/', '-'))),
+                  if (canCancel && l['status'] == 'issued')
+                    WebButton('Cancel', small: true, kind: WebButtonKind.danger, onPressed: () async {
                       final reason = await promptDialog(context,
                           title: 'Cancel ${l['letter_number']}?',
                           label: 'Reason (e.g. payment received before sending)',
@@ -455,13 +469,11 @@ class _Letters extends StatelessWidget {
                           success: 'Letter cancelled.')) {
                         onChanged();
                       }
-                    },
-                  ),
-              ]),
-            ),
-          ),
-        ),
-    ]);
+                    }),
+                ]),
+            width: 170),
+      ],
+    );
   }
 }
 
@@ -560,48 +572,69 @@ class _CustomerScreenState extends State<_CustomerScreen> {
         final letters = listOf(d['letters']);
         return SubPage(
           title: widget.customerName,
-          bottom: finCan('collections', 'create')
-              ? ActionBar([actionBtn('Log contact / promise', () => _log(items), primary: true)])
-              : null,
-          body: ListView(padding: const EdgeInsets.only(top: 12, bottom: 24), children: [
+          actions: [
+            if (finCan('collections', 'create')) actionBtn('Log contact / promise', () => _log(items), primary: true),
+          ],
+          body: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
             const SectionTitle('Overdue invoices'),
             if (items.isEmpty) padded(const Text('Nothing overdue.', style: TextStyle(color: Brand.muted))),
-            for (final i in items)
-              RecordCard(
-                code: '${i['invoice_number']}',
-                title: 'To collect ${inr(i['undisputed_due'])}',
-                meta: [
-                  ('Date', fmtDate(i['invoice_date'])),
-                  ('Due', fmtDate(i['due_date'])),
-                  ('Days overdue', '${i['days_overdue']}'),
-                  ('Due amount', inr(i['amount_due'])),
-                  if (toD(i['disputed']) != 0) ('Disputed', inr(i['disputed'])),
-                  ('Level', '${i['dunning_level'] ?? '—'}'),
+            if (items.isNotEmpty)
+              WebTable<Json>(
+                rows: items,
+                columns: [
+                  WebColumn<Json>('Invoice', cell: (i) => i['invoice_number'], width: 140, link: true),
+                  WebColumn<Json>('Date', cell: (i) => dmy(i['invoice_date']), width: 110),
+                  WebColumn<Json>('Due', cell: (i) => dmy(i['due_date']), width: 110),
+                  WebColumn<Json>('Days overdue', cell: (i) => '${i['days_overdue'] ?? ''}', numeric: true, width: 110),
+                  WebColumn<Json>('Due (₹)', cell: (i) => amt(i['amount_due']), numeric: true, width: 120),
+                  WebColumn<Json>('Disputed (₹)', cell: (i) => amt(i['disputed'], blankZero: true), numeric: true, width: 120),
+                  WebColumn<Json>('To collect (₹)', cell: (i) => amt(i['undisputed_due']), numeric: true, width: 130),
+                  WebColumn<Json>('Level', cell: (i) => i['dunning_level'], numeric: true, width: 70),
                 ],
               ),
             const SectionTitle('Contact log'),
             if (notes.isEmpty) padded(const Text('No contact logged yet.', style: TextStyle(color: Brand.muted))),
-            for (final n in notes)
-              RecordCard(
-                title: '${_noteTypes['${n['note_type']}'] ?? n['note_type']} · ${fmtDate(n['note_date'])}',
-                subtitle: '${n['remarks'] ?? ''}${n['invoice_number'] != null ? '\nInvoice ${n['invoice_number']}' : ''}',
-                trailing: n['promise_status'] != null ? FinStatusPill(n['promise_status'], labels: _promiseLabels, colors: _promiseHex) : null,
-                meta: [
-                  if (n['contact_person'] != null) ('Contact', '${n['contact_person']}'),
-                  if (n['note_type'] == 'promise_to_pay')
-                    ('Promise', '${inr(n['promised_amount'] ?? 0)} by ${fmtDate(n['promised_date'])}${n['promise_received'] != null && n['promise_status'] != 'open' ? ' · received ${inr(n['promise_received'])}' : ''}'),
-                  if (n['follow_up_date'] != null) ('Follow-up', fmtDate(n['follow_up_date'])),
-                  ('By', txt(n['created_by_name'])),
+            if (notes.isNotEmpty)
+              WebTable<Json>(
+                rows: notes,
+                columns: [
+                  WebColumn<Json>('Date', cell: (n) => dmy(n['note_date']), width: 110),
+                  WebColumn<Json>('Type', cell: (n) => _noteTypes['${n['note_type']}'] ?? n['note_type'], width: 140),
+                  WebColumn<Json>('Contact', cell: (n) => n['contact_person'], width: 140),
+                  WebColumn<Json>('Notes',
+                      cell: (n) => '${n['remarks'] ?? ''}${n['invoice_number'] != null ? '\nInvoice ${n['invoice_number']}' : ''}',
+                      minWidth: 220,
+                      flex: 2,
+                      maxLines: 4),
+                  WebColumn<Json>('Promise',
+                      cell: (n) => n['note_type'] != 'promise_to_pay'
+                          ? null
+                          : Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                              Text(
+                                  '${inr(n['promised_amount'] ?? 0)} by ${dmy(n['promised_date'])}${n['promise_received'] != null && n['promise_status'] != 'open' ? ' · received ${inr(n['promise_received'])}' : ''}',
+                                  style: const TextStyle(fontSize: 13)),
+                              if (n['promise_status'] != null)
+                                FinStatusPill(n['promise_status'], labels: _promiseLabels, colors: _promiseHex),
+                            ]),
+                      minWidth: 180),
+                  WebColumn<Json>('Follow-up', cell: (n) => n['follow_up_date'] == null ? null : dmy(n['follow_up_date']), width: 110),
+                  WebColumn<Json>('By', cell: (n) => n['created_by_name'], width: 130),
+                  if (finCan('collections', 'edit'))
+                    WebColumn<Json>('',
+                        cell: (n) => n['promise_status'] == 'open'
+                            ? WebButton('Cancel promise', small: true, kind: WebButtonKind.danger, onPressed: () async {
+                                final ok = await confirmDialog(context,
+                                    title: 'Cancel this promise?',
+                                    message: 'The promise to pay is cancelled; the contact stays in the log.',
+                                    confirmLabel: 'Cancel promise',
+                                    danger: true);
+                                if (ok && context.mounted) {
+                                  if (await runAction(context, () => Api.post('/accounts/collections/notes/${n['id']}/cancel-promise'))) reload();
+                                }
+                              })
+                            : const SizedBox.shrink(),
+                        width: 150),
                 ],
-                onTap: finCan('collections', 'edit') && n['promise_status'] == 'open'
-                    ? () async {
-                        final ok = await confirmDialog(context,
-                            title: 'Cancel this promise?', message: 'The promise to pay is cancelled; the contact stays in the log.', confirmLabel: 'Cancel promise', danger: true);
-                        if (ok && context.mounted) {
-                          if (await runAction(context, () => Api.post('/accounts/collections/notes/${n['id']}/cancel-promise'))) reload();
-                        }
-                      }
-                    : null,
               ),
             if (letters.isNotEmpty && finCanFeature('collections', 'dunning', 'view')) ...[
               const SectionTitle('Reminder letters to this customer'),
@@ -644,7 +677,7 @@ class _DisputesState extends State<_Disputes> {
     try {
       docs = listOf(asJson(await Api.get('/accounts/outstanding/bills', query: {'party_type': 'customer'}))['documents']);
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) showMessage(context, 'Could not load the open sales invoices', ApiClient.describe(e), danger: true);
       return;
     }
     int? invoiceId;
@@ -692,9 +725,12 @@ class _DisputesState extends State<_Disputes> {
 
   Future<void> _resolve(Json d) async {
     List<Json> notes = [];
+    String? notesError;
     try {
       notes = asRows(await Api.get('/accounts/notes', query: {'note_type': 'credit_note', 'customer_id': d['customer_id']}));
-    } catch (_) {}
+    } catch (e) {
+      notesError = 'Could not load this customer\'s credit notes: ${ApiClient.describe(e)}';
+    }
     String resolution = 'credit_note';
     int? noteId;
     final note = TextEditingController();
@@ -705,6 +741,7 @@ class _DisputesState extends State<_Disputes> {
       saveLabel: 'Resolve',
       builder: (ctx, setS) => [
         Text('${inr(d['disputed_amount'])} disputed on ${d['invoice_number']}', style: const TextStyle(color: Brand.muted)),
+        if (notesError != null) ErrorBanner(notesError),
         AppSelect<String>(
           label: 'Resolution',
           required: true,
@@ -727,7 +764,7 @@ class _DisputesState extends State<_Disputes> {
           ),
         if (resolution == 'write_off')
           const Text(
-              'Posts Dr deduction ledger / Cr Debtors for the disputed amount (up to what is still due). Above the small-difference tolerance in Finance › Settings only a Finance Manager can do this. '
+              'Posts Dr deduction ledger / Cr Debtors for the disputed amount (up to what is still due). Above the small-difference tolerance in Finance › Settings it needs Approve on Finance & Accounting › Payments & Receipts. '
               'A reduction of the taxable value (price/rate) should go by credit note instead, so GST is reversed.',
               style: TextStyle(fontSize: 12.5)),
         AppTextField(label: 'Resolution note', required: true, controller: note, maxLines: 3),
@@ -748,16 +785,17 @@ class _DisputesState extends State<_Disputes> {
   Widget build(BuildContext context) {
     final canEdit = finCan('disputes', 'edit');
     final canResolve = finCanFeature('disputes', 'resolution', 'approve');
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      floatingActionButton: finCan('disputes', 'create') ? CreateFab(label: 'Raise dispute', onPressed: _new) : null,
-      body: ApiLoader<List<Json>>(
+    return finListWithBar(
+      actions: [
+        if (finCan('disputes', 'create')) HeaderButton('Raise dispute', onPressed: _new),
+      ],
+      child: ApiLoader<List<Json>>(
         key: ValueKey('$_filter$_tick'),
         load: () async => asRows(await Api.get('/accounts/disputes', query: _filter == 'Open' ? {'status': 'open_all'} : null)),
         builder: (ctx, all, _) {
           final rows = _filter == 'Resolved' ? all.where((r) => !const ['open', 'under_review'].contains(r['status'])).toList() : all;
           final open = all.where((r) => const ['open', 'under_review'].contains(r['status'])).toList();
-          return ListView(padding: const EdgeInsets.only(bottom: 88), children: [
+          return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
             const InfoBanner(
                 'While a dispute is open its amount is shown in the Disputed column of aging, is not chased in Collections and does not put the customer on credit hold. '
                 'Resolve it with a credit note (Finance › Sales › Credit Notes, against the same invoice), a write-off, or mark it paid when the customer withdraws the claim.'),
@@ -765,52 +803,48 @@ class _DisputesState extends State<_Disputes> {
               StatCard('Open disputes', '${open.length}', active: _filter == 'Open', onTap: () => setState(() => _filter = _filter == 'Open' ? 'All' : 'Open')),
               StatCard('Disputed amount (open)', inr(open.fold<double>(0, (s, r) => s + toD(r['disputed_amount']))), tone: _purple),
             ]),
-            ChipRow([
-              for (final f in const ['Open', 'Resolved', 'All']) CountChip(f, null, selected: _filter == f, onTap: () => setState(() => _filter = f)),
-            ]),
-            if (rows.isEmpty) const EmptyView('No disputes — use Raise dispute when a customer contests an invoice.'),
-            for (final d in rows)
-              RecordCard(
-                code: '${d['dispute_number']} · ${fmtDate(d['raised_on'])}',
-                title: '${d['customer_name']}',
-                subtitle: '${d['description'] ?? ''}'
-                    '${d['resolution_note'] != null ? '\nResolution (${d['resolved_by_name']}, ${fmtDate(d['resolved_on'])}): ${d['resolution_note']}${d['credit_note_number'] != null ? ' — ${d['credit_note_number']}' : ''}' : ''}',
-                trailing: FinStatusPill(d['status'], labels: _dispLabels, colors: _dispHex),
-                meta: [
-                  ('Invoice', '${d['invoice_number']}'),
-                  ('Disputed', inr(d['disputed_amount'])),
-                  ('Invoice due', inr(d['invoice_due'] ?? 0)),
-                  ('Reason', _reasons['${d['reason']}'] ?? '${d['reason']}'),
-                  ('Owner', txt(d['owner_name'])),
-                ],
-                onTap: (canEdit && d['status'] == 'open') || (canResolve && const ['open', 'under_review'].contains(d['status']))
-                    ? () => showModalBottomSheet<void>(
-                          context: ctx,
-                          builder: (s) => SafeArea(
-                            child: Column(mainAxisSize: MainAxisSize.min, children: [
-                              if (canEdit && d['status'] == 'open')
-                                ListTile(
-                                  title: const Text('Under review'),
-                                  onTap: () async {
-                                    Navigator.pop(s);
-                                    if (await runAction(context, () => Api.patch('/accounts/disputes/${d['id']}', data: {'status': 'under_review'}))) {
-                                      setState(() => _tick++);
-                                    }
-                                  },
-                                ),
-                              if (canResolve && const ['open', 'under_review'].contains(d['status']))
-                                ListTile(
-                                  title: const Text('Resolve'),
-                                  onTap: () {
-                                    Navigator.pop(s);
-                                    _resolve(d);
-                                  },
-                                ),
-                            ]),
-                          ),
-                        )
-                    : null,
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: SegmentPills(
+                labels: const ['Open', 'Resolved', 'All'],
+                index: const ['Open', 'Resolved', 'All'].indexOf(_filter),
+                onChanged: (i) => setState(() => _filter = const ['Open', 'Resolved', 'All'][i]),
               ),
+            ),
+            // Portal: disputes table, Under review / Resolve as row buttons.
+            WebTable<Json>(
+              rows: rows,
+              emptyText: 'No disputes — use Raise dispute when a customer contests an invoice.',
+              columns: [
+                WebColumn<Json>('Dispute', cell: (d) => '${d['dispute_number']}\n${dmy(d['raised_on'])}', width: 130, link: true),
+                WebColumn<Json>('Customer', cell: (d) => d['customer_name'], minWidth: 160),
+                WebColumn<Json>('Invoice', cell: (d) => d['invoice_number'], width: 130),
+                WebColumn<Json>('Disputed (₹)', cell: (d) => amt(d['disputed_amount']), numeric: true, width: 120),
+                WebColumn<Json>('Invoice due (₹)', cell: (d) => amt(d['invoice_due'] ?? 0), numeric: true, width: 130),
+                WebColumn<Json>('Reason', cell: (d) => _reasons['${d['reason']}'] ?? '${d['reason']}', width: 150),
+                WebColumn<Json>('Description',
+                    cell: (d) => '${d['description'] ?? ''}'
+                        '${d['resolution_note'] != null ? '\nResolution (${d['resolved_by_name']}, ${dmy(d['resolved_on'])}): ${d['resolution_note']}${d['credit_note_number'] != null ? ' — ${d['credit_note_number']}' : ''}' : ''}',
+                    minWidth: 220,
+                    flex: 2,
+                    maxLines: 4),
+                WebColumn<Json>('Owner', cell: (d) => d['owner_name'], width: 130),
+                WebColumn<Json>('Status', cell: (d) => FinStatusPill(d['status'], labels: _dispLabels, colors: _dispHex), width: 120),
+                if (canEdit || canResolve)
+                  WebColumn<Json>('',
+                      cell: (d) => Wrap(spacing: 6, runSpacing: 4, children: [
+                            if (canEdit && d['status'] == 'open')
+                              WebButton('Under review', small: true, onPressed: () async {
+                                if (await runAction(context, () => Api.patch('/accounts/disputes/${d['id']}', data: {'status': 'under_review'}))) {
+                                  setState(() => _tick++);
+                                }
+                              }),
+                            if (canResolve && const ['open', 'under_review'].contains(d['status']))
+                              WebButton('Resolve', small: true, onPressed: () => _resolve(d)),
+                          ]),
+                      width: 200),
+              ],
+            ),
           ]);
         },
       ),
@@ -889,63 +923,81 @@ class _CreditState extends State<_Credit> {
             StatCard('Releases waiting', '$pending', tone: pending > 0 ? _amber : null, active: _pendingOnly, onTap: () => setState(() => _pendingOnly = !_pendingOnly)),
             StatCard('Total exposure', inr(all.fold<double>(0, (s, r) => s + toD(r['exposure'])))),
           ]),
-          if (rows.isEmpty)
-            EmptyView(_holdOnly
-                ? 'No customer is on hold. Tap Customers on hold again to show everyone.'
-                : 'No customer has a credit limit, open invoices or open orders.'),
-          for (final r in rows)
-            RecordCard(
-              title: '${r['customer_name']}',
-              subtitle: r['would_block'] == true ? (r['block_reasons'] is List ? (r['block_reasons'] as List).join('; ') : null) : null,
-              trailing: StatusBadge(r['would_block'] == true ? 'On hold' : 'Within credit',
-                  color: r['would_block'] == true ? const Color(0xFFDC2626) : const Color(0xFF16A34A)),
-              meta: [
-                ('Limit', r['credit_limit'] != null ? inr(r['credit_limit']) : '—'),
-                ('Open invoices', inr(r['open_ar'])),
-                ('Delivered, not billed', inr(r['unbilled_delivered'])),
-                ('Open orders', inr(r['open_order_value'])),
-                ('Unapplied', inr(r['unapplied_credits'])),
-                ('Exposure', inr(r['exposure'])),
-                ('Available', r['available'] != null ? inr(r['available']) : '—'),
-                ('Overdue', '${inr(r['overdue_amount'])}${(toInt(r['max_days_overdue']) ?? 0) > 0 ? ' · ${r['max_days_overdue']} d' : ''}'),
-              ],
-              onTap: r['would_block'] == true ? () => _request(r) : null,
-            ),
+          WebTable<Json>(
+            rows: rows,
+            emptyText: _holdOnly
+                ? 'No customer is on hold. $tapWord Customers on hold again to show everyone.'
+                : 'No customer has a credit limit, open invoices or open orders.',
+            columns: [
+              WebColumn<Json>('Customer',
+                  cell: (r) => r['would_block'] == true && r['block_reasons'] is List
+                      ? '${r['customer_name']}\n${(r['block_reasons'] as List).join('; ')}'
+                      : r['customer_name'],
+                  minWidth: 200,
+                  flex: 2,
+                  maxLines: 3),
+              WebColumn<Json>('Limit (₹)', cell: (r) => r['credit_limit'] != null ? amt(r['credit_limit']) : null, numeric: true, width: 120),
+              WebColumn<Json>('Open invoices (₹)', cell: (r) => amt(r['open_ar']), numeric: true, width: 140),
+              WebColumn<Json>('Delivered, not billed (₹)', cell: (r) => amt(r['unbilled_delivered']), numeric: true, width: 170),
+              WebColumn<Json>('Open orders (₹)', cell: (r) => amt(r['open_order_value']), numeric: true, width: 130),
+              WebColumn<Json>('Unapplied (₹)', cell: (r) => amt(r['unapplied_credits']), numeric: true, width: 120),
+              WebColumn<Json>('Exposure (₹)', cell: (r) => amt(r['exposure']), numeric: true, width: 130),
+              WebColumn<Json>('Available (₹)', cell: (r) => r['available'] != null ? amt(r['available']) : null, numeric: true, width: 130),
+              WebColumn<Json>('Overdue (₹)',
+                  cell: (r) => '${amt(r['overdue_amount'])}${(toInt(r['max_days_overdue']) ?? 0) > 0 ? ' · ${r['max_days_overdue']} d' : ''}',
+                  numeric: true,
+                  width: 140),
+              WebColumn<Json>('Status',
+                  cell: (r) => StatusBadge(r['would_block'] == true ? 'On hold' : 'Within credit',
+                      color: r['would_block'] == true ? const Color(0xFFDC2626) : const Color(0xFF16A34A)),
+                  width: 120),
+              WebColumn<Json>('',
+                  cell: (r) => r['would_block'] == true
+                      ? WebButton('Request release', small: true, onPressed: () => _request(r))
+                      : const SizedBox.shrink(),
+                  width: 150),
+            ],
+          ),
           const SectionTitle('Credit releases'),
-          if (rels.isEmpty)
-            padded(Text(
-                _pendingOnly ? 'No release is waiting for approval. Tap Releases waiting again to show all.' : 'No credit release requested yet.',
-                style: const TextStyle(color: Brand.muted))),
-          for (final r in rels)
-            RecordCard(
-              code: '${r['release_number']} · ${r['requested_by_name'] ?? ''}',
-              title: '${r['customer_name']}',
-              subtitle: '${r['request_reason'] ?? ''}${r['decision_comment'] != null ? '\nDecision: ${r['decision_comment']}' : ''}',
-              trailing: Padding(
-                padding: const EdgeInsets.only(left: 8),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                  FinStatusPill(r['status'], labels: _relLabels, colors: _relHex),
-                  if (r['status'] == 'pending_approval') ApprovalBadge(status: r['approval_status'] as String?, stage: r['approval_stage'] as String?),
-                ]),
-              ),
-              meta: [
-                ('For', _cpLabels['${r['checkpoint']}'] ?? '${r['checkpoint']}'),
-                ('Order', '${r['so_number'] ?? 'Any order'}'),
-                ('Why blocked', txt(r['block_reasons'])),
-                ('Valid until', fmtDate(r['valid_until'])),
-              ],
-              onTap: r['status'] == 'pending_approval' && toInt(r['requested_by_id']) == Perm.userId
-                  ? () async {
-                      final ok = await confirmDialog(context,
-                          title: 'Withdraw this release request?', message: 'The approvers will no longer see it.', confirmLabel: 'Withdraw');
-                      if (ok && context.mounted) {
-                        if (await runAction(context, () => Api.post('/accounts/credit/releases/${r['id']}/withdraw', data: {}), success: 'Release withdrawn.')) {
-                          setState(() => _tick++);
-                        }
-                      }
-                    }
-                  : null,
-            ),
+          WebTable<Json>(
+            rows: rels,
+            emptyText: _pendingOnly
+                ? 'No release is waiting for approval. $tapWord Releases waiting again to show all.'
+                : 'No credit release requested yet.',
+            columns: [
+              WebColumn<Json>('Release', cell: (r) => '${r['release_number']}\n${r['requested_by_name'] ?? ''}', width: 140, link: true),
+              WebColumn<Json>('Customer', cell: (r) => r['customer_name'], minWidth: 160),
+              WebColumn<Json>('For', cell: (r) => _cpLabels['${r['checkpoint']}'] ?? '${r['checkpoint']}', width: 120),
+              WebColumn<Json>('Order', cell: (r) => '${r['so_number'] ?? 'Any order'}', width: 120),
+              WebColumn<Json>('Why blocked', cell: (r) => txt(r['block_reasons']), minWidth: 160, maxLines: 3),
+              WebColumn<Json>('Reason given',
+                  cell: (r) => '${r['request_reason'] ?? ''}${r['decision_comment'] != null ? '\nDecision: ${r['decision_comment']}' : ''}',
+                  minWidth: 180,
+                  maxLines: 3),
+              WebColumn<Json>('Status',
+                  cell: (r) => Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                        FinStatusPill(r['status'], labels: _relLabels, colors: _relHex),
+                        if (r['status'] == 'pending_approval')
+                          ApprovalBadge(status: r['approval_status'] as String?, stage: r['approval_stage'] as String?),
+                      ]),
+                  width: 170),
+              WebColumn<Json>('Valid until', cell: (r) => r['valid_until'] == null ? null : dmy(r['valid_until']), width: 110),
+              WebColumn<Json>('',
+                  cell: (r) => r['status'] == 'pending_approval' && toInt(r['requested_by_id']) == Perm.userId
+                      ? WebButton('Withdraw', small: true, kind: WebButtonKind.danger, onPressed: () async {
+                          final ok = await confirmDialog(context,
+                              title: 'Withdraw this release request?', message: 'The approvers will no longer see it.', confirmLabel: 'Withdraw');
+                          if (ok && context.mounted) {
+                            if (await runAction(context, () => Api.post('/accounts/credit/releases/${r['id']}/withdraw', data: {}),
+                                success: 'Release withdrawn.')) {
+                              setState(() => _tick++);
+                            }
+                          }
+                        })
+                      : const SizedBox.shrink(),
+                  width: 120),
+            ],
+          ),
           if (finCan('credit_management', 'approve'))
             padded(const Text('Approve or reject pending releases from your Approvals inbox (Organization › Approvals).',
                 style: TextStyle(fontSize: 12, color: Brand.muted))),
@@ -991,21 +1043,22 @@ class _MsmeState extends State<_Msme> {
               StatCard('Due within 7 days', '${a['due_soon_count']}',
                   tone: const Color(0xFFF59E0B), active: _filter == 'due_soon', onTap: () => setState(() => _filter = _filter == 'due_soon' ? null : 'due_soon')),
             ]),
-            if (rows.isEmpty)
-              EmptyView(_filter != null ? 'No bills in this group. Tap the highlighted card again to show all bills.' : 'No open bills of MSME suppliers.'),
-            for (final r in rows)
-              RecordCard(
-                code: '${r['invoice_number']}',
-                title: '${r['vendor_name']} (${r['vendor_code']})',
-                subtitle: '${r['msme_category']}',
-                trailing: FinStatusPill(r['status'], labels: _msmeLabels, colors: _msmeHex),
-                meta: [
-                  ('Bill date', fmtDate(r['invoice_date'])),
-                  ('Pay by', '${fmtDate(r['pay_by'])} (${r['limit_days']} d)'),
-                  ('Days left', '${r['days_left']}'),
-                  ('Amount due', inr(r['amount_due'])),
-                ],
-              ),
+            WebTable<Json>(
+              rows: rows,
+              emptyText: _filter != null
+                  ? 'No bills in this group. $tapWord the highlighted card again to show all bills.'
+                  : 'No open bills of MSME suppliers.',
+              columns: [
+                WebColumn<Json>('Vendor', cell: (r) => '${r['vendor_name']} (${r['vendor_code']})', minWidth: 180, flex: 2, link: true),
+                WebColumn<Json>('Category', cell: (r) => r['msme_category'], width: 110),
+                WebColumn<Json>('Bill', cell: (r) => r['invoice_number'], width: 140),
+                WebColumn<Json>('Bill date', cell: (r) => dmy(r['invoice_date']), width: 110),
+                WebColumn<Json>('Pay by', cell: (r) => '${dmy(r['pay_by'])} (${r['limit_days']} d)', width: 150),
+                WebColumn<Json>('Days left', cell: (r) => '${r['days_left'] ?? ''}', numeric: true, width: 90),
+                WebColumn<Json>('Amount due (₹)', cell: (r) => amt(r['amount_due']), numeric: true, width: 130),
+                WebColumn<Json>('Status', cell: (r) => FinStatusPill(r['status'], labels: _msmeLabels, colors: _msmeHex), width: 140),
+              ],
+            ),
           ]);
         },
       ),
@@ -1016,26 +1069,26 @@ class _MsmeState extends State<_Msme> {
         clearable: false,
         options: [for (final y in years) Option(y, 'FY $y-${((y + 1) % 100).toString().padLeft(2, '0')}')],
         onChanged: (o) => setState(() => _fy = o?.value ?? _fy),
-      )),
+      ), maxWidth: 240),
       ApiLoader<Json>(
         key: ValueKey(_fy),
         load: () async => asJson(await Api.get('/accounts/msme/43bh', query: {'fy_start_year': _fy})),
         builder: (ctx, r, _) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           padded(Text('Disallowed: ${inr(r['total_disallowed'])}', style: const TextStyle(fontWeight: FontWeight.w700))),
           InfoBanner('${r['note'] ?? ''} Medium enterprises and traders are listed separately — outside 43B(h).'),
-          if (listOf(r['rows']).isEmpty) const EmptyView('Nothing disallowed for this year.'),
-          for (final x in listOf(r['rows']))
-            RecordCard(
-              code: '${x['invoice_number']}',
-              title: '${x['vendor_name']} (${x['msme_category']})',
-              meta: [
-                ('Udyam', txt(x['udyam_number'])),
-                ('Bill date', fmtDate(x['invoice_date'])),
-                ('Pay by', fmtDate(x['pay_by'])),
-                ('Days beyond', '${x['days_beyond_limit']}'),
-                ('Unpaid at 31 March', inr(x['unpaid_at_year_end'])),
-              ],
-            ),
+          WebTable<Json>(
+            rows: listOf(r['rows']),
+            emptyText: 'Nothing disallowed for this year.',
+            columns: [
+              WebColumn<Json>('Vendor', cell: (x) => '${x['vendor_name']} (${x['msme_category']})', minWidth: 180, flex: 2, link: true),
+              WebColumn<Json>('Udyam', cell: (x) => x['udyam_number'], width: 160),
+              WebColumn<Json>('Bill', cell: (x) => x['invoice_number'], width: 140),
+              WebColumn<Json>('Bill date', cell: (x) => dmy(x['invoice_date']), width: 110),
+              WebColumn<Json>('Pay by', cell: (x) => dmy(x['pay_by']), width: 110),
+              WebColumn<Json>('Days beyond', cell: (x) => '${x['days_beyond_limit'] ?? ''}', numeric: true, width: 110),
+              WebColumn<Json>('Unpaid at 31 March (₹)', cell: (x) => amt(x['unpaid_at_year_end']), numeric: true, width: 170),
+            ],
+          ),
         ]),
       ),
     ]);

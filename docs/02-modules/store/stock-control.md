@@ -6,9 +6,9 @@ status: Draft
 version: 1.0
 owner: Vineet Sharma (Project Lead)
 audience: Store team, store managers, Finance team, developers, administrators
-last_verified: 2026-11-28
+last_verified: 2026-12-07
 review_cycle: Monthly
-source_commit: ff742397 plus uncommitted working-tree changes
+source_commit: 3cdd5ead plus uncommitted working-tree changes
 sources: backend/app/modules/store/routes/stock.py, backend/app/modules/store/services/stock_ledger.py, backend/app/modules/store/services/valuation.py, backend/app/modules/store/routes/stock_adjustments.py, backend/app/modules/store/routes/physical_counts.py, backend/app/modules/store/routes/stock_reservations.py, backend/app/modules/store/services/reorder.py, frontend/src/app/dashboard/store/
 ---
 
@@ -76,7 +76,7 @@ Store documents (issue, return, transfer, adjustment, job work, opening stock im
 
 | Module | Source |
 |---|---|
-| Procurement (GRN, Before PO receipt, vendor return, issue from stock) | `backend/app/modules/p2p/routes/goods_receipts.py:241`, `backend/app/modules/p2p/pre_po.py:147`, `backend/app/modules/p2p/routes/vendor_returns.py:269`, `backend/app/modules/p2p/routes/p2p_requests.py:1967` |
+| Procurement (GRN, Before PO receipt, vendor return, issue from stock) | `backend/app/modules/p2p/routes/goods_receipts.py:200`, `backend/app/modules/p2p/pre_po.py:147`, `backend/app/modules/p2p/routes/vendor_returns.py:269`, `backend/app/modules/p2p/routes/p2p_requests.py:1967` |
 | Quality (inspection lots, NCR dispositions) | `backend/app/modules/quality/services/lots.py:65`, `backend/app/modules/quality/services/ncr.py:54` |
 | Production (work order issue and output) | `backend/app/modules/production/routes/work_orders.py:730`, `backend/app/modules/production/routes/work_orders.py:802` |
 | Maintenance (work order spares) | `backend/app/modules/maintenance/routes/work_orders.py:726` |

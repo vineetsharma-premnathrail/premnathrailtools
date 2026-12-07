@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../../api/api.dart';
 import '../../theme.dart';
-import '../../ui/app_frame.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/widgets.dart';
@@ -39,94 +38,116 @@ class _HydTestsListState extends State<HydTestsList> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      floatingActionButton: hydCan('testing', 'create')
-          ? CreateFab(
-              label: 'New Test',
-              onPressed: () async {
-                await openTestForm(context);
-                _list.currentState?.reload();
-              })
-          : null,
-      body: ApiListView(
-        key: _list,
-        searchHint: 'Search test no., title or serial no…',
-        load: (page, search) async {
-          final p = await Api.list('/hydraulic/tests', query: {
-            'system_type': _medium,
-            'test_type': _type,
-            'status': _status,
-            'result': _result,
-            'search': search,
-          });
-          if (mounted) setState(() => _count = p.rows.length);
-          return p;
-        },
-        header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const PageHeader('Testing & Inspection', subtitle: 'Hydraulic & Pneumatic'),
-          FilterBar(children: [
-            FilterPill(
-                label: 'Medium',
-                value: _medium,
-                allLabel: 'Hydraulic + Pneumatic',
-                options: systemTypeLabels,
-                onChanged: (v) => _refilter(() => _medium = v)),
-            FilterPill(
-                label: 'Test type',
-                value: _type,
-                allLabel: 'All test types',
-                options: testTypeLabels,
-                onChanged: (v) => _refilter(() => _type = v)),
-            FilterPill(
-                label: 'Status',
-                value: _status,
-                allLabel: 'All statuses',
-                options: testStatusLabels,
-                onChanged: (v) => _refilter(() => _status = v)),
-            FilterPill(
-                label: 'Result',
-                value: _result,
-                allLabel: 'All results',
-                options: resultLabels,
-                onChanged: (v) => _refilter(() => _result = v)),
-          ]),
-          if (_count != null) RowCountLine(_count!),
+    return ApiListView(
+      key: _list,
+      searchHint: 'Search test no., title or serial no…',
+      load: (page, search) async {
+        final p = await Api.list('/hydraulic/tests', query: {
+          'system_type': _medium,
+          'test_type': _type,
+          'status': _status,
+          'result': _result,
+          'search': search,
+        });
+        if (mounted) setState(() => _count = p.rows.length);
+        return p;
+      },
+      header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        PageHeader('Testing & Inspection', eyebrow: 'Hydraulic & Pneumatic', actions: [
+          if (hydCan('testing', 'create'))
+            HeaderButton('+ New Test', onPressed: () async {
+              await openTestForm(context);
+              _list.currentState?.reload();
+            }),
         ]),
-        emptyText:
-            'No tests match. Plan a pressure, proof, leak or cleanliness test against a system or component to start its test record.',
-        itemBuilder: (ctx, t, reload) {
-          final failed = toInt(t['failed_readings']) ?? 0;
-          final subject = [t['system_number'], t['component_code']].whereType<String>().join(' · ');
-          return RecordCard(
-            code: txt(t['test_number']),
-            title: txt(t['title']),
-            trailing: Padding(
-              padding: const EdgeInsets.only(left: 8),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                pill(testStatusLabels, testStatusHex, t['status']),
-                const SizedBox(height: 4),
-                pill(resultLabels, resultHex, t['result']),
-              ]),
-            ),
-            meta: [
-              if (_vis.showColumn('tests', 'test_type')) ('Test Type', lbl(testTypeLabels, t['test_type'])),
+        FilterBar(children: [
+          FilterPill(
+              label: 'Medium',
+              value: _medium,
+              allLabel: 'Hydraulic + Pneumatic',
+              options: systemTypeLabels,
+              onChanged: (v) => _refilter(() => _medium = v)),
+          FilterPill(
+              label: 'Test type',
+              value: _type,
+              allLabel: 'All test types',
+              options: testTypeLabels,
+              onChanged: (v) => _refilter(() => _type = v)),
+          FilterPill(
+              label: 'Status',
+              value: _status,
+              allLabel: 'All statuses',
+              options: testStatusLabels,
+              onChanged: (v) => _refilter(() => _status = v)),
+          FilterPill(
+              label: 'Result',
+              value: _result,
+              allLabel: 'All results',
+              options: resultLabels,
+              onChanged: (v) => _refilter(() => _result = v)),
+        ]),
+        if (_count != null) RowCountLine(_count!),
+      ]),
+      emptyText:
+          'No tests match. Plan a pressure, proof, leak or cleanliness test against a system or component to start its test record.',
+      columns: webNarrow(context)
+          ? null
+          : [
+              WebColumn<Json>('Test No.', cell: (t) => txt(t['test_number']), width: 130, link: true),
+              WebColumn<Json>('Title', cell: (t) => txt(t['title']), flex: 2, minWidth: 180),
+              if (_vis.showColumn('tests', 'test_type'))
+                WebColumn<Json>('Test Type', cell: (t) => lbl(testTypeLabels, t['test_type']), minWidth: 140),
               if (_vis.showColumn('tests', 'subject'))
-                (
-                  'Subject',
-                  '${subject.isEmpty ? '—' : subject}${t['component_serial'] != null ? ' (S/N ${t['component_serial']})' : ''}'
-                ),
-              if (_vis.showColumn('tests', 'date')) ('Date', fmtDate(t['test_date'])),
-              if (_vis.showColumn('tests', 'test_pressure')) ('Test Pressure', withUnit(t['test_pressure_bar'], 'bar')),
-              if (_vis.showColumn('tests', 'failed_readings')) ('Failed Readings', failed > 0 ? '$failed' : '—'),
+                WebColumn<Json>('Subject', cell: (t) {
+                  final subject = [t['system_number'], t['component_code']].whereType<String>().join(' · ');
+                  return '${subject.isEmpty ? '—' : subject}${t['component_serial'] != null ? ' (S/N ${t['component_serial']})' : ''}';
+                }, minWidth: 150),
+              if (_vis.showColumn('tests', 'date')) WebColumn<Json>('Date', cell: (t) => fmtDate(t['test_date']), width: 110),
+              if (_vis.showColumn('tests', 'test_pressure'))
+                WebColumn<Json>('Test Pressure', cell: (t) => withUnit(t['test_pressure_bar'], 'bar'), width: 130, numeric: true),
+              if (_vis.showColumn('tests', 'failed_readings'))
+                WebColumn<Json>('Failed Readings', cell: (t) {
+                  final failed = toInt(t['failed_readings']) ?? 0;
+                  return failed > 0 ? '$failed' : '—';
+                }, width: 130, numeric: true),
+              WebColumn<Json>('Status', cell: (t) => pill(testStatusLabels, testStatusHex, t['status']), width: 150),
+              WebColumn<Json>('Result', cell: (t) => pill(resultLabels, resultHex, t['result']), width: 120),
             ],
-            onTap: () async {
-              await pushPage(ctx, HydTestDetail(id: toInt(t['id'])!));
-              reload();
-            },
-          );
-        },
-      ),
+      onRowTap: (t, reload) async {
+        await pushPage(context, HydTestDetail(id: toInt(t['id'])!));
+        reload();
+      },
+      itemBuilder: (ctx, t, reload) {
+        final failed = toInt(t['failed_readings']) ?? 0;
+        final subject = [t['system_number'], t['component_code']].whereType<String>().join(' · ');
+        return RecordCard(
+          code: txt(t['test_number']),
+          title: txt(t['title']),
+          trailing: Padding(
+            padding: const EdgeInsets.only(left: 8),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              pill(testStatusLabels, testStatusHex, t['status']),
+              const SizedBox(height: 4),
+              pill(resultLabels, resultHex, t['result']),
+            ]),
+          ),
+          meta: [
+            if (_vis.showColumn('tests', 'test_type')) ('Test Type', lbl(testTypeLabels, t['test_type'])),
+            if (_vis.showColumn('tests', 'subject'))
+              (
+                'Subject',
+                '${subject.isEmpty ? '—' : subject}${t['component_serial'] != null ? ' (S/N ${t['component_serial']})' : ''}'
+              ),
+            if (_vis.showColumn('tests', 'date')) ('Date', fmtDate(t['test_date'])),
+            if (_vis.showColumn('tests', 'test_pressure')) ('Test Pressure', withUnit(t['test_pressure_bar'], 'bar')),
+            if (_vis.showColumn('tests', 'failed_readings')) ('Failed Readings', failed > 0 ? '$failed' : '—'),
+          ],
+          onTap: () async {
+            await pushPage(ctx, HydTestDetail(id: toInt(t['id'])!));
+            reload();
+          },
+        );
+      },
     );
   }
 }
@@ -564,16 +585,17 @@ class HydTestDetail extends StatelessWidget {
         if (readings.isEmpty)
           const NoteBox(
               'No readings are saved yet. Record at least one reading (parameter and measured value) and save before completing.'),
-        const FormHeading('Result'),
-        Wrap(spacing: 8, children: [
-          for (final r in ['pass', 'fail', 'conditional'])
-            ChoiceChip(
-              label: Text(resultLabels[r]!),
-              selected: result == r,
-              selectedColor: hx(resultHex[r]).withValues(alpha: 0.15),
-              onSelected: r == 'pass' && failed.isNotEmpty ? null : (_) => setS(() => result = r),
-            ),
-        ]),
+        // Pass is not offered while readings are out of limits (hint below).
+        ChoicePills<String>(
+          label: 'Result',
+          options: [
+            for (final r in ['pass', 'fail', 'conditional'])
+              if (!(r == 'pass' && failed.isNotEmpty)) Option(r, resultLabels[r]!),
+          ],
+          value: result,
+          colors: {for (final r in ['pass', 'fail', 'conditional']) r: hx(resultHex[r])},
+          onChanged: (r) => setS(() => result = r),
+        ),
         if (failed.isNotEmpty)
           Hint(
               "Pass isn't available — ${failed.length} reading(s) are outside their limits: ${failed.join(', ')}. Mark it Failed, or Conditional with remarks explaining the concession.",

@@ -6,9 +6,9 @@ status: Draft
 version: 1.0
 owner: Vineet Sharma (Project Lead)
 audience: Finance team, controllers, auditors, management, developers, administrators
-last_verified: 2026-11-28
+last_verified: 2026-12-07
 review_cycle: Monthly
-source_commit: ff742397 plus uncommitted working-tree changes
+source_commit: 3cdd5ead plus uncommitted working-tree changes
 sources: backend/app/modules/accounts/routes/reports.py, backend/app/modules/accounts/reports.py, backend/app/modules/accounts/services/balances.py, backend/app/modules/accounts/services/closing.py, backend/app/modules/accounts/services/outstanding.py, backend/app/modules/accounts/services/key_date.py, backend/app/modules/accounts/models/account_group.py, backend/app/modules/accounts/access.py, backend/app/core/permission_registry.py, backend/app/core/events/accounts.py, frontend/src/app/dashboard/finance/reports/page.tsx, frontend/src/app/dashboard/finance/page.tsx, frontend/src/components/finance/FinanceNav.tsx, frontend/src/components/finance/ControllingReports.tsx, frontend/src/components/finance/financeUi.tsx, frontend/src/lib/tabAccess.ts
 ---
 

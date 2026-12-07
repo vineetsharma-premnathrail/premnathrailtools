@@ -1,34 +1,22 @@
 import 'package:flutter/material.dart';
 
 import '../../api/api.dart';
+import '../../theme.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
-import '../../ui/widgets.dart';
 import 'crm_common.dart';
 import 'crm_record_tabs.dart';
 
 /// Picks Inquiry or Tender, then opens its form (inquiries/new page toggle). Returns (kind, saved record).
 Future<(CrmKind, Json)?> newInquiryOrTender(BuildContext context, {int? orgId, String? orgName}) async {
-  final kind = await showModalBottomSheet<CrmKind>(
-    context: context,
-    backgroundColor: Colors.white,
-    builder: (ctx) => SafeArea(
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        const Padding(padding: EdgeInsets.all(16), child: Caps('New inquiry or tender')),
-        ListTile(
-          leading: const Icon(Icons.description_outlined),
-          title: const Text('Inquiry'),
-          subtitle: const Text('A customer requirement: who asked, for what, and by when.'),
-          onTap: () => Navigator.pop(ctx, CrmKind.inquiry),
-        ),
-        ListTile(
-          leading: const Icon(Icons.flag_outlined),
-          title: const Text('Tender'),
-          subtitle: const Text('A published tender we may bid for: who floated it, its number and its key dates.'),
-          onTap: () => Navigator.pop(ctx, CrmKind.tender),
-        ),
-      ]),
-    ),
+  final kind = await crmChoose<CrmKind>(
+    context,
+    'New inquiry or tender',
+    const [
+      Option(CrmKind.inquiry, 'Inquiry', subtitle: 'A customer requirement: who asked, for what, and by when.'),
+      Option(CrmKind.tender, 'Tender', subtitle: 'A published tender we may bid for: who floated it, its number and its key dates.'),
+    ],
+    icons: const {CrmKind.inquiry: Icons.description_outlined, CrmKind.tender: Icons.flag_outlined},
   );
   if (kind == null || !context.mounted) return null;
   final saved = kind == CrmKind.inquiry
@@ -135,8 +123,10 @@ class _ClientPicker {
           joinNonEmpty([
             'Name: ${str(c['name'])}',
             'Designation: ${txt(c['designation'])}',
-            'Mobile: ${joinNonEmpty([c['mobile'], ...strList(c['additional_mobiles'])]).isEmpty ? '—' : joinNonEmpty([c['mobile'], ...strList(c['additional_mobiles'])])}',
-            'Email: ${joinNonEmpty([c['email'], ...strList(c['additional_emails'])]).isEmpty ? '—' : joinNonEmpty([c['email'], ...strList(c['additional_emails'])])}',
+            if (joinNonEmpty([c['mobile'], ...strList(c['additional_mobiles'])]).isNotEmpty)
+              'Mobile: ${joinNonEmpty([c['mobile'], ...strList(c['additional_mobiles'])])}',
+            if (joinNonEmpty([c['email'], ...strList(c['additional_emails'])]).isNotEmpty)
+              'Email: ${joinNonEmpty([c['email'], ...strList(c['additional_emails'])])}',
           ], '\n'),
           color: const Color(0xFF334155),
           bg: const Color(0xFFF8FAFC),
@@ -147,18 +137,25 @@ class _ClientPicker {
 }
 
 class _ExtraProduct {
-  _ExtraProduct({String product = '', String spec = '', this.category = '', this.quantity})
+  _ExtraProduct({String product = '', String spec = '', this.category = '', this.quantity, this.specLocked = false})
       : product = TextEditingController(text: product),
         spec = TextEditingController(text: spec);
   final TextEditingController product;
   final TextEditingController spec;
   final String category;
   final num? quantity;
+
+  /// Existed when the form opened on a requirement sent to R&D: its text is read-only here.
+  final bool specLocked;
 }
 
 /// New / edit inquiry (components/crm/InquiryForm.tsx). Returns the saved inquiry.
-Future<Json?> showInquiryForm(BuildContext context, {Json? initial, int? defaultOrgId, String? defaultOrgName}) async {
+/// [lockRequirement]: the Customer Requirement was sent to R&D - read-only here, changed only
+/// through "Change requirement" (defaults to "was sent").
+Future<Json?> showInquiryForm(BuildContext context,
+    {Json? initial, int? defaultOrgId, String? defaultOrgName, bool? lockRequirement}) async {
   final isEdit = initial != null;
+  final specLocked = isEdit && (lockRequirement ?? initial['technical_offer_sent_at'] != null);
   final client = _ClientPicker(
       orgId: asInt(initial?['org_id']) ?? defaultOrgId,
       orgName: defaultOrgName,
@@ -175,7 +172,12 @@ Future<Json?> showInquiryForm(BuildContext context, {Json? initial, int? default
   var division = str(initial?['division']);
   final extras = [
     for (final it in jsonList(initial?['additional_items']))
-      _ExtraProduct(product: str(it['product']), spec: str(it['product_spec']), category: str(it['product_category']), quantity: asNum(it['quantity'])),
+      _ExtraProduct(
+          product: str(it['product']),
+          spec: str(it['product_spec']),
+          category: str(it['product_category']),
+          quantity: asNum(it['quantity']),
+          specLocked: specLocked),
   ];
   String previewNumber = '';
   Json? lost;
@@ -225,8 +227,8 @@ Future<Json?> showInquiryForm(BuildContext context, {Json? initial, int? default
           const InfoBox('Pick the Client Company and Contact Person first — the rest of the inquiry opens once the client is chosen.'),
         if (chosen) ...[
           const FormSection('Basic Information'),
-          InputDecorator(
-            decoration: fieldDecoration('Inquiry Number'),
+          LabeledField(
+            label: 'Inquiry Number',
             child: Text(isEdit ? str(initial['universal_id']) : (previewNumber.isEmpty ? 'Auto-generated on save' : previewNumber),
                 style: const TextStyle(fontWeight: FontWeight.w600, color: Color(0xFF2563EB))),
           ),
@@ -268,7 +270,11 @@ Future<Json?> showInquiryForm(BuildContext context, {Json? initial, int? default
               label: 'Customer Requirement',
               controller: productSpec,
               maxLines: 3,
+              enabled: !specLocked,
               hint: 'e.g. High Speed Self Propelled, 1676mm BG, hydraulic braking, anti-climber arrangement...'),
+          if (specLocked)
+            const Note('Sent to R&D — to change a Customer Requirement, cancel this edit and use Change requirement on the '
+                'inquiry. R&D then gets a new revision.', color: Color(0xFF1E40AF)),
           for (var i = 0; i < extras.length; i++) ...[
             Row(key: ObjectKey(extras[i]), children: [
               Expanded(
@@ -279,7 +285,12 @@ Future<Json?> showInquiryForm(BuildContext context, {Json? initial, int? default
                       onChanged: (_) => setS(() {}))),
               rowIconButton(Icons.close_rounded, 'Remove this product', () => setS(() => extras.removeAt(i)), color: const Color(0xFFDC2626)),
             ]),
-            AppTextField(label: 'Customer Requirement', controller: extras[i].spec, maxLines: 2, hint: 'What the customer needs for this product'),
+            AppTextField(
+                label: 'Customer Requirement',
+                controller: extras[i].spec,
+                maxLines: 2,
+                enabled: !extras[i].specLocked,
+                hint: 'What the customer needs for this product'),
           ],
           const FormSection('Project Details'),
           AppTextField(label: 'Project Details', controller: projectDetails, maxLines: 3, hint: 'Project background, scope, timeline...'),
@@ -406,8 +417,8 @@ Future<Json?> showTenderForm(BuildContext context, {Json? initial, int? defaultO
             ? 'Change the tender — the change is recorded in its timeline.'
             : 'A published tender we may bid for: who floated it, its number and its key dates.'),
         const FormSection('Basic Information'),
-        InputDecorator(
-          decoration: fieldDecoration('Internal Tender ID'),
+        LabeledField(
+          label: 'Internal Tender ID',
           child: Text(isEdit ? str(initial['universal_id']) : (previewNumber.isEmpty ? 'Auto-generated on save' : previewNumber),
               style: const TextStyle(fontWeight: FontWeight.w600, color: Color(0xFF2563EB))),
         ),
@@ -464,7 +475,7 @@ Future<Json?> showTenderForm(BuildContext context, {Json? initial, int? defaultO
         DateField(label: 'Publish Date', required: need, value: publish, onChanged: (d) => setS(() => publish = d)),
         DateField(label: 'Document Download Date', value: docDownload, onChanged: (d) => setS(() => docDownload = d)),
         DateField(label: 'Submission Date', value: submission, onChanged: (d) => setS(() => submission = d)),
-        Row(children: [
+        Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
           Expanded(
               child: DateField(
                   label: 'Tender Closing Date', required: need, value: closingDate, onChanged: (d) => setS(() => closingDate = d))),
@@ -480,7 +491,20 @@ Future<Json?> showTenderForm(BuildContext context, {Json? initial, int? defaultO
                   setS(() => closingTime = '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}');
                 }
               },
-              child: InputDecorator(decoration: fieldDecoration('Time'), child: Text(timeLabel(closingTime))),
+              child: LabeledField(
+                label: 'Time',
+                child: Container(
+                  height: Control.height,
+                  alignment: Alignment.centerLeft,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(Control.radius),
+                    border: Border.all(color: const Color.fromRGBO(0, 0, 0, .12)),
+                  ),
+                  child: Text(timeLabel(closingTime), style: const TextStyle(fontSize: 13, color: Color(0xFF1F1108))),
+                ),
+              ),
             ),
           ),
         ]),

@@ -93,7 +93,33 @@ class _RndTasksTabState extends State<RndTasksTab> {
     if (mounted) setState(() => _parents = parents);
   }
 
-  Map<String, dynamic> _query(String search) {
+  /// List tab: open work (default), open tasks I gave to others, completed
+  /// work, or everything (portal: Open / Given by me / Completed / All).
+  String _tab = 'open';
+  int? _givenCount;
+
+  static const _listTabs = [
+    ('open', 'Open'),
+    ('given', 'Given by me'),
+    ('completed', 'Completed'),
+    ('all', 'All'),
+  ];
+
+  /// The API filters for a list tab: the tab decides the status unless the
+  /// Status filter picked one (Completed always = completed).
+  Map<String, dynamic> _query(String search, {String? tab}) {
+    final t = tab ?? _tab;
+    final q = _baseQuery(search);
+    if (t == 'given') q['given_by_me'] = true;
+    if (t == 'completed') {
+      q['status'] = 'closed';
+    } else if ((t == 'open' || t == 'given') && (_f['status'] ?? '').isEmpty) {
+      q['status'] = 'active';
+    }
+    return q;
+  }
+
+  Map<String, dynamic> _baseQuery(String search) {
     final q = <String, dynamic>{};
     final parent = (_f['parent'] ?? '').split(':');
     if (parent.length == 2) {
@@ -112,8 +138,10 @@ class _RndTasksTabState extends State<RndTasksTab> {
     return q;
   }
 
-  void _loadAnalytics(Map<String, dynamic> q) {
-    Api.get('/rnd/tasks/analytics', query: q).then(
+  /// Tiles and tab counts: the same filters without the tab's status.
+  void _loadAnalytics(String search) {
+    final tiles = _query(search, tab: _tab == 'given' ? 'given' : 'all');
+    Api.get('/rnd/tasks/analytics', query: tiles).then(
       (a) {
         if (mounted) setState(() => _analytics = jsonMap(a));
       },
@@ -121,19 +149,25 @@ class _RndTasksTabState extends State<RndTasksTab> {
         if (mounted) setState(() => _analytics = {});
       },
     );
+    Api.get('/rnd/tasks/analytics', query: {..._query(search, tab: 'given'), 'status': 'active'}).then(
+      (a) {
+        if (mounted) setState(() => _givenCount = intOf(jsonMap(jsonMap(a)['totals'])['total']));
+      },
+      onError: (_) {},
+    );
   }
 
   void _reloadAll() {
     if (_view == 'task') {
       _list.currentState?.reload();
     } else {
-      _loadAnalytics(_query(''));
+      _loadAnalytics('');
     }
   }
 
   Future<ApiPage> _load(int page, String search) async {
     final q = _query(search);
-    if (page == 1) _loadAnalytics(q);
+    if (page == 1) _loadAnalytics(search);
     final data = await Api.get('/rnd/tasks', query: {...q, 'page': page, 'page_size': _pageSize});
     final p = ApiPage.from(data);
     p.rows.sort((a, b) {
@@ -267,7 +301,28 @@ class _RndTasksTabState extends State<RndTasksTab> {
               'create, track and see progress.'
               '${seesAll ? '' : ' You see the tasks assigned to you or created by you; R&D heads and people with “All R&D tasks & analytics” see every task.'}',
         ),
-        ChipRow(
+        ChipBar(
+          children: [
+            for (final (k, l) in _listTabs)
+              CountChip(
+                l,
+                switch (k) {
+                  'open' when t.isNotEmpty => numOf(t['pending']) + numOf(t['overdue']),
+                  'completed' when t.isNotEmpty && _tab != 'given' => t['completed'],
+                  'given' => _givenCount,
+                  _ => null,
+                },
+                selected: _tab == k,
+                color: const Color(0xFF7C3AED),
+                onTap: () {
+                  if (_tab == k) return;
+                  setState(() => _tab = k);
+                  _reloadAll();
+                },
+              ),
+          ],
+        ),
+        ChipBar(
           children: [
             tile('Total', null, t['total']),
             tile('Pending', 'pending', t['pending']),
@@ -276,13 +331,13 @@ class _RndTasksTabState extends State<RndTasksTab> {
             CountChip('Average progress', t['avg_progress'] is num ? '${(t['avg_progress'] as num).round()}%' : '—'),
           ],
         ),
-        ChipRow(
+        ChipBar(
           children: [
             CountChip(active > 0 ? 'Filters ($active)' : 'Filters', null, selected: active > 0, onTap: _filters),
             if (_f.isNotEmpty) CountChip('Clear', null, onTap: () => _apply({})),
           ],
         ),
-        ChipRow(
+        ChipBar(
           children: [
             for (final (k, l) in const [('task', 'By task'), ('person', 'By person'), ('project', 'By project / requirement')])
               CountChip(l, null, selected: _view == k, onTap: () => setState(() => _view = k)),
@@ -482,6 +537,7 @@ class _CreateFieldsState extends State<_CreateFields> {
   List<Option<String>>? _reqs;
   List<Option<int>>? _projects;
   List<Option<String>>? _pm;
+  String? _pmEmptyReason;
   List<Json> _people = [];
   String? _peopleHint;
   String? _error;
@@ -521,6 +577,14 @@ class _CreateFieldsState extends State<_CreateFields> {
         final rows = jsonList(await Api.get('/rnd/tasks/pm-project-options'))
           ..sort((a, b) => (str(a, 'project_code') ?? '').compareTo(str(b, 'project_code') ?? ''));
         _pm = [for (final p in rows) Option('${p['kind'] == 'machine' ? 'machine' : 'pm'}:${p['id']}', str(p, 'label') ?? '${p['project_code']} — ${p['name']}')];
+        // Why the list is empty: nothing exists yet, or nothing this user may give tasks on.
+        if (rows.isEmpty) {
+          try {
+            _pmEmptyReason = str(await Api.get('/rnd/tasks/pm-project-options/empty-reason'), 'reason');
+          } catch (_) {
+            _pmEmptyReason = 'no_rights';
+          }
+        }
       }
       if (mounted) setState(() => _error = null);
     } catch (e) {
@@ -657,6 +721,19 @@ class _CreateFieldsState extends State<_CreateFields> {
             'Every project in Project Management › All Projects — running projects and past machines — by PEW code. The task stays R&D work — the assignee tracks '
             'it in R&D › R&D Tasks.',
           ),
+          if (_pm != null && _pm!.isEmpty && _pmEmptyReason == 'no_projects')
+            const Hint(
+              'Why is this empty? Project Management › All Projects has no running project or past machine yet. Create the '
+              'project there first (All Projects › New Project); it then appears here.',
+              color: Color(0xFFB45309),
+            ),
+          if (_pm != null && _pm!.isEmpty && _pmEmptyReason == 'no_rights')
+            const Hint(
+              "Why is this empty? R&D tasks on All Projects are given by the R&D head(s) (Organization › Departments), the "
+              "project's project manager, or management (Directors, Senior managers, All Projects › Create) for projects "
+              'inside their Project Management data access. Ask one of them to give the task.',
+              color: Color(0xFFB45309),
+            ),
         ],
         _gap(),
         const FormHeading('Basic Information'),

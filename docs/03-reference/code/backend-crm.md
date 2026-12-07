@@ -1,6 +1,6 @@
 # Code reference (backend): crm
 
-> **GENERATED FILE. Do not edit by hand.** Source: Python source parsed with `ast` (no code is executed). Generated on 2026-11-28 from commit ff742397 plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: Python source parsed with `ast` (no code is executed). Generated on 2026-12-07 from commit 3cdd5ead plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
 Public classes and functions with the first line of their docstring. Private names (leading `_`) are counted, not listed.
@@ -199,6 +199,7 @@ One-CSV bulk import for CRM data — lets whoever holds CRM › Customer
 - `async get_document_download_url(document_id: int, db: Session=Depends(get_db), user: User=Depends(get_current…`: Short-lived direct SharePoint link, for files too large to stream
 - `async get_shared_document_content(document_id: int, token: str, db: Session=Depends(get_db))`: Unauthenticated document fetch for recipients with no portal account at
 - `async get_document_content(document_id: int, db: Session=Depends(get_db), user: User=Depends(get_current_user…`: Raw bytes for in-app viewing (img/pdf tags, or a same-origin download),
+- `async share_document_with_rnd(document_id: int, db: Session=Depends(get_db), user: User=Depends(require_app_a…`: One click: give R&D this inquiry / tender file (it appears in R&D › Requirement › Documents
 - `async delete_document(document_id: int, db: Session=Depends(get_db), user: User=Depends(require_app_access('c…`: 
 - _3 private name(s) not listed_
 

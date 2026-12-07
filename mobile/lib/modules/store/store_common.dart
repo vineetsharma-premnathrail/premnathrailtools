@@ -1,14 +1,21 @@
+import 'dart:io' show Platform;
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+
+import '../../ui/web_kit.dart' show AutoGrid, GlassBox;
 import 'package:intl/intl.dart';
 
 import '../../api/api.dart';
+import '../../record_router.dart' show openPortalLink;
 import '../../theme.dart';
 import '../../ui/files.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/perms.dart';
 import '../../ui/widgets.dart';
+
+export '../../ui/web_controls.dart' show FilterButton;
 
 // Shared pieces of the Store & Inventory screens (portal:
 // frontend/src/components/store/*, lib/tabAccess.ts, ApprovalPanel,
@@ -67,6 +74,9 @@ num? parseNum(String s) => s.trim().isEmpty ? null : num.tryParse(s.trim());
 /// Blank text → null, else trimmed.
 String? blankToNull(String s) => s.trim().isEmpty ? null : s.trim();
 
+/// Windows build: no camera option, "Choose file" wording.
+bool get onWindows => Platform.isWindows;
+
 const cGreen = Color(0xFF16A34A);
 const cRed = Color(0xFFDC2626);
 const cAmber = Color(0xFFD97706);
@@ -123,28 +133,24 @@ class InfoNote extends StatelessWidget {
       );
 }
 
-/// Page intro under the module tabs (portal header: title + one line + buttons).
+/// Page header of a Store page (portal: eyebrow "Store & Inventory", h1, one
+/// line, count chips under the title, buttons right of the title on one row).
 class StorePageHeader extends StatelessWidget {
-  const StorePageHeader(this.title, {super.key, this.subtitle, this.actions = const []});
+  const StorePageHeader(this.title,
+      {super.key, this.subtitle, this.actions = const [], this.chips = const [], this.eyebrow = 'Store & Inventory'});
   final String title;
   final String? subtitle;
   final List<Widget> actions;
+  final List<Widget> chips;
+  final String? eyebrow;
 
   @override
-  Widget build(BuildContext context) => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          PageHeader(title, subtitle: subtitle),
-          if (actions.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Wrap(spacing: 8, runSpacing: 8, children: actions),
-            ),
-        ],
-      );
+  Widget build(BuildContext context) =>
+      PageHeader(title, eyebrow: eyebrow, subtitle: subtitle, actions: actions, chips: chips);
 }
 
-/// Outlined pill button (portal secondaryBtnStyle).
+/// Secondary header / toolbar button (portal secondaryBtnStyle): 34 high,
+/// radius 10. A red [color] gives the danger style.
 class PillButton extends StatelessWidget {
   const PillButton(this.label, {super.key, required this.onPressed, this.icon, this.color});
   final String label;
@@ -153,20 +159,15 @@ class PillButton extends StatelessWidget {
   final Color? color;
 
   @override
-  Widget build(BuildContext context) => OutlinedButton.icon(
+  Widget build(BuildContext context) => WebButton(
+        label,
+        icon: icon,
         onPressed: onPressed,
-        icon: Icon(icon ?? Icons.chevron_right_rounded, size: 16),
-        label: Text(label),
-        style: OutlinedButton.styleFrom(
-          foregroundColor: color ?? Brand.body,
-          side: BorderSide(color: color == null ? Brand.border : color!.withValues(alpha: 0.4)),
-          shape: const StadiumBorder(),
-          visualDensity: VisualDensity.compact,
-        ),
+        kind: color == cRed ? WebButtonKind.danger : WebButtonKind.secondary,
       );
 }
 
-/// KPI tile (portal stat cards).
+/// KPI tile (portal stat cards: label 11/600 caps, value 22/700, hint 11.5).
 class KpiTile extends StatelessWidget {
   const KpiTile(this.label, this.value, {super.key, this.hint, this.color, this.onTap});
   final String label;
@@ -176,27 +177,33 @@ class KpiTile extends StatelessWidget {
   final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) => Card(
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Caps(label),
-                const SizedBox(height: 4),
-                Text(value, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: color ?? Brand.heading)),
-                if (hint != null) ...[
-                  const SizedBox(height: 2),
-                  Text(hint!, style: const TextStyle(fontSize: 11.5, color: Color(0xFF475569))),
-                ],
-              ],
+  Widget build(BuildContext context) {
+    final body = Padding(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Caps(label),
+          const SizedBox(height: 4),
+          Text(value, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: color ?? Brand.heading)),
+          if (hint != null) ...[
+            const SizedBox(height: 2),
+            Text(hint!, style: const TextStyle(fontSize: 11.5, color: Color(0xFF475569))),
+          ],
+        ],
+      ),
+    );
+    return GlassBox(
+      radius: 16,
+      color: Colors.white.withValues(alpha: .72),
+      child: onTap == null
+          ? body
+          : Material(
+              type: MaterialType.transparency,
+              child: InkWell(borderRadius: BorderRadius.circular(16), onTap: onTap, child: body),
             ),
-          ),
-        ),
-      );
+    );
+  }
 }
 
 /// Two KPI tiles per row.
@@ -204,36 +211,25 @@ class KpiGrid extends StatelessWidget {
   const KpiGrid(this.tiles, {super.key});
   final List<Widget> tiles;
 
+  // Portal stat strip: equal columns at least 180 wide (grid auto-fill,
+  // gap 12), so 2 on a phone and 5-7 on a wide window; never stretched tiles.
   @override
-  Widget build(BuildContext context) {
-    final rows = <Widget>[];
-    for (var i = 0; i < tiles.length; i += 2) {
-      rows.add(IntrinsicHeight(
-        child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Expanded(child: tiles[i]),
-          const SizedBox(width: 10),
-          Expanded(child: i + 1 < tiles.length ? tiles[i + 1] : const SizedBox()),
-        ]),
-      ));
-      rows.add(const SizedBox(height: 10));
-    }
-    return Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 0), child: Column(children: rows));
-  }
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: AutoGrid(minWidth: (_) => 180, children: tiles),
+      );
 }
 
-/// A row of count chips / segment chips that scrolls sideways.
+/// A row of count chips that wraps onto more lines (portal StatChip row).
+/// CountChips keep their own 8 px right gap, so the wrap adds none.
 class ChipRow extends StatelessWidget {
   const ChipRow(this.chips, {super.key});
   final List<Widget> chips;
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-        height: 48,
-        child: ListView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
-          children: chips,
-        ),
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Wrap(spacing: 0, runSpacing: 8, children: chips),
       );
 }
 
@@ -353,11 +349,12 @@ class AddLineButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Align(
         alignment: Alignment.centerLeft,
-        child: TextButton.icon(onPressed: onPressed, icon: const Icon(Icons.add_rounded, size: 18), label: Text(label)),
+        child: WebButton(label, plus: true, kind: WebButtonKind.ghost, small: true, onPressed: onPressed),
       );
 }
 
-/// Sticky bottom bar of a detail screen: buttons side by side.
+/// Sticky bottom bar of a detail screen on a phone: buttons side by side.
+/// On a wide window the same buttons go to the header ([detailActions]).
 class ActionBar extends StatelessWidget {
   const ActionBar(this.buttons, {super.key});
   final List<Widget> buttons;
@@ -371,30 +368,36 @@ class ActionBar extends StatelessWidget {
       ]);
 }
 
-Widget primaryAction(String label, VoidCallback? onPressed, {Color? color}) => FilledButton(
-      style: FilledButton.styleFrom(
-          minimumSize: const Size.fromHeight(44),
-          backgroundColor: color,
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-      onPressed: onPressed,
-      child: Text(label, textAlign: TextAlign.center),
-    );
+/// A detail-screen action button: the portal button (34 high, radius 10).
+/// Fills its bottom-bar cell on a phone; normal width in the header on a
+/// wide window. A red / green [color] picks the danger / primary style.
+class _StoreAction extends StatelessWidget {
+  const _StoreAction(this.label, this.onPressed, this.kind);
+  final String label;
+  final VoidCallback? onPressed;
+  final WebButtonKind kind;
 
-Widget secondaryAction(String label, VoidCallback? onPressed, {Color? color}) => OutlinedButton(
-      style: OutlinedButton.styleFrom(
-        minimumSize: const Size.fromHeight(44),
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        foregroundColor: color ?? Brand.body,
-        side: BorderSide(color: color == null ? Brand.border : color.withValues(alpha: 0.45)),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      ),
-      onPressed: onPressed,
-      child: Text(label, textAlign: TextAlign.center),
-    );
+  @override
+  Widget build(BuildContext context) =>
+      WebButton(label, onPressed: onPressed, kind: kind, expand: webNarrow(context));
+}
 
-/// Bottom-bar actions, or null when there are none.
-Widget? actionBar(List<Widget> buttons) => buttons.isEmpty ? null : ActionBar(buttons);
+Widget primaryAction(String label, VoidCallback? onPressed, {Color? color}) =>
+    _StoreAction(label, onPressed, color == cRed ? WebButtonKind.dangerSolid : WebButtonKind.primary);
+
+Widget secondaryAction(String label, VoidCallback? onPressed, {Color? color}) =>
+    _StoreAction(label, onPressed, color == cRed ? WebButtonKind.danger : WebButtonKind.secondary);
+
+/// Detail-screen actions for [SubPage.actions]: the buttons on a wide window
+/// (portal: top-right of the header), none on a phone (they sit in the
+/// bottom bar, see [phoneActionBar]).
+List<Widget> detailActions(BuildContext context, List<Widget>? buttons) =>
+    buttons == null || buttons.isEmpty || webNarrow(context) ? const [] : buttons;
+
+/// The phone bottom bar for [SubPage.bottom]; null on a wide window or when
+/// there are no buttons.
+Widget? phoneActionBar(BuildContext context, List<Widget>? buttons) =>
+    buttons == null || buttons.isEmpty || !webNarrow(context) ? null : ActionBar(buttons);
 
 /// Detail screen body: scrolling list with breathing room.
 Widget detailList(List<Widget> children) => ListView(
@@ -411,12 +414,17 @@ class SummaryCard extends StatelessWidget {
   final List<String> meta;
 
   @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-        child: Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
+  Widget build(BuildContext context) => Container(
+        width: double.infinity,
+        margin: const EdgeInsets.only(bottom: 20),
+        padding: webNarrow(context) ? const EdgeInsets.all(16) : const EdgeInsets.symmetric(horizontal: 26, vertical: 22),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(Control.cardRadius),
+          border: Border.all(color: Web.line),
+          boxShadow: const [BoxShadow(offset: Offset(0, 4), blurRadius: 16, color: Color.fromRGBO(15, 23, 42, .06))],
+        ),
+        child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: Brand.heading)),
@@ -439,8 +447,6 @@ class SummaryCard extends StatelessWidget {
                 ],
               ],
             ),
-          ),
-        ),
       );
 }
 
@@ -466,16 +472,16 @@ class _SubTabsState extends State<SubTabs> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (tabs.length > 1) ...[
-          Container(
-            color: Colors.white,
-            child: ChipRow([
-              for (var i = 0; i < tabs.length; i++)
-                CountChip(tabs[i].$1, null, selected: i == _i, onTap: () => setState(() => _i = i)),
-            ]),
+        // Portal StoreNav second row: pills that wrap, above the page header.
+        if (tabs.length > 1)
+          Padding(
+            padding: const EdgeInsets.only(top: 4, bottom: 16),
+            child: SegmentPills(
+              labels: [for (final t in tabs) t.$1],
+              index: _i,
+              onChanged: (i) => setState(() => _i = i),
+            ),
           ),
-          const Divider(height: 1),
-        ],
         Expanded(child: KeyedSubtree(key: ValueKey(_i), child: Builder(builder: tabs[_i].$2))),
       ],
     );
@@ -638,21 +644,30 @@ class LocationSelect extends StatefulWidget {
 
 class _LocationSelectState extends State<LocationSelect> {
   List<Json> _rows = const [];
+  bool _loaded = false;
 
   @override
   void initState() {
     super.initState();
     if (widget.only == null) {
       StoreData.locations(allPlants: widget.allPlants).then((r) {
-        if (mounted) setState(() => _rows = r);
+        if (mounted) {
+          setState(() {
+            _rows = r;
+            _loaded = true;
+          });
+        }
       }, onError: (Object _) {});
+    } else {
+      _loaded = true;
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final rows = (widget.only ?? _rows).where((l) => !widget.activeOnly || l['is_active'] != false).toList();
-    return AppSelect<int>(
+    final note = _loaded && rows.isEmpty ? storePlantNote() : null;
+    final select = AppSelect<int>(
       label: widget.label,
       required: widget.required,
       enabled: widget.enabled,
@@ -666,8 +681,68 @@ class _LocationSelectState extends State<LocationSelect> {
         widget.onChanged(rows.firstWhere((l) => toInt(l['id']) == o.value));
       },
     );
+    if (note == null) return select;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      select,
+      const SizedBox(height: 4),
+      Hint(note, color: const Color(0xFFB45309)),
+    ]);
   }
 }
+
+/// The user's Store data access ('organization', 'plant', 'assigned' …).
+String storeViewScope() {
+  if (Perm.isAdmin) return 'organization';
+  final s = Perm.user['data_scopes'];
+  return s is Map && s['store'] != null ? '${s['store']}' : 'assigned';
+}
+
+/// Why a Store picker is empty (portal StorePlantNote); null when nothing to say.
+String? storePlantNote() {
+  if (storeViewScope() == 'organization') return null;
+  return Perm.user['branch_id'] == null
+      ? 'No store to pick: your user has no plant — ask an admin to set it in Organization › Users.'
+      : 'No store to pick: your plant has no store set up yet, or your Store data access does not cover one — ask an admin '
+          '(Store › Settings › Stores, or the Data access of your role in Organization › Role & Permissions).';
+}
+
+// ── Links to other records (portal RecLink) ─────────────────────────────────
+
+/// Opens the record a portal path points at on its own screen in the app;
+/// the web portal only for the few pages the app does not have.
+Future<void> openRecordLink(BuildContext context, String path) => runAction(context, () async {
+      if (!await openPortalLink(context, path)) await Files.openInPortal(path);
+    });
+
+/// Blue tappable text naming another record (item, PO, GRN, issue …). Plain
+/// text when [path] is null (no id, or no access).
+class RecLink extends StatelessWidget {
+  const RecLink(this.text, this.path, {super.key, this.style, this.maxLines});
+  final String text;
+  final String? path;
+  final TextStyle? style;
+  final int? maxLines;
+
+  @override
+  Widget build(BuildContext context) {
+    final base = style ?? const TextStyle(fontSize: 14, color: Brand.body);
+    final t = Text(text,
+        maxLines: maxLines,
+        overflow: maxLines == null ? null : TextOverflow.ellipsis,
+        style: path == null ? base : base.copyWith(color: cBlue, fontWeight: FontWeight.w600));
+    if (path == null) return t;
+    return InkWell(
+      onTap: () => openRecordLink(context, path!),
+      child: Padding(padding: const EdgeInsets.symmetric(vertical: 2), child: t),
+    );
+  }
+}
+
+/// Portal path of an Item Master item, or null without an id.
+String? itemPath(Object? id) => toInt(id) == null ? null : '/dashboard/store/${toInt(id)}';
+
+/// Portal path `<base>/<id>`, or null without an id.
+String? recPath(String base, Object? id) => toInt(id) == null ? null : '$base/${toInt(id)}';
 
 /// Approver picker from the user directory (the user is left out: nobody
 /// approves their own document — the server refuses it too).
@@ -778,7 +853,7 @@ Future<dynamic> pickAndUpload(BuildContext context, String path,
   try {
     return await uploadMultipart(path, file, fields: fields, field: field);
   } catch (e) {
-    if (context.mounted) showSnack(context, ApiClient.describe(e), error: true);
+    if (context.mounted) await showMessage(context, 'Upload failed', ApiClient.describe(e), danger: true);
     return null;
   }
 }
@@ -803,12 +878,45 @@ Future<void> showImportErrors(BuildContext context, int added, List<Json> errors
 }
 
 /// Simple message dialog (portal MessageDialog).
-Future<void> messageDialog(BuildContext context, String title, String message) => showDialog<void>(
+Future<void> messageDialog(BuildContext context, String title, String message, {bool danger = false}) =>
+    showMessage(context, title, message, danger: danger);
+
+/// Portal-style question with several answers (e.g. Import: Cancel /
+/// Download template / Upload file). Returns the chosen value; null on
+/// Cancel. The last choice is the primary button. Closes only via a button.
+Future<String?> choiceDialog(BuildContext context,
+        {required String title, required String message, required List<(String, String)> choices}) =>
+    showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(title),
-        content: SingleChildScrollView(child: Text(message)),
-        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK'))],
+      barrierDismissible: false,
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+        child: Container(
+          width: 440,
+          padding: const EdgeInsets.all(24),
+          decoration:
+              BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18), boxShadow: Web.dialogShadow),
+          child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(title, style: const TextStyle(fontSize: 16, height: 1.3, fontWeight: FontWeight.w700, color: Web.ink)),
+              const SizedBox(height: 8),
+              Text(message, style: const TextStyle(fontSize: 13.5, height: 1.6, color: Web.stone500)),
+              const SizedBox(height: 22),
+              Align(
+                alignment: Alignment.centerRight,
+                child: Wrap(spacing: 10, runSpacing: 8, alignment: WrapAlignment.end, children: [
+                  WebButton('Cancel', onPressed: () => Navigator.pop(ctx)),
+                  for (var i = 0; i < choices.length; i++)
+                    WebButton(choices[i].$2,
+                        kind: i == choices.length - 1 ? WebButtonKind.primary : WebButtonKind.secondary,
+                        onPressed: () => Navigator.pop(ctx, choices[i].$1)),
+                ]),
+              ),
+            ]),
+          ),
+        ),
       ),
     );
 
@@ -831,65 +939,8 @@ List<Option<int>> idLabelOptions(Object? rows) => [
     ];
 
 // ── Filters (portal FilterMenu: one funnel button, never a row of dropdowns) ─
-
-/// Funnel button that opens the list's filters in a sheet. [active] = how many
-/// filters are set (shown as a badge); [builder] gives the filter fields.
-class FilterButton extends StatelessWidget {
-  const FilterButton({super.key, required this.active, required this.builder, required this.onClear});
-  final int active;
-  final List<Widget> Function(BuildContext context, StateSetter setState) builder;
-  final VoidCallback onClear;
-
-  Future<void> _open(BuildContext context) => showModalBottomSheet<void>(
-        context: context,
-        isScrollControlled: true,
-        useSafeArea: true,
-        backgroundColor: Colors.white,
-        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-        builder: (ctx) => StatefulBuilder(
-          builder: (ctx, setS) => Padding(
-            padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
-            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
-                child: Row(children: [
-                  const Expanded(
-                      child: Text('Filters', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: Brand.heading))),
-                  TextButton(
-                      onPressed: () {
-                        onClear();
-                        setS(() {});
-                      },
-                      child: const Text('Clear filters')),
-                  IconButton(icon: const Icon(Icons.close_rounded), onPressed: () => Navigator.pop(ctx)),
-                ]),
-              ),
-              Flexible(
-                child: ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(16, 4, 16, 8), children: [
-                  for (final w in builder(ctx, setS)) Padding(padding: const EdgeInsets.only(bottom: 12), child: w),
-                ]),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                child: FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Done')),
-              ),
-            ]),
-          ),
-        ),
-      );
-
-  @override
-  Widget build(BuildContext context) => Badge(
-        isLabelVisible: active > 0,
-        label: Text('$active'),
-        backgroundColor: Brand.primary,
-        child: IconButton.outlined(
-          tooltip: 'Filters',
-          icon: const Icon(Icons.filter_alt_outlined),
-          onPressed: () => _open(context),
-        ),
-      );
-}
+// The Store FilterButton moved to lib/ui/web_controls.dart (same constructor);
+// re-exported here so callers that import it from store_common keep working.
 
 int countSet(List<Object?> values) =>
     values.where((v) => v != null && v != false && !(v is String && v.isEmpty)).length;

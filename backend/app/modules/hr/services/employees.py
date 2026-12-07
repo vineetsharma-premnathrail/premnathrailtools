@@ -689,7 +689,7 @@ def _enforce_required(profile: HrEmployeeProfile | None, user: User | None) -> b
 
 
 def finalize_record(db: Session, profile: HrEmployeeProfile, name: str | None, user: User | None = None,
-                    enforce: bool = True) -> None:
+                    enforce: bool = True, skip_required: frozenset[str] = frozenset()) -> None:
     """Checks every save runs once the payload is applied. `user` = the
     linked portal account (None for a record without one). A draft skips
     the required-field rules, never the consistency checks."""
@@ -717,7 +717,7 @@ def finalize_record(db: Session, profile: HrEmployeeProfile, name: str | None, u
         raise HTTPException(status_code=422, detail=problem)
     if not enforce:
         return
-    gaps = rules.missing(profile, user is not None, "required", user)
+    gaps = rules.missing(profile, user is not None, "required", user, skip=skip_required)
     if gaps:
         kind = rules.WORKER_TYPES.get(profile.worker_type or "office", "this worker type")
         raise HTTPException(
@@ -753,9 +753,11 @@ def refuse_retired_worker_type(data: dict, profile: HrEmployeeProfile | None) ->
                                                     + ", ".join(rules.FORM_WORKER_TYPES.values()) + ".")
 
 
-def upsert_worker(db: Session, profile: HrEmployeeProfile | None, payload, actor: User) -> HrEmployeeProfile:
+def upsert_worker(db: Session, profile: HrEmployeeProfile | None, payload, actor: User,
+                  skip_required: frozenset[str] = frozenset()) -> HrEmployeeProfile:
     """Create (profile None) or partially update an employee with no portal
-    account. Does not commit. Unlike account holders, exits are recorded
+    account. Does not commit. `skip_required` = required fields not checked on this
+    save (the Excel import leaves e.g. Shift for HR to set on the record). Unlike account holders, exits are recorded
     here directly — there is no account to deactivate or approvals to hand over."""
     data = payload.model_dump(exclude_unset=True)
     # HR records are never linked to / provisioned as Microsoft accounts (owner, 2026-12-04).
@@ -839,7 +841,7 @@ def upsert_worker(db: Session, profile: HrEmployeeProfile | None, payload, actor
                 status_code=422,
                 detail=f"{label} ({val.strftime('%d-%m-%Y')}) is before the date of joining ({doj.strftime('%d-%m-%Y')}). Fix one of the two dates.",
             )
-    finalize_record(db, profile, profile.full_name, enforce=enforce)
+    finalize_record(db, profile, profile.full_name, enforce=enforce, skip_required=skip_required)
     db.flush()
     # Portal provisioning: link to the account now if it exists, else at its first sign-in.
     if profile.portal_access and not profile.is_draft:

@@ -8,6 +8,7 @@ import '../../ui/files.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/perms.dart';
+import '../../ui/ph_icons.dart';
 import '../../ui/widgets.dart';
 import 'home_common.dart';
 
@@ -73,24 +74,20 @@ class _RndMyTasksState extends State<RndMyTasks> {
                     selected: group == g.$1,
                     onTap: () => setState(() => _group = group == g.$1 ? null : g.$1)),
             ]),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 8, 0),
-              child: Row(children: [
-                const Expanded(
-                    child: Text('Requirement and project tasks given to you in R&D.',
-                        style: TextStyle(fontSize: 12.5, color: Brand.muted))),
-                const Text('Show finished', style: TextStyle(fontSize: 12.5, color: Brand.body)),
-                Switch(
-                  value: _includeDone,
-                  onChanged: (v) {
-                    setState(() => _includeDone = v);
-                    _key.currentState?.reload();
-                  },
-                ),
-              ]),
-            ),
+            Wrap(spacing: 16, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              const Text('Requirement and project tasks given to you in R&D.',
+                  style: TextStyle(fontSize: 12.5, color: Brand.muted)),
+              CheckField(
+                label: 'Show finished',
+                value: _includeDone,
+                onChanged: (v) {
+                  setState(() => _includeDone = v);
+                  _key.currentState?.reload();
+                },
+              ),
+            ]),
             if (groups.every((g) => g.$3.isEmpty))
-              const EmptyView('No R&D tasks are assigned to you.', icon: Icons.task_alt_rounded)
+              const EmptyView('No R&D tasks are assigned to you.', icon: Ph.checkCircle)
             else
               for (final g in groups)
                 if (g.$3.isNotEmpty && (group == null || group == g.$1)) ...[
@@ -180,7 +177,7 @@ class _RndTaskScreenState extends State<RndTaskScreen> {
     final saved = await showFormSheet(
       context,
       title: 'Ask for more time',
-      saveLabel: 'Extend',
+      saveLabel: 'Ask for more time',
       builder: (ctx, setS) => [
         Text('Current due date: ${fmtDate(_t['due_date'])}', style: const TextStyle(color: Brand.muted)),
         DateField(
@@ -201,7 +198,7 @@ class _RndTaskScreenState extends State<RndTaskScreen> {
     );
     if (saved && mounted) {
       setState(() {});
-      showSnack(context, 'Due date extended.');
+      showSnack(context, truthy(_t['pending_approval']) ? 'Sent for approval.' : 'Due date extended.');
     }
   }
 
@@ -218,13 +215,18 @@ class _RndTaskScreenState extends State<RndTaskScreen> {
         Text(txt(_t['title']), style: const TextStyle(fontWeight: FontWeight.w600, color: Brand.heading)),
         AppTextField(label: 'Remarks', required: true, controller: remarks, maxLines: 4, hint: 'What was done'),
         if (overdue) AppTextField(label: 'Reason for delay', required: true, controller: delay, maxLines: 2),
-        OutlinedButton.icon(
-          icon: const Icon(Icons.attach_file_rounded),
-          label: Text(files.isEmpty ? 'Attach files (optional)' : '${files.length} file(s) attached'),
-          onPressed: () async {
-            final picked = await Files.pickFiles();
-            if (picked.isNotEmpty) setS(() => files.addAll(picked));
-          },
+        Align(
+          alignment: Alignment.centerLeft,
+          child: WebButton(
+            files.isEmpty
+                ? 'Attach files (optional)'
+                : '${files.length} ${files.length == 1 ? 'file' : 'files'} attached',
+            icon: Ph.paperclip,
+            onPressed: () async {
+              final picked = await Files.pickFiles();
+              if (picked.isNotEmpty) setS(() => files.addAll(picked));
+            },
+          ),
         ),
       ],
       onSave: () async {
@@ -258,11 +260,17 @@ class _RndTaskScreenState extends State<RndTaskScreen> {
     final events = rowsOf(t['events']);
     return SubPage(
       title: txt(t['title']),
+      actions: [
+        if (canWork) ...[
+          HeaderButton('Complete', onPressed: _busy ? null : _complete),
+          HeaderButton('Ask for more time', primary: false, onPressed: _busy ? null : _extend),
+        ],
+      ],
       body: ListView(
-        padding: const EdgeInsets.only(top: 12, bottom: 32),
+        padding: const EdgeInsets.only(bottom: 32),
         children: [
           DetailSection(
-            txt(t['title']),
+            'Details',
             action: StatusBadge(_taskStatusLabel(t)),
             children: [
               FieldRow('Work for', _sourceLabel(t)),
@@ -292,47 +300,58 @@ class _RndTaskScreenState extends State<RndTaskScreen> {
           ),
           if (canWork)
             DetailSection('Work status', children: [
-              Wrap(spacing: 8, runSpacing: 8, children: [
-                for (final e in _workStatus.entries)
-                  ChoiceChip(
-                    label: Text(e.value),
-                    selected: t['work_status'] == e.key,
-                    onSelected: _busy || t['work_status'] == e.key
-                        ? null
-                        : (_) => _run(() => Api.post('$_base/progress', data: {'work_status': e.key}),
-                            success: 'Work status set to ${e.value}.'),
-                  ),
-              ]),
+              SegmentPills(
+                labels: _workStatus.values.toList(),
+                index: _workStatus.keys.toList().indexOf('${t['work_status']}'),
+                onChanged: (i) {
+                  final e = _workStatus.entries.elementAt(i);
+                  if (_busy || t['work_status'] == e.key) return;
+                  _run(() => Api.post('$_base/progress', data: {'work_status': e.key}),
+                      success: 'Work status set to ${e.value}.');
+                },
+              ),
             ]),
           if (checklist.isNotEmpty)
             DetailSection('Checklist (${asInt(t['checklist_done'])}/${checklist.length})', children: [
-              for (final c in checklist)
-                CheckboxListTile(
-                  contentPadding: EdgeInsets.zero,
-                  controlAffinity: ListTileControlAffinity.leading,
-                  dense: true,
+              for (final c in checklist) ...[
+                CheckField(
+                  label: txt(c['text']),
                   value: c['done'] == true,
-                  title: Text(txt(c['text'])),
-                  subtitle: c['done'] == true && c['done_by'] != null
-                      ? Text('${c['done_by']} · ${fmtDateTime(c['done_at'])}')
-                      : null,
-                  onChanged: !canWork || _busy
-                      ? null
-                      : (v) => _run(() => Api.post('$_base/progress', data: {'item_id': c['id'], 'done': v == true})),
+                  enabled: canWork && !_busy,
+                  onChanged: (v) => _run(() => Api.post('$_base/progress', data: {'item_id': c['id'], 'done': v})),
                 ),
+                if (c['done'] == true && c['done_by'] != null)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 32, bottom: 4),
+                    child: Text('${c['done_by']} · ${fmtDateTime(c['done_at'])}',
+                        style: const TextStyle(fontSize: 12, color: Brand.muted)),
+                  ),
+              ],
             ]),
           if (docs.isNotEmpty)
             DetailSection('Documents (${docs.length})', children: [
               for (final d in docs)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
-                  leading: const Icon(Icons.description_outlined),
-                  title: Text(txt(d['name'])),
-                  subtitle: Text([
-                    if (d['uploaded_by'] != null) '${d['uploaded_by']}',
-                    if (d['uploaded_at'] != null) fmtDate(d['uploaded_at']),
-                  ].join(' · ')),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    const Padding(
+                      padding: EdgeInsets.only(top: 2),
+                      child: Icon(Ph.fileText, size: 16, color: Brand.muted),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text(txt(d['name']), style: const TextStyle(fontSize: 13.5, color: Brand.heading)),
+                        if (d['uploaded_by'] != null || d['uploaded_at'] != null)
+                          Text(
+                              [
+                                if (d['uploaded_by'] != null) '${d['uploaded_by']}',
+                                if (d['uploaded_at'] != null) fmtDate(d['uploaded_at']),
+                              ].join(' · '),
+                              style: const TextStyle(fontSize: 12, color: Brand.muted)),
+                      ]),
+                    ),
+                  ]),
                 ),
               const Text('Open the files from the portal (R&D › task).',
                   style: TextStyle(fontSize: 12, color: Brand.muted)),
@@ -357,21 +376,6 @@ class _RndTaskScreenState extends State<RndTaskScreen> {
             ]),
         ],
       ),
-      bottom: canWork
-          ? Row(children: [
-              Expanded(
-                child: OutlinedButton(
-                  style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-                  onPressed: _busy ? null : _extend,
-                  child: const Text('Extend due date'),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: FilledButton(onPressed: _busy ? null : _complete, child: const Text('Complete')),
-              ),
-            ])
-          : null,
     );
   }
 }

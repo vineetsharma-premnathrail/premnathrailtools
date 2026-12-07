@@ -5,9 +5,11 @@ Day counting (see services/calendar.py for what is a weekly off/holiday):
 - Only working days count. Weekly offs and national/festival holidays that
   apply to the employee's plant are skipped — unless the HR setting
   `leave_sandwich_rule` (HR → Settings, default off) is on: then an off or
-  holiday that falls between two leave days of the same request is charged
-  as a full leave day. Offs/holidays at the start or end of a request are
-  never charged.
+  holiday that falls between two leave days is charged as a full leave day:
+  inside one request, and also between this request and another pending or
+  approved leave of the same employee (charged to the request being
+  evaluated; see _sandwich_with_other_leave). Offs/holidays at the start or
+  end of a request with no leave on the other side are never charged.
 - Single-day leave: session 'full' = 1 day, 'first_half'/'second_half' = 0.5.
 - Multi-day leave: the first day may start in the 'second_half' (0.5) and
   the last day may end after the 'first_half' (0.5). Starting a multi-day
@@ -261,14 +263,20 @@ def evaluate_application(
     if not leave_type.allow_half_day and ("first_half" in (from_session, to_session) or "second_half" in (from_session, to_session)):
         ev.errors.append(f"{leave_type.name} can only be taken in full days. Set both sessions to 'Full day'.")
 
-    days, breakdown, errs = count_leave_days(
-        cache, ctx, from_date, to_date, from_session, to_session,
-        sandwich=bool(get_hr_setting(db, "leave_sandwich_rule")),
-    )
+    sandwich = bool(get_hr_setting(db, "leave_sandwich_rule"))
+    # Working days first; the sandwich rule (inside the request and around it) is applied on top.
+    days, breakdown, errs = count_leave_days(cache, ctx, from_date, to_date, from_session, to_session)
     ev.days, ev.breakdown = days, breakdown
     ev.errors.extend(errs)
     if errs:
         return ev
+    if sandwich and days > 0:
+        ev.days, ev.breakdown = _apply_sandwich(
+            db, cache, ctx, breakdown, days, from_date, to_date, from_session, to_session, exclude_request_id, ev.warnings,
+            scope=str(get_hr_setting(db, "leave_sandwich_scope") or "both_sides"),
+            half=str(get_hr_setting(db, "leave_sandwich_half_day") or "adjacent_half"),
+        )
+        days = ev.days
     if days <= 0:
         ev.errors.append(
             "Every date you picked is a weekly off or a plant holiday, so there is nothing to apply leave for. "
@@ -314,6 +322,159 @@ def evaluate_application(
                     "Pick fewer days, or ask HR to adjust your balance."
                 )
     return ev
+
+
+_SANDWICH_MAX_GAP = 15  # longest run of offs/holidays looked through (a long festival break)
+
+@dataclass
+class SandwichDay:
+    """One day of a sandwich check. `am` / `pm` = on leave in that half; `worked` = attendance shows they
+    worked (only matters on a non-working day: working a holiday breaks the sandwich)."""
+    kind: str  # working / weekly_off / holiday
+    am: bool = False
+    pm: bool = False
+    worked: bool = False
+
+
+def sandwich_charged(days: list[SandwichDay], scope: str = "both_sides", half: str = "adjacent_half") -> set[int]:
+    """Indexes of the non-working days the sandwich rule turns into leave. Pure: the leave screens and the
+    Settings scenario tester both use it. Present / half-day-present days carry no leave, so they never
+    bring an off day in (a sandwich charges leave only)."""
+    n = len(days)
+
+    def ends_on_leave(i: int) -> bool:  # leave at the END of working day i (the off days follow it)
+        d = days[i]
+        return {"full_only": d.am and d.pm, "any_half": d.am or d.pm}.get(half, d.pm)
+
+    def starts_on_leave(i: int) -> bool:  # leave at the START of working day i (the off days come before it)
+        d = days[i]
+        return {"full_only": d.am and d.pm, "any_half": d.am or d.pm}.get(half, d.am)
+
+    runs: list[tuple[int, int]] = []
+    i = 0
+    while i < n:
+        if days[i].kind == "working":
+            i += 1
+            continue
+        j = i
+        while j + 1 < n and days[j + 1].kind != "working":
+            j += 1
+        runs.append((i, j))
+        i = j + 1
+    clean = {s for s, e in runs if not any(days[k].worked for k in range(s, e + 1))}
+
+    def block_reaches_run(start: int, step: int) -> bool:
+        """From a leave day next to a run, walk the leave block the other way: does it end on leave right
+        before another (not worked) run of off days?"""
+        j = start
+        while 0 <= j + step < n and days[j + step].kind == "working":
+            nxt = days[j + step]
+            if not ((days[j].pm and nxt.am) if step > 0 else (days[j].am and nxt.pm)):
+                return False  # a worked half inside the block
+            j += step
+        k = j + step
+        if not (0 <= k < n):
+            return False
+        edge_ok = ends_on_leave(j) if step > 0 else starts_on_leave(j)
+        run_start = k if step > 0 else next((s for s, e in runs if e == k), None)
+        return edge_ok and run_start in clean
+
+    out: set[int] = set()
+    for s, e in runs:
+        if s not in clean:
+            continue
+        left = s - 1 >= 0 and ends_on_leave(s - 1)
+        right = e + 1 < n and starts_on_leave(e + 1)
+        if scope == "either_side":
+            ok = left or right
+        else:
+            ok = left and right
+            if not ok and scope == "flanked":
+                ok = (right and block_reaches_run(e + 1, 1)) or (left and block_reaches_run(s - 1, -1))
+        if ok:
+            out.update(range(s, e + 1))
+    return out
+
+
+def _halves(from_date: date, to_date: date, from_session: str, to_session: str, d: date) -> tuple[bool, bool]:
+    """(morning, afternoon) on leave on day d for a request. A single-day request uses one session."""
+    if not (from_date <= d <= to_date):
+        return False, False
+    if from_date == to_date:
+        session = from_session if from_session != "full" else to_session
+        return session != "second_half", session != "first_half"
+    return not (d == from_date and from_session == "second_half"), not (d == to_date and to_session == "first_half")
+
+
+def _apply_sandwich(
+    db: Session, cache: CalendarCache, ctx: EmployeeContext, breakdown: list[DayPortion], days: Decimal,
+    from_date: date, to_date: date, from_session: str, to_session: str,
+    exclude_id: int | None, warnings: list[str], scope: str, half: str,
+) -> tuple[Decimal, list[DayPortion]]:
+    """Sandwich rule on the days around this request, together with the employee's other pending or
+    approved leave. An off day is charged to this request only when it is charged WITH this request and
+    would not be without it — so a gap between two requests is charged once, to the one that completes it
+    (both_sides: the later request; either_side: the first request next to it)."""
+    from datetime import timedelta
+
+    lo, hi = from_date - timedelta(days=_SANDWICH_MAX_GAP + 1), to_date + timedelta(days=_SANDWICH_MAX_GAP + 1)
+    q = db.query(HrLeaveRequest).filter(
+        HrLeaveRequest.user_id == ctx.user.id,
+        HrLeaveRequest.status.in_(("pending", "approved")),
+        HrLeaveRequest.from_date <= hi,
+        HrLeaveRequest.to_date >= lo,
+    )
+    if exclude_id:
+        # Recounting a saved request (approval, edit): only requests made before it count as "already there".
+        q = q.filter(HrLeaveRequest.id < exclude_id)
+    others = q.all()
+    worked = {
+        r.attendance_date for r in db.query(HrAttendance).filter(
+            HrAttendance.user_id == ctx.user.id,
+            HrAttendance.attendance_date.between(lo, hi),
+            HrAttendance.source != "leave",
+            HrAttendance.status.in_(WORKED_STATUSES),
+        ).all()
+    }
+    dates = [lo + timedelta(days=i) for i in range((hi - lo).days + 1)]
+    kinds = [cache.day_kind(ctx, d) for d in dates]
+    theirs: list[SandwichDay] = []
+    mine: list[SandwichDay] = []
+    for d, (kind, _name) in zip(dates, kinds):
+        o_am = o_pm = False
+        for r in others:
+            am, pm = _halves(r.from_date, r.to_date, r.from_session, r.to_session, d)
+            o_am, o_pm = o_am or am, o_pm or pm
+        t_am, t_pm = _halves(from_date, to_date, from_session, to_session, d) if kind == "working" else (False, False)
+        theirs.append(SandwichDay(kind, o_am, o_pm, d in worked))
+        mine.append(SandwichDay(kind, o_am or t_am, o_pm or t_pm, d in worked))
+    take = sorted(sandwich_charged(mine, scope, half) - sandwich_charged(theirs, scope, half))
+    if not take:
+        return days, breakdown
+
+    by_date = {p.date: p for p in breakdown}
+    added = ZERO
+    for i in take:
+        d, (kind, name) = dates[i], kinds[i]
+        p = by_date.get(d)
+        if p is None:
+            by_date[d] = DayPortion(date=d, kind=kind, portion=ONE, holiday_name=name)
+            added += ONE
+        elif p.portion == 0:
+            p.portion = ONE
+            added += ONE
+    # One note per run of charged days.
+    runs: list[list[date]] = []
+    for i in take:
+        if runs and (dates[i] - runs[-1][-1]).days == 1:
+            runs[-1].append(dates[i])
+        else:
+            runs.append([dates[i]])
+    for r in runs:
+        span = fmt_date(r[0]) if len(r) == 1 else f"{fmt_date(r[0])} to {fmt_date(r[-1])}"
+        warnings.append(f"Sandwich rule: {span} ({len(r)} weekly off / holiday day{'s' if len(r) != 1 else ''}) "
+                        "next to this leave is counted as leave.")
+    return days + added, sorted(by_date.values(), key=lambda p: p.date)
 
 
 def working_portions(ev_breakdown: list[DayPortion]) -> list[DayPortion]:
@@ -381,12 +542,16 @@ def apply_leave_to_attendance(db: Session, req: HrLeaveRequest, leave_type: HrLe
 
 
 def remove_leave_attendance(db: Session, req: HrLeaveRequest) -> int:
+    from datetime import timedelta
+
+    # Sandwich days charged to a request may lie just outside its own dates.
+    pad = timedelta(days=_SANDWICH_MAX_GAP + 1)
     rows = (
         db.query(HrAttendance)
         .filter(
             HrAttendance.user_id == req.user_id,
-            HrAttendance.attendance_date >= req.from_date,
-            HrAttendance.attendance_date <= req.to_date,
+            HrAttendance.attendance_date >= req.from_date - pad,
+            HrAttendance.attendance_date <= req.to_date + pad,
             HrAttendance.source == "leave",
         )
         .all()
@@ -395,7 +560,7 @@ def remove_leave_attendance(db: Session, req: HrLeaveRequest) -> int:
 
     n = 0
     for row in rows:
-        if row.remarks and req.request_no in row.remarks:
+        if row.remarks and req.request_no in row.remarks.split():
             assert_open(db, req.user_id, row.attendance_date)  # payroll period lock
             db.delete(row)
             n += 1

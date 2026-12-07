@@ -1,9 +1,9 @@
 # Database dictionary index
 
-> **GENERATED FILE. Do not edit by hand.** Source: SQLAlchemy metadata. Generated on 2026-11-28 from commit ff742397 plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: SQLAlchemy metadata. Generated on 2026-12-07 from commit 3cdd5ead plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
-**403 tables** in **19** areas.
+**414 tables** in **19** areas.
 
 | Area | Tables | File |
 |---|---|---|
@@ -12,11 +12,11 @@
 | design | 29 | [design.md](design.md) |
 | electrical | 10 | [electrical.md](electrical.md) |
 | erp | 12 | [erp.md](erp.md) |
-| hr | 30 | [hr.md](hr.md) |
+| hr | 39 | [hr.md](hr.md) |
 | hydraulic | 13 | [hydraulic.md](hydraulic.md) |
 | main | 19 | [main.md](main.md) |
 | maintenance | 15 | [maintenance.md](maintenance.md) |
-| organization | 19 | [organization.md](organization.md) |
+| organization | 21 | [organization.md](organization.md) |
 | p2p | 29 | [p2p.md](p2p.md) |
 | platform-shared | 2 | [platform-shared.md](platform-shared.md) |
 | production | 21 | [production.md](production.md) |
@@ -33,20 +33,20 @@ Where one area's table points at another area's table (a coupling map).
 
 | From area | To area | Foreign keys |
 |---|---|---|
-| hr | main | 63 |
+| hr | main | 77 |
 | accounts | main | 53 |
 | quality | main | 49 |
+| p2p | main | 48 |
 | design | main | 46 |
-| p2p | main | 46 |
 | production | main | 31 |
 | store | main | 30 |
 | rnd | main | 25 |
-| hr | organization | 21 |
+| hr | organization | 24 |
 | hydraulic | main | 19 |
+| organization | main | 19 |
 | sales | main | 19 |
 | maintenance | main | 18 |
 | crm | main | 16 |
-| organization | main | 16 |
 | projects | main | 16 |
 | accounts | organization | 15 |
 | p2p | store | 15 |

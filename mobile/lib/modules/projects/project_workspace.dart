@@ -103,15 +103,15 @@ class _ProjectWorkspaceScreenState extends State<ProjectWorkspaceScreen> {
     final p = _p;
     return SubPage(
       title: p == null ? (widget.title ?? 'Project') : txt(p['project_code']),
+      // Portal header: stage pill, lifecycle buttons and Delete on the right.
+      actions: p == null ? const [] : _headerActions(p),
       body: p == null
           ? (_error == null ? const LoadingView() : ErrorView(_error!, onRetry: _load))
           : RefreshIndicator(onRefresh: _load, child: _body(p)),
     );
   }
 
-  Widget _body(Json p) {
-    final tabs = _visibleTabs;
-    final tab = tabs.contains(_tab) ? _tab : (tabs.isEmpty ? null : tabs.first);
+  List<Widget> _headerActions(Json p) {
     final status = s(p['status']) ?? '';
     final canManage = b(p['can_manage']);
     final actions = <(String, String, String)>[
@@ -126,33 +126,29 @@ class _ProjectWorkspaceScreenState extends State<ProjectWorkspaceScreen> {
         PmPerm.canDeleteOwn('projects', 'all_projects', p['created_by_id']) &&
         status == 'planning' &&
         (i(p['milestones_total']) ?? 0) == 0;
+    return [
+      StagePills(stage: s(p['lifecycle_stage']), label: s(p['lifecycle_stage_label']), status: status),
+      for (final a in actions) HeaderButton(a.$2, busy: _busy, onPressed: _busy ? null : () => _transition(a.$1, a.$2, a.$3)),
+      if (showDelete) HeaderButton('Delete', primary: false, danger: true, onPressed: () => _delete(p)),
+    ];
+  }
+
+  Widget _body(Json p) {
+    final tabs = _visibleTabs;
+    final tab = tabs.contains(_tab) ? _tab : (tabs.isEmpty ? null : tabs.first);
+    final status = s(p['status']) ?? '';
+    final canManage = b(p['can_manage']);
     return ListView(padding: const EdgeInsets.only(bottom: 40), children: [
       Padding(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+        padding: const EdgeInsets.only(bottom: 4),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Caps('Project Management'),
-          const SizedBox(height: 4),
-          Wrap(spacing: 10, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            Text(txt(p['project_code']), style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: Brand.heading)),
-            StagePills(stage: s(p['lifecycle_stage']), label: s(p['lifecycle_stage_label']), status: status),
-          ]),
           if (tab != 'Overview')
             Padding(
-              padding: const EdgeInsets.only(top: 6),
+              padding: const EdgeInsets.only(bottom: 10),
               child: Text(
                   '${p['name']}${s(p['client_name']) != null ? ' · ${p['client_name']}' : ''} · Closing ${fmtDate(p['target_handover_date'])}',
                   style: const TextStyle(fontSize: 13, color: Brand.muted)),
             ),
-          if (actions.isNotEmpty || showDelete)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Wrap(spacing: 8, runSpacing: 8, children: [
-                for (final a in actions)
-                  SmallBtn(a.$2, filled: true, onPressed: _busy ? null : () => _transition(a.$1, a.$2, a.$3)),
-                if (showDelete) SmallBtn('Delete', color: Brand.danger, onPressed: () => _delete(p)),
-              ]),
-            ),
-          const SizedBox(height: 10),
           if (status == 'technically_complete')
             Notice(
                 'Every milestone is achieved. ${canManage ? 'Finish the closure checklist and the Final Project Report' : 'The project manager is closing the project'} — see Project closure on the Overview tab.'),
@@ -165,7 +161,7 @@ class _ProjectWorkspaceScreenState extends State<ProjectWorkspaceScreen> {
       const SizedBox(height: 6),
       if (tab == null)
         const Padding(
-          padding: EdgeInsets.all(16),
+          padding: EdgeInsets.symmetric(vertical: 16),
           child: Notice(
               "You can see this project's header, but none of its tabs (Overview, Milestones, Units, Store Issues, Purchases, Tasks, Documents, History). "
               "Ask an admin to add 'View' on them to one of your roles in Organization › Role & Permissions.",
@@ -444,7 +440,7 @@ Future<bool> _editProject(BuildContext context, Json p) async {
 }
 
 /// Lifecycle stage: pill, a stage picker and "Move to next stage" for the PM /
-/// management. Moving back is for an admin or Partner and needs a reason.
+/// management. Moving back is for an admin or Director and needs a reason.
 class _StageControl extends StatefulWidget {
   const _StageControl({required this.project, required this.canMove, required this.onChanged});
   final Json project;
@@ -465,7 +461,7 @@ class _StageControlState extends State<_StageControl> {
       await Api.post('/projects/${p['id']}/stage', data: {'stage': stage, 'reason': ?reason});
       widget.onChanged();
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) showMessage(context, 'Stage not changed', ApiClient.describe(e), danger: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -475,7 +471,9 @@ class _StageControlState extends State<_StageControl> {
     if (stage == current) return;
     if (lifecycleOrder.indexOf(stage) < lifecycleOrder.indexOf(current)) {
       if (!PmPerm.isPartnerOrAdmin) {
-        showSnack(context, 'Only an admin or a Partner can move a project back to an earlier stage.', error: true);
+        showMessage(context, 'Stage not changed',
+            'Only an admin or a Director can move a project back to an earlier stage. Ask one of them to make the change.',
+            danger: true);
         return;
       }
       final reason = await promptDialog(context,
@@ -483,6 +481,14 @@ class _StageControlState extends State<_StageControl> {
           message:
               'Stages normally only move forward. Say why this project is going back — the reason is saved in its history and the machines linked to it follow the new stage.',
           confirmLabel: 'Move back');
+      if (reason == null) return;
+      _move(stage, reason: reason);
+    } else if (stage == 'cancelled') {
+      final reason = await promptDialog(context,
+          title: 'Mark ${widget.project['project_code']} Cancelled?',
+          message: "Only management can cancel a project's stage. Say why — the reason is saved in its history and the machines linked to it follow.",
+          label: 'Why is it cancelled?',
+          confirmLabel: 'Mark Cancelled');
       if (reason == null) return;
       _move(stage, reason: reason);
     } else {
@@ -495,7 +501,9 @@ class _StageControlState extends State<_StageControl> {
     final p = widget.project;
     final current = s(p['lifecycle_stage']) ?? 'planned';
     final idx = lifecycleOrder.indexOf(current);
-    final next = idx >= 0 && idx < lifecycleOrder.length - 1 ? lifecycleOrder[idx + 1] : null;
+    // "Move to next stage" never offers Cancelled — that is picked in the list, with a reason.
+    final after = idx >= 0 && idx < lifecycleOrder.length - 1 ? lifecycleOrder[idx + 1] : null;
+    final next = after == 'cancelled' ? null : after;
     final mayBack = PmPerm.isPartnerOrAdmin;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       StagePills(stage: s(p['lifecycle_stage']), label: s(p['lifecycle_stage_label']), status: s(p['status'])),
@@ -509,7 +517,7 @@ class _StageControlState extends State<_StageControl> {
           options: [
             for (var k = 0; k < lifecycleOrder.length; k++)
               Option(lifecycleOrder[k],
-                  '${lifecycleLabels[lifecycleOrder[k]]}${k < idx && !mayBack ? ' (admin / Partner only)' : ''}'),
+                  '${lifecycleLabels[lifecycleOrder[k]]}${k < idx && !mayBack ? ' (admin / Director only)' : ''}'),
           ],
           onChanged: (o) {
             if (o != null) _pick(o.value, current);
@@ -649,7 +657,7 @@ class _MachineDetails extends StatelessWidget {
       builder: (ctx, machines, _) {
         if (machines.isEmpty) {
           return const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 16),
+            padding: EdgeInsets.zero,
             child: Notice(
                 'This project was created before projects carried their machine details. Past machines are listed under All Projects › Past.'),
           );
@@ -795,21 +803,20 @@ class _UnitsTab extends StatelessWidget {
   const _UnitsTab({required this.project});
   final Json project;
 
+  /// One department cell: status pill + detail line; null = nothing linked ("—").
+  static Widget? _cell(Map? cells, String key, {bool cancelled = false}) {
+    final cell = cells == null ? null : obj(cells[key]);
+    if (cancelled || cell == null) return null;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+      Pill(txt(cell['label']), hx(_toneHex[s(cell['tone'])] ?? '#78716c')),
+      if (s(cell['detail']) != null) Text(txt(cell['detail']), style: const TextStyle(fontSize: 11.5, color: Brand.muted)),
+    ]);
+  }
+
   Widget _cells(Map? cells, {bool cancelled = false}) {
     return Column(children: [
       for (final c in _deptColumns)
-        InfoLine(
-          c.$2,
-          () {
-            final cell = cells == null ? null : obj(cells[c.$1]);
-            if (cancelled || cell == null) return const Text('—', style: TextStyle(color: Brand.muted));
-            return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Pill(txt(cell['label']), hx(_toneHex[s(cell['tone'])] ?? '#78716c')),
-              if (s(cell['detail']) != null)
-                Text(txt(cell['detail']), style: const TextStyle(fontSize: 11.5, color: Brand.muted)),
-            ]);
-          }(),
-        ),
+        InfoLine(c.$2, _cell(cells, c.$1, cancelled: cancelled) ?? const Text('—', style: TextStyle(color: Brand.muted))),
     ]);
   }
 
@@ -846,17 +853,33 @@ class _UnitsTab extends StatelessWidget {
             ]),
           if (elements.isNotEmpty) ...[
             const GroupTitle('Vehicles & lots — 360 view'),
-            for (final el in elements)
-              DetailSection(txt(el['label']), action: Pill.of(s(el['status']), _elementLabels, _elementHex), children: [
-                Text(
-                    '${el['element_no']}${s(el['kind']) == 'vehicle' && s(el['rrv_model']) != null ? ' · ${el['rrv_model']}' : ''}'
-                    '${s(el['kind']) == 'lot' ? ' · ${el['quantity']} ${s(el['uom']) ?? ''}' : ''}',
-                    style: const TextStyle(fontSize: 12, color: Brand.muted)),
-                InfoLine(
-                    'Contractual date',
-                    '${fmtDate(el['contractual_date'])}${s(el['current_delivery_date']) != null && s(el['current_delivery_date']) != s(el['contractual_date']) ? ' (now ${fmtDate(el['current_delivery_date'])})' : ''}'),
-                _cells(el['departments'] as Map?, cancelled: s(el['status']) == 'cancelled'),
-              ]),
+            // Portal: one row per vehicle / lot, one column per department.
+            WebTable<Json>(
+              rows: elements,
+              columns: [
+                WebColumn<Json>('Unit', width: 220, cell: (el) => Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(txt(el['label']), style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Brand.heading)),
+                        Text(
+                            '${el['element_no']}${s(el['kind']) == 'vehicle' && s(el['rrv_model']) != null ? ' · ${el['rrv_model']}' : ''}'
+                            '${s(el['kind']) == 'lot' ? ' · ${el['quantity']} ${s(el['uom']) ?? ''}' : ''}',
+                            style: const TextStyle(fontSize: 12, color: Brand.muted)),
+                        const SizedBox(height: 4),
+                        Pill.of(s(el['status']), _elementLabels, _elementHex),
+                      ],
+                    )),
+                WebColumn<Json>('Contractual date',
+                    width: 150,
+                    cell: (el) =>
+                        '${fmtDate(el['contractual_date'])}${s(el['current_delivery_date']) != null && s(el['current_delivery_date']) != s(el['contractual_date']) ? ' (now ${fmtDate(el['current_delivery_date'])})' : ''}'),
+                for (final c in _deptColumns)
+                  WebColumn<Json>(c.$2,
+                      minWidth: 150,
+                      cell: (el) => _cell(el['departments'] as Map?, c.$1, cancelled: s(el['status']) == 'cancelled')),
+              ],
+            ),
           ],
         ]);
       },
@@ -920,7 +943,7 @@ class _DocumentsTabState extends State<_DocumentsTab> {
   Widget build(BuildContext context) {
     final docs = _docs;
     if (docs == null) {
-      return _error == null ? const LoadingView() : Padding(padding: const EdgeInsets.all(16), child: ErrorBanner(_error!));
+      return _error == null ? const LoadingView() : Padding(padding: const EdgeInsets.symmetric(vertical: 16), child: ErrorBanner(_error!));
     }
     final depts = docs.map((d) => s(d['department_name'])).whereType<String>().toSet().toList()..sort();
     final ms = <String, String>{};
@@ -937,26 +960,35 @@ class _DocumentsTabState extends State<_DocumentsTab> {
       ('chat', 'Sent in milestone chats', shown.where((d) => _src(d) == 'chat').toList()),
     ];
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
+      padding: EdgeInsets.zero,
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (_error != null) ErrorBanner(_error!),
-        if (ms.isNotEmpty) ...[
-          AppSelect<String>(
-            label: 'All milestones',
-            value: _milestone,
-            valueLabel: ms[_milestone],
-            options: [for (final e in ms.entries) Option(e.key, e.value)],
-            onChanged: (o) => setState(() => _milestone = o?.value),
-          ),
-          const SizedBox(height: 8),
-        ],
+        // Portal: the two filters side by side, at most 260 px each.
+        if (ms.isNotEmpty || depts.isNotEmpty)
+          Wrap(spacing: 10, runSpacing: 8, children: [
+            if (ms.isNotEmpty)
+              SizedBox(
+                width: 260,
+                child: AppSelect<String>(
+                  label: 'All milestones',
+                  value: _milestone,
+                  valueLabel: ms[_milestone],
+                  options: [for (final e in ms.entries) Option(e.key, e.value)],
+                  onChanged: (o) => setState(() => _milestone = o?.value),
+                ),
+              ),
+            if (depts.isNotEmpty)
+              SizedBox(
+                width: 260,
+                child: AppSelect<String>(
+                  label: 'All departments',
+                  value: _dept,
+                  options: [for (final d in depts) Option(d, d)],
+                  onChanged: (o) => setState(() => _dept = o?.value),
+                ),
+              ),
+          ]),
         if (depts.isNotEmpty) ...[
-          AppSelect<String>(
-            label: 'All departments',
-            value: _dept,
-            options: [for (final d in depts) Option(d, d)],
-            onChanged: (o) => setState(() => _dept = o?.value),
-          ),
           const SizedBox(height: 4),
           Text('${shown.length} file(s)', style: const TextStyle(fontSize: 12.5, color: Brand.muted)),
         ],

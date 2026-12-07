@@ -165,7 +165,7 @@ class _DesignMyWorkTabState extends State<DesignMyWorkTab> {
             Text('No ${_includeDone ? '' : 'open '}Project Management tasks are assigned to you.', style: const TextStyle(fontSize: 13, color: Brand.muted)),
           for (final t in work) _taskCard(t),
         ]),
-        const Padding(padding: EdgeInsets.fromLTRB(16, 4, 16, 8), child: Caps('Reviews, approvals & changes')),
+        const Padding(padding: EdgeInsets.only(top: 4, bottom: 8), child: Caps('Reviews, approvals & changes')),
         for (final g in _groups)
           DetailSection(
             '${g.$2} (${jsonList(tasks[g.$1]).length})',

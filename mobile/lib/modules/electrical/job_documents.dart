@@ -1,6 +1,8 @@
 // Documents tab - phone copy of frontend/src/components/electrical/DocumentsTab.tsx:
 // specs, reports, manuals and photos of a job, optionally tied to a stage.
 // Drawings have their own revision-controlled tab.
+import 'dart:io' show Platform;
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 
@@ -107,24 +109,25 @@ class _DocumentsTabState extends State<DocumentsTab> {
               onPressed: () => setS(() => files.removeAt(i)),
             ),
           ]),
-        Row(children: [
-          OutlinedButton.icon(
-            icon: const Icon(Icons.attach_file_rounded, size: 18),
-            label: const Text('Choose files'),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          WebButton(
+            'Choose files',
+            icon: Icons.attach_file_rounded,
             onPressed: () async {
               final picked = await Files.pickFiles();
               setS(() => files.addAll(picked.map((f) => PickedFile(f, f.filename ?? 'file'))));
             },
           ),
-          const SizedBox(width: 8),
-          OutlinedButton.icon(
-            icon: const Icon(Icons.photo_camera_outlined, size: 18),
-            label: const Text('Photo'),
-            onPressed: () async {
-              final f = await Files.takePhoto();
-              if (f != null) setS(() => files.add(PickedFile(f, f.filename ?? 'photo.jpg')));
-            },
-          ),
+          // No camera on Windows: there it is "Choose files" only.
+          if (!Platform.isWindows)
+            WebButton(
+              'Photo',
+              icon: Icons.photo_camera_outlined,
+              onPressed: () async {
+                final f = await Files.takePhoto();
+                if (f != null) setS(() => files.add(PickedFile(f, f.filename ?? 'photo.jpg')));
+              },
+            ),
         ]),
         const Muted('Each file becomes its own document entry with the same title and category.', size: 12),
       ],
@@ -173,7 +176,7 @@ class _DocumentsTabState extends State<DocumentsTab> {
     bool canDelete(Json d) =>
         widget.canEdit && Elec.jf('documents', 'delete') && (Perm.isAdmin || asInt(d['uploaded_by_id']) == Perm.userId);
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
+      padding: EdgeInsets.zero,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

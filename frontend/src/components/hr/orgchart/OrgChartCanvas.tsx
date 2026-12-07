@@ -72,6 +72,8 @@ function highlightCss(h: Highlight, edges: Edge[]): string {
   return css.join('\n')
 }
 
+// The app-wide rule 'img, svg { max-width: 100% }' (globals.css) squeezes React Flow's line layer — an SVG
+// inside a zero-width box — to 0 px, and a zero-width SVG draws nothing: the manager lines vanished.
 const BASE_CSS = `
 .org-scope .react-flow__node{transition:opacity .15s ease}
 .org-scope .org-card{transition:box-shadow .15s ease,background .15s ease,border-color .15s ease}
@@ -81,6 +83,7 @@ const BASE_CSS = `
 .org-scope .react-flow__controls-button{width:30px;height:30px;border-bottom:1px solid rgba(15,23,42,.06)}
 .org-scope .react-flow__minimap{border-radius:12px;overflow:hidden;border:1px solid rgba(15,23,42,.08)}
 .org-scope .react-flow__edge-path{vector-effect:non-scaling-stroke}
+.org-scope .react-flow__edges svg{max-width:none}
 `
 
 interface Props {

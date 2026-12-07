@@ -65,7 +65,7 @@ class _LifecycleDetailScreenState extends State<LifecycleDetailScreen> {
         await _load();
       }
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) showMessage(context, 'Action failed', ApiClient.describe(e), danger: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -162,7 +162,7 @@ class _LifecycleDetailScreenState extends State<LifecycleDetailScreen> {
         }, color: Brand.danger),
     ];
     if (acts.isEmpty) return;
-    await showModalBottomSheet<void>(context: context, builder: (_) => SafeArea(child: Padding(padding: const EdgeInsets.all(16), child: actionRow(acts))));
+    await showRowActions(context, (_) => acts);
   }
 
   Future<void> _addItem() async {

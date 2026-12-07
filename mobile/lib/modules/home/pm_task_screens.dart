@@ -7,6 +7,8 @@ import '../../ui/app_frame.dart';
 import '../../ui/files.dart';
 import '../../ui/format.dart';
 import '../../ui/perms.dart';
+import '../../ui/form.dart' show CheckField;
+import '../../ui/ph_icons.dart';
 import '../../ui/widgets.dart';
 import 'home_common.dart';
 
@@ -83,7 +85,10 @@ class _MilestoneScreenState extends State<MilestoneScreen> {
       final d = _asJson(await Api.get('/pm-ongoing/tasks/${_m['id']}'));
       if (mounted && d.isNotEmpty) setState(() => _m = d);
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) {
+        showMessage(context, 'Could not reload the milestone', '${ApiClient.describe(e)} Pull down to try again.',
+            danger: true);
+      }
     }
   }
 
@@ -138,13 +143,19 @@ class _MilestoneScreenState extends State<MilestoneScreen> {
     final project = [m['project_code'], m['project_name']].where((x) => x != null && '$x'.isNotEmpty).join(' · ');
     return SubPage(
       title: txt(m['title']),
+      actions: [
+        if (mayAchieve) HeaderButton('Mark achieved', busy: _busy, onPressed: _busy ? null : _achieve),
+        if (mayReopen) HeaderButton('Reopen', primary: false, onPressed: _busy ? null : () => _withReason('reopen')),
+        if (mayCancel)
+          HeaderButton('Cancel milestone', primary: false, danger: true, onPressed: _busy ? null : () => _withReason('cancel')),
+      ],
       body: RefreshIndicator(
         onRefresh: _refresh,
         child: ListView(
-          padding: const EdgeInsets.only(top: 12, bottom: 32),
+          padding: const EdgeInsets.only(bottom: 32),
           children: [
             DetailSection(
-              txt(m['title']),
+              'Milestone details',
               action: Pill(st.$1, st.$2),
               children: [
                 if (project.isNotEmpty) FieldRow('Project', project),
@@ -176,9 +187,7 @@ class _MilestoneScreenState extends State<MilestoneScreen> {
               'Tasks (${ts.length})',
               children: [
                 if (ts.isNotEmpty)
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(children: [
+                  ChipBar(padding: const EdgeInsets.only(bottom: 6), children: [
                       CountChip('All', ts.length, selected: _filter == 'all', onTap: () => setState(() => _filter = 'all')),
                       CountChip('Completed', doneN,
                           selected: _filter == 'completed',
@@ -187,7 +196,6 @@ class _MilestoneScreenState extends State<MilestoneScreen> {
                           selected: _filter == 'pending',
                           onTap: () => setState(() => _filter = _filter == 'pending' ? 'all' : 'pending')),
                     ]),
-                  ),
                 if (ts.isEmpty)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 8),
@@ -209,39 +217,6 @@ class _MilestoneScreenState extends State<MilestoneScreen> {
           ],
         ),
       ),
-      bottom: (mayAchieve || mayReopen || mayCancel)
-          ? Row(
-              children: [
-                if (mayCancel)
-                  Expanded(
-                    child: OutlinedButton(
-                      style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-                      onPressed: _busy ? null : () => _withReason('cancel'),
-                      child: const Text('Cancel milestone'),
-                    ),
-                  ),
-                if (mayCancel && (mayAchieve || mayReopen)) const SizedBox(width: 8),
-                if (mayReopen)
-                  Expanded(
-                    child: OutlinedButton(
-                      style: OutlinedButton.styleFrom(
-                          minimumSize: const Size.fromHeight(48), foregroundColor: const Color(0xFFB45309)),
-                      onPressed: _busy ? null : () => _withReason('reopen'),
-                      child: const Text('Reopen'),
-                    ),
-                  ),
-                if (mayAchieve)
-                  Expanded(
-                    child: FilledButton.icon(
-                      style: FilledButton.styleFrom(backgroundColor: Brand.success),
-                      icon: const Icon(Icons.check_rounded),
-                      onPressed: _busy ? null : _achieve,
-                      label: const Text('Mark achieved'),
-                    ),
-                  ),
-              ],
-            )
-          : null,
     );
   }
 }
@@ -257,9 +232,12 @@ class _TaskTile extends StatelessWidget {
     final state = pmTaskState(m, s);
     final pr = pmPriority(s['priority']);
     final kids = pmKidsOf(m, s['id']);
-    return InkWell(
+    return WebTap(
       onTap: onTap,
-      child: Container(
+      radius: 0,
+      scaleOnPress: false,
+      builder: (context, st) => Container(
+        color: st.hovered ? Web.rowHover : null,
         padding: const EdgeInsets.symmetric(vertical: 10),
         decoration: const BoxDecoration(border: Border(top: BorderSide(color: Color(0xFFE2E8F0)))),
         child: Column(
@@ -284,12 +262,11 @@ class _TaskTile extends StatelessWidget {
                   style: TextStyle(
                       fontSize: 12.5, color: truthy(s['is_overdue']) ? const Color(0xFFBE123C) : Brand.muted)),
               if (kids.isNotEmpty)
-                Text('☑ ${kids.where((k) => k['status'] == 'done').length}/${kids.length}',
-                    style: const TextStyle(fontSize: 12, color: Brand.muted)),
+                _CountIcon(Ph.check, '${kids.where((k) => k['status'] == 'done').length}/${kids.length}', 'Checklist'),
               if (asInt(s['remarks_count']) > 0 && pmFeature('task_comments', 'view'))
-                Text('💬 ${s['remarks_count']}', style: const TextStyle(fontSize: 12, color: Brand.muted)),
+                _CountIcon(Ph.fileText, '${s['remarks_count']}', 'Comments'),
               if (asInt(s['files_count']) > 0 && pmFeature('task_files', 'view'))
-                Text('📎 ${s['files_count']}', style: const TextStyle(fontSize: 12, color: Brand.muted)),
+                _CountIcon(Ph.paperclip, '${s['files_count']}', 'Files'),
             ]),
             const SizedBox(height: 6),
             ProgressLine(pmTaskPercent(m, s)),
@@ -298,6 +275,24 @@ class _TaskTile extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Small muted glyph + count (checklist / comments / files on a task row).
+class _CountIcon extends StatelessWidget {
+  const _CountIcon(this.icon, this.text, this.tooltip);
+  final IconData icon;
+  final String text;
+  final String tooltip;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+        message: tooltip,
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(icon, size: 13, color: Brand.muted),
+          const SizedBox(width: 3),
+          Text(text, style: const TextStyle(fontSize: 12, color: Brand.muted)),
+        ]),
+      );
 }
 
 // ── Task ─────────────────────────────────────────────────────────────────────
@@ -446,7 +441,7 @@ class _PmTaskScreenState extends State<PmTaskScreen> {
       child: SubPage(
         title: task == null ? 'Task' : txt(task['title']),
         body: task == null
-            ? const EmptyView('This task is no longer on the milestone — go back and refresh.')
+            ? const EmptyView('This task is no longer on the milestone — go back and reload the milestone.')
             : RefreshIndicator(onRefresh: _loadActivity, child: _body(task)),
       ),
     );
@@ -467,31 +462,26 @@ class _PmTaskScreenState extends State<PmTaskScreen> {
     final me = Perm.userId;
     final canWrite = a != null && a['can_write'] == true;
     return ListView(
-      padding: const EdgeInsets.only(top: 12, bottom: 32),
+      padding: const EdgeInsets.only(bottom: 32),
       children: [
         DetailSection(
-          txt(task['title']),
+          'Status',
           action: Pill(state.$1, state.$2),
           children: [
             Text('Created on ${fmtDate(task['created_at'])} by ${txt(task['created_by_name'])}',
                 style: const TextStyle(fontSize: 12.5, color: Brand.muted)),
             if (canStatus) ...[
               const SizedBox(height: 10),
-              Wrap(spacing: 8, runSpacing: 8, children: [
-                for (final (k, label, color) in _statusChoices)
-                  ChoiceChip(
-                    label: Text(label),
-                    selected: task['status'] == k,
-                    selectedColor: color.withValues(alpha: 0.15),
-                    labelStyle: TextStyle(
-                        color: task['status'] == k ? color : Brand.body, fontWeight: FontWeight.w600, fontSize: 13),
-                    side: BorderSide(color: task['status'] == k ? color : Brand.border),
-                    onSelected: _busy || task['status'] == k
-                        ? null
-                        : (_) => _run(() => Api.patch('/pm-ongoing/subtasks/${task['id']}', data: {'status': k}),
-                            success: "'${txt(task['title'])}' is now $label."),
-                  ),
-              ]),
+              SegmentPills(
+                labels: [for (final c in _statusChoices) c.$2],
+                index: _statusChoices.indexWhere((c) => c.$1 == task['status']),
+                onChanged: (i) {
+                  final (k, label, _) = _statusChoices[i];
+                  if (_busy || task['status'] == k) return;
+                  _run(() => Api.patch('/pm-ongoing/subtasks/${task['id']}', data: {'status': k}),
+                      success: "'${txt(task['title'])}' is now $label.");
+                },
+              ),
             ],
           ],
         ),
@@ -503,7 +493,7 @@ class _PmTaskScreenState extends State<PmTaskScreen> {
         DetailSection('Task Information', children: [
           FieldRow('Priority', Align(alignment: Alignment.centerLeft, child: Pill(pr.$1, pr.$2))),
           FieldRow('Assignee', truthy(task['mine']) ? 'You' : txt(task['assignee_name'])),
-          FieldRow('Collaborators', collaborators.isEmpty ? '—' : collaborators),
+          if (collaborators.isNotEmpty) FieldRow('Collaborators', collaborators),
           FieldRow('Start Date', fmtDate(task['start_date'])),
           FieldRow(
               'Due Date',
@@ -520,10 +510,7 @@ class _PmTaskScreenState extends State<PmTaskScreen> {
           DetailSection(
             'Checklist (${kids.length})',
             action: truthy(task['can_add_child'])
-                ? TextButton.icon(
-                    onPressed: _busy ? null : () => _addChecklist(task),
-                    icon: const Icon(Icons.add_rounded, size: 18),
-                    label: const Text('Add'))
+                ? WebButton('+ Add', small: true, onPressed: _busy ? null : () => _addChecklist(task))
                 : null,
             children: [
               if (kids.isEmpty)
@@ -532,34 +519,24 @@ class _PmTaskScreenState extends State<PmTaskScreen> {
                 Text('${kids.where((k) => k['status'] == 'done').length} / ${kids.length} completed',
                     style: const TextStyle(fontSize: 12, color: Brand.muted)),
               for (final k in kids)
-                CheckboxListTile(
-                  contentPadding: EdgeInsets.zero,
-                  controlAffinity: ListTileControlAffinity.leading,
-                  dense: true,
+                CheckField(
+                  label: txt(k['title']),
                   value: k['status'] == 'done',
-                  title: Text(txt(k['title']),
-                      style: TextStyle(
-                          decoration: k['status'] == 'done' ? TextDecoration.lineThrough : null,
-                          color: k['status'] == 'done' ? Brand.muted : Brand.heading)),
-                  onChanged: !truthy(k['can_toggle']) || _busy
-                      ? null
-                      : (v) => _run(() => Api.post('/pm-ongoing/subtasks/${k['id']}/status', data: {'done': v == true})),
+                  enabled: truthy(k['can_toggle']) && !_busy,
+                  onChanged: (v) => _run(() => Api.post('/pm-ongoing/subtasks/${k['id']}/status', data: {'done': v})),
                 ),
             ],
           ),
         if (_activityError != null && a == null)
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-            child: ErrorBanner(ApiClient.describe(_activityError!)),
+            padding: const EdgeInsets.only(bottom: 12),
+            child: ErrorBanner(ApiClient.describe(_activityError!), onRetry: _loadActivity),
           ),
         if (pmFeature('task_comments', 'view'))
           DetailSection(
             'Comments (${a == null ? asInt(task['remarks_count']) : rowsOf(a['remarks']).length})',
             action: canWrite && pmFeature('task_comments', 'create')
-                ? TextButton.icon(
-                    onPressed: _busy ? null : _addRemark,
-                    icon: const Icon(Icons.add_comment_outlined, size: 18),
-                    label: const Text('Add'))
+                ? WebButton('+ Add', small: true, onPressed: _busy ? null : _addRemark)
                 : null,
             children: [
               if (a == null)
@@ -582,10 +559,7 @@ class _PmTaskScreenState extends State<PmTaskScreen> {
           DetailSection(
             'Files (${a == null ? asInt(task['files_count']) : rowsOf(a['files']).length})',
             action: canWrite && pmFeature('task_files', 'create')
-                ? TextButton.icon(
-                    onPressed: _busy ? null : _attach,
-                    icon: const Icon(Icons.attach_file_rounded, size: 18),
-                    label: const Text('Attach file'))
+                ? WebButton('Attach file', small: true, icon: Ph.paperclip, onPressed: _busy ? null : _attach)
                 : null,
             children: [
               if (a == null)
@@ -594,25 +568,33 @@ class _PmTaskScreenState extends State<PmTaskScreen> {
                 const Text('No files attached.', style: TextStyle(fontSize: 13, color: Brand.muted))
               else
                 for (final f in rowsOf(a['files']))
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    dense: true,
-                    leading: const Icon(Icons.attach_file_rounded),
-                    title: Text(txt(f['file_name'])),
-                    subtitle: Text(txt(f['uploaded_by_name'])),
-                    onTap: pmFeature('task_files', 'export')
-                        ? () => runAction(
-                            context,
-                            () => Files.downloadAndOpen(
-                                '/pm-ongoing/files/${f['id']}/content', '${f['file_name'] ?? 'file'}'))
-                        : null,
-                    trailing: canWrite && f['uploaded_by_id'] == me && pmFeature('task_files', 'delete')
-                        ? IconButton(
-                            tooltip: 'Remove',
-                            icon: const Icon(Icons.delete_outline_rounded, color: Brand.danger),
-                            onPressed: _busy ? null : () => _removeFile(f),
-                          )
-                        : null,
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Row(children: [
+                      const Icon(Ph.paperclip, size: 16, color: Brand.muted),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text(txt(f['file_name']),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 13.5, color: Brand.heading)),
+                          Text(txt(f['uploaded_by_name']), style: const TextStyle(fontSize: 12, color: Brand.muted)),
+                        ]),
+                      ),
+                      if (pmFeature('task_files', 'export'))
+                        WebButton('Open',
+                            small: true,
+                            onPressed: () => runAction(
+                                context,
+                                () => Files.downloadAndOpen(
+                                    '/pm-ongoing/files/${f['id']}/content', '${f['file_name'] ?? 'file'}'))),
+                      if (canWrite && f['uploaded_by_id'] == me && pmFeature('task_files', 'delete')) ...[
+                        const SizedBox(width: 6),
+                        WebButton('Remove',
+                            small: true, kind: WebButtonKind.danger, onPressed: _busy ? null : () => _removeFile(f)),
+                      ],
+                    ]),
                   ),
             ],
           ),

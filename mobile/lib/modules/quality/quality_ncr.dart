@@ -576,7 +576,7 @@ class _NcrDetailScreenState extends State<NcrDetailScreen> {
                 if (str(ncr['disposition_remarks']).isNotEmpty) FieldRow('Remarks', ncr['disposition_remarks']),
               ],
               if (dispType == 'scrap' && ncr['scrap_value_limit'] != null)
-                _muted('Scrap above ${_rupees(ncr['scrap_value_limit'])} also needs a Partner\'s approval '
+                _muted('Scrap above ${_rupees(ncr['scrap_value_limit'])} also needs a Director\'s approval '
                     '(limit set in Organization › Approval Workflows › NCR disposition).'),
               for (final a in approvals)
                 Padding(

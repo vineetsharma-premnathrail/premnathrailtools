@@ -114,7 +114,7 @@ class _ProjectsListState extends State<ProjectsList> {
         key: _list,
         searchHint: 'Search by project number, title, or objective…',
         emptyText: 'No R&D projects found.',
-        header: ChipRow(
+        header: ChipBar(
           children: [
             CountChip(
               _activeFilters > 0 ? 'Filters ($_activeFilters)' : 'Filters',
@@ -422,7 +422,7 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
     return ListView(
       padding: const EdgeInsets.only(top: 12, bottom: 32),
       children: [
-        const NoteBox(
+        const RndNote(
           'Project Leads manage the members and give tasks to the team. Only people listed here can be given tasks on this project.',
           color: Brand.muted,
         ),
@@ -538,10 +538,10 @@ class _BudgetCard extends StatelessWidget {
             if (!boolOf(data['linked']))
               const Hint('Nothing charged yet — Finance opens the budget with the first purchase charged to this project.'),
             const SizedBox(height: 6),
-            KeyValue('Budget', fmtMoney(budget)),
-            KeyValue('Committed', fmtMoney(sm['commitment_amount'])),
-            KeyValue('Actual spent', fmtMoney(sm['actual_amount'])),
-            KeyValue(
+            KeyRow('Budget', fmtMoney(budget)),
+            KeyRow('Committed', fmtMoney(sm['commitment_amount'])),
+            KeyRow('Actual spent', fmtMoney(sm['actual_amount'])),
+            KeyRow(
               'Available',
               Text(
                 fmtMoney(sm['available_amount']),
@@ -560,7 +560,7 @@ class _BudgetCard extends StatelessWidget {
               const SizedBox(height: 10),
               const Caps('Open purchase orders'),
               for (final c in commitments)
-                KeyValue(
+                KeyRow(
                   str(c, 'po_number') ?? '',
                   '${fmtDate(c['po_date'])} · ${c['vendor_name'] ?? '—'} · PO ${fmtMoney(c['po_value'])} · committed ${fmtMoney(c['open_value'])}',
                 ),
@@ -573,7 +573,7 @@ class _BudgetCard extends StatelessWidget {
               const SizedBox(height: 10),
               const Caps('Spend booked'),
               for (final l in lines)
-                KeyValue(
+                KeyRow(
                   fmtDate(l['posting_date']),
                   '${l['entry_number']} · ${l['party_name'] ?? l['description'] ?? '—'} · ${fmtMoney(numOf(l['debit_amount']) - numOf(l['credit_amount']))}',
                 ),

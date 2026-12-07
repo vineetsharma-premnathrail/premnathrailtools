@@ -26,7 +26,7 @@ String leaveDates(Json r) {
 Future<String?> showLeaveApplyForm(BuildContext context,
     {required List<Json> types, int? userId, String title = 'Apply for leave'}) async {
   if (types.isEmpty) {
-    showSnack(context, 'No active leave types are set up yet — HR adds them under HR › Masters › Leave Types.', error: true);
+    showMessage(context, 'No leave types', 'No active leave types are set up yet — HR adds them under HR › Masters › Leave Types.', danger: true);
     return null;
   }
   int? typeId = asInt(types.first['id']);
@@ -124,10 +124,11 @@ Future<String?> showLeaveApplyForm(BuildContext context,
               HintText('Required for ${lt?['name']} longer than ${daysTxt(lt?['requires_document_after_days'])} (e.g. a medical certificate).'),
             if (fileName != null) Text(fileName!, style: const TextStyle(fontSize: 13.5)),
             Wrap(spacing: 8, children: [
-              LinkAction('Take photo', () async {
-                final f = await Files.takePhoto();
-                if (f != null) setS(() { file = f; fileName = f.filename; });
-              }),
+              if (canUseCamera)
+                LinkAction('Take photo', () async {
+                  final f = await Files.takePhoto();
+                  if (f != null) setS(() { file = f; fileName = f.filename; });
+                }),
               LinkAction('Choose file', () async {
                 final f = await Files.pickFile(extensions: ['pdf', 'jpg', 'jpeg', 'png', 'doc', 'docx']);
                 if (f != null) setS(() { file = f; fileName = f.filename; });
@@ -347,9 +348,9 @@ class _MyLeavePageState extends State<MyLeavePage> {
         children: [
           PageHeader('My Leave',
               subtitle: 'Apply for leave, see your balances and track your requests.',
-              actions: [if (canCreate) headerButton('Apply Leave', _apply)]),
+              actions: [if (canCreate) headerButton('+ Apply Leave', _apply)]),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            padding: EdgeInsets.zero,
             child: AppSelect<int>(
               label: 'Year',
               value: _year,
@@ -402,9 +403,6 @@ class _MyLeavePageState extends State<MyLeavePage> {
       if (r['can_cancel'] == true) LinkAction('Cancel', () { Navigator.pop(context); _cancel(r); }, color: Brand.danger),
     ];
     if (acts.isEmpty) return;
-    showModalBottomSheet<void>(
-      context: context,
-      builder: (_) => SafeArea(child: Padding(padding: const EdgeInsets.all(16), child: actionRow(acts))),
-    );
+    showRowActions(context, (_) => acts);
   }
 }

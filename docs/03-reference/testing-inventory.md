@@ -1,11 +1,11 @@
 # Test inventory
 
-> **GENERATED FILE. Do not edit by hand.** Source: `backend/app/tests` and `frontend/e2e`. Generated on 2026-11-28 from commit ff742397 plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: `backend/app/tests` and `frontend/e2e`. Generated on 2026-12-07 from commit 3cdd5ead plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
-**3765 backend test functions** in 352 files; 1 browser (Playwright) spec files. 
+**3971 backend test functions** in 380 files; 1 browser (Playwright) spec files. 
 
-## accounts (143 tests)
+## accounts (145 tests)
 
 | File | Tests |
 |---|---|
@@ -20,15 +20,16 @@
 | `test_accounts_receivables_mgmt.py` | 9 |
 | `test_accounts_treasury.py` | 7 |
 | `test_idor_hr_org_accounts.py` | 9 |
-| `test_p2p_send_to_accounts.py` | 14 |
-| `test_visibility_hr_accounts.py` | 18 |
+| `test_p2p_send_to_accounts.py` | 15 |
+| `test_visibility_hr_accounts.py` | 19 |
 
-## approval (46 tests)
+## approval (49 tests)
 
 | File | Tests |
 |---|---|
 | `test_admin_no_approvals_pqm.py` | 10 |
 | `test_approval_inbox_permission.py` | 6 |
+| `test_approval_live_approvers.py` | 3 |
 | `test_approval_mail.py` | 16 |
 | `test_approval_save_guards.py` | 7 |
 | `test_approval_workflow_controls.py` | 5 |
@@ -42,13 +43,13 @@
 | `test_audit_trail.py` | 9 |
 | `test_security_audit_fixes.py` | 9 |
 
-## auth (63 tests)
+## auth (64 tests)
 
 | File | Tests |
 |---|---|
 | `test_auth.py` | 4 |
 | `test_auth_logout_csrf.py` | 6 |
-| `test_central_authorization.py` | 10 |
+| `test_central_authorization.py` | 11 |
 | `test_security_phase3_auth.py` | 43 |
 
 ## crm (288 tests)
@@ -82,7 +83,7 @@
 | `test_security_phase5_crm_id_scope.py` | 4 |
 | `test_visibility_crm.py` | 11 |
 
-## cross-cutting (1012 tests)
+## cross-cutting (1026 tests)
 
 | File | Tests |
 |---|---|
@@ -97,6 +98,7 @@
 | `test_department_member_manager.py` | 3 |
 | `test_desktop_app.py` | 3 |
 | `test_direct_notification_channels.py` | 8 |
+| `test_director_hierarchy.py` | 2 |
 | `test_docx_diff.py` | 3 |
 | `test_eam_wave2.py` | 10 |
 | `test_feedback.py` | 12 |
@@ -124,6 +126,7 @@
 | `test_notification_events.py` | 6 |
 | `test_notifications.py` | 6 |
 | `test_org_rbac.py` | 11 |
+| `test_partner_signature.py` | 9 |
 | `test_payment_run_bank_snapshot.py` | 9 |
 | `test_pew_number_series.py` | 5 |
 | `test_pm_department_workflow.py` | 7 |
@@ -179,6 +182,7 @@
 | `test_user_model.py` | 7 |
 | `test_users.py` | 24 |
 | `test_value_diff.py` | 6 |
+| `test_vendor_contacts.py` | 3 |
 | `test_vendor_created_referred.py` | 4 |
 | `test_vendor_delete.py` | 3 |
 | `test_vendor_duplicates.py` | 6 |
@@ -236,22 +240,37 @@
 | `test_store_item_erp_fields.py` | 9 |
 | `test_visibility_projects_erp.py` | 13 |
 
-## hr (194 tests)
+## hr (289 tests)
 
 | File | Tests |
 |---|---|
 | `test_admin_no_approvals_finance_hr_grc.py` | 8 |
 | `test_assignee_rules_hr.py` | 2 |
-| `test_cov_hr_attendance.py` | 34 |
-| `test_cov_hr_claims_visitors.py` | 11 |
-| `test_cov_hr_leave.py` | 38 |
+| `test_cov_hr_attendance.py` | 36 |
+| `test_cov_hr_claims_visitors.py` | 6 |
+| `test_cov_hr_leave.py` | 50 |
 | `test_cov_hr_lifecycle.py` | 21 |
 | `test_cov_hr_support.py` | 0 |
+| `test_hr_adms_receiver.py` | 16 |
+| `test_hr_attach_account.py` | 3 |
 | `test_hr_central_approvals.py` | 8 |
+| `test_hr_employee_fields_2026_12_04.py` | 3 |
+| `test_hr_employee_history.py` | 3 |
+| `test_hr_employee_import.py` | 6 |
+| `test_hr_family_aadhaar.py` | 4 |
+| `test_hr_geo_punch.py` | 8 |
+| `test_hr_leave_paid_only.py` | 6 |
+| `test_hr_lifecycle_workers.py` | 6 |
+| `test_hr_multi_punch_day.py` | 2 |
+| `test_hr_org_chart.py` | 12 |
 | `test_hr_org_review_2026_10_13.py` | 7 |
+| `test_hr_overnight_and_ot_cap.py` | 6 |
+| `test_hr_previous_employment_docs.py` | 5 |
+| `test_hr_probation_auto_confirm.py` | 2 |
 | `test_hr_review_fixes.py` | 10 |
 | `test_hr_safety_time_eval.py` | 13 |
 | `test_hr_tab_scope.py` | 9 |
+| `test_hr_travel_times_attachments.py` | 4 |
 | `test_hr_wave2_hcm.py` | 13 |
 | `test_rbac_hr.py` | 5 |
 | `test_security_phase2_hr_users.py` | 15 |
@@ -281,7 +300,7 @@
 | `test_maintenance_spares.py` | 3 |
 | `test_maintenance_tags.py` | 5 |
 
-## p2p (610 tests)
+## p2p (696 tests)
 
 | File | Tests |
 |---|---|
@@ -293,9 +312,9 @@
 | `test_p2p_all_pos_tracking.py` | 7 |
 | `test_p2p_approval_controls_nov.py` | 28 |
 | `test_p2p_buyer_responsibility.py` | 13 |
-| `test_p2p_central_approvals.py` | 9 |
+| `test_p2p_central_approvals.py` | 14 |
 | `test_p2p_default_access.py` | 2 |
-| `test_p2p_desk_fixes.py` | 18 |
+| `test_p2p_desk_fixes.py` | 19 |
 | `test_p2p_grn_store_release.py` | 16 |
 | `test_p2p_item_master_link.py` | 3 |
 | `test_p2p_line_buyers.py` | 10 |
@@ -306,21 +325,28 @@
 | `test_p2p_multi_buyer_fixes_rfq.py` | 16 |
 | `test_p2p_multi_buyer_receiving.py` | 16 |
 | `test_p2p_multi_buyer_rfq.py` | 22 |
-| `test_p2p_po_desk.py` | 21 |
+| `test_p2p_po_buyer_terms.py` | 36 |
+| `test_p2p_po_desk.py` | 23 |
+| `test_p2p_po_flow_qa_2026_12_02.py` | 21 |
+| `test_p2p_po_terms.py` | 4 |
 | `test_p2p_po_tracking.py` | 9 |
 | `test_p2p_pr_draft_edit.py` | 11 |
-| `test_p2p_pr_lines.py` | 31 |
+| `test_p2p_pr_export_details.py` | 1 |
+| `test_p2p_pr_lines.py` | 34 |
+| `test_p2p_pr_list_buying_refs.py` | 1 |
 | `test_p2p_pr_notify_people.py` | 4 |
+| `test_p2p_pr_progress_rollup.py` | 4 |
 | `test_p2p_pr_purpose.py` | 6 |
 | `test_p2p_pr_purpose_item_types.py` | 3 |
+| `test_p2p_project_head_later.py` | 2 |
 | `test_p2p_purchase_tracking_export.py` | 16 |
 | `test_p2p_purpose_rules.py` | 9 |
 | `test_p2p_rbac.py` | 6 |
 | `test_p2p_requests.py` | 60 |
 | `test_p2p_review_fixes.py` | 14 |
-| `test_p2p_rfq_cc.py` | 6 |
-| `test_p2p_rfq_email.py` | 4 |
-| `test_p2p_rfq_reopen.py` | 9 |
+| `test_p2p_rfq_cc.py` | 7 |
+| `test_p2p_rfq_email.py` | 5 |
+| `test_p2p_rfq_reopen.py` | 13 |
 | `test_p2p_settings_cleanup_2026_11_14.py` | 5 |
 | `test_p2p_settings_vendors.py` | 6 |
 | `test_p2p_store_sap_review.py` | 7 |
@@ -388,7 +414,7 @@
 | `test_store_quality_matrix_tick.py` | 3 |
 | `test_visibility_quality.py` | 16 |
 
-## rnd (262 tests)
+## rnd (267 tests)
 
 | File | Tests |
 |---|---|
@@ -402,6 +428,7 @@
 | `test_rnd.py` | 15 |
 | `test_rnd_assignee_rules.py` | 2 |
 | `test_rnd_audit_fixes_2026_11_17.py` | 13 |
+| `test_rnd_bd_file_share.py` | 2 |
 | `test_rnd_bd_query_and_change.py` | 29 |
 | `test_rnd_experiments_prototypes_removed.py` | 10 |
 | `test_rnd_history_security.py` | 8 |
@@ -412,7 +439,8 @@
 | `test_rnd_requirement_scope.py` | 1 |
 | `test_rnd_requirement_work.py` | 13 |
 | `test_rnd_review_fixes.py` | 10 |
-| `test_rnd_task_board.py` | 12 |
+| `test_rnd_task_board.py` | 13 |
+| `test_rnd_task_file_change.py` | 2 |
 | `test_rnd_task_reminders.py` | 4 |
 | `test_rnd_tasks_on_past_machines.py` | 9 |
 | `test_rnd_technical_offers.py` | 14 |

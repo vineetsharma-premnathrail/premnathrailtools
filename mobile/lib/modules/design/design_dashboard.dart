@@ -38,19 +38,16 @@ class DesignDashboardTab extends StatelessWidget {
         final workload = jsonList(d['workload']);
         return ListView(padding: const EdgeInsets.only(bottom: 32), children: [
           PageHeader('Engineering Document Control',
+              eyebrow: 'Design Module',
               subtitle: 'Your role: ${labelOf(teamRoleLabels, d['my_role'])}',
               actions: [
                 if (str(d['my_role']) != 'viewer' && str(d['my_role']).isNotEmpty)
-                  FilledButton(
-                    style: FilledButton.styleFrom(minimumSize: const Size(0, 40)),
-                    onPressed: () async {
-                      final id = await showNewDocumentForm(ctx);
-                      if (id != null && ctx.mounted) openScreen(ctx, DesignDocumentDetail(id: id));
-                    },
-                    child: const Text('+ New Document'),
-                  ),
+                  HeaderButton('+ New Document', onPressed: () async {
+                    final id = await showNewDocumentForm(ctx);
+                    if (id != null && ctx.mounted) openScreen(ctx, DesignDocumentDetail(id: id));
+                  }),
               ]),
-          const Padding(padding: EdgeInsets.fromLTRB(16, 4, 16, 8), child: Caps('My work')),
+          const Padding(padding: EdgeInsets.only(top: 4, bottom: 8), child: Caps('My work')),
           StatGrid([
             StatTile('Waiting on me', d['waiting_on_me'],
                 color: hex(n('waiting_on_me') > 0, Brand.primary),
@@ -69,7 +66,7 @@ class DesignDashboardTab extends StatelessWidget {
                 hint: '${n('customer_overdue')} overdue${n('customer_pending') > 0 ? ' · oldest ${n('oldest_customer_days')}d' : ''}',
                 onTap: () => _go(ctx, 'Reviews & Approvals', const DesignReviewsTab())),
           ]),
-          const Padding(padding: EdgeInsets.fromLTRB(16, 4, 16, 8), child: Caps('Drawings')),
+          const Padding(padding: EdgeInsets.only(top: 4, bottom: 8), child: Caps('Drawings')),
           StatGrid([
             StatTile('Active documents', d['active_documents'],
                 hint: '${n('released_documents')} released', onTap: () => _go(ctx, 'Drawings', const DesignDocumentsTab())),
@@ -89,7 +86,7 @@ class DesignDashboardTab extends StatelessWidget {
                 onTap: () => _go(ctx, 'BOMs', const DesignBomsTab())),
             StatTile('Open change notices', d['open_ecns'], onTap: () => _go(ctx, 'Changes', const DesignChangesTab())),
           ]),
-          const Padding(padding: EdgeInsets.fromLTRB(16, 4, 16, 8), child: Caps('Changes')),
+          const Padding(padding: EdgeInsets.only(top: 4, bottom: 8), child: Caps('Changes')),
           StatGrid([
             StatTile('Open change requests (ECR)', d['open_ecrs'],
                 color: hex(n('open_ecrs') > 0, Brand.warning),
@@ -108,27 +105,23 @@ class DesignDashboardTab extends StatelessWidget {
               const Text('No revisions released yet. Create a document, upload its drawing and submit it for check.',
                   style: TextStyle(fontSize: 13, color: Brand.muted)),
             for (final r in releases)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                dense: true,
+              _Row(
                 onTap: () => openScreen(ctx, DesignDocumentDetail(id: asInt(r['document_id'])!)),
-                title: Text('${r['doc_number']} ${r['revision_label']}', style: const TextStyle(fontWeight: FontWeight.w600, color: Brand.heading)),
-                subtitle: Text(str(r['title']), maxLines: 1, overflow: TextOverflow.ellipsis),
+                title: '${r['doc_number']} ${r['revision_label']}',
+                subtitle: str(r['title']),
                 trailing: Text(
                     '${fmtDate(r['released_at'])}${str(r['approved_by_name']).isEmpty ? '' : '\n${r['approved_by_name']}'}',
                     textAlign: TextAlign.right,
-                    style: const TextStyle(fontSize: 11, color: Brand.muted)),
+                    style: const TextStyle(fontSize: 11.5, color: Brand.muted)),
               ),
           ]),
           if (customers.isNotEmpty)
             DetailSection('Waiting on customers', children: [
               for (final c in customers)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
+                _Row(
                   onTap: () => openScreen(ctx, DesignSubmissionDetail(id: asInt(c['id'])!)),
-                  title: Text(str(c['submission_number']), style: const TextStyle(fontWeight: FontWeight.w600, color: Brand.heading)),
-                  subtitle: Text(str(c['customer_name'])),
+                  title: str(c['submission_number']),
+                  subtitle: str(c['customer_name']),
                   trailing: Text(
                     '${(asInt(c['days_waiting']) ?? 0) == 0 ? 'sent today' : '${c['days_waiting']} day${c['days_waiting'] == 1 ? '' : 's'}'}${c['overdue'] == true ? ' · overdue' : ''}',
                     style: TextStyle(
@@ -168,3 +161,34 @@ class DesignDashboardTab extends StatelessWidget {
   }
 }
 
+
+/// One clickable row inside a dashboard card (portal card row: code, name,
+/// meta on the right, a hairline between rows).
+class _Row extends StatelessWidget {
+  const _Row({required this.title, required this.subtitle, required this.trailing, required this.onTap});
+  final String title;
+  final String subtitle;
+  final Widget trailing;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => InkWell(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          decoration: const BoxDecoration(border: Border(top: BorderSide(color: Color(0x14000000)))),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(title, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Brand.heading)),
+                if (subtitle.isNotEmpty)
+                  Text(subtitle,
+                      maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, color: Brand.body)),
+              ]),
+            ),
+            const SizedBox(width: 8),
+            trailing,
+          ]),
+        ),
+      );
+}

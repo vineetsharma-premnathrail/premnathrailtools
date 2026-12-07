@@ -6,9 +6,9 @@ status: Draft
 version: 1.0
 owner: Vineet Sharma (Project Lead)
 audience: Accounts payable team, finance approvers, procurement and store teams, auditors, developers, administrators
-last_verified: 2026-11-28
+last_verified: 2026-12-07
 review_cycle: Monthly
-source_commit: ff742397 plus uncommitted working-tree changes
+source_commit: 3cdd5ead plus uncommitted working-tree changes
 sources: backend/app/modules/accounts/routes/vendor_invoices.py, backend/app/modules/accounts/services/po_match.py, backend/app/modules/accounts/service.py, backend/app/modules/accounts/access.py, backend/app/modules/accounts/models/vendor_invoice.py, backend/app/modules/accounts/models/tax_line.py, backend/app/modules/accounts/schemas/vendor_invoice.py, backend/app/modules/accounts/schemas/tax_line.py, backend/app/modules/accounts/services/gst.py, backend/app/modules/accounts/services/proof.py, backend/app/modules/accounts/services/fx.py, backend/app/modules/accounts/services/controlling.py, backend/app/modules/accounts/services/opening.py, backend/app/modules/accounts/services/vouchers.py, backend/app/modules/accounts/settings.py, backend/app/modules/accounts/routes/_common.py, backend/app/core/features/accounts.py, backend/app/core/events/accounts.py, backend/app/core/optimistic_lock.py, frontend/src/app/dashboard/finance/purchase/page.tsx, frontend/src/app/dashboard/finance/ar-ap/page.tsx
 ---
 
@@ -147,7 +147,7 @@ A line has the standard GST line columns from `TaxLineMixin` plus the match colu
 | PO does not exist | "Purchase order not found." | `backend/app/modules/accounts/service.py:585` |
 | Quantity or amount is zero or negative | "Invoice quantity and amount must both be greater than zero." | `backend/app/modules/accounts/service.py:587` |
 | PO has no parent requisition | "PO '<number>' isn't linked to a purchase requisition, so it never went through PO approval — an invoice can't be booked against it." | `backend/app/modules/accounts/service.py:591` |
-| PO not released | "PO '<number>' hasn't completed its own approval yet (Purchase Head / Director / Partner) — an invoice can't be booked against it until it has. Other POs of the same requisition don't matter; wait for this PO's approval to finish." The test is `po_is_released`, per PO | `backend/app/modules/accounts/service.py:595`, `backend/app/modules/accounts/service.py:597` |
+| PO not released | "PO '<number>' hasn't completed its own approval yet (Purchase Head / Senior manager / Director) — an invoice can't be booked against it until it has. Other POs of the same requisition don't matter; wait for this PO's approval to finish." The test is `po_is_released`, per PO | `backend/app/modules/accounts/service.py:595`, `backend/app/modules/accounts/service.py:597` |
 | Nothing accepted yet | "No goods have been accepted against PO '<number>' yet — record and inspect the GRN before booking the vendor's invoice." | `backend/app/modules/accounts/service.py:600`, `backend/app/modules/accounts/service.py:601` |
 | Total invoiced above the PO value | "This invoice would take the total invoiced on PO '<number>' to <total>, above the approved PO value of <value> (before GST). Already invoiced: <amount>. The PO must be amended and re-approved to pay more." | `backend/app/modules/accounts/service.py:611`, `backend/app/modules/accounts/service.py:612` |
 
@@ -495,7 +495,7 @@ The derivation is `paid` when the amount due is at most 1e-9, otherwise `partial
 
 ## 11. Routes (reference list)
 
-All routes are under `/accounts/vendor-invoices` (`backend/app/modules/accounts/routes/vendor_invoices.py:23`), reached at `/api/v1` (`backend/app/main.py:810`). The generated list is in [Finance API](../../03-reference/api/accounts.md).
+All routes are under `/accounts/vendor-invoices` (`backend/app/modules/accounts/routes/vendor_invoices.py:23`), reached at `/api/v1` (`backend/app/main.py:820`). The generated list is in [Finance API](../../03-reference/api/accounts.md).
 
 | Method and path | Permission | Notes | Source |
 |---|---|---|---|
@@ -535,7 +535,7 @@ The data scope of the bill is registered with owner `created_by_id`; a plant sco
 | Module | Link | Source |
 |---|---|---|
 | Procurement | A PO bill is booked against `p2p_purchase_orders` and its lines; the PO must be released; the goods receipt and accepted service entries give the received quantity | `backend/app/modules/accounts/service.py:595`, `backend/app/modules/accounts/services/po_match.py:53` |
-| Procurement | Goods receipt screens read the invoiced quantity of the PO from non-cancelled bills; the RFQ reopen rule reads the bill numbers on a PO | `backend/app/modules/p2p/routes/goods_receipts.py:1217`, `backend/app/modules/p2p/rfq_reopen.py:56` |
+| Procurement | Goods receipt screens read the invoiced quantity of the PO from non-cancelled bills; the RFQ reopen rule reads the bill numbers on a PO | `backend/app/modules/p2p/routes/goods_receipts.py:1274`, `backend/app/modules/p2p/rfq_reopen.py:56` |
 | Procurement | PO reports read invoiced quantity per PO line from the bill lines | `backend/app/modules/p2p/routes/po_reports.py:52` |
 | Store | Bill lines carry the Item Master item of the PO line (`store_item_id`) | `backend/app/modules/accounts/service.py:775` |
 | Finance | Cost centre and internal order defaults come from the PO and the requisition's department | `backend/app/modules/accounts/services/controlling.py:175` |
@@ -558,7 +558,7 @@ The data scope of the bill is registered with owner `created_by_id`; a plant sco
 13. **Cancelled bills still block their number.** The duplicate check does not exclude cancelled bills, so a bill cancelled by mistake cannot be re-recorded under the same number for the same vendor (`backend/app/modules/accounts/service.py:734`).
 14. **Cancel needs the delete right, not a cancel right.** The route inherits the "Delete on the tab and own record" rule for an unposted bill, while the tab also has a Cancel action used by the approval engine (`backend/app/modules/accounts/routes/vendor_invoices.py:249`, `backend/app/modules/accounts/routes/vendor_invoices.py:251`, `backend/app/core/permission_registry.py:265`).
 15. **The legacy single-amount payload is still accepted.** The GST amount sent must match one of the active rates within 5 paise, and the tax actually stored is recomputed from that rate (`backend/app/modules/accounts/service.py:663`, `backend/app/modules/accounts/service.py:674`, `backend/app/modules/accounts/service.py:679`).
-16. **A switched-off approval workflow posts the bill at submit.** If the workflow "Purchase invoice" is switched off or no stage applies, the engine approves the request at once when it is submitted and `on_decided` posts the bill with the submitter as the poster; the posting function then refuses if the submitter is the maker (`backend/app/modules/accounts/service.py:883`, `backend/app/modules/organization/services/approval_engine.py:791`).
+16. **A switched-off approval workflow posts the bill at submit.** If the workflow "Purchase invoice" is switched off or no stage applies, the engine approves the request at once when it is submitted and `on_decided` posts the bill with the submitter as the poster; the posting function then refuses if the submitter is the maker (`backend/app/modules/accounts/service.py:883`, `backend/app/modules/organization/services/approval_engine.py:885`).
 
 ## 15. Not built or switched off
 

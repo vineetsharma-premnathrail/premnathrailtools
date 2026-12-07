@@ -1,6 +1,6 @@
 # Code reference (backend): platform-core
 
-> **GENERATED FILE. Do not edit by hand.** Source: Python source parsed with `ast` (no code is executed). Generated on 2026-11-28 from commit ff742397 plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: Python source parsed with `ast` (no code is executed). Generated on 2026-12-07 from commit 3cdd5ead plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
 Public classes and functions with the first line of their docstring. Private names (leading `_`) are counted, not listed.
@@ -646,7 +646,7 @@ Shared module settings framework (docs/MODULE_DETAILED_PLAN.md §27, §49).
 - `can_edit_settings(user: User, module: str)`: Admin, or an explicit `<module>:settings:edit` grant. Deliberately not
 - `settings_payload(db: Session, module: str, user: User)`: 
 - `make_settings_router(module_key: str, *, app_access_dep: Callable \| None=None)`: GET/PUT /{module_key}/settings and POST /{module_key}/settings/reset/{key}.
-- _17 private name(s) not listed_
+- _18 private name(s) not listed_
 
 ### `app/core/sod_rules.py`
 

@@ -6,7 +6,6 @@ import '../../ui/perms.dart';
 import '../../ui/widgets.dart';
 import 'assets.dart';
 import 'attendance.dart';
-import 'claims.dart';
 import 'documents.dart';
 import 'employees.dart';
 import 'hr_common.dart';
@@ -17,7 +16,7 @@ import 'visitors.dart';
 // Portal: app/dashboard/hr/me/** + components/hr/MyHrTabs.tsx
 
 /// My HR with its own pill row: Profile, Leave, Attendance, Travel,
-/// Expense Claims, My Assets, Visitors.
+/// My Assets, Visitors. (Expense claims left HR - old claims are in Finance.)
 class MyHrPage extends StatefulWidget {
   const MyHrPage({super.key});
 
@@ -27,17 +26,16 @@ class MyHrPage extends StatefulWidget {
 
 class _MyHrPageState extends State<MyHrPage> {
   int _tab = 0;
-  static const _labels = ['Profile', 'Leave', 'Attendance', 'Travel', 'Expense Claims', 'My Assets', 'Visitors'];
+  static const _labels = ['Profile', 'Leave', 'Attendance', 'Travel', 'My Assets', 'Visitors'];
 
   @override
   Widget build(BuildContext context) {
     final Widget page = switch (_tab) {
       1 => const MyLeavePage(),
       2 => const MyAttendancePage(),
-      3 => MyTravelPage(openClaims: () => setState(() => _tab = 4)),
-      4 => const MyClaimsPage(),
-      5 => const MyAssetsPage(),
-      6 => const VisitorsPage(),
+      3 => const MyTravelPage(),
+      4 => const MyAssetsPage(),
+      5 => const VisitorsPage(),
       _ => const MyProfilePage(),
     };
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -144,7 +142,7 @@ class _MyProfilePageState extends State<MyProfilePage> {
     if (me == null) return _error != null ? ErrorView(_error!, onRetry: _load) : const LoadingView();
     return RefreshIndicator(
       onRefresh: _load,
-      child: ListView(padding: const EdgeInsets.only(top: 12, bottom: 88), children: [
+      child: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
         employeeHeader(me),
         if (Perm.can('hr', 'me', 'edit'))
           padded(Align(alignment: Alignment.centerLeft, child: headerButton('Edit My Details', _edit, icon: Icons.edit_outlined))),

@@ -8,6 +8,7 @@ import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/perms.dart';
 import '../../ui/widgets.dart';
+import '../rnd/rnd_common.dart' show FilterFunnel, FilterSummaryRow;
 import 'design_common.dart';
 
 /// Library - portal design/library: Standards, Standard parts, Approved
@@ -362,47 +363,58 @@ class _DesignLibraryTabState extends State<DesignLibraryTab> {
         ),
     };
     final searchable = const ['standards', 'parts', 'makes'].contains(_tab);
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      floatingActionButton: canAdd ? CreateFab(label: addLabel, onPressed: onAdd) : null,
-      body: ApiListView(
-        key: ValueKey('$_tab$_discipline'),
-        searchHint: searchable ? 'Search…' : null,
-        emptyText: switch (_tab) {
-          'standards' => 'No standards in the library yet.',
-          'parts' => 'No standard parts match these filters.',
-          'makes' => 'No approved makes recorded yet.',
-          'templates' => 'No templates published yet.',
-          _ => 'No review checklists yet — checks run without one until the Design head adds them.',
-        },
-        header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const PageHeader('Design Library'),
-          ChipRow(children: [
-            for (final t in visible) CountChip(t.$2, null, selected: _tab == t.$1, onTap: () => setState(() => _tab = t.$1)),
-          ]),
-          Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 8), child: Text(note, style: const TextStyle(fontSize: 12.5, color: Brand.muted))),
-          if (_tab == 'parts')
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: AppSelect<String>(
-                  label: 'All disciplines', value: _discipline, options: optionsOf(disciplineLabels), onChanged: (o) => setState(() => _discipline = o?.value)),
-            ),
+    return ApiListView(
+      key: ValueKey('$_tab$_discipline'),
+      searchHint: searchable ? 'Search…' : null,
+      emptyText: switch (_tab) {
+        'standards' => 'No standards in the library yet.',
+        'parts' => 'No standard parts match these filters.',
+        'makes' => 'No approved makes recorded yet.',
+        'templates' => 'No templates published yet.',
+        _ => 'No review checklists yet — checks run without one until the Design head adds them.',
+      },
+      header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        PageHeader('Design Library', eyebrow: 'Design Module', actions: [
+          if (canAdd) HeaderButton(addLabel.startsWith('Upload') ? addLabel : '+ $addLabel', onPressed: onAdd),
         ]),
-        load: (p, s) => switch (_tab) {
-          'standards' => Api.list('/design/library/standards', query: {'search': s}),
-          'parts' => Api.list('/design/library/standard-parts', query: {'search': s, 'discipline': _discipline}),
-          'makes' => Api.list('/design/library/approved-makes', query: {'search': s}),
-          'templates' => Api.list('/design/library/templates'),
-          _ => Api.list('/design/library/checklists'),
-        },
-        itemBuilder: (ctx, r, reload) => switch (_tab) {
-          'standards' => _standardCard(r),
-          'parts' => _partCard(r),
-          'makes' => _makeCard(r),
-          'templates' => _templateCard(r),
-          _ => _checklistCard(r),
-        },
-      ),
+        ChipRow(children: [
+          for (final t in visible) CountChip(t.$2, null, selected: _tab == t.$1, onTap: () => setState(() => _tab = t.$1)),
+        ]),
+        Padding(padding: const EdgeInsets.only(top: 4, bottom: 8), child: Text(note, style: const TextStyle(fontSize: 12.5, color: Brand.muted))),
+        if (_tab == 'parts')
+          FilterSummaryRow(
+            summary: [if (_discipline != null) labelOf(disciplineLabels, _discipline)],
+            funnel: FilterFunnel(
+              active: _discipline == null ? 0 : 1,
+              onClear: () => setState(() => _discipline = null),
+              builder: (ctx, setS) => [
+                AppSelect<String>(
+                  label: 'Discipline',
+                  value: _discipline,
+                  options: optionsOf(disciplineLabels),
+                  onChanged: (o) {
+                    setState(() => _discipline = o?.value);
+                    setS(() {});
+                  },
+                ),
+              ],
+            ),
+          ),
+      ]),
+      load: (p, s) => switch (_tab) {
+        'standards' => Api.list('/design/library/standards', query: {'search': s}),
+        'parts' => Api.list('/design/library/standard-parts', query: {'search': s, 'discipline': _discipline}),
+        'makes' => Api.list('/design/library/approved-makes', query: {'search': s}),
+        'templates' => Api.list('/design/library/templates'),
+        _ => Api.list('/design/library/checklists'),
+      },
+      itemBuilder: (ctx, r, reload) => switch (_tab) {
+        'standards' => _standardCard(r),
+        'parts' => _partCard(r),
+        'makes' => _makeCard(r),
+        'templates' => _templateCard(r),
+        _ => _checklistCard(r),
+      },
     );
   }
 

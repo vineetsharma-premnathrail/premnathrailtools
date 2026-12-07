@@ -4094,6 +4094,11 @@ export const hrApi = {
   getSettings: async (): Promise<import('@/types').SettingsPayload> => { const { data } = await apiClient.get('/hr/settings'); return data },
   saveSettings: async (values: Record<string, unknown>): Promise<import('@/types').SettingsPayload> => { const { data } = await apiClient.put('/hr/settings', { values }); return data },
   resetSetting: async (key: string): Promise<import('@/types').SettingsPayload> => { const { data } = await apiClient.post(`/hr/settings/reset/${key}`); return data },
+  /** Settings › Try a sandwich scenario: what the sandwich rule charges for a row of days. Saves nothing. */
+  sandwichScenario: async (body: { days: { label: string; status: string }[]; scope?: string; half_day?: string }): Promise<{
+    days: { label: string; status: string; status_label: string; leave: number; sandwich: boolean; counted: number }[]
+    leave_days: number; sandwich_days: number; total: number; verdict: string; scope: string; half_day: string; rule_on: boolean
+  }> => { const { data } = await apiClient.post('/hr/settings/sandwich-scenario', body); return data },
   // ── hr:employees (A) ──
   listEmployees: async (params: Record<string, unknown> = {}): Promise<import('@/types').HrEmployeeListResponse> => {
     const { data } = await apiClient.get('/hr/employees', { params })

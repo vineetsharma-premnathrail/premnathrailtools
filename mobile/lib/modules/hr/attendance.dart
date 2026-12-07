@@ -1,10 +1,13 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'dart:io' show Platform;
+
 import 'package:geolocator/geolocator.dart';
 
 import '../../api/api.dart';
 import '../../theme.dart';
+import '../../ui/app_frame.dart';
 import '../../ui/files.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
@@ -41,6 +44,150 @@ String _punchWhere(Json p) {
       ? '${p['distance_m'] ?? '?'} m from ${p['location_name']}'
       : 'No punch location set up';
   return p['accuracy_m'] != null ? '$where (±${toNum(p['accuracy_m']).round()} m)' : where;
+}
+
+const _punchStatus = {
+  'verified': ('Counts', '#16A34A'),
+  'pending': ('Waiting for manager', '#F59E0B'),
+  'rejected': ('Rejected — does not count', '#DC2626'),
+};
+const _sourceLabels = {'biometric': 'Machine', 'gps': 'Phone', 'manual': 'Entered by HR'};
+
+String _hoursText(Object? minutes) {
+  if (minutes == null) return '—';
+  final m = toNum(minutes).round();
+  return '${m ~/ 60}h ${(m % 60).toString().padLeft(2, '0')}m';
+}
+
+/// My Attendance › day view (portal "Attendance · date" sheet): status,
+/// every punch with where and whether it counts, and correction requests.
+class MyAttendanceDayScreen extends StatelessWidget {
+  const MyAttendanceDayScreen({super.key, required this.date, required this.todayIso, this.employeeCode, this.onCorrection});
+  final String date;
+  final String todayIso;
+
+  /// Employee ID from the month payload (machine User ID must match it).
+  final String? employeeCode;
+
+  /// Opens the correction form for this day (null = not allowed).
+  final void Function(Json day)? onCorrection;
+
+  @override
+  Widget build(BuildContext context) {
+    return ApiLoader<Json>(
+      load: () async => mapOf(await Api.get('/hr/attendance/me/day', query: {'date': date})),
+      builder: (ctx, data, reload) {
+        final d = mapOf(data['day']);
+        final shift = data['shift'] is Map ? mapOf(data['shift']) : null;
+        final punches = rowsOf(data['punches']);
+        final regs = rowsOf(data['regularizations']);
+        final past = date.compareTo(todayIso) <= 0;
+        final canCorrect = onCorrection != null && data['can_request_correction'] == true && past;
+        final label = d['leave_pending'] == true
+            ? 'Absent (leave pending)'
+            : (str(d['status']).isEmpty ? 'Upcoming' : labelOf(attLabels, d['status']));
+        final body = ListView(padding: const EdgeInsets.only(top: 12, bottom: 24), children: [
+          padded(HintText(shift != null
+              ? '${shift['name']}: ${shift['start_time']}–${shift['end_time']} (${shift['grace_minutes']} min grace)'
+              : 'No shift on this day')),
+          DetailSection('Day', children: [
+            FieldRow('Status', '$label${str(d['holiday_name']).isEmpty ? '' : ' · ${d['holiday_name']}'}'),
+            Row(children: [
+              Expanded(
+                child: FieldRow('Check-in',
+                    '${str(d['check_in_time']).isEmpty ? '--:--' : d['check_in_time']}${toNum(d['late_minutes']) > 0 ? ' · late ${numTxt(d['late_minutes'])} min' : ''}'),
+              ),
+              Expanded(child: FieldRow('Check-out', str(d['check_out_time']).isEmpty ? '--:--' : str(d['check_out_time']))),
+            ]),
+            FieldRow('Worked', _hoursText(data['worked_minutes'])),
+            if (d['leave_pending'] == true)
+              const Padding(
+                padding: EdgeInsets.only(top: 6),
+                child: Text('Your leave request for this day is still waiting for approval, so the day counts as absent until it is approved.',
+                    style: TextStyle(fontSize: 12.5, color: Color(0xFFB45309))),
+              ),
+            if (str(d['remarks']).isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: HintText(str(d['remarks']))),
+          ]),
+          DetailSection('Punches${punches.isEmpty ? '' : ' (${punches.length})'}', children: [
+            if (punches.isEmpty) ...[
+              const Text('No punches on this day.', style: TextStyle(fontSize: 13, color: Brand.muted)),
+              if (past)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: HintText("Punched on the biometric machine but nothing shows? The machine's User ID for you must be exactly your Employee ID"
+                      '${(employeeCode ?? '').isNotEmpty ? ' ($employeeCode)' : ' (none is set on your employee record yet)'}. '
+                      'Ask HR to match them; your punches are kept and appear here once they do.'),
+                ),
+            ],
+            for (final p in punches) _punchRow(ctx, p),
+          ]),
+          if (regs.isNotEmpty)
+            DetailSection('Correction requests', children: [
+              for (final r in regs)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                      Text(str(r['request_no']), style: const TextStyle(fontWeight: FontWeight.w700)),
+                      statusPill(r['status'], requestStatusLabels, requestStatusHex),
+                    ]),
+                    Text('Asked for ${labelOf(attLabels, r['requested_status'])} '
+                        '(${str(r['check_in_time']).isEmpty ? '--' : r['check_in_time']} – ${str(r['check_out_time']).isEmpty ? '--' : r['check_out_time']})',
+                        style: const TextStyle(fontSize: 13)),
+                    if (str(r['decision_remarks']).isNotEmpty) HintText('“${r['decision_remarks']}”'),
+                  ]),
+                ),
+            ]),
+        ]);
+        return SubPage(
+          title: 'Attendance · ${fmtDate(date)}',
+          body: body,
+          bottom: canCorrect
+              ? FilledButton.icon(
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    onCorrection!(d);
+                  },
+                  icon: const Icon(Icons.edit_outlined, size: 18),
+                  label: const Text('Request correction'),
+                )
+              : null,
+        );
+      },
+    );
+  }
+
+  Widget _punchRow(BuildContext context, Json p) {
+    final st = _punchStatus[str(p['status'])] ?? _punchStatus['verified']!;
+    final dir = p['direction'] == 'in' ? 'In' : p['direction'] == 'out' ? 'Out' : '—';
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(border: Border.all(color: Brand.border), borderRadius: BorderRadius.circular(10)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Text(str(p['time']), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+          const SizedBox(width: 8),
+          Expanded(child: Text('$dir · ${_sourceLabels[str(p['source'])] ?? str(p['source'])}', style: const TextStyle(fontSize: 13))),
+          HrPill(st.$1, st.$2),
+        ]),
+        const SizedBox(height: 4),
+        Text(_punchWhere(p), style: const TextStyle(fontSize: 12.5, color: Brand.muted)),
+        if (str(p['reason']).isNotEmpty) HintText('Reason: ${p['reason']}'),
+        if (str(p['map_url']).isNotEmpty)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: LinkAction('See on map', () async {
+              try {
+                await Files.openUrl(str(p['map_url']));
+              } catch (_) {
+                if (context.mounted) showMessage(context, 'Map not opened', 'The map could not be opened - no maps app or browser on this phone handles the link.', danger: true);
+              }
+            }),
+          ),
+      ]),
+    );
+  }
 }
 
 /// Attendance correction (regularisation) request form. True when sent.
@@ -155,10 +302,51 @@ class _MyAttendancePageState extends State<MyAttendancePage> {
         if (mounted) setState(() => _time = d);
       });
 
+  /// Windows app: the PC's location from Windows' own Location service (most
+  /// laptops have no GPS, so it is a Wi-Fi estimate, often 50-500 m; a fix
+  /// outside every punch location goes to the reporting manager as usual).
+  Future<_Fix?> _readPositionWindows(String button) async {
+    Future<bool> openSettings(String title, String message) async {
+      if (!mounted) return false;
+      final open = await confirmDialog(context, title: title, message: message, confirmLabel: 'Open location settings');
+      if (open) await Geolocator.openLocationSettings();
+      return false;
+    }
+
+    if (!await Geolocator.isLocationServiceEnabled()) {
+      await openSettings('Turn on location',
+          'Location is turned off in Windows, so attendance cannot be marked. In Settings › Privacy & security › '
+              'Location turn on "Location services" and "Let desktop apps access your location", then press $button again.');
+      return null;
+    }
+    var perm = await Geolocator.checkPermission();
+    if (perm == LocationPermission.denied) perm = await Geolocator.requestPermission();
+    if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) {
+      await openSettings('Allow location for desktop apps',
+          'Windows does not let desktop apps read the location, so attendance cannot be marked. In Settings › Privacy & '
+              'security › Location turn on "Let desktop apps access your location", then press $button again.');
+      return null;
+    }
+    Position pos;
+    try {
+      pos = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 25)),
+      );
+    } on TimeoutException {
+      throw 'Windows took too long to find the location of this PC. Turn on Wi-Fi (it is used to find the location even '
+          'when you are on a cable), wait a moment and press $button again - or check in from your phone.';
+    } catch (_) {
+      throw 'Windows could not find the location of this PC. Turn on Wi-Fi and Location in Windows Settings › Privacy & '
+          'security › Location and press $button again - or check in from your phone.';
+    }
+    return (latitude: pos.latitude, longitude: pos.longitude, accuracyM: (pos.accuracy * 10).round() / 10);
+  }
+
   /// Reads the phone's position once (fresh GPS fix, high accuracy, 20 s).
   /// Null when the employee stopped (Cancel, or went to Settings) - that is
   /// not an error. Throws a plain-English String when the position can't be read.
   Future<_Fix?> _readPosition(String button) async {
+    if (Platform.isWindows) return _readPositionWindows(button);
     if (!await Geolocator.isLocationServiceEnabled()) {
       if (!mounted) return null;
       final open = await confirmDialog(context,
@@ -196,25 +384,37 @@ class _MyAttendancePageState extends State<MyAttendancePage> {
       if (open) await Geolocator.openAppSettings();
       return null;
     }
-    final Position pos;
+    Position pos;
     try {
-      pos = await Geolocator.getCurrentPosition(
-        locationSettings: AndroidSettings(accuracy: LocationAccuracy.high, timeLimit: const Duration(seconds: 20)),
-      );
-    } on TimeoutException {
-      throw 'Your phone took too long to find its location. Turn on location (GPS), step near a window or outside, '
-          'and press $button again.';
+      pos = await _position(high: true);
     } on LocationServiceDisabledException {
       throw "Your phone's location was turned off. Turn on Location and press $button again.";
     } on PermissionDeniedException {
       throw 'Location is not allowed for this app, so attendance cannot be marked. Allow location for Premnath ERP '
           'in Settings › Apps and press $button again.';
-    } catch (_) {
-      throw 'Your phone could not find its location. Turn on location and "Use precise location" for this app, '
-          'then press $button again.';
+    } catch (first) {
+      // GPS gave no fix: one more try with Wi-Fi / mobile-network location (portal c3ab2fbf).
+      try {
+        pos = await _position(high: false);
+      } catch (second) {
+        if (first is TimeoutException || second is TimeoutException) {
+          throw 'Your phone took too long to find its location. Turn on location (GPS), step near a window or outside, '
+              'and press $button again.';
+        }
+        throw "Your phone could not find its location. Turn on Location (GPS) in the phone's quick settings, turn on Wi-Fi "
+            '(it helps find the location even when not connected), and allow precise location for this app; then press $button again.';
+      }
     }
     return (latitude: pos.latitude, longitude: pos.longitude, accuracyM: (pos.accuracy * 10).round() / 10);
   }
+
+  /// One position reading: GPS (high accuracy, 20 s) or network location (15 s).
+  Future<Position> _position({required bool high}) => Geolocator.getCurrentPosition(
+        locationSettings: AndroidSettings(
+          accuracy: high ? LocationAccuracy.high : LocationAccuracy.low,
+          timeLimit: Duration(seconds: high ? 20 : 15),
+        ),
+      );
 
   Future<void> _savePunch(bool isIn, _Fix fix, String? reason) async {
     final res = mapOf(await Api.post(isIn ? '/hr/attendance/me/check-in' : '/hr/attendance/me/check-out',
@@ -256,7 +456,7 @@ class _MyAttendancePageState extends State<MyAttendancePage> {
               try {
                 await Files.openUrl(mapUrl);
               } catch (_) {
-                if (ctx.mounted) showSnack(ctx, 'The map could not be opened - no maps app or browser on this phone handles the link.', error: true);
+                if (ctx.mounted) showMessage(ctx, 'Map not opened', 'The map could not be opened - no maps app or browser on this phone handles the link.', danger: true);
               }
             },
             icon: const Icon(Icons.map_outlined, size: 18),
@@ -328,7 +528,7 @@ class _MyAttendancePageState extends State<MyAttendancePage> {
         confirmLabel: 'Send claim');
     if (reason == null || !mounted) return;
     if (reason.trim().length < 3) {
-      showSnack(context, 'Say what the overtime was for (at least a few words) so your manager can approve it.', error: true);
+      showMessage(context, 'Reason needed', 'Say what the overtime was for (at least a few words) so your manager can approve it.', danger: true);
       return;
     }
     try {
@@ -336,7 +536,7 @@ class _MyAttendancePageState extends State<MyAttendancePage> {
       if (mounted) setState(() => _notice = '${ot['request_no']} sent to your reporting manager for ${hhmm(ot['claimed_minutes'])} h overtime.');
       _loadTime();
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) showMessage(context, 'Overtime claim not sent', ApiClient.describe(e), danger: true);
     }
   }
 
@@ -445,7 +645,7 @@ class _MyAttendancePageState extends State<MyAttendancePage> {
               ? () => _claimOt(d)
               : null,
         ),
-      if (canClaim) padded(const HintText('Tap a day with unclaimed overtime to claim it.')),
+      if (canClaim) padded(HintText('$tapWord a day with unclaimed overtime to claim it.')),
     ]);
   }
 
@@ -456,7 +656,7 @@ class _MyAttendancePageState extends State<MyAttendancePage> {
     return RefreshIndicator(
       onRefresh: _loadAll,
       child: ListView(
-        padding: const EdgeInsets.only(bottom: 88),
+        padding: const EdgeInsets.only(bottom: 24),
         children: [
           PageHeader('My Attendance',
               subtitle: 'Check in and out, see your month, and ask for a correction if a day is wrong.',
@@ -475,20 +675,28 @@ class _MyAttendancePageState extends State<MyAttendancePage> {
             const LoadingView()
           else
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
+              padding: EdgeInsets.zero,
               child: AttendanceCalendar(
                 year: _year,
                 month: _month,
                 days: rowsOf(_monthData!['days']),
-                onDayTap: (d) {
-                  if (canCreate && str(d['date']).compareTo(todayIso0) <= 0 && d['source'] != 'leave') _correction(d);
-                },
+                onDayTap: (d) => openScreen(
+                  context,
+                  MyAttendanceDayScreen(
+                    date: str(d['date']),
+                    todayIso: todayIso0.isEmpty ? todayIso() : todayIso0,
+                    employeeCode: textOrNull(str(_monthData?['employee_code'])),
+                    onCorrection: canCreate ? (day) => _correction(day) : null,
+                  ),
+                ),
               ),
             ),
-          padded(const Padding(padding: EdgeInsets.only(top: 6), child: HintText('Tap a past day to ask for a correction.'))),
+          padded(Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: HintText('$tapWord a day to see its punches and details; past days can be corrected from there.'))),
           const BlockTitle('My correction requests'),
           if (_regs.isEmpty)
-            padded(const HintText('No correction requests yet — tap a past day in the calendar above, or use Request correction.')),
+            padded(HintText('No correction requests yet — ${tapWord.toLowerCase()} a past day in the calendar above, or use Request correction.')),
           for (final r in _regs)
             RecordCard(
               code: str(r['request_no']),

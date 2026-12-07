@@ -275,9 +275,18 @@ class FilePickRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return InputDecorator(
-      decoration: fieldDecoration(optional ? '$label (optional)' : label),
-      child: Row(
+    // Portal: label above the field, the file box below it.
+    return LabeledField(
+      label: optional ? '$label (optional)' : label,
+      child: Container(
+        constraints: const BoxConstraints(minHeight: Control.height),
+        padding: const EdgeInsets.only(left: 12, right: 4),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: Brand.border),
+        ),
+        child: Row(
         children: [
           Expanded(
             child: Text(picked?.name ?? 'No file chosen',
@@ -295,6 +304,7 @@ class FilePickRow extends StatelessWidget {
             },
           ),
         ],
+        ),
       ),
     );
   }
@@ -314,7 +324,7 @@ Widget tagPill(String text, Color color) => StatusBadge(text, color: color);
 
 ButtonStyle _compact(Color? fg, {Color? border}) => OutlinedButton.styleFrom(
       foregroundColor: fg ?? Brand.body,
-      minimumSize: const Size(0, 34),
+      minimumSize: const Size(0, Control.heightSm),
       padding: const EdgeInsets.symmetric(horizontal: 12),
       visualDensity: VisualDensity.compact,
       side: BorderSide(color: border ?? Brand.border),
@@ -323,59 +333,26 @@ ButtonStyle _compact(Color? fg, {Color? border}) => OutlinedButton.styleFrom(
     );
 
 /// The portal's small secondary row button (Edit, Start, Link PR ...).
-Widget smallBtn(String label, VoidCallback? onTap, {bool danger = false, Color? color}) => OutlinedButton(
-      style: _compact(danger ? cRed : color, border: danger ? cRed.withValues(alpha: 0.35) : color?.withValues(alpha: 0.35)),
-      onPressed: onTap,
-      child: Text(label),
-    );
+/// A [color] (green Approve / Complete) keeps its tinted outline.
+Widget smallBtn(String label, VoidCallback? onTap, {bool danger = false, Color? color}) => color == null || danger
+    ? WebButton(label, small: true, kind: danger ? WebButtonKind.danger : WebButtonKind.secondary, onPressed: onTap)
+    : OutlinedButton(
+        style: _compact(color, border: color.withValues(alpha: 0.35)),
+        onPressed: onTap,
+        child: Text(label),
+      );
 
-/// The portal's primary button, sized to its text.
-Widget primaryBtn(String label, VoidCallback? onTap, {IconData? icon, Color? color}) => FilledButton.icon(
-      style: FilledButton.styleFrom(
-        backgroundColor: color ?? Brand.primary,
-        minimumSize: const Size(0, 40),
-        padding: const EdgeInsets.symmetric(horizontal: 14),
-        textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-      ),
-      onPressed: onTap,
-      icon: Icon(icon ?? Icons.add_rounded, size: 18),
-      label: Text(label),
-    );
+/// The portal's primary button, sized to its text. Without an [icon] it
+/// draws the portal "+" (create buttons).
+Widget primaryBtn(String label, VoidCallback? onTap, {IconData? icon, Color? color}) =>
+    WebButton(label, kind: WebButtonKind.primary, icon: icon, plus: icon == null, onPressed: onTap);
 
 /// Row of buttons that wraps on a narrow screen.
 Widget btnWrap(List<Widget> buttons) => Wrap(spacing: 6, runSpacing: 6, children: buttons);
 
-/// Sticky bottom bar of a detail screen: buttons share the width.
-Widget bottomActions(List<Widget> buttons) => Row(
-      children: [
-        for (var i = 0; i < buttons.length; i++) ...[
-          if (i > 0) const SizedBox(width: 8),
-          Expanded(child: buttons[i]),
-        ],
-      ],
-    );
-
-/// Full-width bottom-bar button.
-Widget barBtn(String label, VoidCallback? onTap, {bool primary = false, bool danger = false}) {
-  if (primary) {
-    return FilledButton(
-      style: FilledButton.styleFrom(minimumSize: const Size(0, 44), padding: const EdgeInsets.symmetric(horizontal: 8)),
-      onPressed: onTap,
-      child: Text(label, textAlign: TextAlign.center),
-    );
-  }
-  return OutlinedButton(
-    style: OutlinedButton.styleFrom(
-      foregroundColor: danger ? cRed : Brand.body,
-      minimumSize: const Size(0, 44),
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      side: BorderSide(color: danger ? cRed.withValues(alpha: 0.4) : Brand.border),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-    ),
-    onPressed: onTap,
-    child: Text(label, textAlign: TextAlign.center),
-  );
-}
+/// A record action in the SubPage header (portal header buttons).
+Widget barBtn(String label, VoidCallback? onTap, {bool primary = false, bool danger = false}) =>
+    HeaderButton(label, primary: primary, danger: danger, onPressed: onTap);
 
 /// Coloured message box (hold reason, notices, stage blockers).
 class NoteBox extends StatelessWidget {
@@ -527,18 +504,10 @@ class TabHeader extends StatelessWidget {
       );
 }
 
-/// Choice chips that act like the portal's segment buttons.
+/// The portal's toggle button (segment button: orange border and text when on).
 Widget segment(String label, bool selected, VoidCallback onTap) => Padding(
       padding: const EdgeInsets.only(right: 6),
-      child: ChoiceChip(
-        label: Text(label),
-        selected: selected,
-        onSelected: (_) => onTap(),
-        selectedColor: Brand.primarySoft,
-        labelStyle: TextStyle(
-            fontSize: 13, fontWeight: FontWeight.w600, color: selected ? Brand.primaryActive : Brand.body),
-        visualDensity: VisualDensity.compact,
-      ),
+      child: WebButton(label, active: selected, onPressed: onTap),
     );
 
 /// Runs a mutation with the server's reason on failure; true when it worked.

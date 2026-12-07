@@ -68,7 +68,7 @@ class _PanelsTabState extends State<PanelsTab> {
       widget.onChanged();
       if (mounted) showSnack(context, success);
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) showMessage(context, 'Could not update the panels', ApiClient.describe(e), danger: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -180,7 +180,7 @@ class _PanelsTabState extends State<PanelsTab> {
     final canRemove = _isOpen && Elec.jf('panels', 'delete');
     final assembled = _panels.where((p) => _assembled.contains(p['status'])).length;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
+      padding: EdgeInsets.zero,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

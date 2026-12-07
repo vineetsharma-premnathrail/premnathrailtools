@@ -5,6 +5,7 @@ import '../../theme.dart';
 import '../../ui/app_frame.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
+import '../../ui/web_controls.dart' show FilterButton;
 import '../../ui/widgets.dart';
 import 'org_common.dart';
 import 'permission_tree.dart';
@@ -47,7 +48,8 @@ class _OrgMonitorTabState extends State<OrgMonitorTab> {
   bool get _canEdit => orgCan('monitor', 'edit');
 
   String _tab = 'jobs';
-  int _days = 7;
+  static const _defaultDays = 7;
+  int _days = _defaultDays;
   List<Json>? _jobs;
   List<Json>? _errors;
   List<Json> _errSummary = [];
@@ -132,12 +134,13 @@ class _OrgMonitorTabState extends State<OrgMonitorTab> {
         padding: const EdgeInsets.only(bottom: 32),
         children: [
           const PageHeader('System Monitor',
+              eyebrow: 'Organization',
               subtitle:
                   'Background job runs, server errors (search the reference a user reports) and every refused request with the permission that was missing.'),
-          if (_error.isNotEmpty) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 12), child: ErrorBanner(_error)),
+          if (_error.isNotEmpty) Padding(padding: const EdgeInsets.only(bottom: 12), child: ErrorBanner(_error)),
           if (_notice.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              padding: const EdgeInsets.only(bottom: 12),
               child: Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
@@ -148,39 +151,47 @@ class _OrgMonitorTabState extends State<OrgMonitorTab> {
                 child: Text(_notice, style: const TextStyle(color: Color(0xFF15803D))),
               ),
             ),
-          SizedBox(
-            height: 44,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              children: [
-                for (final (k, label) in _tabs)
-                  CountChip(label, k == _tab ? count : null, selected: _tab == k, onTap: () {
-                    setState(() {
-                      _tab = k;
-                      _error = '';
-                      _notice = '';
-                    });
-                    _load();
-                  }),
-              ],
-            ),
-          ),
-          if (_tab != 'jobs')
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-              child: AppSelect<int>(
-                label: 'Period',
-                value: _days,
-                options: _periods,
-                required: true,
-                onChanged: (o) {
-                  if (o == null) return;
-                  setState(() => _days = o.value);
+          // Page-level switch = pills; the period sits behind one Filter button.
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              SegmentPills(
+                labels: [for (final (_, label) in _tabs) label],
+                counts: [for (final (k, _) in _tabs) k == _tab ? count : null],
+                index: _tabs.indexWhere((t) => t.$1 == _tab).clamp(0, _tabs.length - 1),
+                onChanged: (i) {
+                  setState(() {
+                    _tab = _tabs[i].$1;
+                    _error = '';
+                    _notice = '';
+                  });
                   _load();
                 },
               ),
-            ),
+              if (_tab != 'jobs')
+                FilterButton(
+                  active: _days == _defaultDays ? 0 : 1,
+                  onClear: () {
+                    setState(() => _days = _defaultDays);
+                    _load();
+                  },
+                  builder: (ctx, setS) => [
+                    AppSelect<int>(
+                      label: 'Period',
+                      value: _days,
+                      options: _periods,
+                      required: true,
+                      onChanged: (o) {
+                        if (o == null) return;
+                        setState(() => _days = o.value);
+                        setS(() {});
+                        _load();
+                      },
+                    ),
+                  ],
+                ),
+            ]),
+          ),
           ..._body(),
         ],
       ),
@@ -215,14 +226,20 @@ class _OrgMonitorTabState extends State<OrgMonitorTab> {
             ]),
           ]),
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-          child: TextField(
-            textInputAction: TextInputAction.search,
-            onChanged: (v) => _errQuery = v,
-            onSubmitted: (_) => _load(),
-            decoration: fieldDecoration('Search',
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 520),
+              child: AppTextField(
+                label: 'Search',
+                textInputAction: TextInputAction.search,
+                onChanged: (v) => _errQuery = v,
+                onSubmitted: (_) => _load(),
                 hint: 'Error reference, message or exception…',
-                suffix: IconButton(icon: const Icon(Icons.search_rounded), tooltip: 'Search', onPressed: _load)),
+                suffix: IconButton(icon: const Icon(Icons.search_rounded), tooltip: 'Search', onPressed: _load),
+              ),
+            ),
           ),
         ),
         if (_errors == null)
@@ -351,7 +368,7 @@ extension on RecordCard {
     if (action == null) return this;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       this,
-      Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 12), child: Align(alignment: Alignment.centerLeft, child: action)),
+      Padding(padding: const EdgeInsets.only(bottom: 12), child: Align(alignment: Alignment.centerLeft, child: action)),
     ]);
   }
 }
@@ -372,7 +389,7 @@ class _JobRunsScreen extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+            padding: const EdgeInsets.only(top: 12, bottom: 4),
             child: Text('Background job $id${str(job['schedule']).isNotEmpty ? ' · ${str(job['schedule'])}' : ''}',
                 style: const TextStyle(fontSize: 12.5, color: Brand.muted)),
           ),
@@ -383,8 +400,13 @@ class _JobRunsScreen extends StatelessWidget {
               itemBuilder: (ctx, r, _) {
                 final ms = r['duration_ms'];
                 return Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-                  child: Card(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
                     child: Padding(
                       padding: const EdgeInsets.all(14),
                       child: Column(

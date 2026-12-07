@@ -33,20 +33,16 @@ class _AdjustmentsTabState extends State<AdjustmentsTab> {
   String? _status;
   List<Json> _all = const [];
 
+  Future<void> _new() async {
+    final a = await openAdjustmentForm(context);
+    if (a != null && mounted) {
+      _list.currentState?.reload();
+      openScreen(context, AdjustmentDetailScreen(adjustmentId: toInt(a['id'])!));
+    }
+  }
+
   @override
-  Widget build(BuildContext context) => Scaffold(
-        floatingActionButton: can('adjustments', 'create')
-            ? CreateFab(
-                label: 'New Adjustment',
-                onPressed: () async {
-                  final a = await openAdjustmentForm(context);
-                  if (a != null && context.mounted) {
-                    _list.currentState?.reload();
-                    openScreen(context, AdjustmentDetailScreen(adjustmentId: toInt(a['id'])!));
-                  }
-                })
-            : null,
-        body: ApiListView(
+  Widget build(BuildContext context) => ApiListView(
           key: _list,
           load: (page, s) async {
             final p = await Api.list('/store/stock-adjustments');
@@ -55,39 +51,122 @@ class _AdjustmentsTabState extends State<AdjustmentsTab> {
             return ApiPage(_status == null ? p.rows : p.rows.where((a) => a['status'] == _status).toList());
           },
           emptyText: _status != null
-              ? 'No adjustments in this status — tap the chip again to show all.'
+              ? 'No adjustments in this status — $tapWord the chip again to show all.'
               : 'No stock adjustments yet${can('adjustments', 'create') ? ' — use + New Adjustment when a count differs from the books.' : '.'}',
           header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            const StorePageHeader('Stock Adjustments',
-                subtitle: 'Correct book stock to the physically counted quantity; the difference posts once approved.'),
-            ChipRow([
-              for (final e in _adjLabel.entries)
-                CountChip(e.value, _all.where((a) => a['status'] == e.key).length,
-                    color: _adjColor[e.key], selected: _status == e.key, onTap: () {
-                  setState(() => _status = _status == e.key ? null : e.key);
-                  _list.currentState?.reload();
-                }),
-            ]),
+            StorePageHeader('Stock Adjustments',
+                subtitle: 'Correct book stock to the physically counted quantity; the difference posts once approved.',
+                actions: [if (can('adjustments', 'create')) HeaderButton('+ New Adjustment', onPressed: _new)],
+                chips: [
+                  for (final e in _adjLabel.entries)
+                    CountChip(e.value, _all.where((a) => a['status'] == e.key).length,
+                        rightGap: 0, color: _adjColor[e.key], selected: _status == e.key, onTap: () {
+                      setState(() => _status = _status == e.key ? null : e.key);
+                      _list.currentState?.reload();
+                    }),
+                ]),
           ]),
+          columns: webNarrow(context)
+              ? null
+              : [
+                  WebColumn<Json>('Adjustment #', cell: (a) => txt(a['adjustment_number']), width: 140, link: true, sortKey: 'adjustment_number'),
+                  WebColumn<Json>('Store', cell: (a) => txt(a['location_name']), flex: 1, minWidth: 160),
+                  WebColumn<Json>('Date', cell: (a) => fmtDate(a['adjustment_date']), width: 110),
+                  WebColumn<Json>('Status',
+                      cell: (a) => pill(_adjLabel[a['status']] ?? humanize(a['status']), _adjColor[a['status']] ?? cGrey), width: 150),
+                  WebColumn<Json>('Approver', cell: (a) => a['approved_by_name'] ?? '', width: 160),
+                  WebColumn<Json>('Items', cell: (a) => '${jsonList(a['items']).length}', width: 80, numeric: true),
+                ],
+          onRowTap: (a, reload) => openThen(context, AdjustmentDetailScreen(adjustmentId: toInt(a['id'])!), reload),
           itemBuilder: (ctx, a, reload) => RecordCard(
             code: txt(a['adjustment_number']),
             title: txt(a['location_name']),
             trailing: pill(_adjLabel[a['status']] ?? humanize(a['status']), _adjColor[a['status']] ?? cGrey),
             meta: [
               ('Date', fmtDate(a['adjustment_date'])),
-              ('Approver', txt(a['approved_by_name'])),
+              if (a['approved_by_name'] != null) ('Approver', txt(a['approved_by_name'])),
               ('Items', '${jsonList(a['items']).length}'),
             ],
             onTap: () => openThen(ctx, AdjustmentDetailScreen(adjustmentId: toInt(a['id'])!), reload),
           ),
-        ),
       );
 }
 
 class _AdjLine {
+  // type / category only narrow the item list (Item Master values); they are not saved on the line.
+  String? type;
+  String? category;
   int? itemId;
   final qty = TextEditingController();
   final remarks = TextEditingController();
+}
+
+/// Approvers of a stock adjustment / a physical count's differences: active users holding
+/// Store › Adjustments › Approve (the server leaves the caller out and checks it again on save).
+Future<List<Json>> adjustmentApprovers() async => (await Api.list('/store/stock-adjustments/approvers')).rows;
+
+class AdjApproverSelect extends StatefulWidget {
+  const AdjApproverSelect({super.key, required this.value, required this.onChanged, this.label = 'Approver'});
+  final int? value;
+  final ValueChanged<int?> onChanged;
+  final String label;
+
+  @override
+  State<AdjApproverSelect> createState() => _AdjApproverSelectState();
+}
+
+class _AdjApproverSelectState extends State<AdjApproverSelect> {
+  List<Json>? _rows;
+
+  @override
+  void initState() {
+    super.initState();
+    adjustmentApprovers().then((r) {
+      if (mounted) setState(() => _rows = r);
+    }, onError: (Object e) {
+      if (mounted) {
+        setState(() => _rows = const []);
+        showMessage(context, "Couldn't load the approver list", ApiClient.describe(e), danger: true);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        AppSelect<int>(
+          label: widget.label,
+          required: true,
+          value: widget.value,
+          options: [
+            for (final u in _rows ?? const <Json>[])
+              if (toInt(u['id']) != null && toInt(u['id']) != Perm.userId)
+                Option(toInt(u['id'])!, txt(u['name']), subtitle: u['email']?.toString()),
+          ],
+          onChanged: (o) => widget.onChanged(o?.value),
+        ),
+        if (_rows != null && _rows!.isEmpty) ...[
+          const SizedBox(height: 4),
+          const Hint(
+              'Nobody else holds Store › Adjustments › Approve yet — ask an admin to tick it on a role in Organization › Role & Permissions.',
+              color: Color(0xFFB45309)),
+        ],
+      ]);
+}
+
+/// Technical details the Item Master holds, shown read-only so the counter checks it is the right part.
+String _technical(Json? it) {
+  if (it == null) return '';
+  final parts = [
+    ('Specification', it['specification']),
+    ('Material grade', it['material_grade']),
+    ('Make', it['make']),
+    ('Model', it['model']),
+    ('Part no.', it['part_number']),
+    ('Mfr part no.', it['manufacturer_part_number']),
+    ('UOM', it['uom']),
+    ('Description', it['description']),
+  ].where((p) => p.$2 != null && '${p.$2}'.trim().isNotEmpty).map((p) => '${p.$1}: ${p.$2}');
+  return parts.isEmpty ? 'None in Item Master' : parts.join(' | ');
 }
 
 Future<Json?> openAdjustmentForm(BuildContext context) async {
@@ -98,6 +177,16 @@ Future<Json?> openAdjustmentForm(BuildContext context) async {
   final lines = <_AdjLine>[_AdjLine()];
   StockSnapshot? stock;
   Json? saved;
+  List<Json> allItems = const [];
+  try {
+    allItems = await StoreData.items();
+  } catch (_) {}
+  if (!context.mounted) return null;
+  final types = {for (final i in allItems) if (i['item_type'] != null) '${i['item_type']}'}.toList()..sort();
+  List<String> categoriesFor(String? type) =>
+      {for (final i in allItems) if (i['category'] != null && (type == null || i['item_type'] == type)) '${i['category']}'}
+          .toList()
+        ..sort();
   final ok = await showFormSheet(
     context,
     title: 'New Stock Adjustment',
@@ -117,12 +206,12 @@ Future<Json?> openAdjustmentForm(BuildContext context) async {
           });
           if (loc != null) {
             StockSnapshot.load(loc!).then((s) => setS(() => stock = s), onError: (Object e) {
-              if (ctx.mounted) showSnack(ctx, "Couldn't load stock balances for this store: ${ApiClient.describe(e)}", error: true);
+              if (ctx.mounted) showMessage(ctx, "Couldn't load stock balances for this store", ApiClient.describe(e), danger: true);
             });
           }
         },
       ),
-      UserSelect(label: 'Approver', value: approver, onChanged: (v) => setS(() => approver = v)),
+      AdjApproverSelect(value: approver, onChanged: (v) => setS(() => approver = v)),
       const Hint("You can't approve your own adjustment, so you're left out of the list."),
       AppTextField(label: 'Reason', controller: reason),
       AppTextField(label: 'Remarks', controller: remarks, maxLines: 3),
@@ -139,7 +228,50 @@ Future<Json?> openAdjustmentForm(BuildContext context) async {
             title: 'Line ${i + 1}',
             onRemove: lines.length == 1 ? null : () => setS(() => lines.remove(l)),
             children: [
-              ItemSelect(value: l.itemId, enabled: loc != null, onChanged: (it) => setS(() => l.itemId = toInt(it?['id']))),
+              AppSelect<String>(
+                label: 'Type',
+                enabled: loc != null,
+                value: l.type ?? StoreData.itemById[l.itemId]?['item_type']?.toString(),
+                options: [for (final t in types) Option(t, humanize(t))],
+                onChanged: (o) => setS(() {
+                  l.type = o?.value;
+                  l.category = null;
+                  l.itemId = null;
+                }),
+              ),
+              AppSelect<String>(
+                label: 'Category',
+                enabled: loc != null,
+                value: l.category ?? StoreData.itemById[l.itemId]?['category']?.toString(),
+                options: [
+                  for (final c in categoriesFor(l.type ?? StoreData.itemById[l.itemId]?['item_type']?.toString()))
+                    Option(c, c)
+                ],
+                onChanged: (o) => setS(() {
+                  l.type ??= StoreData.itemById[l.itemId]?['item_type']?.toString();
+                  l.category = o?.value;
+                  l.itemId = null;
+                }),
+              ),
+              ItemSelect(
+                  value: l.itemId,
+                  enabled: loc != null,
+                  where: (x) =>
+                      (l.type == null || x['item_type'] == l.type) && (l.category == null || x['category'] == l.category),
+                  onChanged: (it) => setS(() {
+                        l.itemId = toInt(it?['id']);
+                        if (it != null) {
+                          l.type = it['item_type']?.toString();
+                          l.category = it['category']?.toString();
+                        }
+                      })),
+              if (l.itemId != null)
+                AppTextField(
+                    key: ValueKey('tech-${l.itemId}'),
+                    label: 'Technical Details',
+                    initialValue: _technical(StoreData.itemById[l.itemId]),
+                    enabled: false,
+                    maxLines: 3),
               Row(children: [
                 Expanded(child: MiniFact('Existing Qty', existing == null ? '—' : fmtQ(existing))),
                 Expanded(
@@ -208,10 +340,8 @@ class _AdjustmentDetailScreenState extends State<AdjustmentDetailScreen> {
           final isCreator = a['created_by_id'] == Perm.userId;
           final canDecide = pending && !isCreator && (a['approved_by_id'] == Perm.userId || Perm.isAdmin);
           final items = jsonList(a['items']);
-          return SubPage(
-            title: txt(a['adjustment_number']),
-            bottom: canDecide
-                ? actionBar([
+          final acts = canDecide
+                ? [
                     if (can('adjustments', 'reject'))
                       secondaryAction('Reject', () async {
                         final reason = await promptDialog(ctx,
@@ -233,12 +363,16 @@ class _AdjustmentDetailScreenState extends State<AdjustmentDetailScreen> {
                         final done = await runAction(ctx, () => Api.post('/store/stock-adjustments/${a['id']}/approve'));
                         if (done) setState(() => _v++);
                       }),
-                  ])
-                : null,
+                  ]
+                : null;
+          return SubPage(
+            title: txt(a['adjustment_number']),
+            actions: detailActions(ctx, acts),
+            bottom: phoneActionBar(ctx, acts),
             body: detailList([
               if (pending)
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                  padding: const EdgeInsets.only(bottom: 12),
                   child: InfoNote(
                       canDecide
                           ? "This adjustment has not changed stock yet. Approving posts each line's difference to stock."
@@ -268,6 +402,7 @@ class _AdjustmentDetailScreenState extends State<AdjustmentDetailScreen> {
                   () {
                     final d = numOr0(l['difference']);
                     return LineTile(
+                      onTap: itemPath(l['item_id']) == null ? null : () => openRecordLink(context, itemPath(l['item_id'])!),
                       title: '${txt(l['item_code'])} — ${txt(l['item_name'])}',
                       facts: [
                         MiniFact('Qty at Count', fmtQ(l['existing_quantity'], l['uom'])),
@@ -325,7 +460,7 @@ class _ReorderTabState extends State<ReorderTab> {
               subtitle:
                   "Items whose projected stock — available plus what is already on order (open requisitions and POs) — is at or below their reorder level. Levels come from the item's plant data (per plant, that plant's stores) or, without plant data, from the Item Master."),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            padding: const EdgeInsets.only(bottom: 8),
             child: Row(children: [
               Expanded(child: Hint('${fmtQ(_due)} due for reorder${_dueOnly ? ' · only items due are shown' : ''}')),
               FilterButton(
@@ -361,6 +496,35 @@ class _ReorderTabState extends State<ReorderTab> {
             ]),
           ),
         ]),
+        columns: webNarrow(context)
+            ? null
+            : [
+                WebColumn<Json>('Item', cell: (r) => '${txt(r['item_code'])} — ${txt(r['item_name'])}', flex: 2, minWidth: 220, link: true),
+                WebColumn<Json>('Plant', cell: (r) => r['plant_name'] ?? 'All plants', width: 130),
+                WebColumn<Json>('UOM', cell: (r) => r['uom'] ?? '', width: 70),
+                WebColumn<Json>('Available',
+                    cell: (r) => '${fmtQ(r['available'])}${numOr0(r['reserved']) > 0 ? ' (${fmtQ(r['reserved'])} reserved)' : ''}',
+                    width: 130,
+                    numeric: true),
+                WebColumn<Json>('On order', cell: (r) {
+                  final docs = r['on_order_docs'] is List ? (r['on_order_docs'] as List) : const [];
+                  return '${fmtQ(r['on_order'])}${docs.isNotEmpty ? ' · ${docs.join(', ')}' : ''}';
+                }, width: 160),
+                WebColumn<Json>('Projected',
+                    cell: (r) => Text(fmtQ(r['projected']),
+                        style: TextStyle(fontWeight: FontWeight.w700, color: r['due'] == true ? cRed : Brand.body)),
+                    width: 110,
+                    numeric: true),
+                WebColumn<Json>('Reorder level', cell: (r) => fmtQ(r['reorder_level']), width: 120, numeric: true),
+                WebColumn<Json>('Min / Max', cell: (r) => '${fmtQ(r['minimum_stock'])} / ${fmtQ(r['maximum_stock'])}', width: 120),
+                WebColumn<Json>('Lead time',
+                    cell: (r) => r['lead_time_days'] != null ? '${r['lead_time_days']} day${r['lead_time_days'] == 1 ? '' : 's'}' : '',
+                    width: 100),
+                WebColumn<Json>('Order qty', cell: (r) => r['due'] == true ? fmtQ(r['suggested_qty']) : '', width: 100, numeric: true),
+              ],
+        onRowTap: (r, reload) {
+          if (itemPath(r['item_id']) != null) openRecordLink(context, itemPath(r['item_id'])!);
+        },
         itemBuilder: (ctx, r, reload) {
           final docs = r['on_order_docs'] is List ? (r['on_order_docs'] as List) : const [];
           return RecordCard(
@@ -375,9 +539,11 @@ class _ReorderTabState extends State<ReorderTab> {
               ('Projected', fmtQ(r['projected'])),
               ('Reorder level', fmtQ(r['reorder_level'])),
               ('Min / Max', '${fmtQ(r['minimum_stock'])} / ${fmtQ(r['maximum_stock'])}'),
-              ('Lead time', r['lead_time_days'] != null ? '${r['lead_time_days']} day${r['lead_time_days'] == 1 ? '' : 's'}' : '—'),
+              if (r['lead_time_days'] != null)
+                ('Lead time', '${r['lead_time_days']} day${r['lead_time_days'] == 1 ? '' : 's'}'),
               if (r['due'] == true) ('Order qty', fmtQ(r['suggested_qty'])),
             ],
+            onTap: itemPath(r['item_id']) == null ? null : () => openRecordLink(ctx, itemPath(r['item_id'])!),
           );
         },
       );
@@ -445,15 +611,28 @@ class _PhysicalCountTabState extends State<PhysicalCountTab> {
   @override
   Widget build(BuildContext context) {
     final canCreate = canFeature('adjustments', 'cycle_count', 'create');
-    return Scaffold(
-      floatingActionButton: canCreate ? CreateFab(label: 'Start Count', onPressed: _start) : null,
-      body: ApiListView(
+    return ApiListView(
         key: _list,
         load: (page, s) => Api.list('/store/physical-counts'),
         emptyText: 'No physical counts yet${canCreate ? ' — use + Start Count to count a store against the books.' : '.'}',
-        header: const StorePageHeader('Physical Count',
+        header: StorePageHeader('Physical Count',
             subtitle:
-                'Count what is on the shelf against the books. Counted items are frozen at that store while counting; differences go to a Store Manager for approval before stock changes.'),
+                'Count what is on the shelf against the books. Counted items are frozen at that store while counting; differences go to an approver (Store › Adjustments › Approve) before stock changes.',
+            actions: [if (canCreate) HeaderButton('+ Start Count', onPressed: _start)]),
+        columns: webNarrow(context)
+            ? null
+            : [
+                WebColumn<Json>('Count #', cell: (c) => txt(c['count_number']), width: 130, link: true, sortKey: 'count_number'),
+                WebColumn<Json>('Store', cell: (c) => txt(c['location_name']), width: 160),
+                WebColumn<Json>('Scope', cell: (c) => c['scope'] ?? 'All stocked items', flex: 1, minWidth: 160),
+                WebColumn<Json>('Date', cell: (c) => fmtDate(c['count_date']), width: 110),
+                WebColumn<Json>('Lines', cell: (c) => '${fmtQ(c['lines_counted'])} / ${fmtQ(c['lines_total'])} counted', width: 150),
+                WebColumn<Json>('Status',
+                    cell: (c) => pill(_countLabel[c['status']] ?? humanize(c['status']), _countColor[c['status']] ?? cGrey),
+                    width: 170),
+                WebColumn<Json>('Adjustment', cell: (c) => c['adjustment_number'] ?? '', width: 130),
+              ],
+        onRowTap: (c, reload) => openThen(context, PhysicalCountScreen(countId: toInt(c['id'])!), reload),
         itemBuilder: (ctx, c, reload) => RecordCard(
           code: txt(c['count_number']),
           title: txt(c['location_name']),
@@ -462,11 +641,10 @@ class _PhysicalCountTabState extends State<PhysicalCountTab> {
           meta: [
             ('Date', fmtDate(c['count_date'])),
             ('Lines', '${fmtQ(c['lines_counted'])} / ${fmtQ(c['lines_total'])} counted'),
-            ('Adjustment', txt(c['adjustment_number'])),
+            if (c['adjustment_number'] != null) ('Adjustment', txt(c['adjustment_number'])),
           ],
           onTap: () => openThen(ctx, PhysicalCountScreen(countId: toInt(c['id'])!), reload),
         ),
-      ),
     );
   }
 }
@@ -520,7 +698,7 @@ class _PhysicalCountScreenState extends State<PhysicalCountScreen> {
       if (r is Map) _apply(jsonMap(r));
       if (done != null && mounted) showSnack(context, done);
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) showMessage(context, 'Could not save the count', ApiClient.describe(e), danger: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -549,10 +727,8 @@ class _PhysicalCountScreenState extends State<PhysicalCountScreen> {
     final editable = counting && canEdit;
     final items = jsonList(c['items']);
     final changed = _changed;
-    return SubPage(
-      title: txt(c['count_number']),
-      bottom: counting && (canEdit || canSubmit || canCancel)
-          ? actionBar([
+    final acts = counting && (canEdit || canSubmit || canCancel)
+          ? [
               if (canCancel)
                 secondaryAction('Cancel count', _busy
                     ? null
@@ -572,7 +748,8 @@ class _PhysicalCountScreenState extends State<PhysicalCountScreen> {
                     : () {
                         final bad = changed.where((l) => (parseNum(_entries[toInt(l['id'])]!.$1.text) ?? -1) < 0).toList();
                         if (bad.isNotEmpty) {
-                          showSnack(context, "'${txt(bad.first['item_name'])}': enter a quantity of 0 or more.", error: true);
+                          showMessage(context, 'Counts not saved',
+                              "'${txt(bad.first['item_name'])}': enter a quantity of 0 or more.", danger: true);
                           return;
                         }
                         _run(
@@ -593,16 +770,22 @@ class _PhysicalCountScreenState extends State<PhysicalCountScreen> {
                     ? null
                     : () {
                         if (changed.isNotEmpty) {
-                          showSnack(context, 'Save the counts you entered first.', error: true);
+                          showMessage(context, 'Count not submitted',
+                              'You have counts that are not saved yet. Use Save counts first, then submit.',
+                              danger: true);
                           return;
                         }
                         _run(
                             () => Api.post('/store/physical-counts/${c['id']}/submit',
                                 data: {'approver_id': _approver ?? 0, 'reason': blankToNull(_reason.text)}),
-                            'Count submitted. If there were differences, the Store Manager approves them before stock changes.');
+                            'Count submitted. If there were differences, the approver you picked approves them before stock changes.');
                       }),
-            ])
-          : null,
+            ]
+          : null;
+    return SubPage(
+      title: txt(c['count_number']),
+      actions: detailActions(context, acts),
+      bottom: phoneActionBar(context, acts),
       body: RefreshIndicator(
         onRefresh: _load,
         child: detailList([
@@ -647,15 +830,18 @@ class _PhysicalCountScreenState extends State<PhysicalCountScreen> {
                   facts: [
                     MiniFact('Book', l['book_quantity'] != null ? fmtQ(l['book_quantity']) : 'hidden'),
                     if (!editable) MiniFact('Counted', fmtQ(l['counted_quantity'])),
-                    MiniFact('First count', (toInt(l['count_rounds']) ?? 0) > 1 ? fmtQ(l['first_counted_quantity']) : '—'),
-                    MiniFact('Difference', d == null ? '—' : (d > 0 ? '+${fmtQ(d)}' : fmtQ(d)),
-                        bold: true, color: d == null || d == 0 ? Brand.muted : (d > 0 ? cGreen : cRed)),
+                    if ((toInt(l['count_rounds']) ?? 0) > 1) MiniFact('First count', fmtQ(l['first_counted_quantity'])),
+                    if (d != null)
+                      MiniFact('Difference', d > 0 ? '+${fmtQ(d)}' : fmtQ(d),
+                          bold: true, color: d == 0 ? Brand.muted : (d > 0 ? cGreen : cRed)),
                     if (!editable && l['remarks'] != null) MiniFact('Remarks', txt(l['remarks'])),
                   ],
                   extra: editable && e != null
                       ? Padding(
                           padding: const EdgeInsets.only(top: 8),
-                          child: Row(children: [
+                          child: ConstrainedBox(
+                           constraints: const BoxConstraints(maxWidth: 560),
+                           child: Row(children: [
                             Expanded(
                                 child: AppTextField(
                                     label: 'Counted', controller: e.$1, keyboardType: AppTextField.number, onChanged: (_) => setState(() {}))),
@@ -665,15 +851,18 @@ class _PhysicalCountScreenState extends State<PhysicalCountScreen> {
                                 child: AppTextField(
                                     label: 'Remarks', controller: e.$2, hint: 'e.g. 2 pcs damaged', onChanged: (_) => setState(() {}))),
                           ]),
+                          ),
                         )
                       : null,
                 );
               }(),
             if (editable) ...[
               const SizedBox(height: 10),
-              Row(children: [
-                Expanded(
-                  child: ItemSelect(
+              Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                Flexible(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 520),
+                    child: ItemSelect(
                     label: 'Found something not on the list? Add item…',
                     required: false,
                     activeOnly: true,
@@ -681,11 +870,13 @@ class _PhysicalCountScreenState extends State<PhysicalCountScreen> {
                     value: _addItem,
                     onChanged: (it) => setState(() => _addItem = toInt(it?['id'])),
                   ),
+                  ),
                 ),
                 const SizedBox(width: 8),
-                IconButton.filledTonal(
+                WebButton(
+                  'Add',
+                  plus: true,
                   tooltip: 'Add to count',
-                  icon: const Icon(Icons.add_rounded),
                   onPressed: _addItem == null || _busy
                       ? null
                       : () {
@@ -700,17 +891,23 @@ class _PhysicalCountScreenState extends State<PhysicalCountScreen> {
           if (counting && canSubmit)
             DetailSection('Submit Count', children: [
               const Hint(
-                  'Every line must be counted. Differences become one Stock Adjustment that a Store Manager (not you) approves; stock changes only on approval. With no difference the count closes at once.'),
+                  'Every line must be counted. Differences become one Stock Adjustment that someone holding Store › Adjustments › Approve (not you) approves; stock changes only on approval. With no difference the count closes at once.'),
               const SizedBox(height: 10),
-              UserSelect(
-                  label: 'Store Manager to approve differences',
-                  required: false,
-                  value: _approver,
-                  onChanged: (v) => setState(() => _approver = v)),
-              const SizedBox(height: 10),
-              AppTextField(label: 'Reason', controller: _reason, hint: 'e.g. Year-end physical count'),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 520),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  AdjApproverSelect(
+                      label: 'Approver of the differences',
+                      value: _approver,
+                      onChanged: (v) => setState(() => _approver = v)),
+                  const SizedBox(height: 10),
+                  AppTextField(label: 'Reason', controller: _reason, hint: 'e.g. Year-end physical count'),
+                ]),
+              ),
               const SizedBox(height: 6),
-              const Hint('Save the counts first, then submit with the button below.'),
+              Hint(webNarrow(context)
+                  ? 'Save the counts first, then submit with the button below.'
+                  : 'Save the counts first, then use Submit count at the top.'),
             ]),
         ]),
       ),

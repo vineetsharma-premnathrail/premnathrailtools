@@ -6,10 +6,10 @@ status: Draft
 version: 1.0
 owner: Vineet Sharma (Project Lead)
 audience: Business development users, sales managers, administrators, developers
-last_verified: 2026-11-28
+last_verified: 2026-12-07
 review_cycle: Monthly
-source_commit: ff742397 plus uncommitted working-tree changes
-sources: backend/app/modules/crm/routes/inquiries.py, backend/app/modules/crm/routes/opportunity.py, backend/app/modules/crm/schemas/inquiry.py, backend/app/modules/crm/models/inquiry.py, backend/app/modules/crm/services/opportunity.py, backend/app/modules/crm/services/won.py, backend/app/modules/crm/services/stage_guard.py, backend/app/modules/crm/services/cascade.py, backend/app/modules/crm/access.py, backend/app/core/features/crm.py, backend/app/core/data_scope.py, frontend/src/app/dashboard/crm/inquiries/, frontend/src/components/crm/InquiryForm.tsx, frontend/src/components/crm/InquiryDetailPanel.tsx, frontend/src/components/crm/LostReasonDialog.tsx, frontend/src/components/crm/constants.ts, frontend/src/components/crm/changeRights.ts
+source_commit: 3cdd5ead plus uncommitted working-tree changes
+sources: backend/app/modules/crm/routes/inquiries.py, backend/app/modules/crm/routes/opportunity.py, backend/app/modules/crm/schemas/inquiry.py, backend/app/modules/crm/models/inquiry.py, backend/app/modules/crm/services/opportunity.py, backend/app/modules/crm/services/won.py, backend/app/modules/crm/services/stage_guard.py, backend/app/modules/crm/services/cascade.py, backend/app/modules/crm/access.py, backend/app/core/features/crm.py, backend/app/core/data_scope.py, frontend/src/app/dashboard/crm/inquiries/, frontend/src/components/crm/InquiryForm.tsx, frontend/src/components/crm/InquiryDetailPanel.tsx, frontend/src/components/crm/LostReasonDialog.tsx, frontend/src/components/crm/constants.ts, frontend/src/components/crm/changeRights.ts, backend/app/modules/crm/routes/documents.py, backend/app/modules/rnd/routes/requirement_work.py, frontend/src/components/crm/CrmDocumentFolder.tsx
 ---
 
 # CRM - Inquiries
@@ -91,6 +91,7 @@ The form carries values for Sales Engineer, Expected Value, Win Probability and 
 | Sent note | "Sent as <R&D revision code> on <date-time>"; "Previously sent as" when the inquiry was edited after the send | `frontend/src/components/crm/InquiryDetailPanel.tsx:288` |
 | R&D card and banner | The R&D intake card, and a purple "R&D is waiting for your response" banner with "Reply to R&D" when R&D asked a question. See [requirement-and-rnd-handoff.md](requirement-and-rnd-handoff.md) | `frontend/src/components/crm/InquiryDetailPanel.tsx:307`, `frontend/src/components/crm/InquiryDetailPanel.tsx:308` |
 | Tabs | Info, Documents, Technical Offers, Quotations, Follow Ups, Timeline. Each tab other than Info needs its feature view tick and the role visibility toggle | `frontend/src/components/crm/InquiryDetailPanel.tsx:51`, `frontend/src/components/crm/InquiryDetailPanel.tsx:65` |
+| Documents tab and R&D file sharing | The tab has two folders, "Client Documents" and "Internal Documents". Internal Documents also lists R&D's reply files (category "R&D Response") and every file R&D shared with BD one click (category "Shared by R&D"). Once the inquiry was sent to R&D (`technical_offer_sent_at` set), each BD file that R&D does not yet have shows a button "Share with R&D" (tooltip "Give this file to R&D — it shows in the requirement's Documents tab"); a file already shared shows the label "With R&D". The buttons need the Create tick on the Documents feature and the Edit scope over the inquiry. Server rules and messages are in section 8a. The upload and the other document mechanics are in [document-library.md](document-library.md) | `frontend/src/components/crm/InquiryDetailPanel.tsx:360`, `frontend/src/components/crm/InquiryDetailPanel.tsx:1492`, `frontend/src/components/crm/InquiryDetailPanel.tsx:1501`, `frontend/src/components/crm/InquiryDetailPanel.tsx:1502`, `frontend/src/components/crm/CrmDocumentFolder.tsx:126`, `frontend/src/components/crm/CrmDocumentFolder.tsx:191` |
 | Tab links | `?tab=quotations` opens Quotations, `?tab=technical-offers` opens Technical Offers; an older `?tab=discussion` lands on Info | `frontend/src/components/crm/InquiryDetailPanel.tsx:46` |
 | Revision selector | On the Info tab, a counter and selector list the revisions of the requirement text; a selected revision shows "What changed in this revision" and marks changed fields | `frontend/src/components/crm/InquiryDetailPanel.tsx:325`, `frontend/src/components/crm/InquiryDetailPanel.tsx:434` |
 
@@ -351,6 +352,20 @@ The list search matches the start of a word in product, BD owner, sales engineer
 
 The form has no Sales Engineer input (section 2.2), so the Sales Engineer can be set only through the API or an import today. The owners matter for the data scope: a user whose scope is "Own + assigned" sees inquiries where they are creator, BD owner, sales engineer or follow-up assignee (section 9).
 
+### 8a. Sharing files with R&D and from R&D
+
+`POST /crm/documents/{id}/share-with-rnd` marks one inquiry or tender file as shared with R&D (`shared_via_tor` set), so that it appears in the R&D requirement under "From the business team". It is open at any time after the record was sent to R&D, before or after R&D responds, and needs no new send (`backend/app/modules/crm/routes/documents.py:357`, `backend/app/modules/crm/routes/documents.py:385`). The route needs the app `crm`, the Create tick on the feature Documents of Inquiries & Tenders, and the record inside the user's data scope (`backend/app/modules/crm/routes/documents.py:377`, `backend/app/modules/crm/routes/documents.py:378`). It writes an audit entry `document_shared_with_rnd` and sends the notice type `crm_file_shared_with_rnd` ("BD shared a file with R&D", title "BD shared a file on <record number>") to the R&D head or heads, not to the sharer (`backend/app/modules/crm/routes/documents.py:387`, `backend/app/modules/crm/routes/documents.py:392`, `backend/app/core/events/direct_rnd_crm_projects.py:165`).
+
+| Case | Message | Source |
+|---|---|---|
+| Document deleted | "This document was deleted — refresh the page." (404) | `backend/app/modules/crm/routes/documents.py:372` |
+| Organization file | "Only inquiry and tender files can be shared with R&D — organization files aren't part of a requirement." (422) | `backend/app/modules/crm/routes/documents.py:374` |
+| File that belongs to R&D | "\"<file>\" is already an R&D file — R&D has it." (409) | `backend/app/modules/crm/routes/documents.py:376` |
+| Record not sent to R&D | "This <inquiry or tender> hasn't been sent to R&D yet. Send it to R&D first (Send to R&D on the record); after that any file can be shared with one click." (409) | `backend/app/modules/crm/routes/documents.py:381` |
+| Already shared | "\"<file>\" is already shared with R&D — refresh the page." (409) | `backend/app/modules/crm/routes/documents.py:384` |
+
+The other direction is on the R&D side: `POST /rnd/requirement-work/documents/{id}/share-with-bd` stores `shared_with_bd_at` and `shared_with_bd_by_id` on the file, which then shows under Internal Documents of the inquiry or tender for everyone who can see the record there; `DELETE` on the same path takes the share back (the sharer or the R&D head). Only R&D-side files (task, requirement, technical offer and R&D response files) can be shared; the notice type `rnd_file_shared_with_bd` ("R&D shared a file with BD") goes to the BD owner and the creator of the record, not to the sharer (`backend/app/modules/rnd/routes/requirement_work.py:506`, `backend/app/modules/rnd/routes/requirement_work.py:520`, `backend/app/modules/rnd/routes/requirement_work.py:525`, `backend/app/modules/rnd/routes/requirement_work.py:532`, `backend/app/modules/rnd/routes/requirement_work.py:545`, `backend/app/core/events/direct_rnd_crm_projects.py:172`, `backend/app/modules/crm/models/document.py:41`). The R&D screen shows the button "Share with BD" (`frontend/src/components/rnd/RequirementDocumentsTab.tsx:203`). Details of the R&D side belong to the R&D documents.
+
 ## 9. Who can do what
 
 ### 9.1 Permissions
@@ -401,6 +416,8 @@ Beyond permissions, each role can hide sections of the form and the page, narrow
 | Inquiry created | Role event `crm.inquiry_received` "New inquiry received" (default channel bell; reaches members with `inquiries_tenders` view who can open the record); the rule `inquiry_create` of CRM settings, which sends only when its switch "Send this notification" is on (the default in code is off). The code also calls the bell helpers for "New Inquiry Raised" and "Inquiry Created" (types `inquiry_created`); these deliver nothing | `backend/app/modules/crm/routes/inquiries.py:260`, `backend/app/modules/crm/routes/inquiries.py:269`, `backend/app/modules/crm/routes/inquiries.py:273`, `backend/app/modules/crm/routes/inquiries.py:277`, `backend/app/core/events/crm.py:19` |
 | Stage changed | Nothing is delivered. The routes call the helpers with the type `inquiry_stage_updated`, which ends in `_updated` and is dropped | `backend/app/modules/crm/routes/inquiries.py:404`, `backend/app/modules/crm/routes/inquiries.py:410` |
 | Deleted | Nothing is delivered (type `inquiry_deleted` ends in `_deleted` and is dropped) | `backend/app/modules/crm/routes/inquiries.py:441`, `backend/app/modules/crm/routes/inquiries.py:446` |
+| File shared with R&D | Direct notice `crm_file_shared_with_rnd` to the R&D head or heads (section 8a) | `backend/app/modules/crm/routes/documents.py:392` |
+| File shared by R&D | Direct notice `rnd_file_shared_with_bd` to the BD owner and the creator (section 8a) | `backend/app/modules/rnd/routes/requirement_work.py:525` |
 
 Why the helpers deliver nothing: `_SUPPRESSED_SUFFIXES` is `_created`, `_updated`, `_deleted`; `broadcast_notification`, `notify_user` and the CRM `broadcast_except` return at once for a type ending in one of them, by the design comment "Record create/update/delete events are not notified at all" (2026-09-30) (`backend/app/utils/notifications.py:88`, `backend/app/utils/notifications.py:91`, `backend/app/utils/notifications.py:182`, `backend/app/utils/notifications.py:207`, `backend/app/modules/crm/services/notify.py:17`). Only the role event and the settings rule are real paths for a new inquiry.
 
@@ -451,7 +468,7 @@ Other limits:
 
 ## 12. Approvals
 
-An inquiry has no approval workflow and registers no approval entity type. Status, stage, win and loss are set directly by users who may change the record. The only approval attached to an inquiry is the quotation approval (BD Head, Director, Partner), described in [quotations.md](quotations.md), and R&D's acceptance of a sent requirement, which is a hand-off gate rather than an approval (see [requirement-and-rnd-handoff.md](requirement-and-rnd-handoff.md)). The generated [approval types](../../03-reference/approval-types.md) list only `crm.quotation` for CRM.
+An inquiry has no approval workflow and registers no approval entity type. Status, stage, win and loss are set directly by users who may change the record. The only approval attached to an inquiry is the quotation approval (BD Head, Senior manager, Director), described in [quotations.md](quotations.md), and R&D's acceptance of a sent requirement, which is a hand-off gate rather than an approval (see [requirement-and-rnd-handoff.md](requirement-and-rnd-handoff.md)). The generated [approval types](../../03-reference/approval-types.md) list only `crm.quotation` for CRM.
 
 ## 13. Links to other modules
 
@@ -487,6 +504,8 @@ These are behaviours that look inconsistent or unused. They are recorded as the 
 14. **The "Under Production" colour entry** belongs to a status no list offers (`frontend/src/components/crm/constants.ts:154`).
 15. **The status-based Edit scope.** The status dropdown on the Info tab needs only the Edit tick and Edit scope; it does not need the `stage` feature although it changes the stage (`backend/app/modules/crm/routes/inquiries.py:347`, `backend/app/modules/crm/routes/inquiries.py:364`).
 16. **A quotation outcome does not move the inquiry.** Sending, approving or accepting a quotation changes only the quotation's own status. Moving the inquiry to "Quotation Sent" or "Closed - Ordered" is a separate manual step (`backend/app/modules/crm/services/quotation_status.py:379`, `backend/app/modules/crm/services/quotation_status.py:389`).
+17. **Share with R&D checks less than the screen.** The button is shown only when the Edit scope covers the record (`changeable`) and the Create tick on Documents is held, but the route checks the Create tick and the View scope only; the upload route also calls `ensure_can_attach` (the Edit scope), the share route does not (`frontend/src/components/crm/InquiryDetailPanel.tsx:360`, `backend/app/modules/crm/routes/documents.py:377`, `backend/app/modules/crm/routes/documents.py:378`, `backend/app/modules/crm/routes/documents.py:133`).
+18. **The document list returns every file of the record.** `GET /crm/documents` filters on the record only; it does not filter on `shared_with_bd_at` or on the R&D sub-module values. The Internal Documents folder hides R&D files that were not shared, in the browser only (`backend/app/modules/crm/routes/documents.py:101`, `backend/app/modules/crm/routes/documents.py:107`, `frontend/src/components/crm/InquiryDetailPanel.tsx:1492`).
 
 ## 15. Not built or switched off
 

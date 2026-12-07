@@ -87,7 +87,7 @@ class FinanceModuleHome extends StatelessWidget {
           ),
           ModuleTab(
             label: 'GST',
-            icon: Icons.percent_rounded,
+            icon: Icons.receipt_long_outlined,
             visible: _any(const ['gst']),
             builder: (_) => const FinGstPage(),
           ),
@@ -111,7 +111,7 @@ class FinanceModuleHome extends StatelessWidget {
           ),
           ModuleTab(
             label: 'Currencies & FX',
-            icon: Icons.percent_rounded,
+            icon: Icons.currency_exchange_rounded,
             visible: _any(const ['currencies']),
             builder: (_) => const FinCurrenciesPage(),
           ),
@@ -123,13 +123,13 @@ class FinanceModuleHome extends StatelessWidget {
           ),
           ModuleTab(
             label: 'Controlling',
-            icon: Icons.percent_rounded,
+            icon: Icons.track_changes_outlined,
             visible: _any(const ['co_planning', 'activity_rates', 'allocations', 'overhead']),
             builder: (_) => const FinControllingPage(),
           ),
           ModuleTab(
             label: 'Costing & Profitability',
-            icon: Icons.bar_chart_rounded,
+            icon: Icons.pie_chart_outline_rounded,
             visible: _any(const ['product_costing', 'profit_centers', 'profitability']),
             builder: (_) => const FinCostingPage(),
           ),

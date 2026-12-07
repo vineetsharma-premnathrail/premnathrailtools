@@ -1,9 +1,9 @@
 # API reference: rnd
 
-> **GENERATED FILE. Do not edit by hand.** Source: FastAPI route table (`app.main.app.routes`). Generated on 2026-11-28 from commit ff742397 plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: FastAPI route table (`app.main.app.routes`). Generated on 2026-12-07 from commit 3cdd5ead plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
-120 operations. **Access** shows the permission guards found on the route (module, tab, action taken from the guard); `login` means any signed-in user; `none declared` means the guard sits inside the handler.
+126 operations. **Access** shows the permission guards found on the route (module, tab, action taken from the guard); `login` means any signed-in user; `none declared` means the guard sits inside the handler.
 
 | Method | Path | Handler | Summary | Access | Request body | Response |
 |---|---|---|---|---|---|---|
@@ -13,6 +13,7 @@
 | DELETE | `/api/v1/rnd/documents/{document_id}` | `delete_document` |  | require_app_access(app_name=rnd); login |  |  |
 | GET | `/api/v1/rnd/documents/{document_id}/content` | `get_document_content` | Raw bytes for in-app viewing via the app-only Graph token — never the | require_app_access(app_name=rnd); login |  |  |
 | GET | `/api/v1/rnd/documents/{document_id}/preview` | `preview_document` | Short-lived Microsoft-viewer link for the in-portal viewer (Word, Excel, PowerPoint, ...), | require_app_access(app_name=rnd); login |  |  |
+| POST | `/api/v1/rnd/documents/{document_id}/replace` | `replace_document` | Swap the file of a document (e.g. a task's drawing after a correction): | require_app_access(app_name=rnd); login | UploadFile | RndDocumentResponse |
 | GET | `/api/v1/rnd/history/admin/list` | `admin_list_history` | Admin-only: list all users' history, optionally filtered by user_id or tool_name. | require_app_access(app_name=rnd); login; require_admin |  |  |
 | GET | `/api/v1/rnd/history/admin/users` | `admin_list_users_with_history` | Admin-only: list all users who have at least one saved calculation. | require_app_access(app_name=rnd); login; require_admin |  |  |
 | DELETE | `/api/v1/rnd/history/delete/{calc_id}` | `delete_history` |  | require_app_access(app_name=rnd); login |  |  |
@@ -34,7 +35,7 @@
 | PATCH | `/api/v1/rnd/project-tasks/{task_id}` | `edit_task` | The task's creator (or a lead / admin) changes what, who or when — only while it is open. | require_app_access(app_name=rnd); login; _task_screen_access | TaskEditPayload |  |
 | POST | `/api/v1/rnd/project-tasks/{task_id}/approvals` | `request_approval` | Assignee asks whoever created the task (or a lead) to approve something task-related. | require_app_access(app_name=rnd); login; _task_screen_access | Union, str |  |
 | POST | `/api/v1/rnd/project-tasks/{task_id}/cancel` | `cancel_task` |  | require_app_access(app_name=rnd); login; _task_screen_access | ReviewPayload |  |
-| POST | `/api/v1/rnd/project-tasks/{task_id}/complete` | `complete_task` | Assignee completes the task themselves (remarks + files; a delay reason when late). | require_app_access(app_name=rnd); login; _task_screen_access | Union, str |  |
+| POST | `/api/v1/rnd/project-tasks/{task_id}/complete` | `complete_task` | The assignee completes the task (remarks + files; a delay reason when late). Whoever revi… | require_app_access(app_name=rnd); login; _task_screen_access | Union, str |  |
 | GET | `/api/v1/rnd/project-tasks/{task_id}/detail` | `project_task_detail` | One project task on its own page (R&D › R&D Tasks › task): the task, its main task | require_app_access(app_name=rnd); login; _task_screen_access |  |  |
 | POST | `/api/v1/rnd/project-tasks/{task_id}/extend` | `extend_task` |  | require_app_access(app_name=rnd); login; _task_screen_access | str |  |
 | POST | `/api/v1/rnd/project-tasks/{task_id}/progress` | `task_progress` | Tick / untick a checklist step or change the work status of an open task — | require_app_access(app_name=rnd); login; _task_screen_access | TaskProgressPayload |  |
@@ -63,12 +64,16 @@
 | GET | `/api/v1/rnd/requirement-work/documents/{document_id}/content` | `document_content` |  | _require_requirement_side; login |  |  |
 | GET | `/api/v1/rnd/requirement-work/documents/{document_id}/download-url` | `document_download_url` |  | _require_requirement_side; login |  |  |
 | GET | `/api/v1/rnd/requirement-work/documents/{document_id}/preview` | `document_preview` | Short-lived Microsoft-viewer link for the in-portal viewer (Word, Excel, PowerPoint, ...), | _require_requirement_side; login |  |  |
+| DELETE | `/api/v1/rnd/requirement-work/documents/{document_id}/share-with-bd` | `unshare_document_with_bd` | Take a one-click share back (the person who shared it, or the R&D head). Files sent as | _require_requirement_side; login |  |  |
+| POST | `/api/v1/rnd/requirement-work/documents/{document_id}/share-with-bd` | `share_document_with_bd` | One click: list this R&D file under the inquiry's / tender's Internal Documents in CRM, f… | _require_requirement_side; login |  |  |
+| DELETE | `/api/v1/rnd/requirement-work/task-documents/{document_id}` | `delete_task_document` | Remove a file from a task. The SharePoint file is kept (task files may be shared | _require_requirement_side; login |  |  |
+| POST | `/api/v1/rnd/requirement-work/task-documents/{document_id}/replace` | `replace_task_document` | Put a new file in place of a task file: same task, same place in the list. | _require_requirement_side; login | UploadFile |  |
 | GET | `/api/v1/rnd/requirement-work/tasks/mine` | `my_tasks` | Tasks assigned to me across requirements (open + awaiting review by default). | _require_requirement_side; login |  |  |
 | DELETE | `/api/v1/rnd/requirement-work/tasks/{task_id}` | `delete_task` | Remove a cancelled task for good (with its sub-tasks, history, approval requests and file… | _require_requirement_side; login |  |  |
 | PATCH | `/api/v1/rnd/requirement-work/tasks/{task_id}` | `edit_task` | The person who gave the task (or the R&D head) changes what, who or when — only while it … | _require_requirement_side; login | TaskEditPayload |  |
 | POST | `/api/v1/rnd/requirement-work/tasks/{task_id}/approvals` | `request_approval` | Assignee asks the person who gave the task (or the R&D head) to approve something task-re… | _require_requirement_side; login | Union, str |  |
 | POST | `/api/v1/rnd/requirement-work/tasks/{task_id}/cancel` | `cancel_task` |  | _require_requirement_side; login | ReviewPayload |  |
-| POST | `/api/v1/rnd/requirement-work/tasks/{task_id}/complete` | `complete_task` | Assignee completes the task themselves (remarks + files; a delay reason when late). | _require_requirement_side; login | Union, str |  |
+| POST | `/api/v1/rnd/requirement-work/tasks/{task_id}/complete` | `complete_task` | The assignee completes the task (remarks + files; a delay reason when late). The person w… | _require_requirement_side; login | Union, str |  |
 | GET | `/api/v1/rnd/requirement-work/tasks/{task_id}/detail` | `task_detail` | One requirement task on its own page (R&D › R&D Tasks › task): the task, its | _require_requirement_side; login |  |  |
 | POST | `/api/v1/rnd/requirement-work/tasks/{task_id}/extend` | `extend_task` | Assignee: why it isn't done, and the new completion date (= new due date). | _require_requirement_side; login | str |  |
 | POST | `/api/v1/rnd/requirement-work/tasks/{task_id}/progress` | `task_progress` | Tick / untick a checklist step, change the work status or enter the progress | _require_requirement_side; login | TaskProgressPayload |  |
@@ -107,6 +112,7 @@
 | GET | `/api/v1/rnd/tasks/assignees` | `assignees` | Who the chosen requirement / project can give the task to (after the role's "Assign to" r… | require_app_access(app_name=rnd); login; require_tab_access(module=rnd, subtab=tasks) |  |  |
 | GET | `/api/v1/rnd/tasks/filter-options` | `filter_options` | Values for the Filters popup — only from tasks the user may see. | require_app_access(app_name=rnd); login; require_tab_access(module=rnd, subtab=tasks) |  |  |
 | GET | `/api/v1/rnd/tasks/pm-project-options` | `pm_project_options` | Every All Projects entry the user may give R&D tasks on (the Project picker of Create Tas… | require_app_access(app_name=rnd); login; require_tab_access(module=rnd, subtab=tasks) |  |  |
+| GET | `/api/v1/rnd/tasks/pm-project-options/empty-reason` | `pm_project_options_empty_reason` | Why the Project picker of Create Task is empty, so the form states the real reason: | require_app_access(app_name=rnd); login; require_tab_access(module=rnd, subtab=tasks) |  |  |
 | GET | `/api/v1/rnd/tasks/project-options` | `project_options` | Prototype / Research projects the user may give tasks on: a lead of the project, an admin, | require_app_access(app_name=rnd); login; require_tab_access(module=rnd, subtab=tasks) |  |  |
 | GET | `/api/v1/rnd/tasks/requirement-options` | `requirement_options` | Requirements the user can open whose latest revision is accepted (the Requirement picker … | require_app_access(app_name=rnd); login; require_tab_access(module=rnd, subtab=tasks) |  |  |
 | POST | `/api/v1/rnd/tools/braking/braking_calculate` | `calculate_braking` | Calculate braking performance | require_app_access(app_name=rnd); login; require_tab_access(module=rnd, subtab=braking) | BrakingInput |  |

@@ -1,9 +1,9 @@
 # Notification events
 
-> **GENERATED FILE. Do not edit by hand.** Source: `app/core/notification_events.py`. Generated on 2026-11-28 from commit ff742397 plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: `app/core/notification_events.py`. Generated on 2026-12-07 from commit 3cdd5ead plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
-450 role-routed events and 265 direct types.
+457 role-routed events and 275 direct types.
 
 Channels: Portal bell, Email, Microsoft Teams. Role > Notifications decides who gets what; defaults below apply until customised.
 
@@ -55,6 +55,7 @@ Channels: Portal bell, Email, Microsoft Teams. Role > Notifications decides who 
 | `direct:activity_followup_overdue` | Follow-up overdue | an open follow-up is past its due date | `` | reminder | bell, teams |
 | `direct:crm_library_share` | Knowledge Hub file shared with you | someone shares a Knowledge Hub file with you | `` | info | bell |
 | `direct:crm_tender_deadline` | Tender closing soon | a tender is a few days from its closing or submission date | `` | reminder | bell, teams |
+| `direct:rnd_file_shared_with_bd` | R&D shared a file with BD | someone in R&D shares a requirement file with the BD team with one click | `` | info | bell |
 | `direct:rnd_request_closed` | R&D closed your request | R&D closes a Technical Offer Request without a response | `` | info | bell |
 | `direct:rnd_request_details_asked` | R&D needs more details | R&D asks for more details on a requirement you sent — reply to R&D on the record (no re-send needed) | `` | info | bell |
 | `direct:rnd_request_responded` | R&D responded to your request | R&D responds to a Technical Offer Request you sent | `` | info | bell |
@@ -190,9 +191,6 @@ Channels: Portal bell, Email, Microsoft Teams. Role > Notifications decides who 
 |---|---|---|---|---|---|
 | `capa_assigned` | Safety CAPA action assigned | a corrective / preventive action is added to an incident or handed to a new owner | `hr:safety.capa:view` | assignment | bell |
 | `checklist_item_assigned` | Lifecycle checklist item assigned | joining / exit / transfer checklist items go to their owners | `hr:lifecycle.checklist:edit` | assignment | bell |
-| `claim_paid` | Expense claim paid | an expense claim is marked paid (HR) or paid by a Finance payment voucher | `hr:travel:view` | info | bell |
-| `claim_ready_for_payment` | Expense claim approved — ready to pay | an expense claim is approved and waits for payment | `hr:travel.claim_payment:edit` | assignment | bell |
-| `claim_submitted` | Expense claim waiting for approval | an employee submits (or resubmits) an expense claim | `hr:travel:approve` | approval | bell, teams |
 | `direct:hr_approval_pending_reminder` | HR request pending for days | an HR request (leave, claim and similar) has been waiting for a decision for several days | `` | reminder | bell, teams |
 | `direct:hr_approval_rerouted` | Pending requests moved to you | an employee's reporting manager changes and their pending requests move to the new approver | `` | approval | bell, teams |
 | `direct:hr_asset_issued` | Asset issued to you | HR issues a company asset (laptop, phone, tools …) to an employee | `` | info | bell |
@@ -220,7 +218,7 @@ Channels: Portal bell, Email, Microsoft Teams. Role > Notifications decides who 
 | `leave_submitted` | Leave request waiting for approval | an employee (or HR on their behalf) applies for leave | `hr:leave:approve` | approval | bell, teams |
 | `overtime_submitted` | Overtime claim waiting for approval | overtime is claimed by an employee or generated from punches | `hr:approvals:approve` | approval | bell, teams |
 | `period_locked` | Attendance period locked for payroll | a month's attendance is locked for the ADP payroll cut-off | `hr:attendance.periods:view` | info | bell |
-| `period_unlocked` | Attendance period unlocked | a Partner unlocks a locked attendance month (with a reason) | `hr:attendance.periods:view` | info | bell, teams |
+| `period_unlocked` | Attendance period unlocked | a Director unlocks a locked attendance month (with a reason) | `hr:attendance.periods:view` | info | bell, teams |
 | `regularization_submitted` | Attendance correction waiting for approval | an employee asks to regularize a past day's attendance | `hr:approvals:approve` | approval | bell, teams |
 | `safety_incident_reported` | Safety incident reported | a safety incident (injury, near miss, dangerous occurrence …) is reported | `hr:safety:view` | info | bell, teams |
 | `travel_submitted` | Travel request waiting for approval | an employee raises a travel request | `hr:travel:approve` | approval | bell, teams |
@@ -282,6 +280,7 @@ Channels: Portal bell, Email, Microsoft Teams. Role > Notifications decides who 
 | `direct:access_review_reminder` | Access review reminder | an access review still has lines waiting for the reviewer's decision | `` | reminder | bell, teams |
 | `direct:approval` | Approval needed, handed over or escalated | a request in any module waits for your approval, is handed over to you, is escalated or is overdue | `` | approval | bell, teams |
 | `direct:approval_decided` | Your request was approved or rejected | an approver approves or rejects a request you raised (any module) | `` | info | bell |
+| `direct:approval_returned` | Your request was returned for changes | an approver returns a request you raised for changes (any module) - you must change it and submit i… | `` | approval | bell, teams, email |
 | `direct:feedback` | New feedback received | a user sends feedback from the portal | `` | info | bell |
 | `direct:job_failed` | Background job failing | a scheduled background job fails twice in a row | `` | info | bell |
 | `direct:security_org_change` | Security alert: department / plant heads changed | a department head, reporting manager, plant head or manager, or a plant's user assignment is changed | `` | security | bell, teams |
@@ -290,7 +289,7 @@ Channels: Portal bell, Email, Microsoft Teams. Role > Notifications decides who 
 | `direct:security_workflow_change` | Security alert: approval workflow changed | an approval workflow is saved with stages removed, switched off or reset | `` | security | bell, teams |
 | `direct:sod_mitigated` | Conflicting duties accepted | someone accepts a high-risk segregation-of-duties conflict for a user | `` | info | bell |
 | `financial_year_changed` | Financial year added or its status changed | a financial year is added, or its status changes (open / closed) | `organization:info.financial_years:view` | info | bell |
-| `partners_changed` | Partners changed | someone is added to or removed from the company's Partners (the top approval level) | `organization:info.partners:view` | info | bell, teams |
+| `partners_changed` | Directors changed | someone is added to or removed from the company's Directors (the top approval level) | `organization:info.partners:view` | info | bell, teams |
 | `role_changed` | Role permissions changed | a role's permissions, data access or active / everyone flags are changed | `organization:roles:view` | info | bell |
 | `role_members_changed` | Role holders changed | people are given or removed from a role (from the role's Users tab or a user's Roles) | `organization:roles.members:view` | info | bell |
 | `statutory_changed` | Legal / tax details changed | a company registration or tax detail (GSTIN, PAN, TAN, CIN, registrations, tax set-up) is changed | `organization:info.statutory:view` | info | bell |
@@ -301,24 +300,30 @@ Channels: Portal bell, Email, Microsoft Teams. Role > Notifications decides who 
 
 | Event | Label | Trigger | Needs access | Kind | Default channels |
 |---|---|---|---|---|---|
-| `buyer_assigned` | Buyer assigned to a requisition | a buyer is assigned to (or changed on) an approved requisition | `p2p:purchase_requisitions.buyer:view` | assignment | bell |
-| `direct:p2p_ev_pre_po_receipt_recorded` | Material received before PO (buyer) | Store receives material before a purchase order exists and the buyer has to create the PO | `` | assignment | bell, teams |
+| `buyer_assigned` | Purchaser assigned to a requisition | a purchaser is assigned to (or changed on) an approved requisition | `p2p:purchase_requisitions.buyer:view` | assignment | bell |
+| `direct:p2p_ev_pre_po_receipt_recorded` | Material received before PO (purchaser) | Store receives material before a purchase order exists and the purchaser has to create the PO | `` | assignment | bell, teams |
 | `direct:p2p_grn_completed` | Goods received on your requisition | a goods receipt against the requisition's PO is completed | `` | info | bell |
+| `direct:p2p_grn_invoice_for_accounts` | Vendor invoice on a GRN | the store uploads the vendor invoice on a GRN, or a GRN with the invoice on it completes after the … | `` | assignment | bell, teams |
 | `direct:p2p_grn_recorded` | Goods receipt recorded | Store records a goods receipt against the PO (short supply is called out) | `` | info | bell |
-| `direct:p2p_line_buyer_reassigned` | Line moved to another buyer | a requisition line is moved from one buyer to another | `` | info | bell |
+| `direct:p2p_line_buyer_reassigned` | Line moved to another purchaser | a requisition line is moved from one purchaser to another | `` | info | bell |
 | `direct:p2p_line_short_closed` | Requisition line short-closed | a quantity on a requisition line is short-closed and will not be purchased | `` | info | bell |
-| `direct:p2p_po_approval_pending` | Purchase order awaiting final approval | the PO approvers have approved and the purchase order needs one Partner's final approval | `` | approval | bell, teams |
+| `direct:p2p_po_approval_pending` | Purchase order awaiting final approval | the PO approvers have approved and the purchase order needs one Director's final approval | `` | approval | bell, teams |
 | `direct:p2p_po_approved` | Purchase order fully approved | the purchase order has all its approvals and is active | `` | info | bell |
 | `direct:p2p_po_cancelled_after_approval` | Approved PO cancelled (vendor taken back) | an approved RFQ reopen cancels a purchase order that had all its approvals | `` | info | bell |
 | `direct:p2p_po_closed` | PO closed | Accounts closes a PO (any balance not received is written off) | `` | info | bell |
-| `direct:p2p_po_desk_new` | RFQ sent to Accounts - make the PO | a buyer sends an RFQ's selected vendor to Accounts to make and upload the PO | `` | assignment | bell, teams |
+| `direct:p2p_po_delivery_redated` | PO delivery date changed | the purchaser changes the delivery date of an overdue PO on the requisition | `` | info | bell |
+| `direct:p2p_po_desk_new` | RFQ sent to Accounts - make the PO | a purchaser sends an RFQ's selected vendor to Accounts to make and upload the PO | `` | assignment | bell, teams |
 | `direct:p2p_po_desk_po_ready` | PO approved - send it to the store | a PO Accounts uploaded is fully approved and waits for Move to GRN | `` | assignment | bell, teams |
+| `direct:p2p_po_desk_reupload` | PO returned - upload a corrected Tally PO | an approver returns a PO as a PO mistake: the Tally PO itself is wrong and Accounts must upload a c… | `` | assignment | bell, teams |
+| `direct:p2p_po_desk_uploaded` | PO uploaded - add the terms pages | Accounts uploads the Tally PO, or a corrected one after a return; the PO then waits for the purchas… | `` | assignment | bell, email, teams |
 | `direct:p2p_po_discarded` | Draft purchase order discarded | a draft purchase order is discarded and its quantity is open to order again | `` | info | bell |
 | `direct:p2p_po_rejected` | Purchase order rejected | an approver rejects the purchase order (the reason is in the message) | `` | info | bell |
 | `direct:p2p_po_released_to_store` | PO sent to store | Accounts sends an approved PO to the store for goods receipt | `` | info | bell |
 | `direct:p2p_po_returned` | Purchase order returned for changes | an approver returns the purchase order for changes (the reason is in the message) | `` | info | bell |
+| `direct:p2p_po_send_to_vendor` | PO approved - send it to the vendor | a PO you buy gets its final approval: send it to the vendor (Send to vendor on the PO) | `` | assignment | bell, teams, email |
+| `direct:p2p_po_terms_waiting_head` | PO waiting for its terms pages - no purchaser on the RFQ | Accounts uploads a Tally PO and its RFQ has no purchaser on record, so nobody was asked to add the … | `` | assignment | bell, teams |
 | `direct:p2p_request_approved` | Requisition approved | an approver approves the requisition | `` | info | bell |
-| `direct:p2p_request_buyer_assigned` | Assigned as buyer | a requisition is assigned to the buyer | `` | assignment | bell, teams |
+| `direct:p2p_request_buyer_assigned` | Assigned as purchaser | a requisition is assigned to the purchaser | `` | assignment | bell, teams |
 | `direct:p2p_request_cancelled` | Requisition cancelled | someone other than the requester cancels the requisition | `` | info | bell |
 | `direct:p2p_request_closed` | Requisition closed | the requisition is closed or short-closed (the balance will not be supplied) | `` | info | bell |
 | `direct:p2p_request_item_issued_from_stock` | Item issued from store stock | an item on the requisition is issued from existing store stock instead of being purchased | `` | info | bell |
@@ -328,16 +333,16 @@ Channels: Portal bell, Email, Microsoft Teams. Role > Notifications decides who 
 | `direct:p2p_rfq_reopen_decided` | RFQ reopen decided | a request to take a vendor back from Accounts is approved or rejected | `` | info | bell |
 | `direct:p2p_stock_routing` | Requisition approved, stock check result | an approved requisition has been checked against store stock and routed to purchase or to store iss… | `` | assignment | bell, teams |
 | `direct:po_overdue` | Purchase order delivery overdue | a purchase order has passed its expected delivery date without being received | `` | reminder | bell, teams |
-| `direct:rfq_notify` | RFQ sent (you were copied) | an RFQ that names you under Notify is sent to the vendors | `` | info | bell, email, teams |
+| `direct:rfq_notify` | RFQ sent (you are in CC) | an RFQ that names you under CC is sent to the vendors | `` | info | bell, teams |
 | `direct:rfq_quotes_due` | Quote-by date passed | the quote-by date of an RFQ has passed and quotes may still be outstanding | `` | reminder | bell, teams |
-| `direct:rfq_raised_for_buyer` | RFQ raised for you | a department head starts an RFQ on behalf of the buyer | `` | assignment | bell, teams |
+| `direct:rfq_raised_for_buyer` | RFQ raised for you | a department head starts an RFQ on behalf of the purchaser | `` | assignment | bell, teams |
 | `po_amendment_submitted` | PO amendment waiting for approval | an amendment of a released purchase order is sent for approval | `p2p:purchase_orders:approve` | approval | bell, teams |
 | `po_decided` | Purchase order approved / rejected / returned | a purchase order gets its final approval (released to the vendor), is rejected or is returned for c… | `p2p:purchase_orders:view` | info | bell |
 | `po_delivery_overdue` | PO delivery overdue | a released PO passes its expected delivery date with goods still to come (daily job; sent once per … | `p2p:purchase_orders:view` | reminder | bell, teams |
 | `po_submitted` | Purchase order waiting for approval | a purchase order is sent for approval | `p2p:purchase_orders:approve` | approval | bell, teams |
 | `pr_decided` | Purchase requisition approved / rejected / returned | a purchase requisition gets its final approval, is rejected, or is returned for changes | `p2p:purchase_requisitions:view` | info | bell |
 | `pr_submitted` | Purchase requisition waiting for approval | a purchase requisition is submitted (or resubmitted) and goes to its approvers | `p2p:purchase_requisitions:approve` | approval | bell, teams |
-| `pr_to_procurement` | Requisition lines sent to procurement | requisition lines need buying (approved and not in stock, or sent to procurement by the buyer) | `p2p:purchase_requisitions:edit` | assignment | bell |
+| `pr_to_procurement` | Requisition lines sent to procurement | requisition lines need buying (approved and not in stock, or sent to procurement by the purchaser) | `p2p:purchase_requisitions:edit` | assignment | bell |
 | `pre_po_receipt_recorded` | Material received before its PO — PO to be made | Store records goods that arrived before their purchase order (Store › Inward › Before PO); Procurem… | `p2p:purchase_orders:create` | assignment | bell |
 | `rfq_created` | RFQ created | an RFQ is created for a requisition | `p2p:rfq:view` | info | bell |
 | `rfq_evaluation_waiting` | RFQ quotations waiting for evaluation | an RFQ moves to technical or commercial evaluation of its vendor quotations | `p2p:rfq:edit` | approval | bell, teams |
@@ -465,6 +470,7 @@ Channels: Portal bell, Email, Microsoft Teams. Role > Notifications decides who 
 
 | Event | Label | Trigger | Needs access | Kind | Default channels |
 |---|---|---|---|---|---|
+| `direct:crm_file_shared_with_rnd` | BD shared a file with R&D | someone in BD shares an inquiry or tender file with R&D with one click (any time after the requirem… | `` | info | bell |
 | `direct:rnd_project_task_approval_approved` | Task approval granted on a project | your approval request on an R&D project task is approved | `` | info | bell |
 | `direct:rnd_project_task_approval_rejected` | Task approval rejected on a project | your approval request on an R&D project task is rejected | `` | info | bell |
 | `direct:rnd_project_task_approval_requested` | Task approval requested on a project | the assignee asks for approval on a task of an R&D project | `` | approval | bell, teams |
@@ -485,6 +491,7 @@ Channels: Portal bell, Email, Microsoft Teams. Role > Notifications decides who 
 | `direct:rnd_task_approval_requested` | Task approval requested on a requirement | the assignee asks for approval on a requirement task | `` | approval | bell, teams |
 | `direct:rnd_task_assigned` | Task assigned on a requirement | someone gives you a task or sub-task on a customer requirement | `` | assignment | bell, teams |
 | `direct:rnd_task_assigned_head` | Your team member got a requirement task | someone in your department is given a task or sub-task on a customer requirement | `` | info | bell |
+| `direct:rnd_task_assigned_manager` | Someone who reports to you got a task | anyone gives a task or sub-task (requirement or project) to a person who reports to you | `` | info | bell |
 | `direct:rnd_task_cancelled` | Task cancelled on a requirement | a requirement task that was given to you is cancelled | `` | info | bell |
 | `direct:rnd_task_completed` | Task completed on a requirement | the assignee completes a requirement task | `` | info | bell |
 | `direct:rnd_task_due_soon` | R&D task due tomorrow | an open R&D task (requirement or project) is due tomorrow | `` | reminder | bell, teams |
@@ -547,9 +554,11 @@ Channels: Portal bell, Email, Microsoft Teams. Role > Notifications decides who 
 | `activity_followup_overdue` | crm | Follow-up overdue | The follow-up owner (the person it is assigned to, else its creator) |
 | `approval` | organization | Approval needed, handed over or escalated | The approver (and their delegates) |
 | `approval_decided` | organization | Your request was approved or rejected | The requester |
+| `approval_returned` | organization | Your request was returned for changes | The requester |
 | `collections_follow_up` | accounts | Collection follow-up today | The collector who logged the note |
 | `collections_promise_broken` | accounts | Promise to pay broken | The collector who logged the promise |
 | `credit_release_decision` | accounts | Your credit release was decided | The person who asked for the credit release |
+| `crm_file_shared_with_rnd` | rnd | BD shared a file with R&D | The R&D head(s) |
 | `crm_library_share` | crm | Knowledge Hub file shared with you | The colleague the file is shared with |
 | `crm_tender_deadline` | crm | Tender closing soon | The tender's creator and its BD owner |
 | `design_approval_requested` | design | Design approval needed | The approver of the document or BOM revision |
@@ -614,7 +623,7 @@ Channels: Portal bell, Email, Microsoft Teams. Role > Notifications decides who 
 | `hr_lifecycle_completed` | hr | Lifecycle event completed | Everyone with HR access |
 | `hr_manager_changed` | hr | Your reporting manager has changed | The employee whose reporting manager changed |
 | `hr_probation_ending` | hr | Probation ending | The employee, their manager and HR staff |
-| `hr_safety` | hr | Safety incident and follow-up | Everyone who edits safety records, the branch head and the partners (serious in… |
+| `hr_safety` | hr | Safety incident and follow-up | Everyone who edits safety records, the branch head and the directors (serious i… |
 | `hr_travel_approved` | hr | Travel request approved | The employee who raised the request |
 | `hr_travel_cancelled` | hr | Travel request cancelled | The approver (or the person who approved it) |
 | `hr_travel_rejected` | hr | Travel request rejected or returned | The employee who raised the request |
@@ -640,34 +649,40 @@ Channels: Portal bell, Email, Microsoft Teams. Role > Notifications decides who 
 | `maintenance_wo_reopened` | maintenance | Work order reopened | The assigned technician |
 | `material_return_approved` | store | Material return approved | The person who returned the material |
 | `material_return_rejected` | store | Material return rejected | The person who returned the material |
-| `p2p_ev_pre_po_receipt_recorded` | p2p | Material received before PO (buyer) | The buyer of the received items |
+| `p2p_ev_pre_po_receipt_recorded` | p2p | Material received before PO (purchaser) | The purchaser of the received items |
 | `p2p_grn_completed` | p2p | Goods received on your requisition | The requester |
+| `p2p_grn_invoice_for_accounts` | p2p | Vendor invoice on a GRN | The Accounts users (Procurement settings) |
 | `p2p_grn_recorded` | p2p | Goods receipt recorded | The person who created the PO |
-| `p2p_line_buyer_reassigned` | p2p | Line moved to another buyer | The old buyer, the new buyer and the requester |
-| `p2p_line_short_closed` | p2p | Requisition line short-closed | The requester and the buyer of the line |
-| `p2p_po_approval_pending` | p2p | Purchase order awaiting final approval | Every Partner except the one who acted |
+| `p2p_line_buyer_reassigned` | p2p | Line moved to another purchaser | The old purchaser, the new purchaser and the requester |
+| `p2p_line_short_closed` | p2p | Requisition line short-closed | The requester and the purchaser of the line |
+| `p2p_po_approval_pending` | p2p | Purchase order awaiting final approval | Every Director except the one who acted |
 | `p2p_po_approved` | p2p | Purchase order fully approved | The requester |
-| `p2p_po_cancelled_after_approval` | p2p | Approved PO cancelled (vendor taken back) | Every active Partner |
-| `p2p_po_closed` | p2p | PO closed | The RFQ buyer and the requester |
+| `p2p_po_cancelled_after_approval` | p2p | Approved PO cancelled (vendor taken back) | Every active Director |
+| `p2p_po_closed` | p2p | PO closed | The RFQ purchaser and the requester |
+| `p2p_po_delivery_redated` | p2p | PO delivery date changed | The requester |
 | `p2p_po_desk_new` | p2p | RFQ sent to Accounts - make the PO | The Accounts users (Procurement settings) |
 | `p2p_po_desk_po_ready` | p2p | PO approved - send it to the store | The Accounts users |
-| `p2p_po_discarded` | p2p | Draft purchase order discarded | The requester, the RFQ buyer and the buyers of the lines on the PO |
-| `p2p_po_rejected` | p2p | Purchase order rejected | The PO buyer and the requester |
-| `p2p_po_released_to_store` | p2p | PO sent to store | The RFQ buyer and the requester |
-| `p2p_po_returned` | p2p | Purchase order returned for changes | The PO buyer and the requester |
+| `p2p_po_desk_reupload` | p2p | PO returned - upload a corrected Tally PO | The Accounts users and the person who uploaded the PO |
+| `p2p_po_desk_uploaded` | p2p | PO uploaded - add the terms pages | The PO's purchaser (the RFQ purchaser or whoever sent the vendor to Accounts); … |
+| `p2p_po_discarded` | p2p | Draft purchase order discarded | The requester, the RFQ purchaser and the purchasers of the lines on the PO |
+| `p2p_po_rejected` | p2p | Purchase order rejected | The PO purchaser and the requester |
+| `p2p_po_released_to_store` | p2p | PO sent to store | The RFQ purchaser and the requester |
+| `p2p_po_returned` | p2p | Purchase order returned for changes | The PO purchaser and the requester |
+| `p2p_po_send_to_vendor` | p2p | PO approved - send it to the vendor | The PO's purchaser |
+| `p2p_po_terms_waiting_head` | p2p | PO waiting for its terms pages - no purchaser on the RFQ | The Purchase head |
 | `p2p_request_approved` | p2p | Requisition approved | The requester |
-| `p2p_request_buyer_assigned` | p2p | Assigned as buyer | The buyer assigned to the requisition |
+| `p2p_request_buyer_assigned` | p2p | Assigned as purchaser | The purchaser assigned to the requisition |
 | `p2p_request_cancelled` | p2p | Requisition cancelled | The requester |
 | `p2p_request_closed` | p2p | Requisition closed | The requester |
 | `p2p_request_item_issued_from_stock` | p2p | Item issued from store stock | The requester |
 | `p2p_request_notify` | p2p | Requisition raised (you were notified) | The people the requester picked under Notify |
 | `p2p_request_rejected` | p2p | Requisition rejected | The requester |
-| `p2p_rfq_awards_cleared` | p2p | Your awards were taken back | The RFQ buyer |
-| `p2p_rfq_reopen_decided` | p2p | RFQ reopen decided | The person who asked, the RFQ buyer and the Accounts users |
-| `p2p_stock_routing` | p2p | Requisition approved, stock check result | The main buyer and the buyer of each line |
-| `pm_chat_files` | projects | Files sent in WBS chat | The project manager (every Partner and Director when no project manager is set) |
+| `p2p_rfq_awards_cleared` | p2p | Your awards were taken back | The RFQ purchaser |
+| `p2p_rfq_reopen_decided` | p2p | RFQ reopen decided | The person who asked, the RFQ purchaser and the Accounts users |
+| `p2p_stock_routing` | p2p | Requisition approved, stock check result | The main purchaser and the purchaser of each line |
+| `pm_chat_files` | projects | Files sent in WBS chat | The project manager (every Director and Senior manager when no project manager … |
 | `pm_dept_task` | projects | Milestone or sub-task activity | The milestone owner(s); for a finished sub-task also the milestone creator |
-| `pm_evidence` | projects | WBS evidence attached | The project manager (every Partner and Director when no project manager is set) |
+| `pm_evidence` | projects | WBS evidence attached | The project manager (every Director and Senior manager when no project manager … |
 | `pm_goal_due_soon` | projects | Milestone or sub-task due tomorrow | The owner of the milestone or sub-task |
 | `pm_goal_due_today` | projects | Milestone or sub-task due today | The owner of the milestone or sub-task and whoever created it |
 | `pm_goal_overdue` | projects | Milestone or sub-task overdue | The owner of the milestone or sub-task and whoever created it |
@@ -679,15 +694,15 @@ Channels: Portal bell, Email, Microsoft Teams. Role > Notifications decides who 
 | `pm_milestone_cancelled` | projects | WBS cancelled | The WBS lead and the department head(s) |
 | `pm_milestone_date_changed` | projects | WBS date changed | The WBS lead and the department head(s) |
 | `pm_milestone_overdue` | projects | Milestone overdue | The project manager and the department heads |
-| `pm_milestone_overdue_escalated` | projects | Milestone overdue, escalated | Project management (the partners) |
+| `pm_milestone_overdue_escalated` | projects | Milestone overdue, escalated | Project management (the directors) |
 | `pm_milestone_rejected` | projects | WBS sent back | The WBS lead and the department head(s) |
 | `pm_milestone_unlocked` | projects | Your WBS can start now | The WBS lead, the department head(s) and the assistants |
 | `pm_project_cancel` | projects | Project cancelled | The WBS leads and department heads of open WBS elements, and the people holding… |
 | `pm_project_hold` | projects | Project put on hold | The WBS leads and department heads of open WBS elements, and the people holding… |
 | `pm_project_manager` | projects | You are project manager | The new project manager |
 | `pm_project_resume` | projects | Project resumed | The WBS leads and department heads of open WBS elements, and the people holding… |
-| `pm_project_task_done` | projects | Milestone done | The project manager (every Partner and Director when none is set) and the miles… |
-| `pm_project_technically_complete` | projects | Project technically complete | The project manager (every Partner and Director when no project manager is set) |
+| `pm_project_task_done` | projects | Milestone done | The project manager (every Director and Senior manager when none is set) and th… |
+| `pm_project_technically_complete` | projects | Project technically complete | The project manager (every Director and Senior manager when no project manager … |
 | `pm_subtask` | projects | Sub-task given to you | The sub-task's assignee, and its collaborators |
 | `pm_task_assigned` | projects | Task assigned | The assignee |
 | `pm_task_blocked` | projects | Task blocked | The WBS lead and the department head(s) |
@@ -701,7 +716,7 @@ Channels: Portal bell, Email, Microsoft Teams. Role > Notifications decides who 
 | `pm_task_remark` | projects | Remark or file on a task | The project manager, the person who gave the milestone, its owner(s) and, for a… |
 | `pm_task_reopened` | projects | Task sent back | The task's assignee |
 | `pm_task_self_added` | projects | Team member added a task | The WBS lead and the department head(s) |
-| `po_overdue` | p2p | Purchase order delivery overdue | The PO's buyer |
+| `po_overdue` | p2p | Purchase order delivery overdue | The PO's purchaser |
 | `pr_raised` | erp | Purchase requisition raised for a service request | Everyone with Purchase access |
 | `pr_received` | erp | Purchase requisition fully received | Everyone with Purchase access |
 | `production_inspection_requested` | production | Final vehicle inspection requested | Everyone with Quality access |
@@ -731,7 +746,7 @@ Channels: Portal bell, Email, Microsoft Teams. Role > Notifications decides who 
 | `quality_inspection_call_due` | quality | Inspection call coming up | The Quality engineers, or everyone with Quality access when none are set |
 | `quality_lot_assigned` | quality | Inspection lot waiting for you | The assigned inspector; else every inspector who can edit inspection lots; else… |
 | `quality_lot_waiting` | quality | Inspection lot waiting | The Quality engineers, or everyone with Quality access when none are set |
-| `quality_ncr_critical` | quality | Critical NCR raised | Quality engineers, Quality head(s) and the Partners |
+| `quality_ncr_critical` | quality | Critical NCR raised | Quality engineers, Quality head(s) and the Directors |
 | `quality_ncr_disposition_approved` | quality | NCR disposition approved | The person who proposed the disposition |
 | `quality_ncr_disposition_rejected` | quality | NCR disposition rejected | The person who proposed the disposition |
 | `quality_ncr_raised` | quality | NCR raised | Quality engineers |
@@ -739,9 +754,10 @@ Channels: Portal bell, Email, Microsoft Teams. Role > Notifications decides who 
 | `quality_vendor_audit_assigned` | quality | Vendor audit assigned | The auditor |
 | `quality_vendor_rating_low` | quality | Vendor rating below limit | Quality head(s) and Purchase contacts |
 | `quality_vendor_status` | quality | Vendor approval decision | Quality head(s), Purchase contacts and the person who asked for the change |
-| `rfq_notify` | p2p | RFQ sent (you were copied) | The people the buyer copied on the RFQ |
-| `rfq_quotes_due` | p2p | Quote-by date passed | The RFQ's buyer (or its creator) |
-| `rfq_raised_for_buyer` | p2p | RFQ raised for you | The buyer of the lines |
+| `rfq_notify` | p2p | RFQ sent (you are in CC) | The people the purchaser put in CC on the RFQ |
+| `rfq_quotes_due` | p2p | Quote-by date passed | The RFQ's purchaser (or its creator) |
+| `rfq_raised_for_buyer` | p2p | RFQ raised for you | The purchaser of the lines |
+| `rnd_file_shared_with_bd` | crm | R&D shared a file with BD | The BD owner of the inquiry or tender and the person who created it |
 | `rnd_project_task_approval_approved` | rnd | Task approval granted on a project | The person who asked for the approval |
 | `rnd_project_task_approval_rejected` | rnd | Task approval rejected on a project | The person who asked for the approval |
 | `rnd_project_task_approval_requested` | rnd | Task approval requested on a project | The task creator and the project leads (the task creator only for a sub-task) |
@@ -767,6 +783,7 @@ Channels: Portal bell, Email, Microsoft Teams. Role > Notifications decides who 
 | `rnd_task_approval_requested` | rnd | Task approval requested on a requirement | The task creator and the R&D head(s) (the task creator only for a sub-task) |
 | `rnd_task_assigned` | rnd | Task assigned on a requirement | The assignee |
 | `rnd_task_assigned_head` | rnd | Your team member got a requirement task | The assignee's department head(s) |
+| `rnd_task_assigned_manager` | rnd | Someone who reports to you got a task | The assignee's Reports-to manager (Organization › Department) |
 | `rnd_task_cancelled` | rnd | Task cancelled on a requirement | The task's assignee |
 | `rnd_task_completed` | rnd | Task completed on a requirement | The task creator and the R&D head(s) (the task creator only for a sub-task) |
 | `rnd_task_due_soon` | rnd | R&D task due tomorrow | The task's assignee |
@@ -782,11 +799,11 @@ Channels: Portal bell, Email, Microsoft Teams. Role > Notifications decides who 
 | `rnd_technical_offer_submitted` | rnd | Technical Offer needs release | The R&D head(s) |
 | `sales_billing_due` | accounts | Billing due on a sales order | Everyone with Finance access |
 | `sales_order_project_needed` | projects | Confirmed order waiting for its project | Every Project Manager who can open Project Management |
-| `security_org_change` | organization | Security alert: department / plant heads changed | The portal admin and every Partner |
-| `security_role_change` | organization | Security alert: role changed | The portal admin and every Partner |
-| `security_user_access` | organization | Security alert: a person's access changed | The portal admin and every Partner |
-| `security_vendor_bank` | accounts | Security alert: vendor bank details | The portal admin and every Partner |
-| `security_workflow_change` | organization | Security alert: approval workflow changed | The portal admin and every Partner |
+| `security_org_change` | organization | Security alert: department / plant heads changed | The portal admin and every Director |
+| `security_role_change` | organization | Security alert: role changed | The portal admin and every Director |
+| `security_user_access` | organization | Security alert: a person's access changed | The portal admin and every Director |
+| `security_vendor_bank` | accounts | Security alert: vendor bank details | The portal admin and every Director |
+| `security_workflow_change` | organization | Security alert: approval workflow changed | The portal admin and every Director |
 | `sod_mitigated` | organization | Conflicting duties accepted | Every partner |
 | `sr_assigned` | erp | A service request was assigned to you | The assigned engineer |
 | `sr_close_approved` | erp | Service request closure approved | The person who raised the service request |

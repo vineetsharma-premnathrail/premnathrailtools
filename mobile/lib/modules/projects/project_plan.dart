@@ -1,5 +1,9 @@
+import 'dart:io' show Platform;
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+
+import '../../ui/web_kit.dart' show AutoGrid;
 
 import '../../api/api.dart';
 import '../../theme.dart';
@@ -139,7 +143,7 @@ class PlanStore extends ChangeNotifier {
       if (d != null && d['id'] != null) replace(d);
       return true;
     } catch (e) {
-      if (context.mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (context.mounted) showMessage(context, 'This could not be done', ApiClient.describe(e), danger: true);
       return false;
     } finally {
       busy = false;
@@ -238,42 +242,37 @@ class _ProjectPlanViewState extends State<ProjectPlanView> {
         !['closed', 'cancelled'].contains(s(p['status'])) &&
         PmPerm.pmf('milestones', 'create');
 
+    final addMilestone = canAdd ? HeaderButton('+ Add Milestone', onPressed: () => openMilestoneForm(context, st)) : null;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(p != null ? 'Project Plan & Milestones' : 'My Tasks',
-              style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: Brand.heading)),
-          const SizedBox(height: 2),
-          Text(
-              p != null
-                  ? '${p['project_code']} · ${p['name']} — ${live.length} milestone${live.length == 1 ? '' : 's'}'
-                  : viewDef.$3,
-              style: const TextStyle(fontSize: 13, color: Brand.muted)),
-          if (ms.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Row(children: [
+      PageHeader(
+        p != null ? 'Project Plan & Milestones' : 'My Tasks',
+        subtitle: p != null
+            ? '${p['project_code']} · ${p['name']} — ${live.length} milestone${live.length == 1 ? '' : 's'}'
+            : viewDef.$3,
+        actions: [?addMilestone],
+        bottomGap: 8,
+      ),
+      if (ms.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: Row(children: [
               const Text('Progress  ', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Brand.muted)),
               Expanded(child: ProgressBar(overall, color: hx('#2563eb'))),
             ]),
-          ],
-          if (canAdd) ...[
-            const SizedBox(height: 10),
-            SmallBtn('Add Milestone', icon: Icons.add_rounded, filled: true, color: hx('#2563eb'),
-                onPressed: () => openMilestoneForm(context, st)),
-          ],
-        ]),
-      ),
-      if (st.mineMode) ...[
-        SizedBox(
-          height: 48,
-          child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6), children: [
-            for (final v in _myViews)
-              CountChip(v.$2, st.loaded ? counts[v.$1] : '…', selected: view == v.$1, onTap: () => setState(() => _view = v.$1)),
-          ]),
+          ),
         ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4),
+      if (st.mineMode) ...[
+        // Portal: underline tabs with count pills; "Show finished" at the right.
+        UnderlineTabs(
+          accent: const Color(0xFF6366F1),
+          index: _myViews.indexWhere((v) => v.$1 == view),
+          onChanged: (k) => setState(() => _view = _myViews[k].$1),
+          tabs: [for (final v in _myViews) UnderlineTab(v.$2, count: st.loaded ? counts[v.$1] : null)],
+        ),
+        Align(
+          alignment: Alignment.centerRight,
           child: CheckField(
             label: 'Show finished',
             value: st.includeClosed,
@@ -287,7 +286,7 @@ class _ProjectPlanViewState extends State<ProjectPlanView> {
         ),
       ],
       if (st.error != null)
-        Padding(padding: const EdgeInsets.all(16), child: ErrorView(st.error!, onRetry: st.load))
+        Padding(padding: const EdgeInsets.symmetric(vertical: 16), child: ErrorView(st.error!, onRetry: st.load))
       else if (!st.loaded)
         const LoadingView()
       else if (ms.isEmpty)
@@ -295,21 +294,23 @@ class _ProjectPlanViewState extends State<ProjectPlanView> {
             st.mineMode
                 ? '${view == 'given' ? 'No milestone is with you.' : view == 'subs' ? 'No task of yours in anyone else’s milestone.' : 'You haven’t given any milestone that is still open.'}'
                     '${st.includeClosed ? '' : ' Tick “Show finished” to see finished ones.'}'
-                : 'No milestones yet. Lay out the project as milestones — each with a responsible person and an expected date — then add tasks inside each one.',
+                : 'Lay out the project as milestones — each with a responsible person and an expected date — then add tasks inside each one.',
+            title: st.mineMode ? 'Nothing here right now' : 'No milestones yet',
+            action: addMilestone,
             icon: Icons.flag_outlined)
       else ...[
         _Timeline(ms: ms, onOpen: (m) => _open(context, m)),
-        for (var k = 0; k < ms.length; k++) _MilestoneCard(m: ms[k], n: k + 1, color: msColor(ms[k], k), showProject: st.mineMode, onOpen: () => _open(context, ms[k])),
+        // Portal: milestone cards in a grid (minmax 240 px).
+        AutoGrid(minWidth: (_) => 240, children: [
+          for (var k = 0; k < ms.length; k++)
+            _MilestoneCard(m: ms[k], n: k + 1, color: msColor(ms[k], k), showProject: st.mineMode, onOpen: () => _open(context, ms[k])),
+        ]),
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-          child: GridView.count(
-            crossAxisCount: 2,
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            childAspectRatio: 2.3,
-            mainAxisSpacing: 8,
-            crossAxisSpacing: 8,
-            children: [
+          padding: const EdgeInsets.fromLTRB(0, 4, 0, 8),
+          child: AutoGrid(
+              // Portal grid auto-fill minmax(180px, 1fr): equal columns, no stretched tiles.
+              minWidth: (_) => 180,
+              children: [
               StatTile(label: 'Total Tasks', value: all.length, icon: Icons.checklist_rounded, color: hx('#2563eb')),
               StatTile(label: 'Completed', value: all.where((t) => s(t['status']) == 'done').length, icon: Icons.check_rounded, color: hx('#16a34a')),
               StatTile(label: 'Pending', value: all.where((t) => s(t['status']) != 'done').length, icon: Icons.schedule_rounded, color: hx('#0284c7')),
@@ -337,52 +338,66 @@ class _Timeline extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: 112,
-      child: ListView.builder(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        itemCount: ms.length,
-        itemBuilder: (ctx, k) {
-          final m = ms[k];
-          final c = msColor(m, k);
-          final done = s(m['status']) == 'done';
-          return Opacity(
-            opacity: s(m['status']) == 'cancelled' ? 0.5 : 1,
-            child: InkWell(
-              onTap: () => onOpen(m),
-              child: SizedBox(
-                width: 150,
-                child: Column(children: [
-                  Container(
-                    width: 138,
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                    decoration: BoxDecoration(
-                        color: Brand.background, borderRadius: BorderRadius.circular(10), border: Border.all(color: Brand.border)),
-                    child: Column(children: [
-                      Text(txt(m['title']),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Brand.heading)),
-                      Text(fmtDate(m['due_date']),
-                          style: TextStyle(fontSize: 12, color: b(m['is_overdue']) ? hx('#be123c') : Brand.body)),
-                    ]),
-                  ),
-                  Container(height: 12, width: 2, color: c.withValues(alpha: 0.5)),
-                  Row(children: [
-                    Expanded(child: Container(height: 4, color: k == 0 ? Colors.transparent : c)),
-                    done
-                        ? CircleAvatar(radius: 11, backgroundColor: c, child: const Icon(Icons.check, size: 13, color: Colors.white))
-                        : Transform.rotate(
-                            angle: 0.785,
-                            child: Container(width: 15, height: 15, decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(3)))),
-                    Expanded(child: Container(height: 4, color: k == ms.length - 1 ? Colors.transparent : c)),
-                  ]),
-                ]),
-              ),
+    // The cards share the width when they fit; otherwise the strip scrolls sideways.
+    return LayoutBuilder(builder: (context, box) {
+      final fits = ms.length * 136.0 <= box.maxWidth;
+      if (fits) {
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: SizedBox(
+            height: 96,
+            child: Row(children: [for (var k = 0; k < ms.length; k++) Expanded(child: _step(k))]),
+          ),
+        );
+      }
+      return SizedBox(
+        height: 112,
+        child: ListView.builder(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          itemCount: ms.length,
+          itemBuilder: (ctx, k) => SizedBox(width: 136, child: _step(k)),
+        ),
+      );
+    });
+  }
+
+  Widget _step(int k) {
+    final m = ms[k];
+    final c = msColor(m, k);
+    final done = s(m['status']) == 'done';
+    return Opacity(
+      opacity: s(m['status']) == 'cancelled' ? 0.5 : 1,
+      child: InkWell(
+        onTap: () => onOpen(m),
+        child: SizedBox(
+          child: Column(children: [
+            Container(
+              margin: const EdgeInsets.symmetric(horizontal: 5),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              decoration: BoxDecoration(
+                  color: Brand.background, borderRadius: BorderRadius.circular(10), border: Border.all(color: Brand.border)),
+              child: Column(children: [
+                Text(txt(m['title']),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Brand.heading)),
+                Text(fmtDate(m['due_date']),
+                    style: TextStyle(fontSize: 12, color: b(m['is_overdue']) ? hx('#be123c') : Brand.body)),
+              ]),
             ),
-          );
-        },
+            Container(height: 12, width: 2, color: c.withValues(alpha: 0.5)),
+            Row(children: [
+              Expanded(child: Container(height: 4, color: k == 0 ? Colors.transparent : c)),
+              done
+                  ? CircleAvatar(radius: 11, backgroundColor: c, child: const Icon(Icons.check, size: 13, color: Colors.white))
+                  : Transform.rotate(
+                      angle: 0.785,
+                      child: Container(width: 15, height: 15, decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(3)))),
+              Expanded(child: Container(height: 4, color: k == ms.length - 1 ? Colors.transparent : c)),
+            ]),
+          ]),
+        ),
       ),
     );
   }
@@ -401,7 +416,7 @@ class _MilestoneCard extends StatelessWidget {
     final ts = tasksOf(m);
     final pct = msPercent(m);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+      padding: EdgeInsets.zero,
       child: Opacity(
         opacity: s(m['status']) == 'cancelled' ? 0.6 : 1,
         child: Material(
@@ -512,14 +527,33 @@ class _MilestoneScreenState extends State<MilestoneScreen> {
                 (_filter == 'all' || (_filter == 'completed' ? s(x['status']) == 'done' : s(x['status']) != 'done')) &&
                 (_q.isEmpty || txt(x['title']).toLowerCase().contains(_q.toLowerCase())))
             .toList();
+        // Portal: the milestone's actions sit in the header row; the title is shown once (SubPage).
         return SubPage(
           title: txt(m['title']),
-          fab: b(m['can_plan']) ? CreateFab(label: 'Add Task', onPressed: () => openTaskForm(context, st, m)) : null,
+          actions: [
+            if (b(m['can_plan'])) HeaderButton('+ Add Task', onPressed: () => openTaskForm(context, st, m)),
+            if (mayAchieve)
+              HeaderButton('Mark achieved',
+                  primary: false,
+                  onPressed: st.busy
+                      ? null
+                      : () => st.run(context, () => Api.post('/pm-ongoing/tasks/${m['id']}/status', data: {'action': 'done'}))),
+            if (mayEdit)
+              HeaderButton('Edit milestone', primary: false, onPressed: st.busy ? null : () => openMilestoneForm(context, st, m: m)),
+            if (mayReopen) HeaderButton('Reopen', primary: false, onPressed: st.busy ? null : () => _reason(context, m, 'reopen')),
+            if (mayCancel) HeaderButton('Cancel milestone', primary: false, onPressed: st.busy ? null : () => _reason(context, m, 'cancel')),
+            if (b(m['can_delete']))
+              HeaderButton('Delete', primary: false, danger: true, onPressed: st.busy ? null : () => _delete(context, m)),
+          ],
           body: RefreshIndicator(
             onRefresh: st.load,
-            child: ListView(padding: const EdgeInsets.only(bottom: 96), children: [
+            child: ListView(padding: const EdgeInsets.only(bottom: 32), children: [
               Container(
-                color: color.withValues(alpha: 0.06),
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.06),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: color.withValues(alpha: 0.2)),
+                ),
                 padding: const EdgeInsets.all(16),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Row(children: [
@@ -531,12 +565,10 @@ class _MilestoneScreenState extends State<MilestoneScreen> {
                     ),
                     const SizedBox(width: 12),
                     Expanded(
-                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        if (st.mineMode)
-                          Text('${txt(m['project_code'])}${s(m['project_name']) != null ? ' · ${m['project_name']}' : ''}',
-                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: color)),
-                        Text(txt(m['title']), style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: Brand.heading)),
-                      ]),
+                      child: st.mineMode
+                          ? Text('${txt(m['project_code'])}${s(m['project_name']) != null ? ' · ${m['project_name']}' : ''}',
+                              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: color))
+                          : const SizedBox.shrink(),
                     ),
                     msChip(m),
                   ]),
@@ -565,38 +597,22 @@ class _MilestoneScreenState extends State<MilestoneScreen> {
                   Text('${msDone(m)} / ${msTotal(m)} Tasks Completed', style: const TextStyle(fontSize: 12.5, color: Brand.muted)),
                 ]),
               ),
-              if (mayAchieve || mayEdit || mayReopen || mayCancel || b(m['can_delete']))
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                  child: Wrap(spacing: 8, runSpacing: 8, children: [
-                    if (mayAchieve)
-                      SmallBtn('Mark achieved', icon: Icons.check_rounded, color: hx('#15803d'), onPressed: st.busy
-                          ? null
-                          : () => st.run(context, () => Api.post('/pm-ongoing/tasks/${m['id']}/status', data: {'action': 'done'}))),
-                    if (mayEdit)
-                      SmallBtn('Edit milestone', icon: Icons.edit_outlined, onPressed: st.busy ? null : () => openMilestoneForm(context, st, m: m)),
-                    if (mayReopen) SmallBtn('Reopen', color: hx('#b45309'), onPressed: st.busy ? null : () => _reason(context, m, 'reopen')),
-                    if (mayCancel) SmallBtn('Cancel milestone', onPressed: st.busy ? null : () => _reason(context, m, 'cancel')),
-                    if (b(m['can_delete']))
-                      SmallBtn('Delete', icon: Icons.delete_outline_rounded, color: Brand.danger, onPressed: st.busy ? null : () => _delete(context, m)),
-                  ]),
-                ),
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+                padding: const EdgeInsets.only(top: 16, bottom: 8),
                 child: Text('Tasks (${ts.length})', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: color)),
               ),
-              SizedBox(
-                height: 46,
-                child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4), children: [
-                  CountChip('All', '(${ts.length})', selected: _filter == 'all', color: color, onTap: () => setState(() => _filter = 'all')),
-                  CountChip('Completed', '($doneN)', selected: _filter == 'completed', color: color, onTap: () => setState(() => _filter = _filter == 'completed' ? 'all' : 'completed')),
-                  CountChip('Pending', '(${ts.length - doneN})', selected: _filter == 'pending', color: color, onTap: () => setState(() => _filter = _filter == 'pending' ? 'all' : 'pending')),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: ChipWrap(children: [
+                  CountChip('All', ts.length, rightGap: 0, selected: _filter == 'all', color: color, onTap: () => setState(() => _filter = 'all')),
+                  CountChip('Completed', doneN, rightGap: 0, selected: _filter == 'completed', color: color, onTap: () => setState(() => _filter = _filter == 'completed' ? 'all' : 'completed')),
+                  CountChip('Pending', ts.length - doneN, rightGap: 0, selected: _filter == 'pending', color: color, onTap: () => setState(() => _filter = _filter == 'pending' ? 'all' : 'pending')),
                 ]),
               ),
               if (ts.isNotEmpty)
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                  child: SearchField(hint: 'Search tasks…', onChanged: (v) => setState(() => _q = v.trim())),
+                  padding: const EdgeInsets.only(top: 4, bottom: 8),
+                  child: SearchField(maxWidth: 320, hint: 'Search tasks…', onChanged: (v) => setState(() => _q = v.trim())),
                 ),
               if (ts.isEmpty)
                 EmptyView(
@@ -604,10 +620,8 @@ class _MilestoneScreenState extends State<MilestoneScreen> {
                         ? 'No tasks for you here. This milestone has ${msTotal(m)} task${msTotal(m) == 1 ? '' : 's'}, none created by you or assigned to you — you see only your own tasks.'
                         : 'No tasks yet. Break this milestone into tasks — each with an assignee and a due date.',
                     icon: Icons.checklist_rounded)
-              else if (shown.isEmpty)
-                const MutedText('No tasks match.')
               else
-                for (final t in shown) _taskCard(context, m, t, ts.indexOf(t) + 1, color),
+                _taskTable(context, m, ts, shown),
             ]),
           ),
         );
@@ -615,32 +629,41 @@ class _MilestoneScreenState extends State<MilestoneScreen> {
     );
   }
 
-  Widget _taskCard(BuildContext context, Json m, Json t, int n, Color color) {
-    final st = _taskState[taskStateKey(m, t)]!;
-    final pr = _priority[normPriority(t['priority'])]!;
-    final kids = kidsOf(m, i(t['id'])!);
-    final extras = [
-      ...strs(t['labels']),
-      if (kids.isNotEmpty) '☑ ${kids.where((k) => s(k['status']) == 'done').length}/${kids.length}',
-      if ((i(t['remarks_count']) ?? 0) > 0 && PmPerm.pmf('task_comments', 'view')) '💬 ${t['remarks_count']}',
-      if ((i(t['files_count']) ?? 0) > 0 && PmPerm.pmf('task_files', 'view')) '📎 ${t['files_count']}',
-    ];
-    return RecordCard(
-      code: '#$n',
-      title: txt(t['title']),
-      subtitle: extras.isEmpty ? null : extras.join('  ·  '),
-      trailing: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-        chip(st),
-        const SizedBox(height: 4),
-        chip(pr),
-      ]),
-      meta: [
-        ('Assignee', b(t['mine']) ? 'You' : txt(t['assignee_name'])),
-        ('Created', fmtDate(t['created_at'])),
-        ('Due Date', fmtDate(t['due_date'])),
-        ('Progress', '${taskPercent(m, t)}%'),
+  /// Portal task table: #, Task Name, Assignee, Priority, Created, Due Date, Status, Progress.
+  Widget _taskTable(BuildContext context, Json m, List<Json> ts, List<Json> shown) {
+    String? extras(Json t) {
+      final kids = kidsOf(m, i(t['id'])!);
+      final out = [
+        ...strs(t['labels']),
+        if (kids.isNotEmpty) 'Checklist ${kids.where((k) => s(k['status']) == 'done').length}/${kids.length}',
+        if ((i(t['remarks_count']) ?? 0) > 0 && PmPerm.pmf('task_comments', 'view'))
+          '${t['remarks_count']} comment${i(t['remarks_count']) == 1 ? '' : 's'}',
+        if ((i(t['files_count']) ?? 0) > 0 && PmPerm.pmf('task_files', 'view'))
+          '${t['files_count']} file${i(t['files_count']) == 1 ? '' : 's'}',
+      ];
+      return out.isEmpty ? null : out.join('  ·  ');
+    }
+
+    return WebTable<Json>(
+      rows: shown,
+      emptyText: 'No tasks match.',
+      onRowTap: (t) => openScreen(context, PlanTaskScreen(store: widget.store, msId: i(m['id'])!, taskId: i(t['id'])!)),
+      columns: [
+        WebColumn<Json>('#', width: 50, cell: (t) => '${ts.indexOf(t) + 1}'),
+        WebColumn<Json>('Task Name', minWidth: 220, flex: 2, cell: (t) {
+          final x = extras(t);
+          return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            Text(txt(t['title']), style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Brand.heading)),
+            if (x != null) Text(x, style: const TextStyle(fontSize: 11.5, color: Brand.muted)),
+          ]);
+        }),
+        WebColumn<Json>('Assignee', minWidth: 140, cell: (t) => b(t['mine']) ? 'You' : s(t['assignee_name'])),
+        WebColumn<Json>('Priority', width: 110, cell: (t) => chip(_priority[normPriority(t['priority'])]!)),
+        WebColumn<Json>('Created', width: 110, cell: (t) => s(t['created_at']) == null ? null : fmtDate(t['created_at'])),
+        WebColumn<Json>('Due Date', width: 110, cell: (t) => s(t['due_date']) == null ? null : fmtDate(t['due_date'])),
+        WebColumn<Json>('Status', width: 130, cell: (t) => chip(_taskState[taskStateKey(m, t)]!)),
+        WebColumn<Json>('Progress', width: 90, numeric: true, cell: (t) => '${taskPercent(m, t)}%'),
       ],
-      onTap: () => openScreen(context, PlanTaskScreen(store: widget.store, msId: i(m['id'])!, taskId: i(t['id'])!)),
     );
   }
 
@@ -923,9 +946,10 @@ Future<void> openTaskForm(BuildContext context, PlanStore st, Json m, {Json? tas
         const SheetTitle('Labels / Tags', icon: Icons.sell_outlined, optional: true),
         if (labels.isNotEmpty)
           Wrap(spacing: 6, runSpacing: 6, children: [
-            for (final l in labels) InputChip(label: Text(l), onDeleted: () => setS(() => labels = labels.where((x) => x != l).toList())),
+            for (final l in labels) RemovableChip(l, onRemove: () => setS(() => labels = labels.where((x) => x != l).toList())),
           ]),
-        TextField(
+        AppTextField(
+          label: '',
           enabled: labels.length < 10,
           onChanged: (v) => labelText = v,
           onSubmitted: (v) => setS(() {
@@ -935,7 +959,7 @@ Future<void> openTaskForm(BuildContext context, PlanStore st, Json m, {Json? tas
             }
             labelText = '';
           }),
-          decoration: fieldDecoration(labels.length >= 10 ? 'At most 10 labels' : 'Type a label and press Enter'),
+          hint: labels.length >= 10 ? 'At most 10 labels' : 'Type a label and press Enter',
         ),
       ],
       if (task == null && parentId == null && vis.showSection('checklist')) ...[
@@ -1030,7 +1054,9 @@ Future<void> openTaskForm(BuildContext context, PlanStore st, Json m, {Json? tas
           if (saved != null) st.replace(saved);
         }
         if (problems.isNotEmpty && context.mounted) {
-          showSnack(context, "'${title.trim()}' was saved, but: ${problems.join(' ')} Open the task to add them again.", error: true);
+          showMessage(context, 'Task saved, with problems',
+              "'${title.trim()}' was saved, but: ${problems.join(' ')} Open the task to add them again.",
+              danger: true);
         }
       }
     },
@@ -1055,6 +1081,8 @@ class _PlanTaskScreenState extends State<PlanTaskScreen> {
   Json? _activity;
   Object? _actError;
   final _remark = TextEditingController();
+  // Kept on the state: created in build, typed text vanished on every rebuild.
+  final _checklistCtrl = TextEditingController();
   bool _busy = false;
 
   static const _feature = {'checklist': 'task_checklist', 'files': 'task_files', 'comments': 'task_comments', 'log': 'task_log'};
@@ -1068,6 +1096,7 @@ class _PlanTaskScreenState extends State<PlanTaskScreen> {
   @override
   void dispose() {
     _remark.dispose();
+    _checklistCtrl.dispose();
     super.dispose();
   }
 
@@ -1101,7 +1130,7 @@ class _PlanTaskScreenState extends State<PlanTaskScreen> {
     try {
       _applyActivity(await fn());
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) showMessage(context, 'This could not be done', ApiClient.describe(e), danger: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -1145,10 +1174,9 @@ class _PlanTaskScreenState extends State<PlanTaskScreen> {
         return SubPage(
           title: txt(t['title']),
           actions: [
-            IconButton(tooltip: 'Previous task', onPressed: idx <= 0 ? null : () => go(-1), icon: const Icon(Icons.chevron_left_rounded)),
-            IconButton(tooltip: 'Next task', onPressed: idx >= ts.length - 1 ? null : () => go(1), icon: const Icon(Icons.chevron_right_rounded)),
-            if (b(t['can_edit']))
-              IconButton(tooltip: 'Edit', icon: const Icon(Icons.edit_outlined), onPressed: () => openTaskForm(context, st, m, task: t)),
+            HeaderButton('‹ Previous', primary: false, tooltip: 'Previous task', onPressed: idx <= 0 ? null : () => go(-1)),
+            HeaderButton('Next ›', primary: false, tooltip: 'Next task', onPressed: idx >= ts.length - 1 ? null : () => go(1)),
+            if (b(t['can_edit'])) HeaderButton('Edit task', primary: false, onPressed: () => openTaskForm(context, st, m, task: t)),
           ],
           body: RefreshIndicator(
             onRefresh: () async {
@@ -1157,24 +1185,25 @@ class _PlanTaskScreenState extends State<PlanTaskScreen> {
             },
             child: ListView(padding: const EdgeInsets.only(bottom: 40), children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+                padding: const EdgeInsets.only(bottom: 10),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(txt(t['title']), style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: Brand.heading)),
                   Text('Created on ${fmtDate(t['created_at'])} by ${txt(t['created_by_name'])}',
                       style: const TextStyle(fontSize: 12.5, color: Brand.muted)),
                   if (canStatus) ...[
                     const SizedBox(height: 10),
-                    Wrap(spacing: 6, runSpacing: 6, children: [
-                      for (final o in const [('in_progress', 'In Progress', '#1d4ed8'), ('on_hold', 'On Hold', '#b45309'), ('done', 'Done', '#15803d')])
-                        ChoiceChip(
-                          label: Text(o.$2),
-                          selected: s(t['status']) == o.$1,
-                          selectedColor: hx(o.$3).withValues(alpha: 0.15),
-                          onSelected: st.busy || s(t['status']) == o.$1
-                              ? null
-                              : (_) => st.run(context, () => Api.patch('/pm-ongoing/subtasks/$_taskId', data: {'status': o.$1})),
-                        ),
-                    ]),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 420),
+                      child: ChoicePills<String>(
+                        label: '',
+                        value: s(t['status']),
+                        options: const [Option('in_progress', 'In Progress'), Option('on_hold', 'On Hold'), Option('done', 'Done')],
+                        colors: {'in_progress': hx('#1d4ed8'), 'on_hold': hx('#b45309'), 'done': hx('#15803d')},
+                        onChanged: (v) {
+                          if (st.busy || s(t['status']) == v) return;
+                          st.run(context, () => Api.patch('/pm-ongoing/subtasks/$_taskId', data: {'status': v}));
+                        },
+                      ),
+                    ),
                   ],
                 ]),
               ),
@@ -1226,8 +1255,8 @@ class _PlanTaskScreenState extends State<PlanTaskScreen> {
         InfoLine('Responsible', m['assignee_name']),
       ]),
       if (b(t['can_delete']))
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
+        Align(
+          alignment: Alignment.centerLeft,
           child: SmallBtn('Remove task', icon: Icons.delete_outline_rounded, color: Brand.danger, onPressed: () => _remove(context, t, kids.isNotEmpty, pop: true)),
         ),
     ]);
@@ -1236,7 +1265,7 @@ class _PlanTaskScreenState extends State<PlanTaskScreen> {
   Widget _checklist(BuildContext context, Json m, Json t, List<Json> kids) {
     final done = kids.where((k) => s(k['status']) == 'done').length;
     return Padding(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.symmetric(vertical: 8),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (kids.isNotEmpty) ...[
           Text('$done / ${kids.length} done', style: const TextStyle(fontSize: 12, color: Brand.muted)),
@@ -1249,7 +1278,13 @@ class _PlanTaskScreenState extends State<PlanTaskScreen> {
 
   Widget _checklistBody(BuildContext context, Json t, List<Json> kids, {bool compact = false}) {
     final st = widget.store;
-    final ctrl = TextEditingController();
+    final ctrl = _checklistCtrl;
+    Future<void> add() async {
+      final v = ctrl.text.trim();
+      if (v.isEmpty) return;
+      final ok = await st.run(context, () => Api.post('/pm-ongoing/subtasks/${t['id']}/subtasks', data: {'title': v}));
+      if (ok) ctrl.clear();
+    }
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       if (kids.isEmpty) const Text('No checklist items.', style: TextStyle(fontSize: 12.5, color: Brand.muted)),
       for (final k in kids)
@@ -1270,13 +1305,15 @@ class _PlanTaskScreenState extends State<PlanTaskScreen> {
         ]),
       if (b(t['can_add_child']))
         Row(children: [
-          Expanded(child: TextField(controller: ctrl, decoration: fieldDecoration('Add a checklist item…'))),
+          Expanded(
+              child: AppTextField(
+                  label: '',
+                  controller: ctrl,
+                  textInputAction: TextInputAction.done,
+                  onSubmitted: (_) => add(),
+                  hint: 'Add a checklist item…')),
           const SizedBox(width: 8),
-          SmallBtn('Add', icon: Icons.add_rounded, onPressed: () {
-            final v = ctrl.text.trim();
-            if (v.isEmpty) return;
-            st.run(context, () => Api.post('/pm-ongoing/subtasks/${t['id']}/subtasks', data: {'title': v}));
-          }),
+          SmallBtn('Add', icon: Icons.add_rounded, onPressed: add),
         ]),
     ]);
   }
@@ -1298,9 +1335,9 @@ class _PlanTaskScreenState extends State<PlanTaskScreen> {
     if (a == null) {
       return _actError == null
           ? const LoadingView()
-          : Padding(padding: const EdgeInsets.all(16), child: ErrorView(_actError!, onRetry: _loadActivity));
+          : Padding(padding: const EdgeInsets.symmetric(vertical: 16), child: ErrorView(_actError!, onRetry: _loadActivity));
     }
-    return Padding(padding: const EdgeInsets.all(16), child: body(a));
+    return Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: body(a));
   }
 
   Widget _files(BuildContext context) => _activityFrame((a) {
@@ -1321,9 +1358,11 @@ class _PlanTaskScreenState extends State<PlanTaskScreen> {
             ),
           if (canWrite && PmPerm.pmf('task_files', 'create'))
             Wrap(spacing: 8, children: [
-              SmallBtn(_busy ? 'Working…' : 'Attach file', icon: Icons.attach_file_rounded, onPressed: _busy
+              SmallBtn(_busy ? 'Working…' : (Platform.isWindows ? 'Choose files' : 'Attach file'), icon: Icons.attach_file_rounded, onPressed: _busy
                   ? null
                   : () => _call(() async => await pickAndUpload('/pm-ongoing/subtasks/$_taskId/files') ?? _activity)),
+              // No camera on Windows: "Choose files" covers it.
+              if (!Platform.isWindows)
               SmallBtn('Take photo', icon: Icons.photo_camera_outlined, onPressed: _busy
                   ? null
                   : () => _call(() async {
@@ -1358,14 +1397,14 @@ class _PlanTaskScreenState extends State<PlanTaskScreen> {
             ),
           if (b(a['can_write']) && PmPerm.pmf('task_comments', 'create')) ...[
             const SizedBox(height: 6),
-            TextField(controller: _remark, maxLines: 3, minLines: 2, decoration: fieldDecoration('Add a remark…')),
+            AppTextField(label: '', controller: _remark, maxLines: 3, hint: 'Add a remark…'),
             const SizedBox(height: 6),
             SmallBtn('Save', filled: true, onPressed: _busy
                 ? null
                 : () {
                     final v = _remark.text.trim();
                     if (v.isEmpty) {
-                      showSnack(context, 'Write the remark before saving.', error: true);
+                      showMessage(context, 'Remark not saved', 'Write the remark in the box first, then press Save.', danger: true);
                       return;
                     }
                     _call(() async {
@@ -1385,12 +1424,21 @@ class _PlanTaskScreenState extends State<PlanTaskScreen> {
         }
         return Column(children: [
           for (final r in rows)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              dense: true,
-              leading: Icon(Icons.circle, size: 10, color: s(r['to_status']) != null ? hx('#2563eb') : hx('#94a3b8')),
-              title: Text(txt(r['text'])),
-              subtitle: Text('${txt(r['user_name'])} · ${fmtDateTime(r['created_at'])}'),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 5, right: 10),
+                  child: Icon(Icons.circle, size: 9, color: s(r['to_status']) != null ? hx('#2563eb') : hx('#94a3b8')),
+                ),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(txt(r['text']), style: const TextStyle(fontSize: 13, color: Brand.body)),
+                    Text('${txt(r['user_name'])} · ${fmtDateTime(r['created_at'])}',
+                        style: const TextStyle(fontSize: 12, color: Brand.muted)),
+                  ]),
+                ),
+              ]),
             ),
         ]);
       });

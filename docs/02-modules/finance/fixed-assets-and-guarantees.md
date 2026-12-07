@@ -5,10 +5,10 @@ category: Module
 status: Draft
 version: 1.0
 owner: Vineet Sharma (Project Lead)
-audience: Finance team, treasury users, approvers, Partners, developers, administrators
-last_verified: 2026-11-28
+audience: Finance team, treasury users, approvers, Directors, developers, administrators
+last_verified: 2026-12-07
 review_cycle: Monthly
-source_commit: ff742397 plus uncommitted working-tree changes
+source_commit: 3cdd5ead plus uncommitted working-tree changes
 sources: backend/app/modules/accounts/routes/fixed_assets.py, backend/app/modules/accounts/routes/asset_accounting.py, backend/app/modules/accounts/routes/bank_guarantees.py, backend/app/modules/accounts/services/assets.py, backend/app/modules/accounts/services/asset_accounting.py, backend/app/modules/accounts/services/tax_depreciation.py, backend/app/modules/accounts/services/guarantees.py, backend/app/modules/accounts/models/fixed_asset.py, backend/app/modules/accounts/models/asset_accounting.py, backend/app/modules/accounts/models/bank_guarantee.py, backend/app/modules/accounts/schemas/fixed_asset.py, backend/app/modules/accounts/schemas/asset_accounting.py, backend/app/modules/accounts/schemas/bank_guarantee.py, backend/app/modules/accounts/access.py, backend/app/modules/accounts/role_events_b.py, backend/app/tasks/bank_guarantee_reminders.py, backend/app/core/features/accounts_b.py, backend/app/core/events/accounts_b.py, backend/app/core/events/direct_scheduled.py, backend/app/core/permission_registry.py, backend/app/main.py, frontend/src/app/dashboard/finance/assets/page.tsx, frontend/src/components/finance/AssetAccountingTabs.tsx, frontend/src/components/finance/GuaranteesTab.tsx, frontend/src/app/dashboard/finance/banking/page.tsx
 ---
 
@@ -475,7 +475,7 @@ Only an issued instrument in `draft` is sent for approval: "Only a draft issued 
 
 | Document | Approval type | Approver | Source |
 |---|---|---|---|
-| Bank guarantee / LC / EMD | Key `accounts.bank_guarantee`, label "Bank guarantee / LC / EMD", entity `accounts_bank_guarantee`, tab key `guarantees`, page `/dashboard/finance/banking?tab=guarantees` | Stage 1 "Finance approver": holders of the permission `accounts:guarantees:approve`, mode `any`. Stage 2 "Partner (final approval)": a Partner. `allow_self_approval=False`, `require_permission=True`, `distinct_approvers=False`. The description reads: "A guarantee, LC or EMD the firm applies for (it blocks bank limits and margin money) is approved by a Finance approver and then a Partner before the application goes to the bank." | `backend/app/modules/accounts/services/guarantees.py:231` |
+| Bank guarantee / LC / EMD | Key `accounts.bank_guarantee`, label "Bank guarantee / LC / EMD", entity `accounts_bank_guarantee`, tab key `guarantees`, page `/dashboard/finance/banking?tab=guarantees` | Stage 1 "Finance approver": holders of the permission `accounts:guarantees:approve`, mode `any`. Stage 2 "Director (final approval)": a Director. `allow_self_approval=False`, `require_permission=True`, `distinct_approvers=False`. The description reads: "A guarantee, LC or EMD the firm applies for (it blocks bank limits and margin money) is approved by a Finance approver and then a Director before the application goes to the bank." | `backend/app/modules/accounts/services/guarantees.py:231` |
 
 On a decision (`_decided`), an approval sets the status to `approved`, records the approver and the event `approved` ("Approved by <user> — apply to the bank now."). A rejection or a return sets the status back to `draft` and writes the event `rejected` with the first stage comment as the reason ("no reason given" when empty). An audit entry of the outcome is written, and role events are fired: `guarantee_approved` with the title "<type> <number> approved — apply to the bank", or `guarantee_rejected` with "<type> <number> <outcome>" (`backend/app/modules/accounts/services/guarantees.py:201`).
 
@@ -550,7 +550,7 @@ The action dialog shows the posting in words before confirming (for example for 
 
 ### Job
 
-The function `send_bank_guarantee_reminders` is scheduled with a cron trigger every day at 07:00 as the job id `accounts_bank_guarantee_reminders` (07:00 in the scheduler's time zone, Asia/Kolkata) (`backend/app/main.py:912`, `backend/app/main.py:1020`, `backend/app/tasks/bank_guarantee_reminders.py:1`). The job is listed in the generated [scheduled jobs](../../03-reference/scheduled-jobs.md) reference.
+The function `send_bank_guarantee_reminders` is scheduled with a cron trigger every day at 07:00 as the job id `accounts_bank_guarantee_reminders` (07:00 in the scheduler's time zone, Asia/Kolkata) (`backend/app/main.py:927`, `backend/app/main.py:1043`, `backend/app/tasks/bank_guarantee_reminders.py:1`). The job is listed in the generated [scheduled jobs](../../03-reference/scheduled-jobs.md) reference.
 
 What it does (`backend/app/tasks/bank_guarantee_reminders.py:43`):
 
@@ -602,7 +602,7 @@ The helper `fire` sends a role event and never raises; for a data-scoped record 
 | See guarantees | `accounts:guarantees:view` | Role data scope on `BankGuarantee`, owner `created_by_id` | `backend/app/modules/accounts/routes/bank_guarantees.py:96`, `backend/app/modules/accounts/services/guarantees.py:52` |
 | Create, edit a guarantee | `accounts:guarantees:create`, `edit` | Same | `backend/app/modules/accounts/routes/bank_guarantees.py:119`, `backend/app/modules/accounts/routes/bank_guarantees.py:129` |
 | Send for approval | `accounts:guarantees:submit` | Same | `backend/app/modules/accounts/routes/bank_guarantees.py:139` |
-| Approve a guarantee (stage 1) | `accounts:guarantees:approve`, then a Partner | Not the creator or submitter | `backend/app/modules/accounts/services/guarantees.py:239`, `backend/app/modules/accounts/access.py:249` |
+| Approve a guarantee (stage 1) | `accounts:guarantees:approve`, then a Director | Not the creator or submitter | `backend/app/modules/accounts/services/guarantees.py:239`, `backend/app/modules/accounts/access.py:249` |
 | Mark issued, extend, release | `accounts:guarantees.lifecycle:edit` | Same | `backend/app/core/features/accounts_b.py:34` |
 | Post margin, book commission | `accounts:guarantees.bank_postings:create` (inherits tab edit) | Same | `backend/app/core/features/accounts_b.py:37` |
 | Record invocation | `accounts:guarantees.invocation:approve` (inherits tab approve) | Same | `backend/app/core/features/accounts_b.py:40` |
@@ -647,7 +647,7 @@ The role matrix tabs are "Asset Register" (`fixed_assets`: view, create, edit, d
 - Disposal or retirement must be after the date depreciation was last charged (`backend/app/modules/accounts/services/assets.py:171`, `backend/app/modules/accounts/services/asset_accounting.py:377`).
 - A sale of an asset always needs a customer, a value and a GST rate (`backend/app/modules/accounts/services/asset_accounting.py:396`).
 - A register entry from a bill line can never exceed the line's taxable value (`backend/app/modules/accounts/services/asset_accounting.py:213`).
-- An issued instrument is approved by a Finance approver and then a Partner before it is applied for; its creator and submitter cannot approve it (`backend/app/modules/accounts/services/guarantees.py:239`, `backend/app/modules/accounts/access.py:249`).
+- An issued instrument is approved by a Finance approver and then a Director before it is applied for; its creator and submitter cannot approve it (`backend/app/modules/accounts/services/guarantees.py:239`, `backend/app/modules/accounts/access.py:249`).
 - Margin, commission and refunds always go through a voucher on the instrument's bank account (`backend/app/modules/accounts/services/guarantees.py:9`).
 - A guarantee with margin or commission posted is released, not cancelled (`backend/app/modules/accounts/services/guarantees.py:405`).
 - Expiry reminders go out at 30, 15, 7 and 1 days, and weekly after expiry (`backend/app/modules/accounts/services/guarantees.py:45`, `backend/app/modules/accounts/services/guarantees.py:428`).
@@ -686,7 +686,7 @@ The role matrix tabs are "Asset Register" (`fixed_assets`: view, create, edit, d
 
 ## Open questions
 
-- Whether the approval workflow "Depreciation run" and the workflow "Bank guarantee / LC / EMD" are active in the live database, and with which stages, cannot be read from the code. The code defaults are the one stage "Depreciation approver" for the run and the two stages "Finance approver" and "Partner (final approval)" for a guarantee (`backend/app/modules/accounts/access.py:554`, `backend/app/modules/accounts/services/guarantees.py:239`). The approval engine's default for a new workflow is described in [../p2p/requisitions.md](../p2p/requisitions.md) (inactive until activated).
+- Whether the approval workflow "Depreciation run" and the workflow "Bank guarantee / LC / EMD" are active in the live database, and with which stages, cannot be read from the code. The code defaults are the one stage "Depreciation approver" for the run and the two stages "Finance approver" and "Director (final approval)" for a guarantee (`backend/app/modules/accounts/access.py:554`, `backend/app/modules/accounts/services/guarantees.py:239`). The approval engine's default for a new workflow is described in [../p2p/requisitions.md](../p2p/requisitions.md) (inactive until activated).
 - The live mapping of the ledger roles used here (`depreciation_expense`, `accumulated_depreciation`, `asset_disposal_gain`, `asset_disposal_loss`, `asset_sale_clearing`, `cwip`, `margin_money`, `emd_security_deposit`, `bg_commission`, `bg_invocation_loss`, `ld_recovered_from_vendor`) cannot be read from the code. The code defaults are 5400, 1030, 4120, 5610, 1190, 1040, 1185, 1186, 5515, 5660 and 4130 (`backend/app/modules/accounts/models/settings.py:29`).
 - Whether the live database still has the eight seeded Income-tax blocks, and their opening WDV, cannot be read from the code; no screen edits them (section 14).
 - Whether a retirement should be reversible is not stated in the code; the status `reversed` exists with no writer (`backend/app/modules/accounts/models/asset_accounting.py:16`).

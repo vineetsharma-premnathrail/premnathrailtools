@@ -4,6 +4,7 @@ import '../../api/api.dart';
 import '../../theme.dart';
 import '../../ui/app_frame.dart';
 import '../../ui/form.dart';
+import '../../ui/web_controls.dart' show FilterButton;
 import '../../ui/widgets.dart';
 import 'org_common.dart';
 
@@ -58,59 +59,58 @@ class _OrgDepartmentTabState extends State<OrgDepartmentTab> {
     final header = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const PageHeader('Department', subtitle: 'Organization'),
-        const Padding(
-          padding: EdgeInsets.fromLTRB(16, 0, 16, 10),
-          child: Text(
-            'Auto-populated from Azure AD on sign-in and admin Azure sync — see Organization > Role & Permissions > '
-            'Sync Azure Users. You can also add departments manually below.',
-            style: TextStyle(fontSize: 12.5, color: Brand.muted),
-          ),
-        ),
-        // Branch filter (portal: the Branch column header dropdown).
-        SizedBox(
-          height: 42,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            children: [
-              CountChip('All Branches', _all.length, selected: _branchFilter == null, onTap: () => _setFilter(null)),
-              for (final b in _branches)
-                CountChip(
-                  str(b['name']),
-                  _all.where((d) => asInt(d['branch_id']) == asInt(b['id'])).length,
-                  selected: _branchFilter == asInt(b['id']),
-                  onTap: () => _setFilter(_branchFilter == asInt(b['id']) ? null : asInt(b['id'])),
+        PageHeader('Department',
+            eyebrow: 'Organization',
+            subtitle: 'Departments come from Microsoft sign-in. You can also add one here.',
+            actions: [
+              if (orgCan('department', 'create')) HeaderButton('+ Add Department', onPressed: _add),
+            ]),
+        // Branch filter (portal: the Branch column header dropdown) - one Filter button.
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: FilterButton(
+              active: _branchFilter == null ? 0 : 1,
+              onClear: () => _setFilter(null),
+              builder: (ctx, setS) => [
+                AppSelect<int>(
+                  label: 'Branch',
+                  hint: 'All Branches (${_all.length})',
+                  value: _branchFilter,
+                  options: [
+                    for (final b in _branches)
+                      Option(asInt(b['id'])!, str(b['name']),
+                          subtitle: '${_all.where((d) => asInt(d['branch_id']) == asInt(b['id'])).length} departments'),
+                  ],
+                  onChanged: (o) {
+                    _setFilter(o?.value);
+                    setS(() {});
+                  },
                 ),
-            ],
+              ],
+            ),
           ),
         ),
-        const SizedBox(height: 8),
       ],
     );
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      floatingActionButton:
-          orgCan('department', 'create') ? CreateFab(label: 'Add Department', onPressed: _add) : null,
-      body: ApiListView(
-        key: _list,
-        load: _load,
-        header: header,
-        emptyText: 'No departments yet — sign in or run Azure sync to populate this.',
-        itemBuilder: (ctx, d, reload) => RecordCard(
-          code: str(d['code']),
-          title: str(d['name']),
-          meta: [
-            ('Branch', _dash(d['branch_name'])),
-            ('Head', _dash(d['head_user_name'])),
-          ],
-          trailing: const Icon(Icons.chevron_right_rounded, color: Brand.muted),
-          onTap: () async {
-            await Navigator.of(context).push(MaterialPageRoute(builder: (_) => _DepartmentMembersScreen(dept: d)));
-            _list.currentState?.reload();
-          },
-        ),
-      ),
+    return ApiListView(
+      key: _list,
+      load: _load,
+      header: header,
+      emptyText: _branchFilter != null
+          ? 'No departments in this branch.'
+          : 'No departments yet — they appear when people sign in, or use + Add Department.',
+      columns: [
+        WebColumn<Json>('Name', cell: (d) => d['name'], link: true, minWidth: 180, flex: 2),
+        WebColumn<Json>('Code', cell: (d) => d['code'], width: 110),
+        WebColumn<Json>('Branch', cell: (d) => d['branch_name']),
+        WebColumn<Json>('Head', cell: (d) => d['head_user_name']),
+      ],
+      onRowTap: (d, reload) async {
+        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => _DepartmentMembersScreen(dept: d)));
+        _list.currentState?.reload();
+      },
     );
   }
 }
@@ -133,10 +133,8 @@ Future<bool> _showAddDepartmentSheet(BuildContext context, List<Json> branches) 
     final q = search.toLowerCase();
     return [
       for (final u in directory)
-        // A department is only headed from its own unit - the backend rejects
-        // anyone else, so only offer people posted in the selected branch.
-        if ((branchId == null || asInt(u['branch_id']) == branchId) &&
-            !heads.containsKey(asInt(u['id'])) &&
+        // Anyone may head a department, from any unit (2026-11-19).
+        if (!heads.containsKey(asInt(u['id'])) &&
             (q.isEmpty || str(u['name']).toLowerCase().contains(q) || str(u['email']).toLowerCase().contains(q)))
           Option<int>(asInt(u['id'])!, str(u['name']), subtitle: str(u['email'])),
     ];
@@ -146,10 +144,9 @@ Future<bool> _showAddDepartmentSheet(BuildContext context, List<Json> branches) 
   return showFormSheet(
     context,
     title: 'Add Department',
+    subtitle: 'Create a department that sign-in has not added yet',
     saveLabel: 'Save Department',
     builder: (ctx, setS) => [
-      const Text("Create a department Azure AD sync didn't already populate",
-          style: TextStyle(fontSize: 12.5, color: Brand.muted)),
       const Caps('Department', color: Brand.heading),
       AppTextField(label: 'Name', controller: name, required: true, hint: 'Accounts'),
       Column(
@@ -159,14 +156,7 @@ Future<bool> _showAddDepartmentSheet(BuildContext context, List<Json> branches) 
             label: 'Branch (optional)',
             value: branchId,
             options: [for (final b in branches) Option(asInt(b['id'])!, str(b['name']))],
-            onChanged: (o) => setS(() {
-              branchId = o?.value;
-              // Heads picked for the old unit don't belong to the new one.
-              if (branchId != null) {
-                heads.removeWhere((id, _) =>
-                    asInt(directory.where((u) => asInt(u['id']) == id).firstOrNull?['branch_id']) != branchId);
-              }
-            }),
+            onChanged: (o) => setS(() => branchId = o?.value),
           ),
           const SizedBox(height: 4),
           const Text('Leave empty for a department that spans all branches.',
@@ -189,8 +179,7 @@ Future<bool> _showAddDepartmentSheet(BuildContext context, List<Json> branches) 
           ),
           const SizedBox(height: 4),
           const Text(
-              'The first person picked is the primary head, the second the secondary head. Only people posted in '
-              'the selected branch are offered.',
+              'The first person picked is the primary head, the second the secondary head. Anyone can be made head.',
               style: TextStyle(fontSize: 12, color: Brand.muted)),
         ],
       ),
@@ -270,6 +259,70 @@ class _DepartmentMembersScreen extends StatefulWidget {
 class _DepartmentMembersScreenState extends State<_DepartmentMembersScreen> {
   late Future<List<Json>> _future = _load();
   bool _busy = false;
+  late Json _dept = widget.dept;
+
+  /// Heads in order: primary, secondary, then the rest (portal headIdsOf).
+  List<int> get _headIds => [
+        ?asInt(_dept['head_user_id']),
+        ?asInt(_dept['secondary_head_user_id']),
+        for (final x in (_dept['additional_head_user_ids'] is List ? _dept['additional_head_user_ids'] as List : const [])) ?asInt(x),
+      ];
+
+  /// Saves the heads (anyone may be made head, from any unit - 2026-11-19).
+  /// Null when saved, else the reason.
+  Future<String?> _saveHeads(List<int> ids) async {
+    try {
+      final out = await Api.patch('/organization/departments/$_id', data: {
+        'head_user_id': ids.isNotEmpty ? ids[0] : null,
+        'secondary_head_user_id': ids.length > 1 ? ids[1] : null,
+        'additional_head_user_ids': ids.length > 2 ? ids.sublist(2) : <int>[],
+      });
+      if (mounted && out is Map) setState(() => _dept = {..._dept, ...jsonMap(out)});
+      _reload();
+      return null;
+    } catch (e) {
+      return '${ApiClient.describe(e)} — Could not change the heads of ${str(_dept['name'])}. Try again; if it keeps failing, '
+          'check the people picked are still active users.';
+    }
+  }
+
+  Future<void> _toggleHead(Json m) async {
+    final id = asInt(m['id'])!;
+    final cur = _headIds;
+    final next = m['is_head'] == true ? cur.where((x) => x != id).toList() : [...cur, id];
+    setState(() => _busy = true);
+    final err = await _saveHeads(next);
+    if (mounted) setState(() => _busy = false);
+    if (!mounted) return;
+    if (err != null) {
+      showMessage(context, 'Department head not saved', err, danger: true);
+    } else {
+      showSnack(context, m['is_head'] == true ? '${m['name']} is no longer a head.' : '${m['name']} is now a head of ${str(_dept['name'])}.');
+    }
+  }
+
+  Future<void> _editHeads(List<Json> members) async {
+    final heads = <int, String>{};
+    for (final id in _headIds) {
+      final m = members.where((x) => asInt(x['id']) == id).firstOrNull;
+      heads[id] = m != null ? str(m['name']) : (id == asInt(_dept['head_user_id']) ? str(_dept['head_user_name']) : 'User #$id');
+    }
+    final ok = await showFormSheet(
+      context,
+      title: 'Heads of ${str(_dept['name'])}',
+      saveLabel: 'Save',
+      builder: (ctx, setS) => [
+        ChipsPicker(label: 'Heads', selected: heads, loadOptions: loadUserOptions, onChanged: (m) => setS(() => heads..clear()..addAll(m))),
+        const Text('The first person is the primary head, the second the secondary head. Anyone can be made head.',
+            style: TextStyle(fontSize: 12, color: Brand.muted)),
+      ],
+      onSave: () async {
+        final err = await _saveHeads(heads.keys.toList());
+        if (err != null) throw err;
+      },
+    );
+    if (ok && mounted) showSnack(context, 'Heads saved.');
+  }
 
   int get _id => asInt(widget.dept['id'])!;
   bool get _canEdit => orgCan('department', 'edit');
@@ -286,11 +339,12 @@ class _DepartmentMembersScreenState extends State<_DepartmentMembersScreen> {
       _reload();
     } catch (e) {
       if (mounted) {
-        showSnack(
+        showMessage(
             context,
+            'Person not added',
             '${ApiClient.describe(e)} — Could not add this person to the department. Try again; if it keeps failing, '
             'check they are still an active user.',
-            error: true);
+            danger: true);
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -389,7 +443,12 @@ class _DepartmentMembersScreenState extends State<_DepartmentMembersScreen> {
                   FieldRow('Name', d['name']),
                   FieldRow('Code', d['code']),
                   FieldRow('Branch', _dash(d['branch_name'])),
-                  FieldRow('Head', _dash(d['head_user_name'])),
+                  FieldRow('Head', _dash(_dept['head_user_name'])),
+                  if (_canEdit)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: PillButton('Change heads', icon: Icons.manage_accounts_outlined, onPressed: _busy ? null : () => _editHeads(members)),
+                    ),
                 ]),
                 DetailSection('Members (${members.length})', children: [
                   if (_canEdit) ...[
@@ -468,10 +527,15 @@ class _DepartmentMembersScreenState extends State<_DepartmentMembersScreen> {
               icon: const Icon(Icons.more_vert_rounded, size: 20),
               itemBuilder: (_) => [
                 const PopupMenuItem(value: 'manager', child: Text('Reports to')),
+                PopupMenuItem(value: 'head', enabled: !_busy, child: Text(isHead ? 'Remove as head' : 'Make head')),
                 if (!isHead)
                   const PopupMenuItem(value: 'remove', child: Text('Remove', style: TextStyle(color: Color(0xFFB91C1C)))),
               ],
-              onSelected: (v) => v == 'manager' ? _reportsTo(m, members) : _remove(m),
+              onSelected: (v) => switch (v) {
+                'manager' => _reportsTo(m, members),
+                'head' => _toggleHead(m),
+                _ => _remove(m),
+              },
             ),
         ],
       ),

@@ -33,6 +33,8 @@ final Map<String, _Link> _entityLink = {
   'job_run': (_) => '/dashboard/organization/monitor',
   'p2p_request': (r) => '/dashboard/p2p/$r?from=approval',
   'p2p_purchase_order': (r) => '/dashboard/p2p/purchase-orders/$r',
+  'rfq': (r) => '/dashboard/p2p/rfq/$r',
+  'po_desk_handoff': (r) => '/dashboard/p2p/purchase-orders/sent/$r',
   'hyd_circuit': (r) => '/dashboard/hydraulic/circuits/$r',
   'hyd_bom': (r) => '/dashboard/hydraulic/bom/$r',
   'hyd_test': (r) => '/dashboard/hydraulic/testing/$r',

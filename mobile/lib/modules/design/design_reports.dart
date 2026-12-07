@@ -92,7 +92,7 @@ class _DesignReportsTabState extends State<DesignReportsTab> {
       final h = jsonMap(await Api.get('/design/reports/revision-history', query: {'document_id': id}));
       if (mounted) setState(() => _history = h);
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) showMessage(context, 'Could not load the revision history', ApiClient.describe(e), danger: true);
     }
     if (mounted) setState(() => _historyLoading = false);
   }
@@ -121,7 +121,7 @@ class _DesignReportsTabState extends State<DesignReportsTab> {
       onRefresh: _load,
       child: ListView(padding: const EdgeInsets.only(bottom: 32), children: [
         const PageHeader('Design Reports', subtitle: 'Design Module'),
-        for (final e in _errors) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: ErrorBanner(e)),
+        for (final e in _errors) Padding(padding: const EdgeInsets.only(top: 0, bottom: 8), child: ErrorBanner(e)),
         DetailSection('Master Document List (ISO 9001 §7.5)', children: [
           const Text(
               'Every controlled document with its current revision, who checked and approved it, and any revision in progress — as a CSV for audits and customer submissions.',
@@ -183,7 +183,7 @@ class _DesignReportsTabState extends State<DesignReportsTab> {
           ]),
         ],
         if (_ftr != null) ...[
-          const Padding(padding: EdgeInsets.fromLTRB(16, 8, 16, 8), child: Caps('First-time-right')),
+          const Padding(padding: EdgeInsets.only(top: 8, bottom: 8), child: Caps('First-time-right')),
           StatGrid([
             StatTile('Customer FTR', _pct(_ftr!['customer_ftr_pct']),
                 hint: '${_ftr!['customer_first_time_right']} of ${_ftr!['customer_drawings_released']} customer drawings released with no customer rejection'),
@@ -220,9 +220,8 @@ class _DesignReportsTabState extends State<DesignReportsTab> {
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 6),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Row(children: [
+                    Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
                       Text(str(r['revision_label']), style: const TextStyle(fontWeight: FontWeight.w700)),
-                      const SizedBox(width: 8),
                       docStatusBadge(r['status']),
                     ]),
                     if (str(r['change_summary']).isNotEmpty) Text(str(r['change_summary']), style: const TextStyle(fontSize: 12.5)),

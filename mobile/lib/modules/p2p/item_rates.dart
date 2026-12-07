@@ -238,7 +238,10 @@ class _ItemRatesTabState extends State<ItemRatesTab> {
     return RefreshIndicator(
       onRefresh: _loadItem,
       child: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
-        const PageHeader('Item Rates'),
+        PageHeader('Item Rates', actions: [
+          if (_canEdit && ov != null) HeaderButton('Approved vendors (${sources.length})', primary: false, onPressed: _sources),
+          if (_canEdit && ov != null) HeaderButton('+ Rate contract', onPressed: () => _contract()),
+        ]),
         if (ov != null)
           ChipStrip([
             CountChip('Vendors', s['vendor_count'] ?? vendors.length, selected: _view == null, color: const Color(0xFF3B82F6), onTap: () => setState(() => _view = null)),
@@ -249,8 +252,12 @@ class _ItemRatesTabState extends State<ItemRatesTab> {
             CountChip('PO lines', history.length, color: const Color(0xFFCA8A04), onTap: () => setState(() => _showHistory = true)),
           ]),
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-          child: AppSelect<int>(
+          padding: const EdgeInsets.only(top: 4, bottom: 8),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 520),
+              child: AppSelect<int>(
             label: 'Item',
             value: _itemId,
             valueLabel: _itemLabel,
@@ -266,16 +273,10 @@ class _ItemRatesTabState extends State<ItemRatesTab> {
               _loadItem();
             },
           ),
-        ),
-        if (_error.isNotEmpty) Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: NoteBox(_error, tone: NoteTone.error)),
-        if (_canEdit && ov != null)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: Wrap(spacing: 8, children: [
-              primaryBtn('+ Rate contract', () => _contract()),
-              secondaryBtn('Approved vendors (${sources.length})', _sources),
-            ]),
+            ),
           ),
+        ),
+        if (_error.isNotEmpty) NoteBox(_error, tone: NoteTone.error),
         if (_itemId == null)
           EmptyView(
               'Pick an item above to see suppliers, rates and the last price paid.\n${_items.isNotEmpty ? '${fmtNumber(_items.length)} active items to choose from. ' : ''}'
@@ -284,7 +285,7 @@ class _ItemRatesTabState extends State<ItemRatesTab> {
         if (_itemId != null && _loading && ov == null) const LoadingView(),
         if (ov != null) ...[
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+            padding: const EdgeInsets.only(bottom: 10),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Builder(builder: (_) {
                 final lp = s['last_po'] is Map ? asJson(s['last_po']) : null;
@@ -305,7 +306,7 @@ class _ItemRatesTabState extends State<ItemRatesTab> {
             if (vendors.isEmpty)
               const Text('No vendor has quoted or supplied this item yet. Rates appear here automatically once a vendor quotation is recorded on an RFQ '
                   'or a PO for this item is approved. Have an agreed rate already? Add it with + Rate contract.'),
-            if (vendors.isNotEmpty && shown.isEmpty) const Text('No vendor matches this count for the item. Tap the Vendors count to show all.'),
+            if (vendors.isNotEmpty && shown.isEmpty) Text('No vendor matches this count for the item. $tapWord the Vendors count to show all.'),
             for (final v in shown) _vendorCard(v, lowPo, lowQ),
           ]),
           DetailSection('Purchase history (${history.length} approved PO line${history.length == 1 ? '' : 's'})',
@@ -321,8 +322,8 @@ class _ItemRatesTabState extends State<ItemRatesTab> {
                         MiniField('Vendor', jStr(r, 'vendor_name')),
                         MiniField('Qty', '${fmtQty(r['quantity'])} ${jStr(r, 'unit') ?? ''}'),
                         MiniField('Rate', money(r['unit_price'])),
-                        MiniField('GST %', r['tax_rate'] ?? '—'),
-                        MiniField('PR No.', jStr(r, 'p2p_number')),
+                        if (r['tax_rate'] != null) MiniField('GST %', r['tax_rate']),
+                        if (jStr(r, 'p2p_number') != null) MiniField('PR No.', jStr(r, 'p2p_number')),
                       ]),
                     ]),
               ]),
@@ -336,7 +337,7 @@ class _ItemRatesTabState extends State<ItemRatesTab> {
                   for (final r in _unlinked)
                     InnerCard(children: [
                       Text('${r['item_name']}', style: const TextStyle(fontWeight: FontWeight.w600)),
-                      Hint('${jStr(r, 'vendor_name') ?? ''} · ${jStr(r, 'part_code') ?? '—'} · ${money(r['unit_price'])}'),
+                      Hint([jStr(r, 'vendor_name'), jStr(r, 'part_code'), money(r['unit_price'])].whereType<String>().join(' · ')),
                       const SizedBox(height: 6),
                       AppSelect<int>(
                         label: 'Item Master item',
@@ -376,7 +377,7 @@ class _ItemRatesTabState extends State<ItemRatesTab> {
       opacity: blocked ? 0.55 : 1,
       child: InnerCard(children: [
         Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          Text(jStr(v, 'vendor_name') ?? '—', style: const TextStyle(fontWeight: FontWeight.w700)),
+          Text(jStr(v, 'vendor_name') ?? 'Vendor not named', style: const TextStyle(fontWeight: FontWeight.w700)),
           if (src?['is_fixed'] == true) const Pill('Preferred', _green),
           if (src != null && src['is_fixed'] != true && !blocked) const Pill('Approved', Color(0xFF0891B2)),
           if (blocked) const Pill('Blocked', Color(0xFFB91C1C)),
@@ -400,14 +401,13 @@ class _ItemRatesTabState extends State<ItemRatesTab> {
                       '${money(lq['net_price'])}${lq['is_awarded'] == true ? ' · Awarded' : ''}\n${lq['rfq_number']}${lq['quote_date'] != null ? ' · ${fmtDate(lq['quote_date'])}' : ''}'
                       '${lq['valid_today'] != true ? ' · expired ${fmtDate(lq['valid_until'])}' : ''}',
                       style: TextStyle(fontSize: 13, color: lq['valid_today'] == true && toDouble(lq['net_price']) == lowQ ? _green : Brand.body))),
-          MiniField(
+          if (c != null)
+            MiniField(
               'Rate contract',
-              c == null
-                  ? '—'
-                  : '${money(c['unit_price'])}${c['valid_today'] != true ? ' · Not valid today' : ''}\n'
+              '${money(c['unit_price'])}${c['valid_today'] != true ? ' · Not valid today' : ''}\n'
                       '${c['valid_from'] != null || c['valid_to'] != null ? '${c['valid_from'] != null ? fmtDate(c['valid_from']) : '…'} to ${c['valid_to'] != null ? fmtDate(c['valid_to']) : '…'}' : 'No end date'}'
                       '${c['min_order_qty'] != null ? ' · Min. order ${fmtQty(c['min_order_qty'])}' : ''}'),
-          MiniField('Lead time', v['lead_time_days'] != null ? '${v['lead_time_days']} days' : '—'),
+          if (v['lead_time_days'] != null) MiniField('Lead time', '${v['lead_time_days']} days'),
         ]),
         if (_canEdit && v['vendor_id'] != null)
           Wrap(spacing: 8, children: [

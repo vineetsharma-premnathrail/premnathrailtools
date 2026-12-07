@@ -234,7 +234,11 @@ class InfoLine extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 5),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        SizedBox(width: 110, child: Text(label, style: const TextStyle(fontSize: 12.5, color: Brand.muted))),
+        // Label column scales with the screen (about 30% at 360dp) so the value keeps room.
+        SizedBox(
+            width: (MediaQuery.sizeOf(context).width * 0.28).clamp(84.0, 120.0),
+            child: Text(label, style: const TextStyle(fontSize: 12.5, color: Brand.muted))),
+        const SizedBox(width: 6),
         Expanded(
           child: value is Widget
               ? Align(alignment: Alignment.centerLeft, child: value as Widget)
@@ -245,7 +249,8 @@ class InfoLine extends StatelessWidget {
   }
 }
 
-/// Underline-free chip tabs inside a record screen (portal's record tabs).
+/// Record tabs inside a project / machine / task screen (portal: text tabs,
+/// 13 / 600, the active one indigo with a 2 px underline).
 class PmTabChips extends StatelessWidget {
   const PmTabChips({super.key, required this.labels, required this.index, required this.onChanged, this.counts});
   final List<String> labels;
@@ -255,37 +260,22 @@ class PmTabChips extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: 48,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
-        itemCount: labels.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 6),
-        itemBuilder: (ctx, k) {
-          final on = k == index;
-          final count = counts != null && k < counts!.length ? counts![k] : null;
-          return Material(
-            color: on ? const Color(0xFF6366F1) : Colors.white,
-            shape: StadiumBorder(side: BorderSide(color: on ? const Color(0xFF6366F1) : Brand.border)),
-            child: InkWell(
-              customBorder: const StadiumBorder(),
-              onTap: () => onChanged(k),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Center(
-                  child: Text(count == null ? labels[k] : '${labels[k]}  $count',
-                      style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: on ? FontWeight.w700 : FontWeight.w500,
-                          color: on ? Colors.white : Brand.body)),
-                ),
-              ),
-            ),
-          );
-        },
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: UnderlineTabs(
+        accent: const Color(0xFF6366F1),
+        index: index,
+        onChanged: onChanged,
+        tabs: [for (var k = 0; k < labels.length; k++) _tab(k)],
       ),
     );
+  }
+
+  /// Whole numbers go in the count pill; "2/5" style counts stay in the label.
+  UnderlineTab _tab(int k) {
+    final count = counts != null && k < counts!.length ? counts![k] : null;
+    final asInt = count == null ? null : int.tryParse(count);
+    return asInt != null || count == null ? UnderlineTab(labels[k], count: asInt) : UnderlineTab('${labels[k]} ($count)');
   }
 }
 
@@ -313,11 +303,8 @@ class _PmBlockState<T> extends State<PmBlock<T>> {
         if (snap.connectionState != ConnectionState.done) return const LoadingView();
         if (snap.hasError) {
           return Padding(
-            padding: EdgeInsets.symmetric(horizontal: widget.padded ? 16 : 0, vertical: 8),
-            child: Column(children: [
-              ErrorBanner(ApiClient.describe(snap.error!)),
-              TextButton.icon(onPressed: _reload, icon: const Icon(Icons.refresh_rounded), label: const Text('Retry')),
-            ]),
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: ErrorBanner(ApiClient.describe(snap.error!), onRetry: _reload),
           );
         }
         return widget.builder(ctx, snap.data as T, _reload);
@@ -328,7 +315,7 @@ class _PmBlockState<T> extends State<PmBlock<T>> {
 
 /// Muted one-line message inside a section (portal's grey <p>).
 class MutedText extends StatelessWidget {
-  const MutedText(this.text, {super.key, this.padding = const EdgeInsets.fromLTRB(16, 4, 16, 12)});
+  const MutedText(this.text, {super.key, this.padding = const EdgeInsets.fromLTRB(0, 4, 0, 12)});
   final String text;
   final EdgeInsets padding;
 
@@ -345,7 +332,7 @@ class GroupTitle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) =>
-      Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 8), child: Caps(text, color: color));
+      Padding(padding: const EdgeInsets.fromLTRB(0, 12, 0, 8), child: Caps(text, color: color));
 }
 
 /// Outlined small action button.
@@ -363,9 +350,9 @@ class SmallBtn extends StatelessWidget {
     final style = filled
         ? FilledButton.styleFrom(
             backgroundColor: color ?? const Color(0xFF6366F1),
-            minimumSize: const Size(0, 38),
+            minimumSize: const Size(0, 34),
             padding: const EdgeInsets.symmetric(horizontal: 14),
-            textStyle: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+            textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)))
         : null;
     if (filled) {
@@ -375,10 +362,10 @@ class SmallBtn extends StatelessWidget {
     }
     final o = OutlinedButton.styleFrom(
       foregroundColor: c,
-      minimumSize: const Size(0, 38),
+      minimumSize: const Size(0, 34),
       padding: const EdgeInsets.symmetric(horizontal: 12),
       side: BorderSide(color: color == null ? Brand.border : c.withValues(alpha: 0.4)),
-      textStyle: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+      textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
     );
     return icon == null
@@ -423,9 +410,19 @@ class ReadOnlyField extends StatelessWidget {
   final String value;
 
   @override
-  Widget build(BuildContext context) => InputDecorator(
-        decoration: fieldDecoration(label).copyWith(fillColor: Brand.background),
-        child: Text(value, style: const TextStyle(fontSize: 15, color: Brand.body)),
+  Widget build(BuildContext context) => LabeledField(
+        label: label,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 34),
+          alignment: Alignment.centerLeft,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          decoration: BoxDecoration(
+            color: const Color(0xFFF5F5F4),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: Brand.border),
+          ),
+          child: Text(value, style: const TextStyle(fontSize: 13, color: Brand.body)),
+        ),
       );
 }
 
@@ -563,11 +560,8 @@ class MultiPersonField extends StatelessWidget {
           padding: const EdgeInsets.only(bottom: 6),
           child: Wrap(spacing: 6, runSpacing: 6, children: [
             for (final v in values)
-              InputChip(
-                label: Text(names[v] ?? 'User #$v', style: const TextStyle(fontSize: 12.5)),
-                onDeleted: () => onChanged(values.where((x) => x != v).toList()),
-                visualDensity: VisualDensity.compact,
-              ),
+              RemovableChip(names[v] ?? 'Someone no longer listed',
+                  onRemove: () => onChanged(values.where((x) => x != v).toList())),
           ]),
         ),
       AppSelect<int>(
@@ -580,6 +574,39 @@ class MultiPersonField extends StatelessWidget {
       ),
     ]);
   }
+}
+
+/// Small pill with a remove "x" (portal chip; replaces Material InputChip).
+class RemovableChip extends StatelessWidget {
+  const RemovableChip(this.label, {super.key, required this.onRemove});
+  final String label;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.only(left: 10, right: 4),
+        height: 28,
+        decoration: BoxDecoration(
+          color: const Color(0xFF6366F1).withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(99),
+          border: Border.all(color: const Color(0xFF6366F1).withValues(alpha: 0.25)),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Flexible(
+            child: Text(label,
+                maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, color: Color(0xFF3730A3))),
+          ),
+          WebTap(
+            radius: 99,
+            tooltip: 'Remove',
+            onTap: onRemove,
+            builder: (_, _) => const Padding(
+              padding: EdgeInsets.all(4),
+              child: Icon(Icons.close_rounded, size: 14, color: Color(0xFF3730A3)),
+            ),
+          ),
+        ]),
+      );
 }
 
 // ── Files ────────────────────────────────────────────────────────────────────
@@ -617,29 +644,33 @@ class FileRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final row = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      child: Row(children: [
+        const Icon(Icons.attach_file_rounded, size: 18, color: Color(0xFF2563EB)),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            Text(title,
+                style: TextStyle(
+                    fontSize: 13, fontWeight: FontWeight.w600, color: onOpen == null ? Brand.body : const Color(0xFF2563EB))),
+            if (sub != null || tag != null)
+              Text([?tag, ?sub].join(' · '), style: const TextStyle(fontSize: 12, color: Brand.muted)),
+          ]),
+        ),
+        if (onDelete != null)
+          IconButton(
+              tooltip: 'Remove',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.delete_outline_rounded, size: 18, color: Brand.danger),
+              onPressed: onDelete),
+      ]),
+    );
     return Container(
       margin: const EdgeInsets.only(bottom: 6),
       decoration: BoxDecoration(
           color: Colors.white, borderRadius: BorderRadius.circular(10), border: Border.all(color: Brand.border)),
-      child: ListTile(
-        dense: true,
-        leading: const Icon(Icons.attach_file_rounded, size: 20, color: Color(0xFF2563EB)),
-        title: Text(title,
-            style: TextStyle(
-                fontSize: 13.5,
-                fontWeight: FontWeight.w600,
-                color: onOpen == null ? Brand.body : const Color(0xFF2563EB))),
-        subtitle: (sub == null && tag == null)
-            ? null
-            : Text([?tag, ?sub].join(' · '), style: const TextStyle(fontSize: 12, color: Brand.muted)),
-        onTap: onOpen,
-        trailing: onDelete == null
-            ? null
-            : IconButton(
-                tooltip: 'Remove',
-                icon: const Icon(Icons.delete_outline_rounded, color: Brand.danger),
-                onPressed: onDelete),
-      ),
+      child: onOpen == null ? row : WebTap(onTap: onOpen, builder: (_, _) => row),
     );
   }
 }

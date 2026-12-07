@@ -4,6 +4,7 @@ import '../../api/api.dart';
 import '../../theme.dart';
 import '../../ui/app_frame.dart';
 import '../../ui/form.dart';
+import '../../ui/web_kit.dart' show AutoGrid;
 import '../../ui/widgets.dart';
 import 'mt_assets.dart';
 import 'mt_common.dart';
@@ -73,21 +74,26 @@ class _AssetScanScreenState extends State<AssetScanScreen> {
       body: ListView(
         padding: const EdgeInsets.only(bottom: 24),
         children: [
-          MtHeader(str(a?['asset_code']).isNotEmpty ? str(a!['asset_code']) : 'Find an asset',
-              caps: 'Asset Tag Scan', subtitle: 'Report a problem on this machine or open its record.'),
+          const Padding(
+            padding: EdgeInsets.only(bottom: 14),
+            child: Text('Report a problem on this machine or open its record.',
+                style: TextStyle(fontSize: 13.5, height: 1.4, color: Brand.secondary)),
+          ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-            child: Row(children: [
-              Expanded(child: AppTextField(label: 'Asset code (from the QR label)', controller: _ctrl)),
-              const SizedBox(width: 8),
-              FilledButton(
-                style: FilledButton.styleFrom(minimumSize: const Size(80, 48)),
-                onPressed: _loading ? null : _find,
-                child: const Text('Find'),
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.end, children: [
+              SizedBox(
+                width: 320,
+                child: AppTextField(
+                    label: 'Asset code (from the QR label)',
+                    controller: _ctrl,
+                    textInputAction: TextInputAction.search,
+                    onSubmitted: (_) => _loading ? null : _find()),
               ),
+              WebButton('Find', kind: WebButtonKind.primary, busy: _loading, onPressed: _loading ? null : _find),
             ]),
           ),
-          if (_error != null) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 12), child: ErrorBanner(_error!)),
+          if (_error != null) Padding(padding: const EdgeInsets.only(bottom: 12), child: ErrorBanner(_error!)),
           if (_loading) const LoadingView(),
           if (a != null) ...[
             DetailSection(str(a['name']), children: [
@@ -99,10 +105,9 @@ class _AssetScanScreenState extends State<AssetScanScreen> {
                 Pill(criticalityLabels[a['criticality']] ?? 'Criticality ${a['criticality']}', critHex[a['criticality']] ?? kGrey),
               ]),
               const SizedBox(height: 10),
-              Row(children: [
-                Expanded(child: KpiTile(label: 'Open requests', value: '$openReq', color: openReq > 0 ? const Color(0xFFB45309) : null)),
-                const SizedBox(width: 10),
-                Expanded(child: KpiTile(label: 'Open work orders', value: '$openWo', color: openWo > 0 ? const Color(0xFFB45309) : null)),
+              AutoGrid(minWidth: (_) => 180, children: [
+                KpiTile(label: 'Open requests', value: '$openReq', color: openReq > 0 ? const Color(0xFFB45309) : null),
+                KpiTile(label: 'Open work orders', value: '$openWo', color: openWo > 0 ? const Color(0xFFB45309) : null),
               ]),
               if (openReq > 0 && a['can_raise_request'] == true)
                 Padding(
@@ -113,25 +118,17 @@ class _AssetScanScreenState extends State<AssetScanScreen> {
                   ),
                 ),
             ]),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                if (a['can_raise_request'] == true)
-                  FilledButton(onPressed: () => reportBreakdown(context, asset: a), child: const Text('Report Breakdown'))
-                else
-                  NoteBanner(
-                    "${a['asset_code']} is decommissioned, so requests can't be raised on it. If it's back in use, ask Maintenance to reactivate it in the asset register.",
-                    color: kGrey,
-                  ),
-                const SizedBox(height: 12),
-                if (a['can_view_asset'] == true)
-                  OutlinedButton(
-                    style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-                    onPressed: () => openScreen(context, AssetDetailScreen(id: asInt(a['id'])!)),
-                    child: const Text('View Asset'),
-                  ),
-              ]),
-            ),
+            if (a['can_raise_request'] != true)
+              NoteBanner(
+                "${a['asset_code']} is decommissioned, so requests can't be raised on it. If it's back in use, ask Maintenance to reactivate it in the asset register.",
+                color: kGrey,
+              ),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              if (a['can_raise_request'] == true)
+                WebButton('Report Breakdown', kind: WebButtonKind.primary, onPressed: () => reportBreakdown(context, asset: a)),
+              if (a['can_view_asset'] == true)
+                WebButton('View Asset', onPressed: () => openScreen(context, AssetDetailScreen(id: asInt(a['id'])!))),
+            ]),
           ],
         ],
       ),

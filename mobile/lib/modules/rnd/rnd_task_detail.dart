@@ -148,6 +148,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     bool withFiles = true,
     String filesLabel = 'Attach documents',
     bool askDelay = false,
+    bool textOptionalWithFiles = false,
     String? Function()? precheck,
     required Future<Json> Function(String text, String? delay, List<MultipartFile> files) run,
   }) async {
@@ -163,8 +164,14 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
       saveLabel: saveLabel,
       builder: (ctx, setS) => [
         Hint("Task '${str(t, 'title')}'"),
-        if (block != null) NoteBox(block, color: const Color(0xFFB45309), margin: EdgeInsets.zero),
-        AppTextField(label: textLabel, controller: text, required: true, maxLines: 4, hint: textHint),
+        if (block != null) RndNote(block, color: const Color(0xFFB45309), margin: EdgeInsets.zero),
+        AppTextField(
+          label: textOptionalWithFiles ? '$textLabel (or just attach files)' : textLabel,
+          controller: text,
+          required: !textOptionalWithFiles,
+          maxLines: 4,
+          hint: textHint,
+        ),
         if (askDelay)
           AppTextField(
             label: 'Reason for the delay (was due ${fmtDate(t['due_date'])})',
@@ -178,7 +185,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
       onSave: () async {
         final b = precheck?.call();
         if (b != null) throw b;
-        if (text.text.trim().isEmpty) throw emptyError;
+        if (text.text.trim().isEmpty && !(textOptionalWithFiles && files.isNotEmpty)) throw emptyError;
         if (askDelay && delay.text.trim().isEmpty) throw 'This task is past its due date — enter the reason for the delay.';
         result = await run(text.text.trim(), askDelay ? delay.text.trim() : null, files);
       },
@@ -199,7 +206,9 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
       textLabel: 'What you did',
       textHint: 'Result, assumptions, open points',
       emptyError: 'Describe what you did before completing the task.',
-      hint: 'The task is closed and the person who assigned it is notified. They can reopen it if something is missing.',
+      hint: intOf(t['assigned_to_id']) == _me
+          ? 'The task is closed and the person who assigned it is notified. They can reopen it if something is missing.'
+          : 'The task is closed on ${t['assigned_to'] ?? 'the assignee'}’s behalf and they are notified. It can be reopened if something is missing.',
       filesLabel: 'Attach work',
       askDelay: boolOf(t['is_overdue']),
       precheck: () {
@@ -217,15 +226,27 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     );
   }
 
-  Future<void> _update() => _textAction(
-    title: 'Add Update',
-    saveLabel: 'Post update',
-    textLabel: 'Update / remarks',
-    textHint: 'Progress so far, findings, questions for the reviewer',
-    emptyError: 'Write the update — what you did or found so far.',
-    hint: 'The task stays open; the person who assigned it is notified. Use “Complete task” when the work is finished.',
-    run: (text, _, files) => widget.api.update(_id, text, files),
-  );
+  /// Assignee: progress update. The person who gave the task: "Share files"
+  /// (filed with the brief). Note optional when files are attached.
+  Future<void> _update() {
+    final t = _task!;
+    final mine = intOf(t['assigned_to_id']) == _me;
+    final selfGiven = intOf(t['created_by_id']) == _me;
+    return _textAction(
+      title: mine ? 'Add Update' : 'Share Files',
+      saveLabel: mine ? 'Post update' : 'Share',
+      textLabel: mine ? 'Update / remarks' : 'Note',
+      textHint: 'Progress so far, findings, questions for the reviewer',
+      textOptionalWithFiles: true,
+      emptyError: mine ? 'Write the update or attach at least one file.' : 'Attach at least one file to share, or write a note.',
+      hint: mine
+          ? (selfGiven
+                ? 'The task stays open. Use “Complete task” when the work is finished.'
+                : 'The task stays open; the person who assigned it is notified. Use “Complete task” when the work is finished.')
+          : '${t['assigned_to'] ?? 'The assignee'} is notified; the files show under “From the person who gave the task”.',
+      run: (text, _, files) => widget.api.update(_id, text, files),
+    );
+  }
 
   Future<void> _approval() {
     final t = _task!;
@@ -315,35 +336,105 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     if (ok && result != null) _replace(result!);
   }
 
+  /// Sharing files on an open task: the assignee (filed as work) and the person
+  /// who gave it (filed with the brief).
+  bool _canShare(Json t) =>
+      t['status'] == 'open' && (intOf(t['assigned_to_id']) == _me || intOf(t['created_by_id']) == _me);
+
+  List<Json> _taskFiles(Json? t) => t == null
+      ? const []
+      : [
+          ...jsonList(t['brief_documents']),
+          ...jsonList(t['work_documents']),
+          for (final a in jsonList(t['approvals'])) ...jsonList(a['documents']),
+        ];
+
+  List<Json>? _sourceDocs;
+
+  /// Requirement / project documents for the file picker (loaded once).
+  Future<PickGroup?> _documentsGroup() async {
+    if (!widget.api.hasDocSources) return null;
+    if (_sourceDocs == null) {
+      try {
+        _sourceDocs = await widget.api.docSources();
+      } catch (_) {
+        _sourceDocs = const [];
+      }
+    }
+    final title = widget.api.owner == TaskOwner.requirement ? 'Requirement documents' : 'Project documents';
+    return (title, _sourceDocs!);
+  }
+
   Future<void> _edit() async {
     final t = _task!;
     final isSub = t['parent_task_id'] != null;
     final parent = _find(t['parent_task_id']);
+    final share = _canShare(t);
+    final docs = share ? await _documentsGroup() : null;
+    if (!mounted) return;
     final saved = await showTaskForm(
       context,
       mode: 'edit',
       people: isSub ? widget.team : (widget.people.isNotEmpty ? widget.people : widget.team),
       initial: t,
       parentTitle: str(parent, 'title'),
-      onSubmit: (f, _) => widget.api.edit(_id, Map<String, dynamic>.from(f)),
+      filesOnEdit: share,
+      pickGroups: [
+        if (isSub) ('Main task “${str(parent, 'title') ?? ''}”', _taskFiles(parent)),
+        ?docs,
+      ],
+      onSubmit: (f, files) async {
+        final body = Map<String, dynamic>.from(f);
+        final ids = (body.remove('document_ids') as String?) ?? '';
+        final edited = await widget.api.edit(_id, body);
+        // New attachments go on the task as shared files.
+        if (!share || (files.isEmpty && ids.isEmpty)) return edited;
+        return widget.api.update(_id, '', files,
+            documentIds: [for (final s in ids.split(',')) ?int.tryParse(s)]);
+      },
     );
     if (saved != null) _replace(saved);
   }
 
   Future<void> _subtask() async {
     final t = _task!;
+    final docs = await _documentsGroup();
+    if (!mounted) return;
     final saved = await showTaskForm(
       context,
       mode: 'subtask',
       people: widget.team,
       maxDue: str(t, 'due_date'),
       parentTitle: str(t, 'title'),
+      pickGroups: [('Main task “${str(t, 'title') ?? ''}”', _taskFiles(t)), ?docs],
       onSubmit: (f, files) => widget.api.create(f, files, parentId: _id),
     );
     if (saved != null) {
       await _reload();
       if (mounted) setState(() => _tab = 'Sub-tasks');
     }
+  }
+
+  /// Deleting: only a cancelled task, by whoever gave it (or the head / lead)
+  /// with the Cancel right.
+  Future<void> _delete() async {
+    final t = _task!;
+    final subs = _all.where((s) => intOf(s['parent_task_id']) == _id).length;
+    final ok = await confirmDialog(
+      context,
+      title: 'Delete cancelled task',
+      message: 'Delete “${str(t, 'title')}” for good${subs > 0 ? ' together with its $subs sub-task(s)' : ''}? '
+          'Its history, approval requests and files on the task are removed. Files shared from the main task or the '
+          "documents stay where they are. This can't be undone.",
+      confirmLabel: 'Delete task',
+      danger: true,
+    );
+    if (!ok || !mounted) return;
+    setState(() => _busy = true);
+    final done = await runAction(context, () => widget.api.remove(_id), success: 'Task deleted.');
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (done) Navigator.of(context).pop();
   }
 
   Future<void> _decide(Json a, bool approve) async {
@@ -410,21 +501,26 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
         (pending ? 'Approval pending' : 'Ask for approval', Icons.verified_user_outlined, pending ? null : _approval),
         (boolOf(t['is_overdue']) ? 'Reason & new date' : 'Need more time', Icons.schedule_rounded, _extend),
       ],
+      if (!mine && _canShare(t)) ('Share files', Icons.attach_file_rounded, _update),
       if (canSplit) ('Sub-task', Icons.add_rounded, _subtask),
       if (canReview && widget.rights.edit && isDone) ('Reopen', Icons.undo_rounded, _reopen),
       if (canReview && widget.rights.cancel && isOpen) ('Cancel task', Icons.close_rounded, _cancelTask),
+      if (canReview && widget.rights.cancel && t['status'] == 'cancelled')
+        ('Delete task', Icons.delete_outline, _busy ? null : _delete),
     ];
 
+    // Title once (the task's name); its actions top-right in the header row.
     return SubPage(
-      title: isSub ? 'Sub-task' : 'Task',
-      actions: [if (canEdit) IconButton(tooltip: 'Edit', onPressed: _busy ? null : _edit, icon: const Icon(Icons.edit_outlined))],
-      bottom: actions.isEmpty ? null : ActionBar(actions: actions),
+      title: str(t, 'title') ?? (isSub ? 'Sub-task' : 'Task'),
+      actions: [
+        ...headerActions(actions),
+        if (canEdit) HeaderButton('Edit', primary: false, onPressed: _busy ? null : _edit),
+      ],
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
-            color: Colors.white,
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -439,34 +535,38 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                       ),
                     ),
                   ),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    Expanded(
-                      child: Text(
-                        str(t, 'title') ?? '',
-                        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: Brand.heading),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
+                    Pill(isSub ? 'Sub-task' : 'Task', const Color(0xFF78716C)),
                     Pill(stText, stColor),
+                    Text(
+                      '${t['created_by'] != null ? 'Given by ${t['created_by']}${intOf(t['created_by_id']) == _me ? ' (you)' : ''}' : 'Given'}'
+                      '${t['created_at'] != null ? ' on ${fmtDate(t['created_at'])}' : ''}',
+                      style: const TextStyle(fontSize: 12.5, color: Brand.muted),
+                    ),
                   ],
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'Given by ${t['created_by'] ?? '—'}${intOf(t['created_by_id']) == _me ? ' (you)' : ''}'
-                  '${t['created_at'] != null ? ' on ${fmtDate(t['created_at'])}' : ''}',
-                  style: const TextStyle(fontSize: 12.5, color: Brand.muted),
                 ),
                 if (isOpen && canProgress) ...[
                   const SizedBox(height: 8),
                   const Text('Work status — how the task stands', style: TextStyle(fontSize: 12, color: Brand.muted)),
                   const SizedBox(height: 4),
                   Segmented<String>(
-                    options: [for (final e in workLabels.entries) Option(e.key, e.value)],
+                    options: [
+                      for (final e in workLabels.entries) Option(e.key, e.value),
+                      // Completed opens the Complete Task form - the assignee or the giver.
+                      const Option('completed', 'Completed'),
+                    ],
                     value: str(t, 'work_status') ?? 'not_started',
                     onChanged: (v) {
-                      if (!_busy && v != t['work_status']) _progress({'work_status': v});
+                      if (_busy) return;
+                      if (v == 'completed') {
+                        _complete();
+                      } else if (v != t['work_status']) {
+                        _progress({'work_status': v});
+                      }
                     },
                   ),
                 ],
@@ -474,22 +574,28 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
             ),
           ),
           if (mine && isOpen && boolOf(t['is_overdue']))
-            NoteBox(
+            RndNote(
               'This task was due on ${fmtDate(t['due_date'])}. Use “Reason & new date” to give the reason and your new '
               'completion date, or complete it with a delay reason.',
               color: const Color(0xFFDC2626),
-              margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+              margin: const EdgeInsets.only(bottom: 10),
+            ),
+          if (canReview && widget.rights.cancel && t['status'] == 'cancelled')
+            RndNote(
+              'This task is cancelled. Delete it if it was created by mistake — it is removed with its history and files'
+              '${subtasks.isNotEmpty ? ' and its ${subtasks.length} sub-task(s)' : ''}.',
+              color: Brand.muted,
+              margin: const EdgeInsets.only(bottom: 10),
             ),
           SubTabs(tabs: tabs, current: current, onTap: (x) => setState(() => _tab = x.split(' ').first)),
-          const Divider(height: 1),
           Expanded(
             child: RefreshIndicator(
               onRefresh: _reload,
               child: ListView(
-                padding: const EdgeInsets.only(top: 12, bottom: 32),
+                padding: const EdgeInsets.only(bottom: 32),
                 children: switch (current.split(' ').first) {
                   'Sub-tasks' => _subtasksTab(subtasks, canSplit),
-                  'Files' => _filesTab(t, mine && isOpen),
+                  'Files' => _filesTab(t, _canShare(t)),
                   'Approvals' => _approvalsTab(t, approvals, canReview && widget.rights.approve && !mine, mine && isOpen),
                   'Activity' =>
                     events.isEmpty
@@ -577,14 +683,14 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
       DetailSection(
         'Task Information',
         children: [
-          KeyValue('Status', Align(alignment: Alignment.centerLeft, child: Pill(st.$1, st.$2))),
-          KeyValue(
+          KeyRow('Status', Align(alignment: Alignment.centerLeft, child: Pill(st.$1, st.$2))),
+          KeyRow(
             'Priority',
             Align(alignment: Alignment.centerLeft, child: Pill(priorityLabel(t['priority']), priorityColor(t['priority']))),
           ),
-          KeyValue('Assignee', mine ? 'You' : t['assigned_to']),
-          KeyValue('Start Date', fmtDate(t['start_date'])),
-          KeyValue(
+          KeyRow('Assignee', mine ? 'You' : t['assigned_to']),
+          KeyRow('Start Date', fmtDate(t['start_date'])),
+          KeyRow(
             'Due Date',
             Text(
               '${fmtDate(t['due_date'])}${dueChanged ? ' (re-dated ${t['extensions'] ?? 0}×, was ${fmtDate(t['original_due_date'])})' : ''}',
@@ -595,8 +701,8 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
               ),
             ),
           ),
-          if (t['closed_at'] != null) KeyValue(t['status'] == 'cancelled' ? 'Cancelled' : 'Completed', fmtDate(t['closed_at'])),
-          KeyValue('Progress', ProgressLine(taskPercent(t))),
+          if (t['closed_at'] != null) KeyRow(t['status'] == 'cancelled' ? 'Cancelled' : 'Completed', fmtDate(t['closed_at'])),
+          KeyRow('Progress', ProgressLine(taskPercent(t))),
           if (checklist.isNotEmpty)
             Hint('Follows the ticked checklist steps (${t['checklist_done'] ?? 0} of ${checklist.length}).'),
           if (checklist.isEmpty && isOpen && canProgress) ...[
@@ -624,7 +730,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
             if (!pctValid) const Hint('Progress must be a whole number from 0 to 100.', color: Color(0xFFB91C1C)),
           ],
           if (boolOf(t['requirement_changed']) && isOpen)
-            const NoteBox(
+            const RndNote(
               'The requirement changed since this task was created — check the latest revision before you continue.',
               color: Color(0xFFEA580C),
               margin: EdgeInsets.only(top: 8),
@@ -635,12 +741,12 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
         'Related Items',
         children: [
           if (t['requirement_ref'] != null)
-            KeyValue(
+            KeyRow(
               'Requirement',
               '${t['requirement_ref']}${t['requirement_title'] != null ? ' — ${t['requirement_title']}' : ''}',
             ),
           if (parent != null)
-            KeyValue(
+            KeyRow(
               'Main task',
               InkWell(
                 onTap: () => _openTask(tid(parent)),
@@ -651,12 +757,12 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
               ),
             ),
           if (t['parent_task_id'] == null)
-            KeyValue(
+            KeyRow(
               'Sub-tasks',
               subtasks.isEmpty ? 'None' : '${subtasks.where(isDoneTask).length} of ${subtasks.length} completed',
             ),
-          KeyValue('Files', '${docCount(t)}'),
-          KeyValue(
+          KeyRow('Files', '${docCount(t)}'),
+          KeyRow(
             'Approvals',
             approvals.isEmpty ? 'None' : '${approvals.length}${boolOf(t['pending_approval']) ? ' · 1 waiting' : ''}',
           ),
@@ -666,7 +772,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
   }
 
   List<Widget> _subtasksTab(List<Json> subs, bool canSplit) => [
-    const NoteBox(
+    const RndNote(
       'The assignee splits the work; the main task completes once every sub-task is completed or cancelled.',
       color: Brand.muted,
     ),
@@ -681,12 +787,12 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
 
   List<Widget> _filesTab(Json t, bool canUpload) {
     final groups = [
-      ('Attached when the task was given', jsonList(t['brief_documents'])),
+      ('From the person who gave the task', jsonList(t['brief_documents'])),
       ('Work & updates from the assignee', jsonList(t['work_documents'])),
       ('With approval requests', [for (final a in jsonList(t['approvals'])) ...jsonList(a['documents'])]),
     ];
     return [
-      const NoteBox("Files given with the task, the assignee's work, and files sent with approval requests.", color: Brand.muted),
+      const RndNote("Files given with the task, the assignee's work, and files sent with approval requests.", color: Brand.muted),
       if (canUpload)
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
@@ -698,7 +804,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
         ),
       if (docCount(t) == 0)
         EmptyView(
-          'No files yet.${canUpload ? ' Upload your work with “Upload files” — it is posted as an update.' : ''}',
+          'No files yet.${canUpload ? ' Share files with “Upload files” — they are posted on the task’s activity.' : ''}',
           icon: Icons.attach_file_rounded,
         ),
       for (final (title, docs) in groups)
@@ -713,7 +819,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
   List<Widget> _approvalsTab(Json t, List<Json> approvals, bool canDecide, bool canAsk) {
     final by = '${t['created_by']}${intOf(t['created_by_id']) == _me ? ' (you)' : ''}';
     return [
-      NoteBox(
+      RndNote(
         'Something task-related the assignee needs signed off — $by or the ${widget.labels.manager} decides; the task stays open.',
         color: Brand.muted,
       ),
@@ -796,66 +902,18 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
   }
 }
 
-/// Sticky bottom bar: the first action as the main button, the rest under "More".
-class ActionBar extends StatelessWidget {
-  const ActionBar({super.key, required this.actions});
-  final List<(String, IconData, VoidCallback?)> actions;
-
-  @override
-  Widget build(BuildContext context) {
-    final first = actions.first;
-    final rest = actions.skip(1).toList();
-    return Row(
-      children: [
-        Expanded(
-          child: FilledButton.icon(
-            style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(44)),
-            onPressed: first.$3,
-            icon: Icon(first.$2, size: 18),
-            label: Text(first.$1, maxLines: 1, overflow: TextOverflow.ellipsis),
-          ),
-        ),
-        if (rest.isNotEmpty) ...[
-          const SizedBox(width: 8),
-          OutlinedButton.icon(
-            style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
-            onPressed: () => showModalBottomSheet<void>(
-              context: context,
-              backgroundColor: Colors.white,
-              builder: (ctx) => SafeArea(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    for (final a in rest)
-                      ListTile(
-                        enabled: a.$3 != null,
-                        leading: Icon(
-                          a.$2,
-                          color: a.$2 == Icons.close_rounded || a.$2 == Icons.delete_outline ? Brand.danger : null,
-                        ),
-                        title: Text(
-                          a.$1,
-                          style: TextStyle(
-                            color: a.$2 == Icons.close_rounded || a.$2 == Icons.delete_outline ? Brand.danger : null,
-                          ),
-                        ),
-                        onTap: () {
-                          Navigator.pop(ctx);
-                          a.$3?.call();
-                        },
-                      ),
-                  ],
-                ),
-              ),
-            ),
-            icon: const Icon(Icons.more_horiz_rounded),
-            label: const Text('More'),
-          ),
-        ],
-      ],
-    );
-  }
-}
+/// A detail screen's actions as header buttons (portal: top-right of the
+/// header row, before Back): the first is the main (orange) button, the rest
+/// are secondary; Close / Delete are red. A disabled action stays visible.
+List<Widget> headerActions(List<(String, IconData, VoidCallback?)> actions) => [
+  for (var i = 0; i < actions.length; i++)
+    HeaderButton(
+      actions[i].$1,
+      onPressed: actions[i].$3,
+      primary: i == 0 && actions[i].$2 != Icons.delete_outline && actions[i].$2 != Icons.close_rounded,
+      danger: actions[i].$2 == Icons.delete_outline || actions[i].$2 == Icons.close_rounded,
+    ),
+];
 
 /// A file chip in a task / approval (opens the document).
 class DocTile extends StatelessWidget {
@@ -864,16 +922,32 @@ class DocTile extends StatelessWidget {
   final VoidCallback onOpen;
 
   @override
-  Widget build(BuildContext context) => ListTile(
-    contentPadding: EdgeInsets.zero,
-    dense: true,
-    leading: const Icon(Icons.description_outlined, color: Color(0xFF2563EB)),
-    title: Text(
-      str(doc, 'name') ?? str(doc, 'file_name') ?? 'Document',
-      style: const TextStyle(color: Color(0xFF2563EB), fontWeight: FontWeight.w600),
-    ),
-    subtitle: doc['uploaded_by'] != null ? Text('Uploaded by ${doc['uploaded_by']}') : null,
+  Widget build(BuildContext context) => InkWell(
+    borderRadius: BorderRadius.circular(8),
     onTap: onOpen,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.description_outlined, size: 18, color: Color(0xFF2563EB)),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  str(doc, 'name') ?? str(doc, 'file_name') ?? 'Document',
+                  style: const TextStyle(fontSize: 13, color: Color(0xFF2563EB), fontWeight: FontWeight.w600),
+                ),
+                if (doc['uploaded_by'] != null)
+                  Text('Uploaded by ${doc['uploaded_by']}', style: const TextStyle(fontSize: 12, color: Brand.muted)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    ),
   );
 }
 

@@ -52,7 +52,9 @@ export function buildTree(nodes: OrgNode[]): OrgTree {
       }
     }
   }
-  for (const n of sorted) if (!parent.has(n.key)) { roots.push(n.key); walk(n.key) }
+  // Directors head the chart: their trees come first, then everyone else's (by name).
+  const topOrder = [...sorted].sort((a, b) => Number(!!b.is_director) - Number(!!a.is_director))
+  for (const n of topOrder) if (!parent.has(n.key)) { roots.push(n.key); walk(n.key) }
   // A loop in the data leaves nodes nobody reaches: cut it at its first member.
   for (const n of sorted) {
     if (level.has(n.key)) continue
@@ -176,7 +178,8 @@ export function computeVisible(tree: OrgTree, opts: { expanded: Set<string>; kee
     if (keep && !keep.has(r)) continue
     const n = tree.byKey.get(r)
     const hasKids = (tree.children.get(r) || []).some((c) => !keep || keep.has(c))
-    if (!focus && n?.kind === 'person' && !hasKids && !tree.parent.has(r)) {
+    // A Director stays on the top row even with nobody under them yet.
+    if (!focus && n?.kind === 'person' && !n.is_director && !hasKids && !tree.parent.has(r)) {
       if (showStandalone || (keep && keep.has(r))) standalone.push(r)
       continue
     }

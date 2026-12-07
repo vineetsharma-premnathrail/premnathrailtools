@@ -25,75 +25,51 @@ Future<String?> sodGuard(BuildContext context, int userId, Json planned) async {
   if (conflicts.isEmpty || !context.mounted) return null;
   final high = conflicts.any((c) => c['risk'] == 'high');
   final ctrl = TextEditingController();
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setS) => AlertDialog(
-        title: Text(high ? 'Segregation of Duties conflict — mitigation needed' : 'Segregation of Duties warning'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                  high
-                      ? 'Enter the mitigating control (who reviews their work, until when) to assign it anyway.'
-                      : 'You can save anyway; a reason is recorded if you give one.',
-                  style: const TextStyle(fontSize: 12.5, color: Brand.muted)),
-              const SizedBox(height: 10),
-              const Caps('What clashes'),
-              const SizedBox(height: 6),
-              for (final c in conflicts)
-                Container(
-                  margin: const EdgeInsets.only(bottom: 8),
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                      color: Brand.background,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: Brand.border)),
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                      Text('${str(c['rule_id'])} ${str(c['title'])}',
-                          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-                      StatusBadge('${humanize(c['risk'])} risk',
-                          color: c['risk'] == 'high' ? Brand.danger : Brand.warning),
-                    ]),
-                    const SizedBox(height: 4),
-                    Text(str(c['why']), style: const TextStyle(fontSize: 12.5)),
-                  ]),
-                ),
-              const SizedBox(height: 6),
-              TextField(
-                controller: ctrl,
-                maxLines: 3,
-                onChanged: (_) => setS(() {}),
-                decoration: fieldDecoration(
-                  high ? 'Who checks this person’s work, and until when?' : 'Why is this needed?',
-                  required: high,
-                  hint: high ? 'e.g. Finance manager reviews every JV this user posts, until 31-03-2027' : 'Optional reason…',
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                  high
-                      ? 'Recorded as the mitigation for this conflict (Organization › Access Risk › Mitigations).'
-                      : 'Recorded with the assignment.',
-                  style: const TextStyle(fontSize: 11.5, color: Brand.muted)),
-            ],
-          ),
+  // Portal FormSheet popup: what clashes, then the reason. Closes only via
+  // Cancel / X; a high-risk conflict needs the mitigation text.
+  final ok = await showFormSheet(
+    context,
+    title: high ? 'Segregation of Duties conflict — mitigation needed' : 'Segregation of Duties warning',
+    subtitle: high
+        ? 'Enter the mitigating control (who reviews their work, until when) to assign it anyway.'
+        : 'You can save anyway; a reason is recorded if you give one.',
+    icon: Icons.warning_amber_rounded,
+    saveLabel: 'Assign anyway',
+    builder: (ctx, setS) => [
+      const Caps('What clashes'),
+      const SizedBox(height: 6),
+      for (final c in conflicts)
+        Container(
+          margin: const EdgeInsets.only(bottom: 8),
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+              color: Brand.background, borderRadius: BorderRadius.circular(10), border: Border.all(color: Brand.border)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              Text('${str(c['rule_id'])} ${str(c['title'])}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+              StatusBadge('${humanize(c['risk'])} risk', color: c['risk'] == 'high' ? Brand.danger : Brand.warning),
+            ]),
+            const SizedBox(height: 4),
+            Text(str(c['why']), style: const TextStyle(fontSize: 12.5)),
+          ]),
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Brand.danger, minimumSize: const Size(88, 40)),
-            onPressed: high && ctrl.text.trim().isEmpty ? null : () => Navigator.pop(ctx, true),
-            child: const Text('Assign anyway'),
-          ),
-        ],
+      const SizedBox(height: 6),
+      AppTextField(
+        label: high ? 'Who checks this person’s work, and until when?' : 'Why is this needed?',
+        controller: ctrl,
+        maxLines: 3,
+        required: high,
+        hint: high ? 'e.g. Finance manager reviews every JV this user posts, until 31-03-2027' : 'Optional reason…',
+        helperText: high
+            ? 'Recorded as the mitigation for this conflict (Organization › Access Risk › Mitigations).'
+            : 'Recorded with the assignment.',
       ),
-    ),
+    ],
+    onSave: () async {
+      if (high && ctrl.text.trim().isEmpty) throw 'Enter the mitigating control - a high-risk conflict needs one.';
+    },
   );
-  if (ok != true) {
+  if (!ok) {
     throw 'Not saved — the Segregation of Duties conflict was not accepted. Remove the conflicting role or give a mitigation reason.';
   }
   final r = ctrl.text.trim();
@@ -501,7 +477,7 @@ class _RoleMemberAccessState extends State<RoleMemberAccess> {
       children: [
         if (errs.isNotEmpty)
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            padding: const EdgeInsets.only(bottom: 12),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               ErrorBanner(errs),
               TextButton.icon(onPressed: _load, icon: const Icon(Icons.refresh_rounded), label: const Text('Try again')),

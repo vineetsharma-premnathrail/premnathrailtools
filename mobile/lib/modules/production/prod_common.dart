@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+
+import '../../ui/web_kit.dart' show AutoGrid;
 import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -365,26 +367,13 @@ class KpiGrid extends StatelessWidget {
   const KpiGrid(this.cards, {super.key});
   final List<Widget> cards;
 
+  // Portal stat strip: equal columns at least 180 wide (grid auto-fill,
+  // gap 12), so 2 on a phone and 5-7 on a wide window; never stretched tiles.
   @override
-  Widget build(BuildContext context) {
-    final rows = <Widget>[];
-    for (var i = 0; i < cards.length; i += 2) {
-      rows.add(Padding(
-        padding: const EdgeInsets.only(bottom: 10),
-        child: IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(child: cards[i]),
-              const SizedBox(width: 10),
-              Expanded(child: i + 1 < cards.length ? cards[i + 1] : const SizedBox()),
-            ],
-          ),
-        ),
-      ));
-    }
-    return Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 2), child: Column(children: rows));
-  }
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: AutoGrid(minWidth: (_) => 180, children: cards),
+      );
 }
 
 /// Small muted help text (portal sheetHint / muted <p>).
@@ -406,7 +395,7 @@ class Notice extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        padding: const EdgeInsets.only(bottom: 12),
         child: Container(
           width: double.infinity,
           padding: const EdgeInsets.all(12),
@@ -420,32 +409,17 @@ class Notice extends StatelessWidget {
       );
 }
 
-/// Compact button for card / section actions.
-Widget miniBtn(String label, VoidCallback? onTap, {bool primary = false, bool danger = false, IconData? icon}) {
-  final style = ButtonStyle(
-    minimumSize: const WidgetStatePropertyAll(Size(0, 36)),
-    padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 12)),
-    visualDensity: VisualDensity.compact,
-    shape: WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
-    textStyle: const WidgetStatePropertyAll(TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-  );
-  final child = Text(label);
-  if (primary) {
-    return FilledButton(
-      style: style.copyWith(backgroundColor: WidgetStatePropertyAll(danger ? Brand.danger : Brand.primary)),
+/// Compact button for card / section actions - the portal button (34 high,
+/// radius 10, never full width).
+Widget miniBtn(String label, VoidCallback? onTap, {bool primary = false, bool danger = false, IconData? icon}) =>
+    WebButton(
+      label,
+      icon: icon,
       onPressed: onTap,
-      child: child,
+      kind: primary
+          ? (danger ? WebButtonKind.dangerSolid : WebButtonKind.primary)
+          : (danger ? WebButtonKind.danger : WebButtonKind.secondary),
     );
-  }
-  return OutlinedButton(
-    style: style.copyWith(
-      foregroundColor: WidgetStatePropertyAll(danger ? Brand.danger : Brand.body),
-      side: WidgetStatePropertyAll(BorderSide(color: danger ? Brand.danger.withValues(alpha: 0.4) : Brand.border)),
-    ),
-    onPressed: onTap,
-    child: icon == null ? child : Row(mainAxisSize: MainAxisSize.min, children: [Icon(icon, size: 16), const SizedBox(width: 6), child]),
-  );
-}
 
 Widget btnWrap(List<Widget> buttons) => Wrap(spacing: 8, runSpacing: 8, children: buttons);
 
@@ -458,7 +432,19 @@ class BarAction {
   final bool danger;
 }
 
-/// Sticky bottom bar: the first two actions as buttons, the rest under "More".
+/// A detail screen's actions as portal header buttons (SubPage.actions) - used
+/// on wide windows, where the portal shows them in the header row.
+List<Widget> headerActionsOf(List<BarAction> actions, {bool busy = false}) => [
+      for (final a in actions)
+        HeaderButton(a.label, primary: a.primary && !a.danger, danger: a.danger, onPressed: busy ? null : a.onTap),
+    ];
+
+/// True when a detail screen shows its actions in the header (wide window)
+/// instead of the phone's sticky bottom bar.
+bool actionsInHeader(BuildContext context) => !webNarrow(context);
+
+/// Sticky bottom bar (phone only): the first two actions as buttons, the
+/// rest under "More". Wide windows use [headerActionsOf] instead.
 class BottomActions extends StatelessWidget {
   const BottomActions(this.actions, {super.key, this.busy = false});
   final List<BarAction> actions;
@@ -540,21 +526,44 @@ class BottomActions extends StatelessWidget {
   }
 }
 
-/// Horizontally scrolling row of filter chips (portal status tabs).
+/// Row of clickable count chips (portal StatChip strip): wraps onto more
+/// lines, no side inset.
 class ChipRow extends StatelessWidget {
   const ChipRow(this.chips, {super.key});
   final List<Widget> chips;
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-        height: 46,
-        child: ListView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
-          children: chips,
-        ),
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Wrap(runSpacing: 8, children: chips),
       );
 }
+
+/// A list's status tabs (portal chipBtnStyle row): segment pills that wrap.
+Widget tabPills(List<(String, String)> tabs, String selected, ValueChanged<String> onSelect) {
+  final i = tabs.indexWhere((t) => t.$1 == selected);
+  return Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: Align(
+      alignment: Alignment.centerLeft,
+      child: SegmentPills(
+          labels: [for (final (_, l) in tabs) l], index: i < 0 ? 0 : i, onChanged: (x) => onSelect(tabs[x].$1)),
+    ),
+  );
+}
+
+/// Number of set filters (FilterButton badge).
+int countSet(List<Object?> values) => values.where((v) => v != null && v != false && v != '').length;
+
+/// A select inside the Filter popover; "All …" (empty) clears it.
+Widget filterSelect(String label, String allLabel, String value, List<Option<String>> options, ValueChanged<String> onChanged) =>
+    AppSelect<String>(
+      label: label,
+      value: value.isEmpty ? null : value,
+      hint: allLabel,
+      options: options,
+      onChanged: (o) => onChanged(o?.value ?? ''),
+    );
 
 /// Record sub-tabs inside a detail screen (portal underline tabs).
 class SubTabs extends StatelessWidget {
@@ -564,9 +573,14 @@ class SubTabs extends StatelessWidget {
   final ValueChanged<String> onSelect;
 
   @override
-  Widget build(BuildContext context) => ChipRow([
-        for (final (k, l) in tabs) CountChip(l, null, selected: k == selected, onTap: () => onSelect(k)),
-      ]);
+  Widget build(BuildContext context) {
+    final i = tabs.indexWhere((t) => t.$1 == selected);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: UnderlineTabs.labels([for (final (_, l) in tabs) l],
+          index: i < 0 ? 0 : i, onChanged: (x) => onSelect(tabs[x].$1)),
+    );
+  }
 }
 
 /// A compact line inside a section: label left, value right.
@@ -661,7 +675,7 @@ Widget errorLine(Object e) => Padding(
       child: ErrorBanner(e is String ? e : ApiClient.describe(e)),
     );
 
-/// Writes a CSV to the phone and opens it (portal "Export CSV").
+/// Writes a CSV to this device and opens it (portal "Export CSV").
 Future<void> shareCsv(String fileName, List<String> header, List<List<Object?>> rows) async {
   String esc(Object? v) {
     final s = v == null ? '' : v.toString();
@@ -674,7 +688,7 @@ Future<void> shareCsv(String fileName, List<String> header, List<List<Object?>> 
   await File(path).writeAsString(csv);
   final r = await OpenFilex.open(path);
   if (r.type != ResultType.done) {
-    throw Exception('The CSV was saved but no app on this phone can open "$fileName". '
+    throw Exception('The CSV was saved but no program on this ${Platform.isWindows ? 'computer' : 'device'} can open "$fileName". '
         'Install a spreadsheet app (for example Microsoft Excel) and try again.');
   }
 }
@@ -842,7 +856,10 @@ class _ApprovalSectionState extends State<ApprovalSection> {
         if (req['can_decide'] != true && req['can_stand_in'] == true)
           const Hint('You are not an approver of this stage — as an admin you can stand in; a comment is required.'),
         const SizedBox(height: 6),
-        AppTextField(label: 'Comment (required to reject or return)', controller: _comment, maxLines: 2),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: AppTextField(label: 'Comment (required to reject or return)', controller: _comment, maxLines: 2),
+        ),
         const SizedBox(height: 8),
         btnWrap([
           miniBtn('Approve', _busy ? null : () => _act(() => Api.post('/approvals/requests/${req['id']}/decide', data: {'decision': 'approve', 'comment': _comment.text.trim()})), primary: true),
@@ -864,10 +881,10 @@ class _ApprovalSectionState extends State<ApprovalSection> {
       ],
       if (history.isNotEmpty) ...[
         const SizedBox(height: 10),
-        InkWell(
-          onTap: () => setState(() => _history = !_history),
-          child: Text('${_history ? 'Hide' : 'Show'} earlier submissions (${history.length})',
-              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Brand.primary)),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: WebButton('${_history ? 'Hide' : 'Show'} earlier submissions (${history.length})',
+              kind: WebButtonKind.ghost, small: true, onPressed: () => setState(() => _history = !_history)),
         ),
         if (_history)
           for (final h in history) ...[
@@ -901,7 +918,7 @@ class DetailBody extends StatelessWidget {
       child: ListView(
         padding: const EdgeInsets.only(top: 12, bottom: 24),
         children: [
-          if (error != null) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 12), child: ErrorBanner(error is String ? error as String : ApiClient.describe(error!))),
+          if (error != null) Padding(padding: const EdgeInsets.only(bottom: 12), child: ErrorBanner(error is String ? error as String : ApiClient.describe(error!))),
           ...children,
         ],
       ),

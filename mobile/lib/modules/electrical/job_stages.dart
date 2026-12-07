@@ -57,7 +57,7 @@ class _StagesTabState extends State<StagesTab> {
       if (res is Map) widget.onJob(asJson(res));
       if (mounted && success != null) showSnack(context, success);
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) showMessage(context, 'Could not update the stage', ApiClient.describe(e), danger: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -169,7 +169,7 @@ class _StagesTabState extends State<StagesTab> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
+          padding: EdgeInsets.zero,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [

@@ -4455,6 +4455,8 @@ export interface P2PGoodsReceipt {
   grn_number: string
   purchase_order_id: number
   po_number?: string
+  /** The PO's number in Tally (shown beside the portal PO number). */
+  tally_po_number?: string | null
   po_date?: string
   p2p_request_id?: number
   p2p_number?: string
@@ -4494,6 +4496,8 @@ export interface P2PGoodsReceipt {
 export interface P2PReceivablePurchaseOrder {
   id: number
   po_number: string
+  /** The PO's number in Tally (shown beside the portal PO number). */
+  tally_po_number?: string | null
   vendor_name?: string
   p2p_number?: string
   // The requisition behind the PO — shown on the receipt form.
@@ -10154,6 +10158,8 @@ export interface SettingSpecDto {
   per_plant: boolean
   /** A person / value that may never be left blank (no Blank / Clear option; a missing value shows "Required"). */
   required?: boolean
+  /** int only: 'minutes' = a duration stored as minutes, shown and typed as hours + minutes. */
+  unit?: 'minutes' | null
 }
 
 export interface SettingsPayload {

@@ -22,7 +22,6 @@ class P2pSettingsScreen extends StatefulWidget {
 
 class _P2pSettingsScreenState extends State<P2pSettingsScreen> {
   Json? _settings;
-  Json? _flow;
   Json? _rules;
   bool _rulesNoAccess = false;
   Object? _error;
@@ -40,9 +39,6 @@ class _P2pSettingsScreenState extends State<P2pSettingsScreen> {
     } catch (e) {
       if (mounted) setState(() => _error = e);
     }
-    Api.get('/p2p/approval-flow').then((f) {
-      if (mounted) setState(() => _flow = asJson(f));
-    }).catchError((_) {});
     _loadRules();
   }
 
@@ -124,8 +120,8 @@ class _P2pSettingsScreenState extends State<P2pSettingsScreen> {
           ),
           for (final u in users)
             Row(children: [
-              Expanded(child: Text(userNames[u] ?? 'User #$u')),
-              IconButton(icon: const Icon(Icons.close_rounded), onPressed: () => setS(() => users.remove(u))),
+              Expanded(child: Text(userNames[u] ?? 'Person not in the directory')),
+              linkBtn('Remove', () => setS(() => users.remove(u)), color: Brand.danger),
             ]),
         ] else
           AppTextField(
@@ -147,7 +143,7 @@ class _P2pSettingsScreenState extends State<P2pSettingsScreen> {
                 final r = asJson(await Api.post('/p2p/settings/reset/$key'));
                 if (mounted) setState(() => _settings = r);
               } catch (e) {
-                if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+                if (mounted) showMessage(context, 'Could not reset the setting', ApiClient.describe(e), danger: true);
               }
             }, color: Brand.danger),
           ),
@@ -286,7 +282,7 @@ class _P2pSettingsScreenState extends State<P2pSettingsScreen> {
                 final res = asJson(await Api.post('/p2p/purpose-rules/${row['code']}/reset'));
                 if (mounted) setState(() => _rules = res);
               } catch (e) {
-                if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+                if (mounted) showMessage(context, 'Could not reset the purpose rules', ApiClient.describe(e), danger: true);
               }
             }, color: Brand.danger),
           ),
@@ -313,35 +309,6 @@ class _P2pSettingsScreenState extends State<P2pSettingsScreen> {
     if (ok && canEdit && mounted) showSnack(context, 'Purpose rules saved.');
   }
 
-  List<Widget> _flowSteps() {
-    final f = _flow;
-    if (f == null) return const [Hint('…')];
-    final out = <Widget>[];
-    for (final (label, key) in const [('Purchase requisitions', 'pr'), ('Purchase orders', 'po')]) {
-      final wf = asJson(f[key]);
-      if (wf['is_active'] != true) {
-        out.add(InnerCard(children: [Text('$label: approval', style: const TextStyle(fontWeight: FontWeight.w700)), const Text('Workflow switched off — approved automatically')]));
-        continue;
-      }
-      final stages = jList(wf, 'stages');
-      for (final s in stages) {
-        final warn = jStr(s, 'problem') != null && s['skipped'] != true;
-        final approvers = jList(s, 'approvers');
-        final who = warn
-            ? '${s['problem']}'
-            : approvers.isEmpty
-                ? 'Skipped — nobody to approve'
-                : approvers.map((a) => jStr(a, 'name') ?? 'User #${a['id']}').join(', ');
-        out.add(InnerCard(color: warn ? Brand.dangerSoft : null, children: [
-          Text('$label: ${jStr(s, 'approval_mode') == 'all' ? 'all of these must approve' : 'any one of these approves'}${stages.length > 1 ? ' (${s['name']})' : ''}',
-              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
-          Text(who, style: TextStyle(color: warn ? Brand.danger : Brand.body)),
-        ]));
-      }
-    }
-    return out;
-  }
-
   @override
   Widget build(BuildContext context) {
     final s = _settings;
@@ -360,12 +327,7 @@ class _P2pSettingsScreenState extends State<P2pSettingsScreen> {
         onRefresh: _load,
         child: ListView(padding: const EdgeInsets.only(top: 12, bottom: 24), children: [
           if (!canEdit && jStr(s, 'editors_note') != null)
-            Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: NoteBox('${s['editors_note']}')),
-          DetailSection('Who approves', children: [
-            ..._flowSteps(),
-            const Hint('Approvers are set in Organization › Approval Workflows ("Purchase requisition" and "Purchase order"), no longer here. '
-                'A requisition or PO already in approval keeps the approvers it started with.'),
-          ]),
+            NoteBox('${s['editors_note']}'),
           if (!_rulesNoAccess)
             DetailSection('Purpose rules', children: [
               Hint('What the Purchase Requisition form offers for each purpose. A field with only one option is filled in and shown as Fixed. '
@@ -411,7 +373,7 @@ class _P2pSettingsScreenState extends State<P2pSettingsScreen> {
                             Text(_display(sp, values[sp['key']])),
                             if (jStr(sp, 'help') != null) Hint('${sp['help']}'),
                             if (isDefault[sp['key']] != true && meta[sp['key']] is Map)
-                              Hint('Changed by ${asJson(meta[sp['key']])['updated_by_name'] ?? '—'} · ${fmtDateTime(asJson(meta[sp['key']])['updated_at'])}'),
+                              Hint('Changed${asJson(meta[sp['key']])['updated_by_name'] != null ? ' by ${asJson(meta[sp['key']])['updated_by_name']}' : ''} · ${fmtDateTime(asJson(meta[sp['key']])['updated_at'])}'),
                           ]),
                         ),
                         if (sp['locked'] == true) const Icon(Icons.lock_outline_rounded, size: 18, color: Brand.muted),

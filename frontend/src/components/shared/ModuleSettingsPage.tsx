@@ -62,8 +62,15 @@ function sameValue(a: unknown, b: unknown, type?: string): boolean {
   return JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
 }
 
+/** 540 → "9 h", 570 → "9 h 30 min", 15 → "15 min", 0 → "0 min". */
+function fmtMinutes(total: number): string {
+  const h = Math.floor(total / 60), m = total % 60
+  return h && m ? `${h} h ${m} min` : h ? `${h} h` : `${m} min`
+}
+
 function displayValue(spec: SettingSpecDto, value: unknown, users: DirectoryUser[]): string {
   if (value === null || value === undefined || value === '' || (Array.isArray(value) && value.length === 0)) return '—'
+  if (spec.unit === 'minutes' && Number.isFinite(Number(value))) return fmtMinutes(Number(value))
   if (spec.type === 'bool') return value ? 'Yes' : 'No'
   if (spec.type === 'select' || spec.type === 'multi_select') {
     const items = Array.isArray(value) ? value : [value]
@@ -189,6 +196,10 @@ export default function ModuleSettingsPage({
       if (!Number.isFinite(n)) return { error: `${spec.label} must be a number — enter digits only.` }
       if (spec.type === 'int' && !Number.isInteger(n)) return { error: `${spec.label} must be a whole number — remove the decimal part.` }
       if ((spec.min !== null && n < spec.min) || (spec.max !== null && n > spec.max)) {
+        if (spec.unit === 'minutes') {
+          const range = spec.min !== null && spec.max !== null ? `between ${fmtMinutes(spec.min)} and ${fmtMinutes(spec.max)}` : spec.min !== null ? `at least ${fmtMinutes(spec.min)}` : `at most ${fmtMinutes(spec.max as number)}`
+          return { error: `${spec.label} must be ${range} — enter hours and minutes in that range.` }
+        }
         const range = spec.min !== null && spec.max !== null ? `between ${spec.min} and ${spec.max}` : spec.min !== null ? `at least ${spec.min}` : `at most ${spec.max}`
         return { error: `${spec.label} must be ${range} — enter a number in that range.` }
       }
@@ -311,6 +322,34 @@ export default function ModuleSettingsPage({
         )
       case 'int':
       case 'decimal':
+        if (spec.unit === 'minutes') {
+          // Draft keeps total minutes as text; the two boxes split and re-join it.
+          const s = String(v ?? '').trim()
+          const total = s === '' ? null : Number(s)
+          const valid = total !== null && Number.isFinite(total) && total >= 0
+          const h = valid ? String(Math.floor(total / 60)) : ''
+          const m = valid ? String(total % 60) : ''
+          const join = (hs: string, ms: string) => {
+            if (hs.trim() === '' && ms.trim() === '') return setField(spec.key, '')
+            const hn = Number(hs || 0), mn = Number(ms || 0)
+            setField(spec.key, Number.isFinite(hn) && Number.isFinite(mn) ? String(Math.round(hn * 60 + mn)) : `${hs}:${ms}`)
+          }
+          const showHours = spec.max === null || spec.max >= 60
+          const unitLbl: React.CSSProperties = { fontSize: 13, color: TEXT.muted }
+          const box: React.CSSProperties = { ...inputStyle, width: 72, ...errBorder }
+          return (
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              {showHours && <>
+                <input type="number" inputMode="numeric" step={1} min={0} aria-label={`${spec.label} — hours`}
+                  value={h} onChange={(e) => join(e.target.value, m)} style={box} />
+                <span style={unitLbl}>h</span>
+              </>}
+              <input type="number" inputMode="numeric" step={1} min={0} max={showHours ? 59 : undefined} aria-label={`${spec.label} — minutes`}
+                value={m} onChange={(e) => join(showHours ? h : '0', e.target.value)} style={box} />
+              <span style={unitLbl}>min</span>
+            </div>
+          )
+        }
         return (
           <input type="number" inputMode={spec.type === 'int' ? 'numeric' : 'decimal'} step={spec.type === 'int' ? 1 : 'any'}
             min={spec.min ?? undefined} max={spec.max ?? undefined}

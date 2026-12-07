@@ -6,6 +6,7 @@ import '../../ui/app_frame.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/perms.dart';
+import '../../ui/web_controls.dart' show FilterButton;
 import '../../ui/widgets.dart';
 
 // Shared bits of the Hydraulic & Pneumatic module - the phone copy of
@@ -280,12 +281,22 @@ class ReadOnlyField extends StatelessWidget {
   final Color? color;
 
   @override
-  Widget build(BuildContext context) => InputDecorator(
-        decoration: fieldDecoration(label).copyWith(fillColor: Brand.background),
-        child: Text(value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 15, color: color ?? Brand.body, fontWeight: color != null ? FontWeight.w600 : null)),
+  Widget build(BuildContext context) => LabeledField(
+        label: label,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: Control.height),
+          alignment: Alignment.centerLeft,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          decoration: BoxDecoration(
+            color: const Color(0xFFF5F5F4),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: Brand.border),
+          ),
+          child: Text(value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 13, color: color ?? Brand.body, fontWeight: color != null ? FontWeight.w600 : null)),
+        ),
       );
 }
 
@@ -300,7 +311,7 @@ class NoteBox extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = hx(hex);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      padding: const EdgeInsets.only(bottom: 12),
       child: Container(
         width: double.infinity,
         padding: const EdgeInsets.all(12),
@@ -360,47 +371,31 @@ class MiniRow extends StatelessWidget {
       );
 }
 
-// ── Buttons (bottom bar) ─────────────────────────────────────────────────────
+// ── Buttons ─────────────────────────────────────────────────────
 
-Widget primaryBtn(String label, VoidCallback? onPressed) => FilledButton(
-      style: FilledButton.styleFrom(minimumSize: const Size(0, 44), padding: const EdgeInsets.symmetric(horizontal: 16)),
-      onPressed: onPressed,
-      child: Text(label, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-    );
+// Portal buttons (ui.tsx): normal width, 34 high. Record actions go in the
+// SubPage header; form / section buttons stay where they are.
+Widget primaryBtn(String label, VoidCallback? onPressed) =>
+    WebButton(label, kind: WebButtonKind.primary, onPressed: onPressed);
 
-Widget secondaryBtn(String label, VoidCallback? onPressed) => OutlinedButton(
-      style: OutlinedButton.styleFrom(
-        minimumSize: const Size(0, 44),
-        foregroundColor: Brand.body,
-        side: const BorderSide(color: Brand.border),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      ),
-      onPressed: onPressed,
-      child: Text(label, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-    );
+Widget secondaryBtn(String label, VoidCallback? onPressed) =>
+    WebButton(label, kind: WebButtonKind.secondary, onPressed: onPressed);
 
-Widget dangerBtn(String label, VoidCallback? onPressed) => OutlinedButton(
-      style: OutlinedButton.styleFrom(
-        minimumSize: const Size(0, 44),
-        foregroundColor: Brand.danger,
-        side: BorderSide(color: Brand.danger.withValues(alpha: 0.4)),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      ),
-      onPressed: onPressed,
-      child: Text(label, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-    );
+Widget dangerBtn(String label, VoidCallback? onPressed) =>
+    WebButton(label, kind: WebButtonKind.danger, onPressed: onPressed);
 
 /// Small orange text action ("+ New circuit", "View").
 Widget linkBtn(String label, VoidCallback? onPressed, {Color color = Brand.primaryActive}) => TextButton(
       style: TextButton.styleFrom(
-          minimumSize: const Size(0, 36), padding: const EdgeInsets.symmetric(horizontal: 8), foregroundColor: color),
+          minimumSize: const Size(0, Control.heightSm), padding: const EdgeInsets.symmetric(horizontal: 8), foregroundColor: color),
       onPressed: onPressed,
       child: Text(label, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
     );
 
 // ── Filters (portal filter row of Selects) ───────────────────────────────────
 
-/// One filter pill: "Status: All ▾" - opens the choices in a sheet.
+/// One filter of a list (portal Select in the FilterMenu): drawn as a
+/// select inside the [FilterBar] popover. '' is the "all" choice.
 class FilterPill extends StatelessWidget {
   const FilterPill({super.key, required this.label, required this.value, required this.options, required this.onChanged, this.allLabel = 'All'});
   final String label;
@@ -412,84 +407,59 @@ class FilterPill extends StatelessWidget {
   final String allLabel;
 
   @override
-  Widget build(BuildContext context) {
-    final active = value.isNotEmpty;
-    final text = active ? (options[value] ?? value) : allLabel;
-    return Padding(
-      padding: const EdgeInsets.only(right: 8),
-      child: Material(
-        color: active ? Brand.primarySoft : Colors.white,
-        shape: StadiumBorder(side: BorderSide(color: active ? Brand.primary : Brand.border)),
-        child: InkWell(
-          customBorder: const StadiumBorder(),
-          onTap: () async {
-            final picked = await showModalBottomSheet<String>(
-              context: context,
-              isScrollControlled: true,
-              useSafeArea: true,
-              backgroundColor: Colors.white,
-              shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-              builder: (ctx) => FractionallySizedBox(
-                heightFactor: 0.7,
-                child: Column(
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 16, 8, 8),
-                      child: Row(children: [
-                        Expanded(
-                            child: Text(label,
-                                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: Brand.heading))),
-                        IconButton(icon: const Icon(Icons.close_rounded), onPressed: () => Navigator.pop(ctx)),
-                      ]),
-                    ),
-                    Expanded(
-                      child: ListView(
-                        children: [
-                          for (final e in {'': allLabel, ...options}.entries)
-                            ListTile(
-                              title: Text(e.value),
-                              trailing: e.key == value ? const Icon(Icons.check_rounded, color: Brand.primary) : null,
-                              onTap: () => Navigator.pop(ctx, e.key),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            );
-            if (picked != null) onChanged(picked);
-          },
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Text('$label: $text',
-                  style: TextStyle(
-                      fontSize: 13, fontWeight: FontWeight.w600, color: active ? Brand.primaryActive : Brand.body)),
-              const SizedBox(width: 2),
-              Icon(Icons.expand_more_rounded, size: 18, color: active ? Brand.primaryActive : Brand.muted),
-            ]),
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => AppSelect<String>(
+        label: label,
+        value: value,
+        clearable: false,
+        options: [for (final e in {'': allLabel, ...options}.entries) Option(e.key, e.value)],
+        onChanged: (o) => onChanged(o?.value ?? ''),
+      );
 }
 
-/// Horizontally scrolling filter row.
+/// The list's filters behind ONE funnel button (portal FilterMenu): the
+/// button shows how many are set; it opens a popover (a sheet on a phone)
+/// with each filter, applied live. [leading] sits left of the button on the
+/// same row (type segment pills).
 class FilterBar extends StatelessWidget {
-  const FilterBar({super.key, required this.children});
+  const FilterBar({super.key, required this.children, this.leading = const []});
   final List<Widget> children;
+  final List<Widget> leading;
+
+  List<FilterPill> get _pills => children.whereType<FilterPill>().toList();
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-        height: 46,
-        child: ListView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.fromLTRB(16, 4, 8, 6),
-          children: children,
+  Widget build(BuildContext context) {
+    final pills = _pills;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        ...leading,
+        FilterButton(
+          active: pills.where((p) => p.value.isNotEmpty).length,
+          onClear: () {
+            for (final p in pills) {
+              if (p.value.isNotEmpty) p.onChanged('');
+            }
+          },
+          builder: (ctx, setS) => [
+            for (final p in pills)
+              FilterPill(
+                label: p.label,
+                value: p.value,
+                options: p.options,
+                allLabel: p.allLabel,
+                onChanged: (v) {
+                  p.onChanged(v);
+                  setS(() {});
+                },
+              ),
+            for (final w in children)
+              if (w is! FilterPill) w,
+          ],
         ),
-      );
+      ]),
+    );
+  }
 }
 
 /// "N records" line above a list (portal RowCount).
@@ -499,7 +469,7 @@ class RowCountLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
+        padding: const EdgeInsets.only(top: 2, bottom: 8),
         child: Text('$count record${count == 1 ? '' : 's'}', style: const TextStyle(fontSize: 12, color: Brand.muted)),
       );
 }
@@ -525,7 +495,7 @@ class DetailCtl {
 }
 
 /// A record page: loads the record, shows its sections, and puts its actions
-/// in the sticky bottom bar (portal header buttons).
+/// in the header row (portal header buttons).
 class HydDetail extends StatefulWidget {
   const HydDetail({
     super.key,
@@ -588,28 +558,17 @@ class _HydDetailState extends State<HydDetail> {
                 children: [
                   if (_error != null)
                     Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                        padding: const EdgeInsets.only(bottom: 12),
                         child: ErrorBanner(ApiClient.describe(_error!))),
                   ...widget.sections(context, r, _ctl),
                 ],
               ),
             ),
-      bottom: actions.isEmpty
-          ? null
-          : AbsorbPointer(
-              absorbing: _busy,
-              child: Opacity(
-                opacity: _busy ? 0.6 : 1,
-                child: actions.length <= 2
-                    ? Row(children: [
-                        for (var i = 0; i < actions.length; i++) ...[
-                          if (i > 0) const SizedBox(width: 8),
-                          Expanded(child: actions[i]),
-                        ],
-                      ])
-                    : Wrap(spacing: 8, runSpacing: 8, children: actions),
-              ),
-            ),
+      // Portal: record actions sit in the header row beside "← Back".
+      actions: [
+        for (final a in actions)
+          AbsorbPointer(absorbing: _busy, child: Opacity(opacity: _busy ? 0.6 : 1, child: a)),
+      ],
     );
   }
 }
@@ -626,7 +585,7 @@ class SummaryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        padding: const EdgeInsets.only(bottom: 12),
         child: Card(
           child: Padding(
             padding: const EdgeInsets.all(14),
@@ -655,15 +614,13 @@ class SummaryCard extends StatelessWidget {
       );
 }
 
-/// A list screen opened on its own (dashboard KPI → list), with a back arrow.
+/// A list screen opened on its own (dashboard KPI → list), in the portal
+/// shell with "← Back".
 class ListSubPage extends StatelessWidget {
   const ListSubPage({super.key, required this.title, required this.child});
   final String title;
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: Text(title)),
-        body: child,
-      );
+  Widget build(BuildContext context) => SubPage(title: title, body: child);
 }

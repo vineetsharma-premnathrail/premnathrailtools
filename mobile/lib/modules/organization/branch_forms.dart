@@ -676,7 +676,7 @@ Future<bool> showBranchDocumentSheet(BuildContext context, int branchId) {
       AppTextField(label: 'Remarks', controller: remarks),
     ],
     onSave: () async {
-      if (file == null) throw 'Select a file to upload — tap Choose in the Document File box.';
+      if (file == null) throw 'Select a file to upload — ${tapWord.toLowerCase()} Choose in the Document File box.';
       if (name.text.trim().isEmpty) throw 'Document Name is required — e.g. Factory Licence.';
       final meta = <String, String>{
         'document_type': docType,

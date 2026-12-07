@@ -6,6 +6,7 @@ import '../../ui/app_frame.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/perms.dart';
+import '../../ui/web_kit.dart' show AutoGrid;
 import '../../ui/widgets.dart';
 import 'fin_common.dart';
 import 'fin_notes.dart';
@@ -51,29 +52,83 @@ class _InvoicesState extends State<_Invoices> {
   int? _customer;
   String? _customerLabel;
   List<String> _warnings = [];
+  String? _setupError;
 
   @override
   void initState() {
     super.initState();
     FinSetup.load().then((s) {
       if (mounted) setState(() => _warnings = s.warnings);
-    }).catchError((_) {});
+    }).catchError((Object e) {
+      // The set-up check only adds warnings; say why it could not run.
+      if (mounted) {
+        setState(() => _setupError = 'Could not check the sales set-up (company GST state, ledgers): ${ApiClient.describe(e)}');
+      }
+    });
   }
 
   void _reload() => _list.currentState?.reload();
 
+  Future<void> _openFilters() async {
+    var status = _status, coll = _coll;
+    var customer = _customer;
+    var customerLabel = _customerLabel;
+    final ok = await showFinFilters(context, builder: (ctx, setS) => [
+          AppSelect<String>(
+            label: 'Status',
+            value: status,
+            options: [for (final e in _statusLabels.entries) Option(e.key, e.value)],
+            onChanged: (o) => setS(() => status = o?.value),
+          ),
+          AppSelect<String>(
+            label: 'Collection',
+            value: coll,
+            options: [for (final e in _collLabels.entries) Option(e.key, e.value)],
+            onChanged: (o) => setS(() => coll = o?.value),
+          ),
+          AppSelect<int>(
+            label: 'Customer',
+            value: customer,
+            valueLabel: customerLabel,
+            loadOptions: customerOptions,
+            onChanged: (o) => setS(() {
+              customer = o?.value;
+              customerLabel = o?.label;
+            }),
+          ),
+        ]);
+    if (!ok || !mounted) return;
+    setState(() {
+      _status = status;
+      _coll = coll;
+      _customer = customer;
+      _customerLabel = customerLabel;
+    });
+    _reload();
+  }
+
+  Future<void> _open(Json t, VoidCallback reload) async {
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => _InvoiceScreen(id: toInt(t['id'])!)));
+    reload();
+  }
+
+  static Object? _tax(Json t) {
+    if (t['cgst_amount'] == null && t['sgst_amount'] == null && t['igst_amount'] == null) return null;
+    return toD(t['cgst_amount']) + toD(t['sgst_amount']) + toD(t['igst_amount']);
+  }
+
+  // Portal sales/page.tsx: "+ New sales invoice" top-right, one Filter
+  // button (Status, Collection, Customer), then the invoices table.
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      floatingActionButton: finCan('sales_invoices', 'create')
-          ? CreateFab(
-              label: 'New sales invoice',
-              onPressed: () async {
-                if (await showSalesInvoiceForm(context)) _reload();
-              })
-          : null,
-      body: ApiListView(
+    return finListWithBar(
+      actions: [
+        if (finCan('sales_invoices', 'create'))
+          HeaderButton('+ New sales invoice', onPressed: () async {
+            if (await showSalesInvoiceForm(context)) _reload();
+          }),
+      ],
+      child: ApiListView(
         key: _list,
         load: (p, s) async => ApiPage(asRows(await Api.get('/accounts/ar-transactions', query: {
           'status': _status,
@@ -82,64 +137,49 @@ class _InvoicesState extends State<_Invoices> {
         }))),
         emptyText: 'No sales invoices match these filters.',
         header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (_setupError != null) InfoBanner(_setupError!, tone: Tone.warning),
           if (_warnings.isNotEmpty) InfoBanner(_warnings.join('\n'), tone: Tone.warning),
-          ChipRow([
-            for (final e in _statusLabels.entries)
-              CountChip(e.value, null,
-                  selected: _status == e.key,
-                  color: kDocStatusHex[e.key],
-                  onTap: () => setState(() {
-                        _status = _status == e.key ? null : e.key;
-                        _reload();
-                      })),
-          ]),
-          padded(AppSelect<String>(
-            label: 'Collection',
-            value: _coll,
-            options: [for (final e in _collLabels.entries) Option(e.key, e.value)],
-            onChanged: (o) => setState(() {
-              _coll = o?.value;
+          FinFilterButton(
+            count: [_status, _coll, _customer].where((x) => x != null).length,
+            onOpen: _openFilters,
+            caption: _customerLabel,
+            onClear: () {
+              setState(() {
+                _status = null;
+                _coll = null;
+                _customer = null;
+                _customerLabel = null;
+              });
               _reload();
-            }),
-          )),
-          padded(AppSelect<int>(
-            label: 'Customer',
-            value: _customer,
-            valueLabel: _customerLabel,
-            loadOptions: customerOptions,
-            onChanged: (o) => setState(() {
-              _customer = o?.value;
-              _customerLabel = o?.label;
-              _reload();
-            }),
-          )),
-        ]),
-        itemBuilder: (ctx, t, reload) => RecordCard(
-          code: isDraftNumber(t['invoice_number']) ? 'Draft' : '${t['invoice_number']}',
-          title: txt(t['customer_name']),
-          subtitle: '${t['customer_gstin'] ?? 'Unregistered'} · POS ${t['place_of_supply_state_code'] ?? '—'}',
-          trailing: Padding(
-            padding: const EdgeInsets.only(left: 8),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-              FinStatusPill(t['status'], labels: _statusLabels, colors: kDocStatusHex),
-              if (t['status'] == 'pending') ApprovalBadge(status: t['approval_status'] as String?, stage: t['approval_stage'] as String?),
-              if (t['status'] == 'posted') FinStatusPill(t['collection_status'], labels: _collLabels, colors: _collHex),
-            ]),
+            },
           ),
-          meta: [
-            ('Date', fmtDate(t['invoice_date'])),
-            ('Due', fmtDate(t['due_date'])),
-            ('Total', inr(t['total_amount'])),
-            ('Due amount', t['status'] == 'posted' ? inr(t['amount_due']) : '—'),
-            if ((toInt(t['days_overdue']) ?? 0) > 0) ('Overdue', '${t['days_overdue']} d'),
-            if (t['irn'] != null || t['eway_bill_no'] != null)
-              ('E-docs', [if (t['irn'] != null) 'IRN', if (t['eway_bill_no'] != null) 'EWB'].join(' · ')),
-          ],
-          onTap: () async {
-            await Navigator.of(ctx).push(MaterialPageRoute(builder: (_) => _InvoiceScreen(id: toInt(t['id'])!)));
-            reload();
-          },
-        ),
+        ]),
+        onRowTap: _open,
+        columns: [
+          WebColumn<Json>('Invoice no.',
+              cell: (t) => isDraftNumber(t['invoice_number']) ? 'Draft' : t['invoice_number'], width: 140, link: true,
+              sortKey: 'invoice_number'),
+          WebColumn<Json>('Date', cell: (t) => dmy(t['invoice_date']), width: 100, sortKey: 'invoice_date'),
+          WebColumn<Json>('Customer', cell: (t) => t['customer_name'], minWidth: 180, flex: 2, sortKey: 'customer_name'),
+          WebColumn<Json>('GSTIN', cell: (t) => t['customer_gstin'] ?? 'Unregistered', width: 150),
+          WebColumn<Json>('POS', cell: (t) => t['place_of_supply_state_code'], width: 64),
+          WebColumn<Json>('Taxable (₹)', cell: (t) => amt(t['invoice_amount']), numeric: true, width: 120),
+          WebColumn<Json>('Tax (₹)', cell: (t) => amt(_tax(t)), numeric: true, width: 110),
+          WebColumn<Json>('Total (₹)', cell: (t) => amt(t['total_amount']), numeric: true, width: 120, sortKey: 'total_amount'),
+          WebColumn<Json>('Due (₹)', cell: (t) => t['status'] == 'posted' ? amt(t['amount_due']) : '—', numeric: true, width: 120),
+          WebColumn<Json>('Overdue',
+              cell: (t) => (toInt(t['days_overdue']) ?? 0) > 0 ? '${t['days_overdue']} d' : '—', numeric: true, width: 90),
+          WebColumn<Json>('E-docs',
+              cell: (t) => [if (t['irn'] != null) 'IRN', if (t['eway_bill_no'] != null) 'EWB'].join(' · '), width: 100),
+          WebColumn<Json>('Status',
+              cell: (t) => Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                    FinStatusPill(t['status'], labels: _statusLabels, colors: kDocStatusHex),
+                    if (t['status'] == 'pending')
+                      ApprovalBadge(status: t['approval_status'] as String?, stage: t['approval_stage'] as String?),
+                    if (t['status'] == 'posted') FinStatusPill(t['collection_status'], labels: _collLabels, colors: _collHex),
+                  ]),
+              width: 190),
+        ],
       ),
     );
   }
@@ -201,10 +241,10 @@ class _InvoiceScreenState extends State<_InvoiceScreen> {
         ];
         return SubPage(
           title: isDraftNumber(t['invoice_number']) ? 'Draft invoice' : '${t['invoice_number']}',
-          bottom: actions.isEmpty ? null : ActionBar(actions),
-          body: ListView(padding: const EdgeInsets.only(top: 12, bottom: 24), children: [
+          actions: actions,
+          body: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              padding: const EdgeInsets.only(bottom: 12),
               child: Wrap(spacing: 8, runSpacing: 6, children: [
                 FinStatusPill(t['status'], labels: _statusLabels, colors: kDocStatusHex),
                 if (pending) ApprovalBadge(status: t['approval_status'] as String?, stage: t['approval_stage'] as String?),
@@ -216,15 +256,16 @@ class _InvoiceScreenState extends State<_InvoiceScreen> {
             if (pending && isMaker)
               const InfoBanner('You drafted this invoice, so a different finance user must issue it (maker-checker).'),
             ApprovalPanel(entityType: 'accounts_ar_transaction', entityId: toInt(t['id'])!, onChanged: reload),
+            AutoGrid(minWidth: (_) => 420, children: [
             DetailSection('Customer & amounts', children: [
               FieldRow('Customer', t['customer_name']),
               FieldRow('GSTIN', t['customer_gstin'] ?? 'Unregistered'),
               FieldRow('Place of supply', t['place_of_supply_state_code']),
-              FieldRow('Invoice date', fmtDate(t['invoice_date'])),
-              FieldRow('Due date', fmtDate(t['due_date'])),
+              FieldRow('Invoice date', dmy(t['invoice_date'])),
+              FieldRow('Due date', dmy(t['due_date'])),
               if (t['customer_po_number'] != null)
                 FieldRow('Customer PO',
-                    '${t['customer_po_number']}${t['customer_po_date'] != null ? ' dated ${fmtDate(t['customer_po_date'])}' : ''}'),
+                    '${t['customer_po_number']}${t['customer_po_date'] != null ? ' dated ${dmy(t['customer_po_date'])}' : ''}'),
               FieldRow('Bill to', t['billing_address']),
               FieldRow('Ship to', t['shipping_address']),
               AmountRow('Taxable', inr(t['invoice_amount'])),
@@ -237,14 +278,15 @@ class _InvoiceScreenState extends State<_InvoiceScreen> {
               if (t['cancelled_reason'] != null) FieldRow('Cancelled because', t['cancelled_reason']),
               FieldRow('Drafted by', t['created_by_name']),
             ]),
-            TaxLinesView(lines: listOf(t['lines']), interstate: interstate),
             DetailSection('E-invoice / e-way bill', children: [
               FieldRow('IRN', t['irn']),
-              FieldRow('Acknowledgement', t['ack_no'] == null ? null : '${t['ack_no']}${t['ack_date'] != null ? ' · ${fmtDate(t['ack_date'])}' : ''}'),
+              FieldRow('Acknowledgement', t['ack_no'] == null ? null : '${t['ack_no']}${t['ack_date'] != null ? ' · ${dmy(t['ack_date'])}' : ''}'),
               FieldRow('E-way bill',
-                  t['eway_bill_no'] == null ? null : '${t['eway_bill_no']}${t['eway_bill_date'] != null ? ' · ${fmtDate(t['eway_bill_date'])}' : ''}'),
+                  t['eway_bill_no'] == null ? null : '${t['eway_bill_no']}${t['eway_bill_date'] != null ? ' · ${dmy(t['eway_bill_date'])}' : ''}'),
               FieldRow('Vehicle', t['vehicle_no']),
             ]),
+            ]),
+            TaxLinesView(lines: listOf(t['lines']), interstate: interstate),
             if (finCanFeature('sales_invoices', 'settlements', 'view'))
               SettlementsSection(
                 path: '/accounts/ar-transactions/${t['id']}/settlements',
@@ -334,8 +376,9 @@ Future<bool> showSalesInvoiceForm(BuildContext context) async {
     setup = await FinSetup.load();
   } catch (e) {
     if (context.mounted) {
-      showSnack(context, 'Could not load the sales set-up (company GST state, ledgers, GST rates, customers). ${ApiClient.describe(e)}',
-          error: true);
+      showMessage(context, 'Could not open the sales invoice form',
+          'The sales set-up (company GST state, ledgers, GST rates, customers) did not load: ${ApiClient.describe(e)}',
+          danger: true);
     }
     return false;
   }
@@ -461,7 +504,13 @@ Future<bool> showSalesInvoiceForm(BuildContext context) async {
       warning = [proofWarning, submitWarning].where((s) => s.isNotEmpty).join(' ');
     },
   );
-  if (saved && context.mounted) showSnack(context, warning.isEmpty ? 'Sales invoice saved.' : warning, error: warning.isNotEmpty);
+  if (saved && context.mounted) {
+    if (warning.isEmpty) {
+      showSnack(context, 'Sales invoice saved.');
+    } else {
+      showMessage(context, 'Sales invoice saved as a draft', warning, danger: true);
+    }
+  }
   return saved;
 }
 
@@ -528,7 +577,7 @@ class _BillingDueState extends State<_BillingDue> {
             if (toD(r['billable_units']) > 0)
               CheckField(
                 label:
-                    '${r['label']} — ${r['billable_units']} unit(s), ${r['event_date'] != null ? fmtDate(r['event_date']) : ''} · ${inr(r['billable_amount'])}',
+                    '${r['label']} — ${r['billable_units']} unit(s), ${r['event_date'] != null ? dmy(r['event_date']) : ''} · ${inr(r['billable_amount'])}',
                 value: picked.contains(toInt(r['schedule_id'])),
                 onChanged: (v) => setS(() => v ? picked.add(toInt(r['schedule_id'])!) : picked.remove(toInt(r['schedule_id']))),
               ),
@@ -555,12 +604,12 @@ class _BillingDueState extends State<_BillingDue> {
       },
     );
     if (ok && mounted) {
-      showSnack(
-          context,
-          proofWarning.isNotEmpty
-              ? proofWarning
-              : 'Draft sales invoice for ${inr(inv?['total_amount'])} created from ${m['so_display']} — submit it for approval on the Sales Invoices tab.',
-          error: proofWarning.isNotEmpty);
+      if (proofWarning.isNotEmpty) {
+        showMessage(context, 'Draft invoice created, file not attached', proofWarning, danger: true);
+      } else {
+        showSnack(context,
+            'Draft sales invoice for ${inr(inv?['total_amount'])} created from ${m['so_display']} — submit it for approval on the Sales Invoices tab.');
+      }
       setState(() => _tick++);
     }
   }
@@ -586,31 +635,44 @@ class _BillingDueState extends State<_BillingDue> {
           final total = rows.fold<double>(0, (s, r) => s + toD(r['due_amount']));
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             padded(Text('Billable now: ${inr(total)} incl. GST', style: const TextStyle(fontWeight: FontWeight.w600))),
-            if (rows.isEmpty) const EmptyView('Nothing due for invoicing.'),
-            for (final m in rows)
-              RecordCard(
-                code: '${m['so_display']}',
-                title: '${m['percent']}% ${'${m['milestone_label'] ?? ''}'.toLowerCase()}',
-                subtitle: [
-                  '${m['customer_name'] ?? ''}',
-                  if (toD(m['recovers_advance_percent']) > 0) 'recovers ${m['recovers_advance_percent']}% of the advance',
-                ].join(' · '),
-                trailing: Padding(
-                    padding: const EdgeInsets.only(left: 8), child: FinStatusPill(m['status'], labels: _billLabels, colors: _billHex)),
-                meta: [
-                  ('Due since', fmtDate(m['triggered_on'])),
-                  ('Due date', '${fmtDate(m['due_date'])}${m['overdue'] == true ? ' (overdue)' : ''}'),
-                  ('Milestone', inr(m['amount'])),
-                  ('Invoiced', '${inr(m['invoiced_amount'])}${toD(m['reserved_amount']) > 0.5 ? ' + ${inr(m['reserved_amount'])} draft' : ''}'),
-                  ('Billable now', inr(m['due_amount'])),
-                ],
-                onTap: canCreate && toD(m['due_amount']) > 0.5 ? () => _raise(m) : null,
-              ),
+            WebTable<Json>(
+              rows: rows,
+              emptyText: 'Nothing due for invoicing.',
+              columns: [
+                WebColumn<Json>('Order', cell: (m) => m['so_display'], width: 130, link: true),
+                WebColumn<Json>('Milestone',
+                    cell: (m) => [
+                          '${m['percent']}% ${'${m['milestone_label'] ?? ''}'.toLowerCase()}',
+                          if (toD(m['recovers_advance_percent']) > 0) 'recovers ${m['recovers_advance_percent']}% of the advance',
+                        ].join(' · '),
+                    minWidth: 180,
+                    flex: 2),
+                WebColumn<Json>('Customer', cell: (m) => m['customer_name'], minWidth: 160, flex: 2),
+                WebColumn<Json>('Due since', cell: (m) => dmy(m['triggered_on']), width: 100),
+                WebColumn<Json>('Due date',
+                    cell: (m) => '${dmy(m['due_date'])}${m['overdue'] == true ? ' (overdue)' : ''}', width: 140),
+                WebColumn<Json>('Milestone (₹)', cell: (m) => amt(m['amount']), numeric: true, width: 130),
+                WebColumn<Json>('Invoiced (₹)',
+                    cell: (m) =>
+                        '${amt(m['invoiced_amount'])}${toD(m['reserved_amount']) > 0.5 ? ' + ${amt(m['reserved_amount'])} draft' : ''}',
+                    numeric: true,
+                    width: 150),
+                WebColumn<Json>('Billable now (₹)', cell: (m) => amt(m['due_amount']), numeric: true, width: 140),
+                WebColumn<Json>('Status', cell: (m) => FinStatusPill(m['status'], labels: _billLabels, colors: _billHex), width: 150),
+                if (canCreate)
+                  WebColumn<Json>('',
+                      cell: (m) => toD(m['due_amount']) > 0.5
+                          ? WebButton('Invoice', small: true, kind: WebButtonKind.primary, onPressed: () => _raise(m))
+                          : '',
+                      width: 110),
+              ],
+            ),
+            const SizedBox(height: 12),
             const InfoBanner(
                 'Orders raised before Sales Orders were retired stay billable here until they are closed. Milestones fall due on their event: '
                 'advance on order confirmation, dispatch / delivery / commissioning per unit, an accepted third-party inspection, a marked drawing approval, '
                 'retention once every warranty ended. A draft invoice reserves its amount until it is posted or cancelled; a credit note against it gives the amount back. '
-                'Tap a billable milestone to create its invoice.'),
+                'Use Invoice on a billable milestone to create its invoice.'),
           ]);
         },
       ),

@@ -6,9 +6,9 @@ status: Draft
 version: 1.0
 owner: Vineet Sharma (Project Lead)
 audience: Store team, Quality team, store managers, developers, administrators
-last_verified: 2026-11-28
+last_verified: 2026-12-07
 review_cycle: Monthly
-source_commit: ff742397 plus uncommitted working-tree changes
+source_commit: 3cdd5ead plus uncommitted working-tree changes
 sources: backend/app/modules/store/routes/batches.py, backend/app/modules/store/services/batches.py, backend/app/modules/store/routes/serials.py, backend/app/modules/store/services/serials.py, backend/app/modules/store/routes/locations.py, backend/app/modules/store/routes/bins.py, backend/app/modules/store/routes/bin_stock.py, backend/app/modules/store/services/bins.py, frontend/src/app/dashboard/store/
 ---
 
@@ -206,8 +206,8 @@ There is no approval type for batches, serials, stores or bins. Release or block
 
 | Module | What | Source |
 |---|---|---|
-| Procurement | GRN creates batches and serial records; vendor return and reversal update them | `backend/app/modules/p2p/routes/goods_receipts.py:864`, `backend/app/modules/p2p/routes/goods_receipts.py:869` |
-| Quality | Inspection lots per heat carry the heat and TC reference; Quality decides serial units | `backend/app/modules/p2p/routes/goods_receipts.py:907`, `backend/app/modules/store/services/serials.py:171` |
+| Procurement | GRN creates batches and serial records; vendor return and reversal update them | `backend/app/modules/p2p/routes/goods_receipts.py:911`, `backend/app/modules/p2p/routes/goods_receipts.py:916` |
+| Quality | Inspection lots per heat carry the heat and TC reference; Quality decides serial units | `backend/app/modules/p2p/routes/goods_receipts.py:957`, `backend/app/modules/store/services/serials.py:171` |
 | Job work | A processed batch-tracked item gets its own batch that carries the components' heat | `backend/app/modules/store/services/job_work.py:459` |
 | Organization | Plants (branches) own the stores | `backend/app/modules/store/models/location.py:12` |
 | Production, Maintenance, Hydraulic | Store references block store deletion | `backend/app/modules/store/routes/locations.py:144` |

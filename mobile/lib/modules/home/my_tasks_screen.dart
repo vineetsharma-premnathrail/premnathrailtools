@@ -5,6 +5,8 @@ import '../../theme.dart';
 import '../../ui/app_frame.dart';
 import '../../ui/format.dart';
 import '../../ui/perms.dart';
+import '../../ui/form.dart' show CheckField;
+import '../../ui/web_kit.dart' show AutoGrid;
 import '../../ui/widgets.dart';
 import 'design_my_tasks.dart';
 import 'home_common.dart';
@@ -45,19 +47,14 @@ class _MyTasksScreenState extends State<MyTasksScreen> {
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (sources.length > 1) ...[
-            Container(
-              color: Colors.white,
-              child: ChipBar(
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-                children: [
-                  for (final s in sources)
-                    CountChip(labels[s]!, null, selected: _source == s, onTap: () => setState(() => _source = s)),
-                ],
-              ),
+          if (sources.length > 1)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Wrap(spacing: 8, runSpacing: 8, children: [
+                for (final s in sources)
+                  WebButton(labels[s]!, active: _source == s, onPressed: () => setState(() => _source = s)),
+              ]),
             ),
-            const Divider(height: 1),
-          ],
           Expanded(
             child: KeyedSubtree(
               key: ValueKey(_source),
@@ -145,35 +142,35 @@ class _PmMyTasksState extends State<PmMyTasks> {
         return ListView(
           padding: const EdgeInsets.only(bottom: 32),
           children: [
-            ChipBar(children: [
-              for (final v in _MyView.values)
-                CountChip(_viewTitle[v]!, counts[v],
-                    selected: view == v,
-                    onTap: () => setState(() {
-                          _view = v;
-                          _overdueOnly = false;
-                        })),
-            ]),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 8, 0),
-              child: Row(
-                children: [
-                  Expanded(
-                      child: Text(_viewHelp[view]!, style: const TextStyle(fontSize: 12.5, color: Brand.muted))),
-                  const Text('Show finished', style: TextStyle(fontSize: 12.5, color: Brand.body)),
-                  Switch(
-                    value: _includeClosed,
-                    onChanged: (v) {
-                      setState(() => _includeClosed = v);
-                      _key.currentState?.reload();
-                    },
-                  ),
-                ],
-              ),
+            Wrap(
+              spacing: 16,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                UnderlineTabs(
+                  tabs: [for (final v in _MyView.values) UnderlineTab(_viewTitle[v]!, count: counts[v])],
+                  index: _MyView.values.indexOf(view),
+                  onChanged: (i) => setState(() {
+                    _view = _MyView.values[i];
+                    _overdueOnly = false;
+                  }),
+                ),
+                CheckField(
+                  label: 'Show finished',
+                  value: _includeClosed,
+                  onChanged: (v) {
+                    setState(() => _includeClosed = v);
+                    _key.currentState?.reload();
+                  },
+                ),
+              ],
             ),
+            const SizedBox(height: 8),
+            Text(_viewHelp[view]!, style: const TextStyle(fontSize: 13, color: Brand.muted)),
+            const SizedBox(height: 8),
             if (ms.isNotEmpty) ...[
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                padding: const EdgeInsets.only(top: 4, bottom: 8),
                 child: Row(children: [
                   const Text('Progress',
                       style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Brand.muted)),
@@ -181,7 +178,7 @@ class _PmMyTasksState extends State<PmMyTasks> {
                   Expanded(child: ProgressLine(overall)),
                 ]),
               ),
-              ChipBar(padding: const EdgeInsets.fromLTRB(16, 0, 16, 6), children: [
+              ChipBar(padding: const EdgeInsets.only(bottom: 12), children: [
                 CountChip('Total Tasks', tasks.length,
                     selected: !_overdueOnly, onTap: () => setState(() => _overdueOnly = false)),
                 CountChip('Completed', done),
@@ -198,13 +195,18 @@ class _PmMyTasksState extends State<PmMyTasks> {
                   _MyView.given => 'No milestone is with you.',
                   _MyView.subs => 'No task of yours in anyone else’s milestone.',
                   _MyView.gave => 'You haven’t given any milestone that is still open.',
-                }}${_includeClosed ? '' : ' Turn on “Show finished” to see finished ones.'}',
+                }}${_includeClosed ? '' : ' Tick “Show finished” to see finished ones.'}',
+                title: 'Nothing here right now',
                 icon: Icons.flag_outlined,
               )
             else if (shown.isEmpty)
               const EmptyView('No overdue milestones or tasks here.', icon: Icons.flag_outlined)
             else
-              for (final m in shown) MilestoneCard(m: m, showProject: true, onTap: () => _open(m)),
+              // Portal milestone cards sit in a grid on a wide window.
+              AutoGrid(
+                minWidth: (_) => 340,
+                children: [for (final m in shown) MilestoneCard(m: m, showProject: true, onTap: () => _open(m))],
+              ),
           ],
         );
       },

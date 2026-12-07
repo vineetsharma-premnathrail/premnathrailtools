@@ -6,10 +6,10 @@ status: Draft
 version: 1.0
 owner: Vineet Sharma (Project Lead)
 audience: Business development team, R&D team and head, administrators, developers
-last_verified: 2026-11-28
+last_verified: 2026-12-07
 review_cycle: Monthly
-source_commit: ff742397 plus uncommitted working-tree changes
-sources: backend/app/modules/crm/services/technical_offer.py, backend/app/modules/crm/reports/technical_offer_docx.py, backend/app/modules/crm/reports/technical_offer_pdf.py, backend/app/modules/crm/reports/mom_docx.py, backend/app/modules/crm/reports/mom_pdf.py, backend/app/modules/crm/routes/workflow.py, backend/app/modules/crm/routes/activities.py, backend/app/modules/crm/routes/inquiries.py, backend/app/modules/crm/routes/tenders.py, backend/app/modules/crm/routes/documents.py, backend/app/modules/crm/schemas/activity.py, backend/app/modules/crm/models/activity.py, backend/app/modules/crm/services/requirement_change.py, backend/app/modules/crm/services/requirement_movement.py, backend/app/modules/rnd/routes/technical_offers.py, backend/app/modules/rnd/services/technical_offers.py, backend/app/modules/rnd/services/requirement_access.py, backend/app/modules/rnd/models/technical_offer.py, backend/app/core/features/crm.py, backend/app/core/features/rnd.py, backend/app/core/events/rnd.py, backend/app/core/events/direct_rnd_crm_projects.py, backend/app/modules/main/services/managed_documents.py, frontend/src/app/dashboard/crm/technical-offer/[id]/page.tsx, frontend/src/components/crm/BdTechnicalOffers.tsx, frontend/src/components/crm/MomExportDialog.tsx, frontend/src/components/crm/ActivityViewDialog.tsx, frontend/src/components/crm/InquiryDetailPanel.tsx, frontend/src/components/crm/TenderDetailPanel.tsx, frontend/src/components/rnd/TechnicalOfferUploadSheet.tsx, frontend/src/lib/api.ts, backend/app/main.py, backend/app/tests/test_security_phase3_input.py, frontend/src/lib/tour/modules/crm.ts
+source_commit: 3cdd5ead plus uncommitted working-tree changes
+sources: backend/app/modules/crm/services/technical_offer.py, backend/app/modules/crm/reports/technical_offer_docx.py, backend/app/modules/crm/reports/technical_offer_pdf.py, backend/app/modules/crm/reports/mom_docx.py, backend/app/modules/crm/reports/mom_pdf.py, backend/app/modules/crm/routes/workflow.py, backend/app/modules/crm/routes/activities.py, backend/app/modules/crm/routes/inquiries.py, backend/app/modules/crm/routes/tenders.py, backend/app/modules/crm/routes/documents.py, backend/app/modules/crm/schemas/activity.py, backend/app/modules/crm/models/activity.py, backend/app/modules/crm/services/requirement_change.py, backend/app/modules/crm/services/requirement_movement.py, backend/app/modules/rnd/routes/technical_offers.py, backend/app/modules/rnd/services/technical_offers.py, backend/app/modules/rnd/services/requirement_access.py, backend/app/modules/rnd/models/technical_offer.py, backend/app/core/features/crm.py, backend/app/core/features/rnd.py, backend/app/core/events/rnd.py, backend/app/core/events/direct_rnd_crm_projects.py, backend/app/modules/main/services/managed_documents.py, frontend/src/app/dashboard/crm/technical-offer/[id]/page.tsx, frontend/src/components/crm/BdTechnicalOffers.tsx, frontend/src/components/crm/MomExportDialog.tsx, frontend/src/components/crm/ActivityViewDialog.tsx, frontend/src/components/crm/InquiryDetailPanel.tsx, frontend/src/components/crm/TenderDetailPanel.tsx, frontend/src/components/rnd/TechnicalOfferUploadSheet.tsx, frontend/src/lib/api.ts, backend/app/main.py, backend/app/tests/test_security_phase3_input.py, frontend/src/lib/tour/modules/crm.ts, backend/app/modules/rnd/routes/requirement_work.py
 ---
 
 # CRM - Technical Offers and Minutes of Meeting
@@ -130,7 +130,7 @@ The table columns are Offer no., Title, From, Offer date, File, Used in quotatio
 
 ## 5. Routes
 
-All CRM routes are under `/api/v1/crm`; R&D routes are under `/api/v1/rnd/requirement-work` (the router prefix is `/requirement-work`; the front-end calls it with `/rnd`) (`backend/app/modules/rnd/routes/technical_offers.py:37`, `frontend/src/lib/api.ts:3670`).
+All CRM routes are under `/api/v1/crm`; R&D routes are under `/api/v1/rnd/requirement-work` (the router prefix is `/requirement-work`; the front-end calls it with `/rnd`) (`backend/app/modules/rnd/routes/technical_offers.py:37`, `frontend/src/lib/api.ts:3753`).
 
 | Method and path | Permission | Purpose | Source |
 |---|---|---|---|
@@ -194,7 +194,7 @@ A superseded BD offer can still be deleted if no quotation uses it (`backend/app
 8. An audit row `technical_offer_uploaded` is written on the requirement: "<name> uploaded Technical Offer <number> (<file>) — pending release."
 9. Every R&D head other than the uploader gets a bell notice (type `rnd_technical_offer_submitted`) "Technical Offer <number> needs your release": "<name> uploaded <number> (<title>). Release it to the BD team, or return it with a reason." The direct-event registration marks it as an approval event with bell and Teams channels.
 
-Sources: `backend/app/modules/rnd/routes/technical_offers.py:157` to `backend/app/modules/rnd/routes/technical_offers.py:200`, `backend/app/core/events/direct_rnd_crm_projects.py:147`.
+Sources: `backend/app/modules/rnd/routes/technical_offers.py:157` to `backend/app/modules/rnd/routes/technical_offers.py:200`, `backend/app/core/events/direct_rnd_crm_projects.py:152`.
 
 ### 6.4 R&D release
 
@@ -214,7 +214,7 @@ After release: the uploader (if not the releaser) gets "Technical Offer <number>
 
 An audit row `technical_offer_returned` is written on the requirement (`backend/app/modules/rnd/routes/technical_offers.py:326`).
 
-`POST .../return` needs an R&D offer, the R&D head, a `submitted` offer, and a non-empty reason. Messages: 409 "Technical Offer <number> is <status text> — only an offer pending release can be returned." and 422 "Say what must be corrected — the person who uploaded the offer sees it on the offer." The offer goes back to `draft` with `returned_reason`; the uploader (if not the head) gets "Technical Offer <number> returned" with "<head>: <reason> Upload a corrected file." (type `rnd_technical_offer_returned`, bell). A corrected upload is the next revision (`backend/app/modules/rnd/routes/technical_offers.py:311`, `backend/app/modules/rnd/routes/technical_offers.py:324`, `backend/app/core/events/direct_rnd_crm_projects.py:342`).
+`POST .../return` needs an R&D offer, the R&D head, a `submitted` offer, and a non-empty reason. Messages: 409 "Technical Offer <number> is <status text> — only an offer pending release can be returned." and 422 "Say what must be corrected — the person who uploaded the offer sees it on the offer." The offer goes back to `draft` with `returned_reason`; the uploader (if not the head) gets "Technical Offer <number> returned" with "<head>: <reason> Upload a corrected file." (type `rnd_technical_offer_returned`, bell). A corrected upload is the next revision (`backend/app/modules/rnd/routes/technical_offers.py:311`, `backend/app/modules/rnd/routes/technical_offers.py:324`, `backend/app/core/events/direct_rnd_crm_projects.py:358`).
 
 ### 6.6 R&D change and delete
 
@@ -271,13 +271,15 @@ The page `/dashboard/crm/technical-offer/[id]` is titled "Technical Offer Reques
 
 The server rule for such a document (flagged `shared_via_tor`): an administrator passes; any other user needs the CRM or the R&D app, and then, for CRM, view of the document's tab and the parent record in the data scope, or for R&D access to the requirement. Otherwise 403 "This document was shared with R&D through a Technical Offer Request — opening it needs the CRM or R&D app. Ask an admin to grant one of them, or ask the sender to share it with you." (`backend/app/modules/crm/routes/documents.py:30`, `backend/app/modules/crm/routes/documents.py:34`, `backend/app/modules/crm/routes/documents.py:39`, `backend/app/modules/crm/routes/documents.py:49`, `backend/app/modules/crm/routes/documents.py:57`). The content route is `GET /crm/documents/{document_id}/content` (`backend/app/modules/crm/routes/documents.py:320`). The viewer page has a guided tour entry (`frontend/src/lib/tour/modules/crm.ts:14`).
 
+Since 2026-12-01 the flag `shared_via_tor` is also set by the one-click "Share with R&D" on any inquiry or tender file once the record was sent to R&D, so the rule above covers those files too (`backend/app/modules/crm/routes/documents.py:357`, `backend/app/modules/crm/routes/documents.py:385`). Files of a Technical Offer are not offered for that button: the sub-module `technical_offer` is reserved and the route answers 409 "<file> is already an R&D file — R&D has it." (`backend/app/modules/crm/routes/documents.py:72`, `backend/app/modules/crm/routes/documents.py:375`, `backend/app/modules/crm/routes/documents.py:376`). In the other direction R&D can show an offer file to BD with "Share with BD" (`technical_offer` is one of the R&D-side sub-modules that may be shared); the file then also appears under Documents > Internal Documents of the record in CRM, in addition to the Technical Offers tab (`backend/app/modules/rnd/routes/requirement_work.py:498`, `backend/app/modules/rnd/routes/requirement_work.py:514`, `backend/app/modules/rnd/routes/requirement_work.py:506`). Details are in [requirement-and-rnd-handoff.md](requirement-and-rnd-handoff.md) section 10.1.
+
 ## 9. Notifications of the offer flow
 
 | Event | Kind | Audience | Default channels | Source |
 |---|---|---|---|---|
-| `rnd_technical_offer_submitted` ("Technical Offer needs release") | direct, approval | The R&D head(s) | bell, Teams | `backend/app/core/events/direct_rnd_crm_projects.py:147` |
-| `rnd_technical_offer_released` ("Technical Offer released") | direct | The person who uploaded the offer, and the BD owner of the inquiry or tender | bell (the default of a direct registration) | `backend/app/core/events/direct_rnd_crm_projects.py:153`, `backend/app/core/notification_events.py:75` |
-| `rnd_technical_offer_returned` ("Your Technical Offer was returned") | direct, info | The person who uploaded the offer | bell | `backend/app/core/events/direct_rnd_crm_projects.py:341` |
+| `rnd_technical_offer_submitted` ("Technical Offer needs release") | direct, approval | The R&D head(s) | bell, Teams | `backend/app/core/events/direct_rnd_crm_projects.py:152` |
+| `rnd_technical_offer_released` ("Technical Offer released") | direct | The person who uploaded the offer, and the BD owner of the inquiry or tender | bell (the default of a direct registration) | `backend/app/core/events/direct_rnd_crm_projects.py:158`, `backend/app/core/notification_events.py:75` |
+| `rnd_technical_offer_returned` ("Your Technical Offer was returned") | direct, info | The person who uploaded the offer | bell | `backend/app/core/events/direct_rnd_crm_projects.py:357` |
 | `technical_offer_released` ("Technical Offer sent to the BD team") | role event | Roles with `rnd` `requirements` `technical_offers` `view` | registration default | `backend/app/core/events/rnd.py:43` |
 
 # Part B. Minutes of Meeting (MoM)
@@ -438,7 +440,7 @@ The letterhead block follows a signed-off paper form of format number F/HRD/4; t
 | R&D requirement | Offers are uploaded against an accepted requirement; BD sees only released offers. See [requirement-and-rnd-handoff.md](requirement-and-rnd-handoff.md) | `backend/app/modules/rnd/routes/technical_offers.py:159` |
 | R&D department heads | Heads release and return offers | `backend/app/modules/rnd/services/requirement_access.py:344` |
 | CRM quotations | The picked offer; see [quotations.md](quotations.md) | `backend/app/modules/crm/routes/workflow.py:221` |
-| CRM documents | An offer file is a CRM document with `related_sub_module` "technical_offer", category "Technical Offer"; see [document-library.md](document-library.md) | `backend/app/modules/rnd/services/technical_offers.py:157` |
+| CRM documents | An offer file is a CRM document with `related_sub_module` "technical_offer", category "Technical Offer"; R&D may also share it with BD (Internal Documents); see [document-library.md](document-library.md) | `backend/app/modules/rnd/services/technical_offers.py:157` |
 | CRM follow-ups | MoM rows are built from follow-up remarks, action plan, assignee, next follow-up and contacts; see [activities-and-followups.md](activities-and-followups.md) | `backend/app/modules/crm/routes/activities.py:374` |
 | Customer contacts | Client attendees are contacts of the record's organization; see [organizations-and-customer-master.md](organizations-and-customer-master.md) | `backend/app/modules/crm/routes/inquiries.py:748` |
 | Users directory | PEW attendees are picked from the user directory | `frontend/src/components/crm/MomExportDialog.tsx:69` |

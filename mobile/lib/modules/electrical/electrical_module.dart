@@ -5,6 +5,7 @@ import '../../modules.dart';
 import '../../theme.dart';
 import '../../ui/app_frame.dart';
 import '../../ui/format.dart';
+import '../../ui/web_kit.dart' show AutoGrid;
 import '../../ui/widgets.dart';
 import 'common.dart';
 import 'job_detail.dart';
@@ -48,8 +49,12 @@ class ElectricalModuleHome extends StatelessWidget {
       ]);
 }
 
-/// A register page opened from a dashboard tile.
-void _openPage(BuildContext context, String title, Widget page) => openScreen(context, SubPage(title: title, body: page));
+/// A dashboard tile opens its register (portal: that tab's page). Switch the
+/// module tab; open the page on its own only when the tab is hidden.
+void _openPage(BuildContext context, String tab, String title, Widget page) {
+  if (ModuleScaffold.goToTab(context, tab)) return;
+  openScreen(context, SubPage(title: title, body: page));
+}
 
 // ── Dashboard ────────────────────────────────────────────────────────────────
 
@@ -77,52 +82,47 @@ class _ElecDashboardState extends State<ElecDashboard> {
         return ListView(
           padding: const EdgeInsets.only(bottom: 32),
           children: [
-            const ElecPageHeader('Electrical Dashboard', 'Where every RRV electrical job stands — tap a tile or a job to open it.'),
-            if (canCreate)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: primaryBtn('New RRV Electrical Job',
-                      () => createElectricalJob(context, onCreated: () => setState(() => _seq++))),
-                ),
-              ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: LayoutBuilder(builder: (ctx, c) {
-                final w = (c.maxWidth - 10) / 2;
+            ElecPageHeader('Electrical Dashboard', 'Where every RRV electrical job stands — open a tile or a job.',
+                action: canCreate
+                    ? HeaderButton('+ New RRV Electrical Job',
+                        onPressed: () => createElectricalJob(context, onCreated: () => setState(() => _seq++)))
+                    : null),
+            Builder(builder: (ctx) {
                 Widget tile(String label, int value, String sub, {Color? color, VoidCallback? onTap}) =>
-                    SizedBox(width: w, child: _Kpi(label: label, value: value, sub: sub, color: color, onTap: onTap));
-                return Wrap(spacing: 10, runSpacing: 10, children: [
+                    _Kpi(label: label, value: value, sub: sub, color: color, onTap: onTap);
+                return AutoGrid(minWidth: (_) => 180, children: [
                   tile('Active Jobs', n('in_progress'), '${n('draft')} draft · ${n('on_hold')} on hold',
-                      color: cAmber, onTap: () => _openPage(context, 'RRV Jobs', const ElecJobsPage())),
+                      color: cAmber, onTap: () => _openPage(context, 'RRV Jobs', 'RRV Jobs', const ElecJobsPage())),
                   tile('Overdue', n('overdue'), 'Past target handover', color: n('overdue') > 0 ? cRed : null),
                   tile('Handed Over', n('handed_over'), 'Awaiting as-built / close', color: cBlue),
                   tile('Awaiting QC', n('awaiting_qc'), 'Inspections pending in Quality', color: n('awaiting_qc') > 0 ? cBlue : null),
                   tile('Drawings to Approve', n('drawings_pending_approval'), 'Revisions awaiting a decision',
                       color: n('drawings_pending_approval') > 0 ? cAmber : null,
-                      onTap: () => _openPage(context, 'Drawings', const ElecDrawingsPage())),
+                      onTap: () => _openPage(context, 'Drawings', 'Drawings', const ElecDrawingsPage())),
                   tile('Components to Buy', n('purchase_pending'), 'BOM lines with no PR yet',
                       color: n('purchase_pending') > 0 ? cRed : null,
-                      onTap: () => _openPage(context, 'Purchase Requirements', const ElecPurchasePage())),
+                      onTap: () => _openPage(context, 'Purchase Req.', 'Purchase Requirements', const ElecPurchasePage())),
                   tile('Failed Tests', n('open_failures'), 'Awaiting a passing retest',
                       color: n('open_failures') > 0 ? cRed : null,
-                      onTap: () => _openPage(context, 'Testing', const ElecTestingPage())),
+                      onTap: () => _openPage(context, 'Testing', 'Testing', const ElecTestingPage())),
                   tile('Open Issues', n('open_issues'),
                       n('critical_issues') > 0 ? '${n('critical_issues')} critical' : 'Troubleshooting log',
                       color: n('critical_issues') > 0 ? cRed : null,
-                      onTap: () => _openPage(context, 'Troubleshooting', const ElecTroubleshootingPage())),
+                      onTap: () => _openPage(context, 'Troubleshooting', 'Troubleshooting', const ElecTroubleshootingPage())),
                 ]);
               }),
-            ),
             const SizedBox(height: 14),
             DetailSection('Open jobs by phase', children: [
               for (final p in byPhase)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 8),
                   child: Row(children: [
-                    SizedBox(width: 150, child: Text(str(p['label']), overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13))),
                     Expanded(
+                        flex: 5,
+                        child: Text(str(p['label']), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13))),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      flex: 6,
                       child: Bar((asInt(p['jobs']) ?? 0) / maxPhase, color: phaseHex[str(p['phase'])] ?? cStone, height: 10),
                     ),
                     SizedBox(
@@ -134,11 +134,14 @@ class _ElecDashboardState extends State<ElecDashboard> {
                   ]),
                 ),
             ]),
-            DetailSection('Handover due in the next 14 days',
-                children: _jobRows(context, rowsOf(data['due_soon']), 'No handovers due in the next two weeks.')),
-            DetailSection('Recent jobs',
-                children: _jobRows(context, rowsOf(data['recent']),
-                    "No electrical jobs yet — create one for each RRV whose electrical system you're building.")),
+            // Portal: the two job lists sit side by side on a wide window.
+            AutoGrid(minWidth: (_) => 340, children: [
+              DetailSection('Handover due in the next 14 days',
+                  children: _jobRows(context, rowsOf(data['due_soon']), 'No handovers due in the next two weeks.')),
+              DetailSection('Recent jobs',
+                  children: _jobRows(context, rowsOf(data['recent']),
+                      "No electrical jobs yet — create one for each RRV whose electrical system you're building.")),
+            ]),
           ],
         );
       },

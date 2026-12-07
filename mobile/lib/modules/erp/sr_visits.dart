@@ -6,6 +6,7 @@ import '../../ui/files.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/perms.dart';
+import '../../ui/ph_icons.dart';
 import '../../ui/widgets.dart';
 import 'erp_common.dart';
 
@@ -26,10 +27,18 @@ String _inr(Object? v) => fmtMoney(numOf(v));
 /// each visit has a Word service report.
 class SrVisitsTab extends StatefulWidget {
   const SrVisitsTab(
-      {super.key, required this.srId, required this.srStatus, required this.assignedId, required this.onChanged});
+      {super.key,
+      required this.srId,
+      required this.srStatus,
+      required this.assignedId,
+      this.srChangeable = true,
+      required this.onChanged});
   final int srId;
   final String srStatus;
   final int? assignedId;
+
+  /// The SR is inside the user's Service Edit scope (Role › Data access › Edit) — the SR screen works it out.
+  final bool srChangeable;
   final VoidCallback onChanged;
 
   @override
@@ -41,9 +50,15 @@ class _SrVisitsTabState extends State<SrVisitsTab> {
   String? _error;
   List<Option<int>> _users = [];
 
-  bool get _canEditAll => Perm.can('erp', 'service_requests', 'edit');
+  // Mirrors service_visits.py _ensure_can_log: your own visit (you are its engineer, or the SR's assigned
+  // engineer for a new one) — or Service Requests › Edit with the SR inside your Edit scope for anyone else's.
+  bool get _canEditAll => Perm.can('erp', 'service_requests', 'edit') && widget.srChangeable;
+  bool _visitFeat(String action) => Perm.canFeature('erp', 'service_requests', 'visits', action);
+  bool _ownVisit(Json v) =>
+      v['engineer_id'] == Perm.userId || (v['engineer_id'] == null && widget.assignedId == Perm.userId);
+  bool _mayTouch(Json v) => _canEditAll || _ownVisit(v);
   bool get _open => _visitStatuses.contains(widget.srStatus.toLowerCase());
-  bool get _canLog => _open && (_canEditAll || widget.assignedId == Perm.userId);
+  bool get _canLog => _open && _visitFeat('create') && (_canEditAll || widget.assignedId == Perm.userId);
 
   @override
   void initState() {
@@ -126,16 +141,14 @@ class _SrVisitsTabState extends State<SrVisitsTab> {
         DateTimeField(label: 'Left for site', value: travelStart, onChanged: (d) => setS(() => travelStart = d)),
         DateTimeField(label: 'Arrived at site', value: arrive, onChanged: (d) => setS(() => arrive = d)),
         DateTimeField(label: 'Left site', value: depart, onChanged: (d) => setS(() => depart = d)),
-        Row(children: [
-          Expanded(child: AppTextField(label: 'Hours on site', controller: workHours, keyboardType: AppTextField.number)),
-          const SizedBox(width: 10),
-          Expanded(child: AppTextField(label: 'Travel hours', controller: travelHours, keyboardType: AppTextField.number)),
+        FormRow(children: [
+          AppTextField(label: 'Hours on site', controller: workHours, keyboardType: AppTextField.number),
+          AppTextField(label: 'Travel hours', controller: travelHours, keyboardType: AppTextField.number),
         ]),
         AppTextField(label: 'Km', controller: km, keyboardType: AppTextField.number),
-        Row(children: [
-          Expanded(child: AppTextField(label: 'Travel ₹', controller: travelCost, keyboardType: AppTextField.number)),
-          const SizedBox(width: 10),
-          Expanded(child: AppTextField(label: 'Stay ₹', controller: stayCost, keyboardType: AppTextField.number)),
+        FormRow(children: [
+          AppTextField(label: 'Travel ₹', controller: travelCost, keyboardType: AppTextField.number),
+          AppTextField(label: 'Stay ₹', controller: stayCost, keyboardType: AppTextField.number),
         ]),
         AppTextField(label: 'Other ₹', controller: miscCost, keyboardType: AppTextField.number),
         AppTextField(label: 'Work done', required: true, controller: workDone, maxLines: 3),
@@ -195,8 +208,10 @@ class _SrVisitsTabState extends State<SrVisitsTab> {
     final t = d?['totals'] is Map ? d!['totals'] as Map : const {};
     final visits = (d?['visits'] as List? ?? const []).whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList();
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      if (_error != null) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 12), child: ErrorBanner(_error!)),
-      DetailSection('Visits', children: [
+      if (_error != null) Padding(padding: const EdgeInsets.only(bottom: 12), child: ErrorBanner(_error!, onRetry: _load)),
+      DetailSection('Visits',
+          action: _canLog ? SmallButton('+ Log visit', onPressed: () => _edit(null)) : null,
+          children: [
         Text('${t['visit_count'] ?? 0} visit(s) · ${t['engineer_count'] ?? 0} engineer(s)',
             style: const TextStyle(fontSize: 13, color: Brand.body)),
         Text('${t['work_hours'] ?? 0} h on site · ${t['travel_hours'] ?? 0} h travel · ${t['km'] ?? 0} km',
@@ -216,66 +231,80 @@ class _SrVisitsTabState extends State<SrVisitsTab> {
             child: Text('Visits are logged from Assigned until Work Completed.',
                 style: TextStyle(fontSize: 12, color: Brand.muted)),
           ),
-        if (_canLog) ...[
-          const SizedBox(height: 10),
-          SmallButton('+ Log visit', onPressed: () => _edit(null)),
-        ],
       ]),
-      if (d != null && visits.isEmpty) const EmptyView('No visits logged yet.'),
-      for (final v in visits) _visitCard(v),
+      if (d != null)
+        WebTable<Json>(
+          rows: visits,
+          emptyText: _canLog ? 'No visits logged yet - use + Log visit to add one.' : 'No visits logged yet.',
+          columns: [
+            WebColumn<Json>('Date', cell: (v) => fmtDate(v['visit_date']), width: 110, link: true),
+            WebColumn<Json>('Engineer', cell: (v) => v['engineer_name'], minWidth: 140),
+            WebColumn<Json>('On site', cell: (v) {
+              if (v['arrive_at'] == null) return null;
+              return '${fmtDateTime(v['arrive_at'])} → ${v['depart_at'] == null ? '—' : fmtDateTime(v['depart_at'])}';
+            }, minWidth: 200),
+            WebColumn<Json>('Hours', cell: (v) => '${v['work_hours'] ?? 0} h', width: 80, numeric: true),
+            WebColumn<Json>('Travel', cell: (v) => '${v['travel_hours'] ?? 0} h · ${v['km'] ?? 0} km', width: 130),
+            WebColumn<Json>('Expenses',
+                cell: (v) => _inr(numOf(v['travel_cost']) + numOf(v['stay_cost']) + numOf(v['misc_cost'])),
+                width: 110,
+                numeric: true),
+            WebColumn<Json>('Work done', cell: (v) => v['work_done'], minWidth: 200, flex: 2),
+            WebColumn<Json>('Customer sign-off',
+                cell: (v) => v['customer_signed_at'] != null
+                    ? '${txt(v['customer_sign_name'])}, ${fmtDateTime(v['customer_signed_at'])}'
+                    : 'Not signed',
+                minWidth: 160),
+            WebColumn<Json>('', cell: _visitMenu, width: 56),
+          ],
+          onRowTap: _openReport,
+        ),
     ]);
   }
 
-  Widget _visitCard(Json v) {
-    final mine = v['engineer_id'] == Perm.userId;
-    final canModifyDoc = _canEditAll || mine;
-    final arrive = v['arrive_at'] == null
-        ? '—'
-        : '${fmtDateTime(v['arrive_at'])} → ${v['depart_at'] == null ? '—' : fmtDateTime(v['depart_at'])}';
-    return RecordCard(
-      code: fmtDate(v['visit_date']),
-      title: txt(v['engineer_name']),
-      subtitle: txt(v['work_done']),
-      meta: [
-        ('On site', arrive),
-        ('Hours', '${v['work_hours'] ?? 0} h'),
-        ('Travel', '${v['travel_hours'] ?? 0} h · ${v['km'] ?? 0} km'),
-        ('Expenses', _inr(numOf(v['travel_cost']) + numOf(v['stay_cost']) + numOf(v['misc_cost']))),
-        (
-          'Customer sign-off',
-          v['customer_signed_at'] != null ? '${txt(v['customer_sign_name'])}, ${fmtDateTime(v['customer_signed_at'])}' : 'Not signed'
+  /// Row click = the visit's Word service report (portal).
+  void _openReport(Json v) {
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.white,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Control.cardRadius)),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 520),
+          child: WordDocumentSheet(
+            entityType: 'erp_service_visit_report',
+            entityId: v['id'] as int,
+            canModify: _visitFeat('edit') && _mayTouch(v),
+            recordLabel: 'service report',
+            downloadName: 'ServiceReport-${widget.srId}-V${v['id']}',
+          ),
         ),
-      ],
-      trailing: PopupMenuButton<String>(
-        tooltip: 'Visit actions',
-        onSelected: (a) {
-          if (a == 'report') {
-            showModalBottomSheet<void>(
-              context: context,
-              backgroundColor: Colors.white,
-              shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-              builder: (_) => WordDocumentSheet(
-                entityType: 'erp_service_visit_report',
-                entityId: v['id'] as int,
-                canModify: canModifyDoc,
-                recordLabel: 'service report',
-                downloadName: 'ServiceReport-${widget.srId}-V${v['id']}',
-              ),
-            );
-          } else if (a == 'edit') {
-            _edit(v);
-          } else if (a == 'remove') {
-            _remove(v);
-          }
-        },
-        itemBuilder: (_) => [
-          const PopupMenuItem(value: 'report', child: Text('Report')),
-          if (_open && (_canEditAll || mine)) ...[
-            const PopupMenuItem(value: 'edit', child: Text('Edit')),
-            const PopupMenuItem(value: 'remove', child: Text('Remove', style: TextStyle(color: Brand.danger))),
-          ],
-        ],
       ),
+    );
+  }
+
+  Widget _visitMenu(Json v) {
+    final canEditVisit = _open && _mayTouch(v) && _visitFeat('edit');
+    final canRemoveVisit = _open && _mayTouch(v) && _visitFeat('delete');
+    return PopupMenuButton<String>(
+      tooltip: 'Visit actions',
+      icon: const Icon(Ph.dotsThree, size: 18, color: Web.stone600),
+      onSelected: (a) {
+        if (a == 'report') {
+          _openReport(v);
+        } else if (a == 'edit') {
+          _edit(v);
+        } else if (a == 'remove') {
+          _remove(v);
+        }
+      },
+      itemBuilder: (_) => [
+        const PopupMenuItem(value: 'report', child: Text('Report')),
+        if (canEditVisit) const PopupMenuItem(value: 'edit', child: Text('Edit')),
+        if (canRemoveVisit) const PopupMenuItem(value: 'remove', child: Text('Remove', style: TextStyle(color: Brand.danger))),
+      ],
     );
   }
 }
@@ -379,18 +408,23 @@ class _WordDocumentSheetState extends State<WordDocumentSheet> {
     final doc = _doc;
     final versions = (doc?['versions'] as List? ?? const []).whereType<Map>().toList();
     return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(24, 12, 16, 20),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-                doc == null
-                    ? 'Word document'
-                    : 'Word document${versions.isNotEmpty ? ' · v${versions.first['version']}' : ''}',
-                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: Brand.heading)),
-            const SizedBox(height: 10),
+            Row(children: [
+              Expanded(
+                child: Text(
+                    doc == null
+                        ? 'Word document'
+                        : 'Word document${versions.isNotEmpty ? ' · v${versions.first['version']}' : ''}',
+                    style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: Brand.heading)),
+              ),
+              IconButton(tooltip: 'Close', icon: const Icon(Ph.x, size: 18), onPressed: () => Navigator.pop(context)),
+            ]),
+            const SizedBox(height: 6),
             if (!_loaded) const LoadingView(),
             if (_error != null) ...[ErrorBanner(_error!), const SizedBox(height: 10)],
             if (_loaded && doc == null && !widget.canModify && _error == null)
@@ -403,27 +437,23 @@ class _WordDocumentSheetState extends State<WordDocumentSheet> {
                     '${widget.canModify ? ' Use "Rebuild from current revision & edit".' : ''}',
                     style: const TextStyle(fontSize: 12.5, color: Color(0xFFB45309))),
               ),
-            if (_loaded && widget.canModify)
-              FilledButton.icon(
-                onPressed: _busy ? null : _editInWord,
-                icon: const Icon(Icons.description_outlined),
-                label: Text(_busy
-                    ? 'Opening Word…'
-                    : doc == null
-                        ? 'Create in Word'
-                        : doc['is_stale'] == true
-                            ? 'Rebuild from current revision & edit'
-                            : 'Edit in Word'),
-              ),
-            if (doc != null) ...[
-              const SizedBox(height: 8),
-              OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(46)),
-                onPressed: _busy ? null : _download,
-                icon: const Icon(Icons.download_rounded),
-                label: const Text('Download .docx'),
-              ),
-            ],
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              if (_loaded && widget.canModify)
+                WebButton(
+                    _busy
+                        ? 'Opening Word…'
+                        : doc == null
+                            ? 'Create in Word'
+                            : doc['is_stale'] == true
+                                ? 'Rebuild from current revision & edit'
+                                : 'Edit in Word',
+                    kind: WebButtonKind.primary,
+                    icon: Ph.fileText,
+                    busy: _busy,
+                    onPressed: _busy ? null : _editInWord),
+              if (doc != null)
+                WebButton('Download .docx', icon: Ph.downloadSimple, onPressed: _busy ? null : _download),
+            ]),
             if (versions.isNotEmpty) ...[
               const SizedBox(height: 12),
               const Caps('History'),

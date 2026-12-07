@@ -163,7 +163,7 @@ class _HolidaysPageState extends State<HolidaysPage> {
         }, color: Brand.danger),
     ];
     if (acts.isEmpty) return;
-    showModalBottomSheet<void>(context: context, builder: (_) => SafeArea(child: Padding(padding: const EdgeInsets.all(16), child: actionRow(acts))));
+    showRowActions(context, (_) => acts);
   }
 
   @override
@@ -188,15 +188,15 @@ class _HolidaysPageState extends State<HolidaysPage> {
         for (final h in rows) {
           months.putIfAbsent(int.tryParse(str(h['holiday_date']).substring(5, 7)) ?? 1, () => []).add(h);
         }
-        return ListView(padding: const EdgeInsets.only(bottom: 88), children: [
+        return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
           PageHeader('Holiday Calendar',
               subtitle: 'National and festival holidays are days off for the plant. Restricted and optional holidays are taken as leave.',
-              actions: [if (_isHr && Perm.can('hr', 'holidays', 'create')) headerButton('Add Holiday', () => _form())]),
+              actions: [if (_isHr && Perm.can('hr', 'holidays', 'create')) headerButton('+ Add Holiday', () => _form())]),
           if (_isHr && Perm.can('hr', 'holidays', 'create'))
             padded(Wrap(spacing: 8, children: [headerButton('Copy year', _copy, primary: false), headerButton('Bulk add', _bulk, primary: false)])),
           if (_notice != null) padded(NoticeBanner(_notice!)),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            padding: const EdgeInsets.only(bottom: 8),
             child: Column(children: [
               Row(children: [
                 Expanded(child: AppSelect<int>(label: 'Year', value: _year, clearable: false, options: yearOptions(), onChanged: (o) => setState(() => _year = o?.value ?? _year))),

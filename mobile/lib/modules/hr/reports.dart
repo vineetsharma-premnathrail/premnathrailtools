@@ -73,7 +73,7 @@ class _HrReportsPageState extends State<HrReportsPage> {
       final h = mapOf(await Api.get('/hr/org-assignments/as-of', query: {'date': apiDate(_asOf)}));
       if (mounted) setState(() => _headcount = h);
     } catch (e) {
-      if (mounted) showSnack(context, "Couldn't load the headcount: ${ApiClient.describe(e)}", error: true);
+      if (mounted) showMessage(context, 'Headcount not loaded', "Couldn't load the headcount: ${ApiClient.describe(e)}", danger: true);
     }
   }
 
@@ -110,25 +110,17 @@ class _HrReportsPageState extends State<HrReportsPage> {
         title: '${r['register_label']}${toNum(r['revision']) > 0 ? ' (rev ${r['revision']})' : ''}',
         subtitle: '${r['branch_name']} · ${r['period']}',
         meta: [('Generated', '${str(r['generated_by_name']).isEmpty ? '—' : r['generated_by_name']}${str(r['generated_at']).isEmpty ? '' : ' · ${fmtDate(r['generated_at'])}'}')],
-        onTap: () => showModalBottomSheet<void>(
-          context: context,
-          builder: (_) => SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: actionRow([
+        onTap: () => showRowActions(context, title: 'Open register', (ctx) => [
                 LinkAction('Word document', () {
-                  Navigator.pop(context);
+                  Navigator.pop(ctx);
                   openPortal(context, '/dashboard/hr/reports');
                 }),
                 if (canExport)
                   LinkAction('Excel', () {
-                    Navigator.pop(context);
+                    Navigator.pop(ctx);
                     openApiFile(context, '/hr/registers/${r['id']}/xlsx', '${r['register_type']}_${r['branch_name']}_${r['year']}${toNum(r['month']) > 0 ? '_${r['month']}' : ''}.xlsx');
                   }),
               ]),
-            ),
-          ),
-        ),
       ),
     );
   }

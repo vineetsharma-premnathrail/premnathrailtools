@@ -6,6 +6,7 @@ import '../../ui/app_frame.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/perms.dart';
+import '../../ui/web_controls.dart' show FilterButton;
 import '../../ui/widgets.dart';
 import 'mt_assets.dart';
 import 'mt_common.dart';
@@ -61,77 +62,71 @@ class _WorkOrdersListState extends State<WorkOrdersList> {
   @override
   Widget build(BuildContext context) {
     final branches = MtLookups.branches(_lookups);
-    final header = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const MtHeader('Work Orders'),
-        filterRow([
-          FilterSelect<String>(
-            allLabel: 'All types',
-            value: _type,
-            options: optionsOf(woTypeLabels),
-            onChanged: (v) => _refilter(() => _type = v),
-          ),
-          FilterSelect<String>(
-            allLabel: _openOnly ? 'Open + completed' : 'All statuses',
-            value: _status,
-            options: optionsOf(woStatusLabels),
-            onChanged: (v) => _refilter(() => _status = v),
-          ),
+    final header = MtHeader('Work Orders', actions: [
+      FilterButton(
+        active: countSet([_type, _status, _branch, _mine]) + (_status == null && !_openOnly ? 1 : 0),
+        onClear: () => _refilter(() {
+          _type = null;
+          _status = null;
+          _branch = null;
+          _mine = false;
+          _openOnly = true;
+        }),
+        builder: (ctx, setS) => [
+          filterSelect<String>('Type', 'All types', _type, optionsOf(woTypeLabels), (v) => setS(() => _refilter(() => _type = v))),
+          filterSelect<String>('Status', _openOnly ? 'Open + completed' : 'All statuses', _status, optionsOf(woStatusLabels),
+              (v) => setS(() => _refilter(() => _status = v))),
           if (branches.length > 1 || _branch != null)
-            FilterSelect<int>(
-              allLabel: 'All plants',
-              value: _branch,
-              options: branches,
-              onChanged: (v) => _refilter(() => _branch = v),
-            ),
-          if (_status == null) FilterToggle(label: 'Hide closed', value: _openOnly, onChanged: (v) => _refilter(() => _openOnly = v)),
-          FilterToggle(label: 'My jobs', value: _mine, onChanged: (v) => _refilter(() => _mine = v)),
-        ]),
-      ],
-    );
-    return withFab(
-      ApiListView(
-        key: _list,
-        load: _load,
-        header: header,
-        searchHint: 'Search by number, title or asset…',
-        emptyText: _status != null || _type != null || _mine || _branch != null
-            ? 'No work orders match these filters.'
-            : 'No open work orders. Breakdown requests become work orders once maintenance picks them up.',
-        itemBuilder: (ctx, w, reload) {
-          final downtime = w['downtime_minutes'] ?? w['live_downtime_minutes'];
-          return RecordCard(
-            code: str(w['wo_number']),
-            title: _vis.column('work_orders', 'title') ? str(w['title']) : str(w['wo_number']),
-            subtitle: _vis.column('work_orders', 'asset') ? '${str(w['asset_code'])} ${str(w['asset_name'])}'.trim() : null,
-            trailing: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-              statusPill(woStatusLabels, woStatusHex, w['status']),
-              if (w['awaiting_confirmation'] == true)
-                const Padding(
-                  padding: EdgeInsets.only(top: 4),
-                  child: Text('Awaiting requester', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: kAmber)),
-                ),
-            ]),
-            meta: [
-              if (_vis.column('work_orders', 'type')) ('Type', label(woTypeLabels, w['wo_type'])),
-              if (_vis.column('work_orders', 'priority')) ('Priority', priorityText(w['priority'])),
-              if (_vis.column('work_orders', 'technician'))
-                ('Technician', str(w['assigned_to_name']).isEmpty ? 'Unassigned' : str(w['assigned_to_name'])),
-              if (_vis.column('work_orders', 'planned')) ('Planned', fmtDate(w['planned_start'])),
-              if (_vis.column('work_orders', 'downtime')) ('Downtime', w['machine_down'] == true ? formatMinutes(downtime) : '—'),
-              ('Cost', (asNum(w['total_cost']) ?? 0) != 0 ? formatInr(w['total_cost']) : '—'),
-            ],
-            onTap: () async {
-              await Navigator.of(ctx).push(MaterialPageRoute(builder: (_) => WorkOrderDetailScreen(id: asInt(w['id'])!)));
-              reload();
-            },
-          );
-        },
+            filterSelect<int>('Plant', 'All plants', _branch, branches, (v) => setS(() => _refilter(() => _branch = v))),
+          if (_status == null) filterCheck('Hide closed', _openOnly, (v) => setS(() => _refilter(() => _openOnly = v))),
+          filterCheck('My jobs', _mine, (v) => setS(() => _refilter(() => _mine = v))),
+        ],
       ),
-      Mt.can('work_orders', 'create')
-          ? CreateFab(label: 'New Work Order', onPressed: () => newWorkOrder(context, onCreated: () => _list.currentState?.reload()))
-          : null,
+      if (Mt.can('work_orders', 'create'))
+        HeaderButton('+ New Work Order', onPressed: () => newWorkOrder(context, onCreated: () => _list.currentState?.reload())),
+    ]);
+    Future<void> open(Json w, VoidCallback reload) async {
+      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => WorkOrderDetailScreen(id: asInt(w['id'])!)));
+      reload();
+    }
+
+    return ApiListView(
+      key: _list,
+      load: _load,
+      header: header,
+      searchHint: 'Search by number, title or asset…',
+      emptyText: _status != null || _type != null || _mine || _branch != null
+          ? 'No work orders match these filters.'
+          : 'No open work orders. Breakdown requests become work orders once maintenance picks them up.',
+      // Portal table: Number, Asset, Title, Type, Priority, Technician, Planned, Downtime, Cost, Status.
+      columns: [
+        WebColumn<Json>('Number', cell: (w) => str(w['wo_number']), width: 140, link: true, sortKey: 'wo_number'),
+        if (_vis.column('work_orders', 'asset'))
+          WebColumn<Json>('Asset', cell: (w) => '${str(w['asset_code'])} ${str(w['asset_name'])}'.trim(), minWidth: 170),
+        if (_vis.column('work_orders', 'title')) WebColumn<Json>('Title', cell: (w) => str(w['title']), minWidth: 200, flex: 2),
+        if (_vis.column('work_orders', 'type')) WebColumn<Json>('Type', cell: (w) => label(woTypeLabels, w['wo_type'])),
+        if (_vis.column('work_orders', 'priority')) WebColumn<Json>('Priority', cell: (w) => priorityPill(w['priority']), width: 110),
+        if (_vis.column('work_orders', 'technician'))
+          WebColumn<Json>('Technician', cell: (w) => str(w['assigned_to_name']).isEmpty ? 'Unassigned' : str(w['assigned_to_name'])),
+        if (_vis.column('work_orders', 'planned')) WebColumn<Json>('Planned', cell: (w) => fmtDate(w['planned_start']), width: 120),
+        if (_vis.column('work_orders', 'downtime'))
+          WebColumn<Json>('Downtime',
+              cell: (w) => w['machine_down'] == true ? formatMinutes(w['downtime_minutes'] ?? w['live_downtime_minutes']) : '—',
+              width: 110),
+        WebColumn<Json>('Cost',
+            cell: (w) => (asNum(w['total_cost']) ?? 0) != 0 ? formatInr(w['total_cost']) : '—', width: 120, numeric: true),
+        WebColumn<Json>('Status',
+            cell: (w) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  statusPill(woStatusLabels, woStatusHex, w['status']),
+                  if (w['awaiting_confirmation'] == true)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 4),
+                      child: Text('Awaiting requester', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: kAmber)),
+                    ),
+                ]),
+            width: 160),
+      ],
+      onRowTap: (w, reload) => open(w, reload),
     );
   }
 }
@@ -152,7 +147,7 @@ Future<void> newWorkOrder(BuildContext context, {Json? asset, VoidCallback? onCr
   try {
     lk = await MtLookups.get();
   } catch (e) {
-    if (context.mounted) showSnack(context, ApiClient.describe(e), error: true);
+    if (context.mounted) await showMessage(context, 'Could not load the maintenance lists', ApiClient.describe(e), danger: true);
     return;
   }
   final allow = await assigneeFilter('maintenance:work_orders.assign');
@@ -367,7 +362,7 @@ class _WorkOrderDetailScreenState extends State<WorkOrderDetailScreen> {
       if (success != null) showSnack(context, success);
       return true;
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) showMessage(context, 'Action failed', ApiClient.describe(e), danger: true);
       return false;
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -403,7 +398,7 @@ class _WorkOrderDetailScreenState extends State<WorkOrderDetailScreen> {
     try {
       lk = await MtLookups.get();
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) await showMessage(context, 'Could not load the maintenance lists', ApiClient.describe(e), danger: true);
       return;
     }
     final allow = await assigneeFilter('maintenance:work_orders.assign');
@@ -510,7 +505,7 @@ class _WorkOrderDetailScreenState extends State<WorkOrderDetailScreen> {
     try {
       lk = await MtLookups.get();
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) await showMessage(context, 'Could not load the maintenance lists', ApiClient.describe(e), danger: true);
       return;
     }
     if (!mounted) return;
@@ -595,7 +590,7 @@ class _WorkOrderDetailScreenState extends State<WorkOrderDetailScreen> {
     try {
       lk = await MtLookups.get();
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) await showMessage(context, 'Could not load the maintenance lists', ApiClient.describe(e), danger: true);
       return;
     }
     if (!mounted) return;
@@ -704,7 +699,7 @@ class _WorkOrderDetailScreenState extends State<WorkOrderDetailScreen> {
     try {
       lk = await MtLookups.get();
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) await showMessage(context, 'Could not load the maintenance lists', ApiClient.describe(e), danger: true);
       return;
     }
     final allow = await assigneeFilter('maintenance:work_orders.labour');
@@ -807,9 +802,8 @@ class _WorkOrderDetailScreenState extends State<WorkOrderDetailScreen> {
         BarAction(
           'Verify & Close',
           awaiting
-              ? () => showSnack(context,
-                  'Waiting for ${str(wo['requester_name']).isEmpty ? 'the requester' : wo['requester_name']} to confirm the machine is OK.',
-                  error: true)
+              ? () => showMessage(context, 'Not ready to close',
+                  'Waiting for ${str(wo['requester_name']).isEmpty ? 'the requester' : wo['requester_name']} to confirm the machine is OK.')
               : () => _confirmThen(
                     'Close ${wo['wo_number']}?',
                     'This verifies the job and freezes its cost. The asset returns to Operational if nothing else is open on it.',
@@ -832,9 +826,14 @@ class _WorkOrderDetailScreenState extends State<WorkOrderDetailScreen> {
   Widget build(BuildContext context) {
     final wo = _wo;
     final actions = wo == null ? <BarAction>[] : _actions(wo);
+    final inHeader = actionsInHeader(context);
     return SubPage(
       title: str(wo?['wo_number']).isEmpty ? 'Work Order' : str(wo!['wo_number']),
-      bottom: actions.isEmpty ? null : ActionBar(actions, busy: _busy),
+      actions: [
+        if (wo != null) statusPill(woStatusLabels, woStatusHex, wo['status']),
+        if (inHeader) ...headerActionsOf(actions, busy: _busy),
+      ],
+      bottom: actions.isEmpty || inHeader ? null : ActionBar(actions, busy: _busy),
       body: wo == null
           ? (_error != null ? ErrorView(_error!, onRetry: _load) : const LoadingView())
           : RefreshIndicator(onRefresh: _load, child: _body(wo)),
@@ -856,7 +855,6 @@ class _WorkOrderDetailScreenState extends State<WorkOrderDetailScreen> {
     return ListView(
       padding: const EdgeInsets.only(bottom: 24),
       children: [
-        MtHeader(str(wo['wo_number']), caps: 'Maintenance Work Order', actions: [statusPill(woStatusLabels, woStatusHex, s)]),
         if (s != 'cancelled') _stepper(s),
         if (wo['awaiting_confirmation'] == true)
           NoteBanner(
@@ -899,7 +897,7 @@ class _WorkOrderDetailScreenState extends State<WorkOrderDetailScreen> {
             if (wo['pm_plan_id'] != null)
               FieldRow(
                 'From PM Plan',
-                _link('${str(wo['pm_plan_code']).isEmpty ? '#${wo['pm_plan_id']}' : wo['pm_plan_code']}${wo['pm_due_date'] != null ? ' · due ${fmtDate(wo['pm_due_date'])}' : ''}',
+                _link('${str(wo['pm_plan_code']).isEmpty ? 'PM plan' : wo['pm_plan_code']}${wo['pm_due_date'] != null ? ' · due ${fmtDate(wo['pm_due_date'])}' : ''}',
                     () => openScreen(context, PmPlanDetailScreen(id: asInt(wo['pm_plan_id'])!))),
               ),
           ]),
@@ -961,7 +959,7 @@ class _WorkOrderDetailScreenState extends State<WorkOrderDetailScreen> {
   Widget _stepper(String s) {
     final idx = _steps.indexOf(s == 'on_hold' ? 'in_progress' : s);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      padding: const EdgeInsets.only(bottom: 12),
       child: Wrap(spacing: 4, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
         for (var i = 0; i < _steps.length; i++) ...[
           Container(
@@ -1017,17 +1015,12 @@ class _WorkOrderDetailScreenState extends State<WorkOrderDetailScreen> {
                   padding: const EdgeInsets.only(left: 26),
                   child: Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
                     for (final (value, text, color) in _results)
-                      ChoiceChip(
-                        label: Text(text),
+                      _ResultPill(
+                        text: text,
+                        color: color,
                         selected: t['result'] == value,
-                        selectedColor: color.withValues(alpha: 0.15),
-                        labelStyle: TextStyle(
-                            fontSize: 12, fontWeight: FontWeight.w700, color: t['result'] == value ? color : Brand.muted),
-                        side: BorderSide(color: t['result'] == value ? color : Brand.border),
-                        showCheckmark: false,
-                        visualDensity: VisualDensity.compact,
-                        onSelected: canResult
-                            ? (_) => _run(() => Api.patch('/maintenance/work-orders/$id/tasks/${t['id']}',
+                        onTap: canResult
+                            ? () => _run(() => Api.patch('/maintenance/work-orders/$id/tasks/${t['id']}',
                                 data: {'result': t['result'] == value ? null : value}))
                             : null,
                       ),
@@ -1133,4 +1126,28 @@ class _WorkOrderDetailScreenState extends State<WorkOrderDetailScreen> {
       ],
     );
   }
+}
+
+/// Checklist result choice (portal result pill): tinted colour when chosen.
+class _ResultPill extends StatelessWidget {
+  const _ResultPill({required this.text, required this.color, required this.selected, this.onTap});
+  final String text;
+  final Color color;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) => Material(
+        color: selected ? color.withValues(alpha: 0.12) : Colors.white,
+        shape: StadiumBorder(side: BorderSide(color: selected ? color : Brand.border)),
+        child: InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+            child: Text(text,
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: selected ? color : Brand.muted)),
+          ),
+        ),
+      );
 }

@@ -6,9 +6,9 @@ status: Draft
 version: 1.0
 owner: Vineet Sharma (Project Lead)
 audience: Administrators, store managers, developers
-last_verified: 2026-11-28
+last_verified: 2026-12-07
 review_cycle: Monthly
-source_commit: ff742397 plus uncommitted working-tree changes
+source_commit: 3cdd5ead plus uncommitted working-tree changes
 sources: backend/app/modules/store/settings.py, backend/app/modules/store/routes/settings.py, backend/app/modules/store/routes/doc_types.py, backend/app/modules/store/models/doc_type.py, backend/app/modules/store/services/iso_registers.py, backend/app/core/features/store.py, frontend/src/components/store/StoreSettingsNav.tsx
 ---
 
@@ -101,7 +101,7 @@ The registers are the owner's own Excel formats filled from portal data. The own
 
 | Format | Content | Endpoint | Permission | Source |
 |---|---|---|---|---|
-| F/STR/02 Gate Inward Register | One row per received line: GRN lines and Before PO receipt lines. A GRN line that only settles goods already received on a Before PO receipt is not a second gate entry | `GET /p2p/goods-receipts/print-inward-register` | `store` / `grn` / `print` | `backend/app/modules/store/services/iso_registers.py:14`, `backend/app/modules/store/services/iso_registers.py:453`, `backend/app/modules/p2p/routes/goods_receipts.py:557` |
+| F/STR/02 Gate Inward Register | One row per received line: GRN lines and Before PO receipt lines. A GRN line that only settles goods already received on a Before PO receipt is not a second gate entry | `GET /p2p/goods-receipts/print-inward-register` | `store` / `grn` / `print` | `backend/app/modules/store/services/iso_registers.py:14`, `backend/app/modules/store/services/iso_registers.py:453`, `backend/app/modules/p2p/routes/goods_receipts.py:593`, `backend/app/modules/p2p/routes/goods_receipts.py:599` |
 | F/STR/03 Gate Outward Register | Challan issues, returns to vendor, transfers to another plant | `GET /store/material-issues/print-outward-register` | `issues` / `print` or `transfers` / `print` | `backend/app/modules/store/services/iso_registers.py:16`, `backend/app/modules/store/routes/material_issues.py:337` |
 | F/STR/04 Store Requisition Slip | One material issue; Excel, and a print-ready A4 landscape PDF | `GET /store/material-issues/{id}/print-slip` | `store` / `issues` / `print` | `backend/app/modules/store/services/iso_registers.py:12`, `backend/app/modules/store/services/iso_registers.py:265`, `backend/app/modules/store/services/iso_registers.py:310` |
 | F/STR/05 Material Issue Register | Issues in a date range | `GET /store/material-issues/print-register` | `store` / `issues` / `print` | `backend/app/modules/store/services/iso_registers.py:13`, `backend/app/modules/store/services/iso_registers.py:424`, `backend/app/modules/store/routes/material_issues.py:318` |
@@ -113,7 +113,8 @@ Rules:
 - A request the register cannot be made for returns 422 with a message that says how to fix it. The error class is `RegisterError` (`backend/app/modules/store/services/iso_registers.py:49`, `backend/app/modules/store/routes/material_issues.py:327`).
 - Who sees which rows is decided by the route (permission and store scope) and passed to the builder as the permitted store ids. The text written to a cell that starts with `=`, `+`, `-` or `@` stays text, never an Excel formula (`backend/app/modules/store/services/iso_registers.py:19`, `backend/app/modules/store/services/iso_registers.py:129`).
 - The issue slip description is the item name plus its technical details, without the item code (`backend/app/modules/store/services/iso_registers.py:205`).
-- The slip shows the issued quantity as the quantity required, because the issue keeps no separate requested quantity (`backend/app/modules/store/services/iso_registers.py:266`).
+- "Qty required" on the slip is the quantity requested for that item on the issue's linked requisition (summed over the requisition lines with that Item Master id). When the issue has no requisition, or the item is not on it, the slip shows the issued quantity instead (`backend/app/modules/store/services/iso_registers.py:290`, `backend/app/modules/store/services/iso_registers.py:305`).
+- The PDF version of the slip is A4 landscape, has at least 12 line rows (blank rows left for hand entries), and takes the logo, format box and signature pictures from the Excel template (`backend/app/modules/store/services/iso_registers.py:310`, `backend/app/modules/store/services/iso_registers.py:385`).
 - The Print Register screen collects a store (optional) and a date range or month and downloads the file (`frontend/src/components/store/PrintRegisterSheet.tsx:16`).
 
 ## 7. Notifications
@@ -142,7 +143,7 @@ Settings has no approval type. The Store approval types are listed in [README.md
 |---|---|---|
 | Organization | Role editor (permissions, data scope, visibility, Assign-to rules); approval workflows; plants | `backend/app/core/features/store.py:1`, `backend/app/modules/store/services/approvals.py:1` |
 | Finance | Ledgers on categories; GST rate master; posting periods | `backend/app/modules/store/routes/categories.py:75` |
-| Procurement | The GRN print and the vendor master | `backend/app/modules/p2p/routes/goods_receipts.py:557` |
+| Procurement | The GRN print and the vendor master | `backend/app/modules/p2p/routes/goods_receipts.py:593`, `backend/app/modules/p2p/routes/goods_receipts.py:599` |
 
 ## 10. Not built or switched off
 

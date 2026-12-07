@@ -150,17 +150,20 @@ class _OrgDelegationsTabState extends State<OrgDelegationsTab> {
     final canCreate = orgCan('delegations', 'create');
     final canEdit = orgCan('delegations', 'edit');
     final header = <Widget>[
-      const PageHeader('Delegations',
+      PageHeader('Delegations',
+          eyebrow: 'Organization',
           subtitle: 'While a delegation is active, the delegate can decide every approval addressed to the person who is '
-              'away (all modules, one module, or one document type). Decisions show “as delegate” in the approval history.'),
+              'away (all modules, one module, or one document type). Decisions show “as delegate” in the approval history.',
+          actions: [if (canCreate) HeaderButton('+ New delegation', onPressed: _new)]),
       Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        child: CheckboxListTile(
-          dense: true,
-          controlAffinity: ListTileControlAffinity.leading,
-          title: Text('Show ended  ·  ${visible.length} shown', style: const TextStyle(fontSize: 13)),
-          value: _showEnded,
-          onChanged: (v) => setState(() => _showEnded = v ?? false),
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: CheckField(
+            label: 'Show ended  ·  ${visible.length} shown',
+            value: _showEnded,
+            onChanged: (v) => setState(() => _showEnded = v),
+          ),
         ),
       ),
     ];
@@ -174,51 +177,31 @@ class _OrgDelegationsTabState extends State<OrgDelegationsTab> {
       ]);
     } else {
       list = ListView(
-        padding: const EdgeInsets.only(bottom: 88),
+        padding: const EdgeInsets.only(bottom: 24),
         children: [
           ...header,
-          if (visible.isEmpty) const EmptyView('No delegations.'),
-          for (final d in visible)
-            RecordCard(
-              title: '${str(d['delegator_name'])} → ${str(d['delegate_name'])}',
-              subtitle: str(d['workflow_label']).isNotEmpty
+          WebTable<Json>(
+            rows: visible,
+            emptyText: 'No delegations.',
+            columns: [
+              WebColumn<Json>('Away', cell: (d) => d['delegator_name'], minWidth: 150),
+              WebColumn<Json>('Delegate', cell: (d) => d['delegate_name'], minWidth: 150),
+              WebColumn<Json>('From', width: 110, cell: (d) => str(d['start_date']).isEmpty ? null : fmtDate(d['start_date'])),
+              WebColumn<Json>('To', width: 110, cell: (d) => str(d['end_date']).isEmpty ? null : fmtDate(d['end_date'])),
+              WebColumn<Json>('For', minWidth: 160, cell: (d) => str(d['workflow_label']).isNotEmpty
                   ? str(d['workflow_label'])
-                  : (str(d['module_label']).isNotEmpty ? '${str(d['module_label'])} (all)' : 'All approvals'),
-              trailing: Padding(
-                padding: const EdgeInsets.only(left: 8),
-                child: StatusBadge(d['state'], color: _stateColor[d['state']]),
-              ),
-              meta: [
-                ('Away', txt(d['delegator_name'])),
-                ('Delegate', txt(d['delegate_name'])),
-                ('From', fmtDate(d['start_date'])),
-                ('To', fmtDate(d['end_date'])),
-                ('Reason', txt(d['reason'])),
-              ],
-              onTap: d['state'] != 'ended' && canEdit ? () => _end(d) : null,
-            ),
-          if (visible.any((d) => d['state'] != 'ended') && canEdit)
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Text('Tap an active or upcoming delegation to end it now.',
-                  style: TextStyle(fontSize: 12, color: Brand.muted)),
-            ),
+                  : (str(d['module_label']).isNotEmpty ? '${str(d['module_label'])} (all)' : 'All approvals')),
+              WebColumn<Json>('Reason', cell: (d) => d['reason']),
+              WebColumn<Json>('Status', width: 110, cell: (d) => StatusBadge(d['state'], color: _stateColor[d['state']])),
+              if (canEdit)
+                WebColumn<Json>('', width: 90, cell: (d) => d['state'] != 'ended'
+                    ? WebButton('End', small: true, kind: WebButtonKind.danger, onPressed: () => _end(d))
+                    : const SizedBox.shrink()),
+            ],
+          ),
         ],
       );
     }
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      floatingActionButton: canCreate
-          ? FloatingActionButton.extended(
-              heroTag: 'org-delegation-new',
-              backgroundColor: Brand.primary,
-              foregroundColor: Colors.white,
-              onPressed: _new,
-              icon: const Icon(Icons.add_rounded),
-              label: const Text('New delegation'),
-            )
-          : null,
-      body: RefreshIndicator(onRefresh: _load, child: list),
-    );
+    return RefreshIndicator(onRefresh: _load, child: list);
   }
 }

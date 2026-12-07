@@ -7,6 +7,7 @@ import '../../theme.dart';
 import '../../ui/app_frame.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
+import '../../ui/ph_icons.dart';
 import '../../ui/widgets.dart';
 import 'fin_common.dart';
 
@@ -133,6 +134,20 @@ class _FinSettingsScreenState extends State<FinSettingsScreen> {
 
   bool _same(Object? a, Object? b) => jsonEncode(a) == jsonEncode(b);
 
+  /// Settings changed in the draft (portal "Save N changes"). A value that
+  /// does not parse yet counts as changed, so Save shows its error.
+  int get _dirtyCount {
+    final current = asJson(_payload?['values']);
+    var n = 0;
+    for (final s in _specs) {
+      if (s['locked'] == true) continue;
+      final k = '${s['key']}';
+      final (v, err) = _parse(s, _draft[k]);
+      if (err != null || !_same(v, current[k])) n++;
+    }
+    return n;
+  }
+
   Future<void> _save() async {
     final values = <String, dynamic>{};
     final errs = <String, String>{};
@@ -184,7 +199,7 @@ class _FinSettingsScreenState extends State<FinSettingsScreen> {
       final p = asJson(await Api.post('/accounts/settings/reset/${spec['key']}'));
       if (mounted) setState(() => _apply(p));
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) showMessage(context, 'Could not reset ${spec['label']}', ApiClient.describe(e), danger: true);
     }
   }
 
@@ -192,7 +207,8 @@ class _FinSettingsScreenState extends State<FinSettingsScreen> {
     for (final u in _users) {
       if ('${u['id']}' == '$id') return '${u['name']}';
     }
-    return id == null ? '' : '#$id';
+    // Never the raw id: the person is not in the directory any more.
+    return id == null ? '' : 'Person not in the directory';
   }
 
   List<Option<String>> get _userOptions => [
@@ -209,11 +225,11 @@ class _FinSettingsScreenState extends State<FinSettingsScreen> {
     Widget input;
     switch (t) {
       case 'bool':
-        input = SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text(label),
+        input = CheckField(
+          label: label,
           value: _draft[k] == true,
-          onChanged: enabled ? (v) => setState(() => _draft[k] = v) : null,
+          enabled: enabled,
+          onChanged: (v) => setState(() => _draft[k] = v),
         );
       case 'select':
         input = AppSelect<String>(
@@ -228,53 +244,47 @@ class _FinSettingsScreenState extends State<FinSettingsScreen> {
       case 'users':
         final list = (_draft[k] is List ? _draft[k] as List : const []).map((e) => '$e').toList();
         final choices = t == 'users' ? _userOptions : opts;
+        void add(String picked) => setState(() {
+              final next = [...(_draft[k] is List ? _draft[k] as List : const [])];
+              next.add(t == 'users' ? (int.tryParse(picked) ?? picked) : picked);
+              _draft[k] = next;
+            });
+        final remaining = choices.where((o) => !list.contains(o.value)).toList();
         input = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(label, style: const TextStyle(fontSize: 12.5, color: Brand.muted)),
-          Wrap(spacing: 6, runSpacing: 6, children: [
-            for (final v in list)
-              InputChip(
-                label: Text(t == 'users' ? _userName(v) : (choices.where((o) => o.value == v).firstOrNull?.label ?? v)),
-                onDeleted: enabled
-                    ? () => setState(() {
-                          final next = [...(_draft[k] as List)]..removeWhere((x) => '$x' == v);
-                          _draft[k] = next;
-                        })
-                    : null,
-              ),
-            if (enabled)
-              ActionChip(
-                avatar: const Icon(Icons.add_rounded, size: 16),
-                label: const Text('Add'),
-                onPressed: () async {
-                  String? picked;
-                  await showModalBottomSheet<void>(
-                    context: context,
-                    isScrollControlled: true,
-                    builder: (ctx) => SafeArea(
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: AppSelect<String>(
-                          label: label,
-                          value: null,
-                          options: choices.where((o) => !list.contains(o.value)).toList(),
-                          onChanged: (o) {
-                            picked = o?.value;
-                            Navigator.pop(ctx);
-                          },
-                        ),
-                      ),
-                    ),
-                  );
-                  if (picked != null) {
-                    setState(() {
-                      final next = [...(_draft[k] is List ? _draft[k] as List : const [])];
-                      next.add(t == 'users' ? (int.tryParse(picked!) ?? picked) : picked);
-                      _draft[k] = next;
-                    });
-                  }
+          FieldLabel(label),
+          if (list.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Wrap(spacing: 6, runSpacing: 6, children: [
+                for (final v in list)
+                  _RemovableChip(
+                    t == 'users' ? _userName(v) : (choices.where((o) => o.value == v).firstOrNull?.label ?? v),
+                    onRemove: enabled
+                        ? () => setState(() {
+                              final next = [...(_draft[k] as List)]..removeWhere((x) => '$x' == v);
+                              _draft[k] = next;
+                            })
+                        : null,
+                  ),
+              ]),
+            )
+          else if (!enabled)
+            const Text('None', style: TextStyle(fontSize: 13, color: Brand.muted)),
+          // Portal: one select under the chips adds the next value.
+          if (enabled)
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 360),
+              child: AppSelect<String>(
+                label: 'Add',
+                hint: 'Add ${t == 'users' ? 'a person' : 'a value'}…',
+                value: null,
+                clearable: false,
+                options: remaining,
+                onChanged: (o) {
+                  if (o != null) add(o.value);
                 },
               ),
-          ]),
+            ),
         ]);
       case 'user':
         input = AppSelect<String>(
@@ -319,7 +329,7 @@ class _FinSettingsScreenState extends State<FinSettingsScreen> {
           else
             const Spacer(),
           if (!isDefault && enabled)
-            TextButton(onPressed: () => _reset(s), child: const Text('Reset to default')),
+            WebButton('Reset to default', kind: WebButtonKind.ghost, small: true, onPressed: () => _reset(s)),
         ]),
       ]),
     );
@@ -343,7 +353,7 @@ class _FinSettingsScreenState extends State<FinSettingsScreen> {
       for (final s in _specs) {
         byGroup.putIfAbsent('${s['group']}', () => []).add(s);
       }
-      body = ListView(padding: const EdgeInsets.only(top: 12, bottom: 24), children: [
+      body = ListView(padding: const EdgeInsets.only(bottom: 24), children: [
         if (!canEdit)
           InfoBanner('${p['editors_note'] ?? 'You can view these settings; only users with Finance Settings › Edit can change them.'}'),
         if (canEdit && '${p['editors_note'] ?? ''}'.isNotEmpty) InfoBanner('${p['editors_note']}'),
@@ -355,12 +365,48 @@ class _FinSettingsScreenState extends State<FinSettingsScreen> {
             ]),
       ]);
     }
+    final dirty = p == null ? 0 : _dirtyCount;
     return SubPage(
       title: 'Finance settings',
-      bottom: canEdit && p != null
-          ? ActionBar([actionBtn(_saving ? 'Saving…' : 'Save changes', _saving ? null : _save, primary: true)])
-          : null,
+      // Portal ModuleSettingsPage: "Save N changes" / "No changes" in the header.
+      actions: [
+        if (canEdit && p != null)
+          HeaderButton(
+            dirty == 0 ? 'No changes' : 'Save $dirty change${dirty == 1 ? '' : 's'}',
+            busy: _saving,
+            onPressed: _saving || dirty == 0 ? null : _save,
+          ),
+      ],
       body: body,
     );
   }
+}
+
+/// A chosen value with a remove (X) button (portal chip in a multi-select).
+class _RemovableChip extends StatelessWidget {
+  const _RemovableChip(this.text, {this.onRemove});
+  final String text;
+  final VoidCallback? onRemove;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: EdgeInsets.only(left: 10, right: onRemove == null ? 10 : 2, top: 2, bottom: 2),
+        decoration: BoxDecoration(
+          color: Brand.primarySoft,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: Web.primaryBorder),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Text(text, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Web.orangeInk)),
+          if (onRemove != null)
+            IconButton(
+              tooltip: 'Remove $text',
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+              padding: EdgeInsets.zero,
+              icon: const Icon(Ph.x, size: 13, color: Web.orangeInk),
+              onPressed: onRemove,
+            ),
+        ]),
+      );
 }

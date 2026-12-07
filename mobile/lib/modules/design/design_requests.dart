@@ -6,6 +6,7 @@ import '../../ui/app_frame.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/widgets.dart';
+import '../rnd/rnd_common.dart' show FilterFunnel, FilterSummaryRow;
 import 'design_boms.dart';
 import 'design_common.dart';
 import 'design_documents.dart';
@@ -100,113 +101,121 @@ class _DesignRequestsTabState extends State<DesignRequestsTab> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      floatingActionButton: CreateFab(label: 'New Request', onPressed: _new),
-      body: ApiListView(
-        key: _list,
-        searchHint: 'Search by request number, title or CRM reference…',
-        emptyText: 'No design requests match these filters.${_status.isNotEmpty ? ' Try the “All” tab.' : ''}',
-        header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const PageHeader('Requests',
-              subtitle:
-                  'Work brought to Design by BD, projects and R&D, the evidence for each design WBS, and your Project Management WBS elements and tasks.'),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
-            child: OutlinedButton.icon(
-              icon: const Icon(Icons.account_tree_outlined, size: 18),
-              label: const Text('Design WBS elements'),
-              onPressed: () => openScreen(context, const SubPage(title: 'Design WBS elements', body: _MilestonesView())),
-            ),
-          ),
-          ChipRow(children: [
-            for (final t in _statusFilters)
-              CountChip(t.$2, null, selected: _status == t.$1, onTap: () {
-                setState(() => _status = t.$1);
-                _reload();
-              }),
-          ]),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-            child: Row(children: [
-              Expanded(
-                child: AppSelect<String>(
-                    label: 'All sources',
-                    value: _source,
-                    options: optionsOf(requestSourceLabels),
-                    onChanged: (o) {
-                      setState(() => _source = o?.value);
-                      _reload();
-                    }),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: AppSelect<String>(
-                    label: 'Waiting on anyone',
-                    value: _waiting,
-                    options: const [Option('design', 'Waiting on Design'), Option('requester', 'Waiting on requester')],
-                    onChanged: (o) {
-                      setState(() => _waiting = o?.value);
-                      _reload();
-                    }),
-              ),
+    return ApiListView(
+      key: _list,
+      searchHint: 'Search by request number, title or CRM reference…',
+      emptyText: 'No design requests match these filters.${_status.isNotEmpty ? ' Try the “All” tab.' : ''}',
+      header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        PageHeader('Requests',
+            eyebrow: 'Design',
+            subtitle:
+                'Work brought to Design by BD, projects and R&D, the evidence for each design WBS, and your Project Management WBS elements and tasks.',
+            actions: [
+              HeaderButton('Design WBS elements',
+                  primary: false,
+                  onPressed: () =>
+                      openScreen(context, const SubPage(title: 'Design WBS elements', body: _MilestonesView()))),
+              HeaderButton('+ New Request', onPressed: _new),
             ]),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            child: CheckField(
-                label: 'Mine (lead / raised by me)',
-                value: _mine,
-                onChanged: (v) {
-                  setState(() => _mine = v);
-                  _reload();
-                }),
-          ),
+        ChipRow(children: [
+          for (final t in _statusFilters)
+            CountChip(t.$2, null, selected: _status == t.$1, onTap: () {
+              setState(() => _status = t.$1);
+              _reload();
+            }),
         ]),
-        load: (page, search) => Api.list('/design/requests', query: {
-          'status': _status,
-          'source': _source,
-          'waiting_on': _waiting,
-          'mine': _mine ? true : null,
-          'search': search,
-        }),
-        itemBuilder: (ctx, r, reload) {
-          final active = const ['open', 'accepted', 'in_progress', 'on_hold'].contains(str(r['status']));
-          return RecordCard(
-            code: str(r['request_number']),
-            title: str(r['title']),
-            subtitle: [
-              if (r['changed_since_review'] == true) 'Requirement changed · rev ${r['requirement_revision']}',
-              if (str(r['crm_reference']).isNotEmpty) str(r['crm_reference']),
-            ].join(' · '),
-            trailing: Padding(padding: const EdgeInsets.only(left: 8), child: reqStatusBadge(r['status'])),
-            meta: [
-              ('Priority', priorityLabel(r['priority'])),
-              ('Source', labelOf(requestSourceLabels, r['source'])),
-              ('Customer', txt(r['customer_name'])),
-              (
-                'Project',
-                [
-                  str(r['order_project_display'] ?? r['order_project_number']),
-                  str(r['pm_project_label'] ?? r['erp_project_label']),
-                  str(r['pm_milestone_label']),
-                ].where((s) => s.isNotEmpty).join(' · ').ifEmpty('—')
-              ),
-              ('Lead designer', str(r['lead_designer_name']).isEmpty ? 'Not assigned' : str(r['lead_designer_name'])),
-              ('Due', '${fmtDate(r['due_date'])}${r['is_overdue'] == true ? ' · overdue' : ''}'),
-              if (active) ('Waiting on', str(r['waiting_on']) == 'design' ? 'Design' : 'Requester'),
-              (
-                'Drawings',
-                (asInt(r['document_count']) ?? 0) > 0 ? '${r['released_count']} / ${r['document_count']} released' : 'none yet'
-              ),
-            ],
-            onTap: () async {
-              await Navigator.of(ctx).push(MaterialPageRoute(builder: (_) => DesignRequestDetail(id: asInt(r['id'])!)));
-              reload();
+        // Filters behind one funnel button (portal FilterMenu).
+        FilterSummaryRow(
+          summary: [
+            if (_source != null) labelOf(requestSourceLabels, _source),
+            if (_waiting == 'design') 'Waiting on Design',
+            if (_waiting == 'requester') 'Waiting on requester',
+            if (_mine) 'Mine',
+          ],
+          funnel: FilterFunnel(
+            active: [_source, _waiting].where((v) => v != null).length + (_mine ? 1 : 0),
+            onClear: () {
+              setState(() {
+                _source = null;
+                _waiting = null;
+                _mine = false;
+              });
+              _reload();
             },
-          );
-        },
-      ),
+            builder: (ctx, setS) => [
+              AppSelect<String>(
+                  label: 'Source',
+                  value: _source,
+                  options: optionsOf(requestSourceLabels),
+                  onChanged: (o) {
+                    setState(() => _source = o?.value);
+                    setS(() {});
+                    _reload();
+                  }),
+              AppSelect<String>(
+                  label: 'Waiting on',
+                  value: _waiting,
+                  options: const [Option('design', 'Waiting on Design'), Option('requester', 'Waiting on requester')],
+                  onChanged: (o) {
+                    setState(() => _waiting = o?.value);
+                    setS(() {});
+                    _reload();
+                  }),
+              CheckField(
+                  label: 'Mine (lead / raised by me)',
+                  value: _mine,
+                  onChanged: (v) {
+                    setState(() => _mine = v);
+                    setS(() {});
+                    _reload();
+                  }),
+            ],
+          ),
+        ),
+      ]),
+      load: (page, search) => Api.list('/design/requests', query: {
+        'status': _status,
+        'source': _source,
+        'waiting_on': _waiting,
+        'mine': _mine ? true : null,
+        'search': search,
+      }),
+      itemBuilder: (ctx, r, reload) {
+        final active = const ['open', 'accepted', 'in_progress', 'on_hold'].contains(str(r['status']));
+        return RecordCard(
+          code: str(r['request_number']),
+          title: str(r['title']),
+          subtitle: [
+            if (r['changed_since_review'] == true) 'Requirement changed · rev ${r['requirement_revision']}',
+            if (str(r['crm_reference']).isNotEmpty) str(r['crm_reference']),
+          ].join(' · '),
+          trailing: Padding(padding: const EdgeInsets.only(left: 8), child: reqStatusBadge(r['status'])),
+          meta: [
+            ('Priority', priorityLabel(r['priority'])),
+            ('Source', labelOf(requestSourceLabels, r['source'])),
+            ('Customer', txt(r['customer_name'])),
+            (
+              'Project',
+              [
+                str(r['order_project_display'] ?? r['order_project_number']),
+                str(r['pm_project_label'] ?? r['erp_project_label']),
+                str(r['pm_milestone_label']),
+              ].where((s) => s.isNotEmpty).join(' · ').ifEmpty('—')
+            ),
+            ('Lead designer', str(r['lead_designer_name']).isEmpty ? 'Not assigned' : str(r['lead_designer_name'])),
+            ('Due', '${fmtDate(r['due_date'])}${r['is_overdue'] == true ? ' · overdue' : ''}'),
+            if (active) ('Waiting on', str(r['waiting_on']) == 'design' ? 'Design' : 'Requester'),
+            (
+              'Drawings',
+              (asInt(r['document_count']) ?? 0) > 0 ? '${r['released_count']} / ${r['document_count']} released' : 'none yet'
+            ),
+          ],
+          onTap: () async {
+            await Navigator.of(ctx).push(MaterialPageRoute(builder: (_) => DesignRequestDetail(id: asInt(r['id'])!)));
+            reload();
+          },
+        );
+      },
     );
   }
 }
@@ -233,7 +242,7 @@ class _MilestonesViewState extends State<_MilestonesView> {
       emptyText: 'No Design WBS elements${_includeClosed ? '' : ' open'} in Project Management.',
       header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         const Padding(
-          padding: EdgeInsets.fromLTRB(16, 12, 16, 0),
+          padding: EdgeInsets.only(top: 12, bottom: 0),
           child: InfoNote(
               'Released drawings and BOMs are the evidence when you submit a WBS in Project Management. Pending documents and open customer approvals hold it back.'),
         ),
@@ -685,7 +694,7 @@ class _DesignRequestDetailState extends State<DesignRequestDetail> {
     final r = _req;
     return SubPage(
       title: r == null ? 'Request' : str(r['request_number']),
-      bottom: r == null ? null : actionBar(context, _actions(r), busy: _busy),
+      actions: r == null ? const [] : headerActions(context, _actions(r), busy: _busy),
       body: r == null ? (_error != null ? ErrorView(_error!, onRetry: _load) : const LoadingView()) : RefreshIndicator(onRefresh: _load, child: _body(r)),
     );
   }
@@ -728,18 +737,18 @@ class _DesignRequestDetailState extends State<DesignRequestDetail> {
       ]),
       if (r['changed_since_review'] == true)
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+          padding: const EdgeInsets.only(top: 0, bottom: 12),
           child: ErrorBanner('Requirement changed since your review. It is now rev ${r['requirement_revision']}'
               '${r['requirement_revised_at'] != null ? ' (revised ${fmtDateTime(r['requirement_revised_at'])})' : ''} — read the change before continuing the design.'
               '${history.isNotEmpty && str(history.first['change_note']).isNotEmpty ? ' Change note: “${history.first['change_note']}”.' : ''}'),
         ),
       if (str(r['status']) == 'on_hold' && str(r['close_reason']).isNotEmpty)
         Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            padding: const EdgeInsets.only(top: 0, bottom: 12),
             child: InfoNote('On hold: ${r['close_reason']}', color: const Color(0xFF92400E))),
       if (str(r['status']) == 'cancelled')
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+          padding: const EdgeInsets.only(top: 0, bottom: 12),
           child: ErrorBanner(
               'Cancelled${r['closed_at'] != null ? ' on ${fmtDate(r['closed_at'])}' : ''}${str(r['close_reason']).isNotEmpty ? ': ${r['close_reason']}' : '.'}'),
         ),
@@ -780,9 +789,7 @@ class _DesignRequestDetailState extends State<DesignRequestDetail> {
         DetailSection('Deliverables · ${r['released_count']} / ${r['document_count']} released', children: [
           if (deliverables.isEmpty) const Text('No drawings or BOMs made for this request yet.', style: TextStyle(fontSize: 13, color: Brand.muted)),
           for (final d in deliverables)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              dense: true,
+            LinkRow(
               onTap: () => openDeliverable(context, d),
               title: Text('${str(d['kind']) == 'bom' ? 'BOM' : 'Drawing'} · ${d['number']}', style: const TextStyle(fontWeight: FontWeight.w700, color: Brand.primaryActive)),
               subtitle: Text('${d['title']} · Released rev ${txt(d['released_revision_label'])}'),

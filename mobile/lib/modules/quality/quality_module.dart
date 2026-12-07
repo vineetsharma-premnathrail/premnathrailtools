@@ -26,6 +26,8 @@ import 'quality_supplier.dart';
 
 /// Quality - native copy of frontend/src/app/dashboard/quality/ (tabs and
 /// order from components/quality/QualityNav.tsx; Settings is the gear).
+const _liveTabs = {'dashboard', 'my_inspections', 'inspection_lots', 'masters', 'reports', 'settings'};
+
 class QualityModuleHome extends StatelessWidget {
   const QualityModuleHome({super.key, required this.module, this.initialTabLabel});
   final ErpModule module;
@@ -37,7 +39,10 @@ class QualityModuleHome extends StatelessWidget {
   Widget build(BuildContext context) => startOnTab(_scaffold(context), initialTabLabel);
 
   ModuleScaffold _scaffold(BuildContext context) {
-    final v = qualityTabVisible;
+    // Only the parts that are live on the portal are shown (2026-11-06:
+    // incoming inspection only; frontend/src/components/quality/qualityLive.ts).
+    // The other tabs keep their code; add a key here to switch one back on.
+    bool v(String key) => _liveTabs.contains(key) && qualityTabVisible(key);
     return ModuleScaffold(
       module: module,
       topActions: [
@@ -51,14 +56,14 @@ class QualityModuleHome extends StatelessWidget {
       tabs: [
         ModuleTab(label: 'Dashboard', icon: Icons.dashboard_outlined, visible: v('dashboard'), builder: (_) => const QualityDashboardTab()),
         ModuleTab(label: 'My Inspections', icon: Icons.inbox_outlined, visible: v('my_inspections'), builder: (_) => const LotsTab(mine: true)),
-        ModuleTab(label: 'Inspection Lots', icon: Icons.check_circle_outline, visible: v('inspection_lots'), builder: (_) => const LotsTab()),
+        ModuleTab(label: 'Incoming Inspection', icon: Icons.check_circle_outline, visible: v('inspection_lots'), builder: (_) => const LotsTab(initialType: 'incoming')),
         ModuleTab(label: 'NCR', icon: Icons.warning_amber_rounded, visible: v('ncr'), builder: (_) => const NcrTab()),
         ModuleTab(label: 'Inspection Plans', icon: Icons.assignment_outlined, visible: v('inspection_plans'), builder: (_) => const InspectionPlansTab()),
         ModuleTab(label: 'Masters', icon: Icons.storage_outlined, visible: v('masters'), builder: (_) => const MastersTab()),
         ModuleTab(
             label: 'Gauges',
             icon: Icons.track_changes_outlined,
-            visible: v('masters') && Perm.canFeature('quality', 'masters', 'calibration', 'view'),
+            visible: v('gauges') && Perm.canFeature('quality', 'masters', 'calibration', 'view'),
             builder: (_) => const GaugesTab()),
         ModuleTab(label: 'In-process', icon: Icons.settings_suggest_outlined, visible: v('in_process_inspection'), builder: (_) => const InProcessTab()),
         ModuleTab(label: 'First Article', icon: Icons.gps_fixed_rounded, visible: v('first_article'), builder: (_) => const FirstArticlesTab()),

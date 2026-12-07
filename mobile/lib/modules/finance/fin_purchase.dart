@@ -8,6 +8,7 @@ import '../../ui/app_frame.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/perms.dart';
+import '../../ui/web_kit.dart' show AutoGrid;
 import '../../ui/widgets.dart';
 import 'fin_common.dart';
 import 'fin_notes.dart';
@@ -53,29 +54,91 @@ class _InvoicesState extends State<_Invoices> {
   int? _vendor;
   String? _vendorLabel;
   List<String> _warnings = [];
+  String? _setupError;
 
   @override
   void initState() {
     super.initState();
     FinSetup.load().then((s) {
       if (mounted) setState(() => _warnings = s.warnings);
-    }).catchError((_) {});
+    }).catchError((Object e) {
+      // The set-up check only adds warnings; say why it could not run.
+      if (mounted) {
+        setState(() => _setupError = 'Could not check the purchase set-up (company GST state, ledgers): ${ApiClient.describe(e)}');
+      }
+    });
   }
 
   void _reload() => _list.currentState?.reload();
 
+  Future<void> _openFilters() async {
+    var status = _status, pay = _pay, type = _type;
+    var vendor = _vendor;
+    var vendorLabel = _vendorLabel;
+    final ok = await showFinFilters(context, builder: (ctx, setS) => [
+          AppSelect<String>(
+            label: 'Status',
+            value: status,
+            options: [for (final e in _statusLabels.entries) Option(e.key, e.value)],
+            onChanged: (o) => setS(() => status = o?.value),
+          ),
+          AppSelect<String>(
+            label: 'Payment',
+            value: pay,
+            options: [for (final e in _payLabels.entries) Option(e.key, e.value)],
+            onChanged: (o) => setS(() => pay = o?.value),
+          ),
+          AppSelect<String>(
+            label: 'Type',
+            value: type,
+            options: [for (final e in _typeLabels.entries) Option(e.key, e.value)],
+            onChanged: (o) => setS(() => type = o?.value),
+          ),
+          AppSelect<int>(
+            label: 'Vendor',
+            value: vendor,
+            valueLabel: vendorLabel,
+            loadOptions: FinLookups.vendors,
+            onChanged: (o) => setS(() {
+              vendor = o?.value;
+              vendorLabel = o?.label;
+            }),
+          ),
+        ]);
+    if (!ok || !mounted) return;
+    setState(() {
+      _status = status;
+      _pay = pay;
+      _type = type;
+      _vendor = vendor;
+      _vendorLabel = vendorLabel;
+    });
+    _reload();
+  }
+
+  Future<void> _open(Json inv, VoidCallback reload) async {
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => _InvoiceScreen(id: toInt(inv['id'])!)));
+    reload();
+  }
+
+  /// GST of a bill row: CGST + SGST + IGST (blank when the row carries none).
+  static Object? _gst(Json inv) {
+    if (inv['cgst_amount'] == null && inv['sgst_amount'] == null && inv['igst_amount'] == null) return null;
+    return toD(inv['cgst_amount']) + toD(inv['sgst_amount']) + toD(inv['igst_amount']);
+  }
+
+  // Portal purchase/page.tsx: "+ Record purchase invoice" top-right, one
+  // Filter button (Status, Payment, Type, Vendor), then the bills table.
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      floatingActionButton: finCan('purchase_invoices', 'create')
-          ? CreateFab(
-              label: 'Record invoice',
-              onPressed: () async {
-                if (await showPurchaseInvoiceForm(context)) _reload();
-              })
-          : null,
-      body: ApiListView(
+    return finListWithBar(
+      actions: [
+        if (finCan('purchase_invoices', 'create'))
+          HeaderButton('+ Record purchase invoice', onPressed: () async {
+            if (await showPurchaseInvoiceForm(context)) _reload();
+          }),
+      ],
+      child: ApiListView(
         key: _list,
         load: (p, s) async => ApiPage(asRows(await Api.get('/accounts/vendor-invoices', query: {
           'status': _status,
@@ -85,81 +148,46 @@ class _InvoicesState extends State<_Invoices> {
         }))),
         emptyText: 'No purchase invoices match these filters.',
         header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (_setupError != null) InfoBanner(_setupError!, tone: Tone.warning),
           if (_warnings.isNotEmpty) InfoBanner(_warnings.join('\n'), tone: Tone.warning),
-          ChipRow([
-            for (final e in _statusLabels.entries)
-              CountChip(e.value, null,
-                  selected: _status == e.key,
-                  color: kDocStatusHex[e.key],
-                  onTap: () => setState(() {
-                        _status = _status == e.key ? null : e.key;
-                        _reload();
-                      })),
-          ]),
-          padded(Row(children: [
-            Expanded(
-              child: AppSelect<String>(
-                label: 'Payment',
-                value: _pay,
-                options: [for (final e in _payLabels.entries) Option(e.key, e.value)],
-                onChanged: (o) => setState(() {
-                  _pay = o?.value;
-                  _reload();
-                }),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: AppSelect<String>(
-                label: 'Type',
-                value: _type,
-                options: [for (final e in _typeLabels.entries) Option(e.key, e.value)],
-                onChanged: (o) => setState(() {
-                  _type = o?.value;
-                  _reload();
-                }),
-              ),
-            ),
-          ])),
-          padded(AppSelect<int>(
-            label: 'Vendor',
-            value: _vendor,
-            valueLabel: _vendorLabel,
-            loadOptions: FinLookups.vendors,
-            onChanged: (o) => setState(() {
-              _vendor = o?.value;
-              _vendorLabel = o?.label;
+          FinFilterButton(
+            count: [_status, _pay, _type, _vendor].where((x) => x != null).length,
+            onOpen: _openFilters,
+            caption: _vendorLabel,
+            onClear: () {
+              setState(() {
+                _status = _pay = _type = null;
+                _vendor = null;
+                _vendorLabel = null;
+              });
               _reload();
-            }),
-          )),
-        ]),
-        itemBuilder: (ctx, inv, reload) => RecordCard(
-          code: '${inv['invoice_number']}',
-          title: txt(inv['vendor_name']),
-          subtitle: inv['po_number'] != null ? 'PO ${inv['po_number']}' : null,
-          trailing: Padding(
-            padding: const EdgeInsets.only(left: 8),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-              FinStatusPill(inv['status'], labels: _statusLabels, colors: kDocStatusHex),
-              if (inv['status'] == 'pending')
-                ApprovalBadge(status: inv['approval_status'] as String?, stage: inv['approval_stage'] as String?),
-              if (inv['status'] == 'posted') FinStatusPill(inv['payment_status'], labels: _payLabels, colors: _payHex),
-            ]),
+            },
           ),
-          meta: [
-            ('Date', fmtDate(inv['invoice_date'])),
-            ('Due', fmtDate(inv['due_date'])),
-            ('Type', _typeLabels['${inv['invoice_type']}'] ?? '${inv['invoice_type']}'),
-            ('Total', inr(inv['invoice_total'])),
-            ('Due amount', inr(inv['amount_due'])),
-            ('Match', _matchLabels['${inv['matching_status']}'] ?? txt(inv['matching_status'])),
-            if (inv['is_reverse_charge'] == true) ('GST', 'RCM'),
-          ],
-          onTap: () async {
-            await Navigator.of(ctx).push(MaterialPageRoute(builder: (_) => _InvoiceScreen(id: toInt(inv['id'])!)));
-            reload();
-          },
-        ),
+        ]),
+        onRowTap: _open,
+        columns: [
+          WebColumn<Json>('Bill no.', cell: (r) => r['invoice_number'], width: 140, link: true, sortKey: 'invoice_number'),
+          WebColumn<Json>('Date', cell: (r) => dmy(r['invoice_date']), width: 100, sortKey: 'invoice_date'),
+          WebColumn<Json>('Due', cell: (r) => dmy(r['due_date']), width: 100, sortKey: 'due_date'),
+          WebColumn<Json>('Vendor', cell: (r) => r['vendor_name'], minWidth: 180, flex: 2, sortKey: 'vendor_name'),
+          WebColumn<Json>('Type',
+              cell: (r) => _typeLabels['${r['invoice_type']}'] ?? r['invoice_type'], width: 110),
+          WebColumn<Json>('Taxable (₹)', cell: (r) => amt(r['invoice_amount']), numeric: true, width: 120),
+          WebColumn<Json>('GST (₹)',
+              cell: (r) => r['is_reverse_charge'] == true ? '${amt(_gst(r))} RCM' : amt(_gst(r)), numeric: true, width: 120),
+          WebColumn<Json>('Total (₹)', cell: (r) => amt(r['invoice_total']), numeric: true, width: 120, sortKey: 'invoice_total'),
+          WebColumn<Json>('Due (₹)', cell: (r) => amt(r['amount_due']), numeric: true, width: 120),
+          WebColumn<Json>('Match',
+              cell: (r) => FinStatusPill(r['matching_status'], labels: _matchLabels, colors: _matchHex), width: 150),
+          WebColumn<Json>('Status',
+              cell: (r) => Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                    FinStatusPill(r['status'], labels: _statusLabels, colors: kDocStatusHex),
+                    if (r['status'] == 'pending')
+                      ApprovalBadge(status: r['approval_status'] as String?, stage: r['approval_stage'] as String?),
+                    if (r['status'] == 'posted') FinStatusPill(r['payment_status'], labels: _payLabels, colors: _payHex),
+                  ]),
+              width: 190),
+        ],
       ),
     );
   }
@@ -189,7 +217,7 @@ class _InvoiceScreenState extends State<_InvoiceScreen> {
         final (inv, rules) = data;
         final pending = inv['status'] == 'pending';
         final isMaker = Perm.userId != null && toInt(inv['created_by_id']) == Perm.userId;
-        final canApproveVariance = isFinanceManager && finCanFeature('purchase_invoices', 'variance_approval', 'approve');
+        final canApproveVariance = finCanFeature('purchase_invoices', 'variance_approval', 'approve');
         final interstate = inv['is_interstate'] == true;
         final actions = <Widget>[
           if (pending && inv['matching_status'] == 'variance' && canApproveVariance && !isMaker)
@@ -231,10 +259,10 @@ class _InvoiceScreenState extends State<_InvoiceScreen> {
         ];
         return SubPage(
           title: '${inv['invoice_number']}',
-          bottom: actions.isEmpty ? null : ActionBar(actions),
-          body: ListView(padding: const EdgeInsets.only(top: 12, bottom: 24), children: [
+          actions: actions,
+          body: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              padding: const EdgeInsets.only(bottom: 12),
               child: Wrap(spacing: 8, runSpacing: 6, children: [
                 FinStatusPill(inv['status'], labels: _statusLabels, colors: kDocStatusHex),
                 if (pending) ApprovalBadge(status: inv['approval_status'] as String?, stage: inv['approval_stage'] as String?),
@@ -246,15 +274,15 @@ class _InvoiceScreenState extends State<_InvoiceScreen> {
             if (pending && isMaker)
               const InfoBanner('You recorded this bill, so a different finance user must approve/post it (maker-checker).'),
             ApprovalPanel(entityType: 'accounts_vendor_invoice', entityId: toInt(inv['id'])!, onChanged: reload),
+            AutoGrid(minWidth: (_) => 420, children: [
             DetailSection('Bill', children: [
               FieldRow('Vendor', inv['vendor_name']),
               if (inv['po_number'] != null) FieldRow('Purchase order', inv['po_number']),
               FieldRow('Type', _typeLabels['${inv['invoice_type']}'] ?? inv['invoice_type']),
-              FieldRow('Bill date', fmtDate(inv['invoice_date'])),
-              FieldRow('Due date', fmtDate(inv['due_date'])),
+              FieldRow('Bill date', dmy(inv['invoice_date'])),
+              FieldRow('Due date', dmy(inv['due_date'])),
               FieldRow('Journal', inv['journal_entry_number']),
             ]),
-            TaxLinesView(lines: listOf(inv['lines']), interstate: interstate),
             DetailSection('Tax & amounts', children: [
               FieldRow('Vendor GSTIN', inv['vendor_gstin']),
               FieldRow('Place of supply', inv['place_of_supply_state_code']),
@@ -277,6 +305,8 @@ class _InvoiceScreenState extends State<_InvoiceScreen> {
               FieldRow('Recorded by', inv['created_by_name']),
               if (inv['posted_by_name'] != null) FieldRow('Posted by', inv['posted_by_name']),
             ]),
+            ]),
+            TaxLinesView(lines: listOf(inv['lines']), interstate: interstate),
             if (finCanFeature('purchase_invoices', 'settlements', 'view'))
               SettlementsSection(
                 path: '/accounts/vendor-invoices/${inv['id']}/settlements',
@@ -316,9 +346,9 @@ Future<bool> showPurchaseInvoiceForm(BuildContext context) async {
     }
   } catch (e) {
     if (context.mounted) {
-      showSnack(context,
-          'Could not load the purchase set-up (company GST state, ledgers, GST rates, vendors, purchase orders). ${ApiClient.describe(e)}',
-          error: true);
+      showMessage(context, 'Could not open the purchase invoice form',
+          'The purchase set-up (company GST state, ledgers, GST rates, vendors, purchase orders) did not load: ${ApiClient.describe(e)}',
+          danger: true);
     }
     return false;
   }
@@ -435,11 +465,12 @@ Future<bool> showPurchaseInvoiceForm(BuildContext context) async {
               "${vendor!['name']} has no GSTIN or state, so CGST/SGST vs IGST can't be decided — complete it under Finance > Masters > Vendors.",
               tone: Tone.warning),
         const Caps('Vendor'),
-        SegmentedButton<String>(
-          segments: const [ButtonSegment(value: 'po', label: Text('Against PO')), ButtonSegment(value: 'direct', label: Text('Direct (no PO)'))],
-          selected: {mode},
-          onSelectionChanged: (s) => setS(() {
-            mode = s.first;
+        ChoicePills<String>(
+          label: 'Bill type',
+          options: const [Option('po', 'Against PO'), Option('direct', 'Direct (no PO)')],
+          value: mode,
+          onChanged: (v) => setS(() {
+            mode = v;
             vendor = null;
           }),
         ),
@@ -493,7 +524,7 @@ Future<bool> showPurchaseInvoiceForm(BuildContext context) async {
         DateField(label: 'Due date', value: dueDate, onChanged: (d) => setS(() => dueDate = d)),
         Text(
             vendor != null
-                ? 'Blank = ${fmtDate(invoiceDate.add(Duration(days: payDays)))} ($payDays payment days)'
+                ? 'Blank = ${dmy(invoiceDate.add(Duration(days: payDays)))} ($payDays payment days)'
                 : 'Blank = vendor payment days',
             style: const TextStyle(fontSize: 12, color: Brand.muted)),
         AppSelect<String>(
@@ -513,7 +544,9 @@ Future<bool> showPurchaseInvoiceForm(BuildContext context) async {
         if (mode == 'po' && poItems.isNotEmpty) ...[
           Align(
             alignment: Alignment.centerLeft,
-            child: OutlinedButton(
+            child: WebButton(
+              'Load PO lines',
+              small: true,
               onPressed: () => setS(() {
                 lines
                   ..clear()
@@ -527,7 +560,6 @@ Future<bool> showPurchaseInvoiceForm(BuildContext context) async {
                         poItemId: toInt(it['id']),
                       )));
               }),
-              child: const Text('Load PO lines'),
             ),
           ),
           const Text("Each bill line is matched to its own PO line and its goods receipt, in the PO's unit.",
@@ -613,7 +645,13 @@ Future<bool> showPurchaseInvoiceForm(BuildContext context) async {
     },
   );
   debounce?.cancel();
-  if (saved && context.mounted) showSnack(context, warning.isEmpty ? 'Purchase invoice recorded.' : warning, error: warning.isNotEmpty);
+  if (saved && context.mounted) {
+    if (warning.isEmpty) {
+      showSnack(context, 'Purchase invoice recorded.');
+    } else {
+      showMessage(context, 'Purchase invoice recorded as a draft', warning, danger: true);
+    }
+  }
   return saved;
 }
 

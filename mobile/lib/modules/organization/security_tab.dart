@@ -165,7 +165,7 @@ class _OrgSecurityTabState extends State<OrgSecurityTab> {
       });
       showSnack(context, 'Security settings saved. New lifetimes apply from each user’s next sign-in or token refresh.');
     } catch (e) {
-      if (mounted) showSnack(context, 'Could not save security settings: ${ApiClient.describe(e)}', error: true);
+      if (mounted) showMessage(context, 'Settings not saved', 'Could not save security settings: ${ApiClient.describe(e)}', danger: true);
     }
   }
 
@@ -196,7 +196,7 @@ class _OrgSecurityTabState extends State<OrgSecurityTab> {
           '${str(s['user_name'])} was signed out of ${str(r['revoked'])} session(s). They stay signed out until they sign in again.');
       _loadSessions();
     } catch (e) {
-      if (mounted) showSnack(context, 'Could not sign the user out: ${ApiClient.describe(e)}', error: true);
+      if (mounted) showMessage(context, 'Sign-out failed', 'Could not sign the user out: ${ApiClient.describe(e)}', danger: true);
     }
   }
 
@@ -213,7 +213,7 @@ class _OrgSecurityTabState extends State<OrgSecurityTab> {
       showSnack(context,
           'A one-time temporary app password was emailed to ${str(r['sent_to'])}. ${str(s['user_name'])} enters it on the lock screen and sets a new app password.');
     } catch (e) {
-      if (mounted) showSnack(context, 'Could not send the app password reset: ${ApiClient.describe(e)}', error: true);
+      if (mounted) showMessage(context, 'Reset not sent', 'Could not send the app password reset: ${ApiClient.describe(e)}', danger: true);
     }
   }
 
@@ -252,7 +252,7 @@ class _OrgSecurityTabState extends State<OrgSecurityTab> {
         children: [
           const PageHeader('Security & Sessions'),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            padding: const EdgeInsets.only(bottom: 12),
             child: Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
@@ -267,14 +267,14 @@ class _OrgSecurityTabState extends State<OrgSecurityTab> {
                   try {
                     await Files.openUrl('https://entra.microsoft.com');
                   } catch (e) {
-                    if (context.mounted) showSnack(context, ApiClient.describe(e), error: true);
+                    if (context.mounted) showMessage(context, 'Link not opened', ApiClient.describe(e), danger: true);
                   }
                 }),
               ]),
             ),
           ),
           if (_settingsError != null)
-            Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 12), child: ErrorBanner(_settingsError!)),
+            Padding(padding: const EdgeInsets.only(bottom: 12), child: ErrorBanner(_settingsError!)),
           if (v != null)
             DetailSection('Session policy', children: [
               for (final f in _numFields) _numField(f),
@@ -288,7 +288,7 @@ class _OrgSecurityTabState extends State<OrgSecurityTab> {
                     'Users set it themselves at their first sign-in and reset it by email (a one-time temporary password). 5 wrong tries lock it for 15 minutes.',
                     style: TextStyle(fontSize: 12, color: Color(0xFF57534E))),
               ),
-              SwitchListTile(
+              OrgSwitchTile(
                 contentPadding: EdgeInsets.zero,
                 title: Text('App password lock: ${v['app_lock_enabled'] == true ? 'On' : 'Off'}'),
                 subtitle: const Text('Off = Microsoft sign-in alone opens the portal.'),
@@ -398,9 +398,11 @@ class _OrgSecurityTabState extends State<OrgSecurityTab> {
       padding: const EdgeInsets.symmetric(vertical: 9),
       decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0x14000000)))),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          Text(_eventLabel[a] ?? a, style: TextStyle(fontWeight: FontWeight.w600, color: _eventColor[a] ?? Brand.body)),
-          const Spacer(),
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(
+            child: Text(_eventLabel[a] ?? a, style: TextStyle(fontWeight: FontWeight.w600, color: _eventColor[a] ?? Brand.body)),
+          ),
+          const SizedBox(width: 8),
           Text(fmtDateTime(e['created_at']), style: const TextStyle(fontSize: 12, color: Brand.muted)),
         ]),
         if (str(e['summary']).isNotEmpty) Text(str(e['summary']), style: const TextStyle(fontSize: 12.5, color: Brand.body)),

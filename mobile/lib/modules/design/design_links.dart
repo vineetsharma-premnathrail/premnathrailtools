@@ -84,7 +84,8 @@ void openDesignTaskItem(BuildContext context, Json t, {VoidCallback? onReturn}) 
     if (reqId != null) screen = DesignRequestDetail(id: int.parse(reqId));
   }
   if (screen == null) {
-    showSnack(context, 'This item has no record to open on the phone - open it from its own tab.', error: true);
+    showMessage(context, 'Could not open this item', 'This item has no record to open in the app - open it from its own tab.',
+        danger: true);
     return;
   }
   Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen!)).then((_) => onReturn?.call());

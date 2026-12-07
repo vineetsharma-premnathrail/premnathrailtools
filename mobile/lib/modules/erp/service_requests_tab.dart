@@ -3,11 +3,12 @@ import 'package:flutter/material.dart';
 
 import '../../api/api.dart';
 import '../../theme.dart';
-import '../../ui/app_frame.dart';
 import '../../ui/files.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/perms.dart';
+import '../../ui/ph_icons.dart';
+import '../../ui/web_controls.dart' show FilterButton;
 import '../../ui/widgets.dart';
 import 'erp_common.dart';
 import 'sr_detail.dart';
@@ -138,62 +139,60 @@ class _ServiceRequestsTabState extends State<ServiceRequestsTab> {
     _reload();
   }
 
-  Future<void> _openFilters() async {
-    var status = _status != 'all' ? _status : (_chip.isEmpty ? 'all' : _chip);
-    var priority = _priority;
-    var type = _serviceType;
-    var overdue = _overdue;
-    final applied = await showFormSheet(
-      context,
-      title: 'Filters',
-      saveLabel: 'Apply Filters',
-      builder: (ctx, setS) => [
-        const Text('Narrow the service requests, then press Apply.', style: TextStyle(color: Brand.muted)),
+  void _setFilter(VoidCallback change) {
+    setState(() {
+      change();
+      _chip = '';
+    });
+    _reload();
+  }
+
+  /// The Filter popover fields (portal FilterMenu): they apply at once.
+  List<Widget> _filterFields(BuildContext ctx, StateSetter setS) => [
         AppSelect<String>(
           label: 'Status',
-          value: status,
+          value: _status != 'all' ? _status : (_chip.isEmpty ? 'all' : _chip),
           clearable: false,
           options: [
             const Option('all', 'All Statuses'),
             for (final e in srStatusLabels.entries) Option(e.key, e.value),
           ],
-          onChanged: (o) => setS(() => status = o?.value ?? 'all'),
+          onChanged: (o) {
+            _setFilter(() => _status = o?.value ?? 'all');
+            setS(() {});
+          },
         ),
         AppSelect<String>(
           label: 'Priority',
-          value: priority,
+          value: _priority,
           clearable: false,
           options: const [Option('all', 'All Priorities'), Option('standard', 'Standard'), Option('urgent', 'Urgent')],
-          onChanged: (o) => setS(() => priority = o?.value ?? 'all'),
+          onChanged: (o) {
+            _setFilter(() => _priority = o?.value ?? 'all');
+            setS(() {});
+          },
         ),
         AppSelect<String>(
           label: 'Service Type',
-          value: type,
+          value: _serviceType,
           clearable: false,
           options: [const Option('all', 'All Service Types'), for (final (k, l) in serviceTypes) Option(k, l)],
-          onChanged: (o) => setS(() => type = o?.value ?? 'all'),
-        ),
-        CheckField(label: 'Overdue Only', value: overdue, onChanged: (v) => setS(() => overdue = v)),
-        OutlinedButton(
-          onPressed: () {
-            Navigator.pop(ctx, false);
-            _clearFilters();
+          onChanged: (o) {
+            _setFilter(() => _serviceType = o?.value ?? 'all');
+            setS(() {});
           },
-          child: const Text('Clear Filters'),
         ),
-      ],
-      onSave: () async {},
-    );
-    if (!applied) return;
-    setState(() {
-      _status = status;
-      _priority = priority;
-      _serviceType = type;
-      _overdue = overdue;
-      _chip = '';
-    });
-    _reload();
-  }
+        AppSelect<bool>(
+          label: 'Overdue',
+          value: _overdue,
+          clearable: false,
+          options: const [Option(false, 'All requests'), Option(true, 'Overdue only')],
+          onChanged: (o) {
+            _setFilter(() => _overdue = o?.value ?? false);
+            setS(() {});
+          },
+        ),
+      ];
 
   Future<void> _export() async {
     final params = <String, dynamic>{
@@ -206,18 +205,27 @@ class _ServiceRequestsTabState extends State<ServiceRequestsTab> {
     try {
       await Files.downloadAndOpen('/erp/service-requests/export', 'service_requests.xlsx', query: params);
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) {
+        showMessage(context, 'Export failed', '${ApiClient.describe(e)}\nCheck your connection and try Export again.',
+            danger: true);
+      }
     }
   }
 
   Future<void> _import() async {
-    await showModalBottomSheet<void>(
+    // Portal BulkImportDialog: a popup that closes only with X.
+    await showDialog<void>(
       context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-      builder: (_) => _ImportSheet(onImported: _reload),
+      barrierDismissible: false,
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.white,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Control.cardRadius)),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: 620, maxHeight: MediaQuery.sizeOf(ctx).height * 0.85),
+          child: _ImportSheet(onImported: _reload),
+        ),
+      ),
     );
   }
 
@@ -236,84 +244,108 @@ class _ServiceRequestsTabState extends State<ServiceRequestsTab> {
     int count(String s) => base.where((r) => r['status'] == s).length;
     bool on(String s) => _status == s || _chip == s;
     final filters = _activeFilters;
-    return Scaffold(
-      backgroundColor: Brand.background,
-      floatingActionButton: _canCreate ? CreateFab(label: 'New Service Request', onPressed: _create) : null,
-      body: ApiListView(
-        key: _list,
-        load: _load,
-        searchHint: 'SR#, title, serial, client...',
-        emptyText: 'No service requests found.',
-        header: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const PageHeader('Service Request Registry'),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Row(children: [
-                CountChip('Requests', base.length,
-                    color: const Color(0xFF3B82F6), selected: _status == 'all' && _chip.isEmpty, onTap: _clearChips),
-                CountChip('Open', count('open'),
-                    color: const Color(0xFFEA580C), selected: on('open'), onTap: () => _pickChip('open')),
-                CountChip('In progress', count('in_progress'),
-                    color: const Color(0xFFCA8A04), selected: on('in_progress'), onTap: () => _pickChip('in_progress')),
-                CountChip('Closed', count('closed'),
-                    color: const Color(0xFF16A34A), selected: on('closed'), onTap: () => _pickChip('closed')),
-              ]),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-              child: Wrap(spacing: 8, runSpacing: 8, children: [
-                SmallButton(filters > 0 ? 'Filters ($filters)' : 'Filters',
-                    icon: filters > 0 ? Icons.filter_alt_rounded : Icons.filter_alt_outlined, onPressed: _openFilters),
-                if (filters > 0) SmallButton('Clear', onPressed: _clearFilters),
-                if (_canExport) SmallButton('Export', icon: Icons.download_rounded, onPressed: _export),
-                if (_canImport) SmallButton('Import', icon: Icons.upload_file_rounded, onPressed: _import),
-              ]),
-            ),
-          ],
-        ),
-        itemBuilder: (ctx, sr, reload) => _SrCard(sr: sr, machine: _machines[sr['project_id']], onChanged: reload),
+    return ApiListView(
+      key: _list,
+      load: _load,
+      searchHint: 'SR#, title, serial, client...',
+      emptyText: 'No service requests found.',
+      header: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          PageHeader(
+            'Service Request Registry',
+            chips: [
+              CountChip('Requests', base.length,
+                  rightGap: 0,
+                  color: const Color(0xFF3B82F6),
+                  selected: _status == 'all' && _chip.isEmpty,
+                  onTap: _clearChips),
+              CountChip('Open', count('open'),
+                  rightGap: 0, color: const Color(0xFFEA580C), selected: on('open'), onTap: () => _pickChip('open')),
+              CountChip('In progress', count('in_progress'),
+                  rightGap: 0,
+                  color: const Color(0xFFCA8A04),
+                  selected: on('in_progress'),
+                  onTap: () => _pickChip('in_progress')),
+              CountChip('Closed', count('closed'),
+                  rightGap: 0, color: const Color(0xFF16A34A), selected: on('closed'), onTap: () => _pickChip('closed')),
+            ],
+            actions: [
+              if (_canExport) HeaderButton('Export', primary: false, icon: Ph.downloadSimple, onPressed: _export),
+              if (_canImport) HeaderButton('Import', primary: false, onPressed: _import),
+              if (_canCreate) HeaderButton('+ New Service Request', onPressed: _create),
+            ],
+          ),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Wrap(spacing: 8, runSpacing: 8, children: [
+              FilterButton(active: filters, onClear: _clearFilters, builder: _filterFields),
+              if (filters > 0) SmallButton('Clear filters', onPressed: _clearFilters),
+            ]),
+          ),
+        ],
       ),
+      columns: [
+        WebColumn<Json>('SR Number', cell: (sr) => txt(sr['request_number']), width: 130, link: true, sortKey: 'request_number'),
+        WebColumn<Json>('Machine Serial', cell: (sr) => _machines[sr['project_id']]?['serial_number'], width: 140),
+        WebColumn<Json>('Client & Site', cell: (sr) {
+          final p = _machines[sr['project_id']];
+          final client = (p?['client_company'] ?? '').toString();
+          final site = (p?['site_name'] ?? '').toString();
+          if (client.isEmpty && site.isEmpty) return null;
+          return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            if (client.isNotEmpty)
+              Text(client,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Web.ink)),
+            if (site.isNotEmpty)
+              Text(site,
+                  maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Brand.muted)),
+          ]);
+        }, minWidth: 180, flex: 1.4),
+        WebColumn<Json>('Issue Summary', cell: (sr) => sr['issue_title'], minWidth: 200, flex: 2, sortKey: 'issue_title'),
+        WebColumn<Json>('Priority', cell: (sr) => _PriorityText(sr['priority']), width: 100),
+        WebColumn<Json>('Status', cell: (sr) => SrStatusPill(sr['status']), width: 140, sortKey: 'status'),
+        WebColumn<Json>('Opening Date', cell: (sr) => fmtDate(sr['opened_at']), width: 120, sortKey: 'opened_at'),
+        WebColumn<Json>('Closing Date', cell: (sr) => sr['closed_at'] == null ? 'Open' : fmtDate(sr['closed_at']), width: 120),
+        WebColumn<Json>('Age', cell: (sr) {
+          final closed = sr['closed_at'] != null;
+          final tat = daysBetween(sr['opened_at'] ?? sr['created_at'], sr['closed_at']);
+          if (tat == null) return null;
+          return Text(dayText(tat),
+              style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: closed ? FontWeight.w600 : FontWeight.w500,
+                  color: closed ? Web.ink : const Color(0xFFB45309)));
+        }, width: 100),
+        WebColumn<Json>('Warranty', cell: (sr) {
+          final p = _machines[sr['project_id']];
+          return p == null || p['warranty_start_date'] == null || p['warranty_end_date'] == null
+              ? 'No'
+              : '${fmtDate(p['warranty_start_date'])} → ${fmtDate(p['warranty_end_date'])}';
+        }, minWidth: 190),
+      ],
+      onRowTap: (sr, reload) async {
+        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => SrDetailScreen(srId: sr['id'] as int)));
+        reload();
+      },
     );
   }
 }
 
-class _SrCard extends StatelessWidget {
-  const _SrCard({required this.sr, required this.machine, required this.onChanged});
-  final Json sr;
-  final Json? machine;
-  final VoidCallback onChanged;
+/// Priority as the portal shows it in tables: capitals in the priority colour.
+class _PriorityText extends StatelessWidget {
+  const _PriorityText(this.priority);
+  final Object? priority;
 
   @override
-  Widget build(BuildContext context) {
-    final closedAt = sr['closed_at'];
-    final tat = daysBetween(sr['opened_at'] ?? sr['created_at'], closedAt);
-    final p = machine;
-    final warranty = p == null || p['warranty_start_date'] == null || p['warranty_end_date'] == null
-        ? 'No'
-        : '${fmtDate(p['warranty_start_date'])} → ${fmtDate(p['warranty_end_date'])}';
-    final client = [p?['client_company'], p?['site_name']].where((v) => v != null && v.toString().isNotEmpty).join(' · ');
-    return RecordCard(
-      code: txt(sr['request_number']),
-      title: txt(sr['issue_title']),
-      subtitle: client.isEmpty ? null : client,
-      trailing: Padding(padding: const EdgeInsets.only(left: 8), child: SrStatusPill(sr['status'])),
-      meta: [
-        ('Machine Serial', txt(p?['serial_number'])),
-        ('Priority', priorityLabel(sr['priority']).toUpperCase()),
-        ('Opening Date', fmtDate(sr['opened_at'])),
-        ('Closing Date', closedAt == null ? 'Open' : fmtDate(closedAt)),
-        ('Age', tat == null ? '—' : dayText(tat)),
-        ('Warranty', warranty),
-      ],
-      onTap: () async {
-        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => SrDetailScreen(srId: sr['id'] as int)));
-        onChanged();
-      },
-    );
-  }
+  Widget build(BuildContext context) => Text(priorityLabel(priority).toUpperCase(),
+      style: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w700,
+          letterSpacing: .3,
+          color: priorityHex[priority] ?? priorityHex['standard']));
 }
 
 /// Bulk import (portal: BulkImportDialog kind="service-requests").
@@ -350,7 +382,7 @@ class _ImportSheetState extends State<_ImportSheet> {
 
   Future<void> _upload() async {
     if (_file == null) {
-      setState(() => _error = 'Pick the filled Excel file (.xlsx) first.');
+      setState(() => _error = 'Choose the filled Excel file (.xlsx) first.');
       return;
     }
     setState(() {
@@ -382,24 +414,27 @@ class _ImportSheetState extends State<_ImportSheet> {
   Widget build(BuildContext context) {
     final r = _result;
     List<Map> rows(String k) => (r?[k] as List? ?? const []).whereType<Map>().toList();
-    return FractionallySizedBox(
-      heightFactor: 0.9,
-      child: Column(
+    return Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 8, 8),
+            padding: const EdgeInsets.fromLTRB(24, 16, 12, 8),
             child: Row(children: [
               const Expanded(
                 child: Text('Import Service Requests',
                     style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: Brand.heading)),
               ),
-              IconButton(icon: const Icon(Icons.close_rounded), onPressed: () => Navigator.pop(context)),
+              IconButton(
+                  tooltip: 'Close',
+                  icon: const Icon(Ph.x, size: 18),
+                  onPressed: _busy ? null : () => Navigator.pop(context)),
             ]),
           ),
           const Divider(height: 1),
-          Expanded(
+          Flexible(
             child: ListView(
-              padding: const EdgeInsets.all(16),
+              shrinkWrap: true,
+              padding: const EdgeInsets.fromLTRB(24, 16, 24, 20),
               children: [
                 const Text(
                     'Download the template, fill one row per service request, then upload it. '
@@ -408,13 +443,14 @@ class _ImportSheetState extends State<_ImportSheet> {
                 const SizedBox(height: 12),
                 Wrap(spacing: 8, runSpacing: 8, children: [
                   SmallButton('Download template', icon: Icons.download_rounded, onPressed: _template),
-                  SmallButton(_file == null ? 'Pick Excel file' : (_file!.filename ?? 'file.xlsx'),
-                      icon: Icons.attach_file_rounded, onPressed: _busy ? null : _pick),
+                  SmallButton(_file == null ? 'Choose Excel file' : (_file!.filename ?? 'file.xlsx'),
+                      icon: Ph.paperclip, onPressed: _busy ? null : _pick),
                 ]),
                 const SizedBox(height: 12),
-                FilledButton(
-                  onPressed: _busy ? null : _upload,
-                  child: Text(_busy ? 'Importing…' : 'Import'),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: WebButton(_busy ? 'Importing…' : 'Import',
+                      kind: WebButtonKind.primary, busy: _busy, onPressed: _busy ? null : _upload),
                 ),
                 if (_error != null) ...[const SizedBox(height: 12), ErrorBanner(_error!)],
                 if (r != null) ...[
@@ -436,7 +472,6 @@ class _ImportSheetState extends State<_ImportSheet> {
             ),
           ),
         ],
-      ),
     );
   }
 }

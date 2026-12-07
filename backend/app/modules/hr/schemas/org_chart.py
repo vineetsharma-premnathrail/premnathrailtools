@@ -62,6 +62,8 @@ class OrgNodeOut(BaseModel):
     photo_url: Optional[str] = None
     work_email: Optional[str] = None
     has_login: bool = False
+    # A Director (Company Info › Directors): drawn on the top row of the chart.
+    is_director: bool = False
     position_id: Optional[int] = None
     position_code: Optional[str] = None
     position_title: Optional[str] = None

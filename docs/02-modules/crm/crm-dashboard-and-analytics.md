@@ -6,9 +6,9 @@ status: Draft
 version: 1.0
 owner: Vineet Sharma (Project Lead)
 audience: Business development users, sales managers, partners, administrators, developers
-last_verified: 2026-11-28
+last_verified: 2026-12-07
 review_cycle: Monthly
-source_commit: ff742397 plus uncommitted working-tree changes
+source_commit: 3cdd5ead plus uncommitted working-tree changes
 sources: backend/app/modules/crm/routes/dashboard.py, backend/app/modules/crm/routes/exports.py, backend/app/modules/crm/routes/opportunity.py, backend/app/modules/crm/reporting.py, backend/app/modules/crm/schemas/dashboard.py, backend/app/modules/crm/services/opportunity.py, backend/app/core/reporting/router.py, backend/app/core/reporting/engine.py, backend/app/core/reporting/dashboards.py, backend/app/core/reporting/registry.py, backend/app/core/reporting/features.py, backend/app/core/reporting/dates.py, backend/app/core/reporting/xlsx.py, backend/app/core/features/crm.py, backend/app/core/data_scope.py, backend/app/modules/erp/importing.py, backend/app/modules/main/routes/home.py, backend/app/modules/main/routes/analytics.py, frontend/src/app/dashboard/crm/page.tsx, frontend/src/app/dashboard/crm/reports/page.tsx, frontend/src/app/dashboard/crm/followups/page.tsx, frontend/src/components/reports/ModuleDashboardPage.tsx, frontend/src/components/crm/CrmNav.tsx, frontend/src/lib/crmShortcuts.ts, frontend/src/lib/sdApi.ts, frontend/src/lib/tour/configs/crmDashboard.ts, frontend/src/lib/tour/configs/crmReports.ts
 ---
 
@@ -199,7 +199,7 @@ Messages of the framework that a CRM user can meet: "None of the CRM reports are
 
 ## 5. Excel exports of lists
 
-Two routes under `/crm/exports` produce an `.xlsx` file of the Organizations list and of the Inquiries & Tenders list. They are used by the "Export" dialogs of the two lists (`frontend/src/lib/api.ts:741`, `frontend/src/app/dashboard/crm/organizations/page.tsx:289`, `frontend/src/app/dashboard/crm/inquiries/page.tsx:389`). Both exist under `/crm/exports/...` so the paths never collide with `/crm/organizations/{id}` (`backend/app/modules/crm/routes/exports.py:6`).
+Two routes under `/crm/exports` produce an `.xlsx` file of the Organizations list and of the Inquiries & Tenders list. They are used by the "Export" dialogs of the two lists (`frontend/src/lib/api.ts:743`, `frontend/src/app/dashboard/crm/organizations/page.tsx:289`, `frontend/src/app/dashboard/crm/inquiries/page.tsx:389`). Both exist under `/crm/exports/...` so the paths never collide with `/crm/organizations/{id}` (`backend/app/modules/crm/routes/exports.py:6`).
 
 | Method and path | Permission | Output | Source |
 |---|---|---|---|
@@ -257,7 +257,7 @@ State of the features, exactly:
 | Quotation list and quotation figures on a screen | Dataset and report exist, no chart uses them | `backend/app/modules/crm/reporting.py:401`, `backend/app/modules/crm/reporting.py:436` |
 | BD-owner, money and per-person charts | Dataset supports them; none is on the Leads page | `backend/app/modules/crm/reporting.py:441`, `backend/app/modules/crm/reporting.py:458` |
 | Targets, quotas, commission, sales funnel conversion by stage | Not built: no code in the CRM module | `backend/app/modules/crm/reporting.py:436` |
-| Scheduled or e-mailed reports | Not built for CRM | `backend/app/main.py:940` |
+| Scheduled or e-mailed reports | Not built for CRM | `backend/app/main.py:953` |
 | Export of follow-ups, documents, products or quotations as Excel | Not built (only the two lists and the reports) | `backend/app/modules/crm/routes/exports.py:71`, `backend/app/modules/crm/routes/exports.py:117` |
 
 Code observations:
@@ -273,6 +273,6 @@ Code observations:
 
 ## Open questions
 
-- Which time zone does the production server run in? The dashboard counts use the server date, the daily job and the reports use India time (`backend/app/main.py:912`, `backend/app/modules/crm/routes/dashboard.py:24`).
+- Which time zone does the production server run in? The dashboard counts use the server date, the daily job and the reports use India time (`backend/app/main.py:925`, `backend/app/modules/crm/routes/dashboard.py:24`).
 - Should the opportunity win-loss and forecast views get a screen, and should they follow the Prices & margins switch? No screen consumes them today.
 - Which roles hold `crm:reports.management:view` in production? The code defines only that it is explicit-only.

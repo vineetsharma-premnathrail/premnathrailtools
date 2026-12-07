@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 
@@ -9,6 +11,7 @@ import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/perms.dart';
 import '../../ui/widgets.dart';
+import 'crm_change_requirement.dart';
 import 'crm_common.dart';
 
 /// Inquiry or tender - the two CRM records that share Documents, Technical
@@ -28,11 +31,11 @@ enum CrmKind {
 /// A scrolling tab body with pull-to-refresh.
 Widget tabList(Future<void> Function() onRefresh, List<Widget> children) => RefreshIndicator(
       onRefresh: onRefresh,
-      child: ListView(padding: const EdgeInsets.only(top: 8, bottom: 96), children: children),
+      child: ListView(padding: const EdgeInsets.only(bottom: 24), children: children),
     );
 
 Widget tabButtons(List<Widget> buttons) => Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+      padding: const EdgeInsets.only(bottom: 12),
       child: Wrap(spacing: 8, runSpacing: 8, children: buttons),
     );
 
@@ -70,7 +73,7 @@ class RndIntakeCard extends StatelessWidget {
     final c = _revColor[status] ?? Brand.muted;
     final revs = jsonList(r['revisions'])..sort((a, b) => (asInt(a['revision_no']) ?? 0).compareTo(asInt(b['revision_no']) ?? 0));
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      padding: const EdgeInsets.only(bottom: 12),
       child: Container(
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
@@ -122,9 +125,12 @@ class RndIntakeCard extends StatelessWidget {
 // ── Send Technical Requirement to R&D (TechnicalOfferPickerDialog.tsx) ───────
 
 /// Returns the updated record when sent, null when cancelled.
-Future<Json?> sendToRnd(BuildContext context, CrmKind kind, int id) async {
+/// [askReason]: the requirement was sent before - the sheet asks why it is sent again.
+Future<Json?> sendToRnd(BuildContext context, CrmKind kind, int id, {bool askReason = false}) async {
   DateTime? due;
   final remarks = TextEditingController();
+  String? reason;
+  final reasonNote = TextEditingController();
   final selected = <int>{};
   final seeDocs = CrmPerm.it('documents', 'view');
   List<Json>? clientDocs = seeDocs ? null : const [];
@@ -156,6 +162,11 @@ Future<Json?> sendToRnd(BuildContext context, CrmKind kind, int id) async {
           controller: remarks,
           maxLines: 3,
           hint: 'What you need back — e.g. feasibility + drawing, or a technical deviation list'),
+      if (askReason) ...[
+        const FormSection('Why are you sending this again?'),
+        ...changeReasonFields(reason: reason, note: reasonNote, onReason: (r) => setS(() => reason = r)),
+        const Note('R&D already has an earlier send of this requirement; the reason is shown with the new revision.'),
+      ],
       const FormSection('Reference client documents (optional)'),
       if (clientDocs == null)
         const LoadingView()
@@ -175,12 +186,18 @@ Future<Json?> sendToRnd(BuildContext context, CrmKind kind, int id) async {
       if (due!.isBefore(DateTime(today.year, today.month, today.day))) {
         throw 'Response Due Date is in the past — pick today or a later date.';
       }
+      if (askReason) {
+        final msg = changeReasonError(reason, reasonNote.text);
+        if (msg != null) throw msg;
+      }
       result = await guard(() async {
         final res = await Api.dio.post('${kind.base(id)}/technical-offer-request',
             data: {
               'document_ids': selected.toList(),
               'response_due_date': apiDate(due!),
               if (remarks.text.trim().isNotEmpty) 'remarks': remarks.text.trim(),
+              if (askReason) 'change_reason': reason,
+              if (askReason && reasonNote.text.trim().isNotEmpty) 'change_note': reasonNote.text.trim(),
             },
             options: Options(receiveTimeout: const Duration(minutes: 2), sendTimeout: const Duration(minutes: 2)));
         return res.data is Map ? Map<String, dynamic>.from(res.data as Map) : <String, dynamic>{};
@@ -264,7 +281,6 @@ class _CrmDocumentsTabState extends State<CrmDocumentsTab> {
   int get _id => asInt(widget.record['id'])!;
 
   bool get _seeQuotationDocs =>
-      widget.kind == CrmKind.inquiry &&
       CrmPerm.it('quotations', 'view') &&
       CrmPerm.it('quotations', 'print') &&
       CrmPerm.seesQuotePrices;
@@ -279,7 +295,7 @@ class _CrmDocumentsTabState extends State<CrmDocumentsTab> {
     try {
       final docs = (await Api.list('/crm/documents', query: {'related_module': widget.kind.key, 'related_id': _id})).rows;
       var quots = <Json>[];
-      if (_seeQuotationDocs) quots = (await Api.list('/crm/inquiries/$_id/quotations')).rows;
+      if (_seeQuotationDocs) quots = (await Api.list('${widget.kind.base(_id)}/quotations')).rows;
       if (mounted) {
         setState(() {
         _docs = docs;
@@ -300,7 +316,8 @@ class _CrmDocumentsTabState extends State<CrmDocumentsTab> {
       if (rows.isNotEmpty) cats = rows;
     } catch (e) {
       if (mounted) {
-        showSnack(context, 'Could not load the document categories, so uploads will be filed as "Other". ${crmError(e)}', error: true);
+        await showMessage(context, 'Could not load the document categories',
+            '${crmError(e)} Uploads will be filed as "Other" until the list loads again.', danger: true);
       }
     }
     if (!mounted) return;
@@ -319,28 +336,22 @@ class _CrmDocumentsTabState extends State<CrmDocumentsTab> {
             clearable: false,
             onChanged: (o) => setS(() => category = o?.value ?? category)),
         const Note('Choices come from CRM › Settings › Lists › Document Categories.'),
-        Row(children: [
-          Expanded(
-            child: secondaryBtn('Choose files', () async {
-              final picked = await Files.pickFiles();
-              setS(() => files.addAll(picked));
-            }, icon: Icons.attach_file_rounded),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: secondaryBtn('Take photo', () async {
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          secondaryBtn('Choose files', () async {
+            final picked = await Files.pickFiles();
+            setS(() => files.addAll(picked));
+          }, icon: Icons.attach_file_rounded),
+          if (!Platform.isWindows)
+            secondaryBtn('Take photo', () async {
               final p = await Files.takePhoto();
               if (p != null) setS(() => files.add(p));
             }, icon: Icons.photo_camera_outlined),
-          ),
         ]),
         for (var i = 0; i < files.length; i++)
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.insert_drive_file_outlined),
-            title: Text(files[i].filename ?? 'File ${i + 1}'),
+          ListRow(
+            title: files[i].filename ?? 'File ${i + 1}',
             trailing: IconButton(
-                tooltip: 'Remove', icon: const Icon(Icons.close_rounded), onPressed: () => setS(() => files.removeAt(i))),
+                tooltip: 'Remove', icon: const Icon(Icons.close_rounded, size: 18), onPressed: () => setS(() => files.removeAt(i))),
           ),
       ],
       onSave: () async {
@@ -374,11 +385,15 @@ class _CrmDocumentsTabState extends State<CrmDocumentsTab> {
     if (_docs == null) return const LoadingView();
     final docs = _docs!;
     final client = docs.where((d) => d['folder_type'] == 'client').toList();
-    final internal = docs.where((d) => d['folder_type'] == 'internal' || d['doc_category'] == 'rnd_response').toList();
+    // Sent TOR PDFs are filed as internal; R&D's reply files and the files R&D shared with BD are listed with them.
+    final internal = docs
+        .where((d) => d['folder_type'] == 'internal' || d['doc_category'] == 'rnd_response' || d['shared_with_bd_at'] != null)
+        .toList();
     return tabList(_load, [
       Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        padding: const EdgeInsets.only(bottom: 12),
         child: SearchField(
+            maxWidth: 520,
             hint: 'Search documents by name, category, uploader or date…', onChanged: (v) => setState(() => _q = v.trim().toLowerCase())),
       ),
       _folder('Client Documents', 'client', client, const []),
@@ -386,8 +401,24 @@ class _CrmDocumentsTabState extends State<CrmDocumentsTab> {
     ]);
   }
 
+  /// related_sub_module values of files that belong to R&D (shown here only once R&D shares them).
+  static const _rndSubModules = {'rnd_task', 'rnd_requirement', 'technical_offer', 'rnd_request'};
+  final _sharing = <int>{};
+
+  /// The record was sent to R&D: BD files get a one-click "Share with R&D".
+  bool get _sentToRnd => widget.record['technical_offer_sent_at'] != null;
+
+  Future<void> _shareWithRnd(int docId, String name) async {
+    setState(() => _sharing.add(docId));
+    final ok = await crmRun(context, () => Api.post('/crm/documents/$docId/share-with-rnd'),
+        success: '"$name" shared with R&D — it shows in the requirement\'s Documents tab.');
+    if (mounted) setState(() => _sharing.remove(docId));
+    if (ok) _load();
+  }
+
   Widget _folder(String title, String folderType, List<Json> docs, List<Json> generated) {
-    final rows = <({String name, String category, String? created, String? by, int? size, VoidCallback open})>[
+    // rnd: 'shared' = R&D has it, 'can' = one-click Share with R&D, 'from' = a file R&D shared with BD.
+    final rows = <({String name, String category, String? created, String? by, int? size, VoidCallback open, int? docId, String? rnd})>[
       for (final q in generated)
         (
           name: '${str(q['quot_number']).isEmpty ? 'Quotation-${q['id']}' : str(q['quot_number'])}.pdf',
@@ -395,18 +426,33 @@ class _CrmDocumentsTabState extends State<CrmDocumentsTab> {
           created: q['created_at'] as String?,
           by: null,
           size: null,
-          open: () => openApiFile(context, '/crm/inquiries/$_id/quotations/${q['id']}/pdf',
+          open: () => openApiFile(context, '${widget.kind.base(_id)}/quotations/${q['id']}/pdf',
               '${str(q['quot_number']).isEmpty ? 'Quotation-${q['id']}' : str(q['quot_number'])}.pdf'),
+          docId: null,
+          rnd: null,
         ),
       for (final d in docs)
-        (
-          name: str(d['file_name']),
-          category: d['doc_category'] == 'rnd_response' ? 'R&D Response' : (str(d['doc_category']).isEmpty ? 'Other' : str(d['doc_category'])),
-          created: d['created_at'] as String?,
-          by: d['uploaded_by_name'] as String?,
-          size: asInt(d['file_size']),
-          open: () => openCrmDocument(context, d),
-        ),
+        () {
+          final fromRnd = d['shared_with_bd_at'] != null || d['folder_type'] == 'rnd' || _rndSubModules.contains(str(d['related_sub_module']));
+          return (
+            name: str(d['file_name']),
+            category: d['doc_category'] == 'rnd_response'
+                ? 'R&D Response'
+                : fromRnd
+                    ? 'Shared by R&D'
+                    : (str(d['doc_category']).isEmpty ? 'Other' : str(d['doc_category'])),
+            created: d['created_at'] as String?,
+            by: d['uploaded_by_name'] as String?,
+            size: asInt(d['file_size']),
+            open: () => openCrmDocument(context, d),
+            docId: asInt(d['id']),
+            rnd: fromRnd
+                ? 'from'
+                : d['shared_via_tor'] == true
+                    ? 'shared'
+                    : (_sentToRnd && widget.canModify ? 'can' : null),
+          );
+        }(),
     ]..sort((a, b) => (b.created ?? '').compareTo(a.created ?? ''));
     final shown = _q.isEmpty
         ? rows
@@ -421,16 +467,28 @@ class _CrmDocumentsTabState extends State<CrmDocumentsTab> {
           Note(rows.isEmpty ? 'No documents yet.' : 'No ${title.toLowerCase()} match "$_q".')
         else
           for (final r in shown)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: _FileTypeIcon(r.name),
-              title: Text(r.name, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-              subtitle: Text(
-                  '${r.category}\n${joinNonEmpty([r.created == null ? null : fmtDateTime(r.created), r.by, r.size == null ? null : _size(r.size!)], ' · ')}',
-                  style: const TextStyle(fontSize: 12)),
-              isThreeLine: true,
-              trailing: const Icon(Icons.open_in_new_rounded, size: 18),
+            _DocRow(
+              icon: _FileTypeIcon(r.name),
+              title: r.name,
               onTap: r.open,
+              children: [
+                Text(
+                    '${r.category}\n${joinNonEmpty([r.created == null ? null : fmtDateTime(r.created), r.by, r.size == null ? null : _size(r.size!)], ' · ')}',
+                    style: const TextStyle(fontSize: 12)),
+                if (r.rnd == 'shared')
+                  Padding(padding: const EdgeInsets.only(top: 4), child: pill('With R&D', const Color(0xFF15803D))),
+                if (r.rnd == 'can' && r.docId != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(0, Control.heightSm), padding: const EdgeInsets.symmetric(horizontal: 10)),
+                      onPressed: _sharing.contains(r.docId) ? null : () => _shareWithRnd(r.docId!, r.name),
+                      icon: const Icon(Icons.send_outlined, size: 15),
+                      label: Text(_sharing.contains(r.docId) ? 'Sharing…' : 'Share with R&D'),
+                    ),
+                  ),
+              ],
             ),
         if (widget.canModify) ...[
           const SizedBox(height: 8),
@@ -442,6 +500,36 @@ class _CrmDocumentsTabState extends State<CrmDocumentsTab> {
 
   static String _size(int b) =>
       b < 1024 ? '$b B' : b < 1024 * 1024 ? '${(b / 1024).round()} KB' : '${(b / (1024 * 1024)).toStringAsFixed(1)} MB';
+}
+
+/// One document line: type tile, name (13 / 600), details under it, open icon.
+class _DocRow extends StatelessWidget {
+  const _DocRow({required this.icon, required this.title, required this.onTap, required this.children});
+  final Widget icon;
+  final String title;
+  final VoidCallback onTap;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            icon,
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(title, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Brand.heading)),
+                const SizedBox(height: 2),
+                ...children,
+              ]),
+            ),
+            const Icon(Icons.open_in_new_rounded, size: 16, color: Brand.muted),
+          ]),
+        ),
+      );
 }
 
 class _FileTypeIcon extends StatelessWidget {
@@ -569,7 +657,7 @@ class _TechnicalOffersTabState extends State<TechnicalOffersTab> {
     return tabList(_load, [
       const Note(
           'Offers you can quote: the ones R&D released, and the ones BD uploaded here. A BD offer is quotable at once and shows “Uploaded by BD, not reviewed by R&D” on the quotation.',
-          padding: EdgeInsets.fromLTRB(16, 0, 16, 10)),
+          padding: EdgeInsets.only(bottom: 10)),
       if (_canUpload) tabButtons([primaryBtn('Upload Technical Offer', _uploadOffer, icon: Icons.upload_rounded)]),
       if (offers.isEmpty)
         EmptyView(_canUpload
@@ -592,49 +680,45 @@ class _TechnicalOffersTabState extends State<TechnicalOffersTab> {
           ),
           meta: [
             ('Offer date', fmtDate(o['offer_date'])),
-            ('File', txt(o['file_name'])),
+            if (str(o['file_name']).isNotEmpty) ('File', str(o['file_name'])),
             if (str(o['uploaded_by']).isNotEmpty) ('By', '${str(o['uploaded_by'])}${o['uploaded_at'] != null ? ' · ${fmtDateTime(o['uploaded_at'])}' : ''}'),
-            ('Used in quotation', strList(o['quoted_in']).isEmpty ? '—' : strList(o['quoted_in']).join(', ')),
+            if (strList(o['quoted_in']).isNotEmpty) ('Used in quotation', strList(o['quoted_in']).join(', ')),
           ],
           onTap: () => _offerActions(o),
         ),
     ]);
   }
 
-  void _offerActions(Json o) {
+  Future<void> _offerActions(Json o) async {
     final canDel = o['origin'] == 'bd' && _canRemove;
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.white,
-      builder: (ctx) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          if (str(o['file_name']).isNotEmpty)
-            ListTile(
-              leading: const Icon(Icons.download_rounded),
-              title: const Text('Download'),
-              onTap: () {
-                Navigator.pop(ctx);
-                openApiFile(context, '${widget.kind.base(widget.recordId)}/technical-offers/${o['id']}/file',
-                    str(o['file_name']).isEmpty ? '${o['offer_number']}.docx' : str(o['file_name']));
-              },
-            ),
-          if (canDel)
-            ListTile(
-              enabled: o['can_delete'] == true,
-              leading: const Icon(Icons.delete_outline_rounded, color: Brand.danger),
-              title: const Text('Delete', style: TextStyle(color: Brand.danger)),
-              subtitle: o['can_delete'] == true
-                  ? null
-                  : Text('Used by quotation ${strList(o['quoted_in']).join(', ')} — remove it from the quotation first.'),
-              onTap: () {
-                Navigator.pop(ctx);
-                _delete(o);
-              },
-            ),
-        ]),
-      ),
+    final blocked = o['can_delete'] != true;
+    final choice = await crmChoose<String>(
+      context,
+      str(o['offer_number']).isEmpty ? 'Technical Offer' : str(o['offer_number']),
+      [
+        if (str(o['file_name']).isNotEmpty) const Option('download', 'Download'),
+        if (canDel)
+          Option('delete', 'Delete',
+              subtitle: blocked ? 'Used by quotation ${strList(o['quoted_in']).join(', ')} — remove it from the quotation first.' : null),
+      ],
+      icons: const {'download': Icons.download_rounded, 'delete': Icons.delete_outline_rounded},
+      colors: const {'delete': Brand.danger},
     );
+    if (!mounted || choice == null) return;
+    if (choice == 'download') {
+      openApiFile(context, '${widget.kind.base(widget.recordId)}/technical-offers/${o['id']}/file',
+          str(o['file_name']).isEmpty ? '${o['offer_number']}.docx' : str(o['file_name']));
+    } else if (choice == 'delete') {
+      if (blocked) {
+        showMessage(context, 'This offer cannot be deleted',
+            'It is used by quotation ${strList(o['quoted_in']).join(', ')}. Remove it from the quotation first, then delete it here.',
+            danger: true);
+      } else {
+        _delete(o);
+      }
+    }
   }
+
 }
 
 // ── Follow Ups tab (ActivitiesTab + ActivityForm + MomExportDialog) ──────────
@@ -724,7 +808,7 @@ class ActivityCard extends StatelessWidget {
                   ' · Responsibility: ${txt(mom[i]['responsibility'])} · Target: ${txt(mom[i]['target_date'])}',
           ].join('\n')
         : [
-            stripHtml(a['remarks']).isEmpty ? '—' : stripHtml(a['remarks']),
+            if (stripHtml(a['remarks']).isNotEmpty) stripHtml(a['remarks']),
             'Due: ${str(a['next_followup']).isEmpty ? 'To Be Decided' : fmtDate(a['next_followup'])}',
             if (stripHtml(a['action_plan']).isNotEmpty) 'Action Plan: ${stripHtml(a['action_plan'])}',
           ].join('\n');
@@ -772,21 +856,7 @@ class _ActivityScreenState extends State<ActivityScreen> {
   }
 
   Future<void> _changeStatus() async {
-    final picked = await showModalBottomSheet<String>(
-      context: context,
-      backgroundColor: Colors.white,
-      builder: (ctx) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const Padding(padding: EdgeInsets.all(16), child: Caps('Change Status')),
-          for (final s in CrmLists.followUpStatuses)
-            ListTile(
-              title: Text(s),
-              trailing: s == str(a['status']) ? const Icon(Icons.check_rounded, color: Brand.primary) : null,
-              onTap: s == str(a['status']) ? null : () => Navigator.pop(ctx, s),
-            ),
-        ]),
-      ),
-    );
+    final picked = await crmChoose<String>(context, 'Change Status', opts(CrmLists.followUpStatuses), current: str(a['status']));
     if (picked == null || !mounted) return;
     if (await crmRun(context, () => Api.patch('/crm/activities/${a['id']}', data: {'status': picked}), success: 'Status changed to $picked.')) {
       _refresh();
@@ -818,7 +888,17 @@ class _ActivityScreenState extends State<ActivityScreen> {
     final atts = jsonList(a['attachments']);
     return SubPage(
       title: str(a['subject']).isEmpty ? (str(a['activity_type']).isEmpty ? 'Follow Up' : str(a['activity_type'])) : str(a['subject']),
-      body: ListView(padding: const EdgeInsets.only(top: 12, bottom: 24), children: [
+      // Header row: Edit, Change Status, Export MoM, Delete, then Back.
+      actions: [
+        if (_canEdit)
+          HeaderButton('Edit', primary: false, onPressed: () async {
+            if (await showActivityForm(context, initial: a)) _refresh();
+          }),
+        if (_canEdit) HeaderButton('Change Status', primary: false, onPressed: _changeStatus),
+        if (CrmPerm.it('followups', 'print')) HeaderButton('Export MoM', primary: false, onPressed: _exportMom),
+        if (_canDelete) HeaderButton('Delete', primary: false, danger: true, onPressed: _delete),
+      ],
+      body: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
         DetailSection('Follow Up Details', children: [
           row('Activity Type', a['activity_type']),
           row('Related', a['related_label'] ?? a['universal_id']),
@@ -841,30 +921,19 @@ class _ActivityScreenState extends State<ActivityScreen> {
                   '${txt(mom[i]['observation'])}\nAction Plan: ${txt(mom[i]['action_plan'])}\nResponsibility: ${txt(mom[i]['responsibility'])}\nTarget: ${txt(mom[i]['target_date'])}'),
           ])
         else ...[
-          DetailSection('Observation / Remarks', children: [Text(stripHtml(a['remarks']).isEmpty ? '—' : stripHtml(a['remarks']))]),
-          DetailSection('Action Plan', children: [Text(stripHtml(a['action_plan']).isEmpty ? '—' : stripHtml(a['action_plan']))]),
+          DetailSection('Observation / Remarks', children: [Text(stripHtml(a['remarks']).isEmpty ? 'Not added' : stripHtml(a['remarks']))]),
+          DetailSection('Action Plan', children: [Text(stripHtml(a['action_plan']).isEmpty ? 'Not added' : stripHtml(a['action_plan']))]),
         ],
         if (atts.isNotEmpty)
           DetailSection('Photos', children: [
             for (final p in atts)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.image_outlined),
-                title: Text(str(p['filename'])),
-                trailing: const Icon(Icons.open_in_new_rounded, size: 18),
+              ListRow(
+                title: str(p['filename']).isEmpty ? 'Photo' : str(p['filename']),
+                trailing: const Icon(Icons.open_in_new_rounded, size: 16, color: Brand.muted),
                 onTap: () => openApiFile(
                     context, '/crm/activities/${a['id']}/attachments/${p['id']}/content', str(p['filename']).isEmpty ? 'photo.jpg' : str(p['filename'])),
               ),
           ]),
-      ]),
-      bottom: actionBar([
-        if (_canDelete) dangerBtn('Delete', _delete),
-        if (CrmPerm.it('followups', 'print')) secondaryBtn('Export MoM', _exportMom),
-        if (_canEdit) secondaryBtn('Change Status', _changeStatus),
-        if (_canEdit)
-          primaryBtn('Edit', () async {
-            if (await showActivityForm(context, initial: a)) _refresh();
-          }),
       ]),
     );
   }
@@ -896,38 +965,41 @@ Future<bool> showActivityForm(BuildContext context, {required Json initial}) asy
   if (!context.mounted) return false;
 
   Future<void> pickContacts(StateSetter setS) async {
-    await showModalBottomSheet<void>(
+    await showDialog<void>(
       context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      backgroundColor: Colors.white,
+      barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setL) => FractionallySizedBox(
-          heightFactor: 0.8,
-          child: Column(children: [
+        builder: (ctx, setL) => Dialog(
+          backgroundColor: Colors.white,
+          insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: 480, maxHeight: MediaQuery.sizeOf(ctx).height * .8),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 8, 8),
+              padding: const EdgeInsets.fromLTRB(20, 16, 12, 8),
               child: Row(children: [
                 const Expanded(
                     child: Text('Contact Person(s)', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: Brand.heading))),
                 TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Done')),
               ]),
             ),
-            Expanded(
-              child: ListView(children: [
-                if (contacts.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Note('No contacts saved for this customer organization yet.')),
+            Flexible(
+              child: ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(20, 0, 20, 16), children: [
+                if (contacts.isEmpty) const Padding(padding: EdgeInsets.only(bottom: 12), child: Note('No contacts saved for this customer organization yet.')),
                 for (final c in contacts)
-                  CheckboxListTile(
-                    controlAffinity: ListTileControlAffinity.leading,
-                    title: Text(str(c['name'])),
-                    subtitle: str(c['designation']).isEmpty ? null : Text(str(c['designation'])),
-                    value: contactIds.contains(asInt(c['id'])),
-                    onChanged: (v) => setL(() => v == true ? contactIds.add(asInt(c['id'])!) : contactIds.remove(asInt(c['id']))),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: CheckField(
+                      label: joinNonEmpty([c['name'], c['designation']], ' · '),
+                      value: contactIds.contains(asInt(c['id'])),
+                      onChanged: (v) => setL(() => v ? contactIds.add(asInt(c['id'])!) : contactIds.remove(asInt(c['id']))),
+                    ),
                   ),
-                ListTile(
-                  leading: const Icon(Icons.person_add_alt_1_outlined, color: Brand.primary),
-                  title: const Text('+ Add New Contact', style: TextStyle(color: Brand.primary, fontWeight: FontWeight.w600)),
-                  onTap: orgId == null
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: WebButton('+ Add New Contact', kind: WebButtonKind.ghost,
+                  onPressed: orgId == null
                       ? null
                       : () async {
                           final created = await showQuickContactForm(context, orgId, existing: contacts, requireMobile: true, withDepartment: true);
@@ -938,10 +1010,12 @@ Future<bool> showActivityForm(BuildContext context, {required Json initial}) asy
                             });
                           }
                         },
+                  ),
                 ),
               ]),
             ),
           ]),
+          ),
         ),
       ),
     );
@@ -968,45 +1042,56 @@ Future<bool> showActivityForm(BuildContext context, {required Json initial}) asy
       const FormSection('Action Plan'),
       AppTextField(label: 'Action Plan', controller: actionPlan, maxLines: 4, hint: 'What needs to be done next'),
       const FormSection('Contact Person(s) (optional)'),
-      InkWell(
-        onTap: () => pickContacts(setS),
-        child: InputDecorator(
-          isEmpty: contactIds.isEmpty,
-          decoration: fieldDecoration('Contact Person(s)', suffix: const Icon(Icons.expand_more_rounded)),
-          child: Wrap(spacing: 6, runSpacing: 6, children: [
-            for (final id in contactIds)
-              Chip(
-                label: Text(str(contacts.firstWhere((c) => asInt(c['id']) == id, orElse: () => {'name': '#$id'})['name'])),
-                onDeleted: () => setS(() => contactIds.remove(id)),
+      LabeledField(
+        label: 'Contact Person(s)',
+        child: InkWell(
+          borderRadius: BorderRadius.circular(Control.radius),
+          onTap: () => pickContacts(setS),
+          child: Container(
+            constraints: const BoxConstraints(minHeight: Control.height),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(Control.radius),
+              border: Border.all(color: const Color.fromRGBO(0, 0, 0, .12)),
+            ),
+            child: Row(children: [
+              Expanded(
+                child: contactIds.isEmpty
+                    ? const Text('Select…', style: TextStyle(fontSize: 13, color: Color(0xFF78716C)))
+                    : Wrap(spacing: 6, runSpacing: 4, children: [
+                        for (final id in contactIds)
+                          TogglePill(
+                            str(contacts.firstWhere((c) => asInt(c['id']) == id, orElse: () => {'name': 'Contact'})['name']),
+                            selected: true,
+                            onChanged: (_) => setS(() => contactIds.remove(id)),
+                          ),
+                      ]),
               ),
-          ]),
+              const Icon(Icons.expand_more_rounded, size: 18, color: Brand.muted),
+            ]),
+          ),
         ),
       ),
       const Note('People of this customer organization who took part. Add a new contact here if they are not saved yet.'),
       const FormSection('Photos (optional)'),
-      Row(children: [
-        Expanded(
-          child: secondaryBtn('Take Photo', () async {
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        if (!Platform.isWindows)
+          secondaryBtn('Take Photo', () async {
             final p = await Files.takePhoto();
             if (p != null) setS(() => photos.add(p));
           }, icon: Icons.photo_camera_outlined),
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: secondaryBtn('Add Photo', () async {
-            final p = await Files.pickPhoto();
-            if (p != null) setS(() => photos.add(p));
-          }, icon: Icons.add_photo_alternate_outlined),
-        ),
+        secondaryBtn(Platform.isWindows ? 'Choose file' : 'Add Photo', () async {
+          final p = await Files.pickPhoto();
+          if (p != null) setS(() => photos.add(p));
+        }, icon: Icons.add_photo_alternate_outlined),
       ]),
       for (final e in existing)
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: const Icon(Icons.image_outlined),
-          title: Text(str(e['filename'])),
+        ListRow(
+          title: str(e['filename']).isEmpty ? 'Photo' : str(e['filename']),
           trailing: IconButton(
             tooltip: 'Delete ${str(e['filename'])}',
-            icon: const Icon(Icons.delete_outline_rounded, color: Brand.danger),
+            icon: const Icon(Icons.delete_outline_rounded, size: 18, color: Brand.danger),
             onPressed: () async {
               final yes = await confirmDialog(ctx, title: 'Delete Photo', message: 'Delete this photo? This cannot be undone.', confirmLabel: 'Delete', danger: true);
               if (!yes || !ctx.mounted) return;
@@ -1017,12 +1102,10 @@ Future<bool> showActivityForm(BuildContext context, {required Json initial}) asy
           ),
         ),
       for (var i = 0; i < photos.length; i++)
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: const Icon(Icons.image_rounded, color: Brand.primary),
-          title: Text(photos[i].filename ?? 'Photo ${i + 1}'),
-          subtitle: const Text('Uploads when you save'),
-          trailing: IconButton(tooltip: 'Remove', icon: const Icon(Icons.close_rounded), onPressed: () => setS(() => photos.removeAt(i))),
+        ListRow(
+          title: photos[i].filename ?? 'Photo ${i + 1}',
+          sub: 'Uploads when you save',
+          trailing: IconButton(tooltip: 'Remove', icon: const Icon(Icons.close_rounded, size: 18), onPressed: () => setS(() => photos.removeAt(i))),
         ),
     ],
     onSave: () async {
@@ -1171,10 +1254,10 @@ Future<void> exportMeetingMom(BuildContext context, CrmKind kind, int id, int? o
       else
         Wrap(spacing: 6, runSpacing: 6, children: [
           for (final u in people)
-            FilterChip(
-              label: Text(str(u['name'])),
+            TogglePill(
+              str(u['name']),
               selected: pew.contains(asInt(u['id'])),
-              onSelected: (v) => setS(() => v ? pew.add(asInt(u['id'])!) : pew.remove(asInt(u['id']))),
+              onChanged: (v) => setS(() => v ? pew.add(asInt(u['id'])!) : pew.remove(asInt(u['id']))),
             ),
         ]),
       const Caps('Client Attendees'),
@@ -1183,17 +1266,17 @@ Future<void> exportMeetingMom(BuildContext context, CrmKind kind, int id, int? o
       else
         Wrap(spacing: 6, runSpacing: 6, children: [
           for (final c in contacts)
-            FilterChip(
-              label: Text(str(c['name'])),
+            TogglePill(
+              str(c['name']),
               selected: client.contains(asInt(c['id'])),
-              onSelected: (v) => setS(() => v ? client.add(asInt(c['id'])!) : client.remove(asInt(c['id']))),
+              onChanged: (v) => setS(() => v ? client.add(asInt(c['id'])!) : client.remove(asInt(c['id']))),
             ),
         ]),
       const FormSection('Follow-ups to Include'),
       if (activities.isEmpty) const Note('No follow-ups logged yet.'),
       for (final a in activities)
         CheckField(
-          label: '${str(a['subject']).isNotEmpty ? str(a['subject']) : str(a['activity_type']).isNotEmpty ? str(a['activity_type']) : 'Follow-up #${a['id']}'}'
+          label: '${str(a['subject']).isNotEmpty ? str(a['subject']) : str(a['activity_type']).isNotEmpty ? str(a['activity_type']) : 'Follow-up'}'
               '${a['created_at'] == null ? '' : ' · ${fmtDate(a['created_at'])}'}',
           value: acts.contains(asInt(a['id'])),
           onChanged: (v) => setS(() => v ? acts.add(asInt(a['id'])!) : acts.remove(asInt(a['id']))),
@@ -1388,16 +1471,25 @@ class _TimelineTabState extends State<TimelineTab> {
     if (_entries!.isEmpty) return tabList(_load, [const EmptyView('No timeline history yet.')]);
     return tabList(_load, [
       for (final e in _entries!)
+        // Portal timeline entry: white row, hairline border, radius 12.
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-          child: Card(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
             child: Padding(
-              padding: const EdgeInsets.all(12),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Row(children: [
                   pill(_kindStyle[e.kind]?.$1 ?? e.kind, _kindStyle[e.kind]?.$2 ?? Brand.muted),
-                  const Spacer(),
-                  Text('${e.by ?? 'System'} · ${fmtDateTime(e.date)}', style: const TextStyle(fontSize: 11.5, color: Brand.muted)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text('${e.by ?? 'System'} · ${fmtDateTime(e.date)}',
+                        textAlign: TextAlign.right, style: const TextStyle(fontSize: 11.5, color: Brand.muted)),
+                  ),
                 ]),
                 const SizedBox(height: 6),
                 Text(e.title, style: const TextStyle(fontWeight: FontWeight.w600, color: Brand.heading)),

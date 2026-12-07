@@ -371,7 +371,7 @@ class _PermissionTreeState extends State<_PermissionTree> {
       final from = e.inheritedFrom[id];
       final lockedInh = inh.contains(id) && !expanded.contains(id);
       final on = isOn(id);
-      final chip = FilterChip(
+      final chip = TogglePill(
         label: Text(labels[action] ?? humanAction(action), style: const TextStyle(fontSize: 12)),
         selected: on,
         showCheckmark: true,
@@ -510,7 +510,7 @@ class _PermissionTreeState extends State<_PermissionTree> {
                                   child: const Text('Reset to follow the tab', style: TextStyle(fontSize: 12))),
                           ])
                         : const Text(
-                            'Following the tab: each feature gets the tab action shown on long-press. Tick or untick one to customise.',
+                            'Following the tab: each feature gets the same actions as the tab. Tick or untick one to customise.',
                             style: TextStyle(fontSize: 11.5, color: Brand.muted)),
                     for (final fe in tfeats)
                       _featureRow(moduleKey, tabKey, fe.key, fe.value, expanded, actionChip, labels, pickers, ruleModes,
@@ -563,7 +563,7 @@ class _PermissionTreeState extends State<_PermissionTree> {
                         Tooltip(
                           message: p.$3,
                           triggerMode: TooltipTriggerMode.longPress,
-                          child: ChoiceChip(
+                          child: TogglePill(
                             label: Text(p.$2, style: const TextStyle(fontSize: 12)),
                             selected: preset == p.$1,
                             visualDensity: VisualDensity.compact,

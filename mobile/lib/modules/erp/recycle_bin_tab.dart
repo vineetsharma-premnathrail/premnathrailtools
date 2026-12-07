@@ -23,8 +23,12 @@ class _ServiceRecycleBinTabState extends State<ServiceRecycleBinTab> {
 
   bool get _canRestore => Perm.can('erp', 'recycle_bin', 'edit');
 
+  // Restoring = Recycle Bin › Edit AND the SR inside the role's Service Edit scope (server sends can_restore).
   bool _canRestoreSr(Json sr) =>
-      _canRestore && (ErpPerm.isRoleAdmin || sr['created_by_id'] == null || sr['created_by_id'] == Perm.userId);
+      _canRestore &&
+      (sr['can_restore'] is bool
+          ? sr['can_restore'] as bool
+          : ErpPerm.canChangeRecord(ownerIds: [sr['created_by_id']], assignedIds: [sr['assigned_service_person_id']]));
 
   @override
   void initState() {
@@ -73,7 +77,7 @@ class _ServiceRecycleBinTabState extends State<ServiceRecycleBinTab> {
         children: [
           const PageHeader('Recycle Bin', subtitle: 'Deleted items are auto-purged after 10 days'),
           DetailSection('Deleted Projects', children: [
-            if (_projects!.isEmpty) const Text('Nothing here.', style: TextStyle(fontSize: 13, color: Brand.muted)),
+            if (_projects!.isEmpty) const Text('No deleted projects.', style: TextStyle(fontSize: 13, color: Brand.muted)),
             for (final p in _projects!)
               _Row(
                 primary: txt(p['serial_number']),
@@ -83,11 +87,14 @@ class _ServiceRecycleBinTabState extends State<ServiceRecycleBinTab> {
               ),
           ]),
           DetailSection('Deleted Service Requests', children: [
-            if (_srs!.isEmpty) const Text('Nothing here.', style: TextStyle(fontSize: 13, color: Brand.muted)),
+            if (_srs!.isEmpty) const Text('No deleted service requests.', style: TextStyle(fontSize: 13, color: Brand.muted)),
             for (final sr in _srs!)
               _Row(
                 primary: txt(sr['request_number']),
-                secondary: '${sr['issue_description'] ?? ''} — ${sr['days_remaining']} day(s) left',
+                secondary: [
+                  if ((sr['issue_description'] ?? '').toString().isNotEmpty) sr['issue_description'].toString(),
+                  '${sr['days_remaining']} ${sr['days_remaining'] == 1 ? 'day' : 'days'} left',
+                ].join(' — '),
                 deletedAt: sr['deleted_at'],
                 onRestore: _canRestoreSr(sr) ? () => _restoreSr(sr) : null,
               ),
@@ -107,17 +114,24 @@ class _Row extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
+    // Portal glass row inside the section.
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: const Color.fromRGBO(255, 255, 255, .6),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Web.borderLight),
+      ),
       child: Row(children: [
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(primary, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: Brand.heading)),
-            Text('$secondary${deletedAt != null ? ' · Deleted ${fmtDate(deletedAt)}' : ''}',
+            Text([if (secondary.isNotEmpty) secondary, if (deletedAt != null) 'Deleted ${fmtDate(deletedAt)}'].join(' · '),
                 maxLines: 3, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Brand.muted)),
           ]),
         ),
-        if (onRestore != null) ...[const SizedBox(width: 8), SmallButton('Restore', primary: true, icon: Icons.restore_rounded, onPressed: onRestore)],
+        if (onRestore != null) ...[const SizedBox(width: 8), WebButton('Restore', small: true, kind: WebButtonKind.primary, onPressed: onRestore)],
       ]),
     );
   }

@@ -84,10 +84,10 @@ class _PlanningTabState extends State<PlanningTab> {
       child: ListView(
         padding: const EdgeInsets.only(bottom: 32),
         children: [
-          PageHeader('Production Planning', actions: [
-            miniBtn('MRP & Planned Orders →', () => openScreen(context, const MrpScreen())),
+          PageHeader('Production Planning', eyebrow: 'Production Module', actions: [
+            HeaderButton('MRP & Planned Orders →', primary: false, onPressed: () => openScreen(context, const MrpScreen())),
           ]),
-          if (_error != null) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: ErrorBanner(ApiClient.describe(_error!))),
+          if (_error != null) Padding(padding: const EdgeInsets.only(bottom: 12), child: ErrorBanner(ApiClient.describe(_error!))),
           if (_loading) const LoadingView(),
           if (d != null) ...[
             if (_vis.section('material_requirements'))
@@ -254,6 +254,8 @@ class _PlanningTabState extends State<PlanningTab> {
 // ── MRP ──────────────────────────────────────────────────────────────────────
 
 const _poStatusLabels = <String, String>{'open': 'Open', 'converted': 'Converted'};
+const _poStatusTabs = [('open', 'Open'), ('converted', 'Converted'), ('all', 'All')];
+const _procTabs = [('', 'Make + buy'), ('make', 'Make'), ('buy', 'Buy')];
 const _poStatusHex = <String, Color>{'open': cBlue, 'converted': cGreen};
 const _procHex = <String, Color>{'make': cPurple, 'buy': Color(0xFF0891B2)};
 const _excHex = <String, Color>{
@@ -491,27 +493,23 @@ class _MrpScreenState extends State<MrpScreen> {
     _selected.clear();
     _loadOrders();
     final r = result ?? <String, dynamic>{};
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Purchase requisition'),
-        content: SingleChildScrollView(
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            for (final c in rowsOf(r['created']))
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Text(
-                    '${c['p2p_number']} (${humanize(c['status'])}) — ${c['project_label']}, ${c['category_code']}: ${(c['planned_orders'] is List ? c['planned_orders'] as List : const []).join(', ')}'),
-              ),
-            for (final e in rowsOf(r['errors']))
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: ErrorBanner('${(e['planned_orders'] is List ? e['planned_orders'] as List : const []).join(', ')}: ${e['detail']}'),
-              ),
-          ]),
-        ),
-        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close'))],
-      ),
+    // Result in the shared portal dialog (closes only with its button).
+    final created = [
+      for (final c in rowsOf(r['created']))
+        '${c['p2p_number']} (${humanize(c['status'])}) — ${c['project_label']}, ${c['category_code']}: ${(c['planned_orders'] is List ? c['planned_orders'] as List : const []).join(', ')}',
+    ];
+    final failed = [
+      for (final e in rowsOf(r['errors'])) '${(e['planned_orders'] is List ? e['planned_orders'] as List : const []).join(', ')}: ${e['detail']}',
+    ];
+    await showMessage(
+      context,
+      'Purchase requisition',
+      [
+        if (created.isNotEmpty) 'Created:\n${created.join('\n')}',
+        if (failed.isNotEmpty) 'Not converted:\n${failed.join('\n')}',
+      ].join('\n\n'),
+      danger: created.isEmpty && failed.isNotEmpty,
+      okLabel: 'Close',
     );
   }
 
@@ -590,20 +588,22 @@ class _MrpScreenState extends State<MrpScreen> {
         BarAction('Firm selected (${openSelected.length})', () => _firm([for (final o in openSelected) idOf(o['id'])!])),
       if (_canCreate) BarAction('+ New planned order', _newOrder),
     ];
+    final inHeader = actionsInHeader(context);
     return SubPage(
       title: 'Material Requirements Planning',
-      bottom: actions.isEmpty ? null : BottomActions(actions, busy: _busy),
+      actions: inHeader ? headerActionsOf(actions, busy: _busy) : const [],
+      bottom: actions.isEmpty || inHeader ? null : BottomActions(actions, busy: _busy),
       body: RefreshIndicator(
         onRefresh: _loadAll,
         child: ListView(
           padding: const EdgeInsets.only(top: 12, bottom: 32),
           children: [
             const Padding(
-              padding: EdgeInsets.fromLTRB(16, 0, 16, 12),
+              padding: EdgeInsets.only(bottom: 12),
               child: Hint(
                   'MRP nets Sales Order schedules, RRV builds without work orders, work-order requirements and reservations against stock, open PR / PO and work-order receipts, level by level through the BOMs, and proposes planned orders: make → work order, buy → purchase requisition.'),
             ),
-            if (_error != null) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 12), child: ErrorBanner(ApiClient.describe(_error!))),
+            if (_error != null) Padding(padding: const EdgeInsets.only(bottom: 12), child: ErrorBanner(ApiClient.describe(_error!))),
             if (_vis.section('mrp_run')) _runSection(),
             SubTabs(tabs: tabs, selected: shown, onSelect: (k) => setState(() => _tab = k)),
             if (shown == 'orders') ..._ordersTab(_canEdit || _canPr),
@@ -619,22 +619,29 @@ class _MrpScreenState extends State<MrpScreen> {
   Widget _runSection() {
     final run = _run;
     return DetailSection('MRP Run', children: [
-      AppSelect<int>(
-        label: 'Plant (blank = company-wide)',
-        value: _branch.id,
-        valueLabel: _branch.label,
-        loadOptions: _branches.search,
-        onChanged: (o) {
-          setState(() => _branch.set(o));
-          _loadAll();
-        },
-      ),
-      const SizedBox(height: 10),
-      AppTextField(label: 'Horizon (days)', controller: _horizon, keyboardType: TextInputType.number),
+      Wrap(spacing: 12, runSpacing: 10, children: [
+        SizedBox(
+          width: 300,
+          child: AppSelect<int>(
+            label: 'Plant (blank = company-wide)',
+            value: _branch.id,
+            valueLabel: _branch.label,
+            loadOptions: _branches.search,
+            onChanged: (o) {
+              setState(() => _branch.set(o));
+              _loadAll();
+            },
+          ),
+        ),
+        SizedBox(
+          width: 160,
+          child: AppTextField(label: 'Horizon (days)', controller: _horizon, keyboardType: TextInputType.number),
+        ),
+      ]),
       CheckField(label: 'Count draft work orders', value: _includeDraft, onChanged: (v) => setState(() => _includeDraft = v)),
       if (_branch.id != null)
         CheckField(label: 'Include documents without a plant', value: _includeUnassigned, onChanged: (v) => setState(() => _includeUnassigned = v)),
-      if (_canRun) miniBtn(_running ? 'Running…' : 'Run MRP', _running ? null : _runMrp, primary: true),
+      if (_canRun) Align(alignment: Alignment.centerLeft, child: miniBtn(_running ? 'Running…' : 'Run MRP', _running ? null : _runMrp, primary: true)),
       const SizedBox(height: 8),
       Hint(
           '${run != null ? 'Last run ${run['run_number']} — ${run['branch_name'] ?? 'Company-wide'}, ${fmtDateTime(run['finished_at'])} by ${txt(run['run_by_name'])}: ${run['items_planned']} item(s), ${run['planned_orders_created']} planned order(s), ${run['exceptions_count']} exception(s).' : 'MRP has not been run yet for this plant.'} A run replaces the open planned orders of the previous run for the same plant; firmed and converted orders are kept.'),
@@ -645,26 +652,36 @@ class _MrpScreenState extends State<MrpScreen> {
     const t = 'planned_orders';
     return [
       Padding(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+        padding: const EdgeInsets.only(bottom: 10),
         child: SearchField(
             hint: 'Search order, item or demand…',
+            maxWidth: 360,
             onChanged: (v) {
               _search = v.trim();
               _loadOrders();
             }),
       ),
-      ChipRow([
-        for (final s in const [('open', 'Open'), ('converted', 'Converted'), ('all', 'All')])
-          CountChip(s.$2, null, selected: _status == s.$1, onTap: () {
-            setState(() => _status = s.$1);
-            _loadOrders();
-          }),
-        for (final p in const [('', 'Make + buy'), ('make', 'Make'), ('buy', 'Buy')])
-          CountChip(p.$2, null, selected: _proc == p.$1, onTap: () {
-            setState(() => _proc = p.$1);
-            _loadOrders();
-          }),
-      ]),
+      Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Wrap(spacing: 16, runSpacing: 8, children: [
+          SegmentPills(
+            labels: [for (final s in _poStatusTabs) s.$2],
+            index: _poStatusTabs.indexWhere((s) => s.$1 == _status).clamp(0, _poStatusTabs.length - 1),
+            onChanged: (i) {
+              setState(() => _status = _poStatusTabs[i].$1);
+              _loadOrders();
+            },
+          ),
+          SegmentPills(
+            labels: [for (final s in _procTabs) s.$2],
+            index: _procTabs.indexWhere((s) => s.$1 == _proc).clamp(0, _procTabs.length - 1),
+            onChanged: (i) {
+              setState(() => _proc = _procTabs[i].$1);
+              _loadOrders();
+            },
+          ),
+        ]),
+      ),
       DetailSection('Planned Orders (${_orders.length})', children: [
         if (_orders.isEmpty) emptyLine('No planned orders — run MRP to plan the open demand.'),
         for (final o in _orders) _orderLine(o, t, selectable),

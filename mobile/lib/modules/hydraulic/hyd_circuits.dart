@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../../api/api.dart';
 import '../../theme.dart';
-import '../../ui/app_frame.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/widgets.dart';
@@ -37,84 +36,102 @@ class _HydCircuitsListState extends State<HydCircuitsList> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      floatingActionButton: hydCan('circuits', 'create')
-          ? CreateFab(
-              label: 'New Circuit',
-              onPressed: () async {
-                await openCircuitForm(context);
-                _list.currentState?.reload();
-              })
-          : null,
-      body: ApiListView(
-        key: _list,
-        searchHint: 'Search circuit no., title or drawing no…',
-        load: (page, search) async {
-          final p = await Api.list('/hydraulic/circuits', query: {
-            'system_type': _medium,
-            'status': _status,
-            if (_superseded) 'include_superseded': true,
-            'search': search,
-          });
-          if (mounted) setState(() => _count = p.rows.length);
-          return p;
-        },
-        header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const PageHeader('Circuits', subtitle: 'Hydraulic & Pneumatic'),
-          FilterBar(children: [
-            FilterPill(
-                label: 'Medium',
-                value: _medium,
-                allLabel: 'Hydraulic + Pneumatic',
-                options: systemTypeLabels,
-                onChanged: (v) => _refilter(() => _medium = v)),
-            FilterPill(
-                label: 'Status',
-                value: _status,
-                allLabel: 'All statuses',
-                options: circuitStatusLabels,
-                onChanged: (v) => _refilter(() => _status = v)),
-          ]),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            child: CheckboxListTile(
-              dense: true,
-              controlAffinity: ListTileControlAffinity.leading,
-              title: const Text('Show superseded'),
-              subtitle: _status.isNotEmpty
-                  ? const Text('A status filter is set, so this has no effect — clear it to use this toggle.')
-                  : null,
-              value: _superseded,
-              onChanged: _status.isNotEmpty ? null : (v) => _refilter(() => _superseded = v ?? false),
-            ),
-          ),
-          if (_count != null) RowCountLine(_count!),
+    return ApiListView(
+      key: _list,
+      searchHint: 'Search circuit no., title or drawing no…',
+      load: (page, search) async {
+        final p = await Api.list('/hydraulic/circuits', query: {
+          'system_type': _medium,
+          'status': _status,
+          if (_superseded) 'include_superseded': true,
+          'search': search,
+        });
+        if (mounted) setState(() => _count = p.rows.length);
+        return p;
+      },
+      header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        PageHeader('Circuits', eyebrow: 'Hydraulic & Pneumatic', actions: [
+          if (hydCan('circuits', 'create'))
+            HeaderButton('+ New Circuit', onPressed: () async {
+              await openCircuitForm(context);
+              _list.currentState?.reload();
+            }),
         ]),
-        emptyText: 'No circuits match. Create one, upload its ISO 1219 schematic, and send it for review.',
-        itemBuilder: (ctx, c, reload) => Opacity(
-          opacity: c['status'] == 'superseded' ? 0.65 : 1,
-          child: RecordCard(
-            code: '${c['circuit_number']} · Rev ${c['revision']}',
-            title: txt(c['title']),
-            trailing: Padding(
-                padding: const EdgeInsets.only(left: 8), child: pill(circuitStatusLabels, circuitStatusHex, c['status'])),
-            meta: [
-              ('System', c['system_number'] != null ? '${c['system_number']} — ${c['system_name'] ?? ''}' : '—'),
-              ('Type', lbl(systemTypeLabels, c['system_type'])),
-              ('Files', (toInt(c['document_count']) ?? 0) > 0 ? '${c['document_count']}' : '—'),
-              (
-                'Approved',
-                c['approved_at'] != null
-                    ? '${fmtDate(c['approved_at'])}${c['approved_by_name'] != null ? ' · ${c['approved_by_name']}' : ''}'
-                    : '—'
-              ),
+        FilterBar(children: [
+          FilterPill(
+              label: 'Medium',
+              value: _medium,
+              allLabel: 'Hydraulic + Pneumatic',
+              options: systemTypeLabels,
+              onChanged: (v) => _refilter(() => _medium = v)),
+          FilterPill(
+              label: 'Status',
+              value: _status,
+              allLabel: 'All statuses',
+              options: circuitStatusLabels,
+              onChanged: (v) => _refilter(() => _status = v)),
+        ]),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            CheckField(
+              label: 'Show superseded',
+              value: _superseded,
+              enabled: _status.isEmpty,
+              onChanged: (v) => _refilter(() => _superseded = v),
+            ),
+            if (_status.isNotEmpty)
+              const Hint('A status filter is set, so this has no effect — clear it to use this toggle.'),
+          ]),
+        ),
+        if (_count != null) RowCountLine(_count!),
+      ]),
+      emptyText: 'No circuits match. Create one, upload its ISO 1219 schematic, and send it for review.',
+      columns: webNarrow(context)
+          ? null
+          : [
+              WebColumn<Json>('Circuit No.', cell: (c) => txt(c['circuit_number']), width: 130, link: true),
+              WebColumn<Json>('Rev', cell: (c) => txt(c['revision']), width: 60),
+              WebColumn<Json>('Title', cell: (c) => txt(c['title']), flex: 2, minWidth: 180),
+              WebColumn<Json>('System',
+                  cell: (c) => c['system_number'] != null ? '${c['system_number']} — ${c['system_name'] ?? ''}' : '—',
+                  minWidth: 160),
+              WebColumn<Json>('Type', cell: (c) => lbl(systemTypeLabels, c['system_type']), width: 110),
+              WebColumn<Json>('Files',
+                  cell: (c) => (toInt(c['document_count']) ?? 0) > 0 ? '${c['document_count']}' : '—', width: 70, numeric: true),
+              WebColumn<Json>('Approved',
+                  cell: (c) => c['approved_at'] != null
+                      ? '${fmtDate(c['approved_at'])}${c['approved_by_name'] != null ? ' · ${c['approved_by_name']}' : ''}'
+                      : '—',
+                  minWidth: 150),
+              WebColumn<Json>('Status', cell: (c) => pill(circuitStatusLabels, circuitStatusHex, c['status']), width: 130),
             ],
-            onTap: () async {
-              await pushPage(ctx, HydCircuitDetail(id: toInt(c['id'])!));
-              reload();
-            },
-          ),
+      onRowTap: (c, reload) async {
+        await pushPage(context, HydCircuitDetail(id: toInt(c['id'])!));
+        reload();
+      },
+      itemBuilder: (ctx, c, reload) => Opacity(
+        opacity: c['status'] == 'superseded' ? 0.65 : 1,
+        child: RecordCard(
+          code: '${c['circuit_number']} · Rev ${c['revision']}',
+          title: txt(c['title']),
+          trailing: Padding(
+              padding: const EdgeInsets.only(left: 8), child: pill(circuitStatusLabels, circuitStatusHex, c['status'])),
+          meta: [
+            ('System', c['system_number'] != null ? '${c['system_number']} — ${c['system_name'] ?? ''}' : '—'),
+            ('Type', lbl(systemTypeLabels, c['system_type'])),
+            ('Files', (toInt(c['document_count']) ?? 0) > 0 ? '${c['document_count']}' : '—'),
+            (
+              'Approved',
+              c['approved_at'] != null
+                  ? '${fmtDate(c['approved_at'])}${c['approved_by_name'] != null ? ' · ${c['approved_by_name']}' : ''}'
+                  : '—'
+            ),
+          ],
+          onTap: () async {
+            await pushPage(ctx, HydCircuitDetail(id: toInt(c['id'])!));
+            reload();
+          },
         ),
       ),
     );

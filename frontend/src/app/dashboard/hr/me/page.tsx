@@ -7,7 +7,9 @@ import { useCan } from '@/lib/permissions'
 import { hrApi } from '@/lib/api'
 import { HrEmployeeProfile } from '@/types'
 import { TEXT } from '@/lib/theme'
-import { primaryBtnStyle } from '@/components/shared/ui'
+import { useRouter } from 'next/navigation'
+import { primaryBtnStyle, secondaryBtnStyle } from '@/components/shared/ui'
+import { recordPath } from '@/lib/recordRef'
 import { FormSheet, SheetColumns, SheetSection, SheetIcon, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
 import HrNav from '@/components/hr/HrNav'
 import MyHrTabs from '@/components/hr/MyHrTabs'
@@ -38,6 +40,7 @@ export default function MyHrProfilePage() {
   const { user, isLoading } = useAuth()
   // Self-service: My HR create / edit (hr:me:*), not the HR-team tabs.
   const { can } = useCan()
+  const router = useRouter()
   const [me, setMe] = useState<HrEmployeeProfile | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string[]>([])
@@ -92,6 +95,9 @@ export default function MyHrProfilePage() {
   const inp = (k: PersonalKey) => ({ value: form?.[k] ?? '', onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => setForm((f) => (f ? { ...f, [k]: e.target.value } : f)) })
   const row: React.CSSProperties = { display: 'flex', gap: 14, flexWrap: 'wrap', marginBottom: 14 }
   const statusKey = me?.employment_status || ''
+  // A portal admin may change their own full HR record (backend employees.py, owner 2026-12-05),
+  // so they get the full HR form instead of "ask HR".
+  const fullEditHref = user.role === 'admin' && me?.has_profile && me.user_id ? `${recordPath('/dashboard/hr/employees', me, 'user_id')}/edit` : null
 
   return (
     <div>
@@ -116,7 +122,12 @@ export default function MyHrProfilePage() {
               : <p style={{ fontSize: 13.5, color: TEXT.muted, margin: 0 }}>Your employee details, manager, documents and emergency contact.</p>}
           </div>
         </div>
-        {me && !editing && can('hr', 'me', 'edit') && <button type="button" data-tour="hr-me-edit-btn" style={primaryBtnStyle} onClick={startEdit}>Edit My Details</button>}
+        {me && !editing && (fullEditHref || can('hr', 'me', 'edit')) && (
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+            {fullEditHref && <button type="button" data-tour="hr-me-full-edit-btn" style={secondaryBtnStyle} onClick={() => router.push(fullEditHref)}>Edit Full Record</button>}
+            {can('hr', 'me', 'edit') && <button type="button" data-tour="hr-me-edit-btn" style={primaryBtnStyle} onClick={startEdit}>Edit My Details</button>}
+          </div>
+        )}
       </div>
 
       <ErrorBanner errors={error} />
@@ -134,9 +145,12 @@ export default function MyHrProfilePage() {
 
           {editing && form && (
             <FormSheet width={960} tour="hr-me-edit-sheet" icon="edit" title="Edit My Details"
-              subtitle="For department, designation, manager, joining date or ID numbers, ask HR."
+              subtitle={fullEditHref
+                ? 'Personal and emergency details. As admin, use Edit Full Record for department, designation, manager, joining date or ID numbers.'
+                : 'For department, designation, manager, joining date or ID numbers, ask HR.'}
               onClose={() => setEditing(false)} busy={saving}
               footer={<>
+                {fullEditHref && <button type="button" data-tour="hr-me-sheet-full-edit-btn" style={{ ...sheetBtn('secondary', SHEET.INK, saving), marginRight: 'auto' }} disabled={saving} onClick={() => router.push(fullEditHref)}>Edit Full Record</button>}
                 <button type="button" data-tour="hr-me-cancel-btn" style={sheetBtn('secondary', SHEET.INK, saving)} disabled={saving} onClick={() => setEditing(false)}>Cancel</button>
                 <button type="button" data-tour="hr-me-save-btn" style={sheetBtn('primary', SHEET.BLUE, saving)} disabled={saving} onClick={save}><SheetIcon name="check" size={16} />{saving ? 'Saving…' : 'Save My Details'}</button>
               </>}>

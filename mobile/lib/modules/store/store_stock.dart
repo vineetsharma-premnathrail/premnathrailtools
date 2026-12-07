@@ -157,21 +157,11 @@ class _StockTabState extends State<StockTab> {
   }
 
   Future<void> _openingImport() async {
-    final go = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Opening Stock Import'),
-        content: const Text(
-            'Stock already on the shelves at go-live: fill the template (item code, store, quantity, rate) and upload it. If any row has a problem nothing is posted — fix the rows and upload again.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, 'template'), child: const Text('Download template')),
-          FilledButton(
-              style: FilledButton.styleFrom(minimumSize: const Size(88, 40)),
-              onPressed: () => Navigator.pop(ctx, 'upload'),
-              child: const Text('Upload file')),
-        ],
-      ),
-    );
+    final go = await choiceDialog(context,
+        title: 'Opening Stock Import',
+        message:
+            'Stock already on the shelves at go-live: fill the template (item code, store, quantity, rate) and upload it. If any row has a problem nothing is posted — fix the rows and upload again.',
+        choices: const [('template', 'Download template'), ('upload', 'Upload file')]);
     if (!mounted || go == null) return;
     if (go == 'template') {
       await openApiFile(context, '/store/stock/import/template', 'opening_stock_template.xlsx');
@@ -185,6 +175,7 @@ class _StockTabState extends State<StockTab> {
     await messageDialog(
         context,
         errors.isNotEmpty ? 'Nothing Posted' : 'Opening Stock Posted',
+        danger: errors.isNotEmpty,
         errors.isNotEmpty
             ? 'Nothing was posted — ${errors.length} row${errors.length == 1 ? ' has a problem' : 's have problems'}. ${txt(r['would_post'])} other row(s) were fine. Fix the rows below and upload again.\n\n'
                 '${errors.map((e) => 'Row ${txt(e['row'])}${e['item_code'] != null ? ' (${e['item_code']})' : ''}: ${txt(e['reason'] ?? e['error'] ?? e['message'])}').join('\n')}'
@@ -199,11 +190,18 @@ class _StockTabState extends State<StockTab> {
     final seeVal = seeValues;
     final seeAsOf = canFeature('stock', 'as_of', 'view');
     final canPost = canFeature('adjustments', 'quarantine_clear', 'create');
+    final views = [
+      ('overview', 'Store Overview'),
+      ('matrix', 'Item × Store'),
+      ('balances', 'All Balances'),
+      if (seeAsOf) ('asof', 'Stock on Date'),
+    ];
+    final wide = !webNarrow(context);
     final header = <Widget>[
       StorePageHeader('Stock', actions: [
         if (can('stock', 'export'))
-          PillButton('Export',
-              icon: Icons.download_rounded,
+          HeaderButton('Export',
+              primary: false,
               onPressed: () => openApiFile(context, '/store/stock/export', 'stock_${todayIso()}.xlsx', query: {
                     'search': _search.trim(),
                     'location_id': _store,
@@ -211,28 +209,31 @@ class _StockTabState extends State<StockTab> {
                     'subcategory': _subcategory,
                   })),
         if (can('adjustments', 'create'))
-          PillButton('Opening Stock Import', icon: Icons.upload_file_rounded, onPressed: _openingImport),
+          HeaderButton('Opening Stock Import', primary: false, onPressed: _openingImport),
       ]),
       if (_plants?['restricted'] == true)
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          padding: const EdgeInsets.only(bottom: 8),
           child: Hint((_plants!['plant_names'] as List?)?.isNotEmpty == true
               ? 'Showing stock of your plant: ${(_plants!['plant_names'] as List).join(', ')}'
               : 'No plant is set for you, so no stock is shown — ask an admin to set your plant in Organization › Users, or widen your Store data access in Organization › Role & Permissions.'),
         ),
-      ChipRow([
-        for (final (v, l) in [
-          ('overview', 'Store Overview'),
-          ('matrix', 'Item × Store'),
-          ('balances', 'All Balances'),
-          if (seeAsOf) ('asof', 'Stock on Date'),
-        ])
-          CountChip(l, null, selected: _view == v, onTap: () => setState(() => _view = v)),
-      ]),
       Padding(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+        padding: const EdgeInsets.only(bottom: 10),
+        child: SegmentPills(
+          labels: [for (final v in views) v.$2],
+          index: views.indexWhere((v) => v.$1 == _view).clamp(0, views.length - 1),
+          onChanged: (i) => setState(() => _view = views[i].$1),
+        ),
+      ),
+      Padding(
+        padding: const EdgeInsets.only(top: 4, bottom: 8),
         child: Row(children: [
-          Expanded(child: SearchField(hint: 'Search item code, name, store…', onChanged: (v) => setState(() => _search = v))),
+          Flexible(
+              child: SearchField(
+                  hint: 'Search item code, name, store…',
+                  maxWidth: 520,
+                  onChanged: (v) => setState(() => _search = v))),
           const SizedBox(width: 8),
           FilterButton(
             active: countSet([_store, if (_view != 'asof') _category, if (_view != 'asof') _subcategory]),
@@ -340,23 +341,40 @@ class _StockTabState extends State<StockTab> {
               hint: "Dispatched, not yet received — on neither store's balance",
               color: _inTransit! > 0 ? cPurple : Brand.muted),
       ]));
-      body.add(const Padding(padding: EdgeInsets.fromLTRB(16, 4, 16, 8), child: Caps('Stock by Store')));
+      body.add(const Padding(padding: EdgeInsets.only(top: 4, bottom: 8), child: Caps('Stock by Store')));
       if (stores.isEmpty) body.add(EmptyView(hasFilters ? 'No stock matches the filters.' : empty));
-      for (final s in stores) {
+      void openStore(Map<String, dynamic> s) => setState(() {
+            _store = s['id'] as int;
+            _view = 'balances';
+          });
+      String cnt(Object? n) => n == 0 ? '' : '$n';
+      if (wide && stores.isNotEmpty) {
+        body.add(WebTable<Map<String, dynamic>>(
+          rows: stores,
+          onRowTap: openStore,
+          columns: [
+            WebColumn('Store', cell: (s) => txt(s['name']), flex: 2, minWidth: 180, link: true),
+            WebColumn('Items', cell: (s) => fmtQ(s['items']), width: 90, numeric: true),
+            if (seeVal) WebColumn('Stock Value', cell: (s) => fmtInr0(s['value'] as num), width: 140, numeric: true),
+            if (seeVal) WebColumn('Available Value', cell: (s) => fmtInr0(s['available'] as num), width: 150, numeric: true),
+            WebColumn('Low stock', cell: (s) => cnt(s['low']), width: 110, numeric: true),
+            WebColumn('In quality', cell: (s) => cnt(s['quality']), width: 110, numeric: true),
+            WebColumn('Blocked', cell: (s) => cnt(s['blocked']), width: 100, numeric: true),
+          ],
+        ));
+      }
+      for (final s in wide ? const <Map<String, dynamic>>[] : stores) {
         body.add(RecordCard(
           title: txt(s['name']),
           meta: [
             ('Items', fmtQ(s['items'])),
             if (seeVal) ('Stock Value', fmtInr0(s['value'] as num)),
             if (seeVal) ('Available Value', fmtInr0(s['available'] as num)),
-            ('Low stock', s['low'] == 0 ? '—' : '${s['low']}'),
-            ('In quality', s['quality'] == 0 ? '—' : '${s['quality']}'),
-            ('Blocked', s['blocked'] == 0 ? '—' : '${s['blocked']}'),
+            if (s['low'] != 0) ('Low stock', '${s['low']}'),
+            if (s['quality'] != 0) ('In quality', '${s['quality']}'),
+            if (s['blocked'] != 0) ('Blocked', '${s['blocked']}'),
           ],
-          onTap: () => setState(() {
-            _store = s['id'] as int;
-            _view = 'balances';
-          }),
+          onTap: () => openStore(s),
         ));
       }
     } else if (_view == 'matrix') {
@@ -364,6 +382,7 @@ class _StockTabState extends State<StockTab> {
       for (final b in rows) {
         final id = toInt(b['item_id']) ?? 0;
         final r = m.putIfAbsent(id, () => {
+              'id': id,
               'label': '${txt(b['item_code'])} — ${txt(b['item_name'])}',
               'uom': b['uom'] ?? '',
               'by': <String, double>{},
@@ -377,22 +396,64 @@ class _StockTabState extends State<StockTab> {
       }
       final list = m.values.toList()..sort((a, b) => (a['label'] as String).compareTo(b['label'] as String));
       if (list.isEmpty) body.add(EmptyView(hasFilters ? 'No stock matches the filters.' : empty));
-      body.add(const Padding(padding: EdgeInsets.fromLTRB(16, 0, 16, 8), child: Caps('Item (available qty)')));
-      for (final r in list) {
+      body.add(const Padding(padding: EdgeInsets.only(bottom: 8), child: Caps('Item (available qty)')));
+      if (wide && list.isNotEmpty) {
+        final storeNames = {for (final r in list) ...(r['by'] as Map<String, double>).keys}.toList()..sort();
+        body.add(WebTable<Map<String, dynamic>>(
+          rows: list,
+          onRowTap: (r) {
+            if (r['id'] != 0) openRecordLink(context, '/dashboard/store/${r['id']}');
+          },
+          columns: [
+            WebColumn('Item', cell: (r) => r['label'] as String, flex: 2, minWidth: 240, link: true),
+            for (final st in storeNames)
+              WebColumn(st, cell: (r) {
+                final q = (r['by'] as Map<String, double>)[st];
+                return q == null ? '' : fmtQ(q, r['uom']);
+              }, width: 130, numeric: true),
+            WebColumn('Total', cell: (r) => fmtQ(r['total'], r['uom']), width: 130, numeric: true),
+          ],
+        ));
+      }
+      for (final r in wide ? const <Map<String, dynamic>>[] : list) {
         final by = r['by'] as Map<String, double>;
         body.add(RecordCard(
           title: r['label'] as String,
           trailing: Text(fmtQ(r['total'], r['uom']),
               style: const TextStyle(fontWeight: FontWeight.w700, color: Brand.primaryActive)),
           meta: [for (final e in (by.entries.toList()..sort((a, b) => a.key.compareTo(b.key)))) (e.key, fmtQ(e.value, r['uom']))],
+          onTap: r['id'] == 0 ? null : () => openRecordLink(context, '/dashboard/store/${r['id']}'),
         ));
       }
     } else {
-      body.add(const Padding(padding: EdgeInsets.fromLTRB(16, 0, 16, 8), child: Caps('Current Balances')));
+      body.add(const Padding(padding: EdgeInsets.only(bottom: 8), child: Caps('Current Balances')));
       if (rows.isEmpty) body.add(EmptyView(hasFilters ? 'No balances match the filters.' : empty));
-      for (final b in rows) {
+      if (wide && rows.isNotEmpty) {
+        String opt(Json b, Object? v) => numOr0(v) > 0 ? fmtQ(v, b['uom']) : '';
+        body.add(WebTable<Json>(
+          rows: rows,
+          onRowTap: (b) {
+            if (itemPath(b['item_id']) != null) openRecordLink(context, itemPath(b['item_id'])!);
+          },
+          columns: [
+            WebColumn('Item Code', cell: (b) => txt(b['item_code']), width: 110, link: true),
+            WebColumn('Item Name', cell: (b) => txt(b['item_name']), flex: 2, minWidth: 200),
+            WebColumn('Store', cell: (b) => txt(b['location_name']), width: 150),
+            WebColumn('On Hand (Free)', cell: (b) => fmtQ(b['on_hand_qty'], b['uom']), width: 130, numeric: true),
+            WebColumn('Reserved', cell: (b) => fmtQ(b['reserved_qty'], b['uom']), width: 110, numeric: true),
+            WebColumn('Available', cell: (b) => fmtQ(b['available_qty'], b['uom']), width: 120, numeric: true),
+            WebColumn('Quality', cell: (b) => opt(b, b['quality_qty']), width: 110, numeric: true),
+            WebColumn('Blocked', cell: (b) => opt(b, b['quarantine_qty']), width: 110, numeric: true),
+            WebColumn('With Vendor', cell: (b) => opt(b, b['vendor_qty']), width: 120, numeric: true),
+            if (canPost)
+              WebColumn('', cell: (b) => numOr0(b['quarantine_qty']) > 0
+                  ? WebButton('Clear blocked', small: true, onPressed: () => _clear(b))
+                  : '', width: 140),
+          ],
+        ));
+      }
+      for (final b in wide ? const <Json>[] : rows) {
         final u = b['uom'];
-        String opt(Object? v) => numOr0(v) > 0 ? fmtQ(v, u) : '—';
         body.add(RecordCard(
           code: txt(b['item_code']),
           title: txt(b['item_name']),
@@ -403,15 +464,16 @@ class _StockTabState extends State<StockTab> {
             ('On Hand (Free)', fmtQ(b['on_hand_qty'], u)),
             ('Reserved', fmtQ(b['reserved_qty'], u)),
             ('Available', fmtQ(b['available_qty'], u)),
-            ('Quality', opt(b['quality_qty'])),
-            ('Blocked', opt(b['quarantine_qty'])),
-            ('With Vendor', opt(b['vendor_qty'])),
+            if (numOr0(b['quality_qty']) > 0) ('Quality', fmtQ(b['quality_qty'], u)),
+            if (numOr0(b['quarantine_qty']) > 0) ('Blocked', fmtQ(b['quarantine_qty'], u)),
+            if (numOr0(b['vendor_qty']) > 0) ('With Vendor', fmtQ(b['vendor_qty'], u)),
           ],
-          onTap: canPost && numOr0(b['quarantine_qty']) > 0 ? () => _clear(b) : null,
+          // The row opens its item; clearing blocked stock has its own button below.
+          onTap: itemPath(b['item_id']) == null ? null : () => openRecordLink(context, itemPath(b['item_id'])!),
         ));
         if (canPost && numOr0(b['quarantine_qty']) > 0) {
           body.add(Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+            padding: const EdgeInsets.only(bottom: 10),
             child: Align(
               alignment: Alignment.centerRight,
               child: PillButton('Clear blocked stock', icon: Icons.shield_outlined, color: cAmber, onPressed: () => _clear(b)),
@@ -420,9 +482,12 @@ class _StockTabState extends State<StockTab> {
         }
       }
     }
+    // Built lazily: a big store's All Balances list is long.
+    final all = [...header, ...body];
     return RefreshIndicator(
       onRefresh: _load,
-      child: ListView(padding: const EdgeInsets.only(bottom: 32), children: [...header, ...body]),
+      child: ListView.builder(
+          padding: const EdgeInsets.only(bottom: 32), itemCount: all.length, itemBuilder: (_, i) => all[i]),
     );
   }
 }
@@ -492,24 +557,30 @@ class _AsOfPanelState extends State<_AsOfPanel> {
     return ListView(padding: const EdgeInsets.only(bottom: 32), children: [
       ...widget.header,
       const Padding(
-        padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+        padding: EdgeInsets.only(bottom: 8),
         child: Hint(
             'Stock as it stood at the end of a date, rebuilt from every posted movement — what Finance values as closing stock for a period. Closing includes Free, Quality, Blocked and stock with a job-work vendor (all still ours).'),
       ),
       Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-        child: Row(children: [
-          Expanded(
-              child: DateField(
-                  label: 'Movements from', required: true, value: _from, onChanged: (d) => setState(() => _from = d ?? _from))),
-          const SizedBox(width: 8),
-          Expanded(
-              child: DateField(label: 'Stock as of', required: true, value: _to, onChanged: (d) => setState(() => _to = d ?? _to))),
-        ]),
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 520),
+            child: Row(children: [
+              Expanded(
+                  child: DateField(
+                      label: 'Movements from', required: true, value: _from, onChanged: (d) => setState(() => _from = d ?? _from))),
+              const SizedBox(width: 8),
+              Expanded(
+                  child: DateField(label: 'Stock as of', required: true, value: _to, onChanged: (d) => setState(() => _to = d ?? _to))),
+            ]),
+          ),
+        ),
       ),
       if (widget.canExport || _report != null)
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          padding: const EdgeInsets.only(bottom: 8),
           child: Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
             if (widget.canExport)
               PillButton('Export Excel',
@@ -523,10 +594,27 @@ class _AsOfPanelState extends State<_AsOfPanel> {
                   style: const TextStyle(fontSize: 12.5, color: Brand.body)),
           ]),
         ),
-      if (_error != null) Padding(padding: const EdgeInsets.all(16), child: ErrorBanner(ApiClient.describe(_error!))),
+      if (_error != null) Padding(padding: const EdgeInsets.only(bottom: 12), child: ErrorBanner(ApiClient.describe(_error!))),
       if (_loading) const LoadingView(),
       if (!_loading && _error == null && rows.isEmpty) const EmptyView('No stock or movements for this date range.'),
-      if (!_loading)
+      if (!_loading && rows.isNotEmpty && !webNarrow(context))
+        WebTable<Json>(rows: rows, columns: [
+          WebColumn('Item Code', cell: (r) => txt(r['item_code']), width: 110),
+          WebColumn('Item Name', cell: (r) => txt(r['item_name']), flex: 2, minWidth: 200),
+          WebColumn('Store', cell: (r) => txt(r['location_name']), width: 140),
+          WebColumn('Opening', cell: (r) => fmtQ(r['opening_qty'], r['uom']), width: 110, numeric: true),
+          WebColumn('Receipts', cell: (r) => fmtQ(r['receipt_qty']), width: 100, numeric: true),
+          WebColumn('Issues', cell: (r) => fmtQ(r['issue_qty']), width: 100, numeric: true),
+          WebColumn('Closing', cell: (r) => fmtQ(r['closing_qty'], r['uom']), width: 110, numeric: true),
+          WebColumn('Free', cell: (r) => fmtQ(r['closing_free_qty']), width: 100, numeric: true),
+          WebColumn('Quality', cell: (r) => fmtQ(r['closing_quality_qty']), width: 100, numeric: true),
+          WebColumn('Blocked', cell: (r) => fmtQ(r['closing_blocked_qty']), width: 100, numeric: true),
+          WebColumn('With vendor', cell: (r) => fmtQ(r['closing_vendor_qty'] ?? 0), width: 110, numeric: true),
+          WebColumn('Rate', cell: (r) => fmtMoney(r['closing_rate']), width: 110, numeric: true),
+          WebColumn('Closing value', cell: (r) => fmtMoney(r['closing_value']), width: 130, numeric: true),
+          WebColumn('Rate basis', cell: (r) => _rateBasis[r['rate_source']] ?? txt(r['rate_source']), width: 140),
+        ])
+      else if (!_loading)
         for (final r in rows)
           RecordCard(
             code: txt(r['item_code']),
@@ -572,13 +660,11 @@ class _BatchesTabState extends State<BatchesTab> {
             ? 'No batches with stock — untick “Only batches with stock” to see all.'
             : 'No batches yet — batches are created when a GRN receives a batch-tracked item.',
         header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 0, 16, 0),
-            child: Hint(
-                'Batch-tracked items (Item Master “Batch tracked”) carry the vendor\'s heat number and mill TC from the GRN. Open a batch to trace where it went.'),
-          ),
+          const StorePageHeader('Batches',
+              subtitle:
+                  'Batch-tracked items (Item Master “Batch tracked”) carry the vendor\'s heat number and mill TC from the GRN. Open a batch to trace where it went.'),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            padding: const EdgeInsets.only(bottom: 8),
             child: Row(children: [
               Expanded(child: Hint(_inStock ? 'Showing only batches with stock.' : 'Showing every batch.')),
               FilterButton(
@@ -601,6 +687,27 @@ class _BatchesTabState extends State<BatchesTab> {
             ]),
           ),
         ]),
+        columns: webNarrow(context)
+            ? null
+            : [
+                WebColumn<Json>('Batch', cell: (b) => txt(b['batch_number']), width: 130, link: true, sortKey: 'batch_number'),
+                WebColumn<Json>('Heat no.', cell: (b) => b['heat_number'] ?? '', width: 110),
+                WebColumn<Json>('Item', cell: (b) => '${txt(b['item_code'])} — ${txt(b['item_name'])}', flex: 2, minWidth: 200),
+                WebColumn<Json>('Vendor / GRN',
+                    cell: (b) => [b['vendor_name'], b['grn_number']].where((x) => x != null).join(' · '), width: 180),
+                WebColumn<Json>('Received',
+                    cell: (b) => '${fmtQ(b['received_qty'], b['uom'])} · ${fmtDate(b['received_date'])}', width: 160),
+                WebColumn<Json>('Mill TC',
+                    cell: (b) => '${b['tc_number'] ?? ''}${b['has_tc_document'] == true ? ' · scan' : ''}', width: 120),
+                WebColumn<Json>('Free', cell: (b) => _qIf(jsonMap(b['total'])['free']), width: 90, numeric: true),
+                WebColumn<Json>('Quality', cell: (b) => _qIf(jsonMap(b['total'])['quality']), width: 90, numeric: true),
+                WebColumn<Json>('Blocked', cell: (b) => _qIf(jsonMap(b['total'])['blocked']), width: 90, numeric: true),
+                WebColumn<Json>('With vendor', cell: (b) => _qIf(jsonMap(b['total'])['vendor']), width: 110, numeric: true),
+                WebColumn<Json>('Status',
+                    cell: (b) => pill(b['status'] == 'blocked' ? 'Blocked' : 'Active', b['status'] == 'blocked' ? cRed : cGreen),
+                    width: 100),
+              ],
+        onRowTap: (b, reload) => openThen(context, BatchTraceScreen(batchId: toInt(b['id'])!), reload),
         itemBuilder: (ctx, b, reload) {
           final t = jsonMap(b['total']);
           return RecordCard(
@@ -615,17 +722,21 @@ class _BatchesTabState extends State<BatchesTab> {
             meta: [
               ('Received', '${fmtQ(b['received_qty'], b['uom'])} · ${fmtDate(b['received_date'])}'),
               if (b['expiry_date'] != null) ('Expires', fmtDate(b['expiry_date'])),
-              ('Mill TC', '${txt(b['tc_number'])}${b['has_tc_document'] == true ? ' · scan' : ''}'),
-              ('Free', numOr0(t['free']) > 0 ? fmtQ(t['free']) : '—'),
-              ('Quality', numOr0(t['quality']) > 0 ? fmtQ(t['quality']) : '—'),
-              ('Blocked', numOr0(t['blocked']) > 0 ? fmtQ(t['blocked']) : '—'),
-              ('With vendor', numOr0(t['vendor']) > 0 ? fmtQ(t['vendor']) : '—'),
+              if (b['tc_number'] != null || b['has_tc_document'] == true)
+                ('Mill TC', '${b['tc_number'] ?? ''}${b['has_tc_document'] == true ? ' · scan' : ''}'),
+              if (numOr0(t['free']) > 0) ('Free', fmtQ(t['free'])),
+              if (numOr0(t['quality']) > 0) ('Quality', fmtQ(t['quality'])),
+              if (numOr0(t['blocked']) > 0) ('Blocked', fmtQ(t['blocked'])),
+              if (numOr0(t['vendor']) > 0) ('With vendor', fmtQ(t['vendor'])),
             ],
             onTap: () => openThen(ctx, BatchTraceScreen(batchId: toInt(b['id'])!), reload),
           );
         },
       );
 }
+
+/// A quantity, or blank in a table cell when there is none.
+String _qIf(Object? v) => numOr0(v) > 0 ? fmtQ(v) : '';
 
 const _txnLabels = {
   'receipt': 'Receipt',
@@ -672,9 +783,7 @@ class _BatchTraceScreenState extends State<BatchTraceScreen> {
             if (ok) setState(() => _v++);
           }
 
-          return SubPage(
-            title: '${txt(t['batch_number'])}${t['heat_number'] != null ? ' · heat ${t['heat_number']}' : ''}',
-            bottom: actionBar([
+          final acts = <Widget>[
               if (t['has_tc_document'] == true)
                 secondaryAction('Open mill TC',
                     () => openApiFile(ctx, '/store/batches/${t['id']}/tc', t['tc_file_name']?.toString() ?? 'mill_tc_${t['batch_number']}.pdf')),
@@ -693,7 +802,11 @@ class _BatchTraceScreenState extends State<BatchTraceScreen> {
                             confirmLabel: 'Block batch');
                         if (reason != null) await setStatus('blocked', reason);
                       }, color: cRed),
-            ]),
+          ];
+          return SubPage(
+            title: '${txt(t['batch_number'])}${t['heat_number'] != null ? ' · heat ${t['heat_number']}' : ''}',
+            actions: detailActions(ctx, acts),
+            bottom: phoneActionBar(ctx, acts),
             body: detailList([
               SummaryCard(
                 title: '${txt(t['item_name'])}${t['item_code'] != null ? '  ${t['item_code']}' : ''}',
@@ -703,8 +816,10 @@ class _BatchTraceScreenState extends State<BatchTraceScreen> {
                 meta: ['Received ${fmtDate(t['received_date'])}', 'Free stock ${fmtQ(total['free'], u)}'],
               ),
               DetailSection('Receipt', children: [
+                if (itemPath(t['item_id']) != null)
+                  FieldRow('Item', RecLink('${txt(t['item_code'])} — ${txt(t['item_name'])}', itemPath(t['item_id']))),
                 FieldRow('Vendor', t['vendor_name']),
-                FieldRow('GRN', t['grn_number']),
+                FieldRow('GRN', t['grn_number'] == null ? null : RecLink(txt(t['grn_number']), recPath('/dashboard/store/grn', t['grn_id']))),
                 FieldRow('Heat no.', t['heat_number']),
                 FieldRow('Received', '${fmtQ(t['received_qty'], u)} on ${fmtDate(t['received_date'])}'),
                 if (t['accepted_qty'] != null) FieldRow('Accepted', fmtQ(t['accepted_qty'], u)),
@@ -730,10 +845,11 @@ class _BatchTraceScreenState extends State<BatchTraceScreen> {
                     trailing: fmtQ(i['quantity'], u),
                     subtitle: '${fmtDate(i['issue_date'])} · ${humanize(i['issue_type'])}',
                     facts: [
-                      MiniFact('Work order', txt(i['work_order'])),
-                      MiniFact('Machine / project', txt(i['project'])),
-                      MiniFact('Job worker',
-                          i['vendor_name'] != null ? '${i['vendor_name']}${i['challan_number'] != null ? ' (${i['challan_number']})' : ''}' : '—'),
+                      if (i['work_order'] != null) MiniFact('Work order', txt(i['work_order'])),
+                      if (i['project'] != null) MiniFact('Machine / project', txt(i['project'])),
+                      if (i['vendor_name'] != null)
+                        MiniFact('Job worker',
+                            '${i['vendor_name']}${i['challan_number'] != null ? ' (${i['challan_number']})' : ''}'),
                     ],
                     onTap: toInt(i['issue_id']) == null ? null : () => openScreen(ctx, IssueDetailScreen(issueId: toInt(i['issue_id'])!)),
                   ),
@@ -1116,7 +1232,7 @@ class _BinsTabState extends State<BinsTab> {
     bool isOpen(int k) => _search.trim().isNotEmpty || _open.contains(k);
 
     Widget holding(int k, List<Json> rows, bool isBin) => rows.isEmpty
-        ? Text(isBin ? 'Empty' : '—', style: const TextStyle(fontSize: 12.5, color: Brand.muted))
+        ? (isBin ? const Text('Empty', style: TextStyle(fontSize: 12.5, color: Brand.muted)) : const SizedBox.shrink())
         : InkWell(
             onTap: () => setState(() => _open.contains(k) ? _open.remove(k) : _open.add(k)),
             child: Text('${isOpen(k) ? '▾' : '▸'} ${rows.length} item${rows.length > 1 ? 's' : ''}',
@@ -1134,31 +1250,33 @@ class _BinsTabState extends State<BinsTab> {
             ),
         ];
 
-    return Scaffold(
-      floatingActionButton: canCreate
-          ? CreateFab(
-              label: 'Add',
-              onPressed: () => _loc == null
-                  ? showSnack(context, 'Pick the store first — racks and bins belong to one store.', error: true)
-                  : _form(type: count('rack') > 0 ? 'bin' : 'rack'))
-          : null,
-      body: RefreshIndicator(
+    return RefreshIndicator(
         onRefresh: _load,
-        child: ListView(padding: const EdgeInsets.only(bottom: 96), children: [
+        child: ListView(padding: const EdgeInsets.only(bottom: 32), children: [
           StorePageHeader('Bins',
               subtitle:
                   'Racks, shelves and bins inside each store, and what each bin holds. Every bin belongs to one store only — put away on the GRN, pick on the issue / transfer, move between bins here.',
               actions: [
                 if (_loc != null && can('stock', 'export'))
-                  PillButton('Export Excel',
-                      icon: Icons.download_rounded,
+                  HeaderButton('Export Excel',
+                      primary: false,
                       onPressed: () => openApiFile(context, '/store/bin-stock/export', 'stock_by_bin.xlsx', query: {'location_id': _loc})),
+                if (canCreate)
+                  HeaderButton('+ Add Rack / Bin',
+                      onPressed: () => _loc == null
+                          ? showMessage(context, 'Pick the store first', 'Racks and bins belong to one store. Pick the store above, then add.')
+                          : _form(type: count('rack') > 0 ? 'bin' : 'rack')),
               ]),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            padding: const EdgeInsets.only(bottom: 8),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              AppSelect<int>(
-                label: '— Pick a store —',
+              Align(
+                alignment: Alignment.centerLeft,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 360),
+                  child: AppSelect<int>(
+                label: 'Store',
+                hint: 'Select a store…',
                 value: _loc,
                 options: [
                   for (final l in _locations)
@@ -1166,10 +1284,14 @@ class _BinsTabState extends State<BinsTab> {
                 ],
                 onChanged: (o) => _pick(o?.value),
               ),
+                ),
+              ),
               if (_loc != null) ...[
                 const SizedBox(height: 8),
                 Row(children: [
-                  Expanded(child: SearchField(hint: 'Find an item — code or name', onChanged: (v) => setState(() => _search = v))),
+                  Flexible(
+                      child: SearchField(
+                          hint: 'Find an item — code or name', maxWidth: 520, onChanged: (v) => setState(() => _search = v))),
                   const SizedBox(width: 8),
                   FilterButton(
                     active: countSet([_type, _inactive]),
@@ -1202,14 +1324,13 @@ class _BinsTabState extends State<BinsTab> {
               ],
             ]),
           ),
-          if (_error != null) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: ErrorBanner(_error!)),
+          if (_error != null) Padding(padding: const EdgeInsets.only(bottom: 8), child: ErrorBanner(_error!)),
           if (_loc == null) const EmptyView('Pick a store to see its bins and what they hold.'),
           if (_loc != null && _loading) const LoadingView(),
           if (_loc != null && !_loading && unassigned.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-              child: Card(
-                child: Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: _binBox(
                   padding: const EdgeInsets.all(12),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Row(children: [
@@ -1222,11 +1343,11 @@ class _BinsTabState extends State<BinsTab> {
                     Row(children: [
                       holding(0, unassigned, true),
                       const Spacer(),
-                      if (canMove) TextButton(onPressed: () => _move('putaway', unassignedAll, null), child: const Text('Put away')),
+                      if (canMove)
+                        WebButton('Put away', small: true, onPressed: () => _move('putaway', unassignedAll, null)),
                     ]),
                     if (isOpen(0)) ...stockRows(unassigned),
                   ]),
-                ),
               ),
             ),
           if (_loc != null && !_loading && tree.isEmpty)
@@ -1251,9 +1372,8 @@ class _BinsTabState extends State<BinsTab> {
                 return Opacity(
                   opacity: active ? 1 : 0.55,
                   child: Padding(
-                    padding: EdgeInsets.fromLTRB(16.0 + depth * 14, 0, 16, 8),
-                    child: Card(
-                      child: Padding(
+                    padding: EdgeInsets.fromLTRB(depth * 14.0, 0, 0, 8),
+                    child: _binBox(
                         padding: const EdgeInsets.fromLTRB(12, 8, 4, 10),
                         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                           Row(children: [
@@ -1276,16 +1396,30 @@ class _BinsTabState extends State<BinsTab> {
                           holding(id, rows, b['bin_type'] == 'bin'),
                           if (rows.isNotEmpty && isOpen(id)) ...stockRows(rows),
                         ]),
-                      ),
                     ),
                   ),
                 );
               }(),
           if (_loc != null) ...[
-            const Padding(padding: EdgeInsets.fromLTRB(16, 12, 16, 8), child: Caps('Moves & Put-aways')),
-            if (_movesError != null) Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: ErrorBanner(_movesError!)),
+            const Padding(padding: EdgeInsets.only(top: 12, bottom: 8), child: Caps('Moves & Put-aways')),
+            if (_movesError != null) ErrorBanner(_movesError!),
             if (_movesError == null && _moves.isEmpty)
               EmptyView('No bin moves or put-aways in ${store['name'] ?? 'this store'} yet.'),
+            if (!webNarrow(context) && _moves.isNotEmpty)
+              WebTable<Json>(rows: _moves, columns: [
+                WebColumn('Move #', cell: (m) => txt(m['move_number']), width: 120),
+                WebColumn('Date', cell: (m) => fmtDate(m['move_date']), width: 110),
+                WebColumn('Item', cell: (m) => '${txt(m['item_code'])} — ${txt(m['item_name'])}', flex: 2, minWidth: 200),
+                WebColumn('From → To', cell: (m) => '${m['from_bin_code'] ?? 'Unassigned'} → ${m['to_bin_code'] ?? 'Unassigned'}', width: 180),
+                WebColumn('Quantity', cell: (m) => fmtQ(m['quantity'], m['uom']), width: 110, numeric: true),
+                WebColumn('Type',
+                    cell: (m) => pill(m['from_bin_code'] == null ? 'Put away' : (m['to_bin_code'] != null ? 'Move' : 'Taken out'),
+                        m['from_bin_code'] == null ? cGreen : const Color(0xFF0891B2)),
+                    width: 110),
+                WebColumn('By', cell: (m) => txt(m['created_by_name']), width: 140),
+                WebColumn('Remarks', cell: (m) => m['remarks'] ?? '', flex: 1, minWidth: 140),
+              ])
+            else
             for (final m in _moves)
               RecordCard(
                 code: txt(m['move_number']),
@@ -1296,16 +1430,27 @@ class _BinsTabState extends State<BinsTab> {
                 meta: [
                   ('Date', fmtDate(m['move_date'])),
                   ('Quantity', fmtQ(m['quantity'], m['uom'])),
-                  ('By', txt(m['created_by_name'])),
+                  if (m['created_by_name'] != null) ('By', txt(m['created_by_name'])),
                   if (m['remarks'] != null) ('Remarks', txt(m['remarks'])),
                 ],
               ),
           ],
         ]),
-      ),
     );
   }
 }
+
+/// White card of one rack / shelf / bin row (portal tree row).
+Widget _binBox({required Widget child, EdgeInsetsGeometry? padding}) => Container(
+      width: double.infinity,
+      padding: padding,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Web.line),
+      ),
+      child: child,
+    );
 
 // ── Serial numbers ───────────────────────────────────────────────────────────
 
@@ -1369,10 +1514,10 @@ class _SerialsTabState extends State<SerialsTab> {
             ? 'No serial numbers match these filters.'
             : 'No serial numbers yet — units are added when a GRN receives an item with “Serial numbers” ticked in the Item Master.',
         header: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          padding: const EdgeInsets.only(bottom: 8),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            const Hint("Engines, pumps, gearboxes, PLCs… every unit of an item with 'Serial numbers' ticked in the Item Master."),
-            const SizedBox(height: 8),
+            const StorePageHeader('Serial Nos.',
+                subtitle: "Engines, pumps, gearboxes, PLCs… every unit of an item with 'Serial numbers' ticked in the Item Master."),
             Row(children: [
               Expanded(child: Hint(_total == null ? '' : '${fmtQ(_total)} unit${_total == 1 ? '' : 's'}')),
               FilterButton(
@@ -1410,15 +1555,33 @@ class _SerialsTabState extends State<SerialsTab> {
             ]),
           ]),
         ),
+        columns: webNarrow(context)
+            ? null
+            : [
+                WebColumn<Json>('Serial no.', cell: (r) => txt(r['serial_no']), width: 140, link: true, sortKey: 'serial_no'),
+                WebColumn<Json>('Item', cell: (r) => '${txt(r['item_code'])} — ${txt(r['item_name'])}', flex: 2, minWidth: 200),
+                WebColumn<Json>('Status',
+                    cell: (r) => pill(r['status_label']?.toString() ?? humanize(r['status']), _serialColor[r['status']] ?? cGrey),
+                    width: 130),
+                WebColumn<Json>('Store / bin',
+                    cell: (r) => '${r['location_name'] ?? ''}${r['bin_code'] != null ? ' · ${r['bin_code']}' : ''}', width: 160),
+                WebColumn<Json>('From (GRN · vendor)',
+                    cell: (r) => [r['grn_number'], r['vendor_name']].where((x) => x != null).join(' · '), width: 190),
+                WebColumn<Json>('Issued to', cell: (r) => r['issued_to'] ?? r['issue_number'] ?? '', width: 150),
+                WebColumn<Json>('Supplier warranty',
+                    cell: (r) => r['vendor_warranty_until'] == null ? '' : fmtDate(r['vendor_warranty_until']), width: 140),
+              ],
+        onRowTap: (r, reload) => openThen(context, SerialDetailScreen(serialId: toInt(r['id'])!), reload),
         itemBuilder: (ctx, r, reload) => RecordCard(
           code: txt(r['serial_no']),
           title: '${txt(r['item_code'])} — ${txt(r['item_name'])}',
           trailing: pill(r['status_label']?.toString() ?? humanize(r['status']), _serialColor[r['status']] ?? cGrey),
           meta: [
             ('Store / bin', '${txt(r['location_name'])}${r['bin_code'] != null ? ' · ${r['bin_code']}' : ''}'),
-            ('From (GRN · vendor)', '${txt(r['grn_number'])}${r['vendor_name'] != null ? ' · ${r['vendor_name']}' : ''}'),
-            ('Issued to', txt(r['issued_to'] ?? r['issue_number'])),
-            ('Supplier warranty', fmtDate(r['vendor_warranty_until'])),
+            if (r['grn_number'] != null || r['vendor_name'] != null)
+              ('From (GRN · vendor)', [r['grn_number'], r['vendor_name']].where((x) => x != null).join(' · ')),
+            if ((r['issued_to'] ?? r['issue_number']) != null) ('Issued to', txt(r['issued_to'] ?? r['issue_number'])),
+            if (r['vendor_warranty_until'] != null) ('Supplier warranty', fmtDate(r['vendor_warranty_until'])),
             if (r['on_transfer'] == true) ('Note', 'on transfer'),
           ],
           onTap: () => openThen(ctx, SerialDetailScreen(serialId: toInt(r['id'])!), reload),
@@ -1454,14 +1617,16 @@ class _SerialDetailScreenState extends State<SerialDetailScreen> {
             if (ok) setState(() => _v++);
           }
 
+          final acts = canDecide
+              ? [
+                  secondaryAction('Block', () => decide('blocked'), color: cRed),
+                  primaryAction('Release to stock', () => decide('in_stock')),
+                ]
+              : null;
           return SubPage(
             title: txt(d['serial_no']),
-            bottom: canDecide
-                ? ActionBar([
-                    secondaryAction('Block', () => decide('blocked'), color: cRed),
-                    primaryAction('Release to stock', () => decide('in_stock')),
-                  ])
-                : null,
+            actions: detailActions(ctx, acts),
+            bottom: phoneActionBar(ctx, acts),
             body: detailList([
               SummaryCard(
                 title: txt(d['serial_no']),
@@ -1469,11 +1634,14 @@ class _SerialDetailScreenState extends State<SerialDetailScreen> {
                 badges: [pill(d['status_label']?.toString() ?? humanize(d['status']), _serialColor[d['status']] ?? cGrey)],
               ),
               DetailSection('Details', children: [
-                FieldRow('GRN', d['grn_number']),
+                if (itemPath(d['item_id']) != null)
+                  FieldRow('Item', RecLink('${txt(d['item_code'])} — ${txt(d['item_name'])}', itemPath(d['item_id']))),
+                FieldRow('GRN', d['grn_number'] == null ? null : RecLink(txt(d['grn_number']), recPath('/dashboard/store/grn', d['grn_id']))),
                 FieldRow('Vendor', d['vendor_name']),
                 FieldRow('Received on', d['received_date'] == null ? null : fmtDate(d['received_date'])),
                 FieldRow('Supplier warranty until', d['vendor_warranty_until'] == null ? null : fmtDate(d['vendor_warranty_until'])),
-                if (d['issue_number'] != null) FieldRow('Issue', d['issue_number']),
+                if (d['issue_number'] != null)
+                  FieldRow('Issue', RecLink(txt(d['issue_number']), recPath('/dashboard/store/issues', d['issue_id']))),
                 if (d['issued_to'] != null) FieldRow('Issued to', d['issued_to']),
               ]),
               DetailSection('Serial History', children: [
@@ -1487,8 +1655,8 @@ class _SerialDetailScreenState extends State<SerialDetailScreen> {
                       child: pill(h['to_status_label']?.toString() ?? humanize(h['to_status']), _serialColor[h['to_status']] ?? cGrey),
                     ),
                     facts: [
-                      MiniFact('Document', txt(h['reference_number'])),
-                      MiniFact('By', txt(h['created_by_name'])),
+                      if (h['reference_number'] != null) MiniFact('Document', txt(h['reference_number'])),
+                      if (h['created_by_name'] != null) MiniFact('By', txt(h['created_by_name'])),
                       if (h['remarks'] != null) MiniFact('Remarks', txt(h['remarks'])),
                     ],
                   ),
@@ -1538,6 +1706,16 @@ const _refLabels = {
   'stock_transfer': 'Transfer',
   'stock_entry': 'Entry',
   'maintenance_work_order': 'Work Order',
+};
+// Where each kind of source document opens.
+const _refPages = {
+  'grn': '/dashboard/store/grn',
+  'material_issue': '/dashboard/store/issues',
+  'material_return': '/dashboard/store/returns',
+  'stock_transfer': '/dashboard/store/transfers',
+  'stock_adjustment': '/dashboard/store/adjustments',
+  'p2p_request': '/dashboard/p2p',
+  'maintenance_work_order': '/dashboard/maintenance/work-orders',
 };
 const _inbound = {'receipt', 'return_in', 'transfer_in', 'adjustment_in', 'manual_in'};
 const _outbound = {'issue', 'return_out', 'transfer_out', 'adjustment_out', 'damage', 'manual_out'};
@@ -1589,6 +1767,30 @@ class _MovementsTabState extends State<MovementsTab> {
 
   void _reload() => _list.currentState?.reload();
 
+  /// The row opens its source document; kinds without a page of their own stay plain.
+  VoidCallback? _opener(BuildContext ctx, Json t) {
+    final ref = t['reference_number'];
+    if (t['reference_type'] == 'stock_entry' && ref != null) {
+      return () => openScreen(ctx, StockEntryScreen(entryNumber: ref.toString()));
+    }
+    if (_refPages[t['reference_type']] != null && toInt(t['reference_id']) != null) {
+      return () => openRecordLink(ctx, '${_refPages[t['reference_type']]}/${t['reference_id']}');
+    }
+    return itemPath(t['item_id']) == null ? null : () => openRecordLink(ctx, itemPath(t['item_id'])!);
+  }
+
+  String _refText(Json t) {
+    final ref = t['reference_number'];
+    if (ref == null) return '';
+    return '${_refLabels[t['reference_type']] != null ? '${_refLabels[t['reference_type']]} ' : ''}$ref${t['reference_type'] == 'stock_entry' ? ' 📎' : ''}';
+  }
+
+  (String, Color) _sign(Json t) {
+    final type = t['transaction_type']?.toString() ?? '';
+    final sign = _inbound.contains(type) ? '+' : (_outbound.contains(type) ? '−' : '');
+    return (sign, sign == '+' ? const Color(0xFF15803D) : (sign == '−' ? const Color(0xFFB91C1C) : Brand.muted));
+  }
+
   @override
   Widget build(BuildContext context) => ApiListView(
         key: _list,
@@ -1621,15 +1823,27 @@ class _MovementsTabState extends State<MovementsTab> {
         },
         emptyText: 'No movements match these filters — clear a filter to see more. Movements appear here as GRNs, issues, transfers and adjustments are posted.',
         header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          ChipRow([
-            for (final (k, l) in [('all', 'All'), ('receipts', 'Receipts'), ('issues', 'Issues')])
-              CountChip(l, _tab == k ? _total : null, selected: _tab == k, onTap: () {
-                setState(() => _tab = k);
-                _reload();
-              }),
+          StorePageHeader('Movements', actions: [
+            if (can('movements', 'export'))
+              HeaderButton('Export Excel',
+                  primary: false,
+                  onPressed: () => openApiFile(context, '/store/stock/transactions/export', 'stock_movements_${todayIso()}.xlsx',
+                      query: _server)),
           ]),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            padding: const EdgeInsets.only(bottom: 10),
+            child: SegmentPills(
+              labels: const ['All', 'Receipts', 'Issues'],
+              index: const ['all', 'receipts', 'issues'].indexOf(_tab),
+              counts: [for (final k in const ['all', 'receipts', 'issues']) _tab == k ? _total : null],
+              onChanged: (i) {
+                setState(() => _tab = const ['all', 'receipts', 'issues'][i]);
+                _reload();
+              },
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
             child: Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
               FilterButton(
                 active: countSet([_loc, _category, _from, _to, _type, _ref.text.trim(), _vendor.text.trim(), _user]),
@@ -1683,19 +1897,36 @@ class _MovementsTabState extends State<MovementsTab> {
                   ];
                 },
               ),
-              if (can('movements', 'export'))
-                PillButton('Export Excel',
-                    icon: Icons.download_rounded,
-                    onPressed: () => openApiFile(context, '/store/stock/transactions/export', 'stock_movements_${todayIso()}.xlsx',
-                        query: _server)),
               if (_total != null) Hint('${fmtQ(_total)} movement${_total == 1 ? '' : 's'}'),
             ]),
           ),
         ]),
+        columns: webNarrow(context)
+            ? null
+            : [
+                WebColumn<Json>('Date', cell: (t) => fmtDate(t['transaction_date']), width: 110, sortKey: 'transaction_date'),
+                WebColumn<Json>('Item', cell: (t) => '${txt(t['item_code'])} — ${txt(t['item_name'])}', flex: 2, minWidth: 200),
+                WebColumn<Json>('Store / Bin',
+                    cell: (t) => '${t['location_name'] ?? ''}${t['bin_code'] != null ? ' · Bin ${t['bin_code']}' : ''}', width: 160),
+                WebColumn<Json>('Type',
+                    cell: (t) => pill(t['entry_type_label']?.toString() ?? _movementLabels[t['transaction_type']] ?? humanize(t['transaction_type']),
+                        _sign(t).$2),
+                    width: 150),
+                WebColumn<Json>('Quantity',
+                    cell: (t) => Text('${_sign(t).$1}${fmtQ(t['quantity'])}',
+                        style: TextStyle(fontWeight: FontWeight.w700, color: _sign(t).$2)),
+                    width: 110,
+                    numeric: true),
+                WebColumn<Json>('Value', cell: (t) => t['value'] != null ? fmtMoney(t['value']) : '', width: 120, numeric: true),
+                WebColumn<Json>('Batch', cell: (t) => t['batch_number'] ?? '', width: 110),
+                WebColumn<Json>('Vendor', cell: (t) => t['vendor_name'] ?? '', width: 160),
+                WebColumn<Json>('Invoice / Document', cell: _refText, width: 170, link: true),
+                WebColumn<Json>('By', cell: (t) => t['created_by_name'] ?? '', width: 140),
+              ],
+        onRowTap: (t, reload) => _opener(context, t)?.call(),
         itemBuilder: (ctx, t, reload) {
           final type = t['transaction_type']?.toString() ?? '';
-          final sign = _inbound.contains(type) ? '+' : (_outbound.contains(type) ? '−' : '');
-          final color = sign == '+' ? const Color(0xFF15803D) : (sign == '−' ? const Color(0xFFB91C1C) : Brand.muted);
+          final (sign, color) = _sign(t);
           final ref = t['reference_number'];
           return RecordCard(
             code: fmtDate(t['transaction_date']),
@@ -1707,16 +1938,13 @@ class _MovementsTabState extends State<MovementsTab> {
               Text('$sign${fmtQ(t['quantity'])}', style: TextStyle(fontWeight: FontWeight.w700, color: color)),
             ]),
             meta: [
-              ('Value', t['value'] != null ? fmtMoney(t['value']) : '—'),
-              ('Batch', txt(t['batch_number'])),
-              ('Vendor', txt(t['vendor_name'])),
-              ('Invoice / Document',
-                  ref == null ? '—' : '${_refLabels[t['reference_type']] != null ? '${_refLabels[t['reference_type']]} ' : ''}$ref${t['reference_type'] == 'stock_entry' ? ' 📎' : ''}'),
-              ('By', txt(t['created_by_name'])),
+              if (t['value'] != null) ('Value', fmtMoney(t['value'])),
+              if (t['batch_number'] != null) ('Batch', txt(t['batch_number'])),
+              if (t['vendor_name'] != null) ('Vendor', txt(t['vendor_name'])),
+              if (ref != null) ('Invoice / Document', _refText(t)),
+              if (t['created_by_name'] != null) ('By', txt(t['created_by_name'])),
             ],
-            onTap: t['reference_type'] == 'stock_entry' && ref != null
-                ? () => openScreen(ctx, StockEntryScreen(entryNumber: ref.toString()))
-                : null,
+            onTap: _opener(ctx, t),
           );
         },
       );
@@ -1738,16 +1966,19 @@ class _StockEntryScreenState extends State<StockEntryScreen> {
   Widget build(BuildContext context) => ApiLoader<Json>(
         key: ValueKey(_v),
         load: () async => jsonMap(await Api.get('/store/stock/entries/by-number/${Uri.encodeComponent(widget.entryNumber)}')),
-        builder: (ctx, e, reload) => SubPage(
-          title: widget.entryNumber,
-          bottom: can('adjustments', 'create')
-              ? ActionBar([
+        builder: (ctx, e, reload) {
+          final acts = can('adjustments', 'create')
+              ? [
                   primaryAction('Attach document', () async {
                     final r = await pickAndUpload(ctx, '/store/stock/entries/${e['id']}/attachments', field: 'files');
                     if (r != null) setState(() => _v++);
                   }),
-                ])
-              : null,
+                ]
+              : null;
+          return SubPage(
+          title: widget.entryNumber,
+          actions: detailActions(ctx, acts),
+          bottom: phoneActionBar(ctx, acts),
           body: detailList([
             SummaryCard(
               title: widget.entryNumber,
@@ -1780,6 +2011,7 @@ class _StockEntryScreenState extends State<StockEntryScreen> {
                 ),
             ]),
           ]),
-        ),
+        );
+        },
       );
 }

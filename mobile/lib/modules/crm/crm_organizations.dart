@@ -5,7 +5,7 @@ import '../../theme.dart';
 import '../../ui/app_frame.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
-import '../../ui/perms.dart';
+import '../../ui/web_controls.dart' show FilterButton;
 import '../../ui/widgets.dart';
 import 'crm_common.dart';
 import 'crm_inquiry_detail.dart';
@@ -16,7 +16,10 @@ String _scopeLabel(Object? v) => v == 'international' ? 'International' : 'Domes
 
 /// CRM › Customer Organizations list (organizations/page.tsx).
 class OrganizationsTab extends StatefulWidget {
-  const OrganizationsTab({super.key});
+  const OrganizationsTab({super.key, this.showTitle = true});
+
+  /// False when pushed inside a SubPage that already shows the title.
+  final bool showTitle;
 
   @override
   State<OrganizationsTab> createState() => _OrganizationsTabState();
@@ -42,7 +45,8 @@ class _OrganizationsTabState extends State<OrganizationsTab> {
   @override
   void initState() {
     super.initState();
-    if (Perm.isAdmin) {
+    // Duplicates report: whoever may edit organizations (the tick decides, no admin-only gate).
+    if (CrmPerm.can('organizations', 'edit')) {
       Api.get('/crm/organizations/duplicates').then((d) {
         if (mounted && d is Map) setState(() => _dupGroups = jsonList(d['groups']));
       }).catchError((_) {});
@@ -89,49 +93,51 @@ class _OrganizationsTabState extends State<OrganizationsTab> {
     _list.currentState?.reload();
   }
 
-  Future<void> _filters() async {
-    final draft = Map<String, String>.from(_f);
-    var sort = _sort;
-    List<String> values(String k) {
-      final s = _all
-          .map((o) => k == 'org_scope' ? (o['org_scope'] == 'international' ? 'international' : 'domestic') : str(o[k]))
-          .where((v) => v.isNotEmpty)
-          .toSet()
-          .toList()
-        ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
-      return s;
+  List<String> _values(String k) {
+    final s = _all
+        .map((o) => k == 'org_scope' ? (o['org_scope'] == 'international' ? 'international' : 'domestic') : str(o[k]))
+        .where((v) => v.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    return s;
+  }
+
+  /// Filter fields (portal FilterMenu) plus the sort order; they apply at once.
+  List<Widget> _filterFields(StateSetter setS) {
+    void apply(VoidCallback change) {
+      change();
+      setS(() {});
+      _refilter();
     }
 
-    final ok = await showFormSheet(
-      context,
-      title: 'Filter',
-      saveLabel: 'Apply',
-      builder: (ctx, setS) => [
-        for (final k in _filterLabels.keys)
-          AppSelect<String>(
-            label: _filterLabels[k]!,
-            value: draft[k]!.isEmpty ? null : draft[k],
-            options: opts(values(k), label: k == 'org_scope' ? _scopeLabel : null),
-            onChanged: (o) => setS(() => draft[k] = o?.value ?? ''),
-          ),
+    return [
+      for (final k in _filterLabels.keys)
         AppSelect<String>(
-          label: 'Sort',
-          value: sort,
-          clearable: false,
-          options: const [
-            Option('created_desc', 'Created Date (New)'),
-            Option('created_asc', 'Created Date (Old)'),
-            Option('name_asc', 'Name (A–Z)'),
-            Option('name_desc', 'Name (Z–A)'),
-          ],
-          onChanged: (o) => setS(() => sort = o?.value ?? sort),
+          label: _filterLabels[k]!,
+          value: _f[k]!.isEmpty ? null : _f[k],
+          options: opts(_values(k), label: k == 'org_scope' ? _scopeLabel : null),
+          onChanged: (o) => apply(() => _f[k] = o?.value ?? ''),
         ),
-      ],
-      onSave: () async {},
-    );
-    if (!ok) return;
-    _f.addAll(draft);
-    _sort = sort;
+      AppSelect<String>(
+        label: 'Sort',
+        value: _sort,
+        clearable: false,
+        options: const [
+          Option('created_desc', 'Created Date (New)'),
+          Option('created_asc', 'Created Date (Old)'),
+          Option('name_asc', 'Name (A–Z)'),
+          Option('name_desc', 'Name (Z–A)'),
+        ],
+        onChanged: (o) => apply(() => _sort = o?.value ?? _sort),
+      ),
+    ];
+  }
+
+  void _clearAll() {
+    for (final k in _f.keys) {
+      _f[k] = '';
+    }
     _refilter();
   }
 
@@ -147,80 +153,89 @@ class _OrganizationsTabState extends State<OrganizationsTab> {
 
   @override
   Widget build(BuildContext context) {
+    final wide = !webNarrow(context);
     final base = _all.where((o) => _ok(o, skipScope: true)).toList();
     final dom = base.where((o) => o['org_scope'] != 'international').length;
     final filtersOn = _f.entries.any((e) => e.key != 'org_scope' && e.value.isNotEmpty);
     final header = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      SizedBox(
-        height: 44,
-        child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 16), children: [
-          CountChip('Organizations', base.length, color: const Color(0xFF3B82F6), selected: _f['org_scope']!.isEmpty, onTap: () {
+      listHeader(
+        'Customer Organizations',
+        showTitle: widget.showTitle,
+        chips: [
+          CountChip('Organizations', base.length, rightGap: 0, color: const Color(0xFF3B82F6), selected: _f['org_scope']!.isEmpty, onTap: () {
             _f['org_scope'] = '';
             _refilter();
           }),
-          CountChip('Domestic', dom, color: const Color(0xFF16A34A), selected: _f['org_scope'] == 'domestic', onTap: () {
+          CountChip('Domestic', dom, rightGap: 0, color: const Color(0xFF16A34A), selected: _f['org_scope'] == 'domestic', onTap: () {
             _f['org_scope'] = _f['org_scope'] == 'domestic' ? '' : 'domestic';
             _refilter();
           }),
-          CountChip('International', base.length - dom, color: const Color(0xFFEA580C), selected: _f['org_scope'] == 'international', onTap: () {
+          CountChip('International', base.length - dom,
+              rightGap: 0, color: const Color(0xFFEA580C), selected: _f['org_scope'] == 'international', onTap: () {
             _f['org_scope'] = _f['org_scope'] == 'international' ? '' : 'international';
             _refilter();
           }),
-        ]),
+        ],
+        actions: [
+          if (CrmPerm.can('organizations', 'create')) HeaderButton('+ Add Customer Organization', onPressed: _create),
+        ],
       ),
-      if (Perm.isAdmin && _dupGroups.isNotEmpty)
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-          child: InkWell(
-            onTap: () => openScreen(context, _DuplicatesScreen(groups: _dupGroups, onOpen: _openOrg)),
-            child: InfoBox.warn('⚠ ${_dupGroups.length} duplicate customer organization ${_dupGroups.length == 1 ? 'name' : 'names'} found — review'),
-          ),
-        ),
       Padding(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-        child: Row(children: [
-          Expanded(
-              child: Text('${_visible().length} records${filtersOn ? ' · filtered' : ''}', style: const TextStyle(color: Brand.muted, fontSize: 13))),
-          if (filtersOn || _f['org_scope']!.isNotEmpty)
-            TextButton(
-                onPressed: () {
-                  for (final k in _f.keys) {
-                    _f[k] = '';
-                  }
-                  _refilter();
-                },
-                child: const Text('Clear')),
-          OutlinedButton.icon(onPressed: _filters, icon: const Icon(Icons.filter_list_rounded, size: 18), label: const Text('Filter')),
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          FilterButton(
+            active: _f.values.where((v) => v.isNotEmpty).length,
+            onClear: _clearAll,
+            builder: (ctx, setS) => _filterFields(setS),
+          ),
+          if (filtersOn || _f['org_scope']!.isNotEmpty) WebButton('Clear', small: true, kind: WebButtonKind.ghost, onPressed: _clearAll),
+          // Portal: small red button under the toolbar.
+          if (CrmPerm.can('organizations', 'edit') && _dupGroups.isNotEmpty)
+            WebButton(
+              '${_dupGroups.length} duplicate customer organization ${_dupGroups.length == 1 ? 'name' : 'names'} found — review',
+              small: true,
+              kind: WebButtonKind.danger,
+              onPressed: () => openScreen(context, _DuplicatesScreen(groups: _dupGroups, onOpen: _openOrg)),
+            ),
+          countLine('${_visible().length} records${filtersOn ? ' · filtered' : ''}'),
         ]),
       ),
     ]);
-    return Scaffold(
-      backgroundColor: Brand.background,
-      floatingActionButton: CrmPerm.can('organizations', 'create') ? CreateFab(label: 'Add Customer Organization', onPressed: _create) : null,
-      body: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        const PageHeader('Customer Organizations'),
-        Expanded(
-          child: ApiListView(
-            key: _list,
-            searchHint: 'Search name, type, zone, city, state...',
-            header: header,
-            emptyText: 'No customer organizations found.',
-            load: _load,
-            itemBuilder: (ctx, o, reload) => RecordCard(
-              code: str(o['org_code']).isEmpty ? '—' : str(o['org_code']),
-              title: str(o['name']),
-              subtitle: joinNonEmpty([o['org_type'], o['railway_zone']], ' · '),
-              trailing: Padding(padding: const EdgeInsets.only(left: 8), child: pill(_scopeLabel(o['org_scope']), Brand.muted)),
-              meta: [
-                ('City', txt(o['city'])),
-                ('Created Date', fmtDate(o['created_at'])),
-                ('Created By', txt(o['created_by_name'])),
-              ],
-              onTap: () => _openOrg(asInt(o['id'])!),
-            ),
-          ),
-        ),
-      ]),
+    return ApiListView(
+      key: _list,
+      searchHint: 'Search name, type, zone, city, state...',
+      header: header,
+      emptyText: 'No customer organizations found.',
+      load: _load,
+      // Wide windows: the portal table (organizations/page.tsx).
+      columns: wide
+          ? [
+              WebColumn<Json>('Name', cell: (o) => Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                    Text(str(o['name']), style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Brand.heading)),
+                    if (str(o['org_code']).isNotEmpty)
+                      Text(str(o['org_code']), style: const TextStyle(fontSize: 12, color: Brand.muted)),
+                  ]), flex: 2, minWidth: 220, sortKey: 'name'),
+              WebColumn<Json>('Scope', cell: (o) => _scopeLabel(o['org_scope']), width: 120),
+              WebColumn<Json>('Type', cell: (o) => o['org_type'], minWidth: 140),
+              WebColumn<Json>('Railway Zone', cell: (o) => o['railway_zone'], minWidth: 150),
+              WebColumn<Json>('City', cell: (o) => o['city'], minWidth: 120),
+              WebColumn<Json>('Created Date', cell: (o) => fmtDate(o['created_at']), width: 130, sortKey: 'created_at'),
+              WebColumn<Json>('Created By', cell: (o) => o['created_by_name'], minWidth: 140),
+            ]
+          : null,
+      onRowTap: (o, _) => _openOrg(asInt(o['id'])!),
+      itemBuilder: (ctx, o, reload) => RecordCard(
+        code: str(o['org_code']).isEmpty ? null : str(o['org_code']),
+        title: str(o['name']),
+        subtitle: joinNonEmpty([o['org_type'], o['railway_zone']], ' · '),
+        trailing: Padding(padding: const EdgeInsets.only(left: 8), child: pill(_scopeLabel(o['org_scope']), Brand.muted)),
+        meta: [
+          if (str(o['city']).isNotEmpty) ('City', str(o['city'])),
+          ('Created Date', fmtDate(o['created_at'])),
+          if (str(o['created_by_name']).isNotEmpty) ('Created By', str(o['created_by_name'])),
+        ],
+        onTap: () => _openOrg(asInt(o['id'])!),
+      ),
     );
   }
 }
@@ -233,19 +248,20 @@ class _DuplicatesScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SubPage(
         title: 'Duplicate Customer Organizations',
-        body: ListView(padding: const EdgeInsets.only(top: 12, bottom: 24), children: [
+        body: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
           const Note(
               "These customer organizations share the same name. Nothing has been changed automatically — review each group and merge/delete manually via each customer organization's detail page once you've confirmed which one to keep.",
-              padding: EdgeInsets.fromLTRB(16, 0, 16, 12)),
+              padding: EdgeInsets.only(bottom: 12)),
           for (final g in groups)
             DetailSection(str(g['name']), children: [
               for (final o in jsonList(g['organizations']))
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text('#${o['id']} · ${str(o['org_code']).isEmpty ? 'no code' : o['org_code']} · ${txt(o['city'])}, ${txt(o['state'])}'
-                      '${str(o['gst_number']).isEmpty ? '' : ' · GST ${o['gst_number']}'}'),
-                  subtitle: Text('${o['inquiry_count'] ?? 0} inquiries · ${o['tender_count'] ?? 0} tenders'),
-                  trailing: const Icon(Icons.chevron_right_rounded),
+                ListRow(
+                  title: joinNonEmpty([
+                    str(o['org_code']).isEmpty ? 'No code yet' : o['org_code'],
+                    joinNonEmpty([o['city'], o['state']]),
+                    if (str(o['gst_number']).isNotEmpty) 'GST ${o['gst_number']}',
+                  ], ' · '),
+                  sub: '${o['inquiry_count'] ?? 0} inquiries · ${o['tender_count'] ?? 0} tenders',
                   onTap: () {
                     Navigator.pop(context);
                     onOpen(asInt(o['id'])!);
@@ -321,7 +337,8 @@ class _OrganizationScreenState extends State<OrganizationScreen> {
     _load();
   }
 
-  bool get _ownerOrAdmin => CrmPerm.ownerOrAdmin(_org?['created_by_id']);
+  // Organizations › Edit tick AND the organization inside the role's CRM Edit scope (server: can_change).
+  bool get _ownerOrAdmin => CrmPerm.changeable(_org);
   bool get _canModify => _ownerOrAdmin && CrmPerm.can('organizations', 'edit');
 
   List<String> get _tabs => [
@@ -362,38 +379,35 @@ class _OrganizationScreenState extends State<OrganizationScreen> {
     }
     final tabs = _tabs;
     if (!tabs.contains(_tab)) _tab = 'Overview';
-    String tabLabel(String t) => switch (t) {
-          'Contacts' => 'Contacts ${jsonList(o['contacts']).length}',
-          'Inquiries' => 'Inquiries ${o['inquiry_count'] ?? _inquiries.length}',
-          'Tenders' => 'Tenders ${o['tender_count'] ?? _tenders.length}',
-          _ => t,
+    int? tabCount(String t) => switch (t) {
+          'Contacts' => jsonList(o['contacts']).length,
+          'Inquiries' => asInt(o['inquiry_count']) ?? _inquiries.length,
+          'Tenders' => asInt(o['tender_count']) ?? _tenders.length,
+          _ => null,
         };
+    // Portal order in the header row: Edit, Delete, then Back (SubPage).
     final buttons = <Widget>[
-      if (CrmPerm.canDelete('organizations', o['created_by_id'])) dangerBtn('Delete', _delete),
       if (_canModify)
-        primaryBtn('Edit', () async {
+        HeaderButton('Edit', primary: false, onPressed: () async {
           if (await showOrganizationForm(context, initial: o) != null) _changed();
         }),
+      if (CrmPerm.canDelete('organizations', o['created_by_id'])) HeaderButton('Delete', primary: false, danger: true, onPressed: _delete),
     ];
     return SubPage(
       title: str(o['name']),
+      actions: buttons,
       body: RefreshIndicator(
         onRefresh: _load,
-        child: ListView(padding: const EdgeInsets.only(bottom: 96), children: [
+        child: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Caps('${str(o['org_type']).isEmpty ? 'Customer Organization' : str(o['org_type'])}${str(o['org_code']).isEmpty ? '' : ' · ${o['org_code']}'}'),
-              const SizedBox(height: 2),
-              Text(str(o['name']), style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: Brand.heading)),
-            ]),
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Caps('${str(o['org_type']).isEmpty ? 'Customer Organization' : str(o['org_type'])}${str(o['org_code']).isEmpty ? '' : ' · ${o['org_code']}'}'),
           ),
-          SubTabs(tabs: tabs.map(tabLabel).toList(), index: tabs.indexOf(_tab), onChanged: (i) => setState(() => _tab = tabs[i])),
-          const SizedBox(height: 8),
+          SubTabs(
+              tabs: tabs, counts: tabs.map(tabCount).toList(), index: tabs.indexOf(_tab), onChanged: (i) => setState(() => _tab = tabs[i])),
           ..._body(o),
         ]),
       ),
-      bottom: buttons.isEmpty ? null : actionBar(buttons),
     );
   }
 
@@ -404,7 +418,18 @@ class _OrganizationScreenState extends State<OrganizationScreen> {
       case 'Inquiries':
         return [
           if (CrmPerm.can('inquiries_tenders', 'create')) tabButtons([primaryBtn('+ Add Inquiry', () => _addRecord(CrmKind.inquiry))]),
-          if (_inquiries.isEmpty) const EmptyView('No inquiries for this customer organization yet.'),
+          ?wideTable(context, _inquiries, [
+            WebColumn<Json>('ID', cell: (i) => i['universal_id'], width: 150, link: true),
+            WebColumn<Json>('Product', cell: (i) => str(i['product']).isEmpty ? 'Not provided' : str(i['product']), flex: 2, minWidth: 180),
+            WebColumn<Json>('Contact Person',
+                cell: (i) => jsonList(o['contacts']).where((c) => c['id'] == i['org_contact_id']).firstOrNull?['name'], minWidth: 150),
+            WebColumn<Json>('Status', cell: (i) => pill(i['status'], CrmLists.inquiryColor(i['status'])), minWidth: 170),
+            WebColumn<Json>('Priority', cell: (i) => CrmLists.normalizePriority(i['priority']) == 'urgent' ? 'Urgent' : 'Standard', width: 110),
+            WebColumn<Json>('Follow-up', cell: (i) => fmtDate(i['next_followup_date']), width: 120),
+          ], onRowTap: (i) => openCrmRecord(context, CrmKind.inquiry, asInt(i['id'])!, onChanged: _changed),
+              emptyText: 'No inquiries for this customer organization yet.'),
+          if (webNarrow(context) && _inquiries.isEmpty) const EmptyView('No inquiries for this customer organization yet.'),
+          if (webNarrow(context))
           for (final i in _inquiries)
             RecordCard(
               code: str(i['universal_id']),
@@ -421,11 +446,23 @@ class _OrganizationScreenState extends State<OrganizationScreen> {
       case 'Tenders':
         return [
           if (CrmPerm.can('inquiries_tenders', 'create')) tabButtons([primaryBtn('+ Add Tender', () => _addRecord(CrmKind.tender))]),
-          if (_tenders.isEmpty) const EmptyView('No tenders for this customer organization yet.'),
+          ?wideTable(context, _tenders, [
+            WebColumn<Json>('ID', cell: (t) => t['universal_id'], width: 150, link: true),
+            WebColumn<Json>('Tender', cell: (t) => joinNonEmpty([t['tender_name'], t['tender_number']], ' · '), flex: 2, minWidth: 200),
+            WebColumn<Json>('Status', cell: (t) => pill(t['status'], CrmLists.tenderColor(t['status'])), minWidth: 170),
+            WebColumn<Json>('Stage', cell: (t) => t['current_stage'], minWidth: 150),
+            WebColumn<Json>('Submission', cell: (t) => fmtDate(t['submission_date']), width: 120),
+            if (CrmPerm.it('prices', 'view'))
+              WebColumn<Json>('Value',
+                  cell: (t) => t['tender_value'] == null ? null : '${str(t['currency'])} ${fmtNumber(t['tender_value'])}', numeric: true, width: 140),
+          ], onRowTap: (t) => openCrmRecord(context, CrmKind.tender, asInt(t['id'])!, onChanged: _changed),
+              emptyText: 'No tenders for this customer organization yet.'),
+          if (webNarrow(context) && _tenders.isEmpty) const EmptyView('No tenders for this customer organization yet.'),
+          if (webNarrow(context))
           for (final t in _tenders)
             RecordCard(
               code: str(t['universal_id']),
-              title: str(t['tender_name']).isEmpty ? (str(t['tender_number']).isEmpty ? '—' : str(t['tender_number'])) : str(t['tender_name']),
+              title: str(t['tender_name']).isEmpty ? (str(t['tender_number']).isEmpty ? 'Tender' : str(t['tender_number'])) : str(t['tender_name']),
               subtitle: str(t['tender_number']),
               trailing: Padding(padding: const EdgeInsets.only(left: 8), child: pill(t['status'], CrmLists.tenderColor(t['status']))),
               meta: [
@@ -438,7 +475,14 @@ class _OrganizationScreenState extends State<OrganizationScreen> {
         ];
       case 'Audit Trail':
         return [
-          if (_audit.isEmpty) const EmptyView('No audit history yet.'),
+          ?wideTable(context, _audit, [
+            WebColumn<Json>('Action', cell: (a) => StatusBadge(a['action']), width: 140),
+            WebColumn<Json>('Summary', cell: (a) => str(a['summary']).isEmpty ? humanize(a['action']) : str(a['summary']), flex: 3, minWidth: 240),
+            WebColumn<Json>('By', cell: (a) => a['performed_by'], minWidth: 140),
+            WebColumn<Json>('When', cell: (a) => fmtDateTime(a['performed_at']), width: 160),
+          ], emptyText: 'No audit history yet.'),
+          if (webNarrow(context) && _audit.isEmpty) const EmptyView('No audit history yet.'),
+          if (webNarrow(context))
           for (final a in _audit)
             RecordCard(
               title: str(a['summary']).isEmpty ? humanize(a['action']) : str(a['summary']),
@@ -450,26 +494,24 @@ class _OrganizationScreenState extends State<OrganizationScreen> {
     final intl = o['org_scope'] == 'international';
     final railway = CrmLists.hasRailwayFields(str(o['org_type'])) || str(o['railway_zone']).isNotEmpty || str(o['division_workshop']).isNotEmpty;
     Widget r(String l, Object? v) => row(l, v, empty: 'Not added');
+    // Portal Overview: ONE white card, meta line on top, divided groups.
     return [
-      DetailSection(str(o['name']), children: [
+      DetailSection('', children: [
         Note(joinNonEmpty([
-          'Code: ${str(o['org_code']).isEmpty ? '—' : o['org_code']}',
+          if (str(o['org_code']).isNotEmpty) 'Code: ${o['org_code']}',
           if (o['created_at'] != null) 'Added ${fmtDate(o['created_at'])}${str(o['created_by_name']).isEmpty ? '' : ' by ${o['created_by_name']}'}',
-        ], ' · ')),
-      ]),
-      DetailSection('Customer Organization Details', children: [
+        ], ' · '), padding: const EdgeInsets.only(bottom: 14)),
+        detailGroup('Customer Organization Details', first: true),
         r('Scope', _scopeLabel(o['org_scope'])),
         r('Type', o['org_type']),
         if (railway) r('Railway zone', o['railway_zone']),
         if (railway) r('Division / Workshop', o['division_workshop']),
-      ]),
-      DetailSection('Address', children: [
+        detailGroup('Address'),
         r('Address', o['address']),
         r('City / State', joinNonEmpty([o['city'], o['state']])),
         r(intl ? 'ZIP / Postal code' : 'PIN code', o['pin_code']),
         r('Country', o['country']),
-      ]),
-      DetailSection('Contact & Registration', children: [
+        detailGroup('Contact & Registration'),
         r('Official phone', joinNonEmpty([o['official_phone'], ...strList(o['additional_phones'])])),
         r('Official email', joinNonEmpty([o['official_email'], ...strList(o['additional_emails'])])),
         r('Website', o['website']),
@@ -918,8 +960,9 @@ Future<Json?> showOrganizationForm(BuildContext context, {Json? initial}) async 
           }
         }
         if (failed.isNotEmpty && context.mounted) {
-          showSnack(context, 'Customer Organization "${str(saved?['name'])}" was saved, but these contacts were not: ${failed.join('; ')}. Add them on the Contacts tab.',
-              error: true);
+          showMessage(context, 'Some contacts were not saved',
+              'Customer Organization "${str(saved?['name'])}" was saved, but these contacts were not: ${failed.join('; ')}. Add them on the Contacts tab.',
+              danger: true);
         }
       }
     },

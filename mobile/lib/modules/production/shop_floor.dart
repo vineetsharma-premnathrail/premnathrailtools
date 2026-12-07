@@ -4,6 +4,7 @@ import '../../api/api.dart';
 import '../../theme.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
+import '../../ui/web_kit.dart' show AutoGrid, RefreshButton;
 import '../../ui/widgets.dart';
 import 'prod_common.dart';
 import 'work_orders.dart';
@@ -75,11 +76,13 @@ class _ShopFloorTabState extends State<ShopFloorTab> {
           const PageHeader('Shop Floor',
               subtitle: 'Open operations on released work orders — running first, then by priority and due date.'),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: Row(children: [
-              Expanded(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.end, children: [
+              SizedBox(
+                width: 300,
                 child: AppSelect<int>(
-                  label: 'All workstations',
+                  label: 'Workstation',
+                  hint: 'All workstations',
                   value: _ws.id,
                   valueLabel: _ws.label,
                   loadOptions: _workstations.search,
@@ -89,11 +92,10 @@ class _ShopFloorTabState extends State<ShopFloorTab> {
                   },
                 ),
               ),
-              const SizedBox(width: 8),
-              IconButton.outlined(tooltip: 'Refresh', onPressed: _loading ? null : _load, icon: const Icon(Icons.refresh_rounded)),
+              RefreshButton(onRefresh: _load),
             ]),
           ),
-          if (_error != null) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: ErrorBanner(ApiClient.describe(_error!))),
+          if (_error != null) Padding(padding: const EdgeInsets.only(bottom: 12), child: ErrorBanner(ApiClient.describe(_error!))),
           if (_loading)
             const LoadingView()
           else if (_queue.isEmpty)
@@ -101,7 +103,7 @@ class _ShopFloorTabState extends State<ShopFloorTab> {
           else
             for (final e in groups.entries) ...[
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+                padding: const EdgeInsets.only(top: 10, bottom: 8),
                 child: Text.rich(TextSpan(children: [
                   TextSpan(text: e.key, style: const TextStyle(fontWeight: FontWeight.w700, color: Brand.heading)),
                   TextSpan(
@@ -110,7 +112,9 @@ class _ShopFloorTabState extends State<ShopFloorTab> {
                       style: const TextStyle(color: Brand.muted)),
                 ])),
               ),
-              for (final q in e.value) _card(q),
+              // Operation cards side by side on a wide window.
+              AutoGrid(minWidth: (_) => 340, children: [for (final q in e.value) _card(q)]),
+              const SizedBox(height: 10),
             ],
         ],
       ),
@@ -128,8 +132,9 @@ class _ShopFloorTabState extends State<ShopFloorTab> {
     final woId = idOf(q['work_order_id'])!;
     final opId = idOf(q['operation_id'])!;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+      padding: EdgeInsets.zero,
       child: Card(
+        margin: EdgeInsets.zero,
         clipBehavior: Clip.antiAlias,
         child: Container(
           decoration: BoxDecoration(border: Border(left: BorderSide(color: pc, width: 4))),

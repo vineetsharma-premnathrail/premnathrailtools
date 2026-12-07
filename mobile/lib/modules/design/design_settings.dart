@@ -186,15 +186,15 @@ class _DesignSettingsScreenState extends State<DesignSettingsScreen> {
     final heads = team.where((t) => str(t['role']) == 'head').map((t) => str(t['name'])).where((n) => n.isNotEmpty).join(' or ');
     return ListView(padding: const EdgeInsets.only(top: 12, bottom: 32), children: [
       Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-        child: Row(children: [
+        padding: const EdgeInsets.only(top: 0, bottom: 12),
+        child: Wrap(spacing: 4, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
           const Text('Your role: ', style: TextStyle(color: Brand.muted)),
           StatusBadge(labelOf(teamRoleLabels, s['my_role']), color: _roleColors[str(s['my_role'])]),
         ]),
       ),
       if (!canEdit)
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+          padding: const EdgeInsets.only(top: 0, bottom: 12),
           child: InfoNote(
               'Read-only — only the Design head or an admin can change these settings. Ask ${heads.isEmpty ? 'the Design head' : heads} if something needs to change.',
               color: const Color(0xFF92400E)),
@@ -209,9 +209,7 @@ class _DesignSettingsScreenState extends State<DesignSettingsScreen> {
             style: TextStyle(fontSize: 12.5, color: Brand.muted)),
         if (team.isEmpty) const Text('No team set up — role checks are off.', style: TextStyle(fontSize: 13, color: Brand.muted)),
         for (final t in team)
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            dense: true,
+          LinkRow(
             title: Text(str(t['name']).isEmpty ? 'User #${t['user_id']}' : str(t['name'])),
             subtitle: Text([str(t['email']), if (t['has_design_app'] == false) 'does not hold the Design app'].where((x) => x.isNotEmpty).join(' · ')),
             trailing: StatusBadge(labelOf(teamRoleLabels, t['role']), color: _roleColors[str(t['role'])]),
@@ -277,7 +275,7 @@ class _DesignSettingsScreenState extends State<DesignSettingsScreen> {
       ]),
       if (s['updated_at'] != null)
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
+          padding: EdgeInsets.zero,
           child: Text('Last changed by ${txt(s['updated_by_name'])} · ${fmtDateTime(s['updated_at'])}', style: const TextStyle(fontSize: 12, color: Brand.muted)),
         ),
     ]);

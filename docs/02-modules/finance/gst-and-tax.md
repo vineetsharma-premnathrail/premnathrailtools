@@ -6,9 +6,9 @@ status: Draft
 version: 1.0
 owner: Vineet Sharma (Project Lead)
 audience: Finance users, tax and compliance staff, administrators, developers
-last_verified: 2026-11-28
+last_verified: 2026-12-07
 review_cycle: Monthly
-source_commit: ff742397 plus uncommitted working-tree changes
+source_commit: 3cdd5ead plus uncommitted working-tree changes
 sources: backend/app/modules/accounts/routes/gst.py, backend/app/modules/accounts/services/gst.py, backend/app/modules/accounts/services/gst_returns.py, backend/app/modules/accounts/models/tax_line.py, backend/app/modules/accounts/models/settings.py, backend/app/modules/accounts/models/ar_transaction.py, backend/app/modules/accounts/models/party_note.py, backend/app/modules/accounts/service.py, backend/app/modules/accounts/services/notes.py, backend/app/modules/accounts/routes/account_setup.py, backend/app/core/features/accounts_b.py, backend/app/core/permission_registry.py, frontend/src/app/dashboard/finance/gst/page.tsx
 ---
 
@@ -220,7 +220,7 @@ The ITC Set-off screen shows: a "Return period (month)" field, "Refresh", and a 
 
 ## 9. Routes
 
-All under `/api/v1/accounts/gst`; the generated list is [Finance API](../../03-reference/api/accounts.md) (`backend/app/main.py:825`, `backend/app/modules/accounts/routes/gst.py:11`).
+All under `/api/v1/accounts/gst`; the generated list is [Finance API](../../03-reference/api/accounts.md) (`backend/app/main.py:835`, `backend/app/modules/accounts/routes/gst.py:11`).
 
 | Method and path | Permission | Purpose | Source |
 |---|---|---|---|

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io' show Platform;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -9,6 +10,7 @@ import '../../ui/files.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/perms.dart';
+import '../../ui/web_controls.dart' show FilterButton;
 import '../../ui/widgets.dart';
 
 /// Shared bits of the R&D module (portal: frontend/src/components/rnd/*).
@@ -69,15 +71,9 @@ class Pill extends StatelessWidget {
   final String label;
   final Color color;
 
+  // The shared tinted pill: readable text colour on the tint, one line, never clipped.
   @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-    decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(20)),
-    child: Text(
-      label,
-      style: TextStyle(color: color, fontSize: 11.5, fontWeight: FontWeight.w600),
-    ),
-  );
+  Widget build(BuildContext context) => TintPill(label, color);
 }
 
 /// Tinted note box (hints, warnings, "accept first" notes).
@@ -104,6 +100,13 @@ class NoteBox extends StatelessWidget {
     ),
     child: Text(text, style: TextStyle(fontSize: 13, color: Color.lerp(color, Colors.black, 0.35))),
   );
+}
+
+/// [NoteBox] flush with the page edge (the shell already pads the page):
+/// only a 12 px gap underneath. Used by every R&D screen except the
+/// Engineering Tools pages, which keep [NoteBox] untouched.
+class RndNote extends NoteBox {
+  const RndNote(super.text, {super.key, super.color, super.margin = const EdgeInsets.only(bottom: 12)});
 }
 
 /// Progress bar + percent (portal: ProgressCell / Bar).
@@ -142,7 +145,8 @@ class ProgressLine extends StatelessWidget {
   }
 }
 
-/// Record sub-tabs inside a detail screen (portal: the pill tab bar).
+/// Record sub-tabs inside a detail screen (portal: underlined text tabs,
+/// orange active tab).
 class SubTabs extends StatelessWidget {
   const SubTabs({super.key, required this.tabs, required this.current, required this.onTap});
   final List<String> tabs;
@@ -150,42 +154,52 @@ class SubTabs extends StatelessWidget {
   final ValueChanged<String> onTap;
 
   @override
-  Widget build(BuildContext context) {
-    return Container(
-      color: Colors.white,
-      height: 48,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        itemCount: tabs.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 6),
-        itemBuilder: (ctx, i) {
-          final on = tabs[i] == current;
-          return Material(
-            color: on ? Brand.primarySoft : Brand.background,
-            borderRadius: BorderRadius.circular(999),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(999),
-              onTap: () => onTap(tabs[i]),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                child: Center(
-                  child: Text(
-                    tabs[i],
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: on ? Brand.primaryActive : const Color(0xFF78716C),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          );
-        },
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: UnderlineTabs.labels(tabs, index: tabs.indexOf(current).clamp(0, tabs.length - 1), onChanged: (i) => onTap(tabs[i])),
+  );
+}
+
+/// Count chips / tab pills of a list header: they wrap onto more lines
+/// (every chip visible on a wide window), flush with the page edge.
+class ChipBar extends StatelessWidget {
+  const ChipBar({super.key, required this.children});
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 10),
+    // spacing 0: CountChip carries its own 8 px right gap.
+    child: ChipWrap(spacing: 0, children: children),
+  );
+}
+
+/// A titled, divided group inside one white DetailSection (portal DetailCard
+/// groups): hairline above every group but the first, 11.5 / 700 caps title.
+Widget detailGroup(String title, {bool first = false}) => Padding(
+  padding: EdgeInsets.only(top: first ? 0 : 14, bottom: 4),
+  child: Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      if (!first) const Divider(height: 1, color: Color(0xFFE2E8F0)),
+      if (!first) const SizedBox(height: 14),
+      Text(
+        title.toUpperCase(),
+        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, letterSpacing: .58, color: Brand.muted),
       ),
-    );
-  }
+    ],
+  ),
+);
+
+/// Label → value row of an R&D detail card: the portal DetailRow
+/// ([FieldRow], 190 px label column; label above the value on a phone).
+class KeyRow extends StatelessWidget {
+  const KeyRow(this.label, this.value, {super.key});
+  final String label;
+  final Object? value;
+
+  @override
+  Widget build(BuildContext context) => FieldRow(label, value);
 }
 
 /// Horizontal chip row (count chips / filters) with the list's padding.
@@ -323,7 +337,7 @@ class FilesField extends StatelessWidget {
       final picked = await Files.pickFiles();
       if (picked.isNotEmpty) onChanged([...files, ...picked]);
     } catch (e) {
-      if (context.mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (context.mounted) showMessage(context, 'Could not add the file', ApiClient.describe(e), danger: true);
     }
   }
 
@@ -367,18 +381,16 @@ class FilesField extends StatelessWidget {
           ),
         Wrap(
           spacing: 8,
+          runSpacing: 8,
           children: [
-            OutlinedButton.icon(
+            WebButton(
+              single ? (files.isEmpty ? 'Choose file' : 'Replace file') : (Platform.isWindows ? 'Choose files' : 'Add files'),
+              icon: Icons.attach_file_rounded,
               onPressed: () => _add(context),
-              icon: const Icon(Icons.attach_file_rounded, size: 18),
-              label: Text(single ? (files.isEmpty ? 'Choose file' : 'Replace file') : 'Add files'),
             ),
-            if (extensions == null)
-              OutlinedButton.icon(
-                onPressed: () => _add(context, photo: true),
-                icon: const Icon(Icons.photo_camera_outlined, size: 18),
-                label: const Text('Take photo'),
-              ),
+            // No camera on Windows.
+            if (extensions == null && !Platform.isWindows)
+              WebButton('Take photo', icon: Icons.photo_camera_outlined, onPressed: () => _add(context, photo: true)),
           ],
         ),
         if (hint != null) ...[const SizedBox(height: 4), Text(hint!, style: const TextStyle(fontSize: 12, color: Brand.muted))],
@@ -440,11 +452,11 @@ class _ChecklistEditorState extends State<ChecklistEditor> {
                 ),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: TextFormField(
+                  child: AppTextField(
                     key: ValueKey('step-${steps[i]['id'] ?? i}-${steps.length}'),
+                    label: 'Checklist item ${i + 1}',
                     initialValue: str(steps[i], 'text') ?? '',
                     maxLength: 300,
-                    decoration: fieldDecoration('Checklist item ${i + 1}').copyWith(counterText: ''),
                     onChanged: (v) {
                       final next = [...steps];
                       next[i] = {...next[i], 'text': v};
@@ -461,17 +473,19 @@ class _ChecklistEditorState extends State<ChecklistEditor> {
             ),
           ),
         Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
           children: [
             Expanded(
-              child: TextField(
+              child: AppTextField(
+                label: 'Add a step',
+                hint: 'e.g. GA drawing issued',
                 controller: _draft,
                 maxLength: 300,
                 onSubmitted: (_) => _add(),
-                decoration: fieldDecoration('Add a step', hint: 'e.g. GA drawing issued').copyWith(counterText: ''),
               ),
             ),
             const SizedBox(width: 8),
-            IconButton.filledTonal(tooltip: 'Add step', onPressed: _add, icon: const Icon(Icons.add_rounded)),
+            WebButton('Add step', icon: Icons.add_rounded, onPressed: _add),
           ],
         ),
         const SizedBox(height: 4),
@@ -504,9 +518,9 @@ class PeoplePicker extends StatelessWidget {
 
   String _name(int id) {
     for (final u in users) {
-      if (intOf(u['id']) == id) return str(u, 'name') ?? 'User #$id';
+      if (intOf(u['id']) == id) return str(u, 'name') ?? 'Unnamed user';
     }
-    return 'User #$id';
+    return 'A user no longer in the list';
   }
 
   @override
@@ -528,7 +542,7 @@ class PeoplePicker extends StatelessWidget {
             spacing: 6,
             runSpacing: 6,
             children: [
-              for (final id in value) InputChip(label: Text(_name(id)), onDeleted: () => onChanged([...value]..remove(id))),
+              for (final id in value) _PersonChip(_name(id), onRemove: () => onChanged([...value]..remove(id))),
             ],
           ),
           const SizedBox(height: 8),
@@ -544,6 +558,35 @@ class PeoplePicker extends StatelessWidget {
       ],
     );
   }
+}
+
+/// A picked person: white pill with the name and a small × (portal chip).
+class _PersonChip extends StatelessWidget {
+  const _PersonChip(this.name, {required this.onRemove});
+  final String name;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.only(left: 12, right: 4),
+    height: 30,
+    decoration: BoxDecoration(
+      color: Brand.primarySoft,
+      borderRadius: BorderRadius.circular(999),
+      border: Border.all(color: Web.primaryBorder),
+    ),
+    child: Row(mainAxisSize: MainAxisSize.min, children: [
+      Text(name, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Web.orangeInk)),
+      IconButton(
+        tooltip: 'Remove $name',
+        visualDensity: VisualDensity.compact,
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+        icon: const Icon(Icons.close_rounded, size: 14, color: Web.orangeInk),
+        onPressed: onRemove,
+      ),
+    ]),
+  );
 }
 
 /// A plain section title inside a form sheet.
@@ -576,13 +619,69 @@ class Segmented<T> extends StatelessWidget {
   final ValueChanged<T> onChanged;
 
   @override
-  Widget build(BuildContext context) => Wrap(
-    spacing: 6,
-    runSpacing: 6,
-    children: [
-      for (final o in options)
-        ChoiceChip(label: Text(o.label), selected: o.value == value, onSelected: (_) => onChanged(o.value)),
-    ],
+  Widget build(BuildContext context) => SegmentPills(
+    labels: [for (final o in options) o.label],
+    index: options.indexWhere((o) => o.value == value),
+    onChanged: (i) => onChanged(options[i].value),
+  );
+}
+
+/// The list's one Filter button (portal FilterMenu): the shared
+/// [FilterButton] - an anchored popover on wide windows, a sheet on a phone.
+/// [active] = filters set.
+class FilterFunnel extends StatelessWidget {
+  const FilterFunnel({super.key, required this.active, required this.builder, required this.onClear});
+  final int active;
+  final List<Widget> Function(BuildContext context, StateSetter setState) builder;
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) => FilterButton(active: active, builder: builder, onClear: onClear);
+}
+
+/// Funnel button with a one-line summary of the filters set (list header).
+class FilterSummaryRow extends StatelessWidget {
+  const FilterSummaryRow({super.key, required this.funnel, required this.summary});
+  final Widget funnel;
+  final List<String> summary;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 8),
+    child: Row(
+      children: [
+        funnel,
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(
+            summary.isEmpty ? 'No filters — showing everything' : summary.join(' · '),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 12.5, color: summary.isEmpty ? Brand.muted : Brand.body),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+/// Search box with the funnel beside it (list header).
+class SearchWithFilter extends StatelessWidget {
+  const SearchWithFilter({super.key, required this.hint, required this.onChanged, required this.filter});
+  final String hint;
+  final ValueChanged<String> onChanged;
+  final Widget filter;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 8),
+    child: Row(
+      children: [
+        Flexible(child: SearchField(hint: hint, onChanged: onChanged, maxWidth: 520)),
+        const SizedBox(width: 8),
+        filter,
+      ],
+    ),
   );
 }
 

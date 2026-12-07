@@ -1,9 +1,9 @@
 # API reference: crm
 
-> **GENERATED FILE. Do not edit by hand.** Source: FastAPI route table (`app.main.app.routes`). Generated on 2026-11-28 from commit ff742397 plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: FastAPI route table (`app.main.app.routes`). Generated on 2026-12-07 from commit 3cdd5ead plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
-152 operations. **Access** shows the permission guards found on the route (module, tab, action taken from the guard); `login` means any signed-in user; `none declared` means the guard sits inside the handler.
+153 operations. **Access** shows the permission guards found on the route (module, tab, action taken from the guard); `login` means any signed-in user; `none declared` means the guard sits inside the handler.
 
 | Method | Path | Handler | Summary | Access | Request body | Response |
 |---|---|---|---|---|---|---|
@@ -30,6 +30,7 @@
 | DELETE | `/api/v1/crm/documents/{document_id}` | `delete_document` |  | require_app_access(app_name=crm); login |  |  |
 | GET | `/api/v1/crm/documents/{document_id}/content` | `get_document_content` | Raw bytes for in-app viewing (img/pdf tags, or a same-origin download), | login |  |  |
 | GET | `/api/v1/crm/documents/{document_id}/download-url` | `get_document_download_url` | Short-lived direct SharePoint link, for files too large to stream | login |  |  |
+| POST | `/api/v1/crm/documents/{document_id}/share-with-rnd` | `share_document_with_rnd` | One click: give R&D this inquiry / tender file (it appears in R&D › Requirement › Documen… | require_app_access(app_name=crm); login |  | CrmDocumentResponse |
 | GET | `/api/v1/crm/documents/{document_id}/shared-content` | `get_shared_document_content` | Unauthenticated document fetch for recipients with no portal account at | none declared (check the handler body) |  |  |
 | GET | `/api/v1/crm/exports/inquiries-tenders` | `export_inquiries_tenders` | One workbook, an Inquiries sheet and a Tenders sheet. | require_app_access(app_name=crm); login; require_tab_action(module=crm, subtab=inquiries_tenders, action=export) |  |  |
 | GET | `/api/v1/crm/exports/organizations` | `export_organizations` |  | require_app_access(app_name=crm); login; require_tab_action(module=crm, subtab=organizations, action=export) |  |  |

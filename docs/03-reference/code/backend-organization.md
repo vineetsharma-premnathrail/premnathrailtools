@@ -1,6 +1,6 @@
 # Code reference (backend): organization
 
-> **GENERATED FILE. Do not edit by hand.** Source: Python source parsed with `ast` (no code is executed). Generated on 2026-11-28 from commit ff742397 plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: Python source parsed with `ast` (no code is executed). Generated on 2026-12-07 from commit 3cdd5ead plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
 Public classes and functions with the first line of their docstring. Private names (leading `_`) are counted, not listed.
@@ -52,6 +52,10 @@ Central approval engine tables (Organization › Workflows).
 
 - class `CompanyFinancialYear(Base, TimestampMixin)`: 
 
+### `app/modules/organization/models/company_stamp.py`
+
+- class `CompanyStamp(Base)`: The company stamp image (2026-12-02), set in Organization › Info.
+
 ### `app/modules/organization/models/cost_center.py`
 
 - class `CostCenter(Base, TimestampMixin)`: 
@@ -63,6 +67,10 @@ Central approval engine tables (Organization › Workflows).
 ### `app/modules/organization/models/mobile_app_release.py`
 
 - class `MobileAppRelease(Base, TimestampMixin)`: One published version of the private Android app (APK).
+
+### `app/modules/organization/models/partner_signature.py`
+
+- class `PartnerSignature(Base)`: A Partner's signature image (owner, 2026-12-01), set in Organization › Info › Partners.
 
 ### `app/modules/organization/models/profit_center.py`
 
@@ -113,6 +121,16 @@ Approve / Reject from the approval email (2026-10-27).
 - class `PartnersUpdate(BaseModel)`: 
 - `async list_partners(db: Session=Depends(get_db), _user: User=Depends(require_feature_action('organization', '…`: 
 - `async set_partners(payload: PartnersUpdate, background_tasks: BackgroundTasks, db: Session=Depends(get_db), u…`: 
+- class `DirectorLine(BaseModel)`: 
+- class `DirectorHierarchyUpdate(BaseModel)`: 
+- `async set_director_hierarchy(payload: DirectorHierarchyUpdate, db: Session=Depends(get_db), user: User=Depend…`: 
+- `async get_partner_signature(user_id: int, db: Session=Depends(get_db), user: User=Depends(require_feature_act…`: 
+- `async set_partner_signature(user_id: int, file: UploadFile=File(...), db: Session=Depends(get_db), user: User…`: 
+- `async delete_partner_signature(user_id: int, db: Session=Depends(get_db), user: User=Depends(require_feature_…`: 
+- `async get_company_stamp_info(db: Session=Depends(get_db), _user: User=Depends(require_feature_action('organiz…`: {has_stamp, width_px, height_px, original_filename, uploaded_at, uploaded_by_name} - no image.
+- `async get_company_stamp(db: Session=Depends(get_db), _user: User=Depends(require_feature_action('organization…`: The stamp image (PNG, transparent background) for the preview next to 'Upload stamp'. Only whoever …
+- `async set_company_stamp(file: UploadFile=File(...), db: Session=Depends(get_db), user: User=Depends(require_f…`: Upload or replace the company stamp (PNG or JPG up to 2 MB; the white background is made transparen…
+- `async delete_company_stamp(db: Session=Depends(get_db), user: User=Depends(require_feature_action('organizati…`: 
 - `async list_addresses(db: Session=Depends(get_db), _user: User=Depends(require_tab_action('organization', 'inf…`: 
 - `async create_address(payload: CompanyAddressCreate, db: Session=Depends(get_db), _user: User=Depends(require_…`: 
 - `async update_address(address_id: int, payload: CompanyAddressUpdate, db: Session=Depends(get_db), _user: User…`: 
@@ -129,7 +147,7 @@ Approve / Reject from the approval email (2026-10-27).
 - `async upload_document(file: UploadFile=File(...), document_type: str=Form(...), document_name: str=Form(...),…`: 
 - `async get_document_content(document_id: int, db: Session=Depends(get_db), _user: User=Depends(require_feature…`: 
 - `async delete_document(document_id: int, db: Session=Depends(get_db), _user: User=Depends(require_feature_acti…`: 
-- _8 private name(s) not listed_
+- _12 private name(s) not listed_
 
 ### `app/modules/organization/routes/cost_center.py`
 
@@ -225,6 +243,7 @@ Organization › Approval Workflows (definitions) and the central approval
 - `async approval_types(_user: User=Depends(get_current_user))`: Document types that go through approval (labels only) — for delegation pickers.
 - `async approval_inbox(db: Session=Depends(get_db), user: User=Depends(get_current_user))`: 
 - `async my_approval_requests(db: Session=Depends(get_db), user: User=Depends(get_current_user))`: 
+- `async returned_to_me(db: Session=Depends(get_db), user: User=Depends(get_current_user))`: My requests returned for changes and not yet submitted again (dashboard › Needs your action).
 - `async decided_by_me(db: Session=Depends(get_db), user: User=Depends(get_current_user))`: 
 - `async entity_approval_status(entity_type: str, entity_id: int, db: Session=Depends(get_db), user: User=Depend…`: 
 - `async decide_request(request_id: int, payload: DecisionPayload, db: Session=Depends(get_db), user: User=Depen…`: 
@@ -295,6 +314,8 @@ Central approval engine — the one place approvals are routed and decided.
 
 - class `StageDef()`: 
 - class `TransactionType()`: 
+- `return_reason_choices(tt: TransactionType \| None)`: [{"key", "label", "help"}] the approver picks from when returning; [] for a type with no return rea…
+- `return_reason_label(tt: TransactionType \| None, code: str \| None)`: 
 - `register_transaction(tt: TransactionType)`: 
 - `transaction_types()`: 
 - `get_type(key: str)`: 
@@ -314,6 +335,7 @@ Central approval engine — the one place approvals are routed and decided.
 - `cancel_for_entity(db: Session, entity_type: str, entity_id: int, user: User, reason: str \| None=None, *, for…`: Cancel the live request of a record if there is one (the record itself
 - `reassign_pending(db: Session, from_user_id: int, to_user_id: int, actor: User, reason: str='')`: Hand every open approval step of one person to another (HR exit /
 - `reassign_step(db: Session, request_id: int, step_id: int, to_user_id: int, actor: User, reason: str)`: Admin only: hand ONE open step of a pending request to another person
+- `refresh_open_approvers(db: Session, actor: User \| None=None, *, request_ids: list[int] \| None=None, why: st…`: Re-resolve the approvers of every open stage of pending requests. Returns how many requests changed.
 - `can_act_on_entity(db: Session, user: User, entity_type: str, entity_id: int)`: 
 - `step_out(s: ApprovalRequestStep)`: 
 - `request_out(db: Session, req: ApprovalRequest, user: User \| None=None, cache: dict \| None=None)`: 
@@ -321,6 +343,7 @@ Central approval engine — the one place approvals are routed and decided.
 - `inbox(db: Session, user: User)`: Every pending request the user can act on now — as approver, delegate or
 - `is_approver(db: Session, user: User)`: Shows "My Approvals" in the Sidebar (owner, 2026-11-17): only people who
 - `my_requests(db: Session, user: User, limit: int=100)`: 
+- `returned_to_me(db: Session, user: User, days: int=90)`: My requests an approver returned for changes that I have not submitted again (no newer request for …
 - `decided_by_me(db: Session, user: User, limit: int=100)`: 
 - `preview(db: Session, key: str, *, requester: User, context: dict, branch_id: int \| None, draft: dict \| None…`: Who would approve one document. `draft` = the workflow as edited on
 - `newly_named_by(db: Session, key: str, payload: dict, actor: User \| None)`: Stage indexes (0-based) where `actor` names themselves as an approver or
@@ -332,7 +355,7 @@ Central approval engine — the one place approvals are routed and decided.
 - `workflow_history(db: Session, key: str, limit: int=50)`: 
 - `escalate_overdue(db: Session)`: Escalate every pending step past its due time once. Returns how many.
 - `run_escalations()`: 
-- _38 private name(s) not listed_
+- _45 private name(s) not listed_
 
 ### `app/modules/organization/services/approval_mail.py`
 

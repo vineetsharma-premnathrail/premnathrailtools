@@ -49,12 +49,6 @@ class FinPeriodPicker extends StatelessWidget {
   }
 }
 
-String _taxLine(Json r) => [
-      if (toD(r['cgst']) != 0) 'CGST ${inr(r['cgst'])}',
-      if (toD(r['sgst']) != 0) 'SGST ${inr(r['sgst'])}',
-      if (toD(r['igst']) != 0) 'IGST ${inr(r['igst'])}',
-    ].join(' · ');
-
 // ── Registers ────────────────────────────────────────────────────────────────
 
 class _Registers extends StatefulWidget {
@@ -90,7 +84,7 @@ class _RegistersState extends State<_Registers> {
               _to = t;
             })),
         padded(Align(
-            alignment: Alignment.centerRight,
+            alignment: Alignment.centerLeft,
             child: actionBtn('Show', _from == null || _to == null ? null : () => setState(() => _tick++), primary: true))),
         ApiLoader<Json>(
           key: ValueKey('r$_tick'),
@@ -98,33 +92,41 @@ class _RegistersState extends State<_Registers> {
           builder: (ctx, d, _) {
             final rows = listOf(d['rows']);
             final t = asJson(d['totals']);
-            return Column(children: [
-              if (rows.isEmpty) const EmptyView('No posted documents in this date range.'),
-              for (final r in rows)
-                RecordCard(
-                  code: '${_docLabels['${r['doc_type']}'] ?? r['doc_type']} · ${r['doc_number']}',
-                  title: txt(r['party_name']),
-                  subtitle: '${r['gstin'] ?? 'Unregistered'} · POS ${r['place_of_supply'] ?? '—'}${r['reverse_charge'] == true ? ' · RCM' : ''}',
-                  meta: [
-                    ('Date', fmtDate(r['doc_date'])),
-                    ('Taxable', inr(r['taxable'])),
-                    ('Tax', _taxLine(r).isEmpty ? '—' : _taxLine(r)),
-                    ('Total', inr(r['total'])),
-                  ],
-                ),
-              if (rows.isNotEmpty)
-                DetailSection('Total (${rows.length} documents)', children: [
-                  AmountRow('Taxable', inr(t['taxable'])),
-                  AmountRow('CGST', inr(t['cgst'])),
-                  AmountRow('SGST', inr(t['sgst'])),
-                  AmountRow('IGST', inr(t['igst'])),
-                  AmountRow('Total', inr(t['total']), bold: true),
-                ]),
-            ]);
+            final table = [
+              for (final r in rows) {...r, '_k': 'row'},
+              if (rows.isNotEmpty) {...t, '_k': 'total'},
+            ];
+            Object? money(Json r, String k, {bool blank = false}) =>
+                r['_k'] == 'total' ? Text(amt(r[k] ?? 0), style: _bold) : amt(r[k], blankZero: blank);
+            // Portal register table: Doc, No., Date, Party, GSTIN, POS, RCM, Taxable, CGST, SGST, IGST, Total.
+            return WebTable<Json>(
+              rows: table,
+              emptyText: 'No posted documents in this date range.',
+              columns: [
+                WebColumn<Json>('Document',
+                    cell: (r) => r['_k'] == 'total'
+                        ? Text('Total (${rows.length})', style: _bold)
+                        : (_docLabels['${r['doc_type']}'] ?? '${r['doc_type']}'),
+                    width: 120),
+                WebColumn<Json>('No.', cell: (r) => r['_k'] == 'total' ? '' : '${r['doc_number']}', width: 150, link: true),
+                WebColumn<Json>('Date', cell: (r) => r['_k'] == 'total' ? '' : dmy(r['doc_date']), width: 104),
+                WebColumn<Json>('Party', cell: (r) => r['_k'] == 'total' ? '' : r['party_name'], minWidth: 160, flex: 2),
+                WebColumn<Json>('GSTIN', cell: (r) => r['_k'] == 'total' ? '' : (r['gstin'] ?? 'Unregistered'), width: 160),
+                WebColumn<Json>('POS', cell: (r) => r['_k'] == 'total' ? '' : r['place_of_supply'], width: 90),
+                WebColumn<Json>('RCM', cell: (r) => r['_k'] != 'total' && r['reverse_charge'] == true ? 'Yes' : '', width: 70),
+                WebColumn<Json>('Taxable (₹)', cell: (r) => money(r, 'taxable'), numeric: true, width: 130),
+                WebColumn<Json>('CGST', cell: (r) => money(r, 'cgst', blank: true), numeric: true, width: 110),
+                WebColumn<Json>('SGST', cell: (r) => money(r, 'sgst', blank: true), numeric: true, width: 110),
+                WebColumn<Json>('IGST', cell: (r) => money(r, 'igst', blank: true), numeric: true, width: 110),
+                WebColumn<Json>('Total (₹)', cell: (r) => money(r, 'total'), numeric: true, width: 130),
+              ],
+            );
           },
         ),
       ]);
 }
+
+const _bold = TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: Brand.heading, fontFeatures: [FontFeature.tabularFigures()]);
 
 // ── GSTR-1 ───────────────────────────────────────────────────────────────────
 
@@ -144,15 +146,32 @@ class _SectionState extends State<_Section> {
   late bool _open = widget.open;
 
   @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-        child: Card(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            ListTile(
-              title: Text('${widget.title} (${widget.count})', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-              subtitle: Text(widget.subtitle, style: const TextStyle(fontSize: 12)),
-              trailing: Icon(_open ? Icons.expand_less_rounded : Icons.expand_more_rounded),
+  Widget build(BuildContext context) => Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: Web.borderLight),
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            // Portal collapsible section header (title, one-line help, caret).
+            InkWell(
               onTap: () => setState(() => _open = !_open),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                child: Row(children: [
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text('${widget.title} (${widget.count})',
+                          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14, color: Brand.heading)),
+                      const SizedBox(height: 2),
+                      Text(widget.subtitle, style: const TextStyle(fontSize: 12, color: Brand.muted)),
+                    ]),
+                  ),
+                  Icon(_open ? Icons.expand_less_rounded : Icons.expand_more_rounded, color: Brand.muted),
+                ]),
+              ),
             ),
             if (_open)
               Padding(
@@ -162,27 +181,44 @@ class _SectionState extends State<_Section> {
                     : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: widget.children),
               ),
           ]),
-        ),
       );
 }
 
-Widget _docRow(Json r, bool invoice) {
-  final rates = listOf(r['rates']);
-  return Container(
-    padding: const EdgeInsets.symmetric(vertical: 8),
-    decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0x140F172A)))),
-    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text('${invoice ? r['invoice_number'] : r['note_number']} · ${fmtDate(invoice ? r['invoice_date'] : r['note_date'])}',
-          style: const TextStyle(fontWeight: FontWeight.w600)),
-      Text('${r['party_name'] ?? '—'} · ${r['gstin'] ?? '—'}', style: const TextStyle(fontSize: 12, color: Brand.muted)),
-      Text(
-          invoice
-              ? 'POS ${r['place_of_supply']} · RCM ${r['reverse_charge'] ?? 'N'}'
-              : 'Against ${r['original_invoice_number'] ?? '—'}${r['original_invoice_date'] != null ? ' (${fmtDate(r['original_invoice_date'])})' : ''} · POS ${r['place_of_supply']}',
-          style: const TextStyle(fontSize: 12, color: Brand.muted)),
-      AmountRow(invoice ? 'Invoice value' : 'Note value', inr(invoice ? r['invoice_value'] : r['note_value']), bold: true),
-      for (final rt in rates) AmountRow('${fmtNumber(rt['rate'])}% on ${inr(rt['taxable'])}', _taxLine(rt).isEmpty ? '—' : _taxLine(rt)),
-    ]),
+/// Invoice / note rows of a GSTR-1 section, one table row per tax rate
+/// (portal: GSTIN, Party, No., Date, POS / Against, value, Rate %, Taxable, CGST, SGST, IGST).
+Widget _docTable(List<Json> docs, bool invoice) {
+  final rows = <Json>[
+    for (final r in docs)
+      for (final (j, rt) in (listOf(r['rates']).isEmpty ? [<String, dynamic>{'rate': 0}] : listOf(r['rates'])).indexed)
+        {'_doc': r, '_first': j == 0, ...rt},
+  ];
+  Object? first(Json x, Object? Function(Json d) f) => x['_first'] == true ? f(asJson(x['_doc'])) : '';
+  return WebTable<Json>(
+    rows: rows,
+    emptyText: 'Nothing to report in this section.',
+    columns: [
+      WebColumn<Json>('GSTIN', cell: (x) => first(x, (d) => d['gstin']), width: 160),
+      WebColumn<Json>('Party', cell: (x) => first(x, (d) => d['party_name']), minWidth: 160, flex: 2),
+      WebColumn<Json>(invoice ? 'Invoice no.' : 'Note no.',
+          cell: (x) => first(x, (d) => '${invoice ? d['invoice_number'] : d['note_number']}'), width: 140),
+      WebColumn<Json>('Date', cell: (x) => first(x, (d) => dmy(invoice ? d['invoice_date'] : d['note_date'])), width: 104),
+      if (!invoice)
+        WebColumn<Json>('Against invoice',
+            cell: (x) => first(
+                x,
+                (d) => '${d['original_invoice_number'] ?? '—'}'
+                    '${d['original_invoice_date'] != null ? ' (${dmy(d['original_invoice_date'])})' : ''}'),
+            width: 170),
+      WebColumn<Json>('Place of supply', cell: (x) => first(x, (d) => d['place_of_supply']), width: 120),
+      if (invoice) WebColumn<Json>('RCM', cell: (x) => first(x, (d) => d['reverse_charge'] ?? 'N'), width: 70),
+      WebColumn<Json>(invoice ? 'Invoice value' : 'Note value',
+          cell: (x) => first(x, (d) => amt(invoice ? d['invoice_value'] : d['note_value'])), numeric: true, width: 130),
+      WebColumn<Json>('Rate %', cell: (x) => fmtNumber(x['rate']), numeric: true, width: 80),
+      WebColumn<Json>('Taxable', cell: (x) => amt(x['taxable']), numeric: true, width: 120),
+      WebColumn<Json>('CGST', cell: (x) => amt(x['cgst'], blankZero: true), numeric: true, width: 110),
+      WebColumn<Json>('SGST', cell: (x) => amt(x['sgst'], blankZero: true), numeric: true, width: 110),
+      WebColumn<Json>('IGST', cell: (x) => amt(x['igst'], blankZero: true), numeric: true, width: 110),
+    ],
   );
 }
 
@@ -215,41 +251,58 @@ class _Gstr1State extends State<_Gstr1> {
                   subtitle: 'Supplies to registered persons, invoice-wise with rate breakup',
                   count: listOf(d['b2b']).length,
                   open: true,
-                  children: [for (final r in listOf(d['b2b'])) _docRow(r, true)]),
+                  children: [if (listOf(d['b2b']).isNotEmpty) _docTable(listOf(d['b2b']), true)]),
               _Section(
                   title: '5 — B2C Large (B2CL)',
                   subtitle: 'Inter-state invoices to unregistered buyers above ₹1,00,000',
                   count: listOf(d['b2cl']).length,
-                  children: [for (final r in listOf(d['b2cl'])) _docRow(r, true)]),
+                  children: [if (listOf(d['b2cl']).isNotEmpty) _docTable(listOf(d['b2cl']), true)]),
               _Section(
                   title: '7 — B2C Small (B2CS)',
                   subtitle: 'Other unregistered sales, aggregated by place of supply and rate',
                   count: listOf(d['b2cs']).length,
                   children: [
-                    for (final r in listOf(d['b2cs']))
-                      AmountRow('${r['place_of_supply']} · ${r['type'] == 'INTER' ? 'Inter-state' : 'Intra-state'} · ${fmtNumber(r['rate'])}% on ${inr(r['taxable'])}',
-                          _taxLine(r).isEmpty ? '—' : _taxLine(r)),
+                    if (listOf(d['b2cs']).isNotEmpty)
+                      WebTable<Json>(rows: listOf(d['b2cs']), columns: [
+                        WebColumn<Json>('Place of supply', cell: (r) => r['place_of_supply'], width: 140),
+                        WebColumn<Json>('Type', cell: (r) => r['type'] == 'INTER' ? 'Inter-state' : 'Intra-state', width: 120),
+                        WebColumn<Json>('Rate %', cell: (r) => fmtNumber(r['rate']), numeric: true, width: 80),
+                        WebColumn<Json>('Taxable', cell: (r) => amt(r['taxable']), numeric: true, width: 120),
+                        WebColumn<Json>('CGST', cell: (r) => amt(r['cgst'], blankZero: true), numeric: true, width: 110),
+                        WebColumn<Json>('SGST', cell: (r) => amt(r['sgst'], blankZero: true), numeric: true, width: 110),
+                        WebColumn<Json>('IGST', cell: (r) => amt(r['igst'], blankZero: true), numeric: true, width: 110),
+                      ]),
                   ]),
               _Section(
                   title: '9B — Credit notes, registered (CDNR)',
                   subtitle: 'Credit notes issued to registered buyers',
                   count: listOf(d['cdnr']).length,
-                  children: [for (final r in listOf(d['cdnr'])) _docRow(r, false)]),
+                  children: [if (listOf(d['cdnr']).isNotEmpty) _docTable(listOf(d['cdnr']), false)]),
               _Section(
                   title: '9B — Credit notes, unregistered (CDNUR)',
                   subtitle: 'Credit notes issued to unregistered buyers',
                   count: listOf(d['cdnur']).length,
-                  children: [for (final r in listOf(d['cdnur'])) _docRow(r, false)]),
+                  children: [if (listOf(d['cdnur']).isNotEmpty) _docTable(listOf(d['cdnur']), false)]),
               _Section(
                   title: '12 — HSN-wise summary',
                   subtitle: 'Net of credit notes; quantity in the unit quantity code (UQC)',
                   count: listOf(d['hsn_summary']).length,
                   children: [
-                    for (final r in listOf(d['hsn_summary']))
-                      AmountRow(
-                          '${r['hsn_sac'] == '—' ? 'Missing' : r['hsn_sac']} · ${r['uqc']} · ${fmtNumber(r['rate'])}% · qty ${fmtNumber(r['quantity'])} · ${inr(r['taxable'])}',
-                          _taxLine(r).isEmpty ? '—' : _taxLine(r),
-                          color: r['hsn_sac'] == '—' ? const Color(0xFFB45309) : null),
+                    if (listOf(d['hsn_summary']).isNotEmpty)
+                      WebTable<Json>(rows: listOf(d['hsn_summary']), columns: [
+                        WebColumn<Json>('HSN / SAC',
+                            cell: (r) => r['hsn_sac'] == '—'
+                                ? const Text('Missing', style: TextStyle(fontSize: 13, color: Color(0xFFB45309), fontWeight: FontWeight.w600))
+                                : '${r['hsn_sac']}',
+                            width: 120),
+                        WebColumn<Json>('UQC', cell: (r) => r['uqc'], width: 80),
+                        WebColumn<Json>('Rate %', cell: (r) => fmtNumber(r['rate']), numeric: true, width: 80),
+                        WebColumn<Json>('Quantity', cell: (r) => fmtNumber(r['quantity']), numeric: true, width: 100),
+                        WebColumn<Json>('Taxable', cell: (r) => amt(r['taxable']), numeric: true, width: 120),
+                        WebColumn<Json>('CGST', cell: (r) => amt(r['cgst'], blankZero: true), numeric: true, width: 110),
+                        WebColumn<Json>('SGST', cell: (r) => amt(r['sgst'], blankZero: true), numeric: true, width: 110),
+                        WebColumn<Json>('IGST', cell: (r) => amt(r['igst'], blankZero: true), numeric: true, width: 110),
+                      ]),
                   ]),
               _Section(
                   title: '13 — Documents issued',
@@ -329,13 +382,13 @@ class _SetoffState extends State<_Setoff> {
   int _tick = 0;
   bool _posting = false;
 
-  bool get _canPost => isFinanceManager && finCanFeature('gst', 'itc_setoff', 'approve');
+  bool get _canPost => finCanFeature('gst', 'itc_setoff', 'approve');
 
   Future<void> _post(Json d, double cash) async {
     final ok = await confirmDialog(context,
         title: 'Post GST set-off for $_period?',
         message:
-            'This posts a journal on ${fmtDate(d['as_of'])} debiting the output tax ledgers and crediting the input credit ledgers for the ${listOf(d['utilisation']).length} utilisation step(s) shown. The cash portion (${inr(cash)}) must still be paid separately via Payments.',
+            'This posts a journal on ${dmy(d['as_of'])} debiting the output tax ledgers and crediting the input credit ledgers for the ${listOf(d['utilisation']).length} utilisation step(s) shown. The cash portion (${inr(cash)}) must still be paid separately via Payments.',
         confirmLabel: 'Post set-off');
     if (!ok || !mounted) return;
     setState(() => _posting = true);
@@ -343,7 +396,7 @@ class _SetoffState extends State<_Setoff> {
       final res = asJson(await Api.post('/accounts/gst/setoff', query: {'period': _period}));
       if (mounted) showSnack(context, 'Set-off for $_period posted as ${res['entry_number']} (${inr(res['amount'])}).');
     } catch (e) {
-      if (mounted) showSnack(context, 'Could not post the GST set-off for $_period. ${ApiClient.describe(e)}', error: true);
+      if (mounted) showMessage(context, 'Could not post the GST set-off for $_period', ApiClient.describe(e), danger: true);
     } finally {
       if (mounted) {
         setState(() {
@@ -377,11 +430,12 @@ class _SetoffState extends State<_Setoff> {
                       _posting ? 'Posting…' : d['already_posted'] == true ? 'Set-off already posted' : 'Post set-off',
                       d['already_posted'] == true || util.isEmpty || _posting ? null : () => _post(d, cash),
                       primary: true)
-                  : const Text('Only a Finance Manager can post the set-off.', style: TextStyle(fontSize: 12, color: Brand.muted))),
+                  : const Text("Posting the set-off needs 'Approve' on Finance & Accounting › GST › ITC set-off — ask an admin to tick it on your role.",
+                      style: TextStyle(fontSize: 12, color: Brand.muted))),
               if (d['already_posted'] == true)
                 InfoBanner('The set-off for ${d['period']} is already posted. Reverse that journal first if you need to redo it.', tone: Tone.success),
               StatGrid([
-                StatCard('Cash payable (as of ${fmtDate(d['as_of'])})', inr(cash), tone: cash > 0 ? const Color(0xFFB45309) : null),
+                StatCard('Cash payable (as of ${dmy(d['as_of'])})', inr(cash), tone: cash > 0 ? const Color(0xFFB45309) : null),
                 StatCard('Credit carried forward', inr(toD(cf['igst']) + toD(cf['cgst']) + toD(cf['sgst']))),
               ]),
               DetailSection('Ledger balances at period end', children: [

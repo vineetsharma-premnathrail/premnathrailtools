@@ -1,9 +1,9 @@
 # API reference: p2p
 
-> **GENERATED FILE. Do not edit by hand.** Source: FastAPI route table (`app.main.app.routes`). Generated on 2026-11-28 from commit ff742397 plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: FastAPI route table (`app.main.app.routes`). Generated on 2026-12-07 from commit 3cdd5ead plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
-177 operations. **Access** shows the permission guards found on the route (module, tab, action taken from the guard); `login` means any signed-in user; `none declared` means the guard sits inside the handler.
+190 operations. **Access** shows the permission guards found on the route (module, tab, action taken from the guard); `login` means any signed-in user; `none declared` means the guard sits inside the handler.
 
 | Method | Path | Handler | Summary | Access | Request body | Response |
 |---|---|---|---|---|---|---|
@@ -42,7 +42,7 @@
 | POST | `/api/v1/p2p/po-desk/handoffs/{handoff_id}/papers-checked` | `desk_papers_checked` | KYC of a NEW vendor: an Accounts user - never the person who chose the vendor - confirms … | login | PapersCheckedPayload |  |
 | POST | `/api/v1/p2p/po-desk/handoffs/{handoff_id}/upload-po` | `desk_upload_po` | Upload the Tally PO of one vendor sent to Accounts. The vendor is the hand-off's quote - … | login | UploadFile, str | P2PPurchaseOrderResponse |
 | POST | `/api/v1/p2p/po-desk/purchase-orders/{po_id}/close` | `desk_close_po` |  | login | ClosePOPayload |  |
-| POST | `/api/v1/p2p/po-desk/purchase-orders/{po_id}/move-to-grn` | `desk_move_to_grn` |  | login | MoveToGrnPayload | P2PPurchaseOrderResponse |
+| POST | `/api/v1/p2p/po-desk/purchase-orders/{po_id}/move-to-grn` | `desk_move_to_grn` | The PO's purchaser (or the Purchase head / admin) sends the approved PO to the store - ch… | login | MoveToGrnPayload | P2PPurchaseOrderResponse |
 | GET | `/api/v1/p2p/po-desk/queue` | `desk_queue` |  | login |  |  |
 | GET | `/api/v1/p2p/po-reports/open-items` | `po_open_items` |  | require_tab_access(module=p2p, subtab=purchase_orders); login |  |  |
 | GET | `/api/v1/p2p/po-reports/open-items/export` | `po_open_items_export` |  | require_tab_action(module=p2p, subtab=purchase_orders, action=export); login |  |  |
@@ -56,12 +56,14 @@
 | POST | `/api/v1/p2p/pre-po-receipts/{receipt_id}/create-requisition` | `create_requisition_for_pre_po_receipt` |  | _p2p_tab(tab=purchase_orders, action=create); login |  | PrePoRequisitionResponse |
 | GET | `/api/v1/p2p/purchase-orders` | `list_purchase_orders` |  | require_tab_access(module=p2p, subtab=purchase_orders); login |  | list |
 | GET | `/api/v1/p2p/purchase-orders/amendments/{amendment_id}` | `get_amendment` |  | require_tab_access(module=p2p, subtab=purchase_orders); login |  | POAmendmentResponse |
+| GET | `/api/v1/p2p/purchase-orders/to-send-to-vendor` | `pos_to_send_to_vendor` | My approved POs still to send to the vendor or, for an Accounts PO, to move to GRN (owner… | login |  |  |
 | GET | `/api/v1/p2p/purchase-orders/{po_id}` | `get_purchase_order` |  | require_tab_access(module=p2p, subtab=purchase_orders); login |  | P2PPurchaseOrderResponse |
 | PATCH | `/api/v1/p2p/purchase-orders/{po_id}` | `update_purchase_order` |  | require_tab_action(module=p2p, subtab=purchase_orders, action=edit); login | P2PPurchaseOrderUpdate | P2PPurchaseOrderResponse |
 | GET | `/api/v1/p2p/purchase-orders/{po_id}/amendment-context` | `amendment_context` | What the Amend PO form needs: each line with what was received / | require_tab_access(module=p2p, subtab=purchase_orders); login |  |  |
 | GET | `/api/v1/p2p/purchase-orders/{po_id}/amendments` | `list_amendments` |  | require_tab_access(module=p2p, subtab=purchase_orders); login |  | list |
 | POST | `/api/v1/p2p/purchase-orders/{po_id}/amendments` | `create_amendment` |  | require_tab_action(module=p2p, subtab=purchase_orders, action=edit); login | POAmendmentCreate | POAmendmentResponse |
 | POST | `/api/v1/p2p/purchase-orders/{po_id}/amendments/{amendment_id}/withdraw` | `withdraw_amendment` |  | require_tab_action(module=p2p, subtab=purchase_orders, action=edit); login | POAmendmentWithdrawPayload | POAmendmentResponse |
+| GET | `/api/v1/p2p/purchase-orders/{po_id}/approval-preview` | `approval_preview` | The PO's approvers before it is sent for approval (owner, 2026-12-03): stages with names,… | require_app_access(app_name=p2p); login |  |  |
 | GET | `/api/v1/p2p/purchase-orders/{po_id}/charges` | `get_po_charges` |  | require_tab_access(module=p2p, subtab=purchase_orders); login |  |  |
 | POST | `/api/v1/p2p/purchase-orders/{po_id}/charges` | `add_po_charge` |  | require_tab_action(module=p2p, subtab=purchase_orders, action=edit); login | P2PPOChargePayload |  |
 | DELETE | `/api/v1/p2p/purchase-orders/{po_id}/charges/{charge_id}` | `delete_po_charge` |  | require_tab_action(module=p2p, subtab=purchase_orders, action=edit); login |  |  |
@@ -70,6 +72,13 @@
 | POST | `/api/v1/p2p/purchase-orders/{po_id}/landed-cost-vouchers` | `post_landed_cost_voucher` |  | require_tab_action(module=p2p, subtab=purchase_orders, action=edit); login | P2PLandedCostVoucherPayload |  |
 | GET | `/api/v1/p2p/purchase-orders/{po_id}/service-entries` | `list_service_entries` |  | _po_tab(action=view); require_any_app_access(app_names=p2p\|purchase); login |  | P2PServiceEntriesOverview |
 | POST | `/api/v1/p2p/purchase-orders/{po_id}/service-entries` | `create_service_entry` |  | _po_tab(action=create); require_any_app_access(app_names=p2p\|purchase); login | P2PServiceEntryCreate | P2PServiceEntryResponse |
+| DELETE | `/api/v1/p2p/purchase-orders/{po_id}/terms` | `remove_terms` | Remove the saved terms pages (owner, 2026-12-03): the PO goes back to the standard terms … | require_app_access(app_name=p2p); login |  |  |
+| GET | `/api/v1/p2p/purchase-orders/{po_id}/terms` | `get_terms` |  | require_app_access(app_name=p2p); login |  |  |
+| PUT | `/api/v1/p2p/purchase-orders/{po_id}/terms` | `save_terms` |  | require_app_access(app_name=p2p); login | TermsPayload |  |
+| GET | `/api/v1/p2p/purchase-orders/{po_id}/terms/pdf` | `terms_pdf` |  | require_app_access(app_name=p2p); login |  |  |
+| POST | `/api/v1/p2p/purchase-orders/{po_id}/terms/submit` | `submit_terms` | 'Add terms pages' > Save (owner, 2026-12-02): the buyer's last step on the PO Accounts up… | require_app_access(app_name=p2p); login | TermsPayload |  |
+| GET | `/api/v1/p2p/purchase-orders/{po_id}/vendor-mail` | `vendor_mail_draft` |  | require_app_access(app_name=p2p); login |  |  |
+| POST | `/api/v1/p2p/purchase-orders/{po_id}/vendor-mail` | `send_vendor_mail` |  | require_app_access(app_name=p2p); login | VendorMailPayload |  |
 | GET | `/api/v1/p2p/purchase-orders/{po_id}/versions` | `po_versions` | Version history: v0 = the PO as first released, then the PO after each | require_tab_access(module=p2p, subtab=purchase_orders); login |  |  |
 | GET | `/api/v1/p2p/purpose-rules` | `read_rules` |  | _viewer; login |  |  |
 | PUT | `/api/v1/p2p/purpose-rules/{purpose}` | `save_rules` |  | _editor; _viewer; login | dict |  |
@@ -104,13 +113,17 @@
 | GET | `/api/v1/p2p/requests/{pr_id}/items/{item_id}/stock-check` | `check_item_stock` | Manual, per-item lookup a buyer runs on an approved PR to see whether | login |  | P2PRequestItemStockCheckResponse |
 | POST | `/api/v1/p2p/requests/{pr_id}/lines/{item_id}/reassign-buyer` | `reassign_line_buyer` | The Purchase head hands the NOT-YET-ORDERED quantity of one line to another buyer. Quanti… | login | ReassignBuyerPayload | P2PRequestResponse |
 | POST | `/api/v1/p2p/requests/{pr_id}/lines/{item_id}/short-close` | `short_close_line` | Writes off quantity of ONE line that has not been ordered (the buyer decided not to buy i… | login | ShortClosePayload | P2PRequestResponse |
+| POST | `/api/v1/p2p/requests/{pr_id}/pos/{po_id}/delivery-date` | `change_delivery_date` |  | login | DeliveryDatePayload |  |
+| PUT | `/api/v1/p2p/requests/{pr_id}/project-head` | `set_project_head` | Add or change the Project Head after the requisition was raised (owner, 2026-12-01) — e.g… | login | ProjectHeadPayload | P2PRequestResponse |
 | POST | `/api/v1/p2p/requests/{pr_id}/reject` | `reject_p2p_request` |  | login | P2PRequestActionPayload | P2PRequestResponse |
 | POST | `/api/v1/p2p/requests/{pr_id}/submit` | `resubmit_p2p_request` | Send a draft, or a returned requisition (sent back by an approver, or | login |  | P2PRequestResponse |
 | GET | `/api/v1/p2p/requests/{pr_id}/tracker` | `get_tracker` | What is happening to this requisition, for the person who raised it and the people who wo… | login |  | PrTrackerResponse |
 | GET | `/api/v1/p2p/rfqs` | `list_rfqs` |  | _p2p_tab(tab=rfq, action=view); login |  | list |
 | POST | `/api/v1/p2p/rfqs` | `create_rfq` | One RFQ = one requisition + one buyer + that buyer's lines. Another buyer of the same | _p2p_tab(tab=rfq, action=create); login | RFQCreate | RFQResponse |
+| POST | `/api/v1/p2p/rfqs/mail-preview` | `mail_preview` | The vendor email exactly as it will go (owner, 2026-12-03): To, CC, subject, the full mes… | _p2p_tab(tab=rfq, action=create); login | MailPreviewPayload |  |
 | GET | `/api/v1/p2p/rfqs/{rfq_id}` | `get_rfq` |  | _p2p_tab(tab=rfq, action=view); login |  | RFQResponse |
 | PATCH | `/api/v1/p2p/rfqs/{rfq_id}` | `update_rfq` |  | _p2p_tab(tab=rfq, action=edit); login | RFQUpdate | RFQResponse |
+| POST | `/api/v1/p2p/rfqs/{rfq_id}/admin-revert-awards` | `admin_revert_awards` | Admin only (owner, 2026-12-04): revert the awards at any stage, no approval - also after … | _p2p_tab(tab=rfq, action=view); login | BackToQuotesPayload | RFQResponse |
 | POST | `/api/v1/p2p/rfqs/{rfq_id}/attachments` | `upload_rfq_attachments` |  | _p2p_tab(tab=rfq, action=edit); login | Union, list, str | list |
 | DELETE | `/api/v1/p2p/rfqs/{rfq_id}/attachments/{attachment_id}` | `delete_rfq_attachment` |  | _p2p_tab(tab=rfq, action=view); login |  |  |
 | PATCH | `/api/v1/p2p/rfqs/{rfq_id}/attachments/{attachment_id}` | `update_rfq_attachment_vendor` |  | _p2p_tab(tab=rfq, action=edit); login | RFQAttachmentVendorUpdate | RFQAttachmentResponse |

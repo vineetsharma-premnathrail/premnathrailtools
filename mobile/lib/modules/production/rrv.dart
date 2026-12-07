@@ -7,6 +7,7 @@ import '../../ui/files.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/perms.dart';
+import '../../ui/web_controls.dart' show FilterButton;
 import '../../ui/widgets.dart';
 import 'prod_common.dart';
 import 'work_orders.dart';
@@ -85,67 +86,86 @@ class _RrvBuildsTabState extends State<RrvBuildsTab> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      floatingActionButton: ProdPerm.can('rrv_builds', 'create')
-          ? CreateFab(
-              label: 'New RRV Build',
-              onPressed: () async {
-                final id = await showNewRrvBuild(context);
-                if (id != null) {
+    Future<void> open(Json b, VoidCallback reload) async {
+      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => RrvBuildDetail(id: idOf(b['id'])!)));
+      reload();
+    }
+
+    return ApiListView(
+      key: _list,
+      searchHint: 'Search build no., model, customer, serial, chassis or PO…',
+      emptyText: 'No RRV builds here. Start one with “+ New RRV Build”.',
+      load: (p, s) => Api.list('/production/rrv-builds', query: {'status': _status, 'search': s, if (_overdue) 'overdue': true}),
+      header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        PageHeader('RRV Builds',
+            eyebrow: 'Production Module',
+            subtitle: 'One record per Rail-cum-Road Vehicle — from planning through assembly, testing and rework to customer handover.',
+            actions: [
+              FilterButton(
+                active: countSet([_overdue]),
+                onClear: () {
+                  setState(() => _overdue = false);
                   _reload();
-                  if (context.mounted) openScreen(context, RrvBuildDetail(id: id));
-                }
-              })
-          : null,
-      body: ApiListView(
-        key: _list,
-        searchHint: 'Search build no., model, customer, serial, chassis or PO…',
-        emptyText: 'No RRV builds here. Start one with “+ New RRV Build”.',
-        load: (p, s) => Api.list('/production/rrv-builds', query: {'status': _status, 'search': s, if (_overdue) 'overdue': true}),
-        header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 0, 16, 4),
-            child: Hint('One record per Rail-cum-Road Vehicle — from planning through assembly, testing and rework to customer handover.'),
-          ),
-          ChipRow([
-            for (final (k, l) in _rrvTabs)
-              CountChip(l, null, selected: _status == k, onTap: () {
-                setState(() => _status = k);
-                _reload();
-              }),
-          ]),
-          ChipRow([
-            CountChip('Past target handover only', null, selected: _overdue, color: cRed, onTap: () {
-              setState(() => _overdue = !_overdue);
-              _reload();
-            }),
-            CountChip('Rework Orders →', null, onTap: () => openScreen(context, const ReworkOrdersScreen())),
-          ]),
-          const SizedBox(height: 6),
-        ]),
-        itemBuilder: (ctx, b, reload) {
+                },
+                builder: (ctx, setS) => [
+                  CheckField(
+                    label: 'Past target handover only',
+                    value: _overdue,
+                    onChanged: (v) {
+                      setS(() => setState(() => _overdue = v));
+                      _reload();
+                    },
+                  ),
+                ],
+              ),
+              HeaderButton('Rework Orders', primary: false, onPressed: () => openScreen(context, const ReworkOrdersScreen())),
+              if (ProdPerm.can('rrv_builds', 'create'))
+                HeaderButton('+ New RRV Build', onPressed: () async {
+                  final id = await showNewRrvBuild(context);
+                  if (id != null) {
+                    _reload();
+                    if (context.mounted) openScreen(context, RrvBuildDetail(id: id));
+                  }
+                }),
+            ]),
+        tabPills(_rrvTabs, _status, (k) {
+          setState(() => _status = k);
+          _reload();
+        }),
+      ]),
+      // Portal table: Build, Model / Customer, Serial · Chassis, Progress, Current Stage, Rework, Target Handover, Status.
+      columns: [
+        WebColumn<Json>('Build',
+            cell: (b) => Wrap(spacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                  Text(txt(b['build_number']), style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Web.orangeInk)),
+                  if (normPriority(b['priority']) == 'urgent') const Pill('Urgent', cRed),
+                ]),
+            width: 170),
+        WebColumn<Json>('Model / Customer',
+            cell: (b) => '${txt(b['rrv_model'])}\n${txt(b['customer_name'])}${b['customer_po_number'] != null ? ' · PO ${b['customer_po_number']}' : ''}',
+            minWidth: 200,
+            flex: 2),
+        WebColumn<Json>('Serial · Chassis',
+            cell: (b) => '${b['vehicle_serial_number'] ?? b['machine_label'] ?? '—'} · ${b['chassis_number'] ?? 'no chassis no. yet'}',
+            minWidth: 170),
+        WebColumn<Json>('Progress', cell: (b) {
           final total = n(b['stages_total']);
           final pct = total > 0 ? (n(b['stages_done']) / total * 100).round() : 0;
-          return RecordCard(
-            code: '${b['build_number']}${normPriority(b['priority']) == 'urgent' ? ' · URGENT' : ''}',
-            title: txt(b['rrv_model']),
-            subtitle: '${txt(b['customer_name'])}${b['customer_po_number'] != null ? ' · PO ${b['customer_po_number']}' : ''}',
-            trailing: _buildPill(b['status']),
-            meta: [
-              ('Serial · Chassis', '${b['vehicle_serial_number'] ?? b['machine_label'] ?? '—'} · ${b['chassis_number'] ?? 'no chassis no. yet'}'),
-              ('Progress', '${fq(b['stages_done'])} / ${fq(total)} stages ($pct%)'),
-              ('Current Stage', b['status'] == 'handed_over' ? '—' : txt(b['current_stage_label'])),
-              ('Rework', n(b['open_rework_count']) > 0 ? '${fq(b['open_rework_count'])} open' : '—'),
-              ('Target Handover', '${fmtDate(b['target_handover_date'])}${b['is_overdue'] == true ? ' · overdue' : ''}'),
-            ],
-            onTap: () async {
-              await Navigator.of(ctx).push(MaterialPageRoute(builder: (_) => RrvBuildDetail(id: idOf(b['id'])!)));
-              reload();
-            },
-          );
-        },
-      ),
+          return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Bar(pct),
+            const SizedBox(height: 2),
+            Text('${fq(b['stages_done'])} / ${fq(total)} stages', style: const TextStyle(fontSize: 11, color: Brand.muted)),
+          ]);
+        }, width: 140),
+        WebColumn<Json>('Current Stage', cell: (b) => b['status'] == 'handed_over' ? '—' : txt(b['current_stage_label'])),
+        WebColumn<Json>('Rework', cell: (b) => n(b['open_rework_count']) > 0 ? '${fq(b['open_rework_count'])} open' : '—', width: 100),
+        WebColumn<Json>('Target Handover',
+            cell: (b) => Text('${fmtDate(b['target_handover_date'])}${b['is_overdue'] == true ? ' · overdue' : ''}',
+                style: TextStyle(fontSize: 13, color: b['is_overdue'] == true ? cRed : Brand.body)),
+            minWidth: 140),
+        WebColumn<Json>('Status', cell: (b) => _buildPill(b['status']), width: 150),
+      ],
+      onRowTap: (b, reload) => open(b, reload),
     );
   }
 }
@@ -288,37 +308,49 @@ class _ReworkOrdersScreenState extends State<ReworkOrdersScreen> {
         load: (p, s) => Api.list('/production/rrv-builds/rework', query: {'status': _status, if (_mine) 'mine': true}),
         header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           const Padding(
-            padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
+            padding: EdgeInsets.only(bottom: 12),
             child: Hint('Every rework across all vehicles — raised from failed tests, failed inspections, or manually.'),
           ),
-          ChipRow([
-            for (final (k, l) in _reworkTabs)
-              CountChip(l, null, selected: _status == k, onTap: () {
-                setState(() => _status = k);
-                _list.currentState?.reload();
-              }),
-            CountChip('Assigned to me', null, selected: _mine, onTap: () {
-              setState(() => _mine = !_mine);
-              _list.currentState?.reload();
-            }),
-          ]),
-          const SizedBox(height: 6),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              SegmentPills(
+                labels: [for (final (_, l) in _reworkTabs) l],
+                index: _reworkTabs.indexWhere((t) => t.$1 == _status).clamp(0, _reworkTabs.length - 1),
+                onChanged: (x) {
+                  setState(() => _status = _reworkTabs[x].$1);
+                  _list.currentState?.reload();
+                },
+              ),
+              CheckField(
+                label: 'Assigned to me',
+                value: _mine,
+                onChanged: (v) {
+                  setState(() => _mine = v);
+                  _list.currentState?.reload();
+                },
+              ),
+            ]),
+          ),
         ]),
-        itemBuilder: (ctx, r, reload) => RecordCard(
-          code: txt(r['rework_number']),
-          title: txt(r['title']),
-          subtitle: '${txt(r['build_number'])} · ${txt(r['rrv_model'])}',
-          trailing: _reworkPill(r['status']),
-          meta: [
-            ('Source', '${txt(r['source_label'])}${r['inspection_number'] != null ? ' · ${r['inspection_number']}' : ''}'),
-            ('Assigned to', txt(r['assigned_to_name'])),
-            ('Due', '${fmtDate(r['due_date'])}${r['is_overdue'] == true ? ' · overdue' : ''}'),
-          ],
-          onTap: () async {
-            await Navigator.of(ctx).push(MaterialPageRoute(builder: (_) => RrvBuildDetail(id: idOf(r['build_id'])!, initialTab: 'rework')));
-            reload();
-          },
-        ),
+        // Portal table: Rework, Build, What needs fixing, Source, Assigned to, Due, Status.
+        columns: [
+          WebColumn<Json>('Rework', cell: (r) => txt(r['rework_number']), width: 140, link: true),
+          WebColumn<Json>('Build', cell: (r) => '${txt(r['build_number'])} · ${txt(r['rrv_model'])}', minWidth: 170),
+          WebColumn<Json>('What needs fixing', cell: (r) => txt(r['title']), minWidth: 200, flex: 2),
+          WebColumn<Json>('Source',
+              cell: (r) => '${txt(r['source_label'])}${r['inspection_number'] != null ? ' · ${r['inspection_number']}' : ''}'),
+          WebColumn<Json>('Assigned to', cell: (r) => r['assigned_to_name']),
+          WebColumn<Json>('Due',
+              cell: (r) => Text('${fmtDate(r['due_date'])}${r['is_overdue'] == true ? ' · overdue' : ''}',
+                  style: TextStyle(fontSize: 13, color: r['is_overdue'] == true ? cRed : Brand.body)),
+              minWidth: 120),
+          WebColumn<Json>('Status', cell: (r) => _reworkPill(r['status']), width: 130),
+        ],
+        onRowTap: (r, reload) async {
+          await Navigator.of(context).push(MaterialPageRoute(builder: (_) => RrvBuildDetail(id: idOf(r['build_id'])!, initialTab: 'rework')));
+          reload();
+        },
       ),
     );
   }

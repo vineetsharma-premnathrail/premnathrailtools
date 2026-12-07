@@ -6,9 +6,9 @@ status: Draft
 version: 1.0
 owner: Vineet Sharma (Project Lead)
 audience: Finance team, auditors, administrators, developers
-last_verified: 2026-11-28
+last_verified: 2026-12-07
 review_cycle: Monthly
-source_commit: ff742397 plus uncommitted working-tree changes
+source_commit: 3cdd5ead plus uncommitted working-tree changes
 sources: backend/app/modules/accounts/routes/gl_accounts.py, backend/app/modules/accounts/routes/account_setup.py, backend/app/modules/accounts/services/ledgers.py, backend/app/modules/accounts/services/balances.py, backend/app/modules/accounts/services/controlling.py, backend/app/modules/accounts/models/gl_account.py, backend/app/modules/accounts/models/account_group.py, backend/app/modules/accounts/models/gl_balance.py, backend/app/modules/accounts/models/settings.py, backend/app/modules/accounts/schemas/gl_account.py, backend/app/modules/accounts/schemas/settings.py, backend/app/modules/accounts/reports.py, backend/app/modules/accounts/routes/reports.py, backend/app/modules/accounts/routes/_common.py, backend/app/core/permission_registry.py, backend/app/core/audit_registry.py, backend/alembic/versions/a8c3e5f7b9d1_accounts_standards_upgrade.py, backend/alembic/versions/f2a3b4c5d6e7_seed_standard_chart_of_accounts.py, frontend/src/app/dashboard/finance/masters/page.tsx, frontend/src/app/dashboard/finance/ledger/page.tsx, frontend/src/app/dashboard/finance/page.tsx, frontend/src/components/finance/FinanceNav.tsx, frontend/src/components/finance/financeUi.tsx
 ---
 
@@ -20,7 +20,7 @@ Generated references: [Accounts API](../../03-reference/api/accounts.md), [Accou
 
 ## 1. Place in the business flow
 
-Finance is the last step of the core flow (Customer > BD > R&D > Design/EHP > BOM > Store/Purchase > Production > QC > Dispatch > Commissioning > Machine > Service > Finance). Every other module that has a money effect ends in a journal entry, and a journal line can post only to a ledger (`backend/app/modules/accounts/models/gl_account.py:13`, `backend/app/modules/accounts/service.py:1`). The chart of accounts is therefore the foundation that all vouchers post against, and the Masters page says so in its header: "the foundations every voucher posts against" (`frontend/src/app/dashboard/finance/masters/page.tsx:158`).
+Finance is the last step of the core flow (Customer > BD > R&D > Design/EHP > BOM > Store/Purchase > Production > QC > Dispatch > Commissioning > Machine > Service > Finance). Every other module that has a money effect ends in a journal entry, and a journal line can post only to a ledger (`backend/app/modules/accounts/models/gl_account.py:13`, `backend/app/modules/accounts/service.py:1`). The chart of accounts is therefore the foundation that all vouchers post against, and the Masters page says so in its header: "the foundations every voucher posts against" (`frontend/src/app/dashboard/finance/masters/page.tsx:159`).
 
 The chart is a two-level structure. An **account group** is a node of a tree (Tally "group"). A **ledger** is a leaf that belongs to exactly one group. Reports roll ledgers up through the group's Schedule III head, so a new ledger lands on the right line of the Balance Sheet or Statement of Profit & Loss just by picking its group (`backend/app/modules/accounts/models/account_group.py:44`, `backend/app/modules/accounts/models/account_group.py:48`).
 
@@ -37,43 +37,43 @@ The chart is a two-level structure. An **account group** is a node of a tree (Ta
 
 ### 2.2 Masters & Setup (`/dashboard/finance/masters`)
 
-The page title is "Masters & Setup" (`frontend/src/app/dashboard/finance/masters/page.tsx:158`). Its sub-tabs and the permission tab behind each are fixed in code (`frontend/src/app/dashboard/finance/masters/page.tsx:44`, `frontend/src/app/dashboard/finance/masters/page.tsx:49`).
+The page title is "Masters & Setup" (`frontend/src/app/dashboard/finance/masters/page.tsx:159`). Its sub-tabs and the permission tab behind each are fixed in code (`frontend/src/app/dashboard/finance/masters/page.tsx:45`, `frontend/src/app/dashboard/finance/masters/page.tsx:50`).
 
 | Sub-tab | Permission tab | Documented in | Source |
 |---|---|---|---|
-| Company & FY | `company_fy` (View only) | this document, section 2.3 | `frontend/src/app/dashboard/finance/masters/page.tsx:161` |
-| Account Groups | `account_groups` | this document, section 2.4 | `frontend/src/app/dashboard/finance/masters/page.tsx:162` |
-| Ledgers | `ledgers` | this document, section 2.5 | `frontend/src/app/dashboard/finance/masters/page.tsx:163` |
-| Ledger Settings | `ledger_settings` | this document, section 2.6 | `frontend/src/app/dashboard/finance/masters/page.tsx:164` |
-| GST Rates | `gst_rates` | [gst-and-tax.md](gst-and-tax.md) | `frontend/src/app/dashboard/finance/masters/page.tsx:165` |
-| Bank & Cash | `bank_cash_accounts` | [banking-and-reconciliation.md](banking-and-reconciliation.md) | `frontend/src/app/dashboard/finance/masters/page.tsx:166` |
-| Vendors | `vendors` | [vendors-and-vendor-documents.md](vendors-and-vendor-documents.md) | `frontend/src/app/dashboard/finance/masters/page.tsx:167` |
-| Internal Orders | `internal_orders` | [controlling-and-cost-centers.md](controlling-and-cost-centers.md) | `frontend/src/app/dashboard/finance/masters/page.tsx:168` |
-| Opening Balances | `opening_balances` | [period-close-and-fiscal.md](period-close-and-fiscal.md) | `frontend/src/app/dashboard/finance/masters/page.tsx:169` |
+| Company & FY | `company_fy` (View only) | this document, section 2.3 | `frontend/src/app/dashboard/finance/masters/page.tsx:162` |
+| Account Groups | `account_groups` | this document, section 2.4 | `frontend/src/app/dashboard/finance/masters/page.tsx:163` |
+| Ledgers | `ledgers` | this document, section 2.5 | `frontend/src/app/dashboard/finance/masters/page.tsx:164` |
+| Ledger Settings | `ledger_settings` | this document, section 2.6 | `frontend/src/app/dashboard/finance/masters/page.tsx:165` |
+| GST Rates | `gst_rates` | [gst-and-tax.md](gst-and-tax.md) | `frontend/src/app/dashboard/finance/masters/page.tsx:166` |
+| Bank & Cash | `bank_cash_accounts` | [banking-and-reconciliation.md](banking-and-reconciliation.md) | `frontend/src/app/dashboard/finance/masters/page.tsx:167` |
+| Vendors | `vendors` | [vendors-and-vendor-documents.md](vendors-and-vendor-documents.md) | `frontend/src/app/dashboard/finance/masters/page.tsx:168` |
+| Internal Orders | `internal_orders` | [controlling-and-cost-centers.md](controlling-and-cost-centers.md) | `frontend/src/app/dashboard/finance/masters/page.tsx:169` |
+| Opening Balances | `opening_balances` | [period-close-and-fiscal.md](period-close-and-fiscal.md) | `frontend/src/app/dashboard/finance/masters/page.tsx:170` |
 
 The Company & FY permission tab is described as "read-only; edited in Organization > Info" (`backend/app/core/permission_registry.py:250`).
 
 ### 2.3 Company & FY
 
-A read-only view of the financial year and the company GST registration. It is fed by `GET /accounts/setup` (`frontend/src/app/dashboard/finance/masters/page.tsx:184`).
+A read-only view of the financial year and the company GST registration. It is fed by `GET /accounts/setup` (`frontend/src/app/dashboard/finance/masters/page.tsx:185`).
 
-- A summary card titled "Financial year <code>" (or "No financial year covers today"), the status pill, the date range and the GSTIN (a "Missing" pill when it is blank) (`frontend/src/app/dashboard/finance/masters/page.tsx:206`, `frontend/src/app/dashboard/finance/masters/page.tsx:211`).
-- A card "Current financial year" with Year, Period, Lock date ("<date> — no postings on or before this date", or "Not set") and Source ("Defined in Company Info", or "Using the standard April to March year until you set one") (`frontend/src/app/dashboard/finance/masters/page.tsx:216`, `frontend/src/app/dashboard/finance/masters/page.tsx:220`, `frontend/src/app/dashboard/finance/masters/page.tsx:221`).
-- A card "Company GST registration" with GSTIN and State, and the sentence that our state against the party state decides CGST + SGST or IGST on every invoice (`frontend/src/app/dashboard/finance/masters/page.tsx:226`, `frontend/src/app/dashboard/finance/masters/page.tsx:229`).
-- A table of every defined financial year (code, start, end, status, lock date) with "(current)" next to the current one. The empty text is "No financial years defined in Company Info yet." (`frontend/src/app/dashboard/finance/masters/page.tsx:238`, `frontend/src/app/dashboard/finance/masters/page.tsx:241`).
-- A warning panel listing `warnings` from the server, with the button "Open Company Info" (`frontend/src/app/dashboard/finance/masters/page.tsx:196`, `frontend/src/app/dashboard/finance/masters/page.tsx:201`). The warnings are listed in section 6.
+- A summary card titled "Financial year <code>" (or "No financial year covers today"), the status pill, the date range and the GSTIN (a "Missing" pill when it is blank) (`frontend/src/app/dashboard/finance/masters/page.tsx:207`, `frontend/src/app/dashboard/finance/masters/page.tsx:212`).
+- A card "Current financial year" with Year, Period, Lock date ("<date> — no postings on or before this date", or "Not set") and Source ("Defined in Company Info", or "Using the standard April to March year until you set one") (`frontend/src/app/dashboard/finance/masters/page.tsx:217`, `frontend/src/app/dashboard/finance/masters/page.tsx:221`, `frontend/src/app/dashboard/finance/masters/page.tsx:222`).
+- A card "Company GST registration" with GSTIN and State, and the sentence that our state against the party state decides CGST + SGST or IGST on every invoice (`frontend/src/app/dashboard/finance/masters/page.tsx:227`, `frontend/src/app/dashboard/finance/masters/page.tsx:230`).
+- A table of every defined financial year (code, start, end, status, lock date) with "(current)" next to the current one. The empty text is "No financial years defined in Company Info yet." (`frontend/src/app/dashboard/finance/masters/page.tsx:239`, `frontend/src/app/dashboard/finance/masters/page.tsx:242`).
+- A warning panel listing `warnings` from the server, with the button "Open Company Info" (`frontend/src/app/dashboard/finance/masters/page.tsx:197`, `frontend/src/app/dashboard/finance/masters/page.tsx:202`). The warnings are listed in section 6.
 
 ### 2.4 Account Groups
 
-The tab is a tree table with columns Group, Nature, Schedule III head, Gross profit, Ledgers, Type and an action column. Groups are drawn in tree order (parent first, siblings by sequence then name) with the code beside the name. The column "Type" shows "System" or "Custom" (`frontend/src/app/dashboard/finance/masters/page.tsx:124`, `frontend/src/app/dashboard/finance/masters/page.tsx:417`, `frontend/src/app/dashboard/finance/masters/page.tsx:435`). The empty text is "No account groups yet — use + New Sub-group to add one under a primary group." (`frontend/src/app/dashboard/finance/masters/page.tsx:422`).
+The tab is a tree table with columns Group, Nature, Schedule III head, Gross profit, Ledgers, Type and an action column. Groups are drawn in tree order (parent first, siblings by sequence then name) with the code beside the name. The column "Type" shows "System" or "Custom" (`frontend/src/app/dashboard/finance/masters/page.tsx:125`, `frontend/src/app/dashboard/finance/masters/page.tsx:418`, `frontend/src/app/dashboard/finance/masters/page.tsx:436`). The empty text is "No account groups yet — use + New Sub-group to add one under a primary group." (`frontend/src/app/dashboard/finance/masters/page.tsx:423`).
 
 | Action | Visible when | Behaviour | Source |
 |---|---|---|---|
-| "+ New Sub-group" (header button) and "+ Sub-group" (per-row button, parent preselected) | `account_groups` Create | Opens the form "New account sub-group" | `frontend/src/app/dashboard/finance/masters/page.tsx:348`, `frontend/src/app/dashboard/finance/masters/page.tsx:438` |
-| "Edit" or click on a row | `account_groups` Edit | Opens "Edit group '<name>'" | `frontend/src/app/dashboard/finance/masters/page.tsx:426`, `frontend/src/app/dashboard/finance/masters/page.tsx:439` |
-| "Delete" | The group is custom, holds no ledger, has no child group, and the user passes the delete check | Confirm dialog "Delete this account group?" with the text `Delete "<name>"? Only empty custom groups can be deleted.` | `frontend/src/app/dashboard/finance/masters/page.tsx:424`, `frontend/src/app/dashboard/finance/masters/page.tsx:440`, `frontend/src/app/dashboard/finance/masters/page.tsx:350` |
+| "+ New Sub-group" (header button) and "+ Sub-group" (per-row button, parent preselected) | `account_groups` Create | Opens the form "New account sub-group" | `frontend/src/app/dashboard/finance/masters/page.tsx:349`, `frontend/src/app/dashboard/finance/masters/page.tsx:439` |
+| "Edit" or click on a row | `account_groups` Edit | Opens "Edit group '<name>'" | `frontend/src/app/dashboard/finance/masters/page.tsx:427`, `frontend/src/app/dashboard/finance/masters/page.tsx:440` |
+| "Delete" | The group is custom, holds no ledger, has no child group, and the user passes the delete check | Confirm dialog "Delete this account group?" with the text `Delete "<name>"? Only empty custom groups can be deleted.` | `frontend/src/app/dashboard/finance/masters/page.tsx:425`, `frontend/src/app/dashboard/finance/masters/page.tsx:441`, `frontend/src/app/dashboard/finance/masters/page.tsx:351` |
 
-The form has these fields (`frontend/src/app/dashboard/finance/masters/page.tsx:363`, `frontend/src/app/dashboard/finance/masters/page.tsx:376`, `frontend/src/app/dashboard/finance/masters/page.tsx:386`):
+The form has these fields (`frontend/src/app/dashboard/finance/masters/page.tsx:364`, `frontend/src/app/dashboard/finance/masters/page.tsx:377`, `frontend/src/app/dashboard/finance/masters/page.tsx:387`):
 
 | Field | Create | Edit |
 |---|---|---|
@@ -85,23 +85,23 @@ The form has these fields (`frontend/src/app/dashboard/finance/masters/page.tsx:
 | Affects gross profit | "Same as parent (Yes/No)", Yes, No | Not offered |
 | Sequence | Number, default 0 | Editable |
 
-Client-side validation on save: "Parent group, code and name are required — every new group sits under an existing one." (`frontend/src/app/dashboard/finance/masters/page.tsx:305`). When the group is a standard (system) group the form shows "Standard group — its Schedule III head is fixed; create a sub-group with its own head instead." (`frontend/src/app/dashboard/finance/masters/page.tsx:408`). A new group's typed data survives a refresh through the shared form draft (`frontend/src/app/dashboard/finance/masters/page.tsx:279`).
+Client-side validation on save: "Parent group, code and name are required — every new group sits under an existing one." (`frontend/src/app/dashboard/finance/masters/page.tsx:306`). When the group is a standard (system) group the form shows "Standard group — its Schedule III head is fixed; create a sub-group with its own head instead." (`frontend/src/app/dashboard/finance/masters/page.tsx:409`). A new group's typed data survives a refresh through the shared form draft (`frontend/src/app/dashboard/finance/masters/page.tsx:280`).
 
 ### 2.5 Ledgers
 
-The tab is titled "Ledgers (chart of accounts)" (`frontend/src/app/dashboard/finance/masters/page.tsx:576`). Ledgers are listed grouped by account group path and sorted by group order, then by code. A group heading row shows the group path, or "No group (legacy) — edit to assign one" for a ledger with no group (`frontend/src/app/dashboard/finance/masters/page.tsx:514`, `frontend/src/app/dashboard/finance/masters/page.tsx:692`).
+The tab is titled "Ledgers (chart of accounts)" (`frontend/src/app/dashboard/finance/masters/page.tsx:577`). Ledgers are listed grouped by account group path and sorted by group order, then by code. A group heading row shows the group path, or "No group (legacy) — edit to assign one" for a ledger with no group (`frontend/src/app/dashboard/finance/masters/page.tsx:515`, `frontend/src/app/dashboard/finance/masters/page.tsx:693`).
 
-- Filters: a Search box (code or name), a filter menu with "Group (incl. sub-groups)" and "Status" (default All), and the counter "<n> of <m> ledgers" (`frontend/src/app/dashboard/finance/masters/page.tsx:659`, `frontend/src/app/dashboard/finance/masters/page.tsx:666`, `frontend/src/app/dashboard/finance/masters/page.tsx:673`).
-- Columns: Code, Name (with the sub-type in brackets), Type, Flags ("Posting" or "Header", "Control", "Cost centre req."), Status (`frontend/src/app/dashboard/finance/masters/page.tsx:679`, `frontend/src/app/dashboard/finance/masters/page.tsx:702`).
-- Empty text: "No ledgers match the filters — clear the search or set Status to All." (`frontend/src/app/dashboard/finance/masters/page.tsx:684`).
-- "+ New Ledger" needs `ledgers` Create; "Edit" needs `ledgers` Edit; "Delete" shows when the delete check passes and opens the confirm dialog "Delete this ledger?" with the text `Delete "<code> — <name>"? A ledger with postings can't be deleted — set it to inactive instead.` (`frontend/src/app/dashboard/finance/masters/page.tsx:464`, `frontend/src/app/dashboard/finance/masters/page.tsx:465`, `frontend/src/app/dashboard/finance/masters/page.tsx:578`, `frontend/src/app/dashboard/finance/masters/page.tsx:707`).
+- Filters: a Search box (code or name), a filter menu with "Group (incl. sub-groups)" and "Status" (default All), and the counter "<n> of <m> ledgers" (`frontend/src/app/dashboard/finance/masters/page.tsx:660`, `frontend/src/app/dashboard/finance/masters/page.tsx:667`, `frontend/src/app/dashboard/finance/masters/page.tsx:674`).
+- Columns: Code, Name (with the sub-type in brackets), Type, Flags ("Posting" or "Header", "Control", "Cost centre req."), Status (`frontend/src/app/dashboard/finance/masters/page.tsx:680`, `frontend/src/app/dashboard/finance/masters/page.tsx:703`).
+- Empty text: "No ledgers match the filters — clear the search or set Status to All." (`frontend/src/app/dashboard/finance/masters/page.tsx:685`).
+- "+ New Ledger" needs `ledgers` Create; "Edit" needs `ledgers` Edit; "Delete" shows when the delete check passes and opens the confirm dialog "Delete this ledger?" with the text `Delete "<code> — <name>"? A ledger with postings can't be deleted — set it to inactive instead.` (`frontend/src/app/dashboard/finance/masters/page.tsx:465`, `frontend/src/app/dashboard/finance/masters/page.tsx:466`, `frontend/src/app/dashboard/finance/masters/page.tsx:579`, `frontend/src/app/dashboard/finance/masters/page.tsx:708`).
 
-The ledger form (`frontend/src/app/dashboard/finance/masters/page.tsx:588`, `frontend/src/app/dashboard/finance/masters/page.tsx:623`, `frontend/src/app/dashboard/finance/masters/page.tsx:638`):
+The ledger form (`frontend/src/app/dashboard/finance/masters/page.tsx:589`, `frontend/src/app/dashboard/finance/masters/page.tsx:624`, `frontend/src/app/dashboard/finance/masters/page.tsx:639`):
 
 | Section / field | Notes |
 |---|---|
 | Group | Required searchable list of the group tree |
-| Type (from group) | Read-only. Shows the group's nature as Asset, Liability, Capital / Equity, Income or Expense (`frontend/src/app/dashboard/finance/masters/page.tsx:55`) |
+| Type (from group) | Read-only. Shows the group's nature as Asset, Liability, Capital / Equity, Income or Expense (`frontend/src/app/dashboard/finance/masters/page.tsx:56`) |
 | Code, Name | Required. The code input stays editable when an existing ledger is opened |
 | Sub-type | Optional free text |
 | Status | Active or Inactive |
@@ -109,17 +109,17 @@ The ledger form (`frontend/src/app/dashboard/finance/masters/page.tsx:588`, `fro
 | Control account | "No" or "Yes — sum of a party sub-ledger" |
 | Cost object (section shown only when the group nature is Income or Expense) | "Cost object required": "Auto — overheads need one" (offered only on create), "Yes — cost centre or order", "No"; "Default cost centre" (active cost centres only) |
 
-The form carries the hint that opening balances are not typed on the ledger: "Opening balances are not typed here — they are posted once as an Opening Balance voucher from the Opening Balances tab, so they are dated and auditable." (`frontend/src/app/dashboard/finance/masters/page.tsx:617`). The ledger field `opening_balance` still exists in the API and table but nothing reads it (section 8).
+The form carries the hint that opening balances are not typed on the ledger: "Opening balances are not typed here — they are posted once as an Opening Balance voucher from the Opening Balances tab, so they are dated and auditable." (`frontend/src/app/dashboard/finance/masters/page.tsx:618`). The ledger field `opening_balance` still exists in the API and table but nothing reads it (section 8).
 
-Client-side validation on save: "Group, code and name are required — the group decides where this ledger shows in the Balance Sheet / P&L." (`frontend/src/app/dashboard/finance/masters/page.tsx:535`). For a ledger whose group is not a profit-and-loss group the form sends `default_cost_center_id: null`, and on edit also `cost_object_required: false` (`frontend/src/app/dashboard/finance/masters/page.tsx:543`, `frontend/src/app/dashboard/finance/masters/page.tsx:546`).
+Client-side validation on save: "Group, code and name are required — the group decides where this ledger shows in the Balance Sheet / P&L." (`frontend/src/app/dashboard/finance/masters/page.tsx:536`). For a ledger whose group is not a profit-and-loss group the form sends `default_cost_center_id: null`, and on edit also `cost_object_required: false` (`frontend/src/app/dashboard/finance/masters/page.tsx:544`, `frontend/src/app/dashboard/finance/masters/page.tsx:547`).
 
 ### 2.6 Ledger Settings (automatic postings)
 
-The tab is titled "Ledger settings — automatic postings" and lists every ledger role (section 5): Role label, Current ledger (with a "Default" or "Changed" pill), Standard code, a searchable "Change to" list, and a "Reset to default" link on a changed role. A role whose resolved ledger cannot be found shows "Not found — pick a ledger" in red (`frontend/src/app/dashboard/finance/masters/page.tsx:754`, `frontend/src/app/dashboard/finance/masters/page.tsx:765`, `frontend/src/app/dashboard/finance/masters/page.tsx:773`, `frontend/src/app/dashboard/finance/masters/page.tsx:783`).
+The tab is titled "Ledger settings — automatic postings" and lists every ledger role (section 5): Role label, Current ledger (with a "Default" or "Changed" pill), Standard code, a searchable "Change to" list, and a "Reset to default" link on a changed role. A role whose resolved ledger cannot be found shows "Not found — pick a ledger" in red (`frontend/src/app/dashboard/finance/masters/page.tsx:755`, `frontend/src/app/dashboard/finance/masters/page.tsx:766`, `frontend/src/app/dashboard/finance/masters/page.tsx:774`, `frontend/src/app/dashboard/finance/masters/page.tsx:784`).
 
-The information banner reads: "When the system posts on its own (a purchase invoice, a sales invoice, GST, round-off, closing stock), it needs to know which ledger plays each role. Defaults come from the standard chart; change one only if your chart uses a different ledger. Changing a role affects new postings only — past vouchers stay where they were posted." (`frontend/src/app/dashboard/finance/masters/page.tsx:756`).
+The information banner reads: "When the system posts on its own (a purchase invoice, a sales invoice, GST, round-off, closing stock), it needs to know which ledger plays each role. Defaults come from the standard chart; change one only if your chart uses a different ledger. Changing a role affects new postings only — past vouchers stay where they were posted." (`frontend/src/app/dashboard/finance/masters/page.tsx:757`).
 
-A role without `ledger_settings` Edit sees the list read-only with the warning "You can see these, but changing them needs 'Edit' on Finance & Accounting › Ledger Settings. Ask an admin to tick it on your role in Organization › Role & Permissions." (`frontend/src/app/dashboard/finance/masters/page.tsx:761`). "Reset to default" sends the role with no ledger (`frontend/src/app/dashboard/finance/masters/page.tsx:783`).
+A role without `ledger_settings` Edit sees the list read-only with the warning "You can see these, but changing them needs 'Edit' on Finance & Accounting › Ledger Settings. Ask an admin to tick it on your role in Organization › Role & Permissions." (`frontend/src/app/dashboard/finance/masters/page.tsx:762`). "Reset to default" sends the role with no ledger (`frontend/src/app/dashboard/finance/masters/page.tsx:784`).
 
 ### 2.7 Journals page: Day Book and Ledger Statement
 
@@ -211,7 +211,7 @@ The ledger, account group and ledger role tables are registered for automatic OR
 
 ## 4. Routes
 
-All routes are under `/api/v1` (the Accounts routers are included with that prefix from `backend/app/main.py:805` onward). The generated route list is [Accounts API](../../03-reference/api/accounts.md).
+All routes are under `/api/v1` (the Accounts routers are included with that prefix from `backend/app/main.py:813` onward). The generated route list is [Accounts API](../../03-reference/api/accounts.md).
 
 ### 4.1 Ledgers (`/accounts/gl-accounts`)
 
@@ -392,7 +392,7 @@ Two views of the same data exist (`backend/app/modules/accounts/services/balance
 
 **The live totals.** `account_totals` sums posted and reversed journal lines directly, by posting date, optionally from a start date, for chosen ledgers and excluding chosen posting types. The Trial Balance, Statement of Profit & Loss and Balance Sheet use it, and the ledger statement uses it for its opening balance only (its rows come from a direct query of journal lines). The Day Book reads journal entries directly. None of these reads the cache, so a cache fault cannot misstate a statement (`backend/app/modules/accounts/services/balances.py:6`, `backend/app/modules/accounts/services/balances.py:79`, `backend/app/modules/accounts/services/balances.py:91`, `backend/app/modules/accounts/reports.py:90`, `backend/app/modules/accounts/reports.py:121`, `backend/app/modules/accounts/reports.py:124`, `backend/app/modules/accounts/reports.py:146`). `account_balance` returns one ledger's debit-minus-credit as of a date, and `party_balance` the same for a vendor or customer across tagged lines (`backend/app/modules/accounts/services/balances.py:104`, `backend/app/modules/accounts/services/balances.py:110`).
 
-**Rebuild.** `POST /accounts/maintenance/rebuild-balances` recomputes every cache row from the journal lines of status `posted` or `reversed`, restores the lock flag from the closed periods and returns the number of rows written. It is a repair tool, not a routine step. The route is open to any user with app access to `accounts` but refuses anyone whose role is not `admin` with "Only an admin can rebuild ledger balances." (status 403), and writes the audit row "<user> rebuilt <n> ledger balance rows from journal lines." (`backend/app/modules/accounts/services/balances.py:49`, `backend/app/modules/accounts/services/balances.py:52`, `backend/app/modules/accounts/services/balances.py:63`, `backend/app/modules/accounts/routes/account_setup.py:230`, `backend/app/modules/accounts/routes/account_setup.py:234`, `backend/app/modules/accounts/routes/account_setup.py:237`). The frontend defines the client method `rebuildBalances` but no page calls it (`frontend/src/lib/api.ts:2707`); the route is reachable through the API only.
+**Rebuild.** `POST /accounts/maintenance/rebuild-balances` recomputes every cache row from the journal lines of status `posted` or `reversed`, restores the lock flag from the closed periods and returns the number of rows written. It is a repair tool, not a routine step. The route is open to any user with app access to `accounts` but refuses anyone whose role is not `admin` with "Only an admin can rebuild ledger balances." (status 403), and writes the audit row "<user> rebuilt <n> ledger balance rows from journal lines." (`backend/app/modules/accounts/services/balances.py:49`, `backend/app/modules/accounts/services/balances.py:52`, `backend/app/modules/accounts/services/balances.py:63`, `backend/app/modules/accounts/routes/account_setup.py:230`, `backend/app/modules/accounts/routes/account_setup.py:234`, `backend/app/modules/accounts/routes/account_setup.py:237`). The frontend defines the client method `rebuildBalances` but no page calls it (`frontend/src/lib/api.ts:2751`); the route is reachable through the API only.
 
 ## 8. Who can do what
 

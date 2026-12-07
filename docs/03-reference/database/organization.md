@@ -1,9 +1,9 @@
 # Database dictionary: organization
 
-> **GENERATED FILE. Do not edit by hand.** Source: SQLAlchemy metadata (`app.db.base.Base`). Generated on 2026-11-28 from commit ff742397 plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: SQLAlchemy metadata (`app.db.base.Base`). Generated on 2026-12-07 from commit 3cdd5ead plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
-19 tables. Type names are the SQLAlchemy types; `PK` primary key, `FK` foreign key, `NN` not null, `U` unique.
+21 tables. Type names are the SQLAlchemy types; `PK` primary key, `FK` foreign key, `NN` not null, `U` unique.
 
 ## `approval_delegations`
 
@@ -73,6 +73,7 @@ Model: `ApprovalRequest`.
 | `status` | VARCHAR(20) | NN | pending |  |
 | `current_sequence` | INTEGER |  |  |  |
 | `revision` | INTEGER | NN | 1 |  |
+| `return_reason` | VARCHAR(30) |  |  |  |
 | `submitted_at` | DATETIME | NN |  |  |
 | `completed_at` | DATETIME |  |  |  |
 | `created_at` | DATETIME | NN | db: now() |  |
@@ -383,6 +384,23 @@ Model: `CompanyFinancialYear`.
 | `created_at` | DATETIME | NN | db: now() |  |
 | `updated_at` | DATETIME | NN | db: now() |  |
 
+## `company_stamps`
+
+Model: `CompanyStamp`. The company stamp image (2026-12-02), set in Organization › Info.
+
+| Column | Type | Flags | Default | References |
+|---|---|---|---|---|
+| `id` | INTEGER | PK NN |  |  |
+| `company_id` | INTEGER | NN U |  | companies.id |
+| `image_png` | BLOB | NN |  |  |
+| `width_px` | INTEGER | NN |  |  |
+| `height_px` | INTEGER | NN |  |  |
+| `original_filename` | VARCHAR(255) |  |  |  |
+| `uploaded_by_id` | INTEGER |  |  | users.id |
+| `uploaded_at` | DATETIME | NN | db: now() |  |
+
+Indexes: `ix_company_stamps_company_id` (company_id) unique
+
 ## `cost_centers`
 
 Model: `CostCenter`. 
@@ -460,6 +478,23 @@ Model: `OrganizationSetting`. Key/value settings of the Organization admin (secu
 | `updated_by_id` | INTEGER |  |  | users.id |
 | `created_at` | DATETIME | NN | db: now() |  |
 | `updated_at` | DATETIME | NN | db: now() |  |
+
+## `partner_signatures`
+
+Model: `PartnerSignature`. A Partner's signature image (owner, 2026-12-01), set in Organization › Info › Partners.
+
+| Column | Type | Flags | Default | References |
+|---|---|---|---|---|
+| `id` | INTEGER | PK NN |  |  |
+| `user_id` | INTEGER | NN U |  | users.id |
+| `image_png` | BLOB | NN |  |  |
+| `width_px` | INTEGER | NN |  |  |
+| `height_px` | INTEGER | NN |  |  |
+| `original_filename` | VARCHAR(255) |  |  |  |
+| `uploaded_by_id` | INTEGER |  |  | users.id |
+| `uploaded_at` | DATETIME | NN |  |  |
+
+Indexes: `ix_partner_signatures_user_id` (user_id) unique
 
 ## `profit_centers`
 

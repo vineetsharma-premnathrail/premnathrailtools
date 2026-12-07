@@ -149,7 +149,7 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
       }
     }
     if (awards.isEmpty) {
-      showSnack(context, 'Nothing to save: enter a quantity for at least one vendor on a line, or change an award first.', error: true);
+      showMessage(context, 'Nothing to save', 'Enter a quantity for at least one vendor on a line, or change an award first.', danger: true);
       return;
     }
     setState(() => _busy = true);
@@ -163,7 +163,7 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
         showSnack(context, 'Awards saved.');
       }
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) showMessage(context, 'Could not save the awards', ApiClient.describe(e), danger: true);
     }
     if (mounted) setState(() => _busy = false);
   }
@@ -325,7 +325,7 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
     );
     if (ok) {
       await _load();
-      if (warning != null && mounted) showSnack(context, warning!, error: true);
+      if (warning != null && mounted) showMessage(context, 'PDF not attached', warning!, danger: true);
     }
   }
 
@@ -354,7 +354,7 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
         onRefresh: _load,
         child: ListView(padding: const EdgeInsets.only(top: 12, bottom: 24), children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+            padding: const EdgeInsets.only(bottom: 10),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               if (pr != null)
                 Text('${pr['p2p_number']}${rfq != null ? ' · ${rfq['rfq_number']}' : ''}',
@@ -363,7 +363,7 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
                   'The PO per vendor is uploaded on the requisition.'),
             ]),
           ),
-          if (_error.isNotEmpty) Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: NoteBox(_error, tone: NoteTone.error)),
+          if (_error.isNotEmpty) NoteBox(_error, tone: NoteTone.error),
           if (cmp == null && _error.isEmpty) const LoadingView(),
           if (cmp != null && rfq != null && pr != null) ...[
             DetailSection('1. Vendor quotes', action: canRecord ? primaryBtn('+ Record a quote', () => _quoteForm(null)) : null, children: [
@@ -419,7 +419,7 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
                 Text('$awardedLines line(s) awarded. Make a PO in Tally for each awarded vendor, then upload each on the requisition (Upload PO). '
                     'Each PO goes for approval on its own.'),
                 if (unsaved)
-                  const Hint('You have changed the award quantities. Tap Save awards first, so the saved awards are what the PO follows.',
+                  Hint('You have changed the award quantities. $tapWord Save awards first, so the saved awards are what the PO follows.',
                       color: Color(0xFFB45309)),
                 const SizedBox(height: 8),
                 if (P2pAccess.can('purchase_orders', 'create'))
@@ -449,9 +449,18 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
     return InnerCard(children: [
       Text('${jStr(l, 'item_code') != null ? '${l['item_code']} · ' : ''}${l['item_name']}', style: const TextStyle(fontWeight: FontWeight.w700)),
       Hint('To buy ${fmtQty(qty)} ${jStr(l, 'unit') ?? ''}${open != null && open + 1e-6 < qty ? ' · ${fmtQty(open)} not yet ordered' : ''}'
-          ' · Last PO ${lastPo != null ? '${money(lastPo['unit_price'])} (${lastPo['vendor_name']})' : '—'}'),
+          '${lastPo != null ? ' · Last PO ${money(lastPo['unit_price'])} (${lastPo['vendor_name']})' : ''}'),
       const SizedBox(height: 6),
-      for (var i = 0; i < cellsRaw.length && i < vendors.length; i++) _cell(cellsRaw[i], vendors[i], quotes, qty, open, l1, canAward),
+      // Vendors side by side on a wide window (portal comparison matrix), stacked on a phone.
+      LayoutBuilder(builder: (context, box) {
+        var cols = ((box.maxWidth + 8) / (260 + 8)).floor();
+        if (cols < 1) cols = 1;
+        final w = (box.maxWidth - 8 * (cols - 1)) / cols;
+        return Wrap(spacing: 8, children: [
+          for (var i = 0; i < cellsRaw.length && i < vendors.length; i++)
+            SizedBox(width: w, child: _cell(cellsRaw[i], vendors[i], quotes, qty, open, l1, canAward)),
+        ]);
+      }),
       Text('Awarded ${fmtQty(total)} / To buy ${fmtQty(qty)} ${jStr(l, 'unit') ?? ''}', style: TextStyle(fontWeight: FontWeight.w700, color: color)),
       if (over) Hint('${fmtQty(total - qty)} too much: reduce an award.', color: const Color(0xFFB91C1C)),
       if (!over && !full && total > 1e-6) Hint('${fmtQty(qty - total)} still without a vendor', color: const Color(0xFF92400E)),
@@ -487,8 +496,13 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
         if (jD(c, 'awarded_qty') > 1e-6) Hint('awarded ${fmtQty(c['awarded_qty'])}', color: const Color(0xFF2563EB)),
         if (canAward && c['eligible'] != false) ...[
           const SizedBox(height: 6),
-          Row(children: [
-            Expanded(child: AppTextField(label: 'Award qty', controller: _q(vqi), keyboardType: AppTextField.number, onChanged: (_) => setState(() {}))),
+          Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            Flexible(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 180),
+                child: AppTextField(label: 'Award qty', controller: _q(vqi), keyboardType: AppTextField.number, onChanged: (_) => setState(() {})),
+              ),
+            ),
             const SizedBox(width: 8),
             secondaryBtn('All', () => setState(() {
                   for (final o in quotes) {

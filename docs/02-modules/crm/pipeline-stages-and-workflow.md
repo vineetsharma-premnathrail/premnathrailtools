@@ -6,9 +6,9 @@ status: Draft
 version: 1.0
 owner: Vineet Sharma (Project Lead)
 audience: Business development users, administrators, developers
-last_verified: 2026-11-28
+last_verified: 2026-12-07
 review_cycle: Monthly
-source_commit: ff742397 plus uncommitted working-tree changes
+source_commit: 3cdd5ead plus uncommitted working-tree changes
 sources: backend/app/modules/crm/routes/workflow.py, backend/app/modules/crm/schemas/workflow.py, backend/app/modules/crm/services/stage_guard.py, backend/app/modules/crm/services/cascade.py, backend/app/modules/crm/services/won.py, backend/app/modules/crm/services/opportunity.py, backend/app/modules/crm/services/quotation_parent.py, backend/app/modules/crm/services/quotation_status.py, backend/app/modules/crm/models/stage_log.py, backend/app/modules/crm/routes/inquiries.py, backend/app/modules/crm/routes/tenders.py, backend/app/modules/crm/routes/organizations.py, backend/app/modules/crm/access.py, backend/app/core/data_scope.py, backend/app/core/features/crm.py, backend/app/core/permissions.py, frontend/src/components/crm/ui.tsx, frontend/src/components/crm/constants.ts, frontend/src/components/crm/InquiryDetailPanel.tsx, frontend/src/components/crm/TenderDetailPanel.tsx
 ---
 
@@ -89,7 +89,7 @@ The stage bar makes every stage other than the current one clickable (earlier on
 
 ### 4.1 What does not guard a stage
 
-The stage PATCH needs the tab Edit tick as well as the stage feature, although the tender stage bar is shown clickable for `changeable && stage:edit`; a role with only the stage feature gets 403 (`backend/app/modules/crm/routes/tenders.py:264`, `frontend/src/components/crm/TenderDetailPanel.tsx:233`). For a tender in a stage the screen list does not know (for example `Design Started`) the screen cannot tell a move back from a move forward, shows the plain confirm and the server answers 422 "Moving this tender back from '<old>' to '<new>' needs a reason — enter why the stage is being reversed." (`frontend/src/components/crm/TenderDetailPanel.tsx:133`, `backend/app/modules/crm/services/stage_guard.py:98`). The mobile app also sends a tender's `current_stage` and `stage_reason` through the same PATCH (`mobile/lib/modules/crm/crm_inquiry_detail.dart:215`, `mobile/lib/modules/crm/crm_inquiry_detail.dart:224`).
+The stage PATCH needs the tab Edit tick as well as the stage feature, although the tender stage bar is shown clickable for `changeable && stage:edit`; a role with only the stage feature gets 403 (`backend/app/modules/crm/routes/tenders.py:264`, `frontend/src/components/crm/TenderDetailPanel.tsx:233`). For a tender in a stage the screen list does not know (for example `Design Started`) the screen cannot tell a move back from a move forward, shows the plain confirm and the server answers 422 "Moving this tender back from '<old>' to '<new>' needs a reason — enter why the stage is being reversed." (`frontend/src/components/crm/TenderDetailPanel.tsx:133`, `backend/app/modules/crm/services/stage_guard.py:98`). The mobile app also sends a tender's `current_stage` and `stage_reason` through the same PATCH (`mobile/lib/modules/crm/crm_inquiry_detail.dart:402`, `mobile/lib/modules/crm/crm_inquiry_detail.dart:408`).
 
 
 | Item | Observation | Source |
@@ -250,7 +250,7 @@ The full R&D hand-off is in [requirement-and-rnd-handoff.md](requirement-and-rnd
 | Inquiry | none | none | `backend/app/modules/crm/routes/inquiries.py:300` |
 | Tender | none | none | `backend/app/modules/crm/routes/tenders.py:259` |
 | Stage move, status change, won, lost | none; the stage feature and the Edit scope decide, not an approver | | `backend/app/modules/crm/routes/inquiries.py:347` |
-| Quotation (child of the record) | `crm.quotation`, a rank-driven chain BD Head, Director, Partner (see [quotations.md](quotations.md)) | BD Head, then Director, then Partner, by value and discount limits | `backend/app/modules/crm/services/quotation_status.py:66`, `backend/app/modules/crm/services/quotation_status.py:127` |
+| Quotation (child of the record) | `crm.quotation`, a rank-driven chain BD Head, Senior manager, Director (see [quotations.md](quotations.md)) | BD Head, then Senior manager, then Director, by value and discount limits | `backend/app/modules/crm/services/quotation_status.py:66`, `backend/app/modules/crm/services/quotation_status.py:127` |
 | R&D acceptance of a requirement | not an approval type | The R&D head, or a role with R&D › Requirements › Review › Approve | `backend/app/modules/rnd/services/requirement_access.py:108` |
 
 The data-scope code adds one exception for approvals: a delegate or escalation target of a live approval step may open the record. It applies only to models registered with an approval entity type; inquiries and tenders are not (`backend/app/core/data_scope.py:264`, `backend/app/modules/crm/access.py:92`).

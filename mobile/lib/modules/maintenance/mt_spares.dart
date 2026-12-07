@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 
 import '../../api/api.dart';
+import '../../theme.dart';
 import '../../ui/files.dart';
 import '../../ui/perms.dart';
+import '../../ui/web_controls.dart' show FilterButton;
 import '../../ui/widgets.dart';
 import 'mt_assets.dart';
 import 'mt_common.dart';
@@ -87,20 +89,19 @@ class _SparesListState extends State<SparesList> {
 
   void _details(Json s) {
     final branchNames = {for (final b in MtLookups.branches(_lookups)) b.value: b.label};
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-      builder: (ctx) => SafeArea(
-        child: ConstrainedBox(
+    Widget content(BuildContext ctx) => ConstrainedBox(
           constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.8),
           child: ListView(
             shrinkWrap: true,
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.all(20),
             children: [
-              Text('${s['item_code']} ${s['item_name']}', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
-              const SizedBox(height: 12),
+              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Expanded(
+                  child: Text('${s['item_code']} ${s['item_name']}', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+                ),
+                IconButton(tooltip: 'Close', icon: const Icon(Icons.close_rounded), onPressed: () => Navigator.pop(ctx)),
+              ]),
+              const SizedBox(height: 8),
               Caps('Stock by location${_branch != null ? ' (${branchNames[_branch] ?? 'plant'})' : ''}'),
               if (asList(s['locations']).isEmpty) mutedText('No stock in any store${_branch != null ? ' of this plant' : ''}.'),
               for (final l in asList(s['locations']))
@@ -130,9 +131,30 @@ class _SparesListState extends State<SparesList> {
                 ),
             ],
           ),
+        );
+    // Popups close only with the X. Wide windows get a centred dialog, a
+    // phone the bottom sheet.
+    if (webNarrow(context)) {
+      showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        isDismissible: false,
+        enableDrag: false,
+        backgroundColor: Colors.white,
+        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+        builder: (ctx) => SafeArea(child: content(ctx)),
+      );
+    } else {
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => Dialog(
+          backgroundColor: Colors.white,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 560), child: content(ctx)),
         ),
-      ),
-    );
+      );
+    }
   }
 
   @override
@@ -141,17 +163,27 @@ class _SparesListState extends State<SparesList> {
     final header = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const MtHeader('Spares',
-            subtitle: "Spare parts are Store items — stock, minimum and reorder level come from the Store. Add spares to an asset from its Spares tab."),
+        MtHeader('Spares',
+            subtitle: "Spare parts are Store items — stock, minimum and reorder level come from the Store. Add spares to an asset from its Spares tab.",
+            actions: [
+              FilterButton(
+                active: countSet([_branch, _belowOnly, _criticalOnly]),
+                onClear: () => _refilter(() {
+                  _branch = null;
+                  _belowOnly = false;
+                  _criticalOnly = false;
+                }),
+                builder: (ctx, setS) => [
+                  if (branches.length > 1)
+                    filterSelect<int>('Plant', 'All plants', _branch, branches, (v) => setS(() => _refilter(() => _branch = v))),
+                  filterCheck('Below minimum only', _belowOnly, (v) => setS(() => _refilter(() => _belowOnly = v))),
+                  filterCheck('Critical only', _criticalOnly, (v) => setS(() => _refilter(() => _criticalOnly = v))),
+                ],
+              ),
+            ]),
         if (_loaded && _below > 0)
           NoteBanner('$_below spare${_below == 1 ? ' is' : 's are'} below minimum stock${_criticalBelow > 0 ? ', $_criticalBelow of them critical' : ''}.'
               '${_canRaisePr ? ' Raise a PR to reorder.' : ' Ask someone with P2P access to raise a purchase request.'}'),
-        filterRow([
-          if (branches.length > 1)
-            FilterSelect<int>(allLabel: 'All plants', value: _branch, options: branches, onChanged: (v) => _refilter(() => _branch = v)),
-          FilterToggle(label: 'Below minimum only', value: _belowOnly, onChanged: (v) => _refilter(() => _belowOnly = v)),
-          FilterToggle(label: 'Critical only', value: _criticalOnly, onChanged: (v) => _refilter(() => _criticalOnly = v)),
-        ]),
       ],
     );
     return ApiListView(
@@ -162,44 +194,38 @@ class _SparesListState extends State<SparesList> {
       emptyText: _branch != null || _belowOnly || _criticalOnly
           ? 'No spares match these filters.'
           : "No spares yet. Create spare parts in Store › Items (type Spare Part) or add Store items to an asset's bill of spares.",
-      itemBuilder: (ctx, s, reload) {
-        final state = _stockState(s);
-        final assets = asList(s['assets']);
-        final type = str(s['item_type']);
-        return RecordCard(
-          code: str(s['item_code']),
-          title: str(s['item_name']),
-          subtitle: [
-            if (str(s['part_number']).isNotEmpty) str(s['part_number']),
-            if (type.isNotEmpty && type != 'spare_part') type,
-          ].join(' · '),
-          trailing: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-            Pill(_stockLabels[state]!, _stockHex[state]!),
-            if (s['is_critical'] == true) const Padding(padding: EdgeInsets.only(top: 4), child: Pill('Critical', kRed)),
-          ]),
-          meta: [
-            ('Used On', assets.isEmpty ? '—' : '${assets.length} asset${assets.length == 1 ? '' : 's'}'),
-            ('On Hand', '${fmtQty(s['on_hand_total'])} ${str(s['uom'])}'.trim()),
-            ('Min / Reorder', '${fmtQty(s['minimum_stock'])} / ${fmtQty(s['reorder_level'])}'),
-            ('Used (90d)', (asNum(s['consumed_90d']) ?? 0) == 0 ? '—' : fmtQty(s['consumed_90d'])),
-          ],
-          onTap: () => _details(s),
-        ).withPr(s['below_min'] == true && _canRaisePr ? () => _raisePr(s) : null, 'Raise PR (${_prQty(s)})');
-      },
+      // Portal table: Item, Used On, On Hand, Min / Reorder, Stock, Used (90d), Raise PR.
+      columns: [
+        WebColumn<Json>('Item', cell: (s) {
+          final type = str(s['item_type']);
+          return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              Text(str(s['item_code']), style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Web.orangeInk)),
+              if (s['is_critical'] == true) const Pill('Critical', kRed),
+            ]),
+            Text(
+                [str(s['item_name']), if (str(s['part_number']).isNotEmpty) str(s['part_number']), if (type.isNotEmpty && type != 'spare_part') type]
+                    .join(' · '),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12.5, color: Brand.secondary)),
+          ]);
+        }, minWidth: 240, flex: 2),
+        WebColumn<Json>('Used On', cell: (s) {
+          final assets = asList(s['assets']);
+          return assets.isEmpty ? '—' : '${assets.length} asset${assets.length == 1 ? '' : 's'}';
+        }),
+        WebColumn<Json>('On Hand', cell: (s) => '${fmtQty(s['on_hand_total'])} ${str(s['uom'])}'.trim(), numeric: true),
+        WebColumn<Json>('Min / Reorder', cell: (s) => '${fmtQty(s['minimum_stock'])} / ${fmtQty(s['reorder_level'])}', minWidth: 120),
+        WebColumn<Json>('Stock', cell: (s) {
+          final state = _stockState(s);
+          return Pill(_stockLabels[state]!, _stockHex[state]!);
+        }, width: 120),
+        WebColumn<Json>('Used (90d)', cell: (s) => (asNum(s['consumed_90d']) ?? 0) == 0 ? '—' : fmtQty(s['consumed_90d']), numeric: true),
+        if (_canRaisePr)
+          WebColumn<Json>('', cell: (s) => s['below_min'] == true ? smallBtn('Raise PR (${_prQty(s)})', () => _raisePr(s)) : '', width: 150),
+      ],
+      onRowTap: (s, reload) => _details(s),
     );
-  }
-}
-
-extension on RecordCard {
-  /// Card with a "Raise PR" button under it (below-minimum spares).
-  Widget withPr(VoidCallback? onTap, String text) {
-    if (onTap == null) return this;
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      this,
-      Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-        child: Align(alignment: Alignment.centerRight, child: smallBtn(text, onTap)),
-      ),
-    ]);
   }
 }

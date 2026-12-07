@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 
 import '../../api/api.dart';
 import '../../theme.dart';
+import '../../ui/app_frame.dart' show ModuleScaffold;
 import '../../ui/format.dart';
+import '../../ui/web_kit.dart' show AutoGrid;
 import '../../ui/widgets.dart';
 import 'hyd_bom.dart';
 import 'hyd_calculations.dart';
@@ -26,29 +28,33 @@ class HydDashboard extends StatelessWidget {
         int n(String key) => toInt(k[key]) ?? 0;
         final totalSystems = n('hydraulic_systems') + n('pneumatic_systems');
         final tests = rowsOf(data['recent_tests']);
-        void go(String title, Widget list) => pushPage(ctx, ListSubPage(title: title, child: list)).then((_) => reload());
+        // Portal: a KPI opens that tab's page. Switch the module tab; open the
+        // list on its own only when the tab is hidden for this role.
+        void go(String title, Widget list) {
+          final tab = switch (title) {
+            'Testing & Inspection' => 'Testing',
+            'Bills of Material' => 'BOM',
+            'Component Master' => 'Components',
+            _ => title,
+          };
+          if (ModuleScaffold.goToTab(ctx, tab)) return;
+          pushPage(ctx, ListSubPage(title: title, child: list)).then((_) => reload());
+        }
         final canCreate = hydCan('systems', 'create');
         return ListView(
           padding: const EdgeInsets.only(bottom: 24),
           children: [
-            PageHeader('Hydraulic & Pneumatic Dashboard', subtitle: 'Hydraulic & Pneumatic', actions: const []),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-              child: Row(children: [
-                Expanded(child: secondaryBtn('Calculator', () => pushPage(ctx, const HydCalculator()))),
-                if (canCreate) ...[
-                  const SizedBox(width: 8),
-                  Expanded(
-                      child: primaryBtn('+ New System', () async {
-                    await openSystemForm(ctx);
-                    reload();
-                  })),
-                ],
-              ]),
-            ),
+            PageHeader('Hydraulic & Pneumatic Dashboard', eyebrow: 'Hydraulic & Pneumatic', actions: [
+              HeaderButton('Calculator', primary: false, onPressed: () => pushPage(ctx, const HydCalculator())),
+              if (canCreate)
+                HeaderButton('+ New System', onPressed: () async {
+                  await openSystemForm(ctx);
+                  reload();
+                }),
+            ]),
             if (totalSystems == 0)
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                padding: const EdgeInsets.only(bottom: 12),
                 child: Card(
                   child: Padding(
                     padding: const EdgeInsets.all(14),
@@ -65,7 +71,7 @@ class HydDashboard extends StatelessWidget {
                   ),
                 ),
               ),
-            const Padding(padding: EdgeInsets.fromLTRB(16, 4, 16, 8), child: Caps('Systems')),
+            const Padding(padding: EdgeInsets.only(top: 4, bottom: 8), child: Caps('Systems')),
             _grid([
               _Kpi('Hydraulic Systems', '${n('hydraulic_systems')}', hex: '#0369a1',
                   onTap: () => go('Systems', const HydSystemsList())),
@@ -76,7 +82,7 @@ class HydDashboard extends StatelessWidget {
                   hex: n('in_service') > 0 ? '#16A34A' : null,
                   onTap: () => go('Systems', const HydSystemsList())),
             ]),
-            const Padding(padding: EdgeInsets.fromLTRB(16, 8, 16, 8), child: Caps('Quality & Design')),
+            const Padding(padding: EdgeInsets.only(top: 8, bottom: 8), child: Caps('Quality & Design')),
             _grid([
               _Kpi('Tests (30 days)', '${n('tests_30d')}',
                   sub: n('tests_failed_30d') > 0 ? '${n('tests_failed_30d')} failed' : 'None failed',
@@ -113,16 +119,8 @@ class HydDashboard extends StatelessWidget {
   }
 
   Widget _grid(List<Widget> cards) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-        child: GridView.count(
-          crossAxisCount: 2,
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          mainAxisSpacing: 10,
-          crossAxisSpacing: 10,
-          childAspectRatio: 1.45,
-          children: cards,
-        ),
+        padding: const EdgeInsets.only(bottom: 8),
+        child: AutoGrid(minWidth: (_) => 180, children: cards),
       );
 }
 

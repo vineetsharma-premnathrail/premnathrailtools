@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../api/api.dart';
@@ -6,6 +8,7 @@ import '../../ui/app_frame.dart';
 import '../../ui/files.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
+import '../../ui/web_controls.dart' show FilterButton;
 import '../../ui/widgets.dart';
 import 'p2p_common.dart';
 import 'requisitions.dart' show naturalCompare;
@@ -30,6 +33,25 @@ class _VendorsTabState extends State<VendorsTab> {
   String _status = 'active';
   String _search = '';
   ({int all, int active, int inactive, int blocked}) _c = (all: 0, active: 0, inactive: 0, blocked: 0);
+  final _searchCtrl = TextEditingController();
+  Timer? _debounce;
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  void _onSearch(String v) {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 300), () {
+      if (!mounted) return;
+      setState(() => _search = v.trim());
+      _useCache = true;
+      _key.currentState?.reload();
+    });
+  }
 
   bool get _allowed =>
       P2pAccess.isAdmin || P2pAccess.can('vendors', 'view') || P2pAccess.apps.contains('purchase') || P2pAccess.apps.contains('accounts');
@@ -37,8 +59,7 @@ class _VendorsTabState extends State<VendorsTab> {
   Future<ApiPage> _load(int page, String search) async {
     if (_all == null || !_useCache) _all = asList(await Api.get('/p2p/vendors'));
     _useCache = false;
-    _search = search;
-    final q = search.toLowerCase();
+    final q = _search.toLowerCase();
     final searched = [..._all!]..sort((a, b) => naturalCompare(jStr(a, 'code') ?? '', jStr(b, 'code') ?? ''));
     final hit = searched
         .where((v) => q.isEmpty ||
@@ -63,32 +84,55 @@ class _VendorsTabState extends State<VendorsTab> {
   void _toggle(String s) => _setStatus(_status == s ? 'active' : s);
 
   Future<void> _import() async {
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.white,
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('Import vendors', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: Brand.heading)),
-            const SizedBox(height: 8),
-            const Text('One vendor per row. Only Company Name is required. A vendor already in the master (same name or GSTIN) is left unchanged.'),
-            const SizedBox(height: 14),
-            Wrap(spacing: 8, runSpacing: 8, children: [
-              secondaryBtn('Download template', () {
-                Navigator.pop(ctx);
-                openApiFile(context, '/p2p/vendors/import/template', 'vendor_import_template.csv');
-              }, icon: Icons.download_outlined),
-              primaryBtn('Pick file & import', () {
-                Navigator.pop(ctx);
-                _doImport();
-              }, icon: Icons.upload_file_outlined),
-            ]),
-          ]),
+    final go = await showFormSheet(
+      context,
+      title: 'Import vendors',
+      saveLabel: 'Choose file & import',
+      icon: Icons.upload_file_outlined,
+      builder: (ctx, setS) => [
+        const Text('One vendor per row. Only Company Name is required. A vendor already in the master (same name or GSTIN) is left unchanged.',
+            style: TextStyle(fontSize: 13, color: Brand.body)),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: secondaryBtn('Download template', () {
+            openApiFile(context, '/p2p/vendors/import/template', 'vendor_import_template.csv');
+          }, icon: Icons.download_outlined),
         ),
-      ),
+      ],
+      onSave: () async {},
     );
+    if (go && mounted) _doImport();
   }
+
+  Future<void> _add() async {
+    final v = await openVendorForm(context);
+    if (v != null && mounted) {
+      _key.currentState?.reload();
+      openScreen(context, VendorDetailScreen(vendorId: jInt(v, 'id')!));
+    }
+  }
+
+  Future<void> _openVendor(Json v) async {
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => VendorDetailScreen(vendorId: jInt(v, 'id')!)));
+    _key.currentState?.reload();
+  }
+
+  Widget _statusPill(Json v) =>
+      Pill(_statusLabel[jStr(v, 'status')] ?? '${v['status']}', Color(_statusHex[jStr(v, 'status')] ?? 0xFF78716C));
+
+  /// Portal Vendors table columns.
+  List<WebColumn<Json>> _columns() => [
+        WebColumn<Json>('Code', cell: (v) => jStr(v, 'code'), width: 110, link: true, sortKey: 'code'),
+        WebColumn<Json>('Company', cell: (v) => jStr(v, 'name'), flex: 2, minWidth: 200, sortKey: 'name'),
+        WebColumn<Json>('Contact',
+            cell: (v) => [jStr(v, 'contact_name'), jStr(v, 'contact_phone')].whereType<String>().join('\n'), minWidth: 160),
+        WebColumn<Json>('City', cell: (v) => jStr(v, 'city'), width: 120, sortKey: 'city'),
+        WebColumn<Json>('GSTIN', cell: (v) => jStr(v, 'gstin'), width: 170),
+        WebColumn<Json>('Referred by / Added by',
+            cell: (v) => [jStr(v, 'referred_by_label'), jStr(v, 'created_by_name')].whereType<String>().join('\n'), minWidth: 160),
+        WebColumn<Json>('Catalog', cell: (v) => fmtNumber(v['catalog_count'] ?? 0), width: 90, numeric: true),
+        WebColumn<Json>('Status', cell: (v) => Align(alignment: Alignment.centerLeft, child: _statusPill(v)), width: 110),
+      ];
 
   Future<void> _doImport() async {
     final f = await Files.pickFile(extensions: ['csv', 'xlsx']);
@@ -105,86 +149,88 @@ class _VendorsTabState extends State<VendorsTab> {
   @override
   Widget build(BuildContext context) {
     if (!_allowed) return const EmptyView("You don't have access to Vendors. Ask an admin to give you Procurement › Vendors › View.");
-    return Scaffold(
-      floatingActionButton: P2pAccess.can('vendors', 'create')
-          ? CreateFab(
-              label: 'Add Vendor',
-              onPressed: () async {
-                final v = await openVendorForm(context);
-                if (v != null && context.mounted) {
-                  _key.currentState?.reload();
-                  openScreen(context, VendorDetailScreen(vendorId: jInt(v, 'id')!));
-                }
-              })
-          : null,
-      body: ApiListView(
-        key: _key,
-        load: _load,
-        searchHint: 'Search name, code, GSTIN, city, contact…',
-        header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          PageHeader('Vendors', actions: [
-            if (P2pAccess.can('vendors', 'export'))
-              IconButton(
-                  tooltip: 'Export',
-                  icon: const Icon(Icons.download_outlined),
-                  onPressed: () => openApiFile(context, '/p2p/vendors/export', 'vendors.xlsx', query: {if (_search.isNotEmpty) 'search': _search})),
-            if (P2pAccess.can('vendors', 'import')) IconButton(tooltip: 'Import', icon: const Icon(Icons.upload_outlined), onPressed: _import),
-          ]),
-          ChipStrip([
-            CountChip('Vendors', _c.all, selected: _status.isEmpty, color: const Color(0xFF3B82F6), onTap: () => _setStatus('')),
-            CountChip('Active', _c.active, selected: _status == 'active', color: const Color(0xFF16A34A), onTap: () => _toggle('active')),
-            CountChip('Inactive', _c.inactive, selected: _status == 'inactive', color: const Color(0xFF78716C), onTap: () => _toggle('inactive')),
-            CountChip('Blocked', _c.blocked, selected: _status == 'blocked', color: const Color(0xFFDC2626), onTap: () => _toggle('blocked')),
-          ]),
+    return ApiListView(
+      key: _key,
+      load: _load,
+      header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        PageHeader('Vendors', actions: [
+          if (P2pAccess.can('vendors', 'export'))
+            HeaderButton('Export',
+                primary: false,
+                onPressed: () => openApiFile(context, '/p2p/vendors/export', 'vendors.xlsx', query: {if (_search.isNotEmpty) 'search': _search})),
+          if (P2pAccess.can('vendors', 'import')) HeaderButton('Import', primary: false, onPressed: _import),
+          if (P2pAccess.can('vendors', 'create')) HeaderButton('+ Add Vendor', onPressed: _add),
         ]),
-        emptyText: (_all ?? const []).isEmpty
-            ? 'No vendors yet — use + Add Vendor or Import a list.'
-            : 'No ${_statusLabel[_status]?.toLowerCase() ?? ''} vendors${_search.isNotEmpty ? ' for this search' : ''} — tap the Vendors count to show all.',
-        itemBuilder: (ctx, v, reload) => RecordCard(
-          code: jStr(v, 'code'),
-          title: jStr(v, 'name') ?? '—',
-          subtitle: [jStr(v, 'contact_name'), jStr(v, 'contact_phone')].whereType<String>().join(' · '),
-          trailing: Padding(
-              padding: const EdgeInsets.only(left: 8),
-              child: Pill(_statusLabel[jStr(v, 'status')] ?? '${v['status']}', Color(_statusHex[jStr(v, 'status')] ?? 0xFF78716C))),
-          meta: [
-            ('City', jStr(v, 'city') ?? '—'),
-            ('GSTIN', jStr(v, 'gstin') ?? '—'),
-            ('Referred', jStr(v, 'referred_by_label') ?? '—'),
-            ('Added by', jStr(v, 'created_by_name') ?? '—'),
-            ('Catalog', fmtNumber(v['catalog_count'] ?? 0)),
-          ],
-          onTap: () async {
-            await Navigator.of(context).push(MaterialPageRoute(builder: (_) => VendorDetailScreen(vendorId: jInt(v, 'id')!)));
-            _key.currentState?.reload();
-          },
+        ChipStrip([
+          CountChip('Vendors', _c.all, selected: _status.isEmpty, color: const Color(0xFF3B82F6), onTap: () => _setStatus('')),
+          CountChip('Active', _c.active, selected: _status == 'active', color: const Color(0xFF16A34A), onTap: () => _toggle('active')),
+          CountChip('Inactive', _c.inactive, selected: _status == 'inactive', color: const Color(0xFF78716C), onTap: () => _toggle('inactive')),
+          CountChip('Blocked', _c.blocked, selected: _status == 'blocked', color: const Color(0xFFDC2626), onTap: () => _toggle('blocked')),
+        ]),
+        ListToolbar(
+          search: SearchField(hint: 'Search name, code, GSTIN, city, contact…', controller: _searchCtrl, onChanged: _onSearch),
+          filter: FilterButton(
+            active: _status.isNotEmpty ? 1 : 0,
+            onClear: () => _setStatus(''),
+            builder: (ctx, setS) => [
+              AppSelect<String>(
+                label: 'Status',
+                value: _status.isEmpty ? null : _status,
+                options: [for (final e in _statusLabel.entries) Option(e.key, e.value)],
+                onChanged: (o) {
+                  _setStatus(o?.value ?? '');
+                  setS(() {});
+                },
+              ),
+            ],
+          ),
         ),
+      ]),
+      emptyText: (_all ?? const []).isEmpty
+          ? 'No vendors yet — use + Add Vendor or Import a list.'
+          : 'No ${_statusLabel[_status]?.toLowerCase() ?? ''} vendors${_search.isNotEmpty ? ' for this search' : ''} — $tapWord the Vendors count to show all.',
+      columns: webNarrow(context) ? null : _columns(),
+      onRowTap: (v, reload) => _openVendor(v),
+      itemBuilder: (ctx, v, reload) => RecordCard(
+        code: jStr(v, 'code'),
+        title: jStr(v, 'name') ?? 'Unnamed vendor',
+        subtitle: [jStr(v, 'contact_name'), jStr(v, 'contact_phone')].whereType<String>().join(' · '),
+        trailing: Padding(padding: const EdgeInsets.only(left: 8), child: _statusPill(v)),
+        meta: [
+          if (jStr(v, 'city') != null) ('City', '${v['city']}'),
+          if (jStr(v, 'gstin') != null) ('GSTIN', '${v['gstin']}'),
+          if (jStr(v, 'referred_by_label') != null) ('Referred', '${v['referred_by_label']}'),
+          if (jStr(v, 'created_by_name') != null) ('Added by', '${v['created_by_name']}'),
+          ('Catalog', fmtNumber(v['catalog_count'] ?? 0)),
+        ],
+        onTap: () => _openVendor(v),
       ),
     );
   }
 }
 
-Future<void> showResultDialog(BuildContext context, String title, List<String> summary, List<String> errors) => showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(title),
-        content: SingleChildScrollView(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-            for (final s in summary) Text(s),
-            for (final e in errors) Padding(padding: const EdgeInsets.only(top: 6), child: Text(e, style: const TextStyle(color: Brand.danger))),
-          ]),
-        ),
-        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close'))],
-      ),
-    );
+/// Import / batch result (portal MessageDialog): the counts, then each row that failed and why.
+Future<void> showResultDialog(BuildContext context, String title, List<String> summary, List<String> errors) =>
+    showMessage(context, title, [...summary, ...errors].join('\n'), success: errors.isEmpty, okLabel: 'Close');
 
 /// Add / edit a vendor; returns the saved vendor.
 Future<Json?> openVendorForm(BuildContext context, {Json? vendor}) async {
   const fields = [
-    ('name', 'Company name'), ('contact_name', 'Contact person'), ('contact_phone', 'Contact number'), ('contact_email', 'Email'),
-    ('website', 'Website'), ('address', 'Address'), ('city', 'City'), ('state', 'State'), ('pin_code', 'PIN'), ('gstin', 'GSTIN'),
+    ('name', 'Company name'), ('website', 'Website'), ('address', 'Address'), ('city', 'City'), ('state', 'State'),
+    ('pin_code', 'PIN'), ('gstin', 'GSTIN'), ('pan', 'PAN'),
   ];
   final ctl = {for (final f in fields) f.$1: TextEditingController(text: jStr(vendor, f.$1) ?? '')};
+  // Several contact people, each with several phones and emails; the first is the main contact (RFQ / PO mails use its first email).
+  final contacts = <_ContactCtl>[for (final c in jList(vendor, 'contacts')) _ContactCtl.from(c)];
+  if (contacts.isEmpty) {
+    contacts.add(vendor == null
+        ? _ContactCtl.from(const {})
+        : _ContactCtl.from({
+            'name': vendor['contact_name'],
+            'phones': [if (jStr(vendor, 'contact_phone') != null) vendor['contact_phone']],
+            'emails': [if (jStr(vendor, 'contact_email') != null) vendor['contact_email']],
+          }));
+  }
   final terms = TextEditingController(text: jStr(vendor, 'terms_conditions') ?? '');
   var status = jStr(vendor, 'status') ?? 'active';
   var msmeCat = jStr(vendor, 'msme_category') ?? '';
@@ -237,17 +283,55 @@ Future<Json?> openVendorForm(BuildContext context, {Json? vendor}) async {
           AppTextField(label: 'Name / company', required: true, controller: refName),
           AppTextField(label: 'Phone', controller: refPhone, keyboardType: TextInputType.phone),
         ],
-        const FormHeading('Contact'),
-        AppTextField(label: 'Contact person', controller: ctl['contact_name']),
-        AppTextField(label: 'Contact number', controller: ctl['contact_phone'], keyboardType: TextInputType.phone),
-        AppTextField(label: 'Email', controller: ctl['contact_email'], keyboardType: TextInputType.emailAddress),
+        AppTextField(label: 'GSTIN', controller: ctl['gstin'], hint: '15 characters'),
+        AppTextField(label: 'PAN', controller: ctl['pan'], hint: 'AAACP1234C'),
+        const Hint('The PAN is characters 3 to 12 of the GSTIN.'),
         AppTextField(label: 'Website', controller: ctl['website']),
+        const FormHeading('Contact persons'),
+        for (var i = 0; i < contacts.length; i++)
+          InnerCard(children: [
+            Row(children: [
+              Expanded(child: Text(i == 0 ? 'Main contact' : 'Contact ${i + 1}', style: const TextStyle(fontWeight: FontWeight.w700))),
+              if (contacts.length > 1) linkBtn('Remove', () => setS(() => contacts.removeAt(i)), color: Brand.danger),
+            ]),
+            AppTextField(label: 'Name', controller: contacts[i].name, onChanged: (_) => setS(() {})),
+            const SizedBox(height: 8),
+            AppTextField(label: 'Designation', controller: contacts[i].designation, hint: 'e.g. Sales manager'),
+            for (final (k, list) in [('Phone', contacts[i].phones), ('Email', contacts[i].emails)])
+              for (var j = 0; j < list.length; j++)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                    Expanded(
+                      child: AppTextField(
+                          label: j == 0 ? k : '$k ${j + 1}',
+                          controller: list[j],
+                          keyboardType: k == 'Phone' ? TextInputType.phone : TextInputType.emailAddress),
+                    ),
+                    const SizedBox(width: 6),
+                    SizedBox(
+                      width: 34,
+                      height: 34,
+                      child: OutlinedButton(
+                        style: OutlinedButton.styleFrom(padding: EdgeInsets.zero, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
+                        onPressed: () => setS(() => j == 0 ? list.add(TextEditingController()) : list.removeAt(j)),
+                        child: Icon(j == 0 ? Icons.add_rounded : Icons.remove_rounded, size: 18),
+                      ),
+                    ),
+                  ]),
+                ),
+          ]),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: secondaryBtn('Add contact person', contacts.last.name.text.trim().isEmpty ? null : () => setS(() => contacts.add(_ContactCtl.from(const {}))),
+              icon: Icons.add_rounded),
+        ),
+        if (contacts.last.name.text.trim().isEmpty) const Hint('Fill in the name of the last contact first to add another.'),
         const FormHeading('Address'),
         AppTextField(label: 'Address', controller: ctl['address'], maxLines: 2),
         AppTextField(label: 'City', controller: ctl['city']),
         AppTextField(label: 'State', controller: ctl['state']),
         AppTextField(label: 'PIN', controller: ctl['pin_code'], keyboardType: TextInputType.number),
-        AppTextField(label: 'GSTIN', controller: ctl['gstin']),
         if (vendor != null) Hint('Created by ${jStr(vendor, 'created_by_name') ?? '—'}${vendor['created_at'] != null ? ' on ${fmtDate(vendor['created_at'])}' : ''}'),
         const FormHeading('MSME & Payment'),
         AppSelect<String>(
@@ -283,14 +367,25 @@ Future<Json?> openVendorForm(BuildContext context, {Json? vendor}) async {
     },
     onSave: () async {
       final name = ctl['name']!.text.trim();
-      final email = ctl['contact_email']!.text.trim();
-      final gst = ctl['gstin']!.text.trim();
+      final gst = ctl['gstin']!.text.trim().toUpperCase();
+      final pan = ctl['pan']!.text.trim().toUpperCase();
       final pin = ctl['pin_code']!.text.trim();
       if (name.isEmpty) throw "Company name is required — type the vendor's registered name.";
-      if (email.isNotEmpty && !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
-        throw 'Email: enter a valid email address, for example name@company.com.';
+      for (var i = 0; i < contacts.length; i++) {
+        final c = contacts[i];
+        final who = 'Contact ${i + 1}${c.name.text.trim().isNotEmpty ? ' (${c.name.text.trim()})' : ''}';
+        final filled = c.phones.any((p) => p.text.trim().isNotEmpty) || c.emails.any((e) => e.text.trim().isNotEmpty) || c.designation.text.trim().isNotEmpty;
+        if (filled && c.name.text.trim().isEmpty) throw "$who: type the contact person's name, or remove this contact.";
+        final bad = c.emails.map((e) => e.text.trim()).where((e) => e.isNotEmpty && !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(e)).firstOrNull;
+        if (bad != null) throw "$who, email '$bad': enter a valid email address, for example name@company.com.";
       }
       if (gst.isNotEmpty && gst.length != 15) throw 'GSTIN: a GSTIN has exactly 15 characters — check it on the GST certificate.';
+      if (pan.isNotEmpty && !RegExp(r'^[A-Z]{5}[0-9]{4}[A-Z]$').hasMatch(pan)) {
+        throw "PAN '$pan' is not valid — a PAN is 10 characters: 5 letters, 4 digits, 1 letter (e.g. AAACP1234C).";
+      }
+      if (pan.isNotEmpty && gst.length == 15 && gst.substring(2, 12) != pan) {
+        throw 'PAN $pan does not match the GSTIN — characters 3 to 12 of GSTIN $gst are ${gst.substring(2, 12)}. Correct the PAN or the GSTIN.';
+      }
       if (pin.isNotEmpty && !RegExp(r'^\d{6}$').hasMatch(pin)) throw 'PIN: a PIN code has exactly 6 digits.';
       if (msmeCat.isNotEmpty && payDays.text.trim().isNotEmpty && (int.tryParse(payDays.text.trim()) ?? 0) > 45) {
         throw 'MSME vendors must be paid within 45 days — enter 45 or less.';
@@ -304,6 +399,18 @@ Future<Json?> openVendorForm(BuildContext context, {Json? vendor}) async {
       String? v(String t) => t.trim().isEmpty ? null : t.trim();
       final payload = <String, dynamic>{
         for (final f in fields) f.$1: v(ctl[f.$1]!.text),
+        'gstin': v(gst),
+        'pan': v(pan),
+        'contacts': [
+          for (final c in contacts)
+            if (c.name.text.trim().isNotEmpty || c.phones.any((p) => p.text.trim().isNotEmpty) || c.emails.any((e) => e.text.trim().isNotEmpty))
+              {
+                'name': c.name.text.trim(),
+                'designation': v(c.designation.text),
+                'phones': [for (final p in c.phones) if (p.text.trim().isNotEmpty) p.text.trim()],
+                'emails': [for (final e in c.emails) if (e.text.trim().isNotEmpty) e.text.trim()],
+              },
+        ],
         'terms_conditions': v(terms.text),
         'status': status,
         'msme_category': v(msmeCat),
@@ -328,6 +435,22 @@ Future<Json?> openVendorForm(BuildContext context, {Json? vendor}) async {
     },
   );
   return ok ? saved : null;
+}
+
+/// One contact person on the vendor form (name, designation, phones, emails).
+class _ContactCtl {
+  _ContactCtl.from(Map<String, dynamic> c)
+      : name = TextEditingController(text: c['name']?.toString() ?? ''),
+        designation = TextEditingController(text: c['designation']?.toString() ?? ''),
+        phones = [for (final p in (c['phones'] is List ? c['phones'] as List : const [])) TextEditingController(text: '$p')],
+        emails = [for (final e in (c['emails'] is List ? c['emails'] as List : const [])) TextEditingController(text: '$e')] {
+    if (phones.isEmpty) phones.add(TextEditingController());
+    if (emails.isEmpty) emails.add(TextEditingController());
+  }
+  final TextEditingController name;
+  final TextEditingController designation;
+  final List<TextEditingController> phones;
+  final List<TextEditingController> emails;
 }
 
 class VendorDetailScreen extends StatefulWidget {
@@ -386,10 +509,18 @@ class _VendorDetailScreenState extends State<VendorDetailScreen> {
     type = _docTypes.any((d) => jStr(d, 'value') == 'catalog') ? 'catalog' : type;
     final picked = await showDialog<String>(
       context: context,
+      barrierDismissible: false,
       builder: (ctx) => SimpleDialog(
         title: const Text('Document type'),
         children: [
           for (final d in _docTypes) SimpleDialogOption(onPressed: () => Navigator.pop(ctx, jStr(d, 'value')), child: Text(jStr(d, 'label') ?? '')),
+          Align(
+            alignment: Alignment.centerRight,
+            child: Padding(
+              padding: const EdgeInsets.only(right: 16, top: 4),
+              child: TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ),
+          ),
         ],
       ),
     );
@@ -454,39 +585,34 @@ class _VendorDetailScreenState extends State<VendorDetailScreen> {
   }
 
   Future<void> _importCatalog() async {
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.white,
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('Import catalog — ${_v?['name'] ?? ''}', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: Brand.heading)),
-            const SizedBox(height: 8),
-            const Text('One item per row: item name, part code, make, unit, price, dimensions, technical specification, lead time. An item already in the '
-                'catalog (same name + part code) is updated with the new values.'),
-            const SizedBox(height: 14),
-            Wrap(spacing: 8, runSpacing: 8, children: [
-              secondaryBtn('Download template', () {
-                Navigator.pop(ctx);
-                openApiFile(context, '/p2p/vendors/${widget.vendorId}/catalog/template', 'vendor_catalog_template.csv');
-              }),
-              primaryBtn('Pick file & import', () async {
-                Navigator.pop(ctx);
-                final f = await Files.pickFile(extensions: ['csv', 'xlsx']);
-                if (f == null || !mounted) return;
-                final r = await withLoading(context,
-                    () async => asJson(await Api.post('/p2p/vendors/${widget.vendorId}/catalog/import', data: formData({'file': f}))));
-                if (r == null || !mounted) return;
-                await showResultDialog(context, 'Import finished', ['Added: ${r['added']}', 'Updated: ${r['updated']}'],
-                    [for (final e in jList(r, 'errors')) 'Row ${e['row']}: ${e['reason']}']);
-                _load();
-              }),
-            ]),
-          ]),
+    final go = await showFormSheet(
+      context,
+      title: 'Import catalog — ${_v?['name'] ?? ''}',
+      saveLabel: 'Choose file & import',
+      icon: Icons.upload_file_outlined,
+      builder: (ctx, setS) => [
+        const Text(
+            'One item per row: item name, part code, make, unit, price, dimensions, technical specification, lead time. An item already in the '
+            'catalog (same name + part code) is updated with the new values.',
+            style: TextStyle(fontSize: 13, color: Brand.body)),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: secondaryBtn('Download template', () {
+            openApiFile(context, '/p2p/vendors/${widget.vendorId}/catalog/template', 'vendor_catalog_template.csv');
+          }, icon: Icons.download_outlined),
         ),
-      ),
+      ],
+      onSave: () async {},
     );
+    if (!go || !mounted) return;
+    final f = await Files.pickFile(extensions: ['csv', 'xlsx']);
+    if (f == null || !mounted) return;
+    final r = await withLoading(context,
+        () async => asJson(await Api.post('/p2p/vendors/${widget.vendorId}/catalog/import', data: formData({'file': f}))));
+    if (r == null || !mounted) return;
+    await showResultDialog(context, 'Import finished', ['Added: ${r['added']}', 'Updated: ${r['updated']}'],
+        [for (final e in jList(r, 'errors')) 'Row ${e['row']}: ${e['reason']}']);
+    _load();
   }
 
   @override
@@ -497,21 +623,24 @@ class _VendorDetailScreenState extends State<VendorDetailScreen> {
     final place = [jStr(v, 'city'), jStr(v, 'state')].whereType<String>().join(', ');
     String cap(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
     final canUpload = _canEdit && P2pAccess.feat('vendors', 'documents', 'create');
+    final bar = detailActions(context, [
+      if (_canEdit)
+        primaryBtn('Edit', () async {
+          final s = await openVendorForm(context, vendor: v);
+          if (s != null) _load();
+        }),
+    ]);
     return SubPage(
       title: jStr(v, 'code') ?? 'Vendor',
-      bottom: _canEdit
-          ? primaryBtn('Edit', () async {
-              final s = await openVendorForm(context, vendor: v);
-              if (s != null) _load();
-            })
-          : null,
+      actions: bar.header,
+      bottom: bar.bottom,
       body: RefreshIndicator(
         onRefresh: _load,
         child: ListView(padding: const EdgeInsets.only(top: 12, bottom: 24), children: [
           const Padding(
-              padding: EdgeInsets.fromLTRB(16, 0, 16, 10),
+              padding: EdgeInsets.only(bottom: 10),
               child: Hint('Vendor master — contact, tax details, documents and the items this vendor sells.')),
-          DetailSection(jStr(v, 'name') ?? '—', children: [
+          DetailSection(jStr(v, 'name') ?? 'Vendor', children: [
             Text('Supplier${place.isNotEmpty ? ' in $place' : ''}'
                 '${_seeCatalog ? ' with ${v['catalog_count'] ?? 0} catalog item${v['catalog_count'] == 1 ? '' : 's'}' : ''}'
                 '${_seeDocs ? '${_seeCatalog ? ' and' : ' with'} ${v['document_count'] ?? 0} document${v['document_count'] == 1 ? '' : 's'} on file' : ''}.'),
@@ -523,14 +652,26 @@ class _VendorDetailScreenState extends State<VendorDetailScreen> {
                 Hint('Added by ${v['created_by_name']}${v['created_at'] != null ? ' on ${fmtDate(v['created_at'])}' : ''}'),
             ]),
             const Divider(height: 24),
-            const Caps('Contact'),
-            FieldRow('Contact person', jStr(v, 'contact_name')),
-            FieldRow('Contact number', jStr(v, 'contact_phone')),
-            FieldRow('Email', jStr(v, 'contact_email')),
+            const Caps('Contact persons'),
+            if (jList(v, 'contacts').isEmpty) ...[
+              FieldRow('Contact person', jStr(v, 'contact_name')),
+              FieldRow('Contact number', jStr(v, 'contact_phone')),
+              FieldRow('Email', jStr(v, 'contact_email')),
+            ],
+            for (final (i, c) in jList(v, 'contacts').indexed)
+              FieldRow(
+                  i == 0 ? 'Main contact' : 'Contact ${i + 1}',
+                  [
+                    if (jStr(c, 'name') != null || jStr(c, 'designation') != null)
+                      [jStr(c, 'name'), jStr(c, 'designation')].whereType<String>().join(' · '),
+                    if (jStrings(c, 'phones').isNotEmpty) jStrings(c, 'phones').join(', '),
+                    if (jStrings(c, 'emails').isNotEmpty) jStrings(c, 'emails').join(', '),
+                  ].join('\n')),
             const Caps('Address'),
             FieldRow('Address', [jStr(v, 'address'), jStr(v, 'city'), jStr(v, 'state'), jStr(v, 'pin_code')].whereType<String>().join(', ')),
             const Caps('GST & website'),
             FieldRow('GSTIN', jStr(v, 'gstin')),
+            if (jStr(v, 'pan') != null) FieldRow('PAN', v['pan']),
             FieldRow('Website', jStr(v, 'website')),
             const Caps('MSME & payment'),
             FieldRow('MSME category', msme != null ? cap(msme) : 'Not an MSME'),
@@ -559,7 +700,7 @@ class _VendorDetailScreenState extends State<VendorDetailScreen> {
                   for (final d in _docs)
                     InnerCard(children: [
                       linkBtn('${d['file_name']}', () => openApiFile(context, '/p2p/vendors/${widget.vendorId}/documents/${d['id']}/content', '${d['file_name']}')),
-                      Hint('${d['doc_type_label'] ?? ''} · ${jStr(d, 'uploaded_by_name') ?? '—'} · ${fmtDateTime(d['created_at'])}'),
+                      Hint([jStr(d, 'doc_type_label'), jStr(d, 'uploaded_by_name'), fmtDateTime(d['created_at'])].whereType<String>().join(' · ')),
                       if (P2pAccess.can('vendors', 'delete') &&
                           (P2pAccess.isAdmin || d['uploaded_by_id'] == null || jInt(d, 'uploaded_by_id') == P2pAccess.me) &&
                           P2pAccess.feat('vendors', 'documents', 'delete'))
@@ -581,12 +722,12 @@ class _VendorDetailScreenState extends State<VendorDetailScreen> {
                 InnerCard(children: [
                   Text('${c['item_name']}', style: const TextStyle(fontWeight: FontWeight.w600)),
                   MiniGrid([
-                    MiniField('Part code', jStr(c, 'part_code')),
-                    MiniField('Make', jStr(c, 'make')),
-                    MiniField('Unit', jStr(c, 'unit')),
-                    if (_seePrices) MiniField('Price', c['unit_price'] != null ? '${c['currency'] ?? ''} ${fmtNumber(c['unit_price'])}' : '—'),
-                    MiniField('Dimensions', jStr(c, 'dimensions')),
-                    MiniField('Lead time', c['lead_time_days'] != null ? '${c['lead_time_days']} days' : '—'),
+                    if (jStr(c, 'part_code') != null) MiniField('Part code', jStr(c, 'part_code')),
+                    if (jStr(c, 'make') != null) MiniField('Make', jStr(c, 'make')),
+                    if (jStr(c, 'unit') != null) MiniField('Unit', jStr(c, 'unit')),
+                    if (_seePrices && c['unit_price'] != null) MiniField('Price', '${c['currency'] ?? ''} ${fmtNumber(c['unit_price'])}'),
+                    if (jStr(c, 'dimensions') != null) MiniField('Dimensions', jStr(c, 'dimensions')),
+                    if (c['lead_time_days'] != null) MiniField('Lead time', '${c['lead_time_days']} days'),
                   ]),
                   if (jStr(c, 'technical_spec') != null) Hint('${c['technical_spec']}'),
                   Wrap(spacing: 12, children: [

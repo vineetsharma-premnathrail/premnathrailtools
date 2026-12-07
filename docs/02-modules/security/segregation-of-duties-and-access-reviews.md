@@ -5,10 +5,10 @@ category: Module
 status: Draft
 version: 1.0
 owner: Vineet Sharma (Project Lead)
-audience: Administrators, Partners, reporting managers, auditors, developers
-last_verified: 2026-11-30
+audience: Administrators, Directors, reporting managers, auditors, developers
+last_verified: 2026-12-07
 review_cycle: Monthly
-source_commit: ff742397 plus uncommitted working-tree changes
+source_commit: 3cdd5ead plus uncommitted working-tree changes
 sources: backend/app/core/sod_rules.py, backend/app/modules/main/routes/grc.py, backend/app/modules/main/services/grc.py, backend/app/modules/main/models/grc.py, backend/app/modules/main/routes/analytics.py, backend/app/modules/main/routes/users.py, backend/app/modules/main/routes/roles.py, backend/app/modules/hr/services/workforce_link.py, backend/app/core/jobs.py, backend/app/core/permission_registry.py, backend/app/core/events/direct_hr_org.py, frontend/src/app/dashboard/organization/access-reviews/page.tsx, frontend/src/app/dashboard/organization/access-risk/page.tsx, frontend/src/app/dashboard/organization/cockpit/page.tsx, frontend/src/components/organization/useSodGuard.tsx, frontend/src/components/organization/AccessGovernancePanel.tsx, frontend/src/lib/basisApi.ts, frontend/src/lib/api.ts
 ---
 
@@ -73,7 +73,7 @@ For a person the set is `user.effective_permissions`, that is, the expanded gran
 | Compute | The permissions the person would hold after the change (`permissions_after`: the planned roles or extra grants, plus every active "applies to everyone" role) | `backend/app/modules/main/services/grc.py:412` |
 | New conflicts only | A conflict counts only when the person does not already have it and no active mitigation exists for that rule. Administrators have no new conflicts | `backend/app/modules/main/services/grc.py:425` |
 | High, no reason | HTTP 409 "Segregation of Duties conflict for {name}: {id title — why}; … To assign it anyway, enter a mitigation reason (who checks their work, and until when) and save again — or give the conflicting duty to someone else." | `backend/app/modules/main/services/grc.py:445` |
-| High, with reason | The change proceeds. For each high conflict a `sod_mitigations` row is written (reason, no end date, `mitigated_by_id` = the person assigning), an audit entry `sod_mitigated` is written ("{actor} accepted SoD risk {id} ({title}) for {name}: {reason}"), and every active Partner is notified "SoD risk accepted" ("{actor} gave {name} conflicting duties ({id} {title}). Reason: {reason}", type `sod_mitigated`, bell) | `backend/app/modules/main/services/grc.py:453` |
+| High, with reason | The change proceeds. For each high conflict a `sod_mitigations` row is written (reason, no end date, `mitigated_by_id` = the person assigning), an audit entry `sod_mitigated` is written ("{actor} accepted SoD risk {id} ({title}) for {name}: {reason}"), and every active Director (a user with the `is_partner` flag, called Director on screen) is notified "SoD risk accepted" ("{actor} gave {name} conflicting duties ({id} {title}). Reason: {reason}", type `sod_mitigated`, bell) | `backend/app/modules/main/services/grc.py:453` |
 | Medium | Allowed, returned as a warning. Nothing is written, even when a reason was typed | `backend/app/modules/main/services/grc.py:443`, `:453` |
 
 The check does not look at validity windows: `permissions_after` expands grants without the access validity dates (`backend/app/modules/main/services/grc.py:412`).
@@ -85,7 +85,7 @@ The check does not look at validity windows: `permissions_after` expands grants 
 | Replace a user's roles (`PUT /users/{id}/roles`, feature Role members › Edit) | `update_user_roles` passes `sod_mitigation_reason` | `backend/app/modules/main/routes/users.py:300` |
 | Replace a user's extra grants (`PATCH /users/{id}/permissions`, feature Extra permissions › Edit) | `update_user_permissions` | `backend/app/modules/main/routes/users.py:241` |
 | Replace the holders of a role (`PUT /roles/{id}/users`) | `set_role_members`, for every user added | `backend/app/modules/main/routes/roles.py:529` |
-| Give a role from an HR record (Portal Access) | `_give_role`, only when an actor exists; no reason is passed | `backend/app/modules/hr/services/workforce_link.py:99` |
+| Give a role from an HR record (Portal Access = Yes, account already exists) | `_give_role` through `link`, only when an actor exists; no reason is passed | `backend/app/modules/hr/services/workforce_link.py:94`, `:102`, `backend/app/modules/hr/services/employees.py:854` |
 
 ### 3.2 Preview
 
@@ -99,7 +99,8 @@ The check does not look at validity windows: `permissions_after` expands grants 
 | Existing conflicts | Listed in the Access Risk report; nothing is removed automatically | `backend/app/modules/main/services/grc.py:394` |
 | Transactions | The ruleset never inspects a document. A person who holds both duties can perform both. Document-level four-eyes (requester cannot approve their own document) is a separate control in the approval engine and in module code | `backend/app/core/sod_rules.py:4` |
 | Validity windows | Setting or clearing a validity window does not run the check, so a role that becomes valid on its start date can introduce a conflict silently | `backend/app/modules/main/services/grc.py:170` |
-| HR first sign-in role | A role given at first sign-in from the HR record has no actor and skips the check | `backend/app/modules/hr/services/workforce_link.py:99` |
+| HR first sign-in role | Not applicable now: the automatic link of a new account to an HR record (first sign-in or Azure sync) is switched off, so no role is given at first sign-in (`link_pending_profile` returns false at once). The code that would give a role without an actor is unreachable | `backend/app/modules/hr/services/workforce_link.py:136`, `:143` |
+| Admin attaches an account to an HR record | Only an administrator, by hand, from the record; it links the account and gives no role (`give_role=False`), so no SoD check is needed | `backend/app/modules/hr/routes/employees.py:591`, `backend/app/modules/hr/services/workforce_link.py:133` |
 | Medium risk | A warning at assignment, nothing recorded | `backend/app/modules/main/services/grc.py:453` |
 | Quality role grant | `POST /quality/settings/roles/assign` (administrators only) calls `apply_role`, which appends the matching role or adds extra grants with no SoD check. No rule lists a Quality permission, so these grants alone cannot create a conflict | `backend/app/modules/quality/routes/settings.py:61`, `backend/app/modules/quality/services/access.py:171` |
 | Role holders form | The role page's holders call sends only `user_ids`, never `sod_mitigation_reason`, so a high conflict added through it is refused by the 409 with no way to give a reason on that screen | `frontend/src/lib/api.ts:291`, `backend/app/modules/main/routes/roles.py:532` |
@@ -119,7 +120,7 @@ A mitigation is active when it has no end date or the end date is today or later
 
 Mitigations created automatically by `check_assignment` have no end date; the "until when" asked on screen is free text inside the reason (`backend/app/modules/main/routes/users.py:242`).
 
-Manual mitigation: `POST /organization/grc/sod/mitigations` (Access Risk › Edit) with `user_id`, `rule_id`, `reason`, optional `valid_to`. Checks run in this order: unknown rule gives HTTP 400 "Unknown SoD rule '{id}'."; empty reason gives 400 "Enter the mitigating control — who checks this person's work."; unknown user gives 404 "User not found — they may have been removed. Reload the list." (`backend/app/modules/main/routes/grc.py:44`, `:242`, `:244`, `:246`). The route does not check that the user actually has the conflict, and does not stop a second mitigation for the same user and rule. It writes the audit entry `sod_mitigated` ("{actor} accepted SoD risk {id} for {name}: {reason}") and does not notify the Partners (`backend/app/modules/main/routes/grc.py:238`).
+Manual mitigation: `POST /organization/grc/sod/mitigations` (Access Risk › Edit) with `user_id`, `rule_id`, `reason`, optional `valid_to`. Checks run in this order: unknown rule gives HTTP 400 "Unknown SoD rule '{id}'."; empty reason gives 400 "Enter the mitigating control — who checks this person's work."; unknown user gives 404 "User not found — they may have been removed. Reload the list." (`backend/app/modules/main/routes/grc.py:44`, `:242`, `:244`, `:246`). The route does not check that the user actually has the conflict, and does not stop a second mitigation for the same user and rule. It writes the audit entry `sod_mitigated` ("{actor} accepted SoD risk {id} for {name}: {reason}") and does not notify the Directors (`backend/app/modules/main/routes/grc.py:238`).
 
 Withdrawal: `DELETE /organization/grc/sod/mitigations/{id}` (Access Risk › Edit) removes the row and writes `sod_mitigation_withdrawn` ("{actor} withdrew the SoD mitigation {id}"); HTTP 404 "Mitigation not found." (`backend/app/modules/main/routes/grc.py:257`).
 
@@ -171,7 +172,7 @@ Roles and extra grants can carry a start and end date. Outside the window the ac
 | Day | India time (`Asia/Kolkata`), so a window ending today stays open until midnight there | `backend/app/modules/main/services/grc.py:25` |
 | Expiry job | `expire_access` removes every role or grant whose `valid_to` is before today, writes the audit entry `access_expired` ("{what} expired for {name} (valid to dd-mm-yyyy)"), and notifies the user and every active administrator: "Access expired", "{What} for {name} ended on {date} and was removed." (type `access_expired`, bell) | `backend/app/modules/main/services/grc.py:250` |
 
-The expiry job is part of `access_governance_daily`, which runs at 00:30 in the scheduler's time zone (`Asia/Kolkata`), together with the review reminders of section 8.6, and is registered in the monitor as "Access expiry + review reminders", idempotent (`backend/app/core/jobs.py:190`, `:212`, `:39`, `backend/app/main.py:912`). The result is `{expired, reminders}`.
+Like every scheduled job, it is retried once after a restart when its run time fell inside the last hour and no run was recorded since (see "Missed runs" in [security-settings-and-device-apps.md](security-settings-and-device-apps.md)). The expiry job is part of `access_governance_daily`, which runs at 00:30 in the scheduler's time zone (`Asia/Kolkata`), together with the review reminders of section 8.6, and is registered in the monitor as "Access expiry + review reminders", idempotent (`backend/app/core/jobs.py:191`, `:213`, `:40`, `backend/app/main.py:925`). The result is `{expired, reminders}`.
 
 The screen is the panel "Access validity (temporary access)" on the user page: a table Access, Valid from, Valid to, Reason, State ("Permanent", "Active", "Not active today") with "Set dates" and a popup "Access validity". Saved text: "Validity saved for {label}. It is removed automatically the day after "valid to"." or "{label} is now permanent." (`frontend/src/components/organization/AccessGovernancePanel.tsx:98`, `:87`). The same panel hosts the denied-access trace (section 9).
 
@@ -268,14 +269,14 @@ Every refused request is recorded in `permission_denials` with the user, the mis
 | GET `/organization/grc/denials` | `user_id`, `days` (1 to 90, default 7), `permission`, `limit` (1 to 1000, default 300) | Rows newest first, each with the permission in words and up to ten active roles that would grant it | `backend/app/modules/main/routes/grc.py:297`, `:272` |
 | GET `/organization/grc/denials/summary` | `days` | Per permission key: count (sum of repeats) and number of distinct users, top 100 | `backend/app/modules/main/routes/grc.py:322` |
 
-The user page shows the last 30 days for that user ("Denied access — last 30 days", columns When, Missing permission, Request, Times, Granted by role) when the viewer holds System Monitor › View (`frontend/src/components/organization/AccessGovernancePanel.tsx:165`, `frontend/src/app/dashboard/users/[id]/page.tsx:448`). The job `basis_log_prune` deletes job runs, errors and denials older than 90 days at 01:15 (`backend/app/core/jobs.py:40`, `:214`). The write side of the denial log (rate limit) belongs to [request-protection-and-headers.md](request-protection-and-headers.md).
+The user page shows the last 30 days for that user ("Denied access — last 30 days", columns When, Missing permission, Request, Times, Granted by role) when the viewer holds System Monitor › View (`frontend/src/components/organization/AccessGovernancePanel.tsx:165`, `frontend/src/app/dashboard/users/[id]/page.tsx:453`). The job `basis_log_prune` deletes job runs, errors and denials older than 90 days at 01:15 (`backend/app/core/jobs.py:41`, `:215`). The write side of the denial log (rate limit) belongs to [request-protection-and-headers.md](request-protection-and-headers.md).
 
 ## 10. Management Cockpit
 
 The Management Cockpit is a read-only page of cross-module indicators along the core business flow. It sits in the Organization menu with the permission tab `cockpit` (View only) (`backend/app/core/permission_registry.py:77`).
 
 - **Screen:** "Management Cockpit", route `/dashboard/organization/cockpit`. A tile per indicator, numbered by order, with value, a comparison with last month ("▲ n% vs last month"), a secondary line, a 12-month bar trend for the money indicators, and "Open →" to the module page. Text: "The order-to-cash flow at a glance · as of {time} (refreshes every {n} min)." Button "Refresh now". Tiles that are not allowed show "Hidden — {message}" (`frontend/src/app/dashboard/organization/cockpit/page.tsx:91`, `:112`).
-- **Who:** administrators, Partners, and holders of Cockpit › View. The page sends everyone else to the dashboard, and the route answers HTTP 403 "The Management Cockpit is for Partners and holders of Organization › Management Cockpit. Ask an admin to add it to one of your roles." (`backend/app/modules/main/routes/analytics.py:36`, `:205`, `frontend/src/app/dashboard/organization/cockpit/page.tsx:95` for the allowed test and `:100` for the redirect).
+- **Who:** administrators, Directors (`is_partner`), and holders of Cockpit › View. The page sends everyone else to the dashboard, and the route answers HTTP 403 "The Management Cockpit is for Directors and holders of Organization › Management Cockpit. Ask an admin to add it to one of your roles." (`backend/app/modules/main/routes/analytics.py:36`, `:205`, `frontend/src/app/dashboard/organization/cockpit/page.tsx:95` for the allowed test and `:100` for the redirect).
 - **Route:** GET `/api/v1/analytics/cockpit`, parameter `refresh` (clears the cache) (`backend/app/modules/main/routes/analytics.py:203`).
 
 | Indicator (key) | Stage | Module needed | Drill-down page | What it counts | Source |
@@ -287,7 +288,7 @@ The Management Cockpit is a read-only page of cross-module indicators along the 
 | `collections` "Collections (month)" | Collections | accounts | `/dashboard/finance/outstanding` | Posted customer payments of the month, overdue receivables and those over 90 days, 12-month trend | `backend/app/modules/main/routes/analytics.py:121`, `:171` |
 | `service_sla` "Open service requests" | Service | erp | `/dashboard/erp/service-requests` | Open service requests, those past the resolution due time, percentage resolved within SLA | `backend/app/modules/main/routes/analytics.py:144`, `:172` |
 
-An indicator from a module the viewer cannot access is returned as `restricted` with "You don't have access to the {module} module."; administrators and Partners see all. An indicator that fails shows `unavailable` with "Could not compute: {exception type}: {message up to 200 characters}" and does not break the others. Results are cached in memory for 300 seconds, keyed only by the set of visible indicators (`backend/app/modules/main/routes/analytics.py:178`, `:188`, `:195`, `:29`).
+An indicator from a module the viewer cannot access is returned as `restricted` with "You don't have access to the {module} module."; administrators and Directors see all. An indicator that fails shows `unavailable` with "Could not compute: {exception type}: {message up to 200 characters}" and does not break the others. Results are cached in memory for 300 seconds, keyed only by the set of visible indicators (`backend/app/modules/main/routes/analytics.py:178`, `:188`, `:195`, `:29`).
 
 ## 11. Who can do what
 
@@ -302,7 +303,7 @@ An indicator from a module the viewer cannot access is returned as `restricted` 
 | See campaigns | Access Reviews › View | none | `backend/app/modules/main/routes/grc.py:30` |
 | Decide own team's lines | Be the reporting manager recorded on the line; no tab needed | the line | `backend/app/modules/main/services/grc.py:334` |
 | See the denied-access trace | System Monitor › View | none | `backend/app/modules/main/routes/grc.py:34` |
-| See the Cockpit | Administrator, Partner, or Cockpit › View | module access per indicator | `backend/app/modules/main/routes/analytics.py:36` |
+| See the Cockpit | Administrator, Director, or Cockpit › View | module access per indicator | `backend/app/modules/main/routes/analytics.py:36` |
 
 The tabs and their actions are in the permission registry: Access Reviews (View, Edit; "edit = start / close a campaign, decide any line"), Access Risk (SoD) (View, Edit; "edit = record / withdraw a mitigation"), System Monitor (View, Edit), Cockpit (View) (`backend/app/core/permission_registry.py:74`, `:75`, `:76`, `:77`).
 
@@ -310,10 +311,10 @@ The tabs and their actions are in the permission registry: Access Reviews (View,
 
 | Event | Recipients | Channels | Source |
 |---|---|---|---|
-| `access_review` "Access review: confirm your team's access" | The reporting manager doing the review | Bell and Teams | `backend/app/core/events/direct_hr_org.py:137` |
-| `access_review_reminder` "Access review reminder" | The reviewer with undecided lines | Bell and Teams | `backend/app/core/events/direct_hr_org.py:142` |
-| `access_expired` "Access expired" | The user whose access ended and every admin | Bell | `backend/app/core/events/direct_hr_org.py:133` |
-| `sod_mitigated` "Conflicting duties accepted" | Every Partner (assignment path only) | Bell | `backend/app/core/events/direct_hr_org.py:147` |
+| `access_review` "Access review: confirm your team's access" | The reporting manager doing the review | Bell and Teams | `backend/app/core/events/direct_hr_org.py:142` |
+| `access_review_reminder` "Access review reminder" | The reviewer with undecided lines | Bell and Teams | `backend/app/core/events/direct_hr_org.py:147` |
+| `access_expired` "Access expired" | The user whose access ended and every admin | Bell | `backend/app/core/events/direct_hr_org.py:138` |
+| `sod_mitigated` "Conflicting duties accepted" | "Every partner" as registered (the active users with the Director flag; assignment path only) | Bell | `backend/app/core/events/direct_hr_org.py:152` |
 
 Audit actions: `started` and `closed` on `access_review`; `access_removed`, `access_expired`, `access_validity_set`, `access_validity_cleared`, `sod_mitigated`, `sod_mitigation_withdrawn` on `user_permissions` (`backend/app/modules/main/services/grc.py:193`, `:246`, `:267`, `backend/app/modules/main/routes/grc.py:262`).
 
@@ -351,4 +352,5 @@ Audit actions: `started` and `closed` on `access_review`; `access_removed`, `acc
 
 - Whether any production user currently holds a high-risk conflict, and whether campaigns have been run, is live data not verified from code.
 - Whether the owner wants SoD enforced on role permission edits and on validity changes is not recorded in code.
+- An owner decision of 2026-12-05 (own-record and four-eyes blocks exempt the portal admin) was named when this document was updated. In this module the two own-access blocks differ: validity dates on one's own access exempt an administrator (`backend/app/modules/main/routes/grc.py:72`), while recertifying one's own access is refused "even as an admin" (`backend/app/modules/main/services/grc.py:337`). The code of the access review was not changed for the decision; whether it should be is open.
 - Why SOD-08 is absent (reserved or removed) is not recorded; the history was not checked.

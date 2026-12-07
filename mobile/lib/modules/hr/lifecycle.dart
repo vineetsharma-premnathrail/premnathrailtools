@@ -17,12 +17,7 @@ Widget checklistTaskCard(BuildContext context, Json t, VoidCallback onChanged) =
       title: str(t['title']),
       subtitle: joinNonEmpty([t['subject_name'], labelOf(checklistCategoryLabels, t['category'])]),
       trailing: statusPill(t['event_type'], lcTypeLabels, lcTypeHex),
-      onTap: () => showModalBottomSheet<void>(
-        context: context,
-        builder: (ctx) => SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: actionRow([
+      onTap: () => showRowActions(context, (ctx) => [
               LinkAction('Open', () async {
                 Navigator.pop(ctx);
                 await Navigator.of(context).push(MaterialPageRoute(builder: (_) => LifecycleDetailScreen(eventId: asInt(t['event_id']) ?? 0)));
@@ -34,9 +29,6 @@ Widget checklistTaskCard(BuildContext context, Json t, VoidCallback onChanged) =
                 if (ok) onChanged();
               }, color: Brand.success),
             ]),
-          ),
-        ),
-      ),
     );
 
 Json? _meta;
@@ -155,7 +147,7 @@ Future<Json?> showNewEventForm(BuildContext context, {String type = 'joining', i
   try {
     meta = await lifecycleMeta(includeUserId: userId);
   } catch (e) {
-    if (context.mounted) showSnack(context, ApiClient.describe(e), error: true);
+    if (context.mounted) showMessage(context, 'Form not opened', ApiClient.describe(e), danger: true);
     return null;
   }
   if (!context.mounted) return null;
@@ -270,7 +262,7 @@ class _LifecyclePageState extends State<LifecyclePage> {
             subtitle: 'Joining, confirmation, transfer, promotion and exit events with their checklists.',
             actions: [
               if (Perm.can('hr', 'lifecycle', 'create'))
-                headerButton('New Event', () async {
+                headerButton('+ New Event', () async {
                   final ev = await showNewEventForm(context);
                   if (ev != null && context.mounted) {
                     await Navigator.of(context).push(MaterialPageRoute(builder: (_) => LifecycleDetailScreen(eventId: asInt(ev['id']) ?? 0)));

@@ -198,7 +198,7 @@ class _SupplierQualityTabState extends State<SupplierQualityTab> {
       if (limits != null)
         Hint('Monthly score = quality ${w['quality']}% (accepted ÷ received) + delivery ${w['delivery']}% (GRN on/before PO date) '
             '+ NCR ${w['ncr']}% (100 − ${pts['minor']}/${pts['major']}/${pts['critical']} per minor/major/critical NCR). '
-            'Below ${limits['watch_below']} → On watch (tightened sampling + vendor CAPA); below ${limits['block_below']} → Blocked after a Partner approves.'),
+            'Below ${limits['watch_below']} → On watch (tightened sampling + vendor CAPA); below ${limits['block_below']} → Blocked after a Director approves.'),
       ChipRow(children: [
         for (final e in _tabs.entries)
           if (e.key != 'audits' || _seeAudits)
@@ -218,7 +218,7 @@ class _SupplierQualityTabState extends State<SupplierQualityTab> {
         ChipRow(children: [
           if (_search.isNotEmpty)
             CountChip('Vendor: $_search  ✕', null, selected: true, onTap: () => setState(() => _search = '')),
-          CountChip('Waiting for a Partner', null, selected: _pendingOnly, onTap: () {
+          CountChip('Waiting for a Director', null, selected: _pendingOnly, onTap: () {
             setState(() => _pendingOnly = !_pendingOnly);
             _listKey.currentState?.reload();
           }),
@@ -283,7 +283,7 @@ class _SupplierQualityTabState extends State<SupplierQualityTab> {
             ('Accepted in a row', txt(r['consecutive_accepted'])),
             ('Last score', r['last_score'] != null ? '${_score(r['last_score'])} (${r['last_rated_period']})' : '—'),
             ('Valid until', '${fmtDate(r['valid_until'])}${r['expired'] == true ? ' · re-evaluate' : ''}'),
-            ('Pending', str(r['pending_action']).isNotEmpty ? '${r['pending_action']} (Partner)' : '—'),
+            ('Pending', str(r['pending_action']).isNotEmpty ? '${r['pending_action']} (Director)' : '—'),
           ],
           onTap: () async {
             await Navigator.of(ctx).push(MaterialPageRoute(builder: (_) => AvlDetailScreen(id: asInt(r['id'])!)));
@@ -347,7 +347,7 @@ class _SupplierQualityTabState extends State<SupplierQualityTab> {
             ('Approved', txt(r['approved'])),
             ('On watch', txt(r['on_watch'])),
             ('Blocked', txt(r['blocked'])),
-            ('Waiting for Partner', (asInt(r['pending']) ?? 0) > 0 ? txt(r['pending']) : '—'),
+            ('Waiting for Director', (asInt(r['pending']) ?? 0) > 0 ? txt(r['pending']) : '—'),
             ('Last score', r['last_score'] != null ? '${_score(r['last_score'])} (${r['last_period']})' : '—'),
           ],
           onTap: () => setState(() {
@@ -470,7 +470,7 @@ class _AvlDetailScreenState extends State<AvlDetailScreen> {
   String get _base => '/quality/supplier-quality/avl/${widget.id}';
   bool get _canManage =>
       Perm.can('quality', 'supplier_quality', 'edit') && Perm.can('quality', 'supplier_quality', 'approve');
-  bool get _isPartner => Perm.user['is_partner'] == true;
+  bool get _isDirector => Perm.user['is_partner'] == true;
 
   @override
   void initState() {
@@ -536,14 +536,14 @@ class _AvlDetailScreenState extends State<AvlDetailScreen> {
           children: [
             const Hint('Quality · Approved vendor list'),
             if (pending.isNotEmpty)
-              DetailSection('${pending == 'block' ? 'Block' : 'Unblock'} waiting for a Partner', children: [
+              DetailSection('${pending == 'block' ? 'Block' : 'Unblock'} waiting for a Director', children: [
                 FieldRow('Reason', a['pending_reason']),
                 FieldRow('Requested', '${txt(a['pending_requested_by_name'])} · ${fmtDate(a['pending_requested_at'])}'),
                 if (a['legacy_pending'] != true)
                   const Text(
                       'Approvers decide in the Approval panel below (Organization › Approval Workflows › Vendor block / unblock).',
                       style: TextStyle(fontSize: 12.5, color: Brand.muted))
-                else if (_isPartner)
+                else if (_isDirector)
                   ActionWrap(children: [
                     primaryBtn('Approve $pending',
                         _busy ? null : () => _run(() => Api.post('$_base/decision', data: {'approve': true, 'remarks': ''}),
@@ -555,7 +555,7 @@ class _AvlDetailScreenState extends State<AvlDetailScreen> {
                         icon: Icons.close_rounded),
                   ])
                 else
-                  const Text('Only a Partner (Company Info → Partners) can decide this.',
+                  const Text('Only a Director (Company Info → Directors) can decide this.',
                       style: TextStyle(fontSize: 12.5, color: Brand.muted)),
               ]),
             ApprovalPanel(
@@ -629,7 +629,7 @@ class _AvlDetailScreenState extends State<AvlDetailScreen> {
                             : () => _prompt(
                                 'request-block',
                                 'Request a block?',
-                                'A Partner must approve. A blocked vendor gets no PO lines and no lot acceptance for this item. Give the reason.',
+                                'A Director must approve. A blocked vendor gets no PO lines and no lot acceptance for this item. Give the reason.',
                                 'Request block'),
                         color: qRed,
                         icon: Icons.block_rounded),
@@ -639,7 +639,7 @@ class _AvlDetailScreenState extends State<AvlDetailScreen> {
                         _busy
                             ? null
                             : () => _prompt('request-unblock', 'Request an unblock?',
-                                'A Partner must approve; the vendor returns On watch. Give the reason.', 'Request unblock'),
+                                'A Director must approve; the vendor returns On watch. Give the reason.', 'Request unblock'),
                         icon: Icons.lock_open_rounded),
                 ]),
             ]),

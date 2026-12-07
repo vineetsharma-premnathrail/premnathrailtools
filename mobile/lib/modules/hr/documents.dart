@@ -95,8 +95,8 @@ class _DocumentsSectionState extends State<DocumentsSection> {
               DateField(label: 'Expiry Date', value: expiry, onChanged: (d) => setS(() => expiry = d)),
               Row(children: [
                 Expanded(child: Text(file == null ? 'File * — none chosen' : 'File: ${file!.filename}', style: const TextStyle(fontSize: 13.5))),
-                LinkAction('Camera', () async { final f = await Files.takePhoto(); if (f != null) setS(() => file = f); }),
-                LinkAction('Choose', () async { final f = await Files.pickFile(); if (f != null) setS(() => file = f); }),
+                if (canUseCamera) LinkAction('Camera', () async { final f = await Files.takePhoto(); if (f != null) setS(() => file = f); }),
+                LinkAction(canUseCamera ? 'Choose' : 'Choose file', () async { final f = await Files.pickFile(); if (f != null) setS(() => file = f); }),
               ]),
               AppSelect<String>(label: 'Visibility', value: conf, clearable: false,
                   options: [for (final c in _confidentiality) Option(c, c)], onChanged: (o) => setS(() => conf = o?.value ?? conf)),

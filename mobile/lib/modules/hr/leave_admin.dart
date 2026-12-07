@@ -54,7 +54,7 @@ class _HrLeavePageState extends State<HrLeavePage> {
       });
     } catch (e) {
       if (mounted) setState(() => _notice = null);
-      if (mounted) showSnack(context, 'Could not load leave setup: ${ApiClient.describe(e)}', error: true);
+      if (mounted) showMessage(context, 'Leave setup not loaded', 'Could not load leave setup: ${ApiClient.describe(e)}', danger: true);
     }
   }
 
@@ -106,7 +106,7 @@ class _HrLeavePageState extends State<HrLeavePage> {
               const Caps('Leave Types — none ticked = all active'),
               Wrap(spacing: 6, runSpacing: 6, children: [
                 for (final t in _active)
-                  FilterChip(
+                  TogglePill(
                     label: Text('${t['code']} · ${t['is_paid'] == false ? 'unpaid' : '${numTxt(t['annual_quota'])}/yr'}${t['carry_forward'] == true ? ' · carry ≤ ${numTxt(t['max_carry_forward'])}' : ''}'),
                     selected: picked.contains(asInt(t['id'])),
                     onSelected: (on) => setS(() => on ? picked.add(asInt(t['id'])!) : picked.remove(asInt(t['id']))),
@@ -170,7 +170,7 @@ class _HrLeavePageState extends State<HrLeavePage> {
   Widget build(BuildContext context) {
     final header = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       PageHeader('Leave', subtitle: 'All leave requests and employee leave balances.', actions: [
-        if (_tab == 0 && Perm.can('hr', 'leave', 'create')) headerButton('Apply on behalf', _applyOnBehalf),
+        if (_tab == 0 && Perm.can('hr', 'leave', 'create')) headerButton('+ Apply on behalf', _applyOnBehalf),
       ]),
       if (_tab == 1 && (_canAllot || _canAdjust))
         padded(Wrap(spacing: 8, children: [
@@ -190,7 +190,7 @@ class _HrLeavePageState extends State<HrLeavePage> {
         header: Column(children: [
           header,
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            padding: const EdgeInsets.only(bottom: 8),
             child: Row(children: [
               Expanded(child: AppSelect<int>(label: 'Year', value: _year, clearable: false, options: yearOptions(), onChanged: (o) => setState(() => _year = o?.value ?? _year))),
               const SizedBox(width: 8),
@@ -229,7 +229,7 @@ class _HrLeavePageState extends State<HrLeavePage> {
             CountChip(e.value, null, selected: _status == e.key, onTap: () => setState(() => _status = _status == e.key ? '' : e.key)),
         ]),
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          padding: const EdgeInsets.only(bottom: 8),
           child: Column(children: [
             AppSelect<int>(label: 'All leave types', value: _type, options: typeOpts, onChanged: (o) => setState(() => _type = o?.value)),
             const SizedBox(height: 8),
@@ -263,7 +263,7 @@ class _HrLeavePageState extends State<HrLeavePage> {
             if (r['can_cancel'] == true) LinkAction('Cancel', () { Navigator.pop(context); _decide('cancel', r); }, color: Brand.muted),
           ];
           if (acts.isEmpty) return;
-          showModalBottomSheet<void>(context: context, builder: (_) => SafeArea(child: Padding(padding: const EdgeInsets.all(16), child: actionRow(acts))));
+          showRowActions(context, (_) => acts);
         },
       ),
     );

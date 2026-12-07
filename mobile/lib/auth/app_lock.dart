@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
@@ -177,22 +178,31 @@ class AppLock extends ChangeNotifier {
 
   /// Fingerprint check, then unlock with the stored password. Returns null
   /// on success, or a message for the lock screen.
+  /// What the device unlock is called: Windows Hello on a PC, fingerprint on a phone.
+  static String get bioName => Platform.isWindows ? 'Windows Hello' : 'fingerprint';
+  static String get bioTitle => Platform.isWindows ? 'Windows Hello' : 'Fingerprint';
+
+  /// "computer" or "phone", for messages about where something is kept.
+  static String get deviceWord => Platform.isWindows ? 'computer' : 'phone';
+
   Future<String?> unlockWithBiometric() async {
     final pw = await _storage.read(key: _pwKey);
     if (pw == null) {
       await disableBiometric();
-      return 'Fingerprint unlock is not set up - enter your app password.';
+      return '${AppLock.bioTitle} unlock is not set up - enter your app password.';
     }
     bool ok;
     try {
       ok = await _auth.authenticate(
         localizedReason: 'Unlock Premnath ERP',
-        biometricOnly: true,
+        // Windows Hello has no biometric-only mode (the call fails with it);
+        // there it may also accept the Windows Hello PIN.
+        biometricOnly: !Platform.isWindows,
       );
     } on LocalAuthException catch (e) {
       return _fingerprintMessage(e.code);
     } catch (_) {
-      return 'Fingerprint could not be used right now. Enter your app password.';
+      return '${AppLock.bioTitle} could not be used right now. Enter your app password.';
     }
     if (!ok) return null; // cancelled - just stay on the lock screen
     try {
@@ -202,7 +212,7 @@ class AppLock extends ChangeNotifier {
       if (e.response?.statusCode == 422) {
         // The app password was changed (on the portal) - forget the old one.
         await disableBiometric();
-        return 'Your app password was changed. Enter the new one - fingerprint unlock will be set up again.';
+        return 'Your app password was changed. Enter the new one - ${AppLock.bioName} unlock will be set up again.';
       }
       return ApiClient.describe(e);
     }
@@ -218,7 +228,7 @@ class AppLock extends ChangeNotifier {
       case LocalAuthExceptionCode.authInProgress:
         return null;
       case LocalAuthExceptionCode.timeout:
-        return 'The fingerprint check timed out. Tap "Unlock with fingerprint" to try again, or enter your app password.';
+        return 'The ${AppLock.bioName} check timed out. Tap "Unlock with ${AppLock.bioName}" to try again, or enter your app password.';
       case LocalAuthExceptionCode.temporaryLockout:
         return 'Too many fingerprint tries. Wait 30 seconds and try again, or enter your app password.';
       case LocalAuthExceptionCode.biometricLockout:
@@ -231,7 +241,7 @@ class AppLock extends ChangeNotifier {
       case LocalAuthExceptionCode.biometricHardwareTemporarilyUnavailable:
         return 'The fingerprint sensor is busy. Try again in a moment, or enter your app password.';
       default:
-        return 'Fingerprint could not be used right now. Enter your app password.';
+        return '${AppLock.bioTitle} could not be used right now. Enter your app password.';
     }
   }
 

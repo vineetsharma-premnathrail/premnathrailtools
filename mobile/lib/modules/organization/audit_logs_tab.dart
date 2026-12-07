@@ -2,10 +2,13 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+import '../../ui/web_kit.dart' show AutoGrid;
+
 import '../../api/api.dart';
 import '../../theme.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
+import '../../ui/web_controls.dart' show FilterButton;
 import '../../ui/widgets.dart';
 import 'org_common.dart';
 
@@ -90,20 +93,17 @@ class _OrgAuditLogsTabState extends State<OrgAuditLogsTab> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const PageHeader('Audit Logs',
+            eyebrow: 'Organization',
             subtitle: 'A read-only record of who did what, when — system-generated on every tracked action. '
                 'Nothing here can be added or edited manually.'),
         if (_dashError != null)
-          Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: ErrorBanner(ApiClient.describe(_dashError!))),
+          Padding(padding: const EdgeInsets.only(bottom: 8), child: ErrorBanner(ApiClient.describe(_dashError!))),
         if (d != null)
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-            child: GridView.count(
-              crossAxisCount: 2,
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              mainAxisSpacing: 10,
-              crossAxisSpacing: 10,
-              childAspectRatio: 1.9,
+            padding: const EdgeInsets.only(top: 4, bottom: 12),
+            child: AutoGrid(
+              // Portal grid auto-fill minmax(180px, 1fr): equal columns, no stretched tiles.
+              minWidth: (_) => 180,
               children: [
                 _stat('Total Logs', fmtNumber(d['total_logs'])),
                 _stat('Today', fmtNumber(d['logs_today'])),
@@ -120,32 +120,45 @@ class _OrgAuditLogsTabState extends State<OrgAuditLogsTab> {
                 StatusBadge('${_moduleLabels[e.key] ?? e.key}: ${e.value}', color: Brand.primary),
             ]),
           ]),
-        const Padding(padding: EdgeInsets.fromLTRB(16, 4, 16, 8), child: Caps('All Audit Logs')),
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+          padding: const EdgeInsets.only(top: 4, bottom: 8),
           child: Row(children: [
-            Expanded(
-              child: AppSelect<String>(
-                label: 'All Modules',
-                value: _module,
-                options: [for (final e in _moduleLabels.entries) Option(e.key, e.value)],
-                onChanged: (o) => setState(() {
-                  _module = o?.value;
-                  _gen++;
-                }),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: AppSelect<String>(
-                label: 'All Actions',
-                value: _action,
-                options: [for (final a in _actionOptions) Option(a, a)],
-                onChanged: (o) => setState(() {
-                  _action = o?.value;
-                  _gen++;
-                }),
-              ),
+            const Expanded(child: Caps('All Audit Logs')),
+            FilterButton(
+              active: (_module == null ? 0 : 1) + (_action == null ? 0 : 1),
+              onClear: () => setState(() {
+                _module = null;
+                _action = null;
+                _gen++;
+              }),
+              builder: (ctx, setS) => [
+                AppSelect<String>(
+                  label: 'Module',
+                  hint: 'All Modules',
+                  value: _module,
+                  options: [for (final e in _moduleLabels.entries) Option(e.key, e.value)],
+                  onChanged: (o) {
+                    setState(() {
+                      _module = o?.value;
+                      _gen++;
+                    });
+                    setS(() {});
+                  },
+                ),
+                AppSelect<String>(
+                  label: 'Action',
+                  hint: 'All Actions',
+                  value: _action,
+                  options: [for (final a in _actionOptions) Option(a, a)],
+                  onChanged: (o) {
+                    setState(() {
+                      _action = o?.value;
+                      _gen++;
+                    });
+                    setS(() {});
+                  },
+                ),
+              ],
             ),
           ]),
         ),
@@ -185,8 +198,13 @@ class _AuditCard extends StatelessWidget {
       if (source.isNotEmpty) ('API / Application Source', source),
     ];
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-      child: Card(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Container(
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: const Color(0xFFE2E8F0)),
+        ),
         child: Padding(
           padding: const EdgeInsets.all(12),
           child: Column(

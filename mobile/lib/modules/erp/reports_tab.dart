@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../ui/web_kit.dart' show AutoGrid;
+
 import '../../api/api.dart';
 import '../../theme.dart';
 import '../../ui/files.dart';
@@ -139,6 +141,7 @@ class _ServiceReportsTabState extends State<ServiceReportsTab> {
   List<String> _notes = [];
   String? _error;
   bool _loading = false;
+  bool _exporting = false;
   int _seq = 0;
 
   /// Chart clicks: dimension -> (tokens, labels).
@@ -168,7 +171,7 @@ class _ServiceReportsTabState extends State<ServiceReportsTab> {
     } catch (e) {
       if (mounted) {
         setState(() => _catError =
-            'The dashboards could not be loaded - check your connection and press Reload. ${ApiClient.describe(e)}');
+            'The dashboards could not be loaded - check your connection and press Try again. ${ApiClient.describe(e)}');
       }
     }
   }
@@ -218,7 +221,7 @@ class _ServiceReportsTabState extends State<ServiceReportsTab> {
     } catch (e) {
       if (my == _seq && mounted) {
         setState(() => _error =
-            'The dashboard could not be loaded - check your connection and press Reload. ${ApiClient.describe(e)}');
+            'The dashboard could not be loaded - check your connection and press Try again. ${ApiClient.describe(e)}');
       }
     } finally {
       if (my == _seq && mounted) setState(() => _loading = false);
@@ -226,16 +229,17 @@ class _ServiceReportsTabState extends State<ServiceReportsTab> {
   }
 
   Future<void> _export() async {
-    showSnack(context, 'Preparing Excel…');
+    setState(() => _exporting = true);
     try {
       await Files.downloadAndOpen('/reports/erp/dashboard/${_page.key}/export', 'erp_${_page.key}.xlsx',
           query: {..._period(), ..._filterParams()});
     } catch (e) {
       if (mounted) {
-        showSnack(context,
-            'The export failed - ${ApiClient.describe(e)} If it keeps failing, choose a shorter period.',
-            error: true);
+        showMessage(context, 'Export failed',
+            '${ApiClient.describe(e)} If it keeps failing, choose a shorter period.', danger: true);
       }
+    } finally {
+      if (mounted) setState(() => _exporting = false);
     }
   }
 
@@ -269,103 +273,103 @@ class _ServiceReportsTabState extends State<ServiceReportsTab> {
         padding: const EdgeInsets.only(bottom: 32),
         children: [
           PageHeader('Reports', subtitle: 'Service performance at a glance', actions: [
-            if (_canExport) IconButton(tooltip: 'Export to Excel', onPressed: _export, icon: const Icon(Icons.download_rounded)),
+            if (_canExport)
+              HeaderButton(_exporting ? 'Preparing...' : 'Export to Excel',
+                  busy: _exporting, onPressed: _exporting ? null : _export),
           ]),
           if (pages.length > 1)
-            SizedBox(
-              height: 48,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                itemCount: pages.length,
-                separatorBuilder: (_, _) => const SizedBox(width: 6),
-                itemBuilder: (_, i) => ChoiceChip(
-                  label: Text(pages[i].label),
-                  selected: i == _pageIndex,
-                  showCheckmark: false,
-                  selectedColor: Brand.primarySoft,
-                  onSelected: (_) {
-                    if (i == _pageIndex) return;
-                    setState(() {
-                      _pageIndex = i;
-                      _sel.clear();
-                      _results = null;
-                    });
-                    _run();
-                  },
-                ),
-              ),
-            ),
-          if ((page.hint ?? '').isNotEmpty)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-              child: Text(page.hint!, style: const TextStyle(fontSize: 12.5, color: Brand.muted)),
-            ),
-          if (!page.snapshot)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-              child: AppSelect<String>(
-                label: 'Period',
-                value: _preset,
-                clearable: false,
-                options: _presets,
-                onChanged: (o) {
-                  if (o == null) return;
-                  setState(() => _preset = o.value);
+              padding: const EdgeInsets.only(bottom: 12),
+              child: SegmentPills(
+                labels: [for (final p in pages) p.label],
+                index: _pageIndex,
+                onChanged: (i) {
+                  if (i == _pageIndex) return;
+                  setState(() {
+                    _pageIndex = i;
+                    _sel.clear();
+                    _results = null;
+                  });
                   _run();
                 },
               ),
             ),
+          if ((page.hint ?? '').isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4, bottom: 8),
+              child: Text(page.hint!, style: const TextStyle(fontSize: 12.5, color: Brand.muted)),
+            ),
+          if (!page.snapshot)
+            Padding(
+              padding: const EdgeInsets.only(top: 4, bottom: 8),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 260),
+                  child: AppSelect<String>(
+                    label: 'Period',
+                    value: _preset,
+                    clearable: false,
+                    options: _presets,
+                    onChanged: (o) {
+                      if (o == null) return;
+                      setState(() => _preset = o.value);
+                      _run();
+                    },
+                  ),
+                ),
+              ),
+            ),
           if (_sel.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              padding: const EdgeInsets.only(bottom: 8),
               child: Wrap(spacing: 6, runSpacing: 6, children: [
                 for (final e in _sel.entries)
                   for (final t in e.value)
-                    InputChip(
-                      label: Text(t.$2),
-                      onDeleted: () {
-                        setState(() => _sel.remove(e.key));
-                        _run();
-                      },
-                    ),
-                ActionChip(
-                  label: const Text('Clear all'),
-                  onPressed: () {
-                    setState(_sel.clear);
-                    _run();
-                  },
-                ),
+                    WebButton('${t.$2}  ×',
+                        small: true,
+                        active: true,
+                        tooltip: 'Remove this filter',
+                        onPressed: () {
+                          setState(() => _sel.remove(e.key));
+                          _run();
+                        }),
+                WebButton('Clear all', small: true, kind: WebButtonKind.ghost, onPressed: () {
+                  setState(_sel.clear);
+                  _run();
+                }),
               ]),
             ),
           if (page.selfOnly)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              padding: const EdgeInsets.only(bottom: 8),
               child: Text(
                   'Showing only your own figures - team figures need ${_moduleLabel ?? 'Service Module'} > Reports > People & performance.',
                   style: const TextStyle(fontSize: 12.5, color: Color(0xFF2563EB))),
             ),
           for (final n in _notes)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              padding: const EdgeInsets.only(bottom: 8),
               child: Text(n, style: const TextStyle(fontSize: 12.5, color: Color(0xFF92400E))),
             ),
-          if (_error != null) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: ErrorView(_error!, onRetry: _run)),
+          if (_error != null) Padding(padding: const EdgeInsets.only(bottom: 8), child: ErrorBanner(_error!, onRetry: _run)),
           if (_loading && _results == null) const LoadingView(),
           if (page.kpis.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-              child: GridView.count(
-                crossAxisCount: 2,
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                mainAxisSpacing: 10,
-                crossAxisSpacing: 10,
-                childAspectRatio: 1.6,
+              padding: const EdgeInsets.only(bottom: 12),
+              child: AutoGrid(
+                // Portal grid auto-fill minmax(180px, 1fr): equal columns, no stretched tiles.
+                minWidth: (_) => 180,
                 children: [for (final k in page.kpis) _kpi(k, results[k.id])],
               ),
             ),
-          for (final v in page.visuals) _visual(v, results[v.id]),
+          // Charts side by side (portal chart grid); tables full width below.
+          AutoGrid(
+            minWidth: (_) => 340,
+            children: [for (final v in page.visuals) if (v.kind != 'table') _visual(v, results[v.id])],
+          ),
+          for (final v in page.visuals)
+            if (v.kind == 'table') _visual(v, results[v.id]),
         ],
       ),
     );
@@ -376,9 +380,14 @@ class _ServiceReportsTabState extends State<ServiceReportsTab> {
     final values = r['values'] is List ? r['values'] as List : null;
     final value = r['value'] ?? (values != null && values.isNotEmpty ? values.first : r['total']);
     final delta = r['delta_pct'];
-    return Card(
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(Control.cardRadius),
+        border: Border.all(color: Web.line),
+      ),
       child: Padding(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
           Text(k.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Brand.muted)),
           const SizedBox(height: 4),
@@ -396,7 +405,8 @@ class _ServiceReportsTabState extends State<ServiceReportsTab> {
     final r = raw is Map ? raw : const {};
     final children = <Widget>[];
     if (raw == null) {
-      children.add(Text(_error != null ? 'Could not load.' : 'Loading...', style: const TextStyle(color: Brand.muted)));
+      children.add(Text(_error != null ? 'Could not load - see the message above.' : 'Loading…',
+          style: const TextStyle(color: Brand.muted)));
     } else if (v.kind == 'table') {
       final cols = (r['columns'] as List? ?? const []).whereType<Map>().toList();
       final rows = (r['rows'] as List? ?? const []).whereType<Map>().toList();
@@ -404,22 +414,28 @@ class _ServiceReportsTabState extends State<ServiceReportsTab> {
         children.add(const Text('Nothing to show for this period and these filters. Widen the dates or clear a filter.',
             style: TextStyle(color: Brand.muted)));
       }
-      for (final row in rows) {
-        final flat = row.containsKey('values') && row.containsKey('label')
-            ? {'__label': row['label'], ...(row['values'] is Map ? row['values'] as Map : const {})}
-            : row;
-        final name = flat['__label'] ?? flat[cols.isEmpty ? '' : cols.first['key']];
-        children.add(Padding(
-          padding: const EdgeInsets.symmetric(vertical: 4),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(txt(name), style: const TextStyle(fontWeight: FontWeight.w600, color: Brand.heading)),
-            Wrap(spacing: 12, children: [
-              for (final c in cols)
-                if (c['key'] != '__label' && c['key'] != 'label' && flat[c['key']] != null && flat[c['key']] != name)
-                  Text('${c['label'] ?? c['key']}: ${_fmtValue(flat[c['key']], c['type']?.toString())}',
-                      style: const TextStyle(fontSize: 12.5, color: Brand.body)),
-            ]),
-          ]),
+      final flatRows = [
+        for (final row in rows)
+          row.containsKey('values') && row.containsKey('label')
+              ? <String, dynamic>{'__label': row['label'], ...(row['values'] is Map ? row['values'] as Map : const {})}
+              : Map<String, dynamic>.from(row),
+      ];
+      if (rows.isNotEmpty) {
+        final hasLabel = flatRows.any((f) => f.containsKey('__label')) &&
+            !cols.any((c) => c['key'] == '__label' || c['key'] == 'label');
+        children.add(WebTable<Json>(
+          rows: flatRows,
+          columns: [
+            if (hasLabel) WebColumn<Json>('', cell: (f) => f['__label'], minWidth: 160, flex: 2),
+            for (final c in cols)
+              WebColumn<Json>(
+                '${c['label'] ?? c['key']}',
+                cell: (f) => f[c['key']] == null ? null : _fmtValue(f[c['key']], c['type']?.toString()),
+                numeric: ['number', 'int', 'integer', 'currency', 'money', 'percent', 'decimal']
+                    .contains(c['type']?.toString()),
+                minWidth: 120,
+              ),
+          ],
         ));
       }
     } else {

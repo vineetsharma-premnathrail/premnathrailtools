@@ -6,9 +6,9 @@ status: Draft
 version: 1.0
 owner: Vineet Sharma (Project Lead)
 audience: Business development team, quotation approvers, administrators, developers
-last_verified: 2026-11-28
+last_verified: 2026-12-07
 review_cycle: Monthly
-source_commit: ff742397 plus uncommitted working-tree changes
+source_commit: 3cdd5ead plus uncommitted working-tree changes
 sources: backend/app/modules/crm/routes/quotation_status.py, backend/app/modules/crm/routes/workflow.py, backend/app/modules/crm/services/quotation_status.py, backend/app/modules/crm/services/quotation_parent.py, backend/app/modules/crm/services/rich_terms.py, backend/app/modules/crm/reports/quotation_docx.py, backend/app/modules/crm/reports/quotation_pdf.py, backend/app/modules/crm/models/inquiry.py, backend/app/modules/crm/schemas/workflow.py, backend/app/modules/crm/access.py, backend/app/modules/crm/settings.py, backend/app/core/features/crm.py, backend/app/core/events/crm.py, backend/app/tasks/followup_reminders.py, backend/app/modules/main/services/managed_documents.py, backend/app/modules/main/routes/documents.py, backend/app/utils/document_merge.py, frontend/src/app/dashboard/crm/quotations/[id]/page.tsx, frontend/src/components/crm/QuotationStatusBar.tsx, frontend/src/components/crm/InquiryDetailPanel.tsx, frontend/src/components/crm/TenderDetailPanel.tsx, frontend/src/components/crm/changeRights.ts, backend/app/modules/sales/models/order.py, backend/app/core/permission_registry.py, backend/app/modules/crm/reporting.py, backend/app/main.py, frontend/src/lib/api.ts
 ---
 
@@ -184,7 +184,7 @@ Any content revision is a new offer and needs approval again. `on_revised` cance
 
 `remind_expiring` raises the event `quotation_expiring` for every `approved` or `sent` quotation whose `valid_until` is exactly `EXPIRING_DAYS` (3) days away (`backend/app/modules/crm/services/quotation_status.py:463`, `backend/app/modules/crm/services/quotation_status.py:466`).
 
-The daily CRM job `activity_followup_reminders` runs at 08:00 and calls `remind_expiring` as the last step of its role reminders (`backend/app/main.py:940`, `backend/app/main.py:942`, `backend/app/main.py:943`, `backend/app/tasks/followup_reminders.py:145`, `backend/app/tasks/followup_reminders.py:146`). Where `expire_due` is called is described in "Code observations".
+The daily CRM job `activity_followup_reminders` runs at 08:00 and calls `remind_expiring` as the last step of its role reminders (`backend/app/main.py:953`, `backend/app/main.py:955`, `backend/app/main.py:956`, `backend/app/tasks/followup_reminders.py:145`, `backend/app/tasks/followup_reminders.py:146`). Where `expire_due` is called is described in "Code observations".
 
 ## 4. Creating and revising a quotation
 
@@ -433,9 +433,9 @@ The quotation document prints "Technical offer #" and "Technical offer date" in 
 
 | Document | Approval type | Approver | Source |
 |---|---|---|---|
-| CRM quotation | `crm.quotation`, entity `crm_quotation`, link `/dashboard/crm/quotations/{id}` | BD Head, then Director, then Partner, by rank | `backend/app/modules/crm/services/quotation_status.py:49`, `backend/app/modules/crm/services/quotation_status.py:260`, `backend/app/modules/crm/services/quotation_status.py:262` |
+| CRM quotation | `crm.quotation`, entity `crm_quotation`, link `/dashboard/crm/quotations/{id}` | BD Head, then Senior manager, then Director, by rank | `backend/app/modules/crm/services/quotation_status.py:49`, `backend/app/modules/crm/services/quotation_status.py:260`, `backend/app/modules/crm/services/quotation_status.py:262` |
 
-The transaction is registered on the central approval engine with `require_permission=True`, `distinct_approvers=False` and `allow_self_approval=False`. The workflow is administered in Organization › Approval Workflows (`backend/app/modules/crm/services/quotation_status.py:267`). The label is "CRM quotation" and the description "Price / discount release of a quotation before it is sent to the customer — BD Head, then Director / Partner by value or discount (limits in CRM › Settings › Quotation approval limits)." (`backend/app/modules/crm/services/quotation_status.py:261`).
+The transaction is registered on the central approval engine with `require_permission=True`, `distinct_approvers=False` and `allow_self_approval=False`. The workflow is administered in Organization › Approval Workflows (`backend/app/modules/crm/services/quotation_status.py:267`). The label is "CRM quotation" and the description "Price / discount release of a quotation before it is sent to the customer — BD Head, then Senior manager / Director by value or discount (limits in CRM › Settings › Quotation approval limits)." (`backend/app/modules/crm/services/quotation_status.py:261`).
 
 ### 9.2 Approval level (rank)
 
@@ -445,15 +445,15 @@ The release limits decide a rank from 0 to 3. Each default stage applies from it
 |---|---|---|---|
 | 0 | no approval | none, approved at once | `backend/app/modules/crm/services/quotation_status.py:53` |
 | 1 | BD Head | BD Head | `backend/app/modules/crm/services/quotation_status.py:68` |
-| 2 | Director | BD Head, Director | `backend/app/modules/crm/services/quotation_status.py:70` |
-| 3 | Partner | BD Head, Director, Partner (top approver) | `backend/app/modules/crm/services/quotation_status.py:72` |
+| 2 | Senior manager | BD Head, Senior manager | `backend/app/modules/crm/services/quotation_status.py:70` |
+| 3 | Director | BD Head, Senior manager, Director (top approver) | `backend/app/modules/crm/services/quotation_status.py:72` |
 
 `approval_rank` is evaluated as follows (`backend/app/modules/crm/services/quotation_status.py:127`):
 
 1. If the workflow `crm.quotation` exists and its "Approval required" switch is off, the rank is 0 and the reason is "approval is switched off in Organization › Approval Workflows › CRM quotation". That text is a system reason: for a user who is not an administrator the status view hides it, and the approval event text omits it (`backend/app/modules/crm/services/quotation_status.py:124`, `backend/app/modules/crm/services/quotation_status.py:485`, `backend/app/modules/crm/services/quotation_status.py:318`).
 2. Value is the net amount (section 9.3); `pct` is the effective header discount percent.
 3. The rank starts at 0 only when the setting `quotation_auto_approve_value` is above 0, the value is at most that figure, and there is no discount; otherwise it starts at 1.
-4. If the setting `quotation_partner_value` is non-zero and the value exceeds it: rank 3, reason "value ₹<value> above the Partner limit ₹<limit>". Else if `quotation_director_value` is non-zero and the value exceeds it: rank at least 2, reason "value ₹<value> above the Director limit ₹<limit>".
+4. If the setting `quotation_partner_value` is non-zero and the value exceeds it: rank 3, reason "value ₹<value> above the Director limit ₹<limit>". Else if `quotation_director_value` is non-zero and the value exceeds it: rank at least 2, reason "value ₹<value> above the Senior manager limit ₹<limit>".
 5. If the discount percent exceeds `quotation_partner_discount_percent`: rank 3, reason "discount <n>% above <limit>%". Else if it exceeds `quotation_director_discount_percent`: rank at least 2, with the same reason form.
 
 The status view evaluates the rank only while the quotation is `draft`; for other statuses `approval_rank` is null (`backend/app/modules/crm/services/quotation_status.py:484`).
@@ -466,10 +466,10 @@ The limits are module settings of CRM, group "Quotation approval limits" (`backe
 |---|---|---|---|---|
 | `quotation_head_id` | BD Head (quotation approver) | user, none | If blank, the head of the Sales or BD department is used | `backend/app/modules/crm/settings.py:27` |
 | `quotation_auto_approve_value` | No approval up to (₹, incl. GST) | decimal, 0.0 | min 0. 0 = every quotation needs the BD Head | `backend/app/modules/crm/settings.py:30` |
-| `quotation_director_value` | Director approval above (₹, incl. GST) | decimal, 5000000.0 | min 0 | `backend/app/modules/crm/settings.py:32` |
-| `quotation_partner_value` | Partner approval above (₹, incl. GST) | decimal, 20000000.0 | min 0 | `backend/app/modules/crm/settings.py:34` |
-| `quotation_director_discount_percent` | Director approval for a discount above (%) | decimal, 10.0 | 0 to 100 | `backend/app/modules/crm/settings.py:36` |
-| `quotation_partner_discount_percent` | Partner approval for a discount above (%) | decimal, 20.0 | 0 to 100 | `backend/app/modules/crm/settings.py:38` |
+| `quotation_director_value` | Senior manager approval above (₹, incl. GST) | decimal, 5000000.0 | min 0 | `backend/app/modules/crm/settings.py:32` |
+| `quotation_partner_value` | Director approval above (₹, incl. GST) | decimal, 20000000.0 | min 0 | `backend/app/modules/crm/settings.py:34` |
+| `quotation_director_discount_percent` | Senior manager approval for a discount above (%) | decimal, 10.0 | 0 to 100 | `backend/app/modules/crm/settings.py:36` |
+| `quotation_partner_discount_percent` | Director approval for a discount above (%) | decimal, 20.0 | 0 to 100 | `backend/app/modules/crm/settings.py:38` |
 | `quotation_default_validity_days` | Default validity (days) | int, 30 | 1 to 365 | `backend/app/modules/crm/settings.py:40` |
 
 The group "Quotation approval limits" holds only these seven keys. The notification rules of the CRM create events (organization, inquiry, tender) are separate groups named "Notification — <label>" and do not concern quotations (`backend/app/modules/crm/settings.py:14`, `backend/app/modules/crm/settings.py:20`, `backend/app/modules/crm/settings.py:23`, `backend/app/core/notify_rules.py:29`, `backend/app/core/notify_rules.py:31`). The settings moved from the retired Sales module on 2026-10-30; the migration copied the old values (`backend/app/modules/crm/settings.py:7`).
@@ -490,8 +490,8 @@ The submit step builds the engine context: `approval_rank`, `discount_percent`, 
 | Context field | Who | Source |
 |---|---|---|
 | `sales_head_ids` ("BD Head" stage) | The user in `quotation_head_id`; if blank, every active user flagged department head whose department, in lowercase, contains "sales" or equals "bd", "business development", "sales/bd" or "sales & bd". The key keeps the old name `sales_head_ids` because stored workflows refer to it | `backend/app/modules/crm/services/quotation_status.py:59`, `backend/app/modules/crm/services/quotation_status.py:158`, `backend/app/modules/crm/services/quotation_status.py:164` |
-| `director_ids` ("Director" stage) | Active users flagged director | `backend/app/modules/crm/services/quotation_status.py:178` |
-| `partner_ids` ("Partner" stage) | Active users flagged partner. The submit hint says to mark the Partner in Organization › Info › Partners | `backend/app/modules/crm/services/quotation_status.py:178`, `backend/app/modules/crm/services/quotation_status.py:188` |
+| `director_ids` ("Senior manager" stage) | Active users flagged `is_director` (shown as "Senior manager" in the role labels) | `backend/app/modules/crm/services/quotation_status.py:178` |
+| `partner_ids` ("Director" stage) | Active users flagged `is_partner` (shown as "Director"). The submit hint says to mark the Director in Organization › Info › Directors | `backend/app/modules/crm/services/quotation_status.py:178`, `backend/app/modules/crm/services/quotation_status.py:188` |
 
 A candidate must also hold Approve on the Quotations feature, and the creator and the submitter are excluded (`makers`) (`backend/app/modules/crm/services/quotation_status.py:180`, `backend/app/modules/crm/services/quotation_status.py:302`). The engine request is opened with `amount` = net value, `exclude_user_ids` = the makers, a reference of the quotation number, and a title built as "Quotation <number> — <customer>, [tender <number>, ]₹<net>[, discount <n>%]" (`backend/app/modules/crm/services/quotation_status.py:325`). No administrator override exists by being administrator; the engine only offers reassignment.
 
@@ -500,8 +500,8 @@ If a required level has no eligible approver, submit refuses with the message be
 | Level | Hint text |
 |---|---|
 | BD Head | "No BD Head can approve this quotation — set one in CRM › Settings › Quotation approval limits › BD Head (or mark the Sales / BD department head), and give them 'Approve' on CRM › Inquiries & Tenders › Quotations. The creator / submitter can't approve." |
-| Director | "No Director other than the creator / submitter holds 'Approve' on CRM › Inquiries & Tenders › Quotations — grant it in Organization › Role & Permissions, or raise the Director limits in CRM › Settings › Quotation approval limits." |
-| Partner | "No Partner other than the creator / submitter holds 'Approve' on CRM › Inquiries & Tenders › Quotations — mark the Partner in Organization › Info › Partners and grant that permission." |
+| Senior manager | "No Senior manager other than the creator / submitter holds 'Approve' on CRM › Inquiries & Tenders › Quotations — grant it in Organization › Role & Permissions, or raise the Senior manager limits in CRM › Settings › Quotation approval limits." |
+| Director | "No Director other than the creator / submitter holds 'Approve' on CRM › Inquiries & Tenders › Quotations — mark the Director in Organization › Info › Directors and grant that permission." |
 
 ### 9.5 Decisions
 
@@ -629,7 +629,7 @@ For the Word document the first build is `_quotation_docx`: the commercial quota
 10. **`on_revised` handles statuses the revise route never lets through.** The revise route lets a content change through only on a `draft` quotation: other statuses are refused at line 602 and `submitted` at line 642 (`backend/app/modules/crm/routes/workflow.py:602`, `backend/app/modules/crm/routes/workflow.py:642`). The branches of `on_revised` for `submitted` (cancel the approval, `quotation_status.py:413`), `approved`, `sent`, `accepted`, `lost`, `expired` can therefore be reached only by a path that bypasses the route; none was found in the files documented here (`backend/app/modules/crm/services/quotation_status.py:415`).
 11. **Revision number rises on every saved draft change.** A quotation edited three times while still a draft is `<base>-r3` and its history lists three revisions (`backend/app/modules/crm/routes/workflow.py:680`, `backend/app/modules/crm/routes/workflow.py:681`).
 12. **Tracking-only save on a submitted quotation.** The check that refuses edits of a `submitted` quotation runs after normalisation keys such as `price` and `lump_sum_gst_percent` have been added to the update set (`backend/app/modules/crm/routes/workflow.py:635`, `backend/app/modules/crm/routes/workflow.py:640`, `backend/app/modules/crm/routes/workflow.py:642`). A payload that only records `customer_response` on a `submitted` quotation therefore also gets the "waiting for approval" refusal. This is consistent with the intent (nothing is recorded while waiting) but the check reads the normalised set, not the user's payload.
-13. **Unused cross-record search.** `GET /crm/past-quotations` and `crmApi.listPastQuotations` exist, but the screen's "Fill from a past quotation" lists only the record's own quotations, as the owner decided on 2026-10-27 (`backend/app/modules/crm/routes/workflow.py:434`, `frontend/src/lib/api.ts:779`, `frontend/src/components/crm/InquiryDetailPanel.tsx:801`, `frontend/src/components/crm/InquiryDetailPanel.tsx:806`).
+13. **Unused cross-record search.** `GET /crm/past-quotations` and `crmApi.listPastQuotations` exist, but the screen's "Fill from a past quotation" lists only the record's own quotations, as the owner decided on 2026-10-27 (`backend/app/modules/crm/routes/workflow.py:434`, `frontend/src/lib/api.ts:781`, `frontend/src/components/crm/InquiryDetailPanel.tsx:801`, `frontend/src/components/crm/InquiryDetailPanel.tsx:806`).
 14. **Column `version` is unused.** The model keeps `version` with default "V1" (`backend/app/modules/crm/models/inquiry.py:141`); none of the files documented here read or change it.
 15. **Technical Offer file errors stop the document.** `_technical_offer_docx` and `_technical_offer_pdf` call `offer_file`, which can raise 404 or 503 (no file on record, SharePoint not configured); neither handler catches it, so the quotation PDF or Word build fails in that case (`backend/app/modules/crm/routes/workflow.py:925`, `backend/app/modules/crm/routes/workflow.py:936`).
 16. **Amount in words mixes rounded rupees with unrounded paise.** `rupees = int(round(amount))` rounds 100.60 to 101 while `paise = int(round((amount - int(amount)) * 100))` gives 60, so the words read "One Hundred One Rupees and Sixty Paise Only". Any total with a fractional part of 0.50 or more prints a rupee figure one too high next to the paise. The Word document reuses the function (`backend/app/modules/crm/reports/quotation_pdf.py:270`, `backend/app/modules/crm/reports/quotation_pdf.py:271`, `backend/app/modules/crm/reports/quotation_docx.py:24`). The arithmetic was run for 100.60 (101 and 60).
@@ -647,7 +647,7 @@ For the Word document the first build is `_quotation_docx`: the commercial quota
 
 ## Open questions
 
-1. What are the live values of the quotation approval settings (`quotation_head_id`, auto-approve value, Director and Partner value limits, Director and Partner discount limits, default validity days)? Default in code is listed in section 9.3; the live values were not checked.
+1. What are the live values of the quotation approval settings (`quotation_head_id`, auto-approve value, Senior manager and Director value limits, Senior manager and Director discount limits, default validity days)? Default in code is listed in section 9.3; the live values were not checked.
 2. Is the `crm.quotation` workflow in Organization › Approval Workflows active, and which stage approvers are configured? The code treats an inactive workflow as "no approval needed" (`backend/app/modules/crm/services/quotation_status.py:131`). The live state was not checked.
 3. Is the Aptos font pair present in the deployed templates folder? The PDF uses Aptos only when both files exist, otherwise Helvetica (`backend/app/modules/crm/reports/quotation_pdf.py:46`). The deployment image contents were not checked.
 4. Should an expired quotation be marked by a scheduled job rather than when a user lists the quotations (observation 1)? Checked: callers of `expire_due` in `backend/app` and the job list in `backend/app/main.py`.

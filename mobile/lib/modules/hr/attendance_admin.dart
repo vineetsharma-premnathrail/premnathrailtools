@@ -11,8 +11,9 @@ import '../../ui/widgets.dart';
 import 'hr_common.dart';
 
 // Portal: app/dashboard/hr/attendance/page.tsx (Daily register, Employee
-// month, Monthly summary, Import, Corrections). Shift roster, biometric
-// punches, payroll periods and time evaluation open in the portal.
+// month, Monthly summary, Import, Corrections, Biometric punches › All machine
+// punches). Shift roster, unmatched machine User IDs, punch file import,
+// payroll periods and time evaluation open in the portal.
 
 const _sourceLabels = {'manual': 'HR', 'self': 'Self', 'regularization': 'Correction', 'leave': 'Leave', 'import': 'Import'};
 const _markable = ['present', 'absent', 'half_day', 'on_duty', 'work_from_home', 'holiday', 'weekly_off'];
@@ -37,6 +38,8 @@ class _HrAttendancePageState extends State<HrAttendancePage> {
   int _y = DateTime.now().year, _m = DateTime.now().month;
   String _regStatus = 'pending';
   String? _notice;
+  DateTime _punchDay = DateTime.now();
+  bool _onlyUnlinked = false;
   MultipartFile? _importFile;
   Json? _importResult;
 
@@ -59,7 +62,7 @@ class _HrAttendancePageState extends State<HrAttendancePage> {
     Api.get('/hr/attendance/lookups').then((l) {
       if (mounted) setState(() => _lookups = mapOf(l));
     }, onError: (Object e) {
-      if (mounted) showSnack(context, 'Could not load plants and employees: ${ApiClient.describe(e)}', error: true);
+      if (mounted) showMessage(context, 'Lists not loaded', 'Could not load plants and employees: ${ApiClient.describe(e)}', danger: true);
     });
   }
 
@@ -71,27 +74,44 @@ class _HrAttendancePageState extends State<HrAttendancePage> {
               subtitle: str(e['department_name']).isEmpty ? str(e['user_email']) : str(e['department_name'])),
       ];
 
-  Widget _filters() => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-        child: Row(children: [
-          Expanded(
-            child: AppSelect<int>(
+  /// Plant / department filters behind one funnel button; [lead] sits on the
+  /// left of the same row (date field, export…).
+  Widget _filters({Widget? lead}) {
+    String? nameOf(String key, int? id) {
+      for (final r in rowsOf(_lookups?[key])) {
+        if (asInt(r['id']) == id) return str(r['name']);
+      }
+      return null;
+    }
+
+    final on = [if (_branch != null) nameOf('branches', _branch), if (_dept != null) nameOf('departments', _dept)].whereType<String>();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(children: [
+        Expanded(child: lead ?? Text(on.isEmpty ? 'All plants and departments' : on.join(' · '),
+            maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, color: Brand.muted))),
+        const SizedBox(width: 8),
+        HrFilterButton(
+          active: (_branch != null ? 1 : 0) + (_dept != null ? 1 : 0),
+          apply: setState,
+          onClear: () { _branch = null; _dept = null; },
+          fields: (set) => [
+            AppSelect<int>(
                 label: 'All plants', value: _branch,
                 options: [for (final b in rowsOf(_lookups?['branches'])) Option(asInt(b['id']) ?? 0, str(b['name']))],
-                onChanged: (o) => setState(() { _branch = o?.value; _dept = null; })),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: AppSelect<int>(
+                onChanged: (o) => set(() { _branch = o?.value; _dept = null; })),
+            AppSelect<int>(
                 label: 'All departments', value: _dept,
                 options: [
                   for (final d in rowsOf(_lookups?['departments']))
                     if (_branch == null || d['branch_id'] == null || d['branch_id'] == _branch) Option(asInt(d['id']) ?? 0, str(d['name'])),
                 ],
-                onChanged: (o) => setState(() => _dept = o?.value)),
-          ),
-        ]),
-      );
+                onChanged: (o) => set(() => _dept = o?.value)),
+          ],
+        ),
+      ]),
+    );
+  }
 
   Future<void> _edit(int userId, String userName, Json day) async {
     if (!_canMark) return;
@@ -168,10 +188,10 @@ class _HrAttendancePageState extends State<HrAttendancePage> {
           final rows = rowsOf(reg['items']).where((r) => _statusF.isEmpty || r['status'] == _statusF).toList();
           final counts = mapOf(reg['counts']);
           final allSel = rows.isNotEmpty && rows.every((r) => _selected.contains(r['user_id']));
-          return ListView(padding: const EdgeInsets.only(bottom: 88), children: [
+          return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
             _head(),
-            padded(DateField(label: 'Date', required: true, value: _date, onChanged: (d) { if (d != null) setState(() { _date = d; _selected.clear(); }); })),
-            _filters(),
+            _filters(
+                lead: DateField(label: 'Date', required: true, value: _date, onChanged: (d) { if (d != null) setState(() { _date = d; _selected.clear(); }); })),
             ChipRow([
               CountChip('${numTxt(reg['total'])} employees', null, selected: _statusF.isEmpty, onTap: () => setState(() => _statusF = '')),
               for (final e in counts.entries)
@@ -225,14 +245,14 @@ class _HrAttendancePageState extends State<HrAttendancePage> {
         },
       );
 
-  Widget _month() => ListView(padding: const EdgeInsets.only(bottom: 88), children: [
+  Widget _month() => ListView(padding: const EdgeInsets.only(bottom: 24), children: [
         _head(),
         padded(AppSelect<int>(label: 'Pick an employee…', value: _monthUser, valueLabel: _monthUserName,
             loadOptions: (q) async => filterOptions(_employeeOpts, q),
             onChanged: (o) => setState(() { _monthUser = o?.value; _monthUserName = o?.label; }))),
         Center(child: MonthBar(year: _y, month: _m, onChanged: (y, m) => setState(() { _y = y; _m = m; }))),
         if (_monthUser == null)
-          padded(const HintText('Pick an employee to see their month. Tap any day to mark or correct it.'))
+          padded(HintText('Pick an employee to see their month. $tapWord any day to mark or correct it.'))
         else
           ApiLoader<Json>(
             key: ValueKey('m_${_monthUser}_${_y}_${_m}_$_rev'),
@@ -243,7 +263,7 @@ class _HrAttendancePageState extends State<HrAttendancePage> {
                   style: const TextStyle(fontWeight: FontWeight.w700))),
               padded(AttendanceLegend(counts: mapOf(d['counts']))),
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
+                padding: EdgeInsets.zero,
                 child: AttendanceCalendar(
                   year: _y, month: _m, days: rowsOf(d['days']),
                   onDayTap: (day) { if (_canMark && day['source'] != 'leave') _edit(asInt(d['user_id']) ?? 0, str(d['user_name']), day); },
@@ -258,7 +278,7 @@ class _HrAttendancePageState extends State<HrAttendancePage> {
         load: () async => mapOf(await Api.get('/hr/attendance/summary', query: {'year': _y, 'month': _m, 'branch_id': _branch, 'department_id': _dept})),
         builder: (ctx, d, reload) {
           final rows = rowsOf(d['items']);
-          return ListView(padding: const EdgeInsets.only(bottom: 88), children: [
+          return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
             _head(),
             Center(child: MonthBar(year: _y, month: _m, onChanged: (y, m) => setState(() { _y = y; _m = m; }))),
             _filters(),
@@ -291,7 +311,7 @@ class _HrAttendancePageState extends State<HrAttendancePage> {
   Future<void> _runImport(bool dryRun) async {
     final f = _importFile;
     if (f == null) {
-      showSnack(context, 'Choose the CSV file to import first.', error: true);
+      showMessage(context, 'No file chosen', 'Choose the CSV file to import first.', danger: true);
       return;
     }
     try {
@@ -305,11 +325,11 @@ class _HrAttendancePageState extends State<HrAttendancePage> {
         }
       });
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) showMessage(context, 'Import failed', ApiClient.describe(e), danger: true);
     }
   }
 
-  Widget _import() => ListView(padding: const EdgeInsets.only(bottom: 88), children: [
+  Widget _import() => ListView(padding: const EdgeInsets.only(bottom: 24), children: [
         _head(),
         DetailSection('Import attendance from CSV', children: [
           const HintText('Download the template, fill one row per employee per day, then check it (dry run) before importing.'),
@@ -372,17 +392,63 @@ class _HrAttendancePageState extends State<HrAttendancePage> {
             ('Times', '${str(r['check_in_time']).isEmpty ? '--' : r['check_in_time']} – ${str(r['check_out_time']).isEmpty ? '--' : r['check_out_time']}'),
           ],
           onTap: r['can_decide'] == true
-              ? () => showModalBottomSheet<void>(
-                  context: context,
-                  builder: (_) => SafeArea(
-                      child: Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: actionRow([
-                            LinkAction('Approve', () { Navigator.pop(context); _decideReg('approve', r); }, color: Brand.success),
-                            LinkAction('Reject', () { Navigator.pop(context); _decideReg('reject', r); }, color: Brand.danger),
-                          ]))))
+              ? () => showRowActions(context, (ctx) => [
+                    LinkAction('Approve', () { Navigator.pop(ctx); _decideReg('approve', r); }, color: Brand.success),
+                    LinkAction('Reject', () { Navigator.pop(ctx); _decideReg('reject', r); }, color: Brand.danger),
+                  ])
               : null,
         ),
+      );
+
+  /// Biometric punches › All machine punches (portal MachinePunchesList):
+  /// every punch the machines sent for one day, linked to an employee or not.
+  Widget _punches() => ApiLoader<Json>(
+        key: ValueKey('p_${apiDate(_punchDay)}_$_rev'),
+        load: () async => mapOf(await Api.get('/hr/biometric/punches', query: {'date': apiDate(_punchDay)})),
+        builder: (ctx, d, reload) {
+          final all = rowsOf(d['items']);
+          final rows = all.where((r) => !_onlyUnlinked || r['employee'] == null).toList();
+          final notLinked = toNum(d['not_linked']);
+          return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
+            _head(),
+            const BlockTitle('All machine punches'),
+            padded(const HintText(
+                "Every punch the biometric machines sent for the chosen day, as recorded on the machine. A punch counts in attendance only when its User ID is an employee's Employee ID.")),
+            padded(DateField(
+                label: 'Date',
+                required: true,
+                value: _punchDay,
+                lastDate: DateTime.now(),
+                onChanged: (v) {
+                  if (v != null) setState(() { _punchDay = v; _onlyUnlinked = false; });
+                })),
+            ChipRow([
+              CountChip('All', numTxt(d['total']), selected: !_onlyUnlinked, onTap: () => setState(() => _onlyUnlinked = false)),
+              if (notLinked > 0)
+                CountChip('Not linked to an employee', numTxt(notLinked),
+                    selected: _onlyUnlinked, color: Brand.danger, onTap: () => setState(() => _onlyUnlinked = !_onlyUnlinked)),
+            ]),
+            if (all.isEmpty) const EmptyView('No punches arrived from a machine for this day.'),
+            for (final r in rows)
+              RecordCard(
+                title: r['employee'] is Map
+                    ? '${mapOf(r['employee'])['name']}${str(mapOf(r['employee'])['employee_code']).isEmpty ? '' : ' · ${mapOf(r['employee'])['employee_code']}'}'
+                    : 'Not linked — no employee has Employee ID ${r['code']}',
+                subtitle: '${r['time']} · ${str(r['machine_name'])}',
+                trailing: str(r['state']).isEmpty ? null : HrPill(str(r['state']), '#2563EB'),
+                meta: [
+                  ('User ID on machine', str(r['code'])),
+                  ('Name on machine', str(r['name_on_machine']).isEmpty ? '—' : str(r['name_on_machine'])),
+                  ('Verified by', str(r['verified_by']).isEmpty ? '—' : str(r['verified_by'])),
+                ],
+              ),
+            padded(Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: LinkAction('Unmatched User IDs, re-read stored punches and punch file import →',
+                  () => openPortal(context, '/dashboard/hr/attendance')),
+            )),
+          ]);
+        },
       );
 
   Widget _head() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -411,8 +477,9 @@ class _HrAttendancePageState extends State<HrAttendancePage> {
         return _import();
       case 'corrections':
         return _corrections();
-      case 'roster':
       case 'punches':
+        return _punches();
+      case 'roster':
       case 'periods':
         return ListView(children: [
           _head(),

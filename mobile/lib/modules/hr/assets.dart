@@ -25,7 +25,7 @@ class MyAssetsPage extends StatelessWidget {
         builder: (ctx, data, reload) {
           final (assets, history) = data;
           final today = todayIso();
-          return ListView(padding: const EdgeInsets.only(bottom: 88), children: [
+          return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
             const PageHeader('My Assets', subtitle: 'Company assets currently issued to you. If something here is wrong or missing, contact HR / Admin.'),
             if (assets.isEmpty) padded(const HintText('No company assets are issued to you right now.')),
             for (final a in assets)
@@ -184,7 +184,7 @@ class _HrAssetsPageState extends State<HrAssetsPage> {
             subtitle: 'Company asset register — laptops, phones, SIMs, ID and access cards, vehicles. Issue to employees and record returns.',
             actions: [
               if (Perm.can('hr', 'assets', 'create'))
-                headerButton('Add Asset', () async {
+                headerButton('+ Add Asset', () async {
                   final a = await showAssetForm(context);
                   if (a != null && mounted) {
                     setState(() => _notice = '${a['asset_code']} — ${a['name']} added to the register.');
@@ -201,7 +201,7 @@ class _HrAssetsPageState extends State<HrAssetsPage> {
           StatTile(label: 'Lost / retired', value: '${count('lost') + count('retired')}', color: hexColor(assetStatusHex['lost']!), selected: _status == 'lost_retired', onTap: () => _toggle('lost_retired')),
         ]),
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          padding: const EdgeInsets.only(bottom: 8),
           child: Column(children: [
             AppSelect<String>(label: 'All categories', value: _category, options: optionsOf(assetCategoryLabels),
                 onChanged: (o) { setState(() => _category = o?.value); _reload(); }),
@@ -337,7 +337,7 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
       final r = mapOf(await Api.post('/hr/assets/${a['id']}/status', data: {'status': status, 'remarks': textOrNull(remarks)}));
       if (mounted) _done(r, '${r['asset_code']} is now ${labelOf(assetStatusLabels, r['status'])}.');
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) showMessage(context, 'Status not changed', ApiClient.describe(e), danger: true);
     }
   }
 

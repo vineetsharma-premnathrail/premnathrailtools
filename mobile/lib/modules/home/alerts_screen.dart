@@ -6,6 +6,7 @@ import '../../ui/app_frame.dart';
 import '../../ui/files.dart';
 import '../../ui/format.dart';
 import '../../ui/perms.dart';
+import '../../ui/ph_icons.dart';
 import '../../ui/widgets.dart';
 import '../../record_router.dart';
 import 'alert_links.dart';
@@ -80,7 +81,10 @@ class _AlertsScreenState extends State<AlertsScreen> {
         });
       }
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) {
+        showMessage(context, 'Could not mark it as read', '${ApiClient.describe(e)} Check your connection and try again.',
+            danger: true);
+      }
     }
   }
 
@@ -109,19 +113,16 @@ class _AlertsScreenState extends State<AlertsScreen> {
     return SubPage(
       title: 'Notifications',
       actions: [
-        if (_unread > 0)
-          TextButton(onPressed: _markAllRead, child: const Text('Mark all read')),
-        Padding(
-          padding: const EdgeInsets.only(right: 8),
-          child: OutlinedButton(
-            style: OutlinedButton.styleFrom(
-              minimumSize: const Size(48, 32),
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              foregroundColor: _enabled ? Brand.muted : const Color(0xFFA8A29E),
-              side: const BorderSide(color: Brand.border),
-            ),
+        if (_unread > 0) WebButton('Mark all read', kind: WebButtonKind.ghost, onPressed: _markAllRead),
+        Semantics(
+          label: _enabled ? 'Turn notifications off' : 'Turn notifications on',
+          child: WebButton(
+            _enabled ? 'Alerts: On' : 'Alerts: Off',
+            busy: _savingPref,
+            tooltip: _enabled
+                ? 'Bell and Teams alerts are on - $tapWord to turn them off'
+                : 'Bell and Teams alerts are off - $tapWord to turn them on',
             onPressed: _savingPref ? null : _togglePref,
-            child: Text(_enabled ? 'On' : 'Off', semanticsLabel: _enabled ? 'Turn notifications off' : 'Turn notifications on'),
           ),
         ),
       ],
@@ -134,14 +135,13 @@ class _AlertsScreenState extends State<AlertsScreen> {
             children: [
               if (!_enabled)
                 const HintCard("Notifications are turned off. You won't receive new alerts here or in Teams until you turn them back on."),
-              ChipBar(children: [
+              ChipBar(padding: const EdgeInsets.only(bottom: 10), children: [
                 CountChip('All', _rows.length, selected: !_onlyUnread, onTap: () => setState(() => _onlyUnread = false)),
                 CountChip('Unread', _unread,
                     selected: _onlyUnread, onTap: () => setState(() => _onlyUnread = !_onlyUnread)),
               ]),
               if (shown.isEmpty)
-                EmptyView(_onlyUnread ? 'No unread notifications.' : 'No notifications yet.',
-                    icon: Icons.notifications_none_rounded)
+                EmptyView(_onlyUnread ? 'No unread notifications.' : 'No notifications yet.', icon: Ph.bell)
               else
                 for (final n in shown) _AlertTile(n: n, onTap: () => _open(n), onDetails: () => _details(n)),
             ],
@@ -164,15 +164,15 @@ class _AlertTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final unread = n['is_read'] != true;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      padding: const EdgeInsets.only(bottom: 8),
       child: Material(
         color: unread ? const Color(0x0AF4713B) : Colors.white,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: BorderSide(color: unread ? Brand.primary.withValues(alpha: 0.35) : Brand.border),
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: unread ? Brand.primary.withValues(alpha: 0.35) : Web.line),
         ),
         child: InkWell(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(12),
           onTap: onTap,
           onLongPress: onDetails,
           child: Padding(
@@ -216,7 +216,7 @@ class _AlertTile extends StatelessWidget {
                 IconButton(
                   tooltip: 'Notification details',
                   visualDensity: VisualDensity.compact,
-                  icon: const Icon(Icons.info_outline_rounded, size: 20, color: Brand.muted),
+                  icon: const Icon(Ph.info, size: 18, color: Brand.muted),
                   onPressed: onDetails,
                 ),
               ],
@@ -266,8 +266,14 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
     final module = moduleOfLink(link);
     return SubPage(
       title: 'Notification',
+      actions: [
+        if (link != null && _webOnly)
+          HeaderButton('Open in web portal', primary: false, onPressed: () => runAction(context, () => Files.openInPortal(link)))
+        else if (link != null)
+          HeaderButton('Open', busy: _busy, onPressed: _busy ? null : () => _openRecord(link)),
+      ],
       body: ListView(
-        padding: const EdgeInsets.only(top: 12, bottom: 32),
+        padding: const EdgeInsets.only(bottom: 32),
         children: [
           DetailSection(
             txt(n['title']),
@@ -283,20 +289,6 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
             const HintCard('This notification is for your information only - there is no record to open.'),
         ],
       ),
-      bottom: link == null
-          ? null
-          : _webOnly
-              ? OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-                  icon: const Icon(Icons.open_in_new_rounded),
-                  label: const Text('Open in web portal'),
-                  onPressed: () => runAction(context, () => Files.openInPortal(link)),
-                )
-              : FilledButton.icon(
-                  icon: const Icon(Icons.arrow_forward_rounded),
-                  label: const Text('Open'),
-                  onPressed: _busy ? null : () => _openRecord(link),
-                ),
     );
   }
 }

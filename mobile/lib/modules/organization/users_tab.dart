@@ -2,16 +2,16 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 
 import '../../api/api.dart';
-import '../../theme.dart';
-import '../../ui/format.dart';
+import '../../ui/form.dart';
+import '../../ui/web_controls.dart' show FilterButton;
 import '../../ui/widgets.dart';
 import 'org_common.dart';
 import 'user_detail.dart';
 
 /// Approval-routing flags shown on the Users list (portal organization/users).
 const userListApprovalFlags = <(String, String)>[
-  ('is_partner', 'Partner'),
-  ('is_director', 'Director'),
+  ('is_partner', 'Director'),
+  ('is_director', 'Senior manager'),
   ('is_department_head', 'Department Head'),
   ('is_plant_head', 'Plant Head'),
   ('is_project_head', 'Project Head'),
@@ -25,8 +25,9 @@ const userListApprovalFlags = <(String, String)>[
   ('is_project_manager', 'Project Manager'),
 ];
 
-/// Organization › Users - copy of frontend/src/app/dashboard/users/page.tsx
-/// (status tabs with counts, search, Sync from Microsoft, tap → user).
+/// Organization › Users - copy of frontend/src/app/dashboard/organization/users
+/// (search + table, row → user). Status filter and Sync from Microsoft kept
+/// behind the Filter button / a header action.
 class OrgUsersTab extends StatefulWidget {
   const OrgUsersTab({super.key});
 
@@ -76,7 +77,7 @@ class _OrgUsersTabState extends State<OrgUsersTab> {
           .data;
       if (mounted) setState(() => _users = ApiPage.from(data).rows);
     } catch (e) {
-      if (mounted) showSnack(context, 'Microsoft sync failed: ${ApiClient.describe(e)}', error: true);
+      if (mounted) showMessage(context, 'Microsoft sync failed', ApiClient.describe(e), danger: true);
     } finally {
       if (mounted) setState(() => _syncing = false);
     }
@@ -101,79 +102,82 @@ class _OrgUsersTabState extends State<OrgUsersTab> {
     }).toList();
 
     final header = <Widget>[
-      PageHeader('Users', subtitle: 'Manage portal users, roles, and module access'),
-      SizedBox(
-        height: 44,
-        child: ListView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-          children: [
-            for (final t in counts.keys)
-              CountChip(t, counts[t], selected: _status == t, onTap: () => setState(() => _status = t)),
-          ],
-        ),
-      ),
+      PageHeader('Users',
+          eyebrow: 'Organization',
+          subtitle: '$tapWord a user to open their page — approval roles (Purchase Head, Department Head…) are set there. '
+              'Module access comes from Organization › Role & Permissions.',
+          actions: [
+            if (orgCan('users', 'create'))
+              HeaderButton(_syncing ? 'Syncing…' : 'Sync from Microsoft',
+                  primary: false, busy: _syncing, onPressed: _syncing ? null : _sync),
+          ]),
       Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-        child: SearchField(hint: 'Search by name or email...', onChanged: (v) => setState(() => _search = v)),
-      ),
-      if (orgCan('users', 'create'))
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: PillButton(_syncing ? 'Syncing…' : 'Sync from Microsoft (Entra ID)',
-                icon: Icons.sync_rounded, onPressed: _syncing ? null : _sync),
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Row(children: [
+          Flexible(
+            child: SearchField(
+                hint: 'Search by name or email...', maxWidth: 320, onChanged: (v) => setState(() => _search = v)),
           ),
-        ),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-        child: Text('${shown.length} user${shown.length == 1 ? '' : 's'}',
-            style: const TextStyle(fontSize: 12, color: Brand.muted)),
+          const SizedBox(width: 8),
+          FilterButton(
+            active: _status == 'All Users' ? 0 : 1,
+            onClear: () => setState(() => _status = 'All Users'),
+            builder: (ctx, setS) => [
+              AppSelect<String>(
+                label: 'Status',
+                value: _status,
+                clearable: false,
+                options: [for (final t in counts.keys) Option(t, '$t (${counts[t]})')],
+                onChanged: (o) {
+                  setState(() => _status = o?.value ?? 'All Users');
+                  setS(() {});
+                },
+              ),
+            ],
+          ),
+        ]),
       ),
     ];
 
     return RefreshIndicator(
       onRefresh: _load,
-      child: ListView.builder(
-        padding: const EdgeInsets.only(bottom: 88),
-        itemCount: header.length + (shown.isEmpty ? 1 : shown.length),
-        itemBuilder: (ctx, i) {
-          if (i < header.length) return header[i];
-          if (shown.isEmpty) return const EmptyView('No users match your filters.');
-          final u = shown[i - header.length];
-          return _userCard(u);
-        },
+      child: ListView(
+        padding: const EdgeInsets.only(bottom: 24),
+        children: [
+          ...header,
+          WebTable<Json>(
+            rows: shown,
+            emptyText: 'No users match your search.',
+            onRowTap: _open,
+            columns: [
+              WebColumn<Json>('User', cell: (u) => u['name'], minWidth: 160),
+              WebColumn<Json>('Email', cell: (u) => u['email'], minWidth: 200),
+              WebColumn<Json>('Department', cell: (u) => u['department']),
+              WebColumn<Json>('Branch', cell: (u) => u['branch_name']),
+              WebColumn<Json>('Role', minWidth: 140, cell: (u) {
+                final roleNames = (u['role_names'] is List) ? (u['role_names'] as List).map(str).toList() : <String>[];
+                return u['role'] == 'admin' ? 'Admin' : (roleNames.isNotEmpty ? roleNames.join(', ') : 'No extra role');
+              }),
+              WebColumn<Json>('Modules', minWidth: 160, cell: (u) {
+                final apps = (u['apps'] is List) ? (u['apps'] as List).map(str).where((a) => a != 'purchase').toList() : <String>[];
+                return u['role'] == 'admin' ? 'All' : (apps.isEmpty ? 'None' : apps.map(_appLabel).join(', '));
+              }),
+              WebColumn<Json>('Approval Roles', minWidth: 150, cell: (u) {
+                final flags = [for (final (k, l) in userListApprovalFlags) if (u[k] == true) l];
+                return flags.isEmpty ? null : flags.join(', ');
+              }),
+              WebColumn<Json>('Status', width: 100, cell: (u) => StatusBadge(u['is_active'] == true ? 'Active' : 'Inactive',
+                  color: u['is_active'] == true ? const Color(0xFF047857) : const Color(0xFF64748B))),
+            ],
+          ),
+        ],
       ),
     );
   }
 
-  Widget _userCard(Json u) {
-    final isAdmin = u['role'] == 'admin';
-    final roleNames = (u['role_names'] is List) ? (u['role_names'] as List).map(str).toList() : <String>[];
-    final apps = (u['apps'] is List) ? (u['apps'] as List).map(str).toList() : <String>[];
-    final flags = [for (final (k, l) in userListApprovalFlags) if (u[k] == true) l];
-    return RecordCard(
-      title: str(u['name']),
-      subtitle: str(u['email']),
-      trailing: Padding(
-        padding: const EdgeInsets.only(left: 8),
-        child: StatusBadge(u['is_active'] == true ? 'Active' : 'Inactive',
-            color: u['is_active'] == true ? const Color(0xFF047857) : const Color(0xFF64748B)),
-      ),
-      meta: [
-        ('Designation', txt(u['designation'])),
-        ('Department', txt(u['department'])),
-        ('Office Location', txt(u['office_location'])),
-        ('Role', isAdmin ? 'Admin' : (roleNames.isNotEmpty ? roleNames.join(', ') : 'No extra role')),
-        ('Apps', isAdmin ? 'All' : (apps.isEmpty ? 'None' : apps.map(_appLabel).join(', '))),
-        if (flags.isNotEmpty) ('Approval Roles', flags.join(', ')),
-      ],
-      onTap: () async {
-        await Navigator.of(context).push(MaterialPageRoute(
-            builder: (_) => UserDetailScreen(userId: asInt(u['id'])!, name: str(u['name']))));
-        if (mounted) _load();
-      },
-    );
+  Future<void> _open(Json u) async {
+    await Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => UserDetailScreen(userId: asInt(u['id'])!, name: str(u['name']))));
+    if (mounted) _load();
   }
 }

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io' show Platform;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
@@ -8,8 +9,10 @@ import 'package:msal_auth/msal_auth.dart';
 import '../api/api_client.dart';
 import '../config.dart';
 import 'app_lock.dart';
+import 'windows_auth.dart';
 
-/// Microsoft sign-in (MSAL) → portal session.
+/// Microsoft sign-in (MSAL on the phone, browser sign-in on Windows - see
+/// windows_auth.dart) → portal session.
 ///
 /// MSAL gives a token for the portal's Azure app; the backend's
 /// /auth/teams-token checks it (signature, our tenant, company domain, user
@@ -45,6 +48,16 @@ class AuthService extends ChangeNotifier {
     );
   }
 
+  /// Windows has no MSAL; it signs in through the browser (windows_auth.dart).
+  static bool get _windows => Platform.isWindows;
+
+  /// Microsoft token without asking the person (saved account).
+  Future<String> _silentToken() async {
+    if (_windows) return WindowsAuth.instance.acquireTokenSilent();
+    final result = await (await _client()).acquireTokenSilent(scopes: [AppConfig.apiScope]);
+    return result.accessToken;
+  }
+
   /// App start: reuse the account already signed in on this phone, no prompt.
   /// No network / server unreachable keeps the person logged in (last saved
   /// profile; screens show "Could not reach the server" with Retry). Only a
@@ -54,8 +67,7 @@ class AuthService extends ChangeNotifier {
     if (AppConfig.missingSettings.isNotEmpty) return;
     _sessionToken = await _storage.read(key: _sessionKey);
     try {
-      final result = await (await _client()).acquireTokenSilent(scopes: [AppConfig.apiScope]);
-      await _startSession(result.accessToken);
+      await _startSession(await _silentToken());
     } catch (e) {
       if (_loginEnded(e) || !await _useSavedUser()) await _clearLocal();
     }
@@ -64,6 +76,7 @@ class AuthService extends ChangeNotifier {
   /// True when the error means the login itself is over (not just no network).
   static bool _loginEnded(Object e) {
     if (e is MsalUiRequiredException || e is MsalNoCurrentAccountException) return true;
+    if (e is WindowsLoginEnded) return true;
     if (e is DioException) {
       final code = e.response?.statusCode;
       return code == 400 || code == 401 || code == 403;
@@ -90,6 +103,7 @@ class AuthService extends ChangeNotifier {
   /// an interactive login while a different (or stale) account is cached
   /// ("signed in account does not match the provided account").
   Future<void> signIn() async {
+    if (_windows) return _signInWindows();
     final pca = await _client();
     try {
       final result = await pca.acquireTokenSilent(scopes: [AppConfig.apiScope]);
@@ -108,12 +122,31 @@ class AuthService extends ChangeNotifier {
     await _startSession(result.accessToken);
   }
 
+  /// Windows Login button: saved sign-in first, else the browser sign-in.
+  /// Errors reach the login screen as plain text (ApiClient.describe shows a
+  /// String as is); closing the browser page is not an error.
+  Future<void> _signInWindows() async {
+    final auth = WindowsAuth.instance;
+    String token;
+    try {
+      token = await auth.acquireTokenSilent();
+    } on WindowsLoginEnded {
+      try {
+        token = await auth.acquireTokenInteractive();
+      } on WindowsSignInCancelled {
+        return;
+      } on WindowsSignInError catch (e) {
+        throw e.message;
+      }
+    }
+    await _startSession(token);
+  }
+
   /// Called by the API client on a 401. Concurrent callers share one renewal.
   Future<bool> renew() {
     return _renewing ??= () async {
       try {
-        final result = await (await _client()).acquireTokenSilent(scopes: [AppConfig.apiScope]);
-        await _startSession(result.accessToken);
+        await _startSession(await _silentToken());
         return true;
       } catch (e) {
         // No network: keep the login; the failed call shows "could not reach
@@ -132,9 +165,13 @@ class AuthService extends ChangeNotifier {
     } catch (_) {
       // Server session expires on its own; local sign-out must still happen.
     }
-    try {
-      await (await _client()).signOut();
-    } on MsalException catch (_) {}
+    if (_windows) {
+      await WindowsAuth.instance.signOut();
+    } else {
+      try {
+        await (await _client()).signOut();
+      } on MsalException catch (_) {}
+    }
     // Logout forgets the fingerprint-unlock password too (next user may differ).
     await AppLock.instance.reset();
     await _clearLocal();

@@ -8,6 +8,8 @@ import '../../ui/files.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/perms.dart';
+import '../../ui/web_controls.dart' show FilterButton;
+import '../../ui/web_kit.dart' show AutoGrid;
 import '../../ui/widgets.dart';
 import 'department_work.dart';
 import 'machine_form.dart';
@@ -89,30 +91,37 @@ class PmDashboardTab extends StatelessWidget {
             SubPage(title: 'All Projects', body: AllProjectsView(due: due)));
         return ListView(padding: const EdgeInsets.only(bottom: 32), children: [
           const PageHeader('Projects Dashboard', subtitle: 'Every open project, nearest closing date first.'),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Column(children: [
-              StatTile(label: 'OPEN PROJECTS', value: live.length, onTap: () => openAll(null)),
-              const SizedBox(height: 8),
-              StatTile(label: 'CLOSING IN NEXT 30 DAYS', value: soon, color: hx('#b45309'), onTap: () => openAll('soon')),
-              const SizedBox(height: 8),
-              StatTile(label: 'CLOSING DATE PASSED', value: overdue, color: hx('#dc2626'), onTap: () => openAll('passed')),
-            ]),
-          ),
-          GroupTitle('Open projects (${live.length})'),
-          if (live.isEmpty) const MutedText('No open projects right now — new ones are started from All Projects › + Create Project.'),
-          for (final p in live)
-            RecordCard(
-              code: s(p['project_code']),
-              title: txt(p['name']),
-              subtitle: s(p['client_name']),
-              trailing: Pill.of(s(p['status']), projectLabels, projectHex),
-              meta: [
-                ('Project manager', txt(p['project_manager_name'])),
-                ('Closing date', '${fmtDate(p['target_handover_date'])}${late(p) ? ' · passed' : ''}'),
+          // Portal: grid auto-fit minmax(220px, 1fr).
+          AutoGrid(minWidth: (_) => 220, fit: true, children: [
+            StatTile(label: 'OPEN PROJECTS', value: live.length, onTap: () => openAll(null)),
+            StatTile(label: 'CLOSING IN NEXT 30 DAYS', value: soon, color: hx('#b45309'), onTap: () => openAll('soon')),
+            StatTile(label: 'CLOSING DATE PASSED', value: overdue, color: hx('#dc2626'), onTap: () => openAll('passed')),
+          ]),
+          const SizedBox(height: 16),
+          DetailSection('Open projects', children: [
+            WebTable<Json>(
+              rows: live,
+              emptyText: 'No open projects right now — new ones are started from All Projects › + Create Project.',
+              onRowTap: (p) => openProject(ctx, p).then((_) => reload()),
+              columns: [
+                WebColumn<Json>('Project ID', width: 130, link: true, cell: (p) => s(p['project_code'])),
+                WebColumn<Json>('Project', minWidth: 200, flex: 2, cell: (p) => s(p['name'])),
+                WebColumn<Json>('Customer', minWidth: 160, cell: (p) => s(p['client_name'])),
+                WebColumn<Json>('Status', width: 130, cell: (p) => Pill.of(s(p['status']), projectLabels, projectHex)),
+                WebColumn<Json>('Project manager', minWidth: 150, cell: (p) => s(p['project_manager_name'])),
+                WebColumn<Json>('Closing date ↑',
+                    width: 150,
+                    cell: (p) => s(p['target_handover_date']) == null
+                        ? null
+                        : Text.rich(TextSpan(style: const TextStyle(fontSize: 13, color: Brand.body), children: [
+                            TextSpan(text: fmtDate(p['target_handover_date'])),
+                            if (late(p))
+                              const TextSpan(text: ' · passed', style: TextStyle(color: Color(0xFFDC2626), fontWeight: FontWeight.w600)),
+                          ])),
+                ),
               ],
-              onTap: () => openProject(ctx, p).then((_) => reload()),
             ),
+          ]),
         ]);
       },
     );
@@ -162,13 +171,19 @@ class _AllProjectsViewState extends State<AllProjectsView> {
   String _search = '';
   late String? _due = widget.due;
 
+  /// Service Requests per machine id; null = not loaded (no Service Requests access) and SRs show "—".
+  Map<int, int>? _srCount;
+
   bool get _canCurrent => Perm.can('projects', 'all_projects', 'view');
+  // Warranty dates follow the same feature tick as the machine page's Warranty & AMC block.
+  bool get _seeWarranty => Perm.canFeature('projects', 'all_projects', 'warranty', 'view');
   final _vis = PmVis('projects:all_projects');
 
   @override
   void initState() {
     super.initState();
     _load();
+    _loadSrCounts();
     Api.get('/projects/meta').then((m) {
       if (mounted) setState(() => _canCreate = b(obj(m)?['can_create']));
     }).catchError((Object _) {});
@@ -196,6 +211,40 @@ class _AllProjectsViewState extends State<AllProjectsView> {
         });
       }
     }
+  }
+
+  /// The SRs column (portal ProjectListView): the list returns at most 1000 per call, so page through.
+  Future<void> _loadSrCounts() async {
+    try {
+      final counts = <int, int>{};
+      for (var skip = 0; skip < 50000; skip += 1000) {
+        final page = ApiPage.from(await Api.get('/erp/service-requests', query: {'limit': 1000, 'skip': skip})).rows;
+        for (final sr in page) {
+          final pid = i(sr['project_id']);
+          if (pid != null) counts[pid] = (counts[pid] ?? 0) + 1;
+        }
+        if (page.length < 1000) break;
+      }
+      if (mounted) setState(() => _srCount = counts);
+    } catch (_) {
+      // No Service Requests access: the SRs line shows "—" (same as the portal).
+      if (mounted) setState(() => _srCount = null);
+    }
+  }
+
+  Future<void> _reloadAll() => Future.wait([_load(), _loadSrCounts()]);
+
+  /// Machines linked to each project (a project with Units can have several), serial A→Z.
+  Map<int, List<Json>> get _machinesByProject {
+    final map = <int, List<Json>>{};
+    for (final m in _machines) {
+      final pid = i(m['pm_project_id']);
+      if (pid != null) (map[pid] ??= []).add(m);
+    }
+    for (final l in map.values) {
+      l.sort((a, c) => compareCode(txt(a['serial_number']), txt(c['serial_number'])));
+    }
+    return map;
   }
 
   List<(bool, String, Json)> get _allRows {
@@ -251,159 +300,206 @@ class _AllProjectsViewState extends State<AllProjectsView> {
     final isAll = _stage == null && !_activeScope;
 
     final header = <Widget>[
-      PageHeader('All Projects', subtitle: 'Project Management', actions: [
-        if (canExport || canImport)
-          PopupMenuButton<String>(
-            tooltip: 'Export / Import',
-            onSelected: (_) => runAction(context, () => Files.openInPortal('/dashboard/projects/all')),
-            itemBuilder: (_) => [
-              if (canExport) const PopupMenuItem(value: 'export', child: Text('Export (opens the portal)')),
-              if (canImport) const PopupMenuItem(value: 'import', child: Text('Import (opens the portal)')),
-            ],
-          ),
+      PageHeader('All Projects', eyebrow: 'Project Management', actions: [
+        // Export / Import run on the portal (the app opens the All Projects page there).
+        if (canExport)
+          HeaderButton('Export', primary: false, onPressed: () => runAction(context, () => Files.openInPortal('/dashboard/projects/all'))),
+        if (canImport)
+          HeaderButton('Import', primary: false, onPressed: () => runAction(context, () => Files.openInPortal('/dashboard/projects/all'))),
+        if (_canCreate && _canCurrent)
+          HeaderButton('+ Create Project', onPressed: () async {
+            final created = await openNewProjectForm(context);
+            if (created == null || !context.mounted) return;
+            _load();
+            if (i(created['id']) != null) openProject(context, created);
+          }),
       ]),
-      if (_error != null) Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: ErrorBanner(ApiClient.describe(_error!))),
+      if (_error != null) Padding(padding: const EdgeInsets.only(bottom: 10), child: ErrorBanner(ApiClient.describe(_error!), onRetry: _reloadAll)),
       if (_due == 'soon' || _due == 'passed')
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Row(children: [
-            Expanded(
-                child: Text('Showing projects ${_due == 'soon' ? 'closing in the next 30 days' : 'whose closing date has passed'}.',
-                    style: const TextStyle(fontSize: 13, color: Color(0xFF475569)))),
-            TextButton(onPressed: () => setState(() => _due = null), child: const Text('Show all projects')),
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, children: [
+            Text('Showing projects ${_due == 'soon' ? 'closing in the next 30 days' : 'whose closing date has passed'}.',
+                style: const TextStyle(fontSize: 13, color: Color(0xFF475569))),
+            WebButton('Show all projects', kind: WebButtonKind.ghost, small: true, onPressed: () => setState(() => _due = null)),
           ]),
         ),
-      SizedBox(
-        height: 46,
-        child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4), children: [
-          CountChip('Projects', all.length, color: hx('#ea580c'), selected: isAll, onTap: () => setState(() {
+      Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: ChipWrap(children: [
+          CountChip('Projects', all.length, color: hx('#ea580c'), rightGap: 0, selected: isAll, onTap: () => setState(() {
                 _stage = null;
                 _activeScope = false;
               })),
-          CountChip('Active', active, color: hx('#ca8a04'), selected: _activeScope && _stage == null, onTap: () => setState(() {
+          CountChip('Active', active, color: hx('#ca8a04'), rightGap: 0, selected: _activeScope && _stage == null, onTap: () => setState(() {
                 final same = _activeScope && _stage == null;
                 _activeScope = !same;
                 _stage = null;
               })),
           CountChip('Dispatched', byStage['dispatched'] ?? 0,
-              color: hx(lifecycleHex['dispatched']!), selected: _stage == 'dispatched' && !_activeScope, onTap: () => _pickStage('dispatched')),
+              color: hx(lifecycleHex['dispatched']!), rightGap: 0, selected: _stage == 'dispatched' && !_activeScope, onTap: () => _pickStage('dispatched')),
           CountChip('Delivered', byStage['delivered'] ?? 0,
-              color: hx(lifecycleHex['delivered']!), selected: _stage == 'delivered' && !_activeScope, onTap: () => _pickStage('delivered')),
+              color: hx(lifecycleHex['delivered']!), rightGap: 0, selected: _stage == 'delivered' && !_activeScope, onTap: () => _pickStage('delivered')),
           CountChip('Closed', byStage['closed'] ?? 0,
-              color: hx(lifecycleHex['closed']!), selected: _stage == 'closed' && !_activeScope, onTap: () => _pickStage('closed')),
+              color: hx(lifecycleHex['closed']!), rightGap: 0, selected: _stage == 'closed' && !_activeScope, onTap: () => _pickStage('closed')),
           CountChip('Cancelled', byStage['cancelled'] ?? 0,
-              color: hx(lifecycleHex['cancelled']!), selected: _stage == 'cancelled' && !_activeScope, onTap: () => _pickStage('cancelled')),
+              color: hx(lifecycleHex['cancelled']!), rightGap: 0, selected: _stage == 'cancelled' && !_activeScope, onTap: () => _pickStage('cancelled')),
         ]),
       ),
-      if (!_loading)
-        _StageBars(
-          title: 'Projects by Stage',
-          rows: breakdown,
-          empty: 'No projects yet.',
-          isActive: (k) => _stage == k && !_activeScope,
-          onTap: (k) => _pickStage(k),
-        ),
-      if (!_loading)
-        _StageBars(
-          title: 'Active Projects Breakdown',
-          rows: breakdown.where((x) => !lifecycleInactive.contains(x.$1)).toList(),
-          empty: 'No active projects.',
-          isActive: (k) => _stage == k && _activeScope,
-          onTap: (k) => _pickStage(k, onlyActive: true),
-        ),
+      if (!_loading && _error == null)
+        // Portal: the two charts side by side (2-column grid).
+        AutoGrid(minWidth: (_) => 340, children: [
+          _StageBars(
+            title: 'Projects by Stage',
+            rows: breakdown,
+            empty: 'No projects yet.',
+            isActive: (k) => _stage == k && !_activeScope,
+            onTap: (k) => _pickStage(k),
+          ),
+          _StageBars(
+            title: 'Active Projects Breakdown',
+            rows: breakdown.where((x) => !lifecycleInactive.contains(x.$1)).toList(),
+            empty: 'No active projects.',
+            isActive: (k) => _stage == k && _activeScope,
+            onTap: (k) => _pickStage(k, onlyActive: true),
+          ),
+        ]),
       Padding(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-        child: SearchField(hint: 'Search project number, name, client, model or site…', onChanged: (v) => setState(() => _search = v.trim())),
-      ),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-        child: Row(children: [
-          if (_canCurrent)
-            Expanded(
-              child: AppSelect<String>(
-                label: 'All statuses',
-                value: _status,
-                options: [for (final e in projectLabels.entries) Option(e.key, e.value)],
-                onChanged: (o) => setState(() => _status = o?.value),
+        padding: const EdgeInsets.only(top: 4, bottom: 12),
+        child: Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          SearchField(
+              maxWidth: 300,
+              hint: 'Search project number, name, client, model or site…',
+              onChanged: (v) => setState(() => _search = v.trim())),
+          FilterButton(
+            active: (_status != null ? 1 : 0) + (_stage != null ? 1 : 0),
+            onClear: () => setState(() {
+              _status = null;
+              _stage = null;
+              _activeScope = false;
+            }),
+            builder: (ctx, setS) => [
+              if (_canCurrent)
+                AppSelect<String>(
+                  label: 'Status',
+                  hint: 'All statuses',
+                  value: _status,
+                  options: [for (final e in projectLabels.entries) Option(e.key, e.value)],
+                  onChanged: (o) {
+                    setState(() => _status = o?.value);
+                    setS(() {});
+                  },
+                ),
+              AppSelect<String>(
+                label: 'Stage',
+                hint: 'All stages',
+                value: _stage,
+                options: [for (final k in lifecycleOrder) Option(k, lifecycleLabels[k]!)],
+                onChanged: (o) {
+                  setState(() {
+                    if (o?.value != _stage) _activeScope = false;
+                    _stage = o?.value;
+                  });
+                  setS(() {});
+                },
               ),
-            ),
-          if (_canCurrent) const SizedBox(width: 8),
-          Expanded(
-            child: AppSelect<String>(
-              label: 'All stages',
-              value: _stage,
-              options: [for (final k in lifecycleOrder) Option(k, lifecycleLabels[k]!)],
-              onChanged: (o) => setState(() {
-                _stage = o?.value;
-                _activeScope = false;
-              }),
-            ),
+            ],
           ),
         ]),
       ),
-      if (!_loading) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 6), child: Text('${rows.length} shown', style: const TextStyle(fontSize: 12, color: Brand.muted))),
     ];
 
-    final body = RefreshIndicator(
-      onRefresh: _load,
-      child: ListView.builder(
-        padding: const EdgeInsets.only(bottom: 96),
-        itemCount: header.length + (_loading || rows.isEmpty ? 1 : rows.length),
-        itemBuilder: (ctx, k) {
-          if (k < header.length) return header[k];
-          if (_loading) return const LoadingView();
-          if (rows.isEmpty) {
-            return EmptyView(filtered || _due != null
-                ? 'No project matches this search or filter — clear it to see every project.'
-                : 'No projects yet — use + Create Project to start one.');
-          }
-          return _row(ctx, rows[k - header.length]);
-        },
+    final byProject = _machinesByProject;
+    return RefreshIndicator(
+      onRefresh: _reloadAll,
+      child: ListView(
+        padding: const EdgeInsets.only(bottom: 32),
+        children: [
+          ...header,
+          if (_loading)
+            const LoadingView()
+          else if (_error == null || all.isNotEmpty)
+            _table(context, rows, byProject,
+                empty: filtered || _due != null
+                    ? 'No project matches this search or filter — clear it to see every project.'
+                    : 'No projects yet — use + Create Project to start one.'),
+        ],
       ),
-    );
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      body: body,
-      floatingActionButton: _canCreate && _canCurrent
-          ? CreateFab(
-              label: 'Create Project',
-              onPressed: () async {
-                final created = await openNewProjectForm(context);
-                if (created == null || !context.mounted) return;
-                _load();
-                if (i(created['id']) != null) openProject(context, created);
-              })
-          : null,
     );
   }
 
-  Widget _row(BuildContext context, (bool, String, Json) r) {
-    final x = r.$3;
-    bool col(String k) => _vis.showColumn('all_projects', k);
-    if (r.$1) {
-      return RecordCard(
-        code: s(x['project_code']),
-        title: txt(x['name']),
-        subtitle: col('client') ? s(x['client_name']) : null,
-        trailing: StagePills(stage: s(x['lifecycle_stage']), label: s(x['lifecycle_stage_label']), status: s(x['status'])),
-        meta: [
-          if (col('project_manager')) ('Project manager', txt(x['project_manager_name'])),
-          if (col('closing_dispatch')) ('Closing / Dispatch', s(x['target_handover_date']) == null ? '—' : fmtDate(x['target_handover_date'])),
-        ],
-        onTap: () => openProject(context, x).then((_) => _load()),
-      );
+  /// Distinct non-empty values, comma-joined (a project with several Units shows each).
+  static String _joined(Iterable<Object?> vals) {
+    final out = <String>{};
+    for (final v in vals) {
+      final t = v?.toString().trim() ?? '';
+      if (t.isNotEmpty) out.add(t);
     }
-    final st = s(x['lifecycle_stage']) ?? 'planned';
-    return RecordCard(
-      code: s(x['serial_number']),
-      title: s(x['model_name']) ?? '—',
-      subtitle: col('client') ? s(x['client_company']) : null,
-      trailing: Pill(s(x['lifecycle_stage_label']) ?? lifecycleLabels[st] ?? '—', hx(lifecycleHex[st] ?? '#64748b')),
-      meta: [
-        if (col('site')) ('Site', txt(x['site_name'])),
-        if (col('closing_dispatch')) ('Closing / Dispatch', s(x['delivery_date']) == null ? '—' : fmtDate(x['delivery_date'])),
+    return out.isEmpty ? '—' : out.join(', ');
+  }
+
+  static String _warranty(Json? m) => m == null || s(m['warranty_start_date']) == null || s(m['warranty_end_date']) == null
+      ? 'No'
+      : '${fmtDate(m['warranty_start_date'])} → ${fmtDate(m['warranty_end_date'])}';
+
+  static String _dateOr(Object? v) => s(v) == null ? '—' : fmtDate(v);
+
+  /// The portal All Projects table (2026-11-23): 14 columns, each hideable per
+  /// role (Role › Visibility); Warranty also by the Warranty & AMC feature tick.
+  /// A project row sums its linked machines; an unlinked machine is its own row.
+  Widget _table(BuildContext context, List<(bool, String, Json)> rows, Map<int, List<Json>> byProject, {required String empty}) {
+    bool col(String k) => _vis.showColumn('all_projects', k);
+    final seeWarranty = _seeWarranty && col('warranty');
+    final srCount = _srCount;
+    List<Json> ms((bool, String, Json) r) => r.$1 ? (byProject[i(r.$3['id'])] ?? const <Json>[]) : [r.$3];
+    Json? m0((bool, String, Json) r) => ms(r).firstOrNull;
+    String? dispatch((bool, String, Json) r) {
+      if (!r.$1) return s(r.$3['delivery_date']) == null ? null : fmtDate(r.$3['delivery_date']);
+      final d = (ms(r).map((m) => s(m['delivery_date'])).whereType<String>().toList()..sort()).firstOrNull;
+      if (d != null) return fmtDate(d);
+      return s(r.$3['target_handover_date']) != null ? 'Target ${fmtDate(r.$3['target_handover_date'])}' : null;
+    }
+
+    return WebTable<(bool, String, Json)>(
+      rows: rows,
+      emptyText: empty,
+      onRowTap: (r) => r.$1
+          ? openProject(context, r.$3).then((_) => _reloadAll())
+          : openScreen(context, MachineScreen(machineId: i(r.$3['id'])!, title: s(r.$3['serial_number']))),
+      columns: [
+        WebColumn('Project No.', width: 120, link: true, cell: (r) => r.$1 ? s(r.$3['project_code']) : s(r.$3['serial_number'])),
+        if (col('serial')) WebColumn('Serial No.', minWidth: 120, cell: (r) => _joined(ms(r).map((m) => m['serial_number']))),
+        WebColumn('Project / Model', minWidth: 180, flex: 2, cell: (r) => r.$1 ? s(r.$3['name']) : s(r.$3['model_name'])),
+        if (col('machine_type')) WebColumn('Machine Type', cell: (r) => _joined(ms(r).map((m) => m['machine_type']))),
+        if (col('application_type')) WebColumn('Application Type', cell: (r) => _joined(ms(r).map((m) => m['application_type']))),
+        if (col('client'))
+          WebColumn('Client',
+              minWidth: 150, cell: (r) => r.$1 ? (s(r.$3['client_name']) ?? s(m0(r)?['client_company'])) : s(r.$3['client_company'])),
+        if (col('site')) WebColumn('Site', cell: (r) => _joined(ms(r).map((m) => m['site_name']))),
+        if (col('year_mfg')) WebColumn('Year of Mfg.', width: 100, cell: (r) => _joined(ms(r).map((m) => m['year_of_manufacture']))),
+        if (col('closing_dispatch')) WebColumn('Dispatch Date', width: 140, cell: dispatch),
+        if (col('commissioning')) WebColumn('Commissioning Date', width: 150, cell: (r) => _dateOr(m0(r)?['commissioning_date'])),
+        if (col('status'))
+          WebColumn('Status',
+              width: 120,
+              cell: (r) {
+                final m = m0(r);
+                if (m != null) return s(m['status']) == null ? null : humanize(m['status']);
+                return r.$1 ? (projectLabels[s(r.$3['status'])] ?? humanize(r.$3['status'])) : null;
+              }),
+        WebColumn('Stage', width: 150, cell: (r) {
+          final x = r.$3;
+          if (r.$1) return StagePills(stage: s(x['lifecycle_stage']), label: s(x['lifecycle_stage_label']), status: s(x['status']));
+          final st = s(x['lifecycle_stage']) ?? 'planned';
+          return Pill(s(x['lifecycle_stage_label']) ?? lifecycleLabels[st] ?? '—', hx(lifecycleHex[st] ?? '#64748b'));
+        }),
+        if (col('srs'))
+          WebColumn('SRs',
+              width: 70,
+              numeric: true,
+              cell: (r) => srCount == null ? null : '${ms(r).fold<int>(0, (n, m) => n + (srCount[i(m['id'])] ?? 0))}'),
+        if (seeWarranty) WebColumn('Warranty', width: 190, cell: (r) => _warranty(m0(r))),
       ],
-      onTap: () => openScreen(context, MachineScreen(machineId: i(x['id'])!, title: s(x['serial_number']))),
     );
   }
 }
@@ -462,35 +558,37 @@ class DepartmentBoardTab extends StatelessWidget {
       builder: (ctx, board, reload) {
         final depts = rowsOf(board['departments']);
         final rows = rowsOf(board['rows']);
+        // Portal: a matrix — one row per live project, one column per department.
         return ListView(padding: const EdgeInsets.only(bottom: 32), children: [
           const PageHeader('Department Board',
               subtitle: 'Every live project against every department — red border means overdue, amber means at risk.'),
-          if (rows.isEmpty) const MutedText('No live projects.'),
-          for (final r in rows)
-            Builder(builder: (_) {
-              final p = obj(r['project']) ?? {};
-              final cells = obj(r['cells']) ?? {};
-              return DetailSection(
-                '${p['project_code']}',
-                action: Pill.of(s(p['status']), projectLabels, projectHex),
-                children: [
-                  InkWell(
+          WebTable<Json>(
+            rows: rows,
+            emptyText: 'No live projects.',
+            columns: [
+              WebColumn<Json>('Project', width: 220, cell: (r) {
+                final p = obj(r['project']) ?? {};
+                return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                  WebTap(
                     onTap: () => openProject(ctx, p).then((_) => reload()),
-                    child: Text(txt(p['name']), style: TextStyle(fontSize: 13, color: hx('#2563eb'))),
+                    builder: (_, _) => Text(txt(p['project_code']),
+                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF2563EB))),
                   ),
-                  const SizedBox(height: 6),
-                  for (final d in depts)
-                    InfoLine(
-                      txt(d['name']),
-                      rowsOf(cells['${d['id']}']).isEmpty
-                          ? const Text('—', style: TextStyle(color: Brand.muted))
-                          : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                              for (final c in rowsOf(cells['${d['id']}'])) _cell(ctx, c),
-                            ]),
-                    ),
-                ],
-              );
-            }),
+                  Text(txt(p['name']), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5)),
+                  const SizedBox(height: 4),
+                  Pill.of(s(p['status']), projectLabels, projectHex),
+                ]);
+              }),
+              for (final d in depts)
+                WebColumn<Json>(txt(d['name']), minWidth: 190, cell: (r) {
+                  final list = rowsOf((obj(r['cells']) ?? {})['${d['id']}']);
+                  if (list.isEmpty) return null;
+                  return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+                    for (final c in list) _cell(ctx, c),
+                  ]);
+                }),
+            ],
+          ),
         ]);
       },
     );

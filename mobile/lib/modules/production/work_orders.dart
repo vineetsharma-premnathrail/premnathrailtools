@@ -6,6 +6,7 @@ import '../../ui/app_frame.dart';
 import '../../ui/files.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
+import '../../ui/web_controls.dart' show FilterButton;
 import '../../ui/widgets.dart';
 import 'prod_common.dart';
 import 'rrv.dart';
@@ -65,73 +66,90 @@ class _WorkOrdersTabState extends State<WorkOrdersTab> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      floatingActionButton: ProdPerm.can('work_orders', 'create')
-          ? CreateFab(
-              label: 'New Work Order',
-              onPressed: () async {
+    Future<void> open(Json r, VoidCallback reload) async {
+      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => WorkOrderDetail(id: idOf(r['id'])!)));
+      reload();
+    }
+
+    return ApiListView(
+      key: _list,
+      searchHint: 'Search by WO number or product…',
+      emptyText: 'No work orders match this view — change the filters, or use “+ New Work Order” to raise one from an active BOM.',
+      load: (page, search) => Api.list('/production/work-orders', query: {
+        'status': _status,
+        'priority': _priority,
+        if (_overdue) 'overdue': true,
+        'search': search,
+      }),
+      header: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          PageHeader('Work Orders', eyebrow: 'Production Module', actions: [
+            FilterButton(
+              active: countSet([_priority, _overdue]),
+              onClear: () {
+                setState(() {
+                  _priority = '';
+                  _overdue = false;
+                });
+                _reload();
+              },
+              builder: (ctx, setS) => [
+                filterSelect('Priority', 'All priorities', _priority,
+                    [for (final e in priorityLabels.entries) Option(e.key, e.value)], (v) {
+                  setS(() => setState(() => _priority = v));
+                  _reload();
+                }),
+                CheckField(
+                  label: 'Overdue only',
+                  value: _overdue,
+                  onChanged: (v) {
+                    setS(() => setState(() => _overdue = v));
+                    _reload();
+                  },
+                ),
+              ],
+            ),
+            if (ProdPerm.can('work_orders', 'create'))
+              HeaderButton('+ New Work Order', onPressed: () async {
                 final id = await openNewWorkOrder(context);
                 if (id != null) _reload();
-              })
-          : null,
-      body: ApiListView(
-        key: _list,
-        searchHint: 'Search by WO number or product…',
-        emptyText: 'No work orders match this view — change the filters, or use “+ New Work Order” to raise one from an active BOM.',
-        load: (page, search) => Api.list('/production/work-orders', query: {
-          'status': _status,
-          'priority': _priority,
-          if (_overdue) 'overdue': true,
-          'search': search,
-        }),
-        header: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            ChipRow([
-              for (final (k, l) in _statusTabs)
-                CountChip(l, null, selected: _status == k, onTap: () {
-                  setState(() => _status = k);
-                  _reload();
-                }),
-            ]),
-            ChipRow([
-              CountChip('All priorities', null, selected: _priority.isEmpty, onTap: () {
-                setState(() => _priority = '');
-                _reload();
               }),
-              for (final e in priorityLabels.entries)
-                CountChip(e.value, null, selected: _priority == e.key, color: priorityHex[e.key], onTap: () {
-                  setState(() => _priority = _priority == e.key ? '' : e.key);
-                  _reload();
-                }),
-              CountChip('Overdue only', null, selected: _overdue, color: cRed, onTap: () {
-                setState(() => _overdue = !_overdue);
-                _reload();
-              }),
-            ]),
-            const SizedBox(height: 6),
-          ],
-        ),
-        itemBuilder: (ctx, r, reload) => RecordCard(
-          code: txt(r['wo_number']),
-          title: '${txt(r['product_code'])} — ${txt(r['product_name'])}',
-          trailing: woStatusPill(r['status']),
-          meta: [
-            if (_vis.column('work_orders', 'project')) ('Machine / Project', txt(r['project_label'])),
-            if (_vis.column('work_orders', 'qty'))
-              ('Qty', '${fq(r['quantity_completed'])} / ${fq(r['quantity_planned'])} ${r['product_uom'] ?? ''}'.trim()),
-            if (_vis.column('work_orders', 'progress')) ('Progress', '${fq(r['progress_percent'])}%'),
-            if (_vis.column('work_orders', 'priority')) ('Priority', priorityLabel(r['priority'])),
-            if (_vis.column('work_orders', 'planned_end'))
-              ('Planned End', '${fmtDate(r['planned_end_date'])}${r['is_overdue'] == true ? ' · overdue' : ''}'),
-          ],
-          onTap: () async {
-            await Navigator.of(ctx).push(MaterialPageRoute(builder: (_) => WorkOrderDetail(id: idOf(r['id'])!)));
-            reload();
-          },
-        ),
+          ]),
+          tabPills(_statusTabs, _status, (k) {
+            setState(() => _status = k);
+            _reload();
+          }),
+        ],
       ),
+      // Portal table: WO Number, Product, Machine / Project, Qty, Progress, Priority, Planned End, Status.
+      columns: [
+        WebColumn<Json>('WO Number', cell: (r) => txt(r['wo_number']), width: 140, link: true, sortKey: 'wo_number'),
+        WebColumn<Json>('Product', cell: (r) => '${txt(r['product_code'])} — ${txt(r['product_name'])}', minWidth: 200, flex: 2),
+        if (_vis.column('work_orders', 'project')) WebColumn<Json>('Machine / Project', cell: (r) => r['project_label'], minWidth: 150),
+        if (_vis.column('work_orders', 'qty'))
+          WebColumn<Json>('Qty', cell: (r) => '${fq(r['quantity_completed'])} / ${fq(r['quantity_planned'])} ${r['product_uom'] ?? ''}'.trim()),
+        if (_vis.column('work_orders', 'progress'))
+          WebColumn<Json>('Progress',
+              cell: (r) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Bar(n(r['progress_percent'])),
+                    const SizedBox(height: 2),
+                    Text('${fq(r['progress_percent'])}%', style: const TextStyle(fontSize: 11, color: Brand.muted)),
+                  ]),
+              width: 130),
+        if (_vis.column('work_orders', 'priority'))
+          WebColumn<Json>('Priority', cell: (r) => Pill(priorityLabel(r['priority']), priorityHex[normPriority(r['priority'])]!), width: 110),
+        if (_vis.column('work_orders', 'planned_end'))
+          WebColumn<Json>('Planned End',
+              cell: (r) => Text('${fmtDate(r['planned_end_date'])}${r['is_overdue'] == true ? ' · overdue' : ''}',
+                  style: TextStyle(
+                      fontSize: 13,
+                      color: r['is_overdue'] == true ? cRed : Brand.body,
+                      fontWeight: r['is_overdue'] == true ? FontWeight.w600 : FontWeight.w400)),
+              minWidth: 130),
+        WebColumn<Json>('Status', cell: (r) => woStatusPill(r['status']), width: 130),
+      ],
+      onRowTap: (r, reload) => open(r, reload),
     );
   }
 }

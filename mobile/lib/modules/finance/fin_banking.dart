@@ -6,6 +6,8 @@ import '../../ui/app_frame.dart';
 import '../../ui/files.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
+import '../../ui/web_controls.dart' show FilterButton;
+import '../../ui/web_kit.dart' show AutoGrid;
 import '../../ui/widgets.dart';
 import 'fin_common.dart';
 import 'fin_journals.dart';
@@ -18,16 +20,16 @@ class FinBankingPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => FinTabbedPage(
-        title: 'Bank & Cash',
-        subtitle: 'Bank and cash balances straight from the ledger, the bank/cash book, bank reconciliation and the cash forecast.',
-        tabs: [
-          FinSubTab('Accounts', (_) => const _Accounts(), permTab: 'bank_book'),
-          FinSubTab('Bank / Cash Book', (_) => const _Book(), permTab: 'bank_book'),
-          FinSubTab('Reconciliation (BRS)', (_) => const _Recons(), permTab: 'reconciliation'),
-          FinSubTab('Liquidity Forecast', (_) => const _Liquidity(), permTab: 'liquidity'),
-          FinSubTab('Guarantees & EMD', (_) => const _Guarantees(), permTab: 'guarantees'),
-        ],
-      );
+    title: 'Bank & Cash',
+    subtitle: 'Bank and cash balances straight from the ledger, the bank/cash book, bank reconciliation and the cash forecast.',
+    tabs: [
+      FinSubTab('Accounts', (_) => const _Accounts(), permTab: 'bank_book'),
+      FinSubTab('Bank / Cash Book', (_) => const _Book(), permTab: 'bank_book'),
+      FinSubTab('Reconciliation (BRS)', (_) => const _Recons(), permTab: 'reconciliation'),
+      FinSubTab('Liquidity Forecast', (_) => const _Liquidity(), permTab: 'liquidity'),
+      FinSubTab('Guarantees & EMD', (_) => const _Guarantees(), permTab: 'guarantees'),
+    ],
+  );
 }
 
 const _kindLabels = {'bank': 'Bank', 'cash': 'Cash'};
@@ -52,39 +54,55 @@ class _AccountsState extends State<_Accounts> {
 
   @override
   Widget build(BuildContext context) => ApiLoader<List<Json>>(
-        load: _accounts,
-        builder: (ctx, accounts, _) {
-          double total(String k) => accounts.where((a) => a['account_kind'] == k).fold(0.0, (s, a) => s + toD(a['book_balance']));
-          final shown = _kind == null ? accounts : accounts.where((a) => a['account_kind'] == _kind).toList();
-          return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
-            const InfoBanner(
-                "Balances are the book balance — each account's GL ledger, i.e. what our books say. The bank's own figure can "
-                'differ until cheques clear; the Reconciliation (BRS) tab explains that difference. Accounts are added under Finance → Masters.'),
-            if (accounts.isNotEmpty)
-              StatGrid([
-                StatCard('Total at Bank', inr(total('bank')), active: _kind == 'bank', onTap: () => setState(() => _kind = _kind == 'bank' ? null : 'bank')),
-                StatCard('Total Cash in Hand', inr(total('cash')), active: _kind == 'cash', onTap: () => setState(() => _kind = _kind == 'cash' ? null : 'cash')),
-                StatCard('Total Liquid Funds', inr(total('bank') + total('cash')), onTap: () => setState(() => _kind = null)),
-              ]),
-            if (accounts.isEmpty) const EmptyView('No active bank or cash accounts. Add one under Finance → Masters → Bank & Cash.'),
-            for (final a in shown)
-              RecordCard(
-                title: '${a['bank_name']}',
-                subtitle: a['account_kind'] == 'bank'
-                    ? '${a['account_no'] ?? 'No account number'}${a['ifsc_code'] != null ? ' · ${a['ifsc_code']}' : ''}${a['branch_name'] != null ? ' · ${a['branch_name']}' : ''}'
-                    : null,
-                trailing: FinStatusPill(a['account_kind'], labels: _kindLabels, colors: _kindHex),
-                meta: [
-                  ('Book balance', drcr(a['book_balance'])),
-                  ('Ledger', a['gl_account_code'] != null ? '${a['gl_account_code']}' : 'No GL ledger linked'),
-                ],
-                onTap: a['gl_account_id'] == null
-                    ? null
-                    : () => openScreen(ctx, SubPage(title: 'Open ${a['account_kind'] == 'cash' ? 'cash' : 'bank'} book', body: _Book(initial: a))),
-              ),
-          ]);
-        },
+    load: _accounts,
+    builder: (ctx, accounts, _) {
+      double total(String k) => accounts.where((a) => a['account_kind'] == k).fold(0.0, (s, a) => s + toD(a['book_balance']));
+      final shown = _kind == null ? accounts : accounts.where((a) => a['account_kind'] == _kind).toList();
+      return ListView(
+        padding: const EdgeInsets.only(bottom: 24),
+        children: [
+          const InfoBanner(
+            "Balances are the book balance — each account's GL ledger, i.e. what our books say. The bank's own figure can "
+            'differ until cheques clear; the Reconciliation (BRS) tab explains that difference. Accounts are added under Finance → Masters.',
+          ),
+          if (accounts.isNotEmpty)
+            StatGrid([
+              StatCard('Total at Bank', inr(total('bank')), active: _kind == 'bank', onTap: () => setState(() => _kind = _kind == 'bank' ? null : 'bank')),
+              StatCard('Total Cash in Hand', inr(total('cash')), active: _kind == 'cash', onTap: () => setState(() => _kind = _kind == 'cash' ? null : 'cash')),
+              StatCard('Total Liquid Funds', inr(total('bank') + total('cash')), onTap: () => setState(() => _kind = null)),
+            ]),
+          if (accounts.isEmpty) const EmptyView('No active bank or cash accounts. Add one under Finance → Masters → Bank & Cash.'),
+          // Portal: account cards side by side (260-340 wide), wrapping.
+          AutoGrid(
+            minWidth: (_) => 260,
+            children: [
+              for (final a in shown)
+                RecordCard(
+                  title: '${a['bank_name']}',
+                  subtitle: a['account_kind'] == 'bank'
+                      ? '${a['account_no'] ?? 'No account number'}${a['ifsc_code'] != null ? ' · ${a['ifsc_code']}' : ''}${a['branch_name'] != null ? ' · ${a['branch_name']}' : ''}'
+                      : null,
+                  trailing: FinStatusPill(a['account_kind'], labels: _kindLabels, colors: _kindHex),
+                  meta: [
+                    ('Book balance', drcr(a['book_balance'])),
+                    ('Ledger', a['gl_account_code'] != null ? '${a['gl_account_code']}' : 'No GL ledger linked'),
+                  ],
+                  onTap: a['gl_account_id'] == null
+                      ? null
+                      : () => openScreen(
+                          ctx,
+                          SubPage(
+                            title: 'Open ${a['account_kind'] == 'cash' ? 'cash' : 'bank'} book',
+                            body: _Book(initial: a),
+                          ),
+                        ),
+                ),
+            ],
+          ),
+        ],
       );
+    },
+  );
 }
 
 // ── Book ─────────────────────────────────────────────────────────────────────
@@ -111,48 +129,62 @@ class _BookState extends State<_Book> {
 
   @override
   Widget build(BuildContext context) {
-    return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
-      InfoBanner(
+    return ListView(
+      padding: const EdgeInsets.only(bottom: 24),
+      children: [
+        InfoBanner(
           'The bank/cash book is the account\'s ledger: receipts on the Dr side, payments on the Cr side, with a running balance.'
-          "${_acct?['account_kind'] == 'cash' ? " Cash can never go negative — you cannot pay out cash you don't hold, so a payment that would take the cash balance below zero is refused; record the receipt or withdrawal first." : ''}"),
-      padded(AppSelect<int>(
-        label: 'Bank / Cash Account',
-        value: toInt(_acct?['id']),
-        valueLabel: _acct == null ? null : '${_kindLabels[_acct!['account_kind']]} · ${_acctLabel(_acct!)}',
-        loadOptions: (q) async {
-          final rows = await _accounts();
-          return [
-            for (final a in rows)
-              if (q.isEmpty || _acctLabel(a).toLowerCase().contains(q.toLowerCase()))
-                Option(toInt(a['id'])!, '${_kindLabels[a['account_kind']]} · ${_acctLabel(a)}'),
-          ];
-        },
-        onChanged: (o) async {
-          if (o == null) return setState(() => _acct = null);
-          final rows = await _accounts();
-          setState(() {
-            _acct = rows.firstWhere((a) => toInt(a['id']) == o.value, orElse: () => {'id': o.value});
-            _tick++;
-          });
-        },
-      )),
-      DateRangeRow(from: _from, to: _to, onChanged: (f, t) => setState(() {
+          "${_acct?['account_kind'] == 'cash' ? " Cash can never go negative — you cannot pay out cash you don't hold, so a payment that would take the cash balance below zero is refused; record the receipt or withdrawal first." : ''}",
+        ),
+        padded(
+          AppSelect<int>(
+            label: 'Bank / Cash Account',
+            value: toInt(_acct?['id']),
+            valueLabel: _acct == null ? null : '${_kindLabels[_acct!['account_kind']]} · ${_acctLabel(_acct!)}',
+            loadOptions: (q) async {
+              final rows = await _accounts();
+              return [
+                for (final a in rows)
+                  if (q.isEmpty || _acctLabel(a).toLowerCase().contains(q.toLowerCase()))
+                    Option(toInt(a['id'])!, '${_kindLabels[a['account_kind']]} · ${_acctLabel(a)}'),
+              ];
+            },
+            onChanged: (o) async {
+              if (o == null) return setState(() => _acct = null);
+              final rows = await _accounts();
+              setState(() {
+                _acct = rows.firstWhere((a) => toInt(a['id']) == o.value, orElse: () => {'id': o.value});
+                _tick++;
+              });
+            },
+          ),
+        ),
+        DateRangeRow(
+          from: _from,
+          to: _to,
+          onChanged: (f, t) => setState(() {
             _from = f;
             _to = t;
             _tick++;
-          })),
-      if (_acct == null)
-        const EmptyView('Pick a bank or cash account to see its book.')
-      else if (_acct!['gl_account_id'] == null)
-        padded(ErrorBanner('${_acct!['bank_name']} has no GL ledger linked, so it has no book. Link one under Finance → Masters → Bank Accounts.'))
-      else
-        ApiLoader<Json>(
-          key: ValueKey('bk$_tick'),
-          load: () async => asJson(await Api.get('/accounts/reports/gl-ledger',
-              query: {'gl_account_id': _acct!['gl_account_id'], 'from_date': dateOrNull(_from), 'to_date': dateOrNull(_to)})),
-          builder: (ctx, d, _) => FinLedgerStatementView(data: d, emptyText: 'No receipts or payments in this range.'),
+          }),
         ),
-    ]);
+        if (_acct == null)
+          const EmptyView('Pick a bank or cash account to see its book.')
+        else if (_acct!['gl_account_id'] == null)
+          padded(ErrorBanner('${_acct!['bank_name']} has no GL ledger linked, so it has no book. Link one under Finance → Masters → Bank Accounts.'))
+        else
+          ApiLoader<Json>(
+            key: ValueKey('bk$_tick'),
+            load: () async => asJson(
+              await Api.get(
+                '/accounts/reports/gl-ledger',
+                query: {'gl_account_id': _acct!['gl_account_id'], 'from_date': dateOrNull(_from), 'to_date': dateOrNull(_to)},
+              ),
+            ),
+            builder: (ctx, d, _) => FinLedgerStatementView(data: d, emptyText: 'No receipts or payments in this range.'),
+          ),
+      ],
+    );
   }
 }
 
@@ -178,7 +210,7 @@ class _ReconsState extends State<_Recons> {
     try {
       banks = (await _accounts()).where((a) => a['account_kind'] == 'bank').toList();
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) showMessage(context, 'Could not open the reconciliation form', 'The bank accounts did not load. ${ApiClient.describe(e)}', danger: true);
       return;
     }
     int? bankId;
@@ -201,18 +233,20 @@ class _ReconsState extends State<_Recons> {
         ),
         DateField(label: 'Statement date', required: true, value: date, onChanged: (d) => setS(() => date = d ?? date)),
         AppTextField(
-            label: 'Statement closing balance (₹)',
-            required: true,
-            controller: bal,
-            hint: 'As per bank',
-            keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true)),
+          label: 'Statement closing balance (₹)',
+          required: true,
+          controller: bal,
+          hint: 'As per bank',
+          keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
+        ),
       ],
       onSave: () async {
         if (bankId == null) throw 'Pick the bank account whose statement you are reconciling.';
         final v = double.tryParse(bal.text.trim());
         if (v == null) throw 'Enter the closing balance shown on the bank statement for the statement date.';
-        recon = asJson(await Api.post('/accounts/bank-reconciliations',
-            data: {'bank_account_id': bankId, 'statement_date': apiDate(date), 'statement_balance': v}));
+        recon = asJson(
+          await Api.post('/accounts/bank-reconciliations', data: {'bank_account_id': bankId, 'statement_date': apiDate(date), 'statement_balance': v}),
+        );
       },
     );
     if (ok && recon != null && mounted) {
@@ -224,39 +258,40 @@ class _ReconsState extends State<_Recons> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      floatingActionButton: finCan('reconciliation', 'create') ? CreateFab(label: 'Start reconciliation', onPressed: _start) : null,
-      body: ApiListView(
+    return finListWithBar(
+      actions: [if (finCan('reconciliation', 'create')) HeaderButton('+ Start reconciliation', onPressed: _start)],
+      child: ApiListView(
         key: _list,
         load: (p, s) async => ApiPage(asRows(await Api.get('/accounts/bank-reconciliations'))),
         header: const InfoBanner(
-            "A Bank Reconciliation Statement explains why our book balance differs from the bank statement: cheques we issued "
-            "that the bank hasn't paid yet (outstanding cheques) and deposits the bank hasn't credited yet (deposits in transit). Tick each "
-            'voucher that appears on the statement with its bank date. Bank charges, interest or direct credits seen on the statement but missing '
-            'from the books must first be entered as payment/receipt vouchers — then the difference becomes zero and the BRS can be completed.'),
-        emptyText: 'No reconciliation started yet.',
-        itemBuilder: (ctx, r, reload) => RecordCard(
-          title: '${r['bank_account_label']}',
-          subtitle: 'Statement as on ${fmtDate(r['statement_date'])}',
-          trailing: FinStatusPill(r['status'], labels: _reconLabels, colors: _reconHex),
-          meta: [
-            ('Book', inr(r['book_balance'])),
-            ('Statement', inr(r['statement_balance'])),
-            ('Difference', inr(r['difference'])),
-          ],
-          onTap: () async {
-            await openReconScreen(ctx, toInt(r['id'])!);
-            reload();
-          },
+          "A Bank Reconciliation Statement explains why our book balance differs from the bank statement: cheques we issued "
+          "that the bank hasn't paid yet (outstanding cheques) and deposits the bank hasn't credited yet (deposits in transit). Tick each "
+          'voucher that appears on the statement with its bank date. Bank charges, interest or direct credits seen on the statement but missing '
+          'from the books must first be entered as payment/receipt vouchers — then the difference becomes zero and the BRS can be completed.',
         ),
+        emptyText: 'No reconciliation started yet.',
+        columns: [
+          WebColumn<Json>('Bank Account', cell: (r) => r['bank_account_label'], minWidth: 200, flex: 2, link: true),
+          WebColumn<Json>('Statement Date', cell: (r) => dmy(r['statement_date']), width: 130),
+          WebColumn<Json>('Book (₹)', cell: (r) => amt(r['book_balance']), numeric: true, width: 130),
+          WebColumn<Json>('Statement (₹)', cell: (r) => amt(r['statement_balance']), numeric: true, width: 130),
+          WebColumn<Json>('Difference (₹)', cell: (r) => amt(r['difference']), numeric: true, width: 130),
+          WebColumn<Json>(
+            'Status',
+            cell: (r) => FinStatusPill(r['status'], labels: _reconLabels, colors: _reconHex),
+            width: 130,
+          ),
+        ],
+        onRowTap: (r, reload) async {
+          await openReconScreen(context, toInt(r['id'])!);
+          reload();
+        },
       ),
     );
   }
 }
 
-Future<void> openReconScreen(BuildContext context, int id) =>
-    Navigator.of(context).push(MaterialPageRoute(builder: (_) => _ReconScreen(id: id)));
+Future<void> openReconScreen(BuildContext context, int id) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => _ReconScreen(id: id)));
 
 class _ReconScreen extends StatefulWidget {
   const _ReconScreen({required this.id});
@@ -274,19 +309,20 @@ class _ReconScreenState extends State<_ReconScreen> {
 
   Future<(Json, List<Json>)> _load() async {
     final r = asJson(await Api.get('/accounts/bank-reconciliations/${widget.id}'));
-    final items = r['status'] == 'completed'
-        ? <Json>[]
-        : asRows(await Api.get('/accounts/bank-reconciliations/${widget.id}/unreconciled-payments'));
+    final items = r['status'] == 'completed' ? <Json>[] : asRows(await Api.get('/accounts/bank-reconciliations/${widget.id}/unreconciled-payments'));
     return (r, items);
   }
 
   Future<void> _match() async {
     setState(() => _busy = true);
     final ok = await runAction(
-        context,
-        () => Api.post('/accounts/bank-reconciliations/${widget.id}/reconcile-payments',
-            data: {'payment_transaction_ids': _selected.toList(), 'cleared_date': dateOrNull(_cleared)}),
-        success: 'Selected vouchers marked as cleared.');
+      context,
+      () => Api.post(
+        '/accounts/bank-reconciliations/${widget.id}/reconcile-payments',
+        data: {'payment_transaction_ids': _selected.toList(), 'cleared_date': dateOrNull(_cleared)},
+      ),
+      success: 'Selected vouchers marked as cleared.',
+    );
     if (mounted) {
       setState(() {
         _busy = false;
@@ -299,10 +335,12 @@ class _ReconScreenState extends State<_ReconScreen> {
   }
 
   Future<void> _complete() async {
-    final ok = await confirmDialog(context,
-        title: 'Complete this reconciliation?',
-        message: 'The BRS is locked as a record of this statement date. Vouchers ticked as cleared stay cleared.',
-        confirmLabel: 'Complete');
+    final ok = await confirmDialog(
+      context,
+      title: 'Complete this reconciliation?',
+      message: 'The BRS is locked as a record of this statement date. Vouchers ticked as cleared stay cleared.',
+      confirmLabel: 'Complete',
+    );
     if (!ok || !mounted) return;
     if (await runAction(context, () => Api.post('/accounts/bank-reconciliations/${widget.id}/complete'), success: 'Reconciliation completed.')) {
       setState(() => _tick++);
@@ -325,61 +363,76 @@ class _ReconScreenState extends State<_ReconScreen> {
           if (_selected.contains(toInt(p['id']))) selTotal += (p['direction'] == 'out' ? -1 : 1) * toD(p['amount']);
         }
         final actions = <Widget>[
-          if (open && canEdit && _selected.isNotEmpty)
-            actionBtn('Mark ${_selected.length} cleared', _busy ? null : _match, primary: true),
+          if (open && canEdit && _selected.isNotEmpty) actionBtn('Mark ${_selected.length} cleared', _busy ? null : _match, primary: true),
           if (open && canComplete) actionBtn('Complete Reconciliation', _busy || !balanced ? null : _complete, primary: _selected.isEmpty),
         ];
         return SubPage(
-          title: 'BRS — ${fmtDate(r['statement_date'])}',
-          bottom: actions.isEmpty ? null : ActionBar(actions),
-          body: ListView(padding: const EdgeInsets.only(top: 12, bottom: 24), children: [
-            DetailSection('${r['bank_account_label']} — statement as on ${fmtDate(r['statement_date'])}',
+          title: 'BRS — ${dmy(r['statement_date'])}',
+          actions: actions,
+          body: ListView(
+            padding: const EdgeInsets.only(bottom: 24),
+            children: [
+              DetailSection(
+                '${r['bank_account_label']} — statement as on ${dmy(r['statement_date'])}',
                 action: FinStatusPill(r['status'], labels: _reconLabels, colors: _reconHex),
                 children: [
                   if (r['status'] == 'completed' && r['completed_by_name'] != null)
-                    Text('Completed by ${r['completed_by_name']} on ${fmtDate(r['completed_at'])}',
-                        style: const TextStyle(fontSize: 12, color: Brand.muted)),
+                    Text('Completed by ${r['completed_by_name']} on ${dmy(r['completed_at'])}', style: const TextStyle(fontSize: 12, color: Brand.muted)),
                   AmountRow('Balance as per books', inr(r['book_balance'])),
                   AmountRow('Add: cheques issued, not yet paid by bank', '+ ${inr(r['outstanding_cheques'])}'),
                   AmountRow('Less: deposits not yet credited by bank', '− ${inr(r['deposits_in_transit'])}'),
                   AmountRow('Expected balance as per bank', inr(r['reconciled_balance']), bold: true),
                   AmountRow('Balance as per bank statement', inr(r['statement_balance'])),
-                  AmountRow('Difference ${balanced ? '(reconciled)' : '(must be 0 to complete)'}', inr(r['difference']),
-                      bold: true, color: balanced ? const Color(0xFF15803D) : const Color(0xFFB91C1C)),
-                ]),
-            if (finCanFeature('reconciliation', 'bank_statements', 'view'))
-              _StatementPanel(recon: r, onChanged: () => setState(() => _tick++)),
-            if (open) ...[
-              SectionTitle('Uncleared vouchers (${items.length})'),
-              if (items.isEmpty) padded(const Text('Every voucher on this account is cleared.', style: TextStyle(color: Brand.muted))),
-              for (final p in items)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                  child: Card(
-                    child: CheckboxListTile(
-                      value: _selected.contains(toInt(p['id'])),
-                      onChanged: canEdit
-                          ? (v) => setState(() => v == true ? _selected.add(toInt(p['id'])!) : _selected.remove(toInt(p['id'])))
-                          : null,
-                      title: Text('${p['payment_number']} · ${inr(p['amount'])}', style: const TextStyle(fontWeight: FontWeight.w600)),
-                      subtitle: Text([
-                        fmtDate(p['payment_date']),
-                        _dirLabels['${p['direction']}'] ?? '',
-                        '${p['party_name'] ?? p['narration'] ?? ''}',
-                        kModeLabels['${p['payment_mode']}'] ?? '${p['payment_mode'] ?? ''}',
-                        '${p['cheque_number'] ?? p['reference_no'] ?? ''}',
-                      ].where((x) => x.isNotEmpty).join(' · ')),
-                      secondary: Icon(p['direction'] == 'out' ? Icons.call_made_rounded : Icons.call_received_rounded,
-                          color: _dirHex['${p['direction']}']),
-                    ),
+                  AmountRow(
+                    'Difference ${balanced ? '(reconciled)' : '(must be 0 to complete)'}',
+                    inr(r['difference']),
+                    bold: true,
+                    color: balanced ? const Color(0xFF15803D) : const Color(0xFFB91C1C),
                   ),
+                ],
+              ),
+              if (finCanFeature('reconciliation', 'bank_statements', 'view')) _StatementPanel(recon: r, onChanged: () => setState(() => _tick++)),
+              if (open) ...[
+                SectionTitle('Uncleared vouchers (${items.length})'),
+                // Portal: a table with a tick column (tick = cleared on the statement).
+                WebTable<Json>(
+                  rows: items,
+                  emptyText: 'Every voucher on this account is cleared.',
+                  isSelected: (p) => _selected.contains(toInt(p['id'])),
+                  onRowTap: canEdit
+                      ? (p) => setState(() {
+                          final id = toInt(p['id'])!;
+                          _selected.contains(id) ? _selected.remove(id) : _selected.add(id);
+                        })
+                      : null,
+                  columns: [
+                    WebColumn<Json>(
+                      '',
+                      cell: (p) => IgnorePointer(
+                        child: CheckField(label: '', value: _selected.contains(toInt(p['id'])), enabled: canEdit, onChanged: (_) {}),
+                      ),
+                      width: 50,
+                      minWidth: 50,
+                    ),
+                    WebColumn<Json>('Date', cell: (p) => dmy(p['payment_date']), width: 110),
+                    WebColumn<Json>('Voucher No.', cell: (p) => p['payment_number'], width: 140),
+                    WebColumn<Json>(
+                      'Direction',
+                      cell: (p) => FinStatusPill(p['direction'], labels: _dirLabels, colors: _dirHex),
+                      width: 120,
+                    ),
+                    WebColumn<Json>('Party / Narration', cell: (p) => p['party_name'] ?? p['narration'], minWidth: 180, flex: 2),
+                    WebColumn<Json>('Mode', cell: (p) => kModeLabels['${p['payment_mode']}'] ?? p['payment_mode'], width: 110),
+                    WebColumn<Json>('Cheque / Ref No.', cell: (p) => p['cheque_number'] ?? p['reference_no'], width: 140),
+                    WebColumn<Json>('Amount (₹)', cell: (p) => amt(p['amount']), numeric: true, width: 130),
+                  ],
                 ),
-              if (canEdit && items.isNotEmpty)
-                padded(DateField(
-                    label: 'Bank (clearing) date — blank = statement date', value: _cleared, onChanged: (d) => setState(() => _cleared = d))),
-              if (_selected.isNotEmpty) padded(Text('Net of selected: ${inr(selTotal)}', style: const TextStyle(color: Brand.muted))),
+                if (canEdit && items.isNotEmpty)
+                  padded(DateField(label: 'Bank (clearing) date — blank = statement date', value: _cleared, onChanged: (d) => setState(() => _cleared = d))),
+                if (_selected.isNotEmpty) padded(Text('Net of selected: ${inr(selTotal)}', style: const TextStyle(color: Brand.muted))),
+              ],
             ],
-          ]),
+          ),
         );
       },
     );
@@ -426,8 +479,7 @@ class _StatementPanelState extends State<_StatementPanel> {
       title: 'Import bank statement',
       saveLabel: 'Import & auto-match',
       builder: (ctx, setS) => [
-        const Text("Upload the bank's CSV / XLSX — lines are auto-matched on UTR, cheque number and amount + date.",
-            style: TextStyle(color: Brand.muted)),
+        const Text("Upload the bank's CSV / XLSX — lines are auto-matched on UTR, cheque number and amount + date.", style: TextStyle(color: Brand.muted)),
         AppSelect<String>(
           label: 'Bank format',
           required: true,
@@ -438,30 +490,39 @@ class _StatementPanelState extends State<_StatementPanel> {
         ),
         if (formats.where((f) => f['value'] == format).isNotEmpty && '${formats.firstWhere((f) => f['value'] == format)['notes'] ?? ''}'.isNotEmpty)
           Text('${formats.firstWhere((f) => f['value'] == format)['notes']}', style: const TextStyle(fontSize: 12, color: Brand.muted)),
-        OutlinedButton.icon(
-          icon: const Icon(Icons.upload_file_rounded),
-          label: Text(file == null ? 'Statement file (CSV / XLSX)' : '${file!.file.filename}'),
-          onPressed: () async {
-            final f = await Files.pickFile(extensions: ['csv', 'xlsx', 'xls']);
-            if (f != null) setS(() => file = PickedProof(f, 'statement'));
-          },
+        const Caps('Statement file (CSV / XLSX) *'),
+        if (file != null) FileRow(name: '${file!.file.filename}', detail: 'Statement file', onRemove: () => setS(() => file = null)),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: WebButton(
+            file == null ? 'Choose file' : 'Choose another file',
+            icon: Icons.upload_file_rounded,
+            onPressed: () async {
+              final f = await Files.pickFile(extensions: ['csv', 'xlsx', 'xls']);
+              if (f != null) setS(() => file = PickedProof(f, 'statement'));
+            },
+          ),
         ),
         Text(
-            'Lines dated after ${fmtDate(widget.recon['statement_date'])} are refused; lines already imported from an earlier file are skipped.',
-            style: const TextStyle(fontSize: 12, color: Brand.muted)),
+          'Lines dated after ${dmy(widget.recon['statement_date'])} are refused; lines already imported from an earlier file are skipped.',
+          style: const TextStyle(fontSize: 12, color: Brand.muted),
+        ),
       ],
       onSave: () async {
         if (format == null) throw 'Pick the bank format of the file.';
         if (file == null) throw 'Pick the statement file (CSV / XLSX) to import.';
-        final res = asJson(await finUpload('/accounts/bank-statements', file!.file, fields: {
-          'bank_reconciliation_id': '${widget.recon['id']}',
-          'statement_format': format!,
-          'auto_match': 'true',
-        }));
+        final res = asJson(
+          await finUpload(
+            '/accounts/bank-statements',
+            file!.file,
+            fields: {'bank_reconciliation_id': '${widget.recon['id']}', 'statement_format': format!, 'auto_match': 'true'},
+          ),
+        );
         final st = asJson(res['statement']);
         final am = asJson(res['auto_match']);
         final warnings = [for (final w in (res['warnings'] is List ? res['warnings'] as List : const [])) '$w'];
-        note = 'Imported ${st['line_count'] ?? 0} line(s)'
+        note =
+            'Imported ${st['line_count'] ?? 0} line(s)'
             '${toInt(st['skipped_duplicates']) != null && toInt(st['skipped_duplicates'])! > 0 ? ', ${st['skipped_duplicates']} duplicate(s) skipped' : ''}'
             '${am.isNotEmpty ? '. Auto-matched: UTR ${am['utr']}, cheque ${am['cheque']}, amount + date ${am['amount_date']}; ${am['unmatched']} left to match' : ''}.'
             '${warnings.isNotEmpty ? ' ${warnings.join(' ')}' : ''}';
@@ -478,12 +539,14 @@ class _StatementPanelState extends State<_StatementPanel> {
     try {
       final m = asJson(await Api.post('/accounts/bank-statements/reconciliation/${widget.recon['id']}/auto-match'));
       if (mounted) {
-        showSnack(context,
-            'Auto-match: UTR ${m['utr']}, cheque ${m['cheque']}, amount + date ${m['amount_date']}; ${m['ambiguous']} ambiguous, ${m['unmatched']} unmatched.');
+        showSnack(
+          context,
+          'Auto-match: UTR ${m['utr']}, cheque ${m['cheque']}, amount + date ${m['amount_date']}; ${m['ambiguous']} ambiguous, ${m['unmatched']} unmatched.',
+        );
       }
       _changed();
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) showMessage(context, 'Auto-match failed', ApiClient.describe(e), danger: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -494,7 +557,7 @@ class _StatementPanelState extends State<_StatementPanel> {
     try {
       cands = asRows(await Api.get('/accounts/bank-statements/lines/${l['id']}/candidates'));
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) showMessage(context, 'Could not load the vouchers to match', ApiClient.describe(e), danger: true);
       return;
     }
     final picked = <int>{};
@@ -509,23 +572,36 @@ class _StatementPanelState extends State<_StatementPanel> {
         final total = cands.where((c) => picked.contains(toInt(c['payment_transaction_id']))).fold<double>(0, (s, c) => s + toD(c['amount']));
         return [
           Text(
-              'Value date ${fmtDate(l['value_date'])} · ${l['description'] ?? 'No description'}${l['reference'] != null ? ' · Ref ${l['reference']}' : ''}',
-              style: const TextStyle(color: Brand.muted)),
+            'Value date ${dmy(l['value_date'])} · ${l['description'] ?? 'No description'}${l['reference'] != null ? ' · Ref ${l['reference']}' : ''}',
+            style: const TextStyle(color: Brand.muted),
+          ),
           const Caps('Uncleared vouchers — tick the voucher(s) this line clears'),
           if (cands.isEmpty)
             const Text(
-                'No uncleared voucher in this direction is dated on or before the value date. Record the voucher under Finance → Payments, or Book this line.'),
+              'No uncleared voucher in this direction is dated on or before the value date. Record the voucher under Finance → Payments, or Book this line.',
+            ),
           for (final c in cands)
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              value: picked.contains(toInt(c['payment_transaction_id'])),
-              onChanged: (v) => setS(() => v == true
-                  ? picked.add(toInt(c['payment_transaction_id'])!)
-                  : picked.remove(toInt(c['payment_transaction_id']))),
-              title: Text('${c['payment_number']} · ${inr(c['amount'])}${c['exact_amount'] == true ? ' (exact)' : ''}'),
-              subtitle: Text([fmtDate(c['payment_date']), '${c['party_name'] ?? ''}', '${c['reference_no'] ?? c['cheque_number'] ?? ''}']
-                  .where((x) => x.isNotEmpty)
-                  .join(' · ')),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                CheckField(
+                  label: '${c['payment_number']} · ${inr(c['amount'])}${c['exact_amount'] == true ? ' (exact)' : ''}',
+                  value: picked.contains(toInt(c['payment_transaction_id'])),
+                  onChanged: (v) => setS(() => v ? picked.add(toInt(c['payment_transaction_id'])!) : picked.remove(toInt(c['payment_transaction_id']))),
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(left: 32, bottom: 4),
+                  child: Text(
+                    [
+                      dmy(c['payment_date']),
+                      '${c['party_name'] ?? ''}',
+                      '${c['reference_no'] ?? c['cheque_number'] ?? ''}',
+                    ].where((x) => x.isNotEmpty).join(' · '),
+                    style: const TextStyle(fontSize: 12, color: Brand.muted),
+                  ),
+                ),
+              ],
             ),
           AmountRow('Selected', inr(total), bold: true, color: (total - toD(l['amount'])).abs() < 0.005 ? null : Brand.danger),
         ];
@@ -557,8 +633,9 @@ class _StatementPanelState extends State<_StatementPanel> {
         final needsLedger = kind == 'other' || (kind == 'interest' && l['direction'] == 'out');
         return [
           InfoBanner(
-              'Posts ${l['direction'] == 'out' ? 'an expense payment voucher (Dr ledger / Cr bank)' : 'an other-receipt voucher (Dr bank / Cr ledger)'} dated '
-              '${fmtDate(l['value_date'])} and clears it against this line. The bank has already moved the money, so it posts without payment approval.'),
+            'Posts ${l['direction'] == 'out' ? 'an expense payment voucher (Dr ledger / Cr bank)' : 'an other-receipt voucher (Dr bank / Cr ledger)'} dated '
+            '${dmy(l['value_date'])} and clears it against this line. The bank has already moved the money, so it posts without payment approval.',
+          ),
           AppSelect<String>(
             label: 'What is it?',
             required: true,
@@ -572,9 +649,7 @@ class _StatementPanelState extends State<_StatementPanel> {
             required: needsLedger,
             value: gl,
             valueLabel: glLabel,
-            loadOptions: (q) async => (await FinLookups.ledgerOptions())
-                .where((o) => q.isEmpty || o.label.toLowerCase().contains(q.toLowerCase()))
-                .toList(),
+            loadOptions: (q) async => (await FinLookups.ledgerOptions()).where((o) => q.isEmpty || o.label.toLowerCase().contains(q.toLowerCase())).toList(),
             onChanged: (o) => setS(() {
               gl = o?.value;
               glLabel = o?.label;
@@ -585,9 +660,7 @@ class _StatementPanelState extends State<_StatementPanel> {
             label: 'Cost centre',
             value: cc,
             valueLabel: ccLabel,
-            loadOptions: (q) async => (await FinLookups.costCentres())
-                .where((o) => q.isEmpty || o.label.toLowerCase().contains(q.toLowerCase()))
-                .toList(),
+            loadOptions: (q) async => (await FinLookups.costCentres()).where((o) => q.isEmpty || o.label.toLowerCase().contains(q.toLowerCase())).toList(),
             onChanged: (o) => setS(() {
               cc = o?.value;
               ccLabel = o?.label;
@@ -601,12 +674,10 @@ class _StatementPanelState extends State<_StatementPanel> {
         final needsLedger = kind == 'other' || (kind == 'interest' && l['direction'] == 'out');
         if (kind == null) throw 'Pick what this line is.';
         if (needsLedger && gl == null) throw 'Pick the ledger to post this line to.';
-        await Api.post('/accounts/bank-statements/lines/${l['id']}/book', data: {
-          'kind': kind,
-          'gl_account_id': gl,
-          'cost_center_id': cc,
-          'narration': narration.text.trim().isEmpty ? null : narration.text.trim(),
-        });
+        await Api.post(
+          '/accounts/bank-statements/lines/${l['id']}/book',
+          data: {'kind': kind, 'gl_account_id': gl, 'cost_center_id': cc, 'narration': narration.text.trim().isEmpty ? null : narration.text.trim()},
+        );
       },
     );
     if (ok) _changed();
@@ -614,88 +685,116 @@ class _StatementPanelState extends State<_StatementPanel> {
 
   @override
   Widget build(BuildContext context) {
-    return ApiLoader<(Json, Json?)>(
+    return ApiLoader<(Json, Json?, String?)>(
       key: ValueKey('st$_tick'),
       load: () async {
         final d = asJson(await Api.get('/accounts/bank-statements/reconciliation/${widget.recon['id']}'));
         Json? meta;
+        String? metaError;
         try {
           meta = asJson(await Api.get('/accounts/bank-statements/formats'));
-        } catch (_) {}
-        return (d, meta);
+        } catch (e) {
+          metaError = 'The bank formats and booking types did not load, so Import and Book have no choices: ${ApiClient.describe(e)}';
+        }
+        return (d, meta, metaError);
       },
       builder: (ctx, x, _) {
-        final (d, meta) = x;
+        final (d, meta, metaError) = x;
         final counts = asJson(d['counts']);
         final lines = listOf(d['lines']);
         final kinds = listOf(meta?['book_kinds']);
-        return DetailSection('Bank statement', children: [
-          Wrap(spacing: 6, runSpacing: 6, children: [
-            for (final s in const ['unmatched', 'matched', 'booked'])
-              StatusBadge('${_lineLabels[s]}: ${counts[s] ?? 0}', color: _lineHex[s]),
-          ]),
-          const SizedBox(height: 8),
-          if (_open)
-            Wrap(spacing: 8, runSpacing: 8, children: [
-              if (_canCreate) actionBtn('Import statement', _busy ? null : () => _import(meta), primary: true),
-              if (_canEdit && (toInt(counts['unmatched']) ?? 0) > 0) actionBtn('Run Auto-match', _busy ? null : _auto),
-            ]),
-          for (final s in listOf(d['statements']))
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              dense: true,
-              leading: const Icon(Icons.description_outlined),
-              title: Text('${s['file_name'] ?? 'Statement'}'),
-              subtitle: Text(
-                  '${fmtDate(s['from_date'])} to ${fmtDate(s['to_date'])} · ${s['line_count']} line(s)${s['uploaded_by_name'] != null ? ' · ${s['uploaded_by_name']}' : ''}'),
-              trailing: _open && _canDelete
-                  ? IconButton(
-                      icon: const Icon(Icons.delete_outline_rounded, color: Brand.danger),
-                      onPressed: () async {
-                        final ok = await confirmDialog(context,
-                            title: 'Remove this statement?',
-                            message: 'Its lines are deleted. Nothing in the books changes. You can import the file again afterwards.',
-                            confirmLabel: 'Remove',
-                            danger: true);
+        return DetailSection(
+          'Bank statement',
+          children: [
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final s in const ['unmatched', 'matched', 'booked']) StatusBadge('${_lineLabels[s]}: ${counts[s] ?? 0}', color: _lineHex[s]),
+              ],
+            ),
+            const SizedBox(height: 8),
+            if (metaError != null) ...[ErrorBanner(metaError), const SizedBox(height: 8)],
+            if (_open)
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  if (_canCreate) actionBtn('Import statement', _busy ? null : () => _import(meta), primary: true),
+                  if (_canEdit && (toInt(counts['unmatched']) ?? 0) > 0) actionBtn('Run Auto-match', _busy ? null : _auto),
+                ],
+              ),
+            for (final s in listOf(d['statements']))
+              FileRow(
+                name: '${s['file_name'] ?? 'Statement'}',
+                detail:
+                    '${dmy(s['from_date'])} to ${dmy(s['to_date'])} · ${s['line_count']} line(s)${s['uploaded_by_name'] != null ? ' · ${s['uploaded_by_name']}' : ''}',
+                removeTooltip: 'Remove statement',
+                onRemove: _open && _canDelete
+                    ? () async {
+                        final ok = await confirmDialog(
+                          context,
+                          title: 'Remove this statement?',
+                          message: 'Its lines are deleted. Nothing in the books changes. You can import the file again afterwards.',
+                          confirmLabel: 'Remove',
+                          danger: true,
+                        );
                         if (ok && context.mounted) {
                           if (await runAction(context, () => Api.delete('/accounts/bank-statements/${s['id']}'))) _changed();
                         }
-                      })
-                  : null,
-            ),
-          for (final l in lines)
-            Container(
-              margin: const EdgeInsets.only(top: 8),
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(border: Border.all(color: Brand.border), borderRadius: BorderRadius.circular(10)),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Row(children: [
-                  Expanded(
-                      child: Text('${fmtDate(l['value_date'])} · ${l['direction'] == 'out' ? 'Debit' : 'Credit'} ${inr(l['amount'])}',
-                          style: const TextStyle(fontWeight: FontWeight.w600))),
-                  FinStatusPill(l['match_status'], labels: _lineLabels, colors: _lineHex),
-                ]),
-                if (l['description'] != null) Text('${l['description']}', style: const TextStyle(fontSize: 12.5)),
-                if (l['reference'] != null || l['cheque_number'] != null)
-                  Text('Ref ${l['reference'] ?? l['cheque_number']}', style: const TextStyle(fontSize: 12, color: Brand.muted)),
-                if (l['match_method'] != null)
-                  Text(_methodLabels['${l['match_method']}'] ?? '${l['match_method']}', style: const TextStyle(fontSize: 11, color: Brand.muted)),
-                if (listOf(l['matched_numbers']).isNotEmpty || (l['matched_numbers'] is List && (l['matched_numbers'] as List).isNotEmpty))
-                  Text('Cleared: ${(l['matched_numbers'] as List).join(', ')}', style: const TextStyle(fontSize: 12)),
-                if (_open)
-                  Wrap(spacing: 4, children: [
-                    if (l['match_status'] == 'unmatched' && _canEdit) TextButton(onPressed: () => _matchLine(l), child: const Text('Match')),
-                    if (l['match_status'] == 'unmatched' && _canBook) TextButton(onPressed: () => _bookLine(l, kinds), child: const Text('Book')),
-                    if (l['match_status'] != 'unmatched' && _canEdit)
-                      TextButton(
-                          onPressed: () async {
-                            if (await runAction(context, () => Api.post('/accounts/bank-statements/lines/${l['id']}/unmatch'))) _changed();
-                          },
-                          child: const Text('Unmatch', style: TextStyle(color: Brand.danger))),
-                  ]),
-              ]),
-            ),
-        ]);
+                      }
+                    : null,
+              ),
+            if (lines.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              WebTable<Json>(
+                rows: lines,
+                columns: [
+                  WebColumn<Json>('Value date', cell: (l) => dmy(l['value_date']), width: 110),
+                  WebColumn<Json>('Type', cell: (l) => l['direction'] == 'out' ? 'Debit' : 'Credit', width: 90),
+                  WebColumn<Json>('Description', cell: (l) => l['description'], minWidth: 180, flex: 2),
+                  WebColumn<Json>('Ref', cell: (l) => l['reference'] ?? l['cheque_number'], width: 130),
+                  WebColumn<Json>('Amount (₹)', cell: (l) => amt(l['amount']), numeric: true, width: 120),
+                  WebColumn<Json>(
+                    'Status',
+                    cell: (l) => FinStatusPill(l['match_status'], labels: _lineLabels, colors: _lineHex),
+                    width: 120,
+                  ),
+                  WebColumn<Json>(
+                    'Cleared by',
+                    cell: (l) => [
+                      if (l['match_method'] != null) _methodLabels['${l['match_method']}'] ?? '${l['match_method']}',
+                      if (l['matched_numbers'] is List && (l['matched_numbers'] as List).isNotEmpty) (l['matched_numbers'] as List).join(', '),
+                    ].join(' · '),
+                    minWidth: 150,
+                  ),
+                  if (_open && (_canEdit || _canBook))
+                    WebColumn<Json>(
+                      '',
+                      cell: (l) => Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: [
+                          if (l['match_status'] == 'unmatched' && _canEdit) WebButton('Match', small: true, onPressed: () => _matchLine(l)),
+                          if (l['match_status'] == 'unmatched' && _canBook) WebButton('Book', small: true, onPressed: () => _bookLine(l, kinds)),
+                          if (l['match_status'] != 'unmatched' && _canEdit)
+                            WebButton(
+                              'Unmatch',
+                              small: true,
+                              kind: WebButtonKind.danger,
+                              onPressed: () async {
+                                if (await runAction(context, () => Api.post('/accounts/bank-statements/lines/${l['id']}/unmatch'))) _changed();
+                              },
+                            ),
+                        ],
+                      ),
+                      width: 170,
+                    ),
+                ],
+              ),
+            ],
+          ],
+        );
       },
     );
   }
@@ -718,9 +817,12 @@ class _LiquidityState extends State<_Liquidity> {
 
   Future<void> _item({Json? edit}) async {
     List<Json> cats = [];
+    String? catsError;
     try {
       cats = asRows(await Api.get('/accounts/cash-position/categories'));
-    } catch (_) {}
+    } catch (e) {
+      catsError = 'The category list did not load, so Category has no choices: ${ApiClient.describe(e)} Close this form and open it again.';
+    }
     String direction = '${edit?['direction'] ?? 'outflow'}';
     String category = '${edit?['category'] ?? 'salaries'}';
     final desc = TextEditingController(text: '${edit?['description'] ?? ''}');
@@ -735,6 +837,7 @@ class _LiquidityState extends State<_Liquidity> {
       saveLabel: edit != null ? 'Save' : 'Add',
       builder: (ctx, setS) => [
         const Text('Feeds the liquidity forecast only — nothing is posted.', style: TextStyle(color: Brand.muted)),
+        if (catsError != null) ErrorBanner(catsError),
         const Caps('Flow'),
         AppSelect<String>(
           label: 'In / Out',
@@ -793,130 +896,168 @@ class _LiquidityState extends State<_Liquidity> {
     final canCreate = finCan('liquidity', 'create');
     final canEdit = finCan('liquidity', 'edit');
     final canDelete = finCan('liquidity', 'delete');
-    return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
-      const InfoBanner(
+    return ListView(
+      padding: const EdgeInsets.only(bottom: 24),
+      children: [
+        const InfoBanner(
           'Cash today plus what the books say will come in (customer invoices by due date) and go out (vendor bills, approved payment runs), '
-          'and the planned items below, week by week. A negative projected balance is a funding gap to plan for.'),
-      padded(AppSelect<int>(
-        label: 'Horizon',
-        value: _weeks,
-        clearable: false,
-        options: const [Option(4, '4 weeks'), Option(8, '8 weeks'), Option(13, '13 weeks'), Option(26, '26 weeks')],
-        onChanged: (o) => setState(() {
-          _weeks = o?.value ?? 13;
-          _tick++;
-        }),
-      )),
-      ApiLoader<Json>(
-        key: ValueKey('cp$_tick'),
-        load: () async => asJson(await Api.get('/accounts/cash-position', query: {'weeks': _weeks})),
-        builder: (ctx, cp, _) {
-          final cols = listOf(cp['columns']);
-          final weeks = listOf(cp['weeks']);
-          final rows = listOf(cp['rows']);
-          String label(String key) {
-            if (key == 'overdue') return 'Overdue';
-            for (final w in weeks) {
-              if (w['key'] == key) return '${w['label']}';
+          'and the planned items below, week by week. A negative projected balance is a funding gap to plan for.',
+        ),
+        padded(
+          AppSelect<int>(
+            label: 'Horizon',
+            value: _weeks,
+            clearable: false,
+            options: const [Option(4, '4 weeks'), Option(8, '8 weeks'), Option(13, '13 weeks'), Option(26, '26 weeks')],
+            onChanged: (o) => setState(() {
+              _weeks = o?.value ?? 13;
+              _tick++;
+            }),
+          ),
+        ),
+        ApiLoader<Json>(
+          key: ValueKey('cp$_tick'),
+          load: () async => asJson(await Api.get('/accounts/cash-position', query: {'weeks': _weeks})),
+          builder: (ctx, cp, _) {
+            final cols = listOf(cp['columns']);
+            final weeks = listOf(cp['weeks']);
+            final rows = listOf(cp['rows']);
+            String label(String key) {
+              if (key == 'overdue') return 'Overdue';
+              for (final w in weeks) {
+                if (w['key'] == key) return '${w['label']}';
+              }
+              return key;
             }
-            return key;
-          }
 
-          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            StatGrid([
-              StatCard('Bank & Cash Today', inr(cp['opening_balance'])),
-              StatCard('Projected after ${cp['horizon_weeks']} weeks', inr(cols.isEmpty ? null : cols.last['closing_balance'])),
-              StatCard('Lowest Projected Balance', inr(cp['lowest_balance']), tone: toD(cp['lowest_balance']) < 0 ? _red : null),
-            ]),
-            const SectionTitle('Week by week'),
-            for (final c in cols)
-              RecordCard(
-                title: label('${c['key']}'),
-                meta: [
-                  ('Inflows', inr(c['inflows'])),
-                  ('Outflows', inr(c['outflows'])),
-                  ('Net', inr(c['net'])),
-                  ('Closing', inr(c['closing_balance'])),
-                ],
-                trailing: toD(c['closing_balance']) < 0 ? const StatusBadge('Gap', color: _red) : null,
-                onTap: () {
-                  final items = listOf(cp['items']).where((i) => i['bucket'] == c['key']).toList();
-                  openScreen(
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                StatGrid([
+                  StatCard('Bank & Cash Today', inr(cp['opening_balance'])),
+                  StatCard('Projected after ${cp['horizon_weeks']} weeks', inr(cols.isEmpty ? null : cols.last['closing_balance'])),
+                  StatCard('Lowest Projected Balance', inr(cp['lowest_balance']), tone: toD(cp['lowest_balance']) < 0 ? _red : null),
+                ]),
+                const SectionTitle('Week by week'),
+                WebTable<Json>(
+                  rows: cols,
+                  emptyText: 'No weeks in the forecast.',
+                  rowEdge: (c) => toD(c['closing_balance']) < 0 ? _red : null,
+                  columns: [
+                    WebColumn<Json>('Week', cell: (c) => label('${c['key']}'), minWidth: 140, link: true),
+                    WebColumn<Json>('Inflows (₹)', cell: (c) => amt(c['inflows']), numeric: true, width: 130),
+                    WebColumn<Json>('Outflows (₹)', cell: (c) => amt(c['outflows']), numeric: true, width: 130),
+                    WebColumn<Json>('Net (₹)', cell: (c) => amt(c['net']), numeric: true, width: 130),
+                    WebColumn<Json>('Closing (₹)', cell: (c) => amt(c['closing_balance']), numeric: true, width: 130),
+                    WebColumn<Json>(
+                      '',
+                      cell: (c) => toD(c['closing_balance']) < 0 ? const StatusBadge('Gap', color: _red) : const SizedBox.shrink(),
+                      width: 80,
+                    ),
+                  ],
+                  onRowTap: (c) {
+                    final items = listOf(cp['items']).where((i) => i['bucket'] == c['key']).toList();
+                    openScreen(
                       ctx,
                       SubPage(
                         title: label('${c['key']}'),
-                        body: items.isEmpty
-                            ? const EmptyView('Nothing in this cell.')
-                            : ListView(padding: const EdgeInsets.only(top: 12), children: [
-                                for (final i in items)
-                                  RecordCard(
-                                    title: '${i['reference'] ?? i['category']}',
-                                    subtitle: '${i['party'] ?? ''}',
-                                    status: i['direction'] == 'in' ? 'Inflow' : 'Outflow',
-                                    meta: [('Expected', fmtDate(i['date'])), ('Amount', inr(i['amount'])), if (i['note'] != null) ('Note', '${i['note']}')],
-                                  ),
-                              ]),
-                      ));
-                },
-              ),
-            const SectionTitle('Cash flow by category'),
-            for (final r in rows)
-              RecordCard(
-                title: '${r['label']}',
-                status: r['direction'] == 'in' ? 'Inflow' : 'Outflow',
-                meta: [
-                  if (toD(r['overdue']) != 0) ('Overdue', inr(r['overdue'])),
-                  ('Later', inr(r['later'])),
-                  ('Not scheduled', inr(r['unscheduled'])),
-                  ('Total', inr(r['total'])),
-                ],
-              ),
-          ]);
-        },
-      ),
-      SectionTitle('Planned items',
-          action: canCreate ? TextButton(onPressed: () => _item(), child: const Text('+ Add planned item')) : null),
-      padded(const Text(
-          "Flows the books can't predict: salaries, GST / TDS / PF deposits, loan EMIs, capex, planned loans. They only feed the forecast.",
-          style: TextStyle(fontSize: 12, color: Brand.muted))),
-      ApiLoader<List<Json>>(
-        key: ValueKey('pi$_tick'),
-        load: () async => asRows(await Api.get('/accounts/cash-position/items')),
-        builder: (ctx, items, _) => Column(children: [
-          if (items.isEmpty) const EmptyView('No planned items yet.'),
-          for (final i in items)
-            RecordCard(
-              title: '${i['description']}',
-              subtitle: '${i['category_label'] ?? i['category']}',
-              status: i['direction'] == 'inflow' ? 'In' : 'Out',
-              meta: [
-                ('From', fmtDate(i['expected_date'])),
-                ('Repeat', '${_repeatLabels['${i['recurrence']}'] ?? i['recurrence']}${i['end_date'] != null ? ' until ${fmtDate(i['end_date'])}' : ''}'),
-                ('Amount', inr(i['amount'])),
+                        body: ListView(
+                          padding: const EdgeInsets.only(bottom: 24),
+                          children: [
+                            WebTable<Json>(
+                              rows: items,
+                              emptyText: 'Nothing in this cell.',
+                              columns: [
+                                WebColumn<Json>('Expected', cell: (i) => dmy(i['date']), width: 110),
+                                WebColumn<Json>('Document', cell: (i) => i['reference'] ?? i['category'], minWidth: 150),
+                                WebColumn<Json>('Party', cell: (i) => i['party'], minWidth: 150),
+                                WebColumn<Json>('Flow', cell: (i) => i['direction'] == 'in' ? 'Inflow' : 'Outflow', width: 100),
+                                WebColumn<Json>('Note', cell: (i) => i['note'], minWidth: 150),
+                                WebColumn<Json>('Amount (₹)', cell: (i) => amt(i['amount']), numeric: true, width: 130),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                const SectionTitle('Cash flow by category'),
+                WebTable<Json>(
+                  rows: rows,
+                  emptyText: 'No cash flows in this horizon.',
+                  columns: [
+                    WebColumn<Json>('Cash flow', cell: (r) => r['label'], minWidth: 200, flex: 2),
+                    WebColumn<Json>('Flow', cell: (r) => r['direction'] == 'in' ? 'Inflow' : 'Outflow', width: 100),
+                    WebColumn<Json>('Overdue (₹)', cell: (r) => toD(r['overdue']) != 0 ? amt(r['overdue']) : '—', numeric: true, width: 120),
+                    WebColumn<Json>('Later (₹)', cell: (r) => amt(r['later']), numeric: true, width: 120),
+                    WebColumn<Json>('Not scheduled (₹)', cell: (r) => amt(r['unscheduled']), numeric: true, width: 140),
+                    WebColumn<Json>('Total (₹)', cell: (r) => amt(r['total']), numeric: true, width: 130),
+                  ],
+                ),
               ],
-              trailing: canEdit || canDelete
-                  ? PopupMenuButton<String>(
-                      onSelected: (v) async {
-                        if (v == 'edit') return _item(edit: i);
-                        final ok = await confirmDialog(context,
-                            title: 'Delete this planned item?',
-                            message: "It drops out of the cash forecast. Nothing was ever posted, so the books don't change.",
-                            confirmLabel: 'Delete',
-                            danger: true);
-                        if (ok && context.mounted) {
-                          if (await runAction(context, () => Api.delete('/accounts/cash-position/items/${i['id']}'))) setState(() => _tick++);
-                        }
-                      },
-                      itemBuilder: (_) => [
-                        if (canEdit) const PopupMenuItem(value: 'edit', child: Text('Edit')),
-                        if (canDelete) const PopupMenuItem(value: 'delete', child: Text('Delete')),
-                      ],
-                    )
-                  : null,
-            ),
-        ]),
-      ),
-    ]);
+            );
+          },
+        ),
+        SectionTitle('Planned items', action: canCreate ? HeaderButton('+ Add planned item', onPressed: () => _item()) : null),
+        padded(
+          const Text(
+            "Flows the books can't predict: salaries, GST / TDS / PF deposits, loan EMIs, capex, planned loans. They only feed the forecast.",
+            style: TextStyle(fontSize: 12, color: Brand.muted),
+          ),
+        ),
+        ApiLoader<List<Json>>(
+          key: ValueKey('pi$_tick'),
+          load: () async => asRows(await Api.get('/accounts/cash-position/items')),
+          builder: (ctx, items, _) => WebTable<Json>(
+            rows: items,
+            emptyText: 'No planned items yet.',
+            columns: [
+              WebColumn<Json>('Description', cell: (i) => i['description'], minWidth: 180, flex: 2),
+              WebColumn<Json>('Category', cell: (i) => i['category_label'] ?? i['category'], minWidth: 140),
+              WebColumn<Json>('In / Out', cell: (i) => i['direction'] == 'inflow' ? 'In' : 'Out', width: 90),
+              WebColumn<Json>('From', cell: (i) => dmy(i['expected_date']), width: 110),
+              WebColumn<Json>(
+                'Repeat',
+                cell: (i) => '${_repeatLabels['${i['recurrence']}'] ?? i['recurrence']}${i['end_date'] != null ? ' until ${dmy(i['end_date'])}' : ''}',
+                minWidth: 140,
+              ),
+              WebColumn<Json>('Amount (₹)', cell: (i) => amt(i['amount']), numeric: true, width: 130),
+              if (canEdit || canDelete)
+                WebColumn<Json>(
+                  '',
+                  cell: (i) => Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      if (canEdit) WebButton('Edit', small: true, onPressed: () => _item(edit: i)),
+                      if (canDelete)
+                        WebButton(
+                          'Delete',
+                          small: true,
+                          kind: WebButtonKind.danger,
+                          onPressed: () async {
+                            final ok = await confirmDialog(
+                              context,
+                              title: 'Delete this planned item?',
+                              message: "It drops out of the cash forecast. Nothing was ever posted, so the books don't change.",
+                              confirmLabel: 'Delete',
+                              danger: true,
+                            );
+                            if (ok && context.mounted) {
+                              if (await runAction(context, () => Api.delete('/accounts/cash-position/items/${i['id']}'))) setState(() => _tick++);
+                            }
+                          },
+                        ),
+                    ],
+                  ),
+                  width: 160,
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
   }
 }
 
@@ -925,19 +1066,39 @@ const _red = Color(0xFFDC2626);
 // ── Guarantees & EMD ─────────────────────────────────────────────────────────
 
 const _bgStatusLabels = {
-  'draft': 'Draft', 'submitted': 'Awaiting approval', 'approved': 'Approved — apply to bank', 'active': 'Active', 'released': 'Released',
-  'invoked': 'Invoked', 'cancelled': 'Cancelled',
+  'draft': 'Draft',
+  'submitted': 'Awaiting approval',
+  'approved': 'Approved — apply to bank',
+  'active': 'Active',
+  'released': 'Released',
+  'invoked': 'Invoked',
+  'cancelled': 'Cancelled',
 };
 const _bgStatusHex = {
-  'draft': Color(0xFF64748B), 'submitted': Color(0xFFF59E0B), 'approved': Color(0xFF8B5CF6), 'active': Color(0xFF16A34A),
-  'released': Color(0xFF2563EB), 'invoked': Color(0xFFDC2626), 'cancelled': Color(0xFF94A3B8),
+  'draft': Color(0xFF64748B),
+  'submitted': Color(0xFFF59E0B),
+  'approved': Color(0xFF8B5CF6),
+  'active': Color(0xFF16A34A),
+  'released': Color(0xFF2563EB),
+  'invoked': Color(0xFFDC2626),
+  'cancelled': Color(0xFF94A3B8),
 };
 const _marginLabels = {'none': '—', 'placed': 'Placed', 'released': 'Released', 'consumed': 'Consumed'};
 const _formLabels = {'bank_guarantee': 'Bank guarantee', 'lc': 'Letter of credit', 'deposit': 'Cash deposit (DD / NEFT / FDR)'};
 const _eventLabels = {
-  'created': 'Recorded', 'submitted': 'Sent for approval', 'approved': 'Approved', 'rejected': 'Rejected', 'issued': 'Issued by bank',
-  'extended': 'Extended', 'margin_placed': 'Margin placed', 'margin_released': 'Margin released', 'commission': 'Commission',
-  'released': 'Released', 'invoked': 'Invoked', 'cancelled': 'Cancelled', 'document': 'Document',
+  'created': 'Recorded',
+  'submitted': 'Sent for approval',
+  'approved': 'Approved',
+  'rejected': 'Rejected',
+  'issued': 'Issued by bank',
+  'extended': 'Extended',
+  'margin_placed': 'Margin placed',
+  'margin_released': 'Margin released',
+  'commission': 'Commission',
+  'released': 'Released',
+  'invoked': 'Invoked',
+  'cancelled': 'Cancelled',
+  'document': 'Document',
 };
 
 class _Guarantees extends StatefulWidget {
@@ -957,13 +1118,17 @@ class _GuaranteesState extends State<_Guarantees> {
   Future<void> _new() async {
     List<Json> types = [];
     List<Json> banks = [];
+    String? loadError;
+    String? tenderError;
     try {
       types = listOf(asJson(await Api.get('/accounts/bank-guarantees/meta'))['instrument_types']);
       banks = (await _accounts()).where((b) => b['account_kind'] == 'bank').toList();
-    } catch (_) {}
-    final f = <String, dynamic>{
-      'direction': 'issued', 'instrument_type': 'pbg', 'instrument_form': 'bank_guarantee', 'margin_percent': '10',
-    };
+    } catch (e) {
+      loadError =
+          'The instrument types or bank accounts did not load, so some lists below are empty: ${ApiClient.describe(e)} '
+          'Close this form and open it again.';
+    }
+    final f = <String, dynamic>{'direction': 'issued', 'instrument_type': 'pbg', 'instrument_form': 'bank_guarantee', 'margin_percent': '10'};
     final amount = TextEditingController();
     final margin = TextEditingController(text: '10');
     final counterparty = TextEditingController();
@@ -981,10 +1146,12 @@ class _GuaranteesState extends State<_Guarantees> {
         final issued = f['direction'] == 'issued';
         return [
           Text(
-              issued
-                  ? 'Issued by us — saved as a draft, then sent for Finance + Partner approval before you apply to the bank.'
-                  : 'Received by us from a supplier — recorded straight into the register.',
-              style: const TextStyle(color: Brand.muted)),
+            issued
+                ? 'Issued by us — saved as a draft, then sent for Finance + Director approval before you apply to the bank.'
+                : 'Received by us from a supplier — recorded straight into the register.',
+            style: const TextStyle(color: Brand.muted),
+          ),
+          if (loadError != null) ErrorBanner(loadError),
           const Caps('Instrument'),
           AppSelect<String>(
             label: 'Direction',
@@ -1028,18 +1195,25 @@ class _GuaranteesState extends State<_Guarantees> {
                   f['customer_label'] = o?.label;
                   f['tender_id'] = null;
                   tenders = [];
+                  tenderError = null;
                 });
                 if (o != null) {
                   try {
                     final rows = asRows(await Api.get('/crm/tenders', query: {'org_id': o.value}));
-                    setS(() => tenders = [
-                          for (final t in rows)
-                            Option(toInt(t['id'])!,
-                                [t['tender_number'], t['tender_name']].where((x) => x != null).join(' — ').isEmpty
-                                    ? '${t['universal_id']}'
-                                    : [t['tender_number'], t['tender_name']].where((x) => x != null).join(' — ')),
-                        ]);
-                  } catch (_) {}
+                    setS(
+                      () => tenders = [
+                        for (final t in rows)
+                          Option(
+                            toInt(t['id'])!,
+                            [t['tender_number'], t['tender_name']].where((x) => x != null).join(' — ').isEmpty
+                                ? '${t['universal_id']}'
+                                : [t['tender_number'], t['tender_name']].where((x) => x != null).join(' — '),
+                          ),
+                      ],
+                    );
+                  } catch (e) {
+                    setS(() => tenderError = "This customer's tenders did not load, so Tender has no choices: ${ApiClient.describe(e)}");
+                  }
                 }
               },
             )
@@ -1055,9 +1229,10 @@ class _GuaranteesState extends State<_Guarantees> {
               }),
             ),
           AppTextField(
-              label: issued ? 'Beneficiary as on instrument' : 'Applicant as on instrument',
-              controller: counterparty,
-              hint: issued ? 'e.g. PCMM, Central Railway' : null),
+            label: issued ? 'Beneficiary as on instrument' : 'Applicant as on instrument',
+            controller: counterparty,
+            hint: issued ? 'e.g. PCMM, Central Railway' : null,
+          ),
           AppSelect<int>(
             label: issued ? 'Our bank account' : 'Our bank account (claims credited to)',
             value: f['bank_account_id'] as int?,
@@ -1067,12 +1242,8 @@ class _GuaranteesState extends State<_Guarantees> {
           if (!issued) AppTextField(label: 'Issuing bank (as printed)', controller: issuingBank),
           if (issued) ...[
             const Caps('Linked to'),
-            AppSelect<int>(
-              label: 'Tender',
-              value: f['tender_id'] as int?,
-              options: tenders,
-              onChanged: (o) => setS(() => f['tender_id'] = o?.value),
-            ),
+            if (tenderError != null) ErrorBanner(tenderError!),
+            AppSelect<int>(label: 'Tender', value: f['tender_id'] as int?, options: tenders, onChanged: (o) => setS(() => f['tender_id'] = o?.value)),
           ],
           const Caps('Dates'),
           if (!issued) ...[
@@ -1089,24 +1260,29 @@ class _GuaranteesState extends State<_Guarantees> {
         if (a <= 0) throw 'Enter the guarantee amount.';
         final issued = f['direction'] == 'issued';
         String? s(TextEditingController c) => c.text.trim().isEmpty ? null : c.text.trim();
-        saved = asJson(await Api.post('/accounts/bank-guarantees', data: {
-          'direction': f['direction'],
-          'instrument_type': f['instrument_type'],
-          'instrument_form': f['instrument_type'] == 'lc' ? 'lc' : f['instrument_form'],
-          'amount': a,
-          'margin_percent': issued && f['instrument_form'] != 'deposit' && margin.text.trim().isNotEmpty ? double.tryParse(margin.text) : null,
-          'bank_account_id': f['bank_account_id'],
-          'customer_id': issued ? f['customer_id'] : null,
-          'vendor_id': issued ? null : f['vendor_id'],
-          'tender_id': f['tender_id'],
-          'counterparty_name': s(counterparty),
-          'issuing_bank_name': s(issuingBank),
-          'instrument_number': s(instrumentNo),
-          'issue_date': dateOrNull(f['issue_date'] as DateTime?),
-          'expiry_date': dateOrNull(f['expiry_date'] as DateTime?),
-          'claim_expiry_date': dateOrNull(f['claim_expiry_date'] as DateTime?),
-          'purpose': s(purpose),
-        }));
+        saved = asJson(
+          await Api.post(
+            '/accounts/bank-guarantees',
+            data: {
+              'direction': f['direction'],
+              'instrument_type': f['instrument_type'],
+              'instrument_form': f['instrument_type'] == 'lc' ? 'lc' : f['instrument_form'],
+              'amount': a,
+              'margin_percent': issued && f['instrument_form'] != 'deposit' && margin.text.trim().isNotEmpty ? double.tryParse(margin.text) : null,
+              'bank_account_id': f['bank_account_id'],
+              'customer_id': issued ? f['customer_id'] : null,
+              'vendor_id': issued ? null : f['vendor_id'],
+              'tender_id': f['tender_id'],
+              'counterparty_name': s(counterparty),
+              'issuing_bank_name': s(issuingBank),
+              'instrument_number': s(instrumentNo),
+              'issue_date': dateOrNull(f['issue_date'] as DateTime?),
+              'expiry_date': dateOrNull(f['expiry_date'] as DateTime?),
+              'claim_expiry_date': dateOrNull(f['claim_expiry_date'] as DateTime?),
+              'purpose': s(purpose),
+            },
+          ),
+        );
       },
     );
     if (ok) {
@@ -1125,94 +1301,142 @@ class _GuaranteesState extends State<_Guarantees> {
       final d = toInt(r['days_to_expiry']);
       if (d != null && d >= 0 && d <= 30 && r['status'] == 'active') expiring++;
     }
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      floatingActionButton: finCan('guarantees', 'create') ? CreateFab(label: 'New Instrument', onPressed: _new) : null,
-      body: ApiListView(
+    final filters = (_direction == null ? 0 : 1) + (_openOnly ? 0 : 1);
+    return finListWithBar(
+      leading: [
+        FilterButton(
+          active: filters,
+          onClear: () => setState(() {
+            _direction = null;
+            _openOnly = true;
+            _list.currentState?.reload();
+          }),
+          builder: (ctx, setS) => [
+            AppSelect<String>(
+              label: 'Direction',
+              value: _direction,
+              options: const [Option('issued', 'Issued by us'), Option('received', 'Received by us')],
+              onChanged: (o) {
+                setState(() {
+                  _direction = o?.value;
+                  _list.currentState?.reload();
+                });
+                setS(() {});
+              },
+            ),
+            CheckField(
+              label: 'Open only',
+              value: _openOnly,
+              onChanged: (v) {
+                setState(() {
+                  _openOnly = v;
+                  _list.currentState?.reload();
+                });
+                setS(() {});
+              },
+            ),
+          ],
+        ),
+      ],
+      actions: [if (finCan('guarantees', 'create')) HeaderButton('+ New Instrument', onPressed: _new)],
+      child: ApiListView(
         key: _list,
         load: (p, s) async {
           final rows = asRows(await Api.get('/accounts/bank-guarantees', query: {'open_only': _openOnly, 'direction': _direction}));
           if (mounted) setState(() => _all = rows);
-          return ApiPage(rows.where((r) {
-            switch (_card) {
-              case 'issued_active':
-                return r['direction'] == 'issued' && r['status'] == 'active';
-              case 'margin':
-                return r['margin_status'] == 'placed';
-              case 'expiring':
-                final d = toInt(r['days_to_expiry']);
-                return d != null && d >= 0 && d <= 30 && r['status'] == 'active';
-            }
-            return true;
-          }).toList());
+          return ApiPage(
+            rows.where((r) {
+              switch (_card) {
+                case 'issued_active':
+                  return r['direction'] == 'issued' && r['status'] == 'active';
+                case 'margin':
+                  return r['margin_status'] == 'placed';
+                case 'expiring':
+                  final d = toInt(r['days_to_expiry']);
+                  return d != null && d >= 0 && d <= 30 && r['status'] == 'active';
+              }
+              return true;
+            }).toList(),
+          );
         },
-        header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const InfoBanner(
+        header: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const InfoBanner(
               'Register of bank guarantees, LCs, EMD and security deposits — issued to customers (PBG / ABG / EMD for Railway tenders and '
-              'orders) and received from suppliers. An issued instrument is approved by a Finance approver and then a Partner before you apply to the bank; '
+              'orders) and received from suppliers. An issued instrument is approved by a Finance approver and then a Director before you apply to the bank; '
               'margin money, commission, release and invocation are posted as vouchers. Reminders (bell + Teams) go out 30, 15, 7 and 1 day before expiry and '
-              'claim-period end.'),
-          StatGrid([
-            StatCard('Issued & Active', inr(issuedTotal),
-                active: _card == 'issued_active', onTap: () => setState(() => _card = _card == 'issued_active' ? null : 'issued_active')),
-            StatCard('Margin / Deposits Blocked', inr(margin),
-                active: _card == 'margin', onTap: () => setState(() => _card = _card == 'margin' ? null : 'margin')),
-            StatCard('Expiring ≤ 30 Days', '$expiring',
+              'claim-period end.',
+            ),
+            StatGrid([
+              StatCard(
+                'Issued & Active',
+                inr(issuedTotal),
+                active: _card == 'issued_active',
+                onTap: () => setState(() => _card = _card == 'issued_active' ? null : 'issued_active'),
+              ),
+              StatCard(
+                'Margin / Deposits Blocked',
+                inr(margin),
+                active: _card == 'margin',
+                onTap: () => setState(() => _card = _card == 'margin' ? null : 'margin'),
+              ),
+              StatCard(
+                'Expiring ≤ 30 Days',
+                '$expiring',
                 tone: expiring > 0 ? const Color(0xFFD97706) : null,
                 active: _card == 'expiring',
-                onTap: () => setState(() => _card = _card == 'expiring' ? null : 'expiring')),
-          ]),
-          padded(Row(children: [
-            Expanded(
-              child: AppSelect<String>(
-                label: 'Direction',
-                value: _direction,
-                options: const [Option('issued', 'Issued by us'), Option('received', 'Received by us')],
-                onChanged: (o) => setState(() {
-                  _direction = o?.value;
-                  _list.currentState?.reload();
-                }),
+                onTap: () => setState(() => _card = _card == 'expiring' ? null : 'expiring'),
               ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-                child: CheckField(
-                    label: 'Open only',
-                    value: _openOnly,
-                    onChanged: (v) => setState(() {
-                          _openOnly = v;
-                          _list.currentState?.reload();
-                        }))),
-          ])),
-        ]),
+            ]),
+          ],
+        ),
         emptyText: 'No instruments in this view.',
-        itemBuilder: (ctx, r, reload) {
-          final d = toInt(r['days_to_expiry']);
-          return RecordCard(
-            code: '${r['bg_number']} · ${r['direction'] == 'issued' ? 'Issued' : 'Received'}',
-            title: '${r['customer_name'] ?? r['vendor_name'] ?? r['counterparty_name'] ?? '—'}',
-            subtitle: '${r['instrument_type_label']}',
-            trailing: Padding(
-              padding: const EdgeInsets.only(left: 8),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+        columns: [
+          WebColumn<Json>('BG No.', cell: (r) => r['bg_number'], width: 140, link: true, sortKey: 'bg_number'),
+          WebColumn<Json>('Type', cell: (r) => '${r['instrument_type_label'] ?? ''} · ${r['direction'] == 'issued' ? 'Issued' : 'Received'}', minWidth: 150),
+          WebColumn<Json>('Beneficiary / Applicant', cell: (r) => r['customer_name'] ?? r['vendor_name'] ?? r['counterparty_name'], minWidth: 180, flex: 2),
+          WebColumn<Json>(
+            'Linked To',
+            cell: (r) => [r['sales_order_number'], r['tender_label'], r['purchase_order_number']].where((x) => x != null).join(' · '),
+            minWidth: 150,
+          ),
+          WebColumn<Json>(
+            'Bank / Instrument No.',
+            cell: (r) => '${r['bank_account_label'] ?? r['issuing_bank_name'] ?? '—'}${r['instrument_number'] != null ? ' · ${r['instrument_number']}' : ''}',
+            minWidth: 160,
+          ),
+          WebColumn<Json>('Amount (₹)', cell: (r) => amt(r['amount']), numeric: true, width: 130),
+          WebColumn<Json>(
+            'Expiry',
+            cell: (r) {
+              final d = toInt(r['days_to_expiry']);
+              return '${dmy(r['expiry_date'])}${d != null ? (d < 0 ? ' (${-d} d ago)' : ' ($d d left)') : ''}';
+            },
+            width: 160,
+          ),
+          WebColumn<Json>('Claim Until', cell: (r) => dmy(r['claim_expiry_date']), width: 110),
+          WebColumn<Json>(
+            'Margin',
+            cell: (r) => toD(r['margin_amount']) != 0 ? '${inr(r['margin_amount'])} · ${_marginLabels['${r['margin_status']}'] ?? ''}' : '—',
+            width: 160,
+          ),
+          WebColumn<Json>(
+            'Status',
+            cell: (r) => Wrap(
+              spacing: 4,
+              runSpacing: 4,
+              children: [
                 FinStatusPill(r['status'], labels: _bgStatusLabels, colors: _bgStatusHex),
                 if (r['status'] == 'submitted') ApprovalBadge(status: r['approval_status'] as String?, stage: r['approval_stage'] as String?),
-              ]),
+              ],
             ),
-            meta: [
-              ('Amount', inr(r['amount'])),
-              ('Expiry', '${fmtDate(r['expiry_date'])}${d != null ? (d < 0 ? ' (${-d} d ago)' : ' ($d d left)') : ''}'),
-              ('Claim until', fmtDate(r['claim_expiry_date'])),
-              ('Bank', '${r['bank_account_label'] ?? r['issuing_bank_name'] ?? '—'}${r['instrument_number'] != null ? ' · ${r['instrument_number']}' : ''}'),
-              if (toD(r['margin_amount']) != 0) ('Margin', '${inr(r['margin_amount'])} · ${_marginLabels['${r['margin_status']}'] ?? ''}'),
-              if ([r['sales_order_number'], r['tender_label'], r['purchase_order_number']].any((x) => x != null))
-                ('Linked to', [r['sales_order_number'], r['tender_label'], r['purchase_order_number']].where((x) => x != null).join(' · ')),
-            ],
-            onTap: () async {
-              await Navigator.of(ctx).push(MaterialPageRoute(builder: (_) => _BgScreen(id: toInt(r['id'])!)));
-              reload();
-            },
-          );
+            width: 200,
+          ),
+        ],
+        onRowTap: (r, reload) async {
+          await Navigator.of(context).push(MaterialPageRoute(builder: (_) => _BgScreen(id: toInt(r['id'])!)));
+          reload();
         },
       ),
     );
@@ -1228,8 +1452,13 @@ class _BgScreen extends StatefulWidget {
 }
 
 const _actionTitles = {
-  'issue': 'Mark as issued by the bank', 'margin': 'Post margin money / deposit', 'commission': 'Book bank commission',
-  'extend': 'Extend the instrument', 'release': 'Release / close', 'invoke': 'Record invocation (claim)', 'cancel': 'Cancel the instrument',
+  'issue': 'Mark as issued by the bank',
+  'margin': 'Post margin money / deposit',
+  'commission': 'Book bank commission',
+  'extend': 'Extend the instrument',
+  'release': 'Release / close',
+  'invoke': 'Record invocation (claim)',
+  'cancel': 'Cancel the instrument',
 };
 
 class _BgScreenState extends State<_BgScreen> {
@@ -1297,9 +1526,10 @@ class _BgScreenState extends State<_BgScreen> {
               label: 'Ledger',
               value: gl,
               valueLabel: glLabel ?? (gl == null ? 'Default ledger' : null),
-              loadOptions: (q) async => (await FinLookups.ledgerOptions(filter: (a) => a['is_control_account'] != true))
-                  .where((o) => q.isEmpty || o.label.toLowerCase().contains(q.toLowerCase()))
-                  .toList(),
+              loadOptions: (q) async =>
+                  (await FinLookups.ledgerOptions(filter: (a) => a['is_control_account'] != true))
+                      .where((o) => q.isEmpty || o.label.toLowerCase().contains(q.toLowerCase()))
+                      .toList(),
               onChanged: (o) => setS(() {
                 gl = o?.value;
                 glLabel = o?.label;
@@ -1311,7 +1541,9 @@ class _BgScreenState extends State<_BgScreen> {
               label: 'Mode',
               value: f['payment_mode'] as String,
               clearable: false,
-              options: [for (final m in const ['neft', 'rtgs', 'imps', 'dd']) Option(m, m.toUpperCase())],
+              options: [
+                for (final m in const ['neft', 'rtgs', 'imps', 'dd']) Option(m, m.toUpperCase()),
+              ],
               onChanged: (o) => setS(() => f['payment_mode'] = o?.value ?? 'neft'),
             ),
             AppTextField(label: 'Bank ref / UTR', controller: reference),
@@ -1326,15 +1558,34 @@ class _BgScreenState extends State<_BgScreen> {
         String? s(TextEditingController c) => c.text.trim().isEmpty ? null : c.text.trim();
         String? d(String k) => dateOrNull(f[k] as DateTime?);
         final payload = switch (action) {
-          'issue' => {'instrument_number': instrumentNo.text.trim(), 'issue_date': d('issue_date'), 'expiry_date': d('expiry_date'), 'claim_expiry_date': d('claim_expiry_date')},
+          'issue' => {
+            'instrument_number': instrumentNo.text.trim(),
+            'issue_date': d('issue_date'),
+            'expiry_date': d('expiry_date'),
+            'claim_expiry_date': d('claim_expiry_date'),
+          },
           'margin' => {'posting_date': d('posting_date'), 'payment_mode': f['payment_mode'], 'reference_no': s(reference)},
-          'commission' => {'posting_date': d('posting_date'), 'amount': double.tryParse(amount.text) ?? 0, 'payment_mode': f['payment_mode'], 'reference_no': s(reference)},
-          'extend' => {'new_expiry_date': d('new_expiry_date'), 'new_claim_expiry_date': d('new_claim_expiry_date'), 'amendment_date': d('amendment_date'), 'reason': reason.text.trim()},
+          'commission' => {
+            'posting_date': d('posting_date'),
+            'amount': double.tryParse(amount.text) ?? 0,
+            'payment_mode': f['payment_mode'],
+            'reference_no': s(reference),
+          },
+          'extend' => {
+            'new_expiry_date': d('new_expiry_date'),
+            'new_claim_expiry_date': d('new_claim_expiry_date'),
+            'amendment_date': d('amendment_date'),
+            'reason': reason.text.trim(),
+          },
           'release' => {'release_date': d('release_date'), 'reason': reason.text.trim(), 'payment_mode': f['payment_mode'], 'reference_no': s(reference)},
           'invoke' => {
-              'invoke_date': d('invoke_date'), 'amount': double.tryParse(amount.text) ?? 0, 'reason': reason.text.trim(), 'gl_account_id': gl,
-              'payment_mode': f['payment_mode'], 'reference_no': s(reference),
-            },
+            'invoke_date': d('invoke_date'),
+            'amount': double.tryParse(amount.text) ?? 0,
+            'reason': reason.text.trim(),
+            'gl_account_id': gl,
+            'payment_mode': f['payment_mode'],
+            'reference_no': s(reference),
+          },
           _ => {'reason': reason.text.trim()},
         };
         await Api.post('/accounts/bank-guarantees/${bg['id']}/$action', data: payload);
@@ -1359,7 +1610,7 @@ class _BgScreenState extends State<_BgScreen> {
           (
             'margin',
             bg['instrument_form'] == 'deposit' ? 'Post Deposit Payment' : 'Post Margin Money',
-            issued && (s == 'approved' || s == 'active') && bg['margin_status'] == 'none' && toD(bg['margin_amount']) > 0 && postings
+            issued && (s == 'approved' || s == 'active') && bg['margin_status'] == 'none' && toD(bg['margin_amount']) > 0 && postings,
           ),
           ('commission', 'Book Commission', issued && bg['instrument_form'] != 'deposit' && (s == 'approved' || s == 'active') && postings),
           ('extend', 'Extend', s == 'active' && lifecycle),
@@ -1374,8 +1625,7 @@ class _BgScreenState extends State<_BgScreen> {
                 label,
                 () async {
                   if (a == 'submit') {
-                    if (await runAction(context, () => Api.post('/accounts/bank-guarantees/${bg['id']}/submit', data: {}),
-                        success: 'Sent for approval.')) {
+                    if (await runAction(context, () => Api.post('/accounts/bank-guarantees/${bg['id']}/submit', data: {}), success: 'Sent for approval.')) {
                       setState(() => _tick++);
                     }
                   } else {
@@ -1389,80 +1639,130 @@ class _BgScreenState extends State<_BgScreen> {
         final linked = [bg['sales_order_number'], bg['tender_label'], bg['purchase_order_number']].where((x) => x != null).join(' · ');
         return SubPage(
           title: '${bg['bg_number']} — ${bg['instrument_type_label']}',
-          bottom: actions.isEmpty ? null : ActionBar(actions),
-          body: ListView(padding: const EdgeInsets.only(top: 12, bottom: 24), children: [
-            padded(Wrap(spacing: 8, runSpacing: 6, children: [
-              FinStatusPill(s, labels: _bgStatusLabels, colors: _bgStatusHex),
-              Text('${issued ? 'Issued by us' : 'Received by us'} · ${inr(bg['amount'])}', style: const TextStyle(color: Brand.muted)),
-            ])),
-            if (s == 'submitted' || bg['approval_request_id'] != null)
-              ApprovalPanel(entityType: 'accounts_bank_guarantee', entityId: toInt(bg['id'])!, onChanged: reload),
-            DetailSection('Party & bank', children: [
-              FieldRow(issued ? 'Beneficiary' : 'Applicant', bg['customer_name'] ?? bg['vendor_name'] ?? bg['counterparty_name']),
-              if ((bg['customer_name'] != null || bg['vendor_name'] != null) && bg['counterparty_name'] != null)
-                FieldRow('Name on the instrument', bg['counterparty_name']),
-              FieldRow('Bank', bg['bank_account_label'] ?? bg['issuing_bank_name']),
-              FieldRow('Instrument no.', bg['instrument_number']),
-              FieldRow('Linked to', linked.isEmpty ? null : linked),
-              if (bg['purpose'] != null) FieldRow('Purpose', bg['purpose']),
-            ]),
-            DetailSection('Amount & dates', children: [
-              FieldRow('Amount', inr(bg['amount'])),
-              FieldRow(
-                  bg['instrument_form'] == 'deposit' ? 'Deposit' : 'Margin money',
-                  toD(bg['margin_amount']) == 0
-                      ? null
-                      : '${inr(bg['margin_amount'])}${bg['margin_percent'] != null && bg['instrument_form'] != 'deposit' ? ' (${bg['margin_percent']}%)' : ''} · ${_marginLabels['${bg['margin_status']}'] ?? ''}'),
-              if (toD(bg['commission_total']) > 0) FieldRow('Commission paid', inr(bg['commission_total'])),
-              FieldRow('Issued on', bg['issue_date'] == null ? null : fmtDate(bg['issue_date'])),
-              FieldRow('Expires on',
-                  bg['expiry_date'] == null ? null : '${fmtDate(bg['expiry_date'])}${bg['claim_expiry_date'] != null ? ' · claims until ${fmtDate(bg['claim_expiry_date'])}' : ''}'),
-              if (bg['closure_reason'] != null)
-                FieldRow(s == 'invoked' ? 'Invoked (${inr(bg['invoked_amount'])})' : 'Closed because',
-                    '${bg['closure_reason']}${bg['closed_on'] != null ? ' · ${fmtDate(bg['closed_on'])}' : ''}'),
-            ]),
-            if (finCanFeature('guarantees', 'instrument_copy', 'view'))
-              DetailSection('Instrument copy', children: [
-                if (bg['has_document'] == true || bg['document_name'] != null)
-                  TextButton.icon(
-                      onPressed: () => finDownload(context, '/accounts/bank-guarantees/${bg['id']}/document', '${bg['document_name'] ?? '${bg['bg_number']}.pdf'}'),
-                      icon: const Icon(Icons.open_in_new_rounded),
-                      label: Text('${bg['document_name'] ?? 'Open instrument copy'}'))
-                else
-                  const Text('No copy uploaded yet.', style: TextStyle(color: Brand.muted)),
-                if (finCanFeature('guarantees', 'instrument_copy', 'create') && s != 'cancelled')
-                  OutlinedButton.icon(
-                    icon: const Icon(Icons.upload_file_rounded),
-                    label: const Text('Upload copy (PDF / photo)'),
-                    onPressed: () async {
-                      final f = await Files.pickFile(extensions: ['pdf', 'jpg', 'jpeg', 'png']);
-                      if (f == null || !context.mounted) return;
-                      if (await runAction(context, () => finUpload('/accounts/bank-guarantees/${bg['id']}/document', f), success: 'Instrument copy uploaded.')) {
-                        setState(() => _tick++);
-                      }
-                    },
-                  ),
-              ]),
-            DetailSection('History', children: [
-              if (listOf(bg['events']).isEmpty) const Text('Nothing has happened on this instrument yet.', style: TextStyle(color: Brand.muted)),
-              for (final e in listOf(bg['events']))
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 5),
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text('${fmtDate(e['event_date'])} · ${_eventLabels['${e['event_type']}'] ?? e['event_type']}${e['amount'] != null ? ' · ${inr(e['amount'])}' : ''}',
-                        style: const TextStyle(fontWeight: FontWeight.w600)),
-                    Text(
-                        [
-                          if (e['voucher_number'] != null) 'Voucher ${e['voucher_number']}',
-                          if (e['event_type'] == 'extended') '${fmtDate(e['old_expiry_date'])} → ${fmtDate(e['new_expiry_date'])}',
-                          if (e['notes'] != null) '${e['notes']}',
-                          if (e['created_by_name'] != null) '${e['created_by_name']}',
-                        ].join(' · '),
-                        style: const TextStyle(fontSize: 12, color: Brand.muted)),
-                  ]),
+          actions: actions,
+          body: ListView(
+            padding: const EdgeInsets.only(bottom: 24),
+            children: [
+              padded(
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    FinStatusPill(s, labels: _bgStatusLabels, colors: _bgStatusHex),
+                    Text('${issued ? 'Issued by us' : 'Received by us'} · ${inr(bg['amount'])}', style: const TextStyle(color: Brand.muted)),
+                  ],
                 ),
-            ]),
-          ]),
+              ),
+              if (s == 'submitted' || bg['approval_request_id'] != null)
+                ApprovalPanel(entityType: 'accounts_bank_guarantee', entityId: toInt(bg['id'])!, onChanged: reload),
+              AutoGrid(
+                minWidth: (_) => 420,
+                children: [
+                  DetailSection(
+                    'Party & bank',
+                    children: [
+                      FieldRow(issued ? 'Beneficiary' : 'Applicant', bg['customer_name'] ?? bg['vendor_name'] ?? bg['counterparty_name']),
+                      if ((bg['customer_name'] != null || bg['vendor_name'] != null) && bg['counterparty_name'] != null)
+                        FieldRow('Name on the instrument', bg['counterparty_name']),
+                      FieldRow('Bank', bg['bank_account_label'] ?? bg['issuing_bank_name']),
+                      FieldRow('Instrument no.', bg['instrument_number']),
+                      FieldRow('Linked to', linked.isEmpty ? null : linked),
+                      if (bg['purpose'] != null) FieldRow('Purpose', bg['purpose']),
+                    ],
+                  ),
+                  DetailSection(
+                    'Amount & dates',
+                    children: [
+                      FieldRow('Amount', inr(bg['amount'])),
+                      FieldRow(
+                        bg['instrument_form'] == 'deposit' ? 'Deposit' : 'Margin money',
+                        toD(bg['margin_amount']) == 0
+                            ? null
+                            : '${inr(bg['margin_amount'])}${bg['margin_percent'] != null && bg['instrument_form'] != 'deposit' ? ' (${bg['margin_percent']}%)' : ''} · ${_marginLabels['${bg['margin_status']}'] ?? ''}',
+                      ),
+                      if (toD(bg['commission_total']) > 0) FieldRow('Commission paid', inr(bg['commission_total'])),
+                      FieldRow('Issued on', bg['issue_date'] == null ? null : dmy(bg['issue_date'])),
+                      FieldRow(
+                        'Expires on',
+                        bg['expiry_date'] == null
+                            ? null
+                            : '${dmy(bg['expiry_date'])}${bg['claim_expiry_date'] != null ? ' · claims until ${dmy(bg['claim_expiry_date'])}' : ''}',
+                      ),
+                      if (bg['closure_reason'] != null)
+                        FieldRow(
+                          s == 'invoked' ? 'Invoked (${inr(bg['invoked_amount'])})' : 'Closed because',
+                          '${bg['closure_reason']}${bg['closed_on'] != null ? ' · ${dmy(bg['closed_on'])}' : ''}',
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              if (finCanFeature('guarantees', 'instrument_copy', 'view'))
+                DetailSection(
+                  'Instrument copy',
+                  children: [
+                    if (bg['has_document'] == true || bg['document_name'] != null)
+                      FileRow(
+                        name: '${bg['document_name'] ?? 'Open instrument copy'}',
+                        detail: 'Instrument copy',
+                        onOpen: () =>
+                            finDownload(context, '/accounts/bank-guarantees/${bg['id']}/document', '${bg['document_name'] ?? '${bg['bg_number']}.pdf'}'),
+                      )
+                    else
+                      const Text('No copy uploaded yet.', style: TextStyle(color: Brand.muted)),
+                    if (finCanFeature('guarantees', 'instrument_copy', 'create') && s != 'cancelled')
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: WebButton(
+                          'Upload copy (PDF / image)',
+                          small: true,
+                          icon: Icons.upload_file_rounded,
+                          onPressed: () async {
+                            final f = await Files.pickFile(extensions: ['pdf', 'jpg', 'jpeg', 'png']);
+                            if (f == null || !context.mounted) return;
+                            if (await runAction(
+                              context,
+                              () => finUpload('/accounts/bank-guarantees/${bg['id']}/document', f),
+                              success: 'Instrument copy uploaded.',
+                            )) {
+                              setState(() => _tick++);
+                            }
+                          },
+                        ),
+                      ),
+                  ],
+                ),
+              DetailSection(
+                'History',
+                children: [
+                  if (listOf(bg['events']).isEmpty) const Text('Nothing has happened on this instrument yet.', style: TextStyle(color: Brand.muted)),
+                  for (final e in listOf(bg['events']))
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 5),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${dmy(e['event_date'])} · ${_eventLabels['${e['event_type']}'] ?? e['event_type']}${e['amount'] != null ? ' · ${inr(e['amount'])}' : ''}',
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          Text(
+                            [
+                              if (e['voucher_number'] != null) 'Voucher ${e['voucher_number']}',
+                              if (e['event_type'] == 'extended') '${dmy(e['old_expiry_date'])} → ${dmy(e['new_expiry_date'])}',
+                              if (e['notes'] != null) '${e['notes']}',
+                              if (e['created_by_name'] != null) '${e['created_by_name']}',
+                            ].join(' · '),
+                            style: const TextStyle(fontSize: 12, color: Brand.muted),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
         );
       },
     );

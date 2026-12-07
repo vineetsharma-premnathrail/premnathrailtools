@@ -10,7 +10,29 @@ import '../../ui/format.dart';
 import '../../ui/perms.dart';
 import '../../ui/widgets.dart';
 import 'hr_common.dart';
-import 'travel.dart';
+
+// Expense claims left HR on 2026-12-04 (old claims are under Finance). This
+// file stays only so record links to an old claim still open; no HR tab
+// leads here any more.
+
+/// Card used by the old My Expense Claims list.
+Widget claimCard(BuildContext context, Json c, {bool showEmployee = false, VoidCallback? onChanged}) => RecordCard(
+      code: str(c['claim_no']),
+      title: showEmployee ? '${c['user_name']} · ${c['title']}' : str(c['title']),
+      subtitle: c['status'] == 'rejected' && str(c['decision_remarks']).isNotEmpty ? '“${c['decision_remarks']}”' : null,
+      trailing: statusPill(c['status'], claimStatusLabels, claimStatusHex),
+      meta: [
+        ('Date', fmtDate(c['claim_date'])),
+        ('Trip', str(c['travel_request_no']).isEmpty ? '—' : '${c['travel_request_no']} ${str(c['travel_route'])}'),
+        ('Lines', numTxt(c['item_count'])),
+        ('Amount', fmtMoney(c['total_amount'])),
+        if (c['status'] == 'paid' && str(c['paid_on']).isNotEmpty) ('Paid on', fmtDate(c['paid_on'])),
+      ],
+      onTap: () async {
+        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ClaimDetailScreen(claimId: asInt(c['id']) ?? 0)));
+        onChanged?.call();
+      },
+    );
 
 // Portal: app/dashboard/hr/me/claims/page.tsx, components/hr/admin/ClaimDetail.tsx,
 // components/hr/admin/ClaimFinancePanel.tsx
@@ -109,7 +131,7 @@ class _MyClaimsPageState extends State<MyClaimsPage> {
       header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         PageHeader('My Expense Claims',
             subtitle: 'Claim reimbursement for business expenses. Attach receipts, submit to your manager, and track payment.',
-            actions: [if (Perm.can('hr', 'me', 'create')) headerButton('New Claim', _new)]),
+            actions: [if (Perm.can('hr', 'me', 'create')) headerButton('+ New Claim', _new)]),
         if (_rows.isNotEmpty)
           TileGrid([
             StatTile(label: 'Drafts / to fix', value: '$drafts', color: hexColor('#64748B'), selected: _status == 'draft_fix', onTap: () => _toggle('draft_fix')),
@@ -162,13 +184,15 @@ class _ClaimDetailScreenState extends State<ClaimDetailScreen> {
       setState(() { if (r is Map) _c = mapOf(r); _notice = msg; _rev++; });
       if (r is! Map) await _load();
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) showMessage(context, 'Action failed', ApiClient.describe(e), danger: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
   Future<MultipartFile?> _pickReceipt() async {
+    // Windows: no camera / photo sheet - straight to the file picker.
+    if (!canUseCamera) return Files.pickFile(extensions: ['pdf', 'jpg', 'jpeg', 'png']);
     final choice = await showModalBottomSheet<String>(
       context: context,
       builder: (ctx) => SafeArea(
@@ -332,8 +356,7 @@ class _ClaimDetailScreenState extends State<ClaimDetailScreen> {
         }, color: Brand.danger),
     ];
     if (acts.isEmpty) return;
-    await showModalBottomSheet<void>(
-        context: context, builder: (_) => SafeArea(child: Padding(padding: const EdgeInsets.all(16), child: actionRow(acts))));
+    await showRowActions(context, (_) => acts);
   }
 
   @override
@@ -359,11 +382,11 @@ class _ClaimDetailScreenState extends State<ClaimDetailScreen> {
     ];
     return SubPage(
       title: 'Expense claim ${c['claim_no']}',
-      fab: editable ? CreateFab(label: 'Add line', onPressed: () => _lineForm()) : null,
+      actions: [if (editable) headerButton('+ Add line', () => _lineForm())],
       body: RefreshIndicator(
         onRefresh: _load,
         child: ListView(
-          padding: const EdgeInsets.only(top: 12, bottom: 96),
+          padding: const EdgeInsets.only(bottom: 24),
           children: [
             if (_notice != null) padded(NoticeBanner(_notice!)),
             DetailSection(str(c['title']), action: statusPill(c['status'], claimStatusLabels, claimStatusHex), children: [

@@ -100,13 +100,16 @@ class _HydDocumentsPanelState extends State<HydDocumentsPanel> {
         ),
         AppTextField(label: 'Description', initialValue: description, onChanged: (v) => description = v),
         const FormHeading('Files *'),
-        OutlinedButton.icon(
-          icon: const Icon(Icons.attach_file_rounded),
-          label: Text(files.isEmpty ? 'Choose files' : '${files.length} file${files.length == 1 ? '' : 's'} chosen'),
-          onPressed: () async {
-            final picked = await Files.pickFiles();
-            if (picked.isNotEmpty) setS(() => files = picked);
-          },
+        Align(
+          alignment: Alignment.centerLeft,
+          child: WebButton(
+            files.isEmpty ? 'Choose files' : '${files.length} file${files.length == 1 ? '' : 's'} chosen',
+            icon: Icons.attach_file_rounded,
+            onPressed: () async {
+              final picked = await Files.pickFiles();
+              if (picked.isNotEmpty) setS(() => files = picked);
+            },
+          ),
         ),
         for (final f in files) Text(f.filename ?? 'file', style: const TextStyle(fontSize: 13, color: Brand.body)),
         const Hint('PDF, image, Word/Excel, DWG/DXF, STEP or ZIP. Several files picked together are saved under the same title and type.'),
@@ -349,11 +352,11 @@ class _HydApprovalPanelState extends State<HydApprovalPanel> {
         if (req['can_decide'] != true && req['can_stand_in'] == true)
           const Hint('You are not an approver of this stage — as an admin you can stand in; a comment is required.'),
         const SizedBox(height: 6),
-        TextField(
+        AppTextField(
+          label: 'Comment',
           controller: _comment,
           maxLines: 3,
-          minLines: 2,
-          decoration: fieldDecoration('Comment', hint: 'Comment (required to reject or return)'),
+          hint: 'Comment (required to reject or return)',
         ),
         const SizedBox(height: 8),
         Wrap(spacing: 8, runSpacing: 8, children: [

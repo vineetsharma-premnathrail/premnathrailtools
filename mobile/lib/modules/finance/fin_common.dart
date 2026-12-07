@@ -1,5 +1,8 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+
+import '../../ui/web_kit.dart' show AutoGrid;
 
 import '../../api/api.dart';
 import '../../theme.dart';
@@ -7,6 +10,7 @@ import '../../ui/files.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/perms.dart';
+import '../../ui/ph_icons.dart';
 import '../../ui/widgets.dart';
 
 /// Building blocks shared by every Finance screen - the phone version of
@@ -39,6 +43,29 @@ String inr(Object? v, {bool blankZero = false}) {
   if (blankZero && n.abs() < 0.005) return '';
   final s = fmtMoney(n.abs());
   return n < 0 ? '($s)' : s;
+}
+
+final _amtFmt = NumberFormat.currency(locale: 'en_IN', symbol: '', decimalDigits: 2);
+final _dmyFmt = DateFormat('dd/MM/yyyy');
+
+/// Table-cell money like the portal's inr() under a "(₹)" header: no symbol,
+/// en-IN grouping, negative in brackets; '—' when empty.
+String amt(Object? v, {bool blankZero = false}) {
+  final n = toNum(v);
+  if (n == null) return '—';
+  if (blankZero && n.abs() < 0.005) return '';
+  final s = _amtFmt.format(n.abs()).trim();
+  return n < 0 ? '($s)' : s;
+}
+
+/// Finance date like the portal's dmy(): "05/11/2026"; '—' when empty.
+String dmy(Object? v) {
+  if (v is String && v.length >= 10 && !v.contains('T')) {
+    final d = DateTime.tryParse(v.substring(0, 10));
+    return d == null ? '—' : _dmyFmt.format(d);
+  }
+  final d = parseDate(v);
+  return d == null ? '—' : _dmyFmt.format(d);
 }
 
 double round2(num x) => (x * 100).roundToDouble() / 100;
@@ -177,7 +204,7 @@ class InfoBanner extends StatelessWidget {
     };
     return Container(
       width: double.infinity,
-      margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
         color: c.withValues(alpha: 0.07),
@@ -201,29 +228,36 @@ class StatCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = tone ?? Brand.heading;
+    // Portal StatCard (financeUi.tsx:190): card radius 18, label 11 / 700
+    // capitals, value 20 / 800 tabular figures.
     return Material(
       color: active ? c.withValues(alpha: 0.08) : Colors.white,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: BorderSide(color: active ? c : Brand.border, width: active ? 1.5 : 1),
+        borderRadius: BorderRadius.circular(18),
+        side: BorderSide(color: active ? c : Web.borderLight, width: active ? 1.5 : 1),
       ),
       child: InkWell(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(18),
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(label.toUpperCase(),
                   maxLines: 2,
-                  style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Brand.muted, letterSpacing: .4)),
+                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Brand.muted, letterSpacing: .44)),
               const SizedBox(height: 4),
               FittedBox(
                 fit: BoxFit.scaleDown,
                 alignment: Alignment.centerLeft,
-                child: Text(value, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: c)),
+                child: Text(value,
+                    style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                        color: c,
+                        fontFeatures: const [FontFeature.tabularFigures()])),
               ),
             ],
           ),
@@ -239,43 +273,26 @@ class StatGrid extends StatelessWidget {
   final List<Widget> cards;
   final int columns;
 
+  // Portal stat strip: equal columns at least 180 wide (grid auto-fill,
+  // gap 12), so 2 on a phone and 5-7 on a wide window; never stretched tiles.
   @override
-  Widget build(BuildContext context) {
-    if (cards.isEmpty) return const SizedBox.shrink();
-    final rows = <Widget>[];
-    for (var i = 0; i < cards.length; i += columns) {
-      rows.add(Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (var j = 0; j < columns; j++) ...[
-                if (j > 0) const SizedBox(width: 8),
-                Expanded(child: i + j < cards.length ? cards[i + j] : const SizedBox.shrink()),
-              ],
-            ],
-          ),
-        ),
-      ));
-    }
-    return Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 4), child: Column(children: rows));
-  }
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: AutoGrid(minWidth: (_) => 180, children: cards),
+      );
 }
 
-/// Horizontal row of count chips (filters its list on tap).
+/// Count chips that filter their list when clicked - they wrap onto more
+/// lines (portal chip row), never scroll sideways.
 class ChipRow extends StatelessWidget {
   const ChipRow(this.chips, {super.key});
   final List<Widget> chips;
 
+  // CountChip keeps its own 8 px right gap, so the Wrap adds none sideways.
   @override
-  Widget build(BuildContext context) => SizedBox(
-        height: 44,
-        child: ListView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
-          children: chips,
-        ),
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: 4, bottom: 8),
+        child: Wrap(spacing: 0, runSpacing: 8, children: chips),
       );
 }
 
@@ -324,56 +341,79 @@ class FinTable extends StatelessWidget {
   final void Function(int index)? onRowTap;
   final String emptyText;
 
+  // Portal TableWrap: the shared WebTable (peach sticky header, right-aligned
+  // tabular amounts, sideways scroll when the columns do not fit).
   @override
   Widget build(BuildContext context) {
-    if (rows.isEmpty) {
-      return Padding(
-        padding: const EdgeInsets.all(16),
-        child: Text(emptyText, style: const TextStyle(color: Brand.muted)),
-      );
-    }
+    String at(int r, int i) => i < rows[r].length ? rows[r][i] : '';
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-      child: Card(
-        clipBehavior: Clip.antiAlias,
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: DataTable(
-            headingRowHeight: 38,
-            dataRowMinHeight: 36,
-            dataRowMaxHeight: 56,
-            columnSpacing: 18,
-            horizontalMargin: 12,
-            showCheckboxColumn: false,
-            headingTextStyle: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Brand.muted),
-            columns: [
-              for (var i = 0; i < columns.length; i++) DataColumn(label: Text(columns[i]), numeric: numeric.contains(i)),
-            ],
-            rows: [
-              for (var r = 0; r < rows.length; r++)
-                DataRow(
-                  onSelectChanged: onRowTap == null ? null : (_) => onRowTap!(r),
-                  cells: [
-                    for (var i = 0; i < columns.length; i++)
-                      DataCell(ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 220),
-                        child: Text(i < rows[r].length ? rows[r][i] : '',
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: boldRows.contains(r) ? FontWeight.w800 : FontWeight.w400,
-                                color: Brand.body)),
-                      )),
-                  ],
-                ),
-            ],
-          ),
-        ),
+      padding: const EdgeInsets.only(bottom: 12),
+      child: WebTable<int>(
+        rows: [for (var r = 0; r < rows.length; r++) r],
+        emptyText: emptyText,
+        onRowTap: onRowTap,
+        columns: [
+          for (var i = 0; i < columns.length; i++)
+            WebColumn<int>(
+              columns[i],
+              numeric: numeric.contains(i),
+              cell: (r) => boldRows.contains(r)
+                  ? Text(at(r, i),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: numeric.contains(i) ? TextAlign.right : TextAlign.left,
+                      style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                          color: Brand.heading,
+                          fontFeatures: [FontFeature.tabularFigures()]))
+                  : at(r, i),
+            ),
+        ],
       ),
     );
   }
 }
+
+/// Right-aligned toolbar above a Finance list (portal: the row with the
+/// "+ New …" button). [leading] sits on the left (Open voucher no., dates);
+/// [actions] on the right. On a phone the actions wrap under the leading.
+class FinListBar extends StatelessWidget {
+  const FinListBar({super.key, this.leading = const [], this.actions = const []});
+  final List<Widget> leading;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    if (leading.isEmpty && actions.isEmpty) return const SizedBox.shrink();
+    final left = Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.end, children: leading);
+    final right = Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.end, children: actions);
+    return Padding(
+      padding: const EdgeInsets.only(top: 4, bottom: 10),
+      child: webNarrow(context)
+          ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              if (leading.isNotEmpty) left,
+              if (leading.isNotEmpty && actions.isNotEmpty) const SizedBox(height: 8),
+              if (actions.isNotEmpty) right,
+            ])
+          : Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              Expanded(child: Align(alignment: Alignment.centerLeft, child: left)),
+              if (actions.isNotEmpty) ...[const SizedBox(width: 12), right],
+            ]),
+    );
+  }
+}
+
+/// A list with its "+ New …" toolbar above it (replaces the old floating
+/// create button and the nested Scaffold that carried it).
+Widget finListWithBar({List<Widget> leading = const [], List<Widget> actions = const [], required Widget child}) =>
+    Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        FinListBar(leading: leading, actions: actions),
+        Expanded(child: child),
+      ],
+    );
 
 /// Section title inside a scrolling page.
 class SectionTitle extends StatelessWidget {
@@ -383,7 +423,7 @@ class SectionTitle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+        padding: const EdgeInsets.only(top: 12, bottom: 8),
         child: Row(children: [
           Expanded(
               child: Text(text, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Brand.heading))),
@@ -399,22 +439,13 @@ class PillButton extends StatelessWidget {
   final VoidCallback? onPressed;
   final IconData? icon;
 
+  // Portal secondary header button (34 high, radius 10, never full width).
   @override
-  Widget build(BuildContext context) => OutlinedButton.icon(
-        style: OutlinedButton.styleFrom(
-          foregroundColor: Brand.body,
-          minimumSize: const Size(0, 36),
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          side: const BorderSide(color: Brand.border),
-          shape: const StadiumBorder(),
-        ),
-        onPressed: onPressed,
-        icon: Icon(icon ?? Icons.download_rounded, size: 16),
-        label: Text(label, style: const TextStyle(fontSize: 13)),
-      );
+  Widget build(BuildContext context) => WebButton(label, icon: icon ?? Ph.downloadSimple, onPressed: onPressed);
 }
 
-/// Row of action buttons for a SubPage bottom bar - wraps when many.
+/// Row of action buttons - wraps when many. Detail screens pass the buttons
+/// to `SubPage.actions` (header row) instead of a bottom bar.
 class ActionBar extends StatelessWidget {
   const ActionBar(this.actions, {super.key});
   final List<Widget> actions;
@@ -423,32 +454,15 @@ class ActionBar extends StatelessWidget {
   Widget build(BuildContext context) => Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.end, children: actions);
 }
 
-/// Compact button for [ActionBar].
-Widget actionBtn(String label, VoidCallback? onPressed, {bool primary = false, bool danger = false}) {
-  if (primary) {
-    return FilledButton(
-      style: FilledButton.styleFrom(
-        minimumSize: const Size(0, 40),
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        backgroundColor: danger ? Brand.danger : null,
-        textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-      ),
+/// Portal button for headers / action rows: primary (orange), secondary,
+/// or red (danger) - 34 high, normal width.
+Widget actionBtn(String label, VoidCallback? onPressed, {bool primary = false, bool danger = false}) => WebButton(
+      label,
       onPressed: onPressed,
-      child: Text(label),
+      kind: danger
+          ? (primary ? WebButtonKind.dangerSolid : WebButtonKind.danger)
+          : (primary ? WebButtonKind.primary : WebButtonKind.secondary),
     );
-  }
-  return OutlinedButton(
-    style: OutlinedButton.styleFrom(
-      minimumSize: const Size(0, 40),
-      padding: const EdgeInsets.symmetric(horizontal: 14),
-      foregroundColor: danger ? Brand.danger : Brand.body,
-      side: BorderSide(color: danger ? Brand.danger.withValues(alpha: 0.4) : Brand.border),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-    ),
-    onPressed: onPressed,
-    child: Text(label),
-  );
-}
 
 // ── Sub-tabs (portal useFinanceSubTabs + SubTabs) ─────────────────────────────
 
@@ -489,8 +503,9 @@ class FinTabbedPage extends StatefulWidget {
 
 class _FinTabbedPageState extends State<FinTabbedPage> {
   int _i = 0;
-  bool _headerOpen = false;
 
+  // Portal PageHeader (title + always-visible subtitle, actions top-right)
+  // then SubTabs: chipBtn pills that wrap onto more lines.
   @override
   Widget build(BuildContext context) {
     final tabs = widget.tabs.where((t) => t.shown).toList();
@@ -499,39 +514,10 @@ class _FinTabbedPageState extends State<FinTabbedPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (widget.showHeader)
-          InkWell(
-            onTap: widget.subtitle == null ? null : () => setState(() => _headerOpen = !_headerOpen),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(widget.title,
-                            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Brand.heading)),
-                        if (widget.subtitle != null)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 2),
-                            child: Text(widget.subtitle!,
-                                maxLines: _headerOpen ? null : 2,
-                                overflow: _headerOpen ? null : TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 12.5, color: Brand.muted, height: 1.35)),
-                          ),
-                      ],
-                    ),
-                  ),
-                  ...widget.headerActions,
-                ],
-              ),
-            ),
-          ),
+          PageHeader(widget.title, subtitle: widget.subtitle, actions: widget.headerActions, bottomGap: 12),
         if (tabs.isEmpty)
           Expanded(
             child: ListView(children: [
-              const SizedBox(height: 12),
               InfoBanner(widget.noAccessText ??
                   'You don\'t have view permission on any part of ${widget.title} (Finance & Accounting). '
                       'Ask an admin to grant it in Organization › Role & Permissions.',
@@ -540,30 +526,12 @@ class _FinTabbedPageState extends State<FinTabbedPage> {
           )
         else ...[
           if (tabs.length > 1)
-            SizedBox(
-              height: 46,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
-                itemCount: tabs.length,
-                separatorBuilder: (_, _) => const SizedBox(width: 6),
-                itemBuilder: (ctx, i) {
-                  final sel = i == _i;
-                  return ChoiceChip(
-                    label: Text(tabs[i].label),
-                    selected: sel,
-                    showCheckmark: false,
-                    labelStyle: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        color: sel ? Brand.primaryActive : const Color(0xFF475569)),
-                    selectedColor: Brand.primarySoft,
-                    backgroundColor: Colors.white,
-                    side: BorderSide(color: sel ? Brand.primary : Brand.border),
-                    shape: const StadiumBorder(),
-                    onSelected: (_) => setState(() => _i = i),
-                  );
-                },
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: SegmentPills(
+                labels: [for (final t in tabs) t.label],
+                index: _i,
+                onChanged: (i) => setState(() => _i = i),
               ),
             ),
           Expanded(child: KeyedSubtree(key: ValueKey('fin-sub-$_i'), child: Builder(builder: tabs[_i].builder))),
@@ -584,20 +552,71 @@ class DateRangeRow extends StatelessWidget {
   final String fromLabel;
   final String toLabel;
 
+  // Portal: two 34 px date fields side by side, fixed width on a wide window
+  // (never stretched across the page), sharing the row on a phone.
+  @override
+  Widget build(BuildContext context) {
+    final f = DateField(label: fromLabel, value: from, onChanged: (d) => onChanged(d, to));
+    final t = DateField(label: toLabel, value: to, onChanged: (d) => onChanged(from, d));
+    return Padding(
+      padding: const EdgeInsets.only(top: 4, bottom: 8),
+      child: webNarrow(context)
+          ? Row(children: [Expanded(child: f), const SizedBox(width: 8), Expanded(child: t)])
+          : Wrap(spacing: 10, runSpacing: 8, children: [SizedBox(width: 200, child: f), SizedBox(width: 200, child: t)]),
+    );
+  }
+}
+
+/// A filter control / note in the page flow: vertical spacing only (the
+/// shell pads the sides). Single controls (selects, date and text fields)
+/// are capped at [maxWidth] so they never stretch across a wide window;
+/// pass `maxWidth: null` for text and banners that may use the full width.
+Widget padded(Widget child, {EdgeInsets padding = const EdgeInsets.only(top: 4, bottom: 8), double? maxWidth = 360}) {
+  final capped = maxWidth != null && (child is AppSelect || child is DateField || child is AppTextField || child is SearchField);
+  return Padding(
+    padding: padding,
+    child: capped
+        ? Align(
+            alignment: Alignment.centerLeft,
+            child: ConstrainedBox(constraints: BoxConstraints(maxWidth: maxWidth), child: child),
+          )
+        : child,
+  );
+}
+
+/// The portal's FilterMenu button: one funnel "Filter" button with a count
+/// badge that opens the filter popup, "Clear" beside it while any filter is
+/// on, and an optional line saying what is shown (e.g. the period).
+class FinFilterButton extends StatelessWidget {
+  const FinFilterButton({super.key, required this.count, required this.onOpen, this.onClear, this.caption});
+  final int count;
+  final VoidCallback onOpen;
+  final VoidCallback? onClear;
+  final String? caption;
+
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-        child: Row(children: [
-          Expanded(child: DateField(label: fromLabel, value: from, onChanged: (d) => onChanged(d, to))),
-          const SizedBox(width: 8),
-          Expanded(child: DateField(label: toLabel, value: to, onChanged: (d) => onChanged(from, d))),
+        padding: const EdgeInsets.only(top: 4, bottom: 8),
+        child: Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          WebButton('Filter', icon: Ph.funnelSimple, active: count > 0, badge: count, onPressed: onOpen),
+          if (count > 0 && onClear != null) WebButton('Clear', kind: WebButtonKind.ghost, onPressed: onClear),
+          if (caption != null) Text(caption!, style: const TextStyle(fontSize: 12.5, color: Brand.muted)),
         ]),
       );
 }
 
-/// A filter control with page padding.
-Widget padded(Widget child, {EdgeInsets padding = const EdgeInsets.fromLTRB(16, 4, 16, 8)}) =>
-    Padding(padding: padding, child: child);
+/// Opens the Filters sheet (Cancel / X closes it unchanged); true when Apply was pressed.
+Future<bool> showFinFilters(BuildContext context, {required List<Widget> Function(BuildContext, StateSetter) builder}) =>
+    showFormSheet(
+      context,
+      title: 'Filters',
+      saveLabel: 'Apply',
+      builder: (ctx, setS) => [
+        const Text('Narrow the list, then press Apply.', style: TextStyle(color: Brand.muted)),
+        ...builder(ctx, setS),
+      ],
+      onSave: () async {},
+    );
 
 // ── Option loaders (cached for the session of the page) ──────────────────────
 
@@ -610,6 +629,10 @@ class FinLookups {
   static void clear() {
     _ledgers = null;
     _gstRates = null;
+    _ccLabels.clear();
+    _ioLabels.clear();
+    _ccLoaded = false;
+    _ioLoaded = false;
   }
 
   /// All GL accounts (ledgers).
@@ -630,12 +653,60 @@ class FinLookups {
     ];
   }
 
+  /// "code — name" of a ledger from the loaded list. Never the raw id: while
+  /// the list loads (see [warm]) it says "Loading…", or "Saved ledger" when
+  /// the ledger is not in the list (closed / not visible).
   static String ledgerLabel(int? id) {
     if (id == null) return '';
     for (final a in _ledgers ?? const <Json>[]) {
       if (toInt(a['id']) == id) return '${a['code']} — ${a['name']}';
     }
-    return '#$id';
+    return _ledgers == null ? 'Loading…' : 'Saved ledger';
+  }
+
+  static final _ccLabels = <int, String>{};
+  static final _ioLabels = <int, String>{};
+  static bool _ccLoaded = false, _ioLoaded = false;
+  static Future<void>? _warming;
+
+  static String costCentreLabel(int? id) =>
+      id == null ? '' : (_ccLabels[id] ?? (_ccLoaded ? 'Saved cost centre' : 'Loading…'));
+
+  static String internalOrderLabel(int? id) =>
+      id == null ? '' : (_ioLabels[id] ?? (_ioLoaded ? 'Saved internal order' : 'Loading…'));
+
+  /// Loads the ledger / cost-centre / internal-order names once so select
+  /// fields can show a saved value by name; [then] rebuilds the caller.
+  static void warm({bool costObjects = false, VoidCallback? then}) {
+    final need = _ledgers == null || (costObjects && (!_ccLoaded || !_ioLoaded));
+    if (!need || _warming != null) return;
+    _warming = () async {
+      try {
+        await ledgers();
+      } catch (_) {
+        _ledgers ??= const [];
+      }
+      if (costObjects) {
+        try {
+          await costCentres();
+        } catch (_) {
+          _ccLoaded = true;
+        }
+        try {
+          await internalOrders();
+        } catch (_) {
+          _ioLoaded = true;
+        }
+      }
+    }()
+        .whenComplete(() => _warming = null);
+    _warming!.then((_) {
+      try {
+        then?.call();
+      } catch (_) {
+        // The form was closed before the names arrived - nothing to redraw.
+      }
+    });
   }
 
   static Future<List<Json>> gstRates() async {
@@ -662,6 +733,11 @@ class FinLookups {
   /// Active cost centres.
   static Future<List<Option<int>>> costCentres() async {
     final rows = asRows(await Api.get('/organization/cost-centers'));
+    for (final c in rows) {
+      final id = toInt(c['id']);
+      if (id != null) _ccLabels[id] = '${c['code']} — ${c['name']}';
+    }
+    _ccLoaded = true;
     return [
       for (final c in rows)
         if (c['status'] == 'active') Option<int>(toInt(c['id'])!, '${c['code']} — ${c['name']}'),
@@ -671,6 +747,11 @@ class FinLookups {
   /// Released (open / in progress) internal orders.
   static Future<List<Option<int>>> internalOrders() async {
     final rows = asRows(await Api.get('/accounts/internal-orders'));
+    for (final o in rows) {
+      final id = toInt(o['id']);
+      if (id != null) _ioLabels[id] = '${o['code']} — ${o['name']}';
+    }
+    _ioLoaded = true;
     return [
       for (final o in rows)
         if (o['status'] == 'open' || o['status'] == 'in_progress') Option<int>(toInt(o['id'])!, '${o['code']} — ${o['name']}'),
@@ -811,6 +892,8 @@ class TaxLinesEditor extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final totals = previewTax(lines, interstate == true);
+    // Saved lines carry ids only: load the names once so the selects show them.
+    FinLookups.warm(costObjects: costObjects, then: () => setState(() {}));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -827,11 +910,7 @@ class TaxLinesEditor extends StatelessWidget {
         ),
         Align(
           alignment: Alignment.centerLeft,
-          child: OutlinedButton.icon(
-            onPressed: () => setState(() => lines.add(TaxLine())),
-            icon: const Icon(Icons.add_rounded, size: 18),
-            label: const Text('Add line'),
-          ),
+          child: WebButton('+ Add line', small: true, onPressed: () => setState(() => lines.add(TaxLine()))),
         ),
         const SizedBox(height: 10),
         AmountRow('Taxable value', inr(totals.taxable)),
@@ -946,7 +1025,7 @@ class _LineCard extends StatelessWidget {
             AppSelect<int>(
               label: 'Cost centre',
               value: l.costCenterId,
-              valueLabel: l.costCenterId == null ? null : '#${l.costCenterId}',
+              valueLabel: l.costCenterId == null ? null : FinLookups.costCentreLabel(l.costCenterId),
               loadOptions: (q) async => (await FinLookups.costCentres())
                   .where((o) => q.isEmpty || o.label.toLowerCase().contains(q.toLowerCase()))
                   .toList(),
@@ -956,7 +1035,7 @@ class _LineCard extends StatelessWidget {
             AppSelect<int>(
               label: 'Internal order',
               value: l.internalOrderId,
-              valueLabel: l.internalOrderId == null ? null : '#${l.internalOrderId}',
+              valueLabel: l.internalOrderId == null ? null : FinLookups.internalOrderLabel(l.internalOrderId),
               loadOptions: (q) async => (await FinLookups.internalOrders())
                   .where((o) => q.isEmpty || o.label.toLowerCase().contains(q.toLowerCase()))
                   .toList(),
@@ -1043,18 +1122,9 @@ class _FinanceAttachmentsState extends State<FinanceAttachments> {
 
   Future<void> _upload() async {
     final kinds = kProofKinds[widget.entityType] ?? const ['other'];
-    String kind = kinds.first;
-    final picked = await showModalBottomSheet<String>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const Padding(padding: EdgeInsets.all(16), child: Caps('What kind of file?')),
-          for (final k in kinds) ListTile(title: Text(kProofDocTypes[k] ?? k), onTap: () => Navigator.pop(ctx, k)),
-        ]),
-      ),
-    );
+    final picked = await pickProofKind(context, kinds);
     if (picked == null) return;
-    kind = picked;
+    final kind = picked;
     final files = await Files.pickFiles();
     if (files.isEmpty || !mounted) return;
     setState(() {
@@ -1094,12 +1164,7 @@ class _FinanceAttachmentsState extends State<FinanceAttachments> {
     return DetailSection(
       widget.title,
       action: _canUpload
-          ? TextButton.icon(
-              onPressed: _busy ? null : _upload,
-              icon: _busy
-                  ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
-                  : const Icon(Icons.attach_file_rounded, size: 18),
-              label: const Text('Attach'))
+          ? WebButton('Attach', small: true, icon: Ph.paperclip, busy: _busy, onPressed: _busy ? null : _upload)
           : null,
       children: [
         if (_error != null) ...[ErrorBanner(_error!), const SizedBox(height: 8)],
@@ -1114,22 +1179,17 @@ class _FinanceAttachmentsState extends State<FinanceAttachments> {
           )
         else
           for (final a in items ?? const <Json>[])
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              dense: true,
-              leading: const Icon(Icons.insert_drive_file_outlined),
-              title: Text('${a['filename']}', style: const TextStyle(color: Brand.primaryActive, fontWeight: FontWeight.w600)),
-              subtitle: Text([
+            FileRow(
+              name: '${a['filename']}',
+              detail: [
                 kProofDocTypes['${a['doc_type']}'] ?? '${a['doc_type'] ?? ''}',
                 if (a['uploaded_by_name'] != null) '${a['uploaded_by_name']}',
                 fmtDateTime(a['created_at']),
-              ].join(' · ')),
-              onTap: () => runAction(
+              ].join(' · '),
+              onOpen: () => runAction(
                   context, () => Files.downloadAndOpen('/accounts/attachments/${a['id']}/content', '${a['filename']}')),
-              trailing: _canRemove
-                  ? IconButton(
-                      icon: const Icon(Icons.delete_outline_rounded, color: Brand.danger), onPressed: () => _remove(a))
-                  : null,
+              onRemove: _canRemove ? () => _remove(a) : null,
+              removeTooltip: 'Delete file',
             ),
       ],
     );
@@ -1294,11 +1354,11 @@ class _ApprovalPanelState extends State<ApprovalPanel> {
           const Text('You are not an approver of this stage — as an admin you can stand in; a comment is required.',
               style: TextStyle(fontSize: 12.5, color: Brand.muted)),
         const SizedBox(height: 6),
-        TextField(
+        AppTextField(
+          label: 'Comment',
           controller: _comment,
           maxLines: 3,
-          minLines: 2,
-          decoration: fieldDecoration('Comment', hint: 'Comment (required to reject or return)'),
+          hint: 'Required to reject or return',
         ),
         const SizedBox(height: 8),
         Wrap(spacing: 8, runSpacing: 8, children: [
@@ -1320,9 +1380,11 @@ class _ApprovalPanelState extends State<ApprovalPanel> {
               }),
       ],
       if (history.isNotEmpty) ...[
-        TextButton(
-          onPressed: () => setState(() => _history = !_history),
-          child: Text('${_history ? 'Hide' : 'Show'} earlier submissions (${history.length})'),
+        const SizedBox(height: 8),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: WebButton('${_history ? 'Hide' : 'Show'} earlier submissions (${history.length})',
+              kind: WebButtonKind.ghost, small: true, onPressed: () => setState(() => _history = !_history)),
         ),
         if (_history)
           for (final h in history) ...[
@@ -1336,6 +1398,73 @@ class _ApprovalPanelState extends State<ApprovalPanel> {
           ],
       ],
     ]);
+  }
+}
+
+/// Asks what kind of supporting file is being attached (portal: a select in
+/// the attach popup). A FormSheet popup on every width; Cancel / X = null.
+Future<String?> pickProofKind(BuildContext context, List<String> kinds) async {
+  String kind = kinds.first;
+  final ok = await showFormSheet(
+    context,
+    title: 'Attach a file',
+    subtitle: 'Choose what kind of file it is, then pick the file(s).',
+    saveLabel: 'Choose file(s)',
+    builder: (ctx, setS) => [
+      ChoicePills<String>(
+        label: 'What kind of file?',
+        required: true,
+        options: [for (final k in kinds) Option<String>(k, kProofDocTypes[k] ?? k)],
+        value: kind,
+        onChanged: (v) => setS(() => kind = v),
+      ),
+    ],
+    onSave: () async {},
+  );
+  return ok ? kind : null;
+}
+
+/// One attached file: name (opens it), detail line, optional remove (X)
+/// with a tooltip - a compact portal row, not a Material list tile.
+class FileRow extends StatelessWidget {
+  const FileRow({super.key, required this.name, this.detail, this.onOpen, this.onRemove, this.removeTooltip = 'Remove'});
+  final String name;
+  final String? detail;
+  final VoidCallback? onOpen;
+  final VoidCallback? onRemove;
+  final String removeTooltip;
+
+  @override
+  Widget build(BuildContext context) {
+    final body = Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(children: [
+        const Icon(Ph.fileText, size: 18, color: Brand.muted),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            Text(name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: onOpen != null ? Web.orangeInk : Brand.heading)),
+            if (detail != null && detail!.isNotEmpty)
+              Text(detail!, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Brand.muted)),
+          ]),
+        ),
+        if (onRemove != null)
+          IconButton(
+            tooltip: removeTooltip,
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            icon: const Icon(Ph.x, size: 16, color: Brand.danger),
+            onPressed: onRemove,
+          ),
+      ]),
+    );
+    return onOpen == null ? body : InkWell(onTap: onOpen, borderRadius: BorderRadius.circular(8), child: body);
   }
 }
 
@@ -1390,30 +1519,22 @@ class ProofPicker extends StatelessWidget {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Caps('Supporting documents${required ? ' *' : ''}'),
       if (hint != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text(hint!, style: const TextStyle(fontSize: 12, color: Brand.muted))),
+      const SizedBox(height: 6),
       for (final p in value)
-        ListTile(
-          dense: true,
-          contentPadding: EdgeInsets.zero,
-          leading: const Icon(Icons.insert_drive_file_outlined),
-          title: Text(p.file.filename ?? 'file'),
-          subtitle: Text(kProofDocTypes[p.docType] ?? p.docType),
-          trailing: IconButton(icon: const Icon(Icons.close_rounded), onPressed: () => setState(() => value.remove(p))),
+        FileRow(
+          name: p.file.filename ?? 'file',
+          detail: kProofDocTypes[p.docType] ?? p.docType,
+          onRemove: () => setState(() => value.remove(p)),
+          removeTooltip: 'Remove file',
         ),
       Align(
         alignment: Alignment.centerLeft,
-        child: OutlinedButton.icon(
-          icon: const Icon(Icons.attach_file_rounded, size: 18),
-          label: const Text('Attach file'),
+        child: WebButton(
+          'Attach file',
+          small: true,
+          icon: Ph.paperclip,
           onPressed: () async {
-            final kind = await showModalBottomSheet<String>(
-              context: context,
-              builder: (ctx) => SafeArea(
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  const Padding(padding: EdgeInsets.all(16), child: Caps('What kind of file?')),
-                  for (final k in kinds) ListTile(title: Text(kProofDocTypes[k] ?? k), onTap: () => Navigator.pop(ctx, k)),
-                ]),
-              ),
-            );
+            final kind = await pickProofKind(context, kinds);
             if (kind == null) return;
             final files = await Files.pickFiles();
             if (files.isEmpty) return;

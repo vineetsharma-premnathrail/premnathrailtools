@@ -8,6 +8,7 @@ import '../../ui/files.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/perms.dart';
+import '../../ui/ph_icons.dart';
 import '../../ui/widgets.dart';
 import 'home_common.dart';
 
@@ -60,38 +61,31 @@ class _MyApprovalsScreenState extends State<MyApprovalsScreen> {
   Widget build(BuildContext context) {
     return SubPage(
       title: 'My Approvals',
-      fab: _tab == _Tab.delegations
-          ? CreateFab(
-              label: 'New delegation',
-              onPressed: () async {
-                if (await showDelegationForm(context)) _delegations.currentState?.reload();
-              },
-            )
-          : null,
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
-            color: Colors.white,
-            child: ChipBar(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-              children: [
-                for (final t in _Tab.values)
-                  CountChip(
-                    _tabLabels[t]!,
-                    t == _Tab.inbox && _inboxCount != null ? '($_inboxCount)' : null,
-                    selected: _tab == t,
-                    onTap: () => _setTab(t),
-                  ),
-              ],
-            ),
+          // Portal: four secondary buttons as tabs, the active one outlined orange.
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final t in _Tab.values)
+                WebButton(
+                  t == _Tab.inbox && _inboxCount != null ? '${_tabLabels[t]!} ($_inboxCount)' : _tabLabels[t]!,
+                  active: _tab == t,
+                  onPressed: () => _setTab(t),
+                ),
+            ]),
           ),
-          const Divider(height: 1),
           Expanded(
             child: KeyedSubtree(
               key: ValueKey(_tab),
               child: _tab == _Tab.delegations
-                  ? _DelegationsTab(listKey: _delegations)
+                  ? _DelegationsTab(
+                      listKey: _delegations,
+                      onNew: () async {
+                        if (await showDelegationForm(context)) _delegations.currentState?.reload();
+                      },
+                    )
                   : _RequestsTab(
                       tab: _tab,
                       onLoaded: (n) {
@@ -156,20 +150,24 @@ class _RequestsTabState extends State<_RequestsTab> {
                 padding: const EdgeInsets.fromLTRB(24, 48, 24, 24),
                 child: Column(
                   children: [
-                    const Icon(Icons.check_circle_rounded, size: 48, color: Brand.success),
+                    const Icon(Ph.checkCircle, size: 44, color: Brand.success),
                     const SizedBox(height: 10),
                     const Text('You are all caught up',
                         style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Brand.heading)),
                     const SizedBox(height: 4),
                     const Text('Approvals sent to you appear here.', style: TextStyle(color: Brand.muted)),
                     const SizedBox(height: 12),
-                    OutlinedButton(onPressed: widget.onSeeMine, child: const Text('See My submissions')),
+                    WebButton('See My submissions', onPressed: widget.onSeeMine),
                   ],
                 ),
               ),
             ]);
           }
-          return ListView(children: const [EmptyView('Nothing here yet.')]);
+          return ListView(children: [
+            EmptyView(widget.tab == _Tab.mine
+                ? 'Nothing here yet. Documents you send for approval appear here.'
+                : 'Nothing here yet. Approvals you decide appear here.'),
+          ]);
         }
         // Document-type chips (clickable counts) - filter on the phone.
         final counts = <String, int>{};
@@ -180,19 +178,46 @@ class _RequestsTabState extends State<_RequestsTab> {
         final types = counts.keys.toList()..sort();
         final type = counts.containsKey(_type) ? _type : null;
         final shown = type == null ? rows : rows.where((r) => txt(r['type_label']) == type).toList();
+        final wide = !webNarrow(context);
         return ListView(
           padding: const EdgeInsets.only(bottom: 32),
           children: [
             if (types.length > 1)
-              ChipBar(children: [
+              ChipBar(padding: const EdgeInsets.only(bottom: 10), children: [
                 CountChip('All', rows.length, selected: type == null, onTap: () => setState(() => _type = null)),
                 for (final t in types)
                   CountChip(t, counts[t],
                       selected: type == t, onTap: () => setState(() => _type = type == t ? null : t)),
-              ])
+              ]),
+            // Wide window: one table (portal: one card of compact rows); phone: cards.
+            if (wide)
+              WebTable<Json>(
+                rows: shown,
+                onRowTap: _open,
+                columns: [
+                  WebColumn<Json>('No.', cell: (r) => r['reference'], width: 150, link: true),
+                  WebColumn<Json>('Title', cell: (r) => r['title'], minWidth: 220, flex: 2),
+                  WebColumn<Json>('Type', cell: (r) => r['type_label'], minWidth: 150),
+                  WebColumn<Json>('From', cell: (r) {
+                    final from = txt(r['requester_name']);
+                    return r['acting_for'] != null ? '$from (on behalf of ${txt(r['acting_for'])})' : from;
+                  }, minWidth: 150),
+                  WebColumn<Json>('Submitted', cell: (r) => fmtDate(r['submitted_at']), width: 110),
+                  if (widget.tab == _Tab.inbox)
+                    WebColumn<Json>('Waiting', cell: (r) => ageText(r['submitted_at']), width: 100)
+                  else
+                    WebColumn<Json>('Completed',
+                        cell: (r) => r['completed_at'] == null ? null : fmtDate(r['completed_at']), width: 110),
+                  WebColumn<Json>('Amount',
+                      cell: (r) => r['amount'] == null ? null : fmtMoney(r['amount']), width: 120, numeric: true),
+                  WebColumn<Json>('Status', cell: (r) {
+                    final status = '${r['status'] ?? ''}';
+                    return Pill(_statusLabel[status] ?? humanize(status), _statusColor[status] ?? Brand.muted);
+                  }, width: 120),
+                ],
+              )
             else
-              const SizedBox(height: 10),
-            for (final r in shown) _RequestCard(r: r, inbox: widget.tab == _Tab.inbox, onTap: () => _open(r)),
+              for (final r in shown) _RequestCard(r: r, inbox: widget.tab == _Tab.inbox, onTap: () => _open(r)),
           ],
         );
       },
@@ -375,57 +400,32 @@ class _ApprovalDetailScreenState extends State<ApprovalDetailScreen> {
               child: _detailBody(req, rowsOf(data?['history'])),
             );
           }
+          final ready = s.connectionState == ConnectionState.done && !s.hasError;
           return SubPage(
             title: txt(row['reference'] ?? row['type_label']),
+            // Portal ApprovalPanel order: Approve, Return for changes, Reject.
             actions: [
+              if (ready && canAct) ...[
+                HeaderButton('Approve', busy: _busy, onPressed: _busy ? null : () => _decide(req, 'approve')),
+                HeaderButton('Return for changes',
+                    primary: false, onPressed: _busy ? null : () => _decide(req, 'return')),
+                HeaderButton('Reject',
+                    primary: false, danger: true, onPressed: _busy ? null : () => _decide(req, 'reject')),
+              ] else if (ready && canWithdraw)
+                HeaderButton('Withdraw approval request',
+                    primary: false, onPressed: _busy ? null : () => _withdraw(req)),
               if (url.isNotEmpty)
-                TextButton(
+                HeaderButton(
+                  'Open document',
+                  primary: false,
                   onPressed: () => runAction(context, () async {
                     // The document's own screen in the app; the web portal only
                     // for the few pages the app does not have.
                     if (!await openPortalLink(context, url)) await Files.openInPortal(url);
                   }),
-                  child: const Text('Open document'),
                 ),
             ],
             body: body,
-            bottom: s.connectionState != ConnectionState.done || s.hasError
-                ? null
-                : canAct
-                    ? Row(
-                        children: [
-                          Expanded(
-                            child: OutlinedButton(
-                              style: OutlinedButton.styleFrom(
-                                  foregroundColor: Brand.danger, minimumSize: const Size.fromHeight(48)),
-                              onPressed: _busy ? null : () => _decide(req, 'reject'),
-                              child: const Text('Reject'),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: OutlinedButton(
-                              style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-                              onPressed: _busy ? null : () => _decide(req, 'return'),
-                              child: const Text('Return', maxLines: 1),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: FilledButton(
-                              onPressed: _busy ? null : () => _decide(req, 'approve'),
-                              child: const Text('Approve'),
-                            ),
-                          ),
-                        ],
-                      )
-                    : canWithdraw
-                        ? OutlinedButton(
-                            style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-                            onPressed: _busy ? null : () => _withdraw(req),
-                            child: const Text('Withdraw approval request'),
-                          )
-                        : null,
           );
         },
       ),
@@ -475,10 +475,8 @@ class _ApprovalDetailScreenState extends State<ApprovalDetailScreen> {
         if (history.isNotEmpty)
           DetailSection(
             'Earlier submissions (${history.length})',
-            action: TextButton(
-              onPressed: () => setState(() => _showHistory = !_showHistory),
-              child: Text(_showHistory ? 'Hide' : 'Show'),
-            ),
+            action: WebButton(_showHistory ? 'Hide' : 'Show',
+                small: true, kind: WebButtonKind.ghost, onPressed: () => setState(() => _showHistory = !_showHistory)),
             children: [
               if (_showHistory)
                 for (final h in history) ...[
@@ -600,8 +598,11 @@ class _StepLine extends StatelessWidget {
 // ── My delegations ───────────────────────────────────────────────────────────
 
 class _DelegationsTab extends StatelessWidget {
-  const _DelegationsTab({required this.listKey});
+  const _DelegationsTab({required this.listKey, required this.onNew});
   final GlobalKey<LoadedState<List<Json>>> listKey;
+
+  /// "+ New delegation" (portal: primary button in the Delegate card header).
+  final VoidCallback onNew;
 
   Future<void> _end(BuildContext context, Json d) async {
     final yes = await confirmDialog(context,
@@ -622,15 +623,16 @@ class _DelegationsTab extends StatelessWidget {
       key: listKey,
       load: () async => rowsOf(await Api.get('/organization/delegations/mine')),
       builder: (ctx, rows, reload) => ListView(
-        padding: const EdgeInsets.only(top: 10, bottom: 96),
+        padding: const EdgeInsets.only(bottom: 32),
         children: [
-          const HintCard(
-            "While you're away, the delegate can decide anything waiting for you in the chosen dates. They still need "
-            "the module's Approve permission where the workflow requires it. Every decision records that it was made "
-            'on your behalf.',
-            title: 'Delegate my approvals',
-          ),
-          if (rows.isEmpty) const EmptyView('No delegations.'),
+          DetailSection('Delegate my approvals', action: HeaderButton('+ New delegation', onPressed: onNew), children: const [
+            Text(
+                "While you're away, the delegate can decide anything waiting for you in the chosen dates. They still need "
+                "the module's Approve permission where the workflow requires it. Every decision records that it was made "
+                'on your behalf.',
+                style: TextStyle(fontSize: 12.5, color: Brand.muted)),
+          ]),
+          if (rows.isEmpty) const EmptyView('No delegations yet. Use + New delegation when you will be away.'),
           for (final d in rows)
             Builder(builder: (ctx) {
               final mine = d['delegator_id'] == me;
@@ -652,12 +654,10 @@ class _DelegationsTab extends StatelessWidget {
                               : state == 'upcoming'
                                   ? const Color(0xFF2563EB)
                                   : const Color(0xFF78716C)),
-                      if (state != 'ended' && mine)
-                        TextButton(
-                          style: TextButton.styleFrom(foregroundColor: Brand.danger),
-                          onPressed: () => _end(ctx, d),
-                          child: const Text('End now'),
-                        ),
+                      if (state != 'ended' && mine) ...[
+                        const SizedBox(height: 6),
+                        WebButton('End now', small: true, kind: WebButtonKind.danger, onPressed: () => _end(ctx, d)),
+                      ],
                     ],
                   ),
                 ),

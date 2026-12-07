@@ -21,8 +21,10 @@ class StoreModuleHome extends StatelessWidget {
   final ErpModule module;
 
   // A page that is a feature of its tab also needs that feature's View.
-  static bool _sub(String tab, [String? feature]) =>
-      storeTab(tab) && (feature == null || Perm.canFeature('store', tab, feature, 'view'));
+  // `featureOnly` pages (Physical Count, Job Work) open on the feature's View alone — their
+  // server routes check only the feature, so the tick decides.
+  static bool _sub(String tab, [String? feature, bool featureOnly = false]) =>
+      (storeTab(tab) || featureOnly) && (feature == null || Perm.canFeature('store', tab, feature, 'view'));
 
   @override
   Widget build(BuildContext context) {
@@ -35,7 +37,7 @@ class StoreModuleHome extends StatelessWidget {
       if (_sub('movements')) ('Movements', (_) => const MovementsTab()),
       if (_sub('adjustments')) ('Adjustments', (_) => const AdjustmentsTab()),
       if (_sub('stock', 'reorder')) ('Reorder', (_) => const ReorderTab()),
-      if (_sub('adjustments', 'cycle_count')) ('Physical Count', (_) => const PhysicalCountTab()),
+      if (_sub('adjustments', 'cycle_count', true)) ('Physical Count', (_) => const PhysicalCountTab()),
     ];
     final inward = <(String, WidgetBuilder)>[
       if (_sub('grn')) ('GRN & Quality check', (_) => const GrnTab()),
@@ -44,7 +46,7 @@ class StoreModuleHome extends StatelessWidget {
     ];
     final outward = <(String, WidgetBuilder)>[
       if (_sub('issues')) ('Issues', (_) => const IssuesTab()),
-      if (_sub('issues', 'job_work')) ('Job Work', (_) => const JobWorkTab()),
+      if (_sub('issues', 'job_work', true)) ('Job Work', (_) => const JobWorkTab()),
       if (_sub('transfers')) ('Transfers', (_) => const TransfersTab()),
       if (_sub('reservations')) ('Reservations', (_) => const ReservationsTab()),
     ];

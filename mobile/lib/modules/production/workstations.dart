@@ -4,6 +4,7 @@ import '../../api/api.dart';
 import '../../ui/app_frame.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
+import '../../ui/web_controls.dart' show FilterButton;
 import '../../ui/widgets.dart';
 import 'prod_common.dart';
 
@@ -35,66 +36,58 @@ class _WorkstationsTabState extends State<WorkstationsTab> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      floatingActionButton: ProdPerm.can('workstations', 'create')
-          ? CreateFab(
-              label: 'New Workstation',
-              onPressed: () async {
-                final id = await showWorkstationForm(context);
-                if (id != null) {
-                  _reload();
-                  if (context.mounted) openScreen(context, WorkstationDetail(id: id));
-                }
-              })
-          : null,
-      body: ApiListView(
-        key: _list,
-        searchHint: 'Search by code or name…',
-        emptyText: 'No workstations yet. Add the machines and work centers your routing operations run on.',
-        load: (p, s) => Api.list('/production/workstations', query: {'status': _status, 'workstation_type': _type, 'search': s}),
-        header: Column(children: [
-          ChipRow([
-            CountChip('All types', null, selected: _type.isEmpty, onTap: () {
-              setState(() => _type = '');
-              _reload();
-            }),
-            for (final e in wsTypeLabels.entries)
-              CountChip(e.value, null, selected: _type == e.key, onTap: () {
-                setState(() => _type = _type == e.key ? '' : e.key);
-                _reload();
-              }),
-          ]),
-          ChipRow([
-            CountChip('All statuses', null, selected: _status.isEmpty, onTap: () {
-              setState(() => _status = '');
-              _reload();
-            }),
-            for (final e in _wsStatusLabels.entries)
-              CountChip(e.value, null, selected: _status == e.key, color: _wsStatusHex[e.key], onTap: () {
-                setState(() => _status = _status == e.key ? '' : e.key);
-                _reload();
-              }),
-          ]),
-          const SizedBox(height: 6),
-        ]),
-        itemBuilder: (ctx, w, reload) => RecordCard(
-          code: txt(w['code']),
-          title: txt(w['name']),
-          trailing: _wsPill(w['status']),
-          meta: [
-            ('Type', wsTypeLabels['${w['workstation_type']}'] ?? humanize(w['workstation_type'])),
-            ('Plant', txt(w['branch_name'])),
-            ('Capacity / day', '${fq(w['capacity_hours_per_day'])} h'),
-            ('Rate / hr', inr(w['hourly_rate'])),
-            ('Open Ops', fq(w['open_operations'])),
-          ],
-          onTap: () async {
-            await Navigator.of(ctx).push(MaterialPageRoute(builder: (_) => WorkstationDetail(id: idOf(w['id'])!)));
-            reload();
+    Future<void> open(Json w, VoidCallback reload) async {
+      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => WorkstationDetail(id: idOf(w['id'])!)));
+      reload();
+    }
+
+    return ApiListView(
+      key: _list,
+      searchHint: 'Search by code or name…',
+      emptyText: 'No workstations yet. Add the machines and work centers your routing operations run on.',
+      load: (p, s) => Api.list('/production/workstations', query: {'status': _status, 'workstation_type': _type, 'search': s}),
+      header: PageHeader('Workstations', eyebrow: 'Production Module', actions: [
+        FilterButton(
+          active: countSet([_type, _status]),
+          onClear: () {
+            setState(() {
+              _type = '';
+              _status = '';
+            });
+            _reload();
           },
+          builder: (ctx, setS) => [
+            filterSelect('Type', 'All types', _type, [for (final e in wsTypeLabels.entries) Option(e.key, e.value)], (v) {
+              setS(() => setState(() => _type = v));
+              _reload();
+            }),
+            filterSelect('Status', 'All statuses', _status, [for (final e in _wsStatusLabels.entries) Option(e.key, e.value)], (v) {
+              setS(() => setState(() => _status = v));
+              _reload();
+            }),
+          ],
         ),
-      ),
+        if (ProdPerm.can('workstations', 'create'))
+          HeaderButton('+ New Workstation', onPressed: () async {
+            final id = await showWorkstationForm(context);
+            if (id != null) {
+              _reload();
+              if (context.mounted) openScreen(context, WorkstationDetail(id: id));
+            }
+          }),
+      ]),
+      // Portal table: Code, Name, Type, Plant, Capacity / day, Rate / hr, Open Ops, Status.
+      columns: [
+        WebColumn<Json>('Code', cell: (w) => txt(w['code']), width: 120, link: true, sortKey: 'code'),
+        WebColumn<Json>('Name', cell: (w) => txt(w['name']), minWidth: 180, flex: 2),
+        WebColumn<Json>('Type', cell: (w) => wsTypeLabels['${w['workstation_type']}'] ?? humanize(w['workstation_type'])),
+        WebColumn<Json>('Plant', cell: (w) => w['branch_name']),
+        WebColumn<Json>('Capacity / day', cell: (w) => '${fq(w['capacity_hours_per_day'])} h', width: 130, numeric: true),
+        WebColumn<Json>('Rate / hr', cell: (w) => inr(w['hourly_rate']), width: 120, numeric: true),
+        WebColumn<Json>('Open Ops', cell: (w) => fq(w['open_operations']), width: 100, numeric: true),
+        WebColumn<Json>('Status', cell: (w) => _wsPill(w['status']), width: 150),
+      ],
+      onRowTap: (w, reload) => open(w, reload),
     );
   }
 }

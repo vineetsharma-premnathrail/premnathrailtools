@@ -37,8 +37,8 @@ Future<MultipartFile?> _pickImage(BuildContext context) async {
   if (f == null) return null;
   if (f.length > 2 * 1024 * 1024) {
     if (context.mounted) {
-      showSnack(context, '${f.filename} is ${(f.length / 1024 / 1024).toStringAsFixed(1)} MB; the image can be at most 2 MB. '
-          'Crop it or save it at a lower resolution.', error: true);
+      showMessage(context, 'Image too large', '${f.filename} is ${(f.length / 1024 / 1024).toStringAsFixed(1)} MB; the image can be at most 2 MB. '
+          'Crop it or save it at a lower resolution.', danger: true);
     }
     return null;
   }
@@ -134,7 +134,7 @@ class _DirectorsPanelState extends State<DirectorsPanel> {
       await f();
       if (mounted && success != null) showSnack(context, success);
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) showMessage(context, 'Action failed', ApiClient.describe(e), danger: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }

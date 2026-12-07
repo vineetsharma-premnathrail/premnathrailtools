@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import '../../api/api.dart';
 import '../../ui/app_frame.dart';
 import '../../ui/format.dart';
+import '../../ui/web_controls.dart' show FilterButton;
+import '../../ui/web_kit.dart' show AutoGrid;
 import '../../ui/widgets.dart';
 import 'mt_assets.dart';
 import 'mt_common.dart';
@@ -61,38 +63,40 @@ class _MaintenanceDashboardState extends State<MaintenanceDashboard> {
     }
   }
 
-  void _sub(String title, Widget body) => openScreen(context, SubPage(title: title, body: body));
+  void _sub(String title, Widget body) => openScreen(context, SubPage(title: title, body: MtSubBody(child: body)));
 
   @override
   Widget build(BuildContext context) {
     final branches = MtLookups.branches(_lookups);
     final d = _data;
-    return withFab(
-      RefreshIndicator(
-        onRefresh: _load,
-        child: ListView(
-          padding: const EdgeInsets.only(bottom: 88),
-          children: [
-            const MtHeader('Maintenance Dashboard'),
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView(
+        padding: const EdgeInsets.only(bottom: 32),
+        children: [
+          MtHeader('Maintenance Dashboard', actions: [
             if (branches.length > 1)
-              filterRow([
-                FilterSelect<int>(
-                  allLabel: 'All plants',
-                  value: _branch,
-                  options: branches,
-                  onChanged: (v) {
+              FilterButton(
+                active: countSet([_branch]),
+                onClear: () {
+                  setState(() => _branch = null);
+                  _load();
+                },
+                builder: (ctx, setS) => [
+                  filterSelect<int>('Plant', 'All plants', _branch, branches, (v) {
+                    setS(() {});
                     setState(() => _branch = v);
                     _load();
-                  },
-                ),
-              ]),
-            if (_error != null) Padding(padding: const EdgeInsets.all(16), child: ErrorBanner(_error!)),
-            if (d == null && _error == null) const LoadingView(),
-            if (d != null) ..._body(d),
-          ],
-        ),
+                  }),
+                ],
+              ),
+            HeaderButton('+ Report Breakdown', onPressed: () => reportBreakdown(context, onCreated: _load)),
+          ]),
+          if (_error != null) Padding(padding: const EdgeInsets.only(bottom: 12), child: ErrorBanner(_error!)),
+          if (d == null && _error == null) const LoadingView(message: 'Loading dashboard…'),
+          if (d != null) ..._body(d),
+        ],
       ),
-      CreateFab(label: 'Report Breakdown', onPressed: () => reportBreakdown(context, onCreated: _load)),
     );
   }
 
@@ -181,6 +185,8 @@ class _MaintenanceDashboardState extends State<MaintenanceDashboard> {
           ),
         ],
       ]),
+      // Portal: the record cards sit side by side (flex 1 1 420px).
+      AutoGrid(minWidth: (_) => 420, children: [
       DetailSection('Machines down now', children: [
         if (asList(d['machines_down']).isEmpty) mutedText('Every asset is running.'),
         for (final x in asList(d['machines_down']))
@@ -235,7 +241,7 @@ class _MaintenanceDashboardState extends State<MaintenanceDashboard> {
       if (pmDue != null || pmOver != null || spLow != null) ...[
         DetailSection(
           'Preventive maintenance — overdue & due this week',
-          action: TextButton(onPressed: () => _sub('PM Schedule', const ScheduleTab()), child: const Text('PM schedule →')),
+          action: WebButton('PM schedule →', kind: WebButtonKind.ghost, small: true, onPressed: () => _sub('PM Schedule', const ScheduleTab())),
           children: [
             if (asList(pmOver?['items']).isEmpty && asList(pmDue?['items']).isEmpty)
               mutedText('Nothing overdue and nothing due this week.'),
@@ -260,7 +266,7 @@ class _MaintenanceDashboardState extends State<MaintenanceDashboard> {
         ),
         DetailSection(
           'Critical spares below minimum',
-          action: TextButton(onPressed: () => _sub('Spares', const SparesList()), child: const Text('Spares →')),
+          action: WebButton('Spares →', kind: WebButtonKind.ghost, small: true, onPressed: () => _sub('Spares', const SparesList())),
           children: [
             if (asList(spLow?['items']).isEmpty) mutedText('All critical spares are at or above minimum stock.'),
             for (final s in asList(spLow?['items']))
@@ -276,6 +282,7 @@ class _MaintenanceDashboardState extends State<MaintenanceDashboard> {
           ],
         ),
       ],
+      ]),
     ];
   }
 }

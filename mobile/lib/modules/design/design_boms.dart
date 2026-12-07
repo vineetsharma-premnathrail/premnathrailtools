@@ -68,64 +68,86 @@ class _DesignBomsTabState extends State<DesignBomsTab> {
   @override
   Widget build(BuildContext context) {
     final team = _me.isNotEmpty && DesignMe.role(_me) != 'viewer';
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      floatingActionButton: team ? CreateFab(label: 'New BOM', onPressed: _new) : null,
-      body: ApiListView(
-        key: _list,
-        searchHint: 'Search by BOM number, title or product item…',
-        emptyText: 'No BOMs match these filters.${_status.isNotEmpty ? ' Try the “All” tab.' : ' Use + New BOM to create one.'}',
-        header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const PageHeader('Bills of Materials',
-              subtitle:
-                  'Engineering BOMs — one per product item, revision-controlled like drawings. Released BOMs are what Store and Purchase build from.'),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Wrap(spacing: 8, children: [
+    return ApiListView(
+      key: _list,
+      searchHint: 'Search by BOM number, title or product item…',
+      emptyText: 'No BOMs match these filters.${_status.isNotEmpty ? ' Try the “All” tab.' : ' Use + New BOM to create one.'}',
+      header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        PageHeader('Bills of Materials',
+            eyebrow: 'Design Module',
+            subtitle:
+                'Engineering BOMs — one per product item, revision-controlled like drawings. Released BOMs are what Store and Purchase build from.',
+            actions: [
               if (team)
-                OutlinedButton.icon(
-                  icon: const Icon(Icons.fiber_new_outlined, size: 18),
-                  label: const Text('New item codes requested'),
-                  onPressed: () => openScreen(context, const SubPage(title: 'New item codes requested', body: _NewItemRequests())),
-                ),
-              OutlinedButton.icon(
-                icon: const Icon(Icons.account_tree_outlined, size: 18),
-                label: const Text('Where used'),
-                onPressed: () => openScreen(context, const SubPage(title: 'Where used', body: _WhereUsed())),
-              ),
+                HeaderButton('New item codes requested',
+                    primary: false,
+                    onPressed: () =>
+                        openScreen(context, const SubPage(title: 'New item codes requested', body: _NewItemRequests()))),
+              HeaderButton('Where used',
+                  primary: false,
+                  onPressed: () => openScreen(context, const SubPage(title: 'Where used', body: _WhereUsed()))),
+              if (team) HeaderButton('+ New BOM', onPressed: _new),
             ]),
-          ),
-          ChipRow(children: [
-            for (final t in _statusTabs)
-              CountChip(t.$2, null, selected: _status == t.$1, onTap: () {
-                setState(() => _status = t.$1);
-                _list.currentState?.reload();
-              }),
-          ]),
+        ChipRow(children: [
+          for (final t in _statusTabs)
+            CountChip(t.$2, null, selected: _status == t.$1, onTap: () {
+              setState(() => _status = t.$1);
+              _list.currentState?.reload();
+            }),
         ]),
-        load: (p, s) => Api.list('/design/boms', query: {'status': _status, 'search': s}),
-        itemBuilder: (ctx, b, reload) => RecordCard(
-          code: str(b['bom_number']),
-          title: str(b['title']),
-          subtitle: '${txt(b['product_item_code'])}${str(b['product_item_name']).isEmpty ? '' : ' — ${b['product_item_name']}'}',
-          trailing: Padding(padding: const EdgeInsets.only(left: 8), child: bomStatusBadge(b['display_status'])),
-          meta: [
-            ('Project', txt(b['order_project_display'] ?? b['pm_project_label'] ?? b['erp_project_label'])),
-            ('Released Rev', str(b['released_revision_label']).isEmpty ? 'Not released' : '${b['released_revision_label']} · ${fmtDate(b['released_at'])}'),
-            if (str(b['open_revision_label']).isNotEmpty)
-              (
-                'Work in Progress',
-                '${b['open_revision_label']} ${_openRevLabels[str(b['open_revision_status'])] ?? ''}'
-                    '${str(b['pending_with_name']).isEmpty ? '' : ' · with ${b['pending_with_name']}'}'
-              ),
-            ('Lines', '${b['line_count'] ?? 0}'),
-            ('Owner', txt(b['owner_name'])),
-          ],
-          onTap: () async {
-            await Navigator.of(ctx).push(MaterialPageRoute(builder: (_) => DesignBomDetail(id: asInt(b['id'])!)));
-            reload();
-          },
-        ),
+      ]),
+      load: (p, s) => Api.list('/design/boms', query: {'status': _status, 'search': s}),
+      columns: webNarrow(context)
+          ? null
+          : [
+              WebColumn<Json>('BOM No.', cell: (b) => str(b['bom_number']), width: 130, link: true),
+              WebColumn<Json>('Product item',
+                  cell: (b) =>
+                      '${txt(b['product_item_code'])}${str(b['product_item_name']).isEmpty ? '' : ' — ${b['product_item_name']}'}',
+                  minWidth: 170),
+              WebColumn<Json>('Title', cell: (b) => str(b['title']), flex: 2, minWidth: 170),
+              WebColumn<Json>('Project',
+                  cell: (b) => txt(b['order_project_display'] ?? b['pm_project_label'] ?? b['erp_project_label']), minWidth: 140),
+              WebColumn<Json>('Released Rev',
+                  cell: (b) => str(b['released_revision_label']).isEmpty
+                      ? 'Not released'
+                      : '${b['released_revision_label']} · ${fmtDate(b['released_at'])}',
+                  minWidth: 140),
+              WebColumn<Json>('Work in Progress',
+                  cell: (b) => str(b['open_revision_label']).isEmpty
+                      ? '—'
+                      : '${b['open_revision_label']} ${_openRevLabels[str(b['open_revision_status'])] ?? ''}'
+                          '${str(b['pending_with_name']).isEmpty ? '' : ' · with ${b['pending_with_name']}'}',
+                  minWidth: 160),
+              WebColumn<Json>('Lines', cell: (b) => '${b['line_count'] ?? 0}', width: 70, numeric: true),
+              WebColumn<Json>('Owner', cell: (b) => txt(b['owner_name']), minWidth: 120),
+              WebColumn<Json>('Status', cell: (b) => bomStatusBadge(b['display_status']), width: 140),
+            ],
+      onRowTap: (b, reload) async {
+        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => DesignBomDetail(id: asInt(b['id'])!)));
+        reload();
+      },
+      itemBuilder: (ctx, b, reload) => RecordCard(
+        code: str(b['bom_number']),
+        title: str(b['title']),
+        subtitle: '${txt(b['product_item_code'])}${str(b['product_item_name']).isEmpty ? '' : ' — ${b['product_item_name']}'}',
+        trailing: Padding(padding: const EdgeInsets.only(left: 8), child: bomStatusBadge(b['display_status'])),
+        meta: [
+          ('Project', txt(b['order_project_display'] ?? b['pm_project_label'] ?? b['erp_project_label'])),
+          ('Released Rev', str(b['released_revision_label']).isEmpty ? 'Not released' : '${b['released_revision_label']} · ${fmtDate(b['released_at'])}'),
+          if (str(b['open_revision_label']).isNotEmpty)
+            (
+              'Work in Progress',
+              '${b['open_revision_label']} ${_openRevLabels[str(b['open_revision_status'])] ?? ''}'
+                  '${str(b['pending_with_name']).isEmpty ? '' : ' · with ${b['pending_with_name']}'}'
+            ),
+          ('Lines', '${b['line_count'] ?? 0}'),
+          ('Owner', txt(b['owner_name'])),
+        ],
+        onTap: () async {
+          await Navigator.of(ctx).push(MaterialPageRoute(builder: (_) => DesignBomDetail(id: asInt(b['id'])!)));
+          reload();
+        },
       ),
     );
   }
@@ -178,7 +200,7 @@ class _WhereUsedState extends State<_WhereUsed> {
   @override
   Widget build(BuildContext context) {
     final r = _result;
-    return ListView(padding: const EdgeInsets.all(16), children: [
+    return ListView(padding: const EdgeInsets.symmetric(vertical: 16), children: [
       AppSelect<String>(
           label: 'Look up',
           clearable: false,
@@ -208,8 +230,7 @@ class _WhereUsedState extends State<_WhereUsed> {
         const SizedBox(height: 8),
         if (jsonList(r['boms']).isEmpty) const Text('Not used in any BOM.', style: TextStyle(color: Brand.muted)),
         for (final w in jsonList(r['boms']))
-          ListTile(
-            contentPadding: EdgeInsets.zero,
+          LinkRow(
             onTap: () => openScreen(context, DesignBomDetail(id: asInt(w['bom_id'])!)),
             title: Text('${w['bom_number']} · ${w['revision_label']} (${labelOf(bomStatusLabels, w['revision_status'])})',
                 style: const TextStyle(fontWeight: FontWeight.w600, color: Brand.primaryActive)),
@@ -217,15 +238,13 @@ class _WhereUsedState extends State<_WhereUsed> {
                 '${[str(w['pm_project_label']), str(w['erp_project_label'])].where((s) => s.isNotEmpty).map((s) => ' · $s').join()}'),
           ),
         for (final d in jsonList(r['drawings']))
-          ListTile(
-            contentPadding: EdgeInsets.zero,
+          LinkRow(
             onTap: () => openScreen(context, DesignDocumentDetail(id: asInt(d['id'])!)),
             title: Text('Drawing ${d['doc_number']}', style: const TextStyle(fontWeight: FontWeight.w600)),
             subtitle: Text(str(d['title'])),
           ),
         for (final b in jsonList(r['own_boms']))
-          ListTile(
-            contentPadding: EdgeInsets.zero,
+          LinkRow(
             onTap: () => openScreen(context, DesignBomDetail(id: asInt(b['id'])!)),
             title: Text('Own BOM ${b['bom_number']}', style: const TextStyle(fontWeight: FontWeight.w600)),
             subtitle: Text(str(b['title'])),
@@ -787,7 +806,7 @@ class _DesignBomDetailState extends State<DesignBomDetail> {
       if (mounted) setState(() => _explosion = rows);
     } catch (e) {
       if (mounted) {
-        showSnack(context, ApiClient.describe(e), error: true);
+        showMessage(context, 'Could not load the full BOM explosion', ApiClient.describe(e), danger: true);
         setState(() => _explosionOpen = false);
       }
     }
@@ -827,7 +846,7 @@ class _DesignBomDetailState extends State<DesignBomDetail> {
     final b = _bom;
     return SubPage(
       title: b == null ? 'BOM' : str(b['bom_number']),
-      bottom: b == null ? null : actionBar(context, _actions(b), busy: _busy),
+      actions: b == null ? const [] : headerActions(context, _actions(b), busy: _busy),
       body: b == null ? (_error != null ? ErrorView(_error!, onRetry: _load) : const LoadingView()) : RefreshIndicator(onRefresh: _load, child: _body(b)),
     );
   }
@@ -846,10 +865,10 @@ class _DesignBomDetailState extends State<DesignBomDetail> {
     final events = jsonList(b['events']);
     return ListView(padding: const EdgeInsets.only(top: 12, bottom: 24), children: [
       if (str(b['status']) == 'obsolete')
-        Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 12), child: ErrorBanner('Obsolete — not for use. ${txt(b['obsolete_reason'])}')),
+        Padding(padding: const EdgeInsets.only(top: 0, bottom: 12), child: ErrorBanner('Obsolete — not for use. ${txt(b['obsolete_reason'])}')),
       if (b['viewer_only'] == true)
         const Padding(
-          padding: EdgeInsets.fromLTRB(16, 0, 16, 12),
+          padding: EdgeInsets.only(top: 0, bottom: 12),
           child: InfoNote("You're viewing released revisions only. Drafts and revisions in check are visible to the Design team. To ask for a change, raise an ECR."),
         ),
       DetailSection(str(b['title']), children: [
@@ -972,11 +991,9 @@ class _DesignBomDetailState extends State<DesignBomDetail> {
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 6),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Row(children: [
+                Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
                   Text(str(r['revision_label']), style: const TextStyle(fontWeight: FontWeight.w700)),
-                  const SizedBox(width: 8),
                   bomStatusBadge(r['status']),
-                  const SizedBox(width: 8),
                   Text('${r['line_count'] ?? jsonList(r['lines']).length} lines', style: const TextStyle(fontSize: 12, color: Brand.muted)),
                 ]),
                 if (str(r['change_summary']).isNotEmpty) Text(str(r['change_summary']), style: const TextStyle(fontSize: 12.5)),
@@ -991,8 +1008,7 @@ class _DesignBomDetailState extends State<DesignBomDetail> {
         DetailSection('Where used', children: [
           if (whereUsed.isEmpty) Text("${str(b['product_item_code']).isEmpty ? 'This product' : b['product_item_code']} isn't a line on any other BOM.", style: const TextStyle(fontSize: 13, color: Brand.muted)),
           for (final w in whereUsed)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
+            LinkRow(
               onTap: () => openScreen(context, DesignBomDetail(id: asInt(w['bom_id'])!)),
               title: Text('${w['bom_number']} · ${w['revision_label']}', style: const TextStyle(fontWeight: FontWeight.w700, color: Brand.primaryActive)),
               subtitle: Text('${w['bom_title']} · Qty ${txt(w['quantity'])}'),

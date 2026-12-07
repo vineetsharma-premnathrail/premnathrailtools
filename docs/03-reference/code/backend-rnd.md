@@ -1,6 +1,6 @@
 # Code reference (backend): rnd
 
-> **GENERATED FILE. Do not edit by hand.** Source: Python source parsed with `ast` (no code is executed). Generated on 2026-11-28 from commit ff742397 plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: Python source parsed with `ast` (no code is executed). Generated on 2026-12-07 from commit 3cdd5ead plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
 Public classes and functions with the first line of their docstring. Private names (leading `_`) are counted, not listed.
@@ -88,7 +88,8 @@ Per-tool calculation snapshots — one table per R&D tool, populated
 - `async preview_document(document_id: int, db: Session=Depends(get_db), user: User=Depends(require_app_access('…`: Short-lived Microsoft-viewer link for the in-portal viewer (Word, Excel, PowerPoint, ...),
 - `async get_document_content(document_id: int, db: Session=Depends(get_db), user: User=Depends(require_app_acce…`: Raw bytes for in-app viewing via the app-only Graph token — never the
 - `async delete_document(document_id: int, db: Session=Depends(get_db), user: User=Depends(require_app_access('r…`: 
-- _7 private name(s) not listed_
+- `async replace_document(document_id: int, file: UploadFile=File(...), db: Session=Depends(get_db), user: User=…`: Swap the file of a document (e.g. a task's drawing after a correction):
+- _9 private name(s) not listed_
 
 ### `app/modules/rnd/routes/history.py`
 
@@ -146,7 +147,7 @@ Tasks on an R&D (Prototype / Research) project.
 - `async edit_task(task_id: int, payload: TaskEditPayload, db: Session=Depends(get_db), user: User=Depends(get_c…`: The task's creator (or a lead / admin) changes what, who or when — only while it is open.
 - class `ReviewPayload(BaseModel)`: 
 - `async extend_task(task_id: int, reason: str=Form(...), new_due_date: str=Form(...), db: Session=Depends(get_d…`: 
-- `async complete_task(task_id: int, remarks: str=Form(...), delay_reason: str \| None=Form(None), files: list[U…`: Assignee completes the task themselves (remarks + files; a delay reason when late).
+- `async complete_task(task_id: int, remarks: str=Form(...), delay_reason: str \| None=Form(None), files: list[U…`: The assignee completes the task (remarks + files; a delay reason when late). Whoever reviews it (its
 - `async task_progress(task_id: int, payload: TaskProgressPayload, db: Session=Depends(get_db), user: User=Depen…`: Tick / untick a checklist step or change the work status of an open task —
 - `async request_approval(task_id: int, request: str=Form(...), files: list[UploadFile] \| None=File(None), db: …`: Assignee asks whoever created the task (or a lead) to approve something task-related.
 - class `ApprovalDecision(BaseModel)`: 
@@ -156,7 +157,7 @@ Tasks on an R&D (Prototype / Research) project.
 - `async reopen_task(task_id: int, payload: ReviewPayload, db: Session=Depends(get_db), user: User=Depends(get_c…`: 
 - `async delete_task(task_id: int, db: Session=Depends(get_db), user: User=Depends(get_current_user))`: Remove a cancelled task for good (with its sub-tasks, history, approval requests and files on the
 - `async cancel_task(task_id: int, payload: ReviewPayload, db: Session=Depends(get_db), user: User=Depends(get_c…`: 
-- _29 private name(s) not listed_
+- _30 private name(s) not listed_
 
 ### `app/modules/rnd/routes/projects.py`
 
@@ -194,10 +195,14 @@ R&D work on a requirement: tasks the head hands out, linked projects and the
 - `async upload_documents(source: Source, record_id: int, files: list[UploadFile]=File(...), category: str \| No…`: Upload files to the requirement under one fixed category (required).
 - class `CategoryPayload(BaseModel)`: 
 - `async set_document_category(document_id: int, payload: CategoryPayload, db: Session=Depends(get_db), user: Us…`: The uploader or the R&D head changes a file's category.
+- `async share_document_with_bd(document_id: int, db: Session=Depends(get_db), user: User=Depends(get_current_us…`: One click: list this R&D file under the inquiry's / tender's Internal Documents in CRM, for
+- `async unshare_document_with_bd(document_id: int, db: Session=Depends(get_db), user: User=Depends(get_current_…`: Take a one-click share back (the person who shared it, or the R&D head). Files sent as
 - `async all_documents(source: Source, record_id: int, category: str \| None=None, db: Session=Depends(get_db), …`: Every file on the requirement R&D may see, in one list for the
 - `async document_content(document_id: int, db: Session=Depends(get_db), user: User=Depends(get_current_user))`: 
 - `async document_preview(document_id: int, db: Session=Depends(get_db), user: User=Depends(get_current_user))`: Short-lived Microsoft-viewer link for the in-portal viewer (Word, Excel, PowerPoint, ...),
 - `async document_download_url(document_id: int, db: Session=Depends(get_db), user: User=Depends(get_current_use…`: 
+- `async delete_task_document(document_id: int, db: Session=Depends(get_db), user: User=Depends(get_current_user…`: Remove a file from a task. The SharePoint file is kept (task files may be shared
+- `async replace_task_document(document_id: int, file: UploadFile=File(...), db: Session=Depends(get_db), user: …`: Put a new file in place of a task file: same task, same place in the list.
 - `async my_tasks(include_done: bool=False, db: Session=Depends(get_db), user: User=Depends(get_current_user))`: Tasks assigned to me across requirements (open + awaiting review by default).
 - `async list_tasks(source: Source, record_id: int, db: Session=Depends(get_db), user: User=Depends(get_current_…`: Every task on the requirement for the R&D side; someone outside R&D
 - `async task_detail(task_id: int, db: Session=Depends(get_db), user: User=Depends(get_current_user))`: One requirement task on its own page (R&D › R&D Tasks › task): the task, its
@@ -205,7 +210,7 @@ R&D work on a requirement: tasks the head hands out, linked projects and the
 - `async create_requirement_task(db: Session, user: User, *, source: str, record_id: int, title: str, assigned_t…`: Create a task on a requirement (shared by this router and POST /rnd/tasks).
 - `async create_task(source: Source, record_id: int, title: str=Form(...), assigned_to_id: int=Form(...), due_da…`: Give a task on the requirement to a person in R&D or in an engineering department.
 - `async extend_task(task_id: int, reason: str=Form(...), new_due_date: str=Form(...), db: Session=Depends(get_d…`: Assignee: why it isn't done, and the new completion date (= new due date).
-- `async complete_task(task_id: int, remarks: str=Form(...), delay_reason: str \| None=Form(None), files: list[U…`: Assignee completes the task themselves (remarks + files; a delay reason when late).
+- `async complete_task(task_id: int, remarks: str=Form(...), delay_reason: str \| None=Form(None), files: list[U…`: The assignee completes the task (remarks + files; a delay reason when late). The person who gave it
 - `async request_approval(task_id: int, request: str=Form(...), files: list[UploadFile] \| None=File(None), back…`: Assignee asks the person who gave the task (or the R&D head) to approve something task-related.
 - class `ApprovalDecision(BaseModel)`: 
 - `async decide_approval(approval_id: int, payload: ApprovalDecision, db: Session=Depends(get_db), user: User=De…`: 
@@ -220,7 +225,7 @@ R&D work on a requirement: tasks the head hands out, linked projects and the
 - `async reopen_task(task_id: int, payload: ReviewPayload, db: Session=Depends(get_db), user: User=Depends(get_c…`: 
 - `async delete_task(task_id: int, db: Session=Depends(get_db), user: User=Depends(get_current_user))`: Remove a cancelled task for good (with its sub-tasks, history, approval requests and files on the
 - `async cancel_task(task_id: int, payload: ReviewPayload, db: Session=Depends(get_db), user: User=Depends(get_c…`: 
-- _27 private name(s) not listed_
+- _29 private name(s) not listed_
 
 ### `app/modules/rnd/routes/requirements.py`
 
@@ -256,6 +261,7 @@ R&D › R&D Tasks — one board over requirement tasks, Prototype / Research
 - `async requirement_options(q: str \| None=None, db: Session=Depends(get_db), user: User=Depends(get_current_us…`: Requirements the user can open whose latest revision is accepted (the Requirement picker of Create …
 - `async project_options(q: str \| None=None, db: Session=Depends(get_db), user: User=Depends(get_current_user))`: Prototype / Research projects the user may give tasks on: a lead of the project, an admin,
 - `async pm_project_options(q: str \| None=None, db: Session=Depends(get_db), user: User=Depends(get_current_use…`: Every All Projects entry the user may give R&D tasks on (the Project picker of Create Task):
+- `async pm_project_options_empty_reason(db: Session=Depends(get_db), user: User=Depends(get_current_user))`: Why the Project picker of Create Task is empty, so the form states the real reason:
 - `async assignees(type: Literal['requirement', 'prototype', 'project'], source: Literal['inquiry', 'tender'] \|…`: Who the chosen requirement / project can give the task to (after the role's "Assign to" rule).
 - `async create_task(type: str \| None=Form(None), source: str \| None=Form(None), record_id: int \| None=Form(N…`: Create Task. Type decides the form: `requirement` (source + record_id of an accepted
 - _2 private name(s) not listed_

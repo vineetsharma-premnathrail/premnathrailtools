@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -8,6 +10,7 @@ import '../../ui/files.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/perms.dart';
+import '../../ui/web_kit.dart' show AutoGrid;
 import '../../ui/widgets.dart';
 
 // Shared bits of the Maintenance module - the phone side of
@@ -320,7 +323,8 @@ Pill statusPill(Map<String, String> labels, Map<String, Color> colors, Object? v
 
 Pill priorityPill(Object? v, {String suffix = ''}) => Pill('${priorityText(v)}$suffix', priorityHex[normPriority(v)]!);
 
-/// Page title block: small caps line, title, subtitle, actions.
+/// Page title block (portal page header): eyebrow, title 24, subtitle,
+/// actions on the right - the shared [PageHeader], no side inset.
 class MtHeader extends StatelessWidget {
   const MtHeader(this.title, {super.key, this.caps = 'Maintenance Module', this.subtitle, this.actions = const []});
   final String title;
@@ -330,30 +334,64 @@ class MtHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Caps(caps),
-          const SizedBox(height: 2),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Text(title, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: Brand.heading)),
-              ),
-              ...actions,
-            ],
-          ),
-          if (subtitle != null && subtitle!.isNotEmpty) ...[
-            const SizedBox(height: 4),
-            Text(subtitle!, style: const TextStyle(fontSize: 13, color: Brand.muted)),
+    // Inside a SubPage the shell header already shows the title once: keep
+    // only the subtitle and the actions.
+    if (MtSubBody.inside(context)) {
+      if ((subtitle ?? '').isEmpty && actions.isEmpty) return const SizedBox(height: 4);
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 14),
+        child: Wrap(
+          spacing: 10,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          alignment: WrapAlignment.spaceBetween,
+          children: [
+            if ((subtitle ?? '').isNotEmpty)
+              Text(subtitle!, style: const TextStyle(fontSize: 13.5, height: 1.4, color: Brand.secondary)),
+            if (actions.isNotEmpty)
+              Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: actions),
           ],
-        ],
-      ),
-    );
+        ),
+      );
+    }
+    return PageHeader(title, eyebrow: caps, subtitle: subtitle, actions: actions);
   }
+}
+
+/// Marks a module list opened inside a [SubPage] (dashboard drill-down), so
+/// its [MtHeader] does not repeat the title the SubPage already shows.
+class MtSubBody extends InheritedWidget {
+  const MtSubBody({super.key, required super.child});
+
+  static bool inside(BuildContext context) => context.dependOnInheritedWidgetOfExactType<MtSubBody>() != null;
+
+  @override
+  bool updateShouldNotify(MtSubBody oldWidget) => false;
+}
+
+/// On / off choice pill (portal choice pill): idle white with a hairline
+/// border, chosen = the colour tint with a colour border.
+class TogglePill extends StatelessWidget {
+  const TogglePill({super.key, required this.text, required this.selected, this.onTap, this.color = Web.orangeInk});
+  final String text;
+  final bool selected;
+  final VoidCallback? onTap;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Material(
+        color: selected ? color.withValues(alpha: 0.10) : Colors.white,
+        shape: StadiumBorder(side: BorderSide(color: selected ? color : Web.borderNormal)),
+        child: InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            child: Text(text,
+                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: selected ? color : Web.stone600)),
+          ),
+        ),
+      );
 }
 
 /// Coloured notice box (portal: the tinted banners above a record).
@@ -366,7 +404,7 @@ class NoteBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      padding: const EdgeInsets.only(bottom: 12),
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(10),
@@ -420,26 +458,12 @@ class KpiTile extends StatelessWidget {
   }
 }
 
-/// Tiles two per row.
-Widget kpiGrid(List<Widget> tiles) {
-  final rows = <Widget>[];
-  for (var i = 0; i < tiles.length; i += 2) {
-    rows.add(Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: IntrinsicHeight(
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Expanded(child: tiles[i]),
-            const SizedBox(width: 10),
-            Expanded(child: i + 1 < tiles.length ? tiles[i + 1] : const SizedBox()),
-          ],
-        ),
-      ),
-    ));
-  }
-  return Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Column(children: rows));
-}
+/// Portal stat strip: equal columns at least 180 wide (grid auto-fill, gap
+/// 12) - 2 on a phone, 5-7 on a wide window, never stretched tiles.
+Widget kpiGrid(List<Widget> tiles) => Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: AutoGrid(minWidth: (_) => 180, children: tiles),
+    );
 
 /// One tappable line inside a section (portal table row / list row).
 class LineItem extends StatelessWidget {
@@ -499,19 +523,10 @@ Widget mutedText(String text) => Padding(
 Widget smallText(String text, {Color color = Brand.muted, FontWeight? weight}) =>
     Text(text, style: TextStyle(fontSize: 12, color: color, fontWeight: weight));
 
-/// Compact secondary button used inside sections ("+ Add", "Issue" ...).
-Widget smallBtn(String text, VoidCallback? onTap, {bool danger = false}) => OutlinedButton(
-      style: OutlinedButton.styleFrom(
-        minimumSize: const Size(0, 34),
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        visualDensity: VisualDensity.compact,
-        foregroundColor: danger ? kRed : Brand.body,
-        side: BorderSide(color: danger ? kRed.withValues(alpha: 0.4) : Brand.border),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      ),
-      onPressed: onTap,
-      child: Text(text, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-    );
+/// Compact secondary button used inside sections ("+ Add", "Issue" ...) -
+/// the portal secondary button, never full width.
+Widget smallBtn(String text, VoidCallback? onTap, {bool danger = false}) =>
+    WebButton(text, onPressed: onTap, kind: danger ? WebButtonKind.danger : WebButtonKind.secondary);
 
 /// Label + value pair shown side by side (cost grid, permit facts).
 Widget factLine(String labelText, String value) => Padding(
@@ -530,128 +545,31 @@ Widget hintText(String text) => Text(text, style: const TextStyle(fontSize: 12, 
 /// Section title inside a form sheet (portal SheetSection).
 Widget sheetSection(String title, {String? extra}) => Padding(
       padding: const EdgeInsets.only(top: 4),
-      child: Row(children: [
+      child: Wrap(spacing: 6, runSpacing: 2, crossAxisAlignment: WrapCrossAlignment.center, children: [
         Text(title.toUpperCase(),
             style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: 0.6, color: Brand.primaryActive)),
-        if (extra != null) ...[const SizedBox(width: 6), smallText(extra)],
+        if (extra != null) smallText(extra),
       ]),
     );
 
 // ── Filters ──────────────────────────────────────────────────────────────────
 
-/// Horizontal row of filter chips under the page header.
-Widget filterRow(List<Widget> children) => SizedBox(
-      height: 46,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
-        children: [
-          for (final c in children) Padding(padding: const EdgeInsets.only(right: 8), child: c),
-        ],
-      ),
+/// Number of set filters (FilterButton badge).
+int countSet(List<Object?> values) => values.where((v) => v != null && v != false && v != '').length;
+
+/// A select inside the Filter popover: "All …" clears it.
+Widget filterSelect<T>(String label, String allLabel, T? value, List<Option<T>> options, ValueChanged<T?> onChanged) =>
+    AppSelect<T>(
+      label: label,
+      value: value,
+      hint: allLabel,
+      options: options,
+      onChanged: (o) => onChanged(o?.value),
     );
 
-/// Dropdown filter as a chip (portal shared Select in the filter bar).
-class FilterSelect<T> extends StatelessWidget {
-  const FilterSelect({super.key, required this.allLabel, required this.value, required this.options, required this.onChanged, this.allowAll = true});
-  final String allLabel;
-  final T? value;
-  final List<Option<T>> options;
-  final ValueChanged<T?> onChanged;
-  final bool allowAll;
-
-  @override
-  Widget build(BuildContext context) {
-    String text = allLabel;
-    for (final o in options) {
-      if (o.value == value) text = o.label;
-    }
-    final active = value != null;
-    return Material(
-      color: active ? Brand.primarySoft : Colors.white,
-      shape: StadiumBorder(side: BorderSide(color: active ? Brand.primary : Brand.border)),
-      child: InkWell(
-        customBorder: const StadiumBorder(),
-        onTap: () async {
-          final picked = await showModalBottomSheet<_FilterPick<T>>(
-            context: context,
-            backgroundColor: Colors.white,
-            isScrollControlled: true,
-            shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-            builder: (ctx) => SafeArea(
-              child: ConstrainedBox(
-                constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.7),
-                child: ListView(
-                  shrinkWrap: true,
-                  children: [
-                    if (allowAll)
-                      ListTile(
-                        title: Text(allLabel),
-                        trailing: value == null ? const Icon(Icons.check_rounded, color: Brand.primary) : null,
-                        onTap: () => Navigator.pop(ctx, _FilterPick<T>(null)),
-                      ),
-                    for (final o in options)
-                      ListTile(
-                        title: Text(o.label),
-                        subtitle: o.subtitle == null ? null : Text(o.subtitle!),
-                        trailing: o.value == value ? const Icon(Icons.check_rounded, color: Brand.primary) : null,
-                        onTap: () => Navigator.pop(ctx, _FilterPick<T>(o.value)),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          );
-          if (picked != null) onChanged(picked.value);
-        },
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Text(text,
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: active ? Brand.primaryActive : Brand.body)),
-            const SizedBox(width: 2),
-            Icon(Icons.expand_more_rounded, size: 18, color: active ? Brand.primaryActive : Brand.muted),
-          ]),
-        ),
-      ),
-    );
-  }
-}
-
-class _FilterPick<T> {
-  const _FilterPick(this.value);
-  final T? value;
-}
-
-/// Checkbox filter as a chip ("Raised by me", "My jobs").
-class FilterToggle extends StatelessWidget {
-  const FilterToggle({super.key, required this.label, required this.value, required this.onChanged});
-  final String label;
-  final bool value;
-  final ValueChanged<bool> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: value ? Brand.primarySoft : Colors.white,
-      shape: StadiumBorder(side: BorderSide(color: value ? Brand.primary : Brand.border)),
-      child: InkWell(
-        customBorder: const StadiumBorder(),
-        onTap: () => onChanged(!value),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Icon(value ? Icons.check_box_rounded : Icons.check_box_outline_blank_rounded,
-                size: 17, color: value ? Brand.primaryActive : Brand.muted),
-            const SizedBox(width: 6),
-            Text(label,
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: value ? Brand.primaryActive : Brand.body)),
-          ]),
-        ),
-      ),
-    );
-  }
-}
+/// A tick box inside the Filter popover ("Raised by me", "My jobs").
+Widget filterCheck(String label, bool value, ValueChanged<bool> onChanged) =>
+    CheckField(label: label, value: value, onChanged: (v) => onChanged(v));
 
 List<Option<String>> optionsOf(Map<String, String> labels, [Iterable<String>? keys]) =>
     [for (final k in keys ?? labels.keys) Option(k, labels[k] ?? humanize(k))];
@@ -666,8 +584,20 @@ class BarAction {
   final bool danger;
 }
 
-/// Bottom bar of a record: first action filled, second outlined, the rest
-/// in a "more" menu.
+/// A record's actions as portal header buttons (SubPage.actions) - wide
+/// windows show them in the header row, as the portal does.
+List<Widget> headerActionsOf(List<BarAction> actions, {bool busy = false}) => [
+      for (final a in actions)
+        HeaderButton(a.label,
+            primary: a.primary && !a.danger, danger: a.danger, onPressed: busy ? null : a.onTap),
+    ];
+
+/// True when a record shows its actions in the header (wide window) instead
+/// of the phone's sticky bottom bar.
+bool actionsInHeader(BuildContext context) => !webNarrow(context);
+
+/// Bottom bar of a record (phone only): first action filled, second
+/// outlined, the rest in a "more" menu. Wide windows use [headerActionsOf].
 class ActionBar extends StatelessWidget {
   const ActionBar(this.actions, {super.key, this.busy = false});
   final List<BarAction> actions;
@@ -764,17 +694,46 @@ class DateTimeField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(10),
-      onTap: () => _pick(context),
-      child: InputDecorator(
-        isEmpty: value == null,
-        decoration: fieldDecoration(label,
-            required: required,
-            suffix: value != null && !required
-                ? IconButton(icon: const Icon(Icons.clear_rounded), onPressed: () => onChanged(null))
-                : const Icon(Icons.schedule_rounded, size: 20)),
-        child: Text(value == null ? '' : fmtDateTime(value), style: const TextStyle(fontSize: 15)),
+    // Portal field: label above, 34 high white box, radius 10, thin border.
+    return LabeledField(
+      label: label,
+      required: required,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => _pick(context),
+          child: Container(
+            constraints: const BoxConstraints(minHeight: Control.height),
+            padding: const EdgeInsets.only(left: 12, right: 6),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(Control.radius),
+              border: Border.all(color: Web.borderNormal),
+            ),
+            child: Row(children: [
+              Expanded(
+                child: Text(value == null ? 'dd/mm/yyyy, --:--' : fmtDateTime(value),
+                    style: TextStyle(fontSize: 13, color: value == null ? Web.stone500 : Web.ink)),
+              ),
+              if (value != null && !required)
+                IconButton(
+                  tooltip: 'Clear',
+                  iconSize: 16,
+                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                  padding: EdgeInsets.zero,
+                  icon: const Icon(Icons.clear_rounded, color: Web.stone500),
+                  onPressed: () => onChanged(null),
+                )
+              else
+                const Padding(
+                  padding: EdgeInsets.only(right: 6),
+                  child: Icon(Icons.schedule_rounded, size: 16, color: Web.stone500),
+                ),
+            ]),
+          ),
+        ),
       ),
     );
   }
@@ -872,7 +831,7 @@ class _AttachmentsSectionState extends State<AttachmentsSection> {
         files = await Files.pickFiles();
       }
     } catch (e) {
-      if (mounted) setState(() => _error = 'Could not load the attachments. ${ApiClient.describe(e)}');
+      if (mounted) setState(() => _error = 'Could not open the file picker. ${ApiClient.describe(e)}');
       return;
     }
     if (files.isEmpty || !mounted) return;
@@ -932,16 +891,22 @@ class _AttachmentsSectionState extends State<AttachmentsSection> {
             ),
         if (widget.canUpload) ...[
           const SizedBox(height: 10),
-          Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            FilterSelect<String>(
-              allLabel: 'Type',
-              allowAll: false,
-              value: _docType,
-              options: optionsOf(docTypeLabels),
-              onChanged: (v) => setState(() => _docType = v ?? widget.defaultDocType),
+          Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.end, children: [
+            SizedBox(
+              width: 220,
+              child: AppSelect<String>(
+                label: 'File type',
+                value: _docType,
+                clearable: false,
+                options: optionsOf(docTypeLabels),
+                onChanged: (o) => setState(() => _docType = o?.value ?? widget.defaultDocType),
+              ),
             ),
-            smallBtn('Take photo', _busy ? null : () => _upload('camera')),
-            smallBtn('Choose photo', _busy ? null : () => _upload('gallery')),
+            // Windows has no camera: one "Choose files" button, as the portal.
+            if (!Platform.isWindows) ...[
+              smallBtn('Take photo', _busy ? null : () => _upload('camera')),
+              smallBtn('Choose photo', _busy ? null : () => _upload('gallery')),
+            ],
             smallBtn(_busy ? 'Uploading…' : 'Choose files', _busy ? null : () => _upload('files')),
           ]),
         ],
@@ -1088,14 +1053,15 @@ class _ApprovalSectionState extends State<ApprovalSection> {
           if (req['can_decide'] != true && req['can_stand_in'] == true)
             smallText('You are not an approver of this stage — as an admin you can stand in; a comment is required.'),
           const SizedBox(height: 6),
-          AppTextField(label: 'Comment (required to reject or return)', controller: _comment, maxLines: 3),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560),
+            child: AppTextField(label: 'Comment (required to reject or return)', controller: _comment, maxLines: 3),
+          ),
           const SizedBox(height: 8),
           Wrap(spacing: 8, runSpacing: 8, children: [
-            FilledButton(
-              style: FilledButton.styleFrom(minimumSize: const Size(0, 40)),
-              onPressed: _busy ? null : () => _act(() => Api.post('/approvals/requests/${req['id']}/decide', data: {'decision': 'approve', 'comment': _comment.text})),
-              child: const Text('Approve'),
-            ),
+            WebButton('Approve',
+                kind: WebButtonKind.primary,
+                onPressed: _busy ? null : () => _act(() => Api.post('/approvals/requests/${req['id']}/decide', data: {'decision': 'approve', 'comment': _comment.text}))),
             smallBtn('Return for changes', _busy ? null : () => _act(() => Api.post('/approvals/requests/${req['id']}/decide', data: {'decision': 'return', 'comment': _comment.text}))),
             smallBtn('Reject', _busy ? null : () => _act(() => Api.post('/approvals/requests/${req['id']}/decide', data: {'decision': 'reject', 'comment': _comment.text})), danger: true),
           ]),
@@ -1112,10 +1078,10 @@ class _ApprovalSectionState extends State<ApprovalSection> {
         ],
         if (history.isNotEmpty) ...[
           const SizedBox(height: 8),
-          InkWell(
-            onTap: () => setState(() => _history = !_history),
-            child: Text('${_history ? 'Hide' : 'Show'} earlier submissions (${history.length})',
-                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: kOrange)),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: WebButton('${_history ? 'Hide' : 'Show'} earlier submissions (${history.length})',
+                kind: WebButtonKind.ghost, small: true, onPressed: () => setState(() => _history = !_history)),
           ),
           if (_history)
             for (final h in history) ...[
@@ -1132,7 +1098,3 @@ class _ApprovalSectionState extends State<ApprovalSection> {
     );
   }
 }
-
-/// Tab body with its own floating create button.
-Widget withFab(Widget body, Widget? fab) =>
-    fab == null ? body : Scaffold(backgroundColor: Colors.transparent, body: body, floatingActionButton: fab);

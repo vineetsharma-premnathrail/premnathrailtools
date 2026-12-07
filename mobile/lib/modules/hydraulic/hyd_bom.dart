@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../../api/api.dart';
 import '../../theme.dart';
-import '../../ui/app_frame.dart';
 import '../../ui/files.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
@@ -40,61 +39,77 @@ class _HydBomListState extends State<HydBomList> {
   @override
   Widget build(BuildContext context) {
     final seeCosts = hydSeeCosts();
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      floatingActionButton: hydCan('bom', 'create')
-          ? CreateFab(
-              label: 'New BOM',
-              onPressed: () async {
-                await openBomForm(context);
-                _list.currentState?.reload();
-              })
-          : null,
-      body: ApiListView(
-        key: _list,
-        searchHint: 'Search BOM no. or title…',
-        load: (page, search) async {
-          final p = await Api.list('/hydraulic/boms', query: {'system_type': _medium, 'status': _status, 'search': search});
-          if (mounted) setState(() => _count = p.rows.length);
-          return p;
-        },
-        header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const PageHeader('Bills of Material', subtitle: 'Hydraulic & Pneumatic'),
-          FilterBar(children: [
-            FilterPill(
-                label: 'Medium',
-                value: _medium,
-                allLabel: 'Hydraulic + Pneumatic',
-                options: systemTypeLabels,
-                onChanged: (v) => _refilter(() => _medium = v)),
-            FilterPill(
-                label: 'Status',
-                value: _status,
-                allLabel: 'All statuses',
-                options: bomStatusLabels,
-                onChanged: (v) => _refilter(() => _status = v)),
-          ]),
-          if (_count != null) RowCountLine(_count!),
+    return ApiListView(
+      key: _list,
+      searchHint: 'Search BOM no. or title…',
+      load: (page, search) async {
+        final p = await Api.list('/hydraulic/boms', query: {'system_type': _medium, 'status': _status, 'search': search});
+        if (mounted) setState(() => _count = p.rows.length);
+        return p;
+      },
+      header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        PageHeader('Bills of Material', eyebrow: 'Hydraulic & Pneumatic', actions: [
+          if (hydCan('bom', 'create'))
+            HeaderButton('+ New BOM', onPressed: () async {
+              await openBomForm(context);
+              _list.currentState?.reload();
+            }),
         ]),
-        emptyText: 'No BOMs match. Create one to list the components a system or circuit is built from.',
-        itemBuilder: (ctx, b, reload) => Opacity(
-          opacity: b['status'] == 'obsolete' ? 0.65 : 1,
-          child: RecordCard(
-            code: '${b['bom_number']} · Rev ${b['revision']}',
-            title: txt(b['title']),
-            trailing:
-                Padding(padding: const EdgeInsets.only(left: 8), child: pill(bomStatusLabels, bomStatusHex, b['status'])),
-            meta: [
-              ('System', b['system_number'] != null ? '${b['system_number']} — ${b['system_name'] ?? ''}' : '—'),
-              ('Circuit', b['circuit_number'] != null ? '${b['circuit_number']} Rev ${b['circuit_revision'] ?? '?'}' : '—'),
-              ('Lines', txt(b['line_count'])),
-              if (seeCosts) ('Total Cost', inr(b['total_cost'])),
+        FilterBar(children: [
+          FilterPill(
+              label: 'Medium',
+              value: _medium,
+              allLabel: 'Hydraulic + Pneumatic',
+              options: systemTypeLabels,
+              onChanged: (v) => _refilter(() => _medium = v)),
+          FilterPill(
+              label: 'Status',
+              value: _status,
+              allLabel: 'All statuses',
+              options: bomStatusLabels,
+              onChanged: (v) => _refilter(() => _status = v)),
+        ]),
+        if (_count != null) RowCountLine(_count!),
+      ]),
+      emptyText: 'No BOMs match. Create one to list the components a system or circuit is built from.',
+      columns: webNarrow(context)
+          ? null
+          : [
+              WebColumn<Json>('BOM No.', cell: (b) => txt(b['bom_number']), width: 130, link: true),
+              WebColumn<Json>('Rev', cell: (b) => txt(b['revision']), width: 60),
+              WebColumn<Json>('Title', cell: (b) => txt(b['title']), flex: 2, minWidth: 180),
+              WebColumn<Json>('System',
+                  cell: (b) => b['system_number'] != null ? '${b['system_number']} — ${b['system_name'] ?? ''}' : '—',
+                  minWidth: 160),
+              WebColumn<Json>('Circuit',
+                  cell: (b) =>
+                      b['circuit_number'] != null ? '${b['circuit_number']} Rev ${b['circuit_revision'] ?? '?'}' : '—',
+                  minWidth: 130),
+              WebColumn<Json>('Lines', cell: (b) => txt(b['line_count']), width: 70, numeric: true),
+              if (seeCosts) WebColumn<Json>('Total Cost', cell: (b) => inr(b['total_cost']), width: 130, numeric: true),
+              WebColumn<Json>('Status', cell: (b) => pill(bomStatusLabels, bomStatusHex, b['status']), width: 170),
             ],
-            onTap: () async {
-              await pushPage(ctx, HydBomDetail(id: toInt(b['id'])!));
-              reload();
-            },
-          ),
+      onRowTap: (b, reload) async {
+        await pushPage(context, HydBomDetail(id: toInt(b['id'])!));
+        reload();
+      },
+      itemBuilder: (ctx, b, reload) => Opacity(
+        opacity: b['status'] == 'obsolete' ? 0.65 : 1,
+        child: RecordCard(
+          code: '${b['bom_number']} · Rev ${b['revision']}',
+          title: txt(b['title']),
+          trailing:
+              Padding(padding: const EdgeInsets.only(left: 8), child: pill(bomStatusLabels, bomStatusHex, b['status'])),
+          meta: [
+            ('System', b['system_number'] != null ? '${b['system_number']} — ${b['system_name'] ?? ''}' : '—'),
+            ('Circuit', b['circuit_number'] != null ? '${b['circuit_number']} Rev ${b['circuit_revision'] ?? '?'}' : '—'),
+            ('Lines', txt(b['line_count'])),
+            if (seeCosts) ('Total Cost', inr(b['total_cost'])),
+          ],
+          onTap: () async {
+            await pushPage(ctx, HydBomDetail(id: toInt(b['id'])!));
+            reload();
+          },
         ),
       ),
     );
@@ -483,15 +498,17 @@ class HydBomDetail extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(vertical: 9),
                   decoration: const BoxDecoration(border: Border(top: BorderSide(color: Brand.border))),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Row(children: [
-                      if ((it['tag_number'] as String?)?.isNotEmpty == true) ...[
-                        Text(it['tag_number'] as String,
-                            style: const TextStyle(fontWeight: FontWeight.w700, color: Brand.heading)),
-                        const SizedBox(width: 8),
-                      ],
-                      Text(txt(it['component_code'] ?? '#${it['component_id']}'),
-                          style: const TextStyle(fontWeight: FontWeight.w600, color: Brand.primaryActive)),
-                      const Spacer(),
+                    Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Expanded(
+                        child: Wrap(spacing: 8, children: [
+                          if ((it['tag_number'] as String?)?.isNotEmpty == true)
+                            Text(it['tag_number'] as String,
+                                style: const TextStyle(fontWeight: FontWeight.w700, color: Brand.heading)),
+                          Text(txt(it['component_code'] ?? '#${it['component_id']}'),
+                              style: const TextStyle(fontWeight: FontWeight.w600, color: Brand.primaryActive)),
+                        ]),
+                      ),
+                      const SizedBox(width: 8),
                       Text('${fmtNumber(it['quantity'])} ${txt(it['uom'])}',
                           style: const TextStyle(fontWeight: FontWeight.w600, color: Brand.heading)),
                     ]),

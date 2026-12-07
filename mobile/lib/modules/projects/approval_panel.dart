@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../api/api.dart';
 import '../../theme.dart';
+import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/widgets.dart';
 import 'pm_common.dart';
@@ -125,7 +126,7 @@ class _ApprovalPanelState extends State<ApprovalPanel> {
     final history = rowsOf(d?['history']);
     final req = obj(d?['current']);
     if (d == null || (req == null && history.isEmpty)) {
-      return _error == null ? const SizedBox.shrink() : Padding(padding: const EdgeInsets.all(16), child: ErrorBanner(_error!));
+      return _error == null ? const SizedBox.shrink() : Padding(padding: const EdgeInsets.symmetric(vertical: 16), child: ErrorBanner(_error!));
     }
     final canAct = req != null && s(req['status']) == 'pending' && (b(req['can_decide']) || b(req['can_stand_in']));
     return DetailSection(widget.title, children: [
@@ -148,13 +149,7 @@ class _ApprovalPanelState extends State<ApprovalPanel> {
           const Text('You are not an approver of this stage — as an admin you can stand in; a comment is required.',
               style: TextStyle(fontSize: 12.5, color: Brand.muted)),
         const SizedBox(height: 8),
-        TextField(
-          controller: _comment,
-          maxLines: 3,
-          minLines: 2,
-          decoration: const InputDecoration(
-              hintText: 'Comment (required to reject or return)', border: OutlineInputBorder(), isDense: true),
-        ),
+        AppTextField(label: 'Comment', controller: _comment, maxLines: 3, hint: 'Required to reject or return'),
         const SizedBox(height: 8),
         Wrap(spacing: 8, runSpacing: 8, children: [
           SmallBtn('Approve', filled: true, color: Brand.primary, onPressed: _busy ? null : () => _decide(req, 'approve')),

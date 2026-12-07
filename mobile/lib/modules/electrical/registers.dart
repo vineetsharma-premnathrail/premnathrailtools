@@ -4,16 +4,16 @@
 import 'package:flutter/material.dart';
 
 import '../../api/api.dart';
-import '../../theme.dart';
-import '../../ui/app_frame.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
+import '../../ui/web_controls.dart' show FilterButton;
 import '../../ui/widgets.dart';
 import 'common.dart';
 import 'job_detail.dart';
 import 'job_form.dart';
 
-/// Page title block of every Electrical page ("ELECTRICAL MODULE" + title + subtitle).
+/// Page title block of every Electrical page: the shared PageHeader with the
+/// "ELECTRICAL MODULE" eyebrow, the title, the subtitle and the page button.
 class ElecPageHeader extends StatelessWidget {
   const ElecPageHeader(this.title, this.subtitle, {super.key, this.action});
   final String title;
@@ -21,35 +21,55 @@ class ElecPageHeader extends StatelessWidget {
   final Widget? action;
 
   @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Caps('Electrical Module'),
-            const SizedBox(height: 4),
-            Row(children: [
-              Expanded(
-                child: Text(title, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: Brand.heading)),
-              ),
-              ?action,
-            ]),
-            const SizedBox(height: 4),
-            Text(subtitle, style: const TextStyle(fontSize: 13, color: Brand.muted)),
-          ],
-        ),
-      );
+  Widget build(BuildContext context) =>
+      PageHeader(title, eyebrow: 'Electrical Module', subtitle: subtitle, actions: [?action]);
 }
 
-Widget _filterRow(List<Widget> children) => Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-      child: Row(children: [
-        for (var i = 0; i < children.length; i++) ...[
-          if (i > 0) const SizedBox(width: 8),
-          Expanded(child: children[i]),
-        ],
-      ]),
-    );
+/// The list's filters behind ONE funnel button (portal FilterMenu). Each
+/// filter is an AppSelect whose first option is the default; [leading] sits
+/// on the same row, left of the button (toggle buttons).
+Widget _filterRow(List<Widget> children, {List<Widget> leading = const []}) =>
+    _FilterFunnelRow(children.whereType<AppSelect<String>>().toList(), leading: leading);
+
+class _FilterFunnelRow extends StatelessWidget {
+  const _FilterFunnelRow(this.selects, {this.leading = const []});
+  final List<AppSelect<String>> selects;
+  final List<Widget> leading;
+
+  bool _isSet(AppSelect<String> s) {
+    final opts = s.options ?? const <Option<String>>[];
+    return opts.isNotEmpty && s.value != opts.first.value;
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          ...leading,
+          FilterButton(
+            active: selects.where(_isSet).length,
+            onClear: () {
+              for (final s in selects) {
+                if (_isSet(s)) s.onChanged(s.options!.first);
+              }
+            },
+            builder: (ctx, setS) => [
+              for (final s in selects)
+                AppSelect<String>(
+                  label: s.label,
+                  value: s.value,
+                  options: s.options,
+                  clearable: s.clearable,
+                  onChanged: (o) {
+                    s.onChanged(o);
+                    setS(() {});
+                  },
+                ),
+            ],
+          ),
+        ]),
+      );
+}
 
 /// Opens the New RRV Electrical Job form, then the created job.
 Future<void> createElectricalJob(BuildContext context, {VoidCallback? onCreated}) async {
@@ -83,84 +103,109 @@ class _ElecJobsPageState extends State<ElecJobsPage> {
   Widget build(BuildContext context) {
     final canCreate = Elec.can('jobs', 'create');
     bool col(String k) => _vis.showColumn('jobs', k);
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      floatingActionButton: canCreate
-          ? CreateFab(label: 'New Job', onPressed: () => createElectricalJob(context, onCreated: _reload))
-          : null,
-      body: ApiListView(
-        key: _list,
-        searchHint: 'Search job no., title, model, vehicle, customer…',
-        load: (page, search) => Api.list('/electrical/jobs',
-            query: {'status': _status, 'phase': _phase, 'mine': _mine ? true : null, 'search': search}),
-        emptyText: search(),
-        header: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const ElecPageHeader('RRV Electrical Jobs',
-                'One job per RRV whose electrical system is being built — open a job to work its stages, BOM, drawings and tests.'),
-            _filterRow([
-              AppSelect<String>(
-                label: 'Status',
-                value: _status,
-                clearable: false,
-                options: [
-                  const Option('open', 'Open (draft / active / hold)'),
-                  const Option('', 'All statuses'),
-                  ...optionsOf(jobStatusLabels),
-                ],
-                onChanged: (o) {
-                  setState(() => _status = o?.value ?? 'open');
-                  _reload();
-                },
-              ),
-              AppSelect<String>(
-                label: 'Phase',
-                value: _phase,
-                clearable: false,
-                options: [const Option('', 'Any phase'), ...optionsOf(_jobPhaseLabels)],
-                onChanged: (o) {
-                  setState(() => _phase = o?.value ?? '');
-                  _reload();
-                },
-              ),
-            ]),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Row(children: [
-                segment('${_mine ? '✓ ' : ''}My jobs', _mine, () {
-                  setState(() => _mine = !_mine);
-                  _reload();
-                }),
-              ]),
+    return ApiListView(
+      key: _list,
+      searchHint: 'Search job no., title, model, vehicle, customer…',
+      load: (page, search) => Api.list('/electrical/jobs',
+          query: {'status': _status, 'phase': _phase, 'mine': _mine ? true : null, 'search': search}),
+      emptyText: search(),
+      header: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ElecPageHeader('RRV Electrical Jobs',
+              'One job per RRV whose electrical system is being built — open a job to work its stages, BOM, drawings and tests.',
+              action: canCreate
+                  ? HeaderButton('+ New Job', onPressed: () => createElectricalJob(context, onCreated: _reload))
+                  : null),
+          _filterRow(leading: [
+            segment('${_mine ? '✓ ' : ''}My jobs', _mine, () {
+              setState(() => _mine = !_mine);
+              _reload();
+            }),
+          ], [
+            AppSelect<String>(
+              label: 'Status',
+              value: _status,
+              clearable: false,
+              options: [
+                const Option('open', 'Open (draft / active / hold)'),
+                const Option('', 'All statuses'),
+                ...optionsOf(jobStatusLabels),
+              ],
+              onChanged: (o) {
+                setState(() => _status = o?.value ?? 'open');
+                _reload();
+              },
             ),
-          ],
-        ),
-        itemBuilder: (ctx, j, reload) {
-          final stage = str(j['current_stage_label']);
-          final overdue = asBool(j['is_overdue']);
-          return RecordCard(
-            code: str(j['job_number']),
-            title: str(j['title']),
-            subtitle: [str(j['rrv_model']), str(j['vehicle_number'])].where((s) => s.isNotEmpty).join(' · ').ifEmpty('—'),
-            trailing: Padding(padding: const EdgeInsets.only(left: 8), child: pill(j['status'], jobStatusLabels, jobStatusHex)),
-            meta: [
-              if (col('customer')) ('Customer', txt(j['customer_name'])),
-              if (col('lead_engineer')) ('Lead Engineer', txt(j['lead_engineer_name'])),
-              if (col('current_stage'))
-                ('Current Stage', stage.isEmpty ? 'All stages done' : '$stage · ${_jobPhaseLabels[str(j['current_phase'])] ?? ''}'),
-              if (col('progress')) ('Progress', '${j['done_stages']}/${j['total_stages']} stages'),
-              if (col('target_handover'))
-                ('Target Handover', '${j['target_handover_date'] == null ? '—' : fmtDate(j['target_handover_date'])}${overdue ? ' · Overdue' : ''}'),
-              if (col('priority')) ('Priority', priorityLabel(j['priority'])),
-            ],
-            onTap: () async {
-              await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ElectricalJobScreen(jobId: asInt(j['id'])!)));
-              reload();
-            },
-          );
-        },
+            AppSelect<String>(
+              label: 'Phase',
+              value: _phase,
+              clearable: false,
+              options: [const Option('', 'Any phase'), ...optionsOf(_jobPhaseLabels)],
+              onChanged: (o) {
+                setState(() => _phase = o?.value ?? '');
+                _reload();
+              },
+            ),
+          ]),
+        ],
       ),
+      columns: webNarrow(context)
+          ? null
+          : [
+              WebColumn<Json>('Job No.', cell: (j) => str(j['job_number']), width: 120, link: true),
+              WebColumn<Json>('Title / RRV',
+                  cell: (j) => [str(j['title']), str(j['rrv_model']), str(j['vehicle_number'])]
+                      .where((s) => s.isNotEmpty)
+                      .join(' · '),
+                  flex: 2,
+                  minWidth: 200),
+              if (col('customer')) WebColumn<Json>('Customer', cell: (j) => txt(j['customer_name']), minWidth: 140),
+              if (col('lead_engineer')) WebColumn<Json>('Lead Engineer', cell: (j) => txt(j['lead_engineer_name']), minWidth: 130),
+              if (col('current_stage'))
+                WebColumn<Json>('Current Stage', cell: (j) {
+                  final stage = str(j['current_stage_label']);
+                  return stage.isEmpty ? 'All stages done' : '$stage · ${_jobPhaseLabels[str(j['current_phase'])] ?? ''}';
+                }, minWidth: 160),
+              if (col('progress'))
+                WebColumn<Json>('Progress', cell: (j) => '${j['done_stages']}/${j['total_stages']} stages', width: 110),
+              if (col('target_handover'))
+                WebColumn<Json>('Target Handover', cell: (j) {
+                  final d = j['target_handover_date'] == null ? '—' : fmtDate(j['target_handover_date']);
+                  if (!asBool(j['is_overdue'])) return d;
+                  return Text('$d · Overdue', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: cRed));
+                }, width: 150),
+              if (col('priority')) WebColumn<Json>('Priority', cell: (j) => priorityLabel(j['priority']), width: 100),
+              WebColumn<Json>('Status', cell: (j) => pill(j['status'], jobStatusLabels, jobStatusHex), width: 130),
+            ],
+      onRowTap: (j, reload) async {
+        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ElectricalJobScreen(jobId: asInt(j['id'])!)));
+        reload();
+      },
+      itemBuilder: (ctx, j, reload) {
+        final stage = str(j['current_stage_label']);
+        final overdue = asBool(j['is_overdue']);
+        return RecordCard(
+          code: str(j['job_number']),
+          title: str(j['title']),
+          subtitle: [str(j['rrv_model']), str(j['vehicle_number'])].where((s) => s.isNotEmpty).join(' · ').ifEmpty('—'),
+          trailing: Padding(padding: const EdgeInsets.only(left: 8), child: pill(j['status'], jobStatusLabels, jobStatusHex)),
+          meta: [
+            if (col('customer')) ('Customer', txt(j['customer_name'])),
+            if (col('lead_engineer')) ('Lead Engineer', txt(j['lead_engineer_name'])),
+            if (col('current_stage'))
+              ('Current Stage', stage.isEmpty ? 'All stages done' : '$stage · ${_jobPhaseLabels[str(j['current_phase'])] ?? ''}'),
+            if (col('progress')) ('Progress', '${j['done_stages']}/${j['total_stages']} stages'),
+            if (col('target_handover'))
+              ('Target Handover', '${j['target_handover_date'] == null ? '—' : fmtDate(j['target_handover_date'])}${overdue ? ' · Overdue' : ''}'),
+            if (col('priority')) ('Priority', priorityLabel(j['priority'])),
+          ],
+          onTap: () async {
+            await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ElectricalJobScreen(jobId: asInt(j['id'])!)));
+            reload();
+          },
+        );
+      },
     );
   }
 
@@ -225,15 +270,11 @@ class _ElecDrawingsPageState extends State<ElecDrawingsPage> {
         children: [
           const ElecPageHeader('Drawing Register',
               "Every electrical drawing on every RRV job. Open a row to submit or approve its revisions on the job's Drawings tab."),
-          if (_lookupError != null) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: ErrorBanner(_lookupError!)),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: Row(children: [
-              segment(awaitingOnly ? '✓ Awaiting approval only' : 'Awaiting approval only', awaitingOnly,
-                  () => _set(() => _status = awaitingOnly ? '' : 'submitted')),
-            ]),
-          ),
-          _filterRow([
+          if (_lookupError != null) Padding(padding: const EdgeInsets.only(bottom: 8), child: ErrorBanner(_lookupError!)),
+          _filterRow(leading: [
+            segment(awaitingOnly ? '✓ Awaiting approval only' : 'Awaiting approval only', awaitingOnly,
+                () => _set(() => _status = awaitingOnly ? '' : 'submitted')),
+          ], [
             AppSelect<String>(
               label: 'Type',
               value: _type,
@@ -248,8 +289,6 @@ class _ElecDrawingsPageState extends State<ElecDrawingsPage> {
               options: [const Option('', 'All revision statuses'), ...optionsOf(revisionStatusLabels)],
               onChanged: (o) => _set(() => _status = o?.value ?? ''),
             ),
-          ]),
-          _filterRow([
             AppSelect<String>(
               label: 'As-built',
               value: _asBuilt,
@@ -260,6 +299,26 @@ class _ElecDrawingsPageState extends State<ElecDrawingsPage> {
           ]),
         ],
       ),
+      columns: webNarrow(context)
+          ? null
+          : [
+              WebColumn<Json>('Drawing No.', cell: (d) => str(d['drawing_number']), width: 140, link: true),
+              WebColumn<Json>('Title', cell: (d) => str(d['title']), flex: 2, minWidth: 180),
+              WebColumn<Json>('Job',
+                  cell: (d) => [str(d['job_number']), str(d['job_title'])].where((s) => s.isNotEmpty).join(' · ').ifEmpty('—'),
+                  minWidth: 160),
+              WebColumn<Json>('Type',
+                  cell: (d) => _types[str(d['drawing_type'])] ?? str(d['drawing_type']).replaceAll('_', ' '), minWidth: 130),
+              WebColumn<Json>('Latest Rev', cell: (d) {
+                return Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                  Text(txt(d['latest_revision_label']), style: const TextStyle(fontSize: 13)),
+                  pill(d['latest_revision_status'], revisionStatusLabels, revisionStatusHex),
+                ]);
+              }, minWidth: 160),
+              WebColumn<Json>('Approved Rev', cell: (d) => txt(d['approved_revision_label']), width: 120),
+              WebColumn<Json>('As-built', cell: (d) => asBool(d['is_as_built']) ? 'As-built' : 'No', width: 100),
+            ],
+      onRowTap: (d, reload) => openElectricalJob(context, d['job_id'], tab: 'drawings'),
       itemBuilder: (ctx, d, reload) => RecordCard(
         code: str(d['drawing_number']),
         title: str(d['title']),
@@ -364,17 +423,18 @@ class _ElecPurchasePageState extends State<ElecPurchasePage> {
           ]),
           if (_loaded)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              padding: const EdgeInsets.only(bottom: 8),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Wrap(runSpacing: 6, children: [
+                  Wrap(spacing: 8, runSpacing: 6, children: [
                     CountChip('${plural(toBuy, 'line')} to buy', toBuy,
+                        rightGap: 0,
                         color: toBuy > 0 ? cRed : cGreen,
                         selected: _status == 'required',
                         onTap: () => _set(() => _status = _status == 'required' ? '' : 'required')),
                     CountChip('${plural(_rows.length, 'line')} shown, across $jobs ${plural(jobs, 'job')}', _rows.length,
-                        color: cBlue, onTap: () => _set(() => _status = '')),
+                        rightGap: 0, color: cBlue, onTap: () => _set(() => _status = '')),
                   ]),
                   const SizedBox(height: 6),
                   const Muted("Raise the PR in Procurement from the job's BOM tab, then link it to the line.", size: 12),
@@ -383,6 +443,31 @@ class _ElecPurchasePageState extends State<ElecPurchasePage> {
             ),
         ],
       ),
+      columns: webNarrow(context)
+          ? null
+          : [
+              WebColumn<Json>('Job',
+                  cell: (r) => [str(r['job_number']), str(r['job_title'])].where((s) => s.isNotEmpty).join(' · ').ifEmpty('—'),
+                  minWidth: 160,
+                  link: true),
+              WebColumn<Json>('Line #', cell: (r) => txt(r['line_no']), width: 70, numeric: true),
+              WebColumn<Json>('Category',
+                  cell: (r) => _cats[str(r['category'])] ?? str(r['category']).replaceAll('_', ' '), minWidth: 120),
+              WebColumn<Json>('Description', cell: (r) {
+                final sub = [str(r['make']), str(r['part_number'])].where((s) => s.isNotEmpty).join(' · ');
+                return sub.isEmpty ? str(r['description']) : '${r['description']}\n$sub';
+              }, flex: 2, minWidth: 200),
+              WebColumn<Json>('Qty', cell: (r) => '${fmtNumber(r['quantity'])} ${str(r['uom'])}', width: 90, numeric: true),
+              WebColumn<Json>('Rating', cell: (r) => txt(r['rating']), width: 110),
+              WebColumn<Json>('Procurement',
+                  cell: (r) => pill(r['procurement_status'], procurementLabels, procurementHex), width: 130),
+              WebColumn<Json>('PR',
+                  cell: (r) => str(r['p2p_number']).isEmpty
+                      ? '—'
+                      : '${r['p2p_number']}${str(r['p2p_status']).isNotEmpty ? ' · ${humanizeKey(str(r['p2p_status']))}' : ''}',
+                  minWidth: 140),
+            ],
+      onRowTap: (r, reload) => openElectricalJob(context, r['job_id'], tab: 'bom'),
       itemBuilder: (ctx, r, reload) => RecordCard(
         code: '${txt(r['job_number'])} · Line ${r['line_no']}',
         title: str(r['description']),
@@ -461,7 +546,9 @@ class _ElecTestingPageState extends State<ElecTestingPage> {
         children: [
           const ElecPageHeader('Electrical Test Register',
               "Factory and commissioning tests across every RRV job. Record tests from the job's Tests tab."),
-          _filterRow([
+          _filterRow(leading: [
+            segment('${_needsRetest ? '✓ ' : ''}Needs retest only', _needsRetest, () => _set(() => _needsRetest = !_needsRetest)),
+          ], [
             AppSelect<String>(
               label: 'Phase',
               value: _phase,
@@ -476,8 +563,6 @@ class _ElecTestingPageState extends State<ElecTestingPage> {
               options: [const Option('', 'All results'), ...optionsOf(testResultLabels)],
               onChanged: (o) => _set(() => _result = o?.value ?? ''),
             ),
-          ]),
-          _filterRow([
             AppSelect<String>(
               label: 'Test type',
               value: _type,
@@ -487,20 +572,50 @@ class _ElecTestingPageState extends State<ElecTestingPage> {
             ),
           ]),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: Row(children: [
-              segment('${_needsRetest ? '✓ ' : ''}Needs retest only', _needsRetest, () => _set(() => _needsRetest = !_needsRetest)),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _openFailures > 0
-                    ? Text('$_openFailures awaiting retest',
-                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: cRed))
-                    : const Muted('No failed test awaiting a retest'),
-              ),
-            ]),
+            padding: const EdgeInsets.only(bottom: 8),
+            child: _openFailures > 0
+                ? Text('$_openFailures awaiting retest',
+                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: cRed))
+                : const Muted('No failed test awaiting a retest'),
           ),
         ],
       ),
+      columns: webNarrow(context)
+          ? null
+          : [
+              WebColumn<Json>('Test No.', cell: (t) {
+                final retest = str(t['retest_of_number']);
+                return retest.isEmpty ? str(t['test_number']) : '${t['test_number']}\nRetest of $retest';
+              }, width: 140, link: true),
+              if (col('job'))
+                WebColumn<Json>('Job',
+                    cell: (t) => [str(t['job_number']), str(t['job_title'])].where((s) => s.isNotEmpty).join(' · ').ifEmpty('—'),
+                    minWidth: 160),
+              if (col('phase')) WebColumn<Json>('Phase', cell: (t) => testPhaseLabels[str(t['phase'])] ?? str(t['phase']), width: 120),
+              if (col('type'))
+                WebColumn<Json>('Type',
+                    cell: (t) => _types[str(t['test_type'])] ?? str(t['test_type']).replaceAll('_', ' '), minWidth: 140),
+              if (col('circuit'))
+                WebColumn<Json>('Circuit', cell: (t) {
+                  final links = [str(t['panel_tag']), str(t['cable_tag'])].where((s) => s.isNotEmpty).join(' · ');
+                  return [str(t['circuit']), links].where((s) => s.isNotEmpty).join(' · ').ifEmpty('—');
+                }, minWidth: 140),
+              if (col('measured'))
+                WebColumn<Json>('Measured',
+                    cell: (t) => str(t['measured_value']).isEmpty
+                        ? '—'
+                        : '${t['measured_value']}${str(t['unit']).isNotEmpty ? ' ${t['unit']}' : ''}',
+                    width: 110),
+              WebColumn<Json>('Result', cell: (t) {
+                return Wrap(spacing: 4, runSpacing: 4, children: [
+                  pill(t['result'], testResultLabels, testResultHex),
+                  if (asBool(t['needs_retest'])) tagPill('Needs retest', cRed),
+                ]);
+              }, width: 150),
+              if (col('date')) WebColumn<Json>('Date', cell: (t) => fmtDate(t['test_date']), width: 110),
+              if (col('tested_by')) WebColumn<Json>('Tested by', cell: (t) => txt(t['tested_by_name']), minWidth: 120),
+            ],
+      onRowTap: (t, reload) => openElectricalJob(context, t['job_id'], tab: 'tests'),
       itemBuilder: (ctx, t, reload) {
         final links = [str(t['panel_tag']), str(t['cable_tag'])].where((s) => s.isNotEmpty).join(' · ');
         return RecordCard(
@@ -579,7 +694,9 @@ class _ElecTroubleshootingPageState extends State<ElecTroubleshootingPage> {
         children: [
           const ElecPageHeader('Troubleshooting',
               "Electrical faults logged across every RRV job. Log and resolve issues from the job's Issues tab."),
-          _filterRow([
+          _filterRow(leading: [
+            segment('${_mine ? '✓ ' : ''}Assigned to me', _mine, () => _set(() => _mine = !_mine)),
+          ], [
             AppSelect<String>(
               label: 'Status',
               value: _status,
@@ -601,17 +718,12 @@ class _ElecTroubleshootingPageState extends State<ElecTroubleshootingPage> {
               onChanged: (o) => _set(() => _severity = o?.value ?? ''),
             ),
           ]),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: Row(children: [
-              segment('${_mine ? '✓ ' : ''}Assigned to me', _mine, () => _set(() => _mine = !_mine)),
-            ]),
-          ),
           if (_loaded)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Wrap(runSpacing: 6, children: [
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Wrap(spacing: 8, runSpacing: 6, children: [
                 CountChip('open / investigating', openCount,
+                    rightGap: 0,
                     color: openCount > 0 ? cRed : cGreen,
                     selected: _status == 'open' && _severity.isEmpty,
                     onTap: () => _set(() {
@@ -619,6 +731,7 @@ class _ElecTroubleshootingPageState extends State<ElecTroubleshootingPage> {
                           _severity = '';
                         })),
                 CountChip('critical still open', critical,
+                    rightGap: 0,
                     color: critical > 0 ? cRed : cStone,
                     selected: _status == 'open' && _severity == 'critical',
                     onTap: () => _set(() {
@@ -630,6 +743,32 @@ class _ElecTroubleshootingPageState extends State<ElecTroubleshootingPage> {
             ),
         ],
       ),
+      columns: webNarrow(context)
+          ? null
+          : [
+              WebColumn<Json>('Issue No.', cell: (i) => str(i['issue_number']), width: 120, link: true),
+              WebColumn<Json>('Job',
+                  cell: (i) => [str(i['job_number']), str(i['job_title'])].where((s) => s.isNotEmpty).join(' · ').ifEmpty('—'),
+                  minWidth: 160),
+              WebColumn<Json>('Title', cell: (i) => str(i['title']), flex: 2, minWidth: 180),
+              WebColumn<Json>('Severity', cell: (i) => pill(i['severity'], severityLabels, severityHex), width: 110),
+              WebColumn<Json>('Status', cell: (i) => pill(i['status'], issueStatusLabels, issueStatusHex), width: 130),
+              WebColumn<Json>('Linked', cell: (i) {
+                final links = [
+                  if (str(i['test_number']).isNotEmpty) 'Test ${i['test_number']}',
+                  if (str(i['panel_tag']).isNotEmpty) 'Panel ${i['panel_tag']}',
+                  if (str(i['cable_tag']).isNotEmpty) 'Cable ${i['cable_tag']}',
+                ].join(' · ');
+                return links.isEmpty ? '—' : links;
+              }, minWidth: 140),
+              WebColumn<Json>('Assigned to',
+                  cell: (i) => str(i['assigned_to_name']).isEmpty ? 'Unassigned' : str(i['assigned_to_name']), minWidth: 130),
+              WebColumn<Json>('Reported',
+                  cell: (i) =>
+                      '${fmtDate(i['created_at'])}${str(i['reported_by_name']).isNotEmpty ? ' · ${i['reported_by_name']}' : ''}',
+                  minWidth: 150),
+            ],
+      onRowTap: (i, reload) => openElectricalJob(context, i['job_id'], tab: 'issues'),
       itemBuilder: (ctx, i, reload) {
         final links = [
           if (str(i['test_number']).isNotEmpty) 'Test ${i['test_number']}',

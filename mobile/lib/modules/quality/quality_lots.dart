@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 
@@ -8,16 +10,60 @@ import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/perms.dart';
 import '../../ui/widgets.dart';
+import '../../ui/web_controls.dart' show FilterButton;
+import '../store/store_grn.dart' show GrnDetailScreen;
+import '../store/store_inward.dart' show ReturnDetailScreen;
+import '../store/store_items.dart' show ItemDetailScreen;
 import 'quality_common.dart';
-import 'quality_first_articles.dart';
-import 'quality_ncr.dart';
+
+/// Blue tappable text naming another record; plain text when [onTap] is null.
+Widget _link(String text, VoidCallback? onTap) {
+  final t = Text(text,
+      style: TextStyle(
+          fontSize: 13,
+          color: onTap == null ? Brand.body : const Color(0xFF2563EB),
+          fontWeight: onTap == null ? FontWeight.w400 : FontWeight.w600));
+  return onTap == null ? t : InkWell(onTap: onTap, child: Padding(padding: const EdgeInsets.symmetric(vertical: 2), child: t));
+}
+
+/// Where the document a lot came from opens (store pages); other sources stay plain text.
+VoidCallback? _sourceOpener(BuildContext context, Json lot) {
+  final id = asInt(lot['source_id']);
+  if (id == null) return null;
+  if (lot['source_type'] == 'grn' && Perm.can('store', 'grn', 'view')) {
+    return () => openScreen(context, GrnDetailScreen(grnId: id));
+  }
+  if (lot['source_type'] == 'material_return' && Perm.can('store', 'returns', 'view')) {
+    return () => openScreen(context, ReturnDetailScreen(returnId: id));
+  }
+  return null;
+}
+
+/// Inspection types that can exist while Quality is live for incoming
+/// inspection only (portal LotList.tsx LIVE_LOT_TYPES, qualityLive.ts).
+const _liveLotTypes = ['incoming', 'stock_reinspection', 'sales_return'];
+
+/// Dashboard card filters (portal LotList.tsx VIEW_LABELS; the server applies ?view=).
+const _viewLabels = <String, String>{
+  'waiting': 'Lots waiting',
+  'in_inspection': 'In inspection',
+  'overdue': 'Lots waiting too long',
+  'decided_month': 'Decided this month',
+  'rejected_month': 'Rejected this month',
+};
 
 /// Inspection Lots register and My Inspections (portal LotList.tsx,
 /// lots/page.tsx, my-inspections/page.tsx).
 class LotsTab extends StatefulWidget {
-  const LotsTab({super.key, this.mine = false, this.initialType = ''});
+  const LotsTab({super.key, this.mine = false, this.initialType = '', this.initialView = '', this.embedded = false});
   final bool mine;
   final String initialType;
+
+  /// Dashboard card filter (waiting, in_inspection, overdue, decided_month, rejected_month).
+  final String initialView;
+
+  /// Shown inside a SubPage that already carries the title: no page header.
+  final bool embedded;
 
   @override
   State<LotsTab> createState() => _LotsTabState();
@@ -25,6 +71,7 @@ class LotsTab extends StatefulWidget {
 
 class _LotsTabState extends State<LotsTab> {
   late String _type = widget.initialType;
+  late String _view = _viewLabels.containsKey(widget.initialView) ? widget.initialView : '';
   String _status = '';
   int _waitingDays = 2;
   final _listKey = GlobalKey<ApiListViewState>();
@@ -46,86 +93,141 @@ class _LotsTabState extends State<LotsTab> {
     }
   }
 
+  Future<void> _open(Json l, VoidCallback reload) async {
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => LotDetailScreen(id: asInt(l['id'])!)));
+    reload();
+  }
+
   @override
   Widget build(BuildContext context) {
     final canCreate = !widget.mine && Perm.can('quality', 'inspection_lots', 'create');
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      floatingActionButton: canCreate ? CreateFab(label: 'Manual Lot', onPressed: _newLot) : null,
-      body: ApiListView(
-        key: _listKey,
-        searchHint: 'Search lot, item, GRN / WO number, vendor…',
-        load: (page, search) => Api.list('/quality/inspection-lots', query: {
-          if (widget.mine) 'mine': true,
-          'status': _status,
-          'inspection_type': _type,
-          'search': search,
-        }),
-        header: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            PageHeader(widget.mine ? 'My Inspections' : 'Inspection Lots', subtitle: 'Quality Module'),
-            if (widget.mine)
-              const Hint('Open inspection lots assigned to you, plus unassigned lots anyone can pick up. Lots are created '
-                  'automatically from GRNs and production output for items flagged “Quality check on receipt”.'),
-            FilterSelect(
-              label: 'Inspection type',
-              allLabel: 'All inspection types',
-              value: _type,
-              options: inspectionTypeLabels,
-              onChanged: (v) {
-                setState(() => _type = v);
-                _listKey.currentState?.reload();
-              },
+    return ApiListView(
+      key: _listKey,
+      searchHint: 'Search lot, item, GRN / WO number, vendor…',
+      load: (page, search) => Api.list('/quality/inspection-lots', query: {
+        if (widget.mine) 'mine': true,
+        'status': _status,
+        'inspection_type': _type,
+        if (_view.isNotEmpty) 'view': _view,
+        'search': search,
+      }),
+      header: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (!widget.embedded)
+            PageHeader(
+              widget.mine ? 'My Inspections' : 'Incoming Inspection',
+              eyebrow: 'Quality Module',
+              actions: [if (canCreate) HeaderButton('+ Manual Lot', onPressed: _newLot)],
             ),
-            if (!widget.mine)
-              FilterSelect(
-                label: 'Status',
-                allLabel: 'All statuses',
-                value: _status,
-                options: lotStatusLabels,
-                onChanged: (v) {
-                  setState(() => _status = v);
+          if (widget.mine)
+            const Hint('Open inspection lots assigned to you, plus unassigned lots anyone can pick up. Lots are created '
+                'automatically from GRNs and production output for items flagged “Quality check on receipt”.'),
+          // Dashboard card filter: a chip that clears it (portal LotList.tsx).
+          if (_view.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: WebButton('${_viewLabels[_view]}  ✕', small: true, tooltip: 'Show all lots again', onPressed: () {
+                  setState(() => _view = '');
+                  _listKey.currentState?.reload();
+                }),
+              ),
+            ),
+          // Filters behind one funnel button.
+          Padding(
+            padding: const EdgeInsets.only(top: 4, bottom: 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: FilterButton(
+                active: [_type, if (!widget.mine) _status].where((v) => v.isNotEmpty).length,
+                onClear: () {
+                  setState(() {
+                    _type = '';
+                    _status = '';
+                  });
                   _listKey.currentState?.reload();
                 },
+                builder: (ctx, setS) => [
+                  AppSelect<String>(
+                    label: 'Inspection type',
+                    hint: 'All inspection types',
+                    value: _type.isEmpty ? null : _type,
+                    options: [for (final t in _liveLotTypes) Option(t, lbl(inspectionTypeLabels, t))],
+                    onChanged: (o) {
+                      setState(() => _type = o?.value ?? '');
+                      setS(() {});
+                      _listKey.currentState?.reload();
+                    },
+                  ),
+                  if (!widget.mine)
+                    AppSelect<String>(
+                      label: 'Status',
+                      hint: 'All statuses',
+                      value: _status.isEmpty ? null : _status,
+                      options: [for (final e in lotStatusLabels.entries) Option(e.key, e.value)],
+                      onChanged: (o) {
+                        setState(() => _status = o?.value ?? '');
+                        setS(() {});
+                        _listKey.currentState?.reload();
+                      },
+                    ),
+                ],
               ),
-          ],
-        ),
-        emptyText: widget.mine
-            ? 'Nothing waiting for you — open lots assigned to you or unassigned show here.'
-            : 'No inspection lots found.',
-        itemBuilder: (ctx, l, reload) {
+            ),
+          ),
+        ],
+      ),
+      emptyText: widget.mine
+          ? 'Nothing waiting for you — open lots assigned to you, and open lots nobody is assigned to yet, show here.'
+          : 'No inspection lots found.',
+      // Portal LotList.tsx columns.
+      columns: [
+        WebColumn<Json>('Lot', cell: (l) => l['lot_number'], link: true, width: 140),
+        WebColumn<Json>('Item',
+            minWidth: 200,
+            flex: 2,
+            cell: (l) => _link(
+                codeName(l['item_code'], l['item_name']),
+                asInt(l['item_id']) != null && Perm.can('store', 'items', 'view')
+                    ? () => openScreen(context, ItemDetailScreen(itemId: asInt(l['item_id'])!))
+                    : null)),
+        WebColumn<Json>('Qty', cell: (l) => fmtQty(l['quantity'], l['uom']), numeric: true, width: 110),
+        WebColumn<Json>('Type', cell: (l) => lbl(inspectionTypeLabels, l['inspection_type'])),
+        WebColumn<Json>('Source', cell: (l) {
+          final opener = str(l['source_reference']).isEmpty ? null : _sourceOpener(context, l);
+          return opener == null ? txt(l['source_reference'] ?? l['source_type']) : _link(str(l['source_reference']), opener);
+        }),
+        WebColumn<Json>('Status', cell: (l) => qPill(lotStatusLabels, lotStatusHex, l['status']), width: 150),
+        WebColumn<Json>('Assigned',
+            cell: (l) => str(l['assigned_to_name']).isEmpty
+                ? const Text('Unassigned', style: TextStyle(fontSize: 13, color: Brand.muted))
+                : str(l['assigned_to_name'])),
+        WebColumn<Json>('Age', width: 80, cell: (l) {
           final open = ['created', 'in_inspection', 'results_recorded'].contains(l['status']);
           final age = asInt(l['age_days']) ?? 0;
           final late = open && age > _waitingDays;
-          return RecordCard(
-            code: str(l['lot_number']),
-            title: codeName(l['item_code'], l['item_name']),
-            trailing: Padding(
-                padding: const EdgeInsets.only(left: 8),
-                child: qPill(lotStatusLabels, lotStatusHex, l['status'])),
-            meta: [
-              ('Qty', fmtQty(l['quantity'], l['uom'])),
-              ('Type', lbl(inspectionTypeLabels, l['inspection_type'])),
-              ('Source', txt(l['source_reference'] ?? l['source_type'])),
-              ('Assigned', str(l['assigned_to_name']).isEmpty ? 'Unassigned' : str(l['assigned_to_name'])),
-              ('Age', late ? '$age d · waiting too long' : '$age d'),
-              ('Decision', l['decision'] == null ? '—' : lbl(decisionLabels, l['decision'])),
-            ],
-            onTap: () async {
-              await Navigator.of(ctx).push(MaterialPageRoute(builder: (_) => LotDetailScreen(id: asInt(l['id'])!)));
-              reload();
-            },
+          return Tooltip(
+            message: 'Lot date ${fmtDate(l['lot_date'])}',
+            child: Text('$age d',
+                style: TextStyle(
+                    fontSize: 13,
+                    color: late ? const Color(0xFFDC2626) : Brand.body,
+                    fontWeight: late ? FontWeight.w700 : FontWeight.w400)),
           );
-        },
-      ),
+        }),
+        WebColumn<Json>('Decision', cell: (l) => l['decision'] == null ? null : lbl(decisionLabels, l['decision'])),
+      ],
+      onRowTap: _open,
     );
   }
 }
 
 // ── New manual lot (lots/new/page.tsx) ───────────────────────────────────────
 
-const _manualTypes = ['stock_reinspection', 'sales_return', 'in_process', 'job_work', 'final', 'third_party'];
+// Live types only (portal lots/new/page.tsx): re-inspection of stock and sales returns.
+const _manualTypes = ['stock_reinspection', 'sales_return'];
 
 /// "New Manual Inspection Lot" form; returns the created lot.
 Future<Json?> showManualLotForm(BuildContext context, {String? initialType}) async {
@@ -159,8 +261,7 @@ Future<Json?> showManualLotForm(BuildContext context, {String? initialType}) asy
     saveLabel: 'Create Lot',
     builder: (ctx, setS) => [
       const Text(
-          'Incoming lots come from GRNs and final lots from production output — raise one here for re-inspection, '
-          'returns, job work, in-process or third-party.',
+          'Incoming lots come from GRNs — raise one here to re-inspect stock or to inspect a sales return.',
           style: TextStyle(fontSize: 13, color: Brand.muted)),
       const Caps('Lot'),
       AppSelect<String>(
@@ -200,7 +301,7 @@ Future<Json?> showManualLotForm(BuildContext context, {String? initialType}) asy
           projectLabel = o?.label;
         }),
       ),
-      const Text('Link a final / in-process check to the build it belongs to — it shows on the Project\'s Quality column.',
+      const Text('Link the check to the build it belongs to — it shows on the Project\'s Quality column.',
           style: TextStyle(fontSize: 12, color: Brand.muted)),
       const Caps('Stock'),
       CheckField(
@@ -323,15 +424,25 @@ class _LotDetailScreenState extends State<LotDetailScreen> {
 
   String get _base => '/quality/inspection-lots/${widget.id}';
 
-  bool get _canEdit => Perm.can('quality', 'inspection_lots', 'edit');
-  bool get _canDecide =>
-      Perm.can('quality', 'inspection_lots', 'approve') &&
-      Perm.canFeature('quality', 'inspection_lots', 'usage_decision', 'approve');
-  bool get _canRecord => Perm.canFeature('quality', 'inspection_lots', 'results', 'edit');
-  bool get _canSubmitResults => Perm.canFeature('quality', 'inspection_lots', 'results', 'submit');
+  // Mirrors the backend (the matrix tick decides): working a lot needs Inspection Lots › Edit, or
+  // My Inspections › Edit for a lot assigned to you or not yet assigned; the usage decision —
+  // accept-with-deviation included — needs Inspection Lots › Usage decision › Approve; assigning
+  // the inspector needs Inspection Lots › Assign inspector › Edit.
+  bool get _myLot {
+    final lot = _lot;
+    if (lot == null || !Perm.can('quality', 'my_inspections', 'edit')) return false;
+    final assigned = asInt(lot['assigned_to_id']);
+    return assigned == Perm.userId ||
+        (assigned == null && ['created', 'in_inspection', 'results_recorded'].contains(lot['status']));
+  }
+
+  bool get _canEdit => Perm.can('quality', 'inspection_lots', 'edit') || _myLot;
+  bool get _canDecide => Perm.canFeature('quality', 'inspection_lots', 'usage_decision', 'approve');
+  bool get _canRecord => Perm.canFeature('quality', 'inspection_lots', 'results', 'edit') || _myLot;
+  bool get _canSubmitResults => Perm.canFeature('quality', 'inspection_lots', 'results', 'submit') || _myLot;
+  bool get _canAssign => Perm.canFeature('quality', 'inspection_lots', 'assign', 'edit');
   bool get _seePhotos =>
       !Perm.can('quality', 'inspection_lots', 'view') || Perm.canFeature('quality', 'inspection_lots', 'photos', 'view');
-  bool get _isHead => Perm.can('quality', 'ncr', 'approve');
 
   @override
   void initState() {
@@ -395,7 +506,7 @@ class _LotDetailScreenState extends State<LotDetailScreen> {
       if (success != null) showSnack(context, success);
       return true;
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) showMessage(context, 'This could not be done', ApiClient.describe(e), danger: true);
       return false;
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -410,7 +521,9 @@ class _LotDetailScreenState extends State<LotDetailScreen> {
       final parts = d.values.text.split(RegExp(r'[\s,;]+')).where((s) => s.isNotEmpty).toList();
       final values = parts.map(num.tryParse).toList();
       if (r['char_type'] == 'variable' && values.any((v) => v == null)) {
-        showSnack(context, 'Measured values must be numbers, separated by commas or spaces.', error: true);
+        showMessage(context, 'Results not saved',
+            'Measured values for ${txt(r['characteristic_name'])} must be numbers, separated by commas or spaces. Correct them and save again.',
+            danger: true);
         return;
       }
       final defects = d.defects.text.trim().isEmpty ? null : int.tryParse(d.defects.text.trim());
@@ -428,7 +541,7 @@ class _LotDetailScreenState extends State<LotDetailScreen> {
       }
     }
     if (entries.isEmpty) {
-      showSnack(context, 'Enter at least one measured value or defect count before saving.', error: true);
+      showMessage(context, 'Results not saved', 'Enter at least one measured value or defect count before saving.', danger: true);
       return;
     }
     await _run(() => Api.post('$_base/results', data: {'entries': entries}), success: 'Results saved.');
@@ -491,7 +604,7 @@ class _LotDetailScreenState extends State<LotDetailScreen> {
     final failed = asInt(lot['failed_count']) ?? 0;
     final ok = await showFormSheet(
       context,
-      title: 'Usage decision',
+      title: 'Decision',
       saveLabel: 'Record',
       builder: (ctx, setS) => [
         Text('${txt(lot['lot_number'])} · ${txt(lot['item_name'])} · ${fmtQty(lot['quantity'], lot['uom'])}',
@@ -507,7 +620,7 @@ class _LotDetailScreenState extends State<LotDetailScreen> {
           child: Column(
             children: [
               for (final e in decisionLabels.entries)
-                if (e.key != 'accept_with_deviation' || _isHead || decision == e.key)
+                if (e.key != 'accept_with_deviation' || _canDecide || decision == e.key)
                   RadioListTile<String>(
                     contentPadding: EdgeInsets.zero,
                     dense: true,
@@ -555,7 +668,7 @@ class _LotDetailScreenState extends State<LotDetailScreen> {
         if (r is Map && mounted) _apply(Map<String, dynamic>.from(r));
       },
     );
-    if (ok && mounted) showSnack(context, 'Usage decision recorded: ${decisionLabels[decision]}.');
+    if (ok && mounted) showSnack(context, 'Decision recorded: ${decisionLabels[decision]}.');
   }
 
   Future<void> _addPhotos() async {
@@ -572,10 +685,10 @@ class _LotDetailScreenState extends State<LotDetailScreen> {
         Text('${txt(lot['lot_number'])} · ${txt(lot['item_name'])}', style: const TextStyle(color: Brand.muted)),
         const Caps('Photos *'),
         Wrap(spacing: 8, runSpacing: 8, children: [
-          secondaryBtn('Take / choose photo', () async {
+          secondaryBtn(Platform.isWindows ? 'Choose files' : 'Take / choose photo', () async {
             final picked = await choosePhotos(ctx);
             if (picked.isNotEmpty) setS(() => files = [...files, ...picked]);
-          }, icon: Icons.photo_camera_outlined),
+          }, icon: Platform.isWindows ? Icons.attach_file_rounded : Icons.photo_camera_outlined),
           if (files.isNotEmpty) secondaryBtn('Clear', () => setS(() => files = []), icon: Icons.clear_rounded),
         ]),
         Text(files.isNotEmpty ? '${files.length} photo(s) selected.' : 'Images only — defects, markings or the set-up.',
@@ -638,20 +751,20 @@ class _LotDetailScreenState extends State<LotDetailScreen> {
 
     return SubPage(
       title: txt(lot['lot_number']),
-      bottom: showResultButtons
-          ? BottomActions(children: [
-              secondaryBtn(_busy ? 'Saving…' : 'Save results', _busy ? null : _saveResults, icon: Icons.check_rounded),
-              if (status == 'in_inspection' && _canSubmitResults)
-                primaryBtn('Submit for decision', _busy
+      actions: [
+        if (showResultButtons) ...[
+          HeaderButton(_busy ? 'Saving…' : 'Save results', primary: false, busy: _busy, onPressed: _busy ? null : _saveResults),
+          if (status == 'in_inspection' && _canSubmitResults)
+            HeaderButton('Submit results for decision',
+                onPressed: _busy
                     ? null
-                    : () => _run(() => Api.post('$_base/submit-results'), success: 'Results submitted for the decision.'),
-                    color: const Color(0xFF2563EB), icon: Icons.send_rounded),
-            ])
-          : null,
+                    : () => _run(() => Api.post('$_base/submit-results'), success: 'Results submitted for the decision.')),
+        ],
+      ],
       body: RefreshIndicator(
         onRefresh: _load,
         child: ListView(
-          padding: const EdgeInsets.only(top: 12, bottom: 32),
+          padding: const EdgeInsets.only(bottom: 32),
           children: [
             Hint('Quality · $type lot'),
             DetailSection(
@@ -673,6 +786,14 @@ class _LotDetailScreenState extends State<LotDetailScreen> {
               ],
             ),
             DetailSection('Material', children: [
+              FieldRow(
+                  'Item',
+                  _link(codeName(lot['item_code'], lot['item_name']),
+                      asInt(lot['item_id']) != null && Perm.can('store', 'items', 'view')
+                          ? () => openScreen(context, ItemDetailScreen(itemId: asInt(lot['item_id'])!))
+                          : null)),
+              if (str(lot['source_reference']).isNotEmpty)
+                FieldRow('Source', _link(str(lot['source_reference']), _sourceOpener(context, lot))),
               FieldRow('Vendor', lot['vendor_name']),
               FieldRow('Batch / serial', lot['batch_number']),
               FieldRow(
@@ -682,21 +803,19 @@ class _LotDetailScreenState extends State<LotDetailScreen> {
                       : 'No stock behind this lot'),
             ]),
             DetailSection('Inspection', children: [
-              FieldRow('Inspection plan',
-                  str(lot['plan_number']).isNotEmpty ? '${lot['plan_number']} rev ${lot['plan_revision']}' : 'No approved plan yet'),
+              FieldRow('Inspection checklist',
+                  str(lot['plan_number']).isNotEmpty ? '${lot['plan_number']} rev ${lot['plan_revision']}' : 'No checklist attached yet'),
               FieldRow('Sample size (max)', lot['sample_size']),
               if (fai != null)
+                // Plain text: the First Article screen is not live yet (portal lots/[id]).
                 FieldRow(
                   'First article',
-                  InkWell(
-                    onTap: () => openScreen(context, FirstArticleDetailScreen(id: asInt(fai['id'])!)),
-                    child: Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                      Text(txt(fai['fai_number']), style: const TextStyle(color: qAccent, fontWeight: FontWeight.w700)),
-                      pill(humanize(fai['status']), _faiStatusHex[str(fai['status'])]),
-                      const Text('full drawing check; approve the FAI after the decision',
-                          style: TextStyle(fontSize: 12, color: Brand.muted)),
-                    ]),
-                  ),
+                  Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                    Text(txt(fai['fai_number']), style: const TextStyle(color: Brand.heading, fontWeight: FontWeight.w700)),
+                    pill(humanize(fai['status']), _faiStatusHex[str(fai['status'])]),
+                    const Text('full drawing check; approve the FAI after the decision',
+                        style: TextStyle(fontSize: 12, color: Brand.muted)),
+                  ]),
                 ),
               if (gate != null)
                 FieldRow('Production gate',
@@ -721,7 +840,7 @@ class _LotDetailScreenState extends State<LotDetailScreen> {
                 value: asInt(lot['assigned_to_id']),
                 valueLabel: str(lot['assigned_to_name']).isEmpty ? null : str(lot['assigned_to_name']),
                 clearable: false,
-                enabled: editable && !_busy,
+                enabled: (status == 'created' || status == 'in_inspection') && _canAssign && !_busy,
                 options: _users,
                 onChanged: (o) {
                   if (o != null) _run(() => Api.post('$_base/assign', data: {'user_id': o.value}), success: 'Inspector assigned.');
@@ -739,7 +858,7 @@ class _LotDetailScreenState extends State<LotDetailScreen> {
               ],
               ActionWrap(children: [
                 if (_canEdit && status == 'created' && !hasPlan)
-                  secondaryBtn('Attach approved plan', _busy ? null : () => _run(() => Api.post('$_base/refresh-plan'))),
+                  secondaryBtn('Attach checklist', _busy ? null : () => _run(() => Api.post('$_base/refresh-plan'))),
                 if (_canEdit && status == 'created')
                   primaryBtn('Start inspection', _busy ? null : () => _run(() => Api.post('$_base/start'), success: 'Inspection started.'),
                       icon: Icons.play_arrow_rounded),
@@ -760,7 +879,8 @@ class _LotDetailScreenState extends State<LotDetailScreen> {
                   Wrap(spacing: 10, runSpacing: 10, children: [
                     for (final p in photos)
                       SizedBox(
-                        width: 150,
+                        // Two photos per row inside the card (16 + 14 padding each side, 10 gap).
+                        width: ((MediaQuery.sizeOf(context).width - 70) / 2).clamp(120.0, 200.0),
                         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                           ClipRRect(
                             borderRadius: BorderRadius.circular(10),
@@ -785,15 +905,15 @@ class _LotDetailScreenState extends State<LotDetailScreen> {
                 if (photoAdd) ActionWrap(children: [secondaryBtn('+ Add photos', _addPhotos, icon: Icons.add_a_photo_outlined)]),
               ]),
             if (status == 'results_recorded')
-              DetailSection('Usage decision', children: [
+              DetailSection('Decision', children: [
                 if (failed > 0)
                   Text(
                       '$failed characteristic(s) failed.${lot['critical_failed'] == true ? ' A critical characteristic failed — the lot can only be rejected (rule 4).' : ''}',
                       style: const TextStyle(fontSize: 13, color: Color(0xFFB91C1C))),
                 if (_canDecide)
-                  ActionWrap(children: [primaryBtn('Record usage decision', _busy ? null : _decide, icon: Icons.flag_outlined)])
+                  ActionWrap(children: [primaryBtn('Record decision', _busy ? null : _decide, icon: Icons.flag_outlined)])
                 else
-                  const Text('Results are in — waiting for a Quality engineer / head to record the usage decision.',
+                  const Text('Results are in — waiting for a Quality engineer / head to record the decision.',
                       style: TextStyle(fontSize: 13, color: Brand.muted)),
               ]),
             if (lot['decision'] != null)
@@ -807,17 +927,15 @@ class _LotDetailScreenState extends State<LotDetailScreen> {
                 if (rowsOf(lot['ncrs']).isNotEmpty) ...[
                   const SizedBox(height: 6),
                   const Text('NCRs:', style: TextStyle(fontSize: 12, color: Brand.muted)),
+                  // Plain text: the NCR screen is not live yet (portal lots/[id]).
                   for (final n in rowsOf(lot['ncrs']))
-                    InkWell(
-                      onTap: () => openScreen(context, NcrDetailScreen(id: asInt(n['id'])!)),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 4),
-                        child: Wrap(spacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                          Text(txt(n['ncr_number']), style: const TextStyle(color: qAccent, fontWeight: FontWeight.w700)),
-                          pill(str(n['severity']), severityHex[str(n['severity'])]),
-                          qPill(ncrStatusLabels, ncrStatusHex, n['status']),
-                        ]),
-                      ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Wrap(spacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                        Text(txt(n['ncr_number']), style: const TextStyle(color: qAccent, fontWeight: FontWeight.w700)),
+                        pill(str(n['severity']), severityHex[str(n['severity'])]),
+                        qPill(ncrStatusLabels, ncrStatusHex, n['status']),
+                      ]),
                     ),
                 ],
               ]),
@@ -857,10 +975,8 @@ class _LotDetailScreenState extends State<LotDetailScreen> {
             '(always 100%) are checked on this lot — confirm identity, quantity and the test certificate, then submit for the decision.',
             style: TextStyle(fontSize: 12.5, color: Color(0xFF0F766E))),
       if (results.isEmpty && !(skipLot && hasPlan))
-        Text(
-            'No approved inspection plan is attached. A Quality engineer must create and a Quality head approve a '
-            '${lbl(inspectionTypeLabels, lot['inspection_type'])} plan for this item (Quality → Inspection Plans), then use “Attach approved plan”.',
-            style: const TextStyle(fontSize: 13, color: Brand.muted)),
+        const Text('No inspection checklist is attached to this lot yet. “Attach checklist” adds the standard F/STR/01 checklist.',
+            style: TextStyle(fontSize: 13, color: Brand.muted)),
       for (final r in results) _resultCard(r, editable),
       if (str(lot['results_recorded_by_name']).isNotEmpty)
         Padding(
@@ -873,7 +989,7 @@ class _LotDetailScreenState extends State<LotDetailScreen> {
           padding: EdgeInsets.only(top: 8),
           child: Text(
               'Measured values: separate several readings with commas or spaces. “Save results” keeps them; '
-              '“Submit for decision” sends the lot to the usage decision.',
+              '“Submit results for decision” sends the lot to the decision.',
               style: TextStyle(fontSize: 12, color: Brand.muted)),
         ),
     ]);
@@ -915,15 +1031,12 @@ class _LotDetailScreenState extends State<LotDetailScreen> {
           KvRow('Sample n / Ac / Re',
               '${r['sample_size']} / ${r['accept_number']} / ${r['reject_number']}${r['aql'] != null ? '  (AQL ${r['aql']})' : ''}'),
           if (!editable) ...[
-            if (variable)
-              KvRow('Measured values',
-                  (r['measured_values'] is List && (r['measured_values'] as List).isNotEmpty)
-                      ? (r['measured_values'] as List).map(_numStr).join(', ')
-                      : '—'),
-            KvRow('Defective', txt(r['defects_found'])),
-            KvRow('Defect code', txt(r['defect_code_label'])),
-            KvRow('Gauge', txt(r['gauge_reference'])),
-            KvRow('Remarks', txt(r['remarks'])),
+            if (variable && r['measured_values'] is List && (r['measured_values'] as List).isNotEmpty)
+              KvRow('Measured values', (r['measured_values'] as List).map(_numStr).join(', ')),
+            if (str(r['defects_found']).isNotEmpty) KvRow('Defective', str(r['defects_found'])),
+            if (str(r['defect_code_label']).isNotEmpty) KvRow('Defect code', str(r['defect_code_label'])),
+            if (str(r['gauge_reference']).isNotEmpty) KvRow('Gauge', str(r['gauge_reference'])),
+            if (str(r['remarks']).isNotEmpty) KvRow('Remarks', str(r['remarks'])),
           ] else ...[
             const SizedBox(height: 8),
             if (variable) ...[
@@ -943,12 +1056,10 @@ class _LotDetailScreenState extends State<LotDetailScreen> {
             if (!variable)
               Padding(
                 padding: const EdgeInsets.only(top: 6),
-                child: Wrap(spacing: 6, children: [
-                  ActionChip(
-                    label: const Text('0 — all OK'),
-                    onPressed: () => setState(() => d.defects.text = '0'),
-                  ),
-                ]),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: WebButton('0 — all OK', small: true, onPressed: () => setState(() => d.defects.text = '0')),
+                ),
               ),
             const SizedBox(height: 10),
             AppSelect<int>(

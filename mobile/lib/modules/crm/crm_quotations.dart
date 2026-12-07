@@ -34,9 +34,14 @@ const _revFieldLabels = {
   'client_name': 'Customer/Client', 'client_contact_name': 'Contact Person', 'client_contact_email': 'Contact Email',
   'client_contact_phone': 'Contact Phone', 'valid_until': 'Quote Validity', 'pricing_mode': 'Pricing', 'price': 'Total Price',
   'lump_sum_gst_percent': 'GST % (lump sum)', 'delivery_time': 'Delivery Time', 'payment_terms': 'Payment Terms',
-  'discount': 'Discount', 'discount_type': 'Discount Type', 'quote_conditions': 'Quote Conditions', 'notes': 'Notes', 'items': 'Line Items',
+  'discount': 'Discount', 'discount_type': 'Discount Type', 'quote_conditions': 'Quote Conditions', 'notes': 'Notes', 'terms_html': 'Terms & Conditions', 'items': 'Line Items',
 };
 String _revLabel(String f) => f.startsWith('item_') && f.endsWith('_unit_price') ? 'Price' : (_revFieldLabels[f] ?? f);
+
+/// API base of a quotation's parent: an inquiry, or a tender (its price bid).
+/// Tender records are passed with `'_kind': 'tender'`.
+String quotBase(Json parent) =>
+    parent['_kind'] == 'tender' ? '/crm/tenders/${parent['id']}' : '/crm/inquiries/${parent['id']}';
 
 Widget quotStatusPill(Object? status) {
   final s = str(status).isEmpty ? 'draft' : str(status);
@@ -58,7 +63,6 @@ class _QuotationsTabState extends State<QuotationsTab> {
   List<Json>? _rows;
   Object? _error;
 
-  int get _inqId => asInt(widget.inquiry['id'])!;
   bool get _ownerOrAdmin => CrmPerm.ownerOrAdmin(widget.inquiry['created_by_id']);
   bool get _canCreate => _ownerOrAdmin && CrmPerm.it('quotations', 'create');
 
@@ -70,7 +74,7 @@ class _QuotationsTabState extends State<QuotationsTab> {
 
   Future<void> _load() async {
     try {
-      final rows = (await Api.list('/crm/inquiries/$_inqId/quotations')).rows;
+      final rows = (await Api.list('${quotBase(widget.inquiry)}/quotations')).rows;
       if (mounted) {
         setState(() {
           _rows = rows;
@@ -100,7 +104,7 @@ class _QuotationsTabState extends State<QuotationsTab> {
       for (final q in rows)
         RecordCard(
           code: '${str(q['quot_number'])} · ${str(q['quotation_type'])}',
-          title: str(q['client_name']).isEmpty ? '—' : str(q['client_name']),
+          title: str(q['client_name']).isEmpty ? 'Customer not set' : str(q['client_name']),
           subtitle: joinNonEmpty([
             q['delivery_time'],
             if (q['valid_until'] != null) 'Valid till: ${fmtDate(q['valid_until'])}',
@@ -164,7 +168,6 @@ class _QuotationScreenState extends State<QuotationScreen> {
   List<Json> _revisions = const [];
   int? _revSel;
 
-  int get _inqId => asInt(widget.inquiry['id'])!;
   int get _id => asInt(q['id'])!;
   String get _status => str(q['status']).isEmpty ? 'draft' : str(q['status']);
   bool get _ownerOrAdmin => CrmPerm.ownerOrAdmin(widget.inquiry['created_by_id']);
@@ -184,7 +187,7 @@ class _QuotationScreenState extends State<QuotationScreen> {
 
   Future<void> _loadStatus() async {
     try {
-      final v = await Api.get('/crm/inquiries/$_inqId/quotations/$_id/status');
+      final v = await Api.get('${quotBase(widget.inquiry)}/quotations/$_id/status');
       if (mounted) {
         setState(() {
           _view = v is Map ? Map<String, dynamic>.from(v) : null;
@@ -199,16 +202,16 @@ class _QuotationScreenState extends State<QuotationScreen> {
   Future<void> _loadRevisions() async {
     if ((asInt(q['revision_number']) ?? 0) <= 0) return;
     try {
-      final r = (await Api.list('/crm/inquiries/$_inqId/quotations/$_id/revisions')).rows;
+      final r = (await Api.list('${quotBase(widget.inquiry)}/quotations/$_id/revisions')).rows;
       if (mounted) setState(() => _revisions = r);
     } catch (e) {
-      if (mounted) showSnack(context, crmError(e), error: true);
+      if (mounted) showMessage(context, 'Could not load the revisions', crmError(e), danger: true);
     }
   }
 
   Future<void> _reload() async {
     try {
-      final rows = (await Api.list('/crm/inquiries/$_inqId/quotations')).rows;
+      final rows = (await Api.list('${quotBase(widget.inquiry)}/quotations')).rows;
       final fresh = rows.firstWhere((r) => r['id'] == q['id'], orElse: () => q);
       if (mounted) setState(() => q = fresh);
     } catch (_) {}
@@ -219,7 +222,7 @@ class _QuotationScreenState extends State<QuotationScreen> {
 
   Future<void> _act(String action, {String? comment}) async {
     final ok = await crmRun(context, () async {
-      final r = await Api.post('/crm/inquiries/$_inqId/quotations/$_id/$action', data: {'comment': ?comment});
+      final r = await Api.post('${quotBase(widget.inquiry)}/quotations/$_id/$action', data: {'comment': ?comment});
       if (r is Map && r['status_view'] is Map) _view = Map<String, dynamic>.from(r['status_view'] as Map);
     });
     if (ok) _reload();
@@ -277,16 +280,17 @@ class _QuotationScreenState extends State<QuotationScreen> {
         dangerBtn('Customer rejected / lost', () => _promptAct('lost', 'Customer did not take this quotation',
             "Why didn't the customer take it?", 'Mark as lost', required: true)),
       if (CrmPerm.it('quotations', 'print') && _prices)
-        secondaryBtn('Download PDF', () => openApiFile(context, '/crm/inquiries/$_inqId/quotations/$_id/pdf',
+        secondaryBtn('Download PDF', () => openApiFile(context, '${quotBase(widget.inquiry)}/quotations/$_id/pdf',
             '${str(q['quot_number']).isEmpty ? 'Quotation-$_id' : str(q['quot_number'])}.pdf')),
       if (_canCreate && _status != 'draft') secondaryBtn('Create revision from this quotation', () => _revise(asNew: true)),
       if (_canModify && _status == 'draft') secondaryBtn('Edit', () => _revise(asNew: false)),
     ];
     return SubPage(
       title: str(q['quot_number']).isEmpty ? 'Quotation' : str(q['quot_number']),
+      actions: buttons,
       body: RefreshIndicator(
         onRefresh: _reload,
-        child: ListView(padding: const EdgeInsets.only(top: 12, bottom: 24), children: [
+        child: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
           DetailSection('Status', children: [
             Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
               quotStatusPill(_status),
@@ -309,7 +313,7 @@ class _QuotationScreenState extends State<QuotationScreen> {
                   padding: EdgeInsets.only(top: 6)),
             if (_viewError) ...[
               const SizedBox(height: 8),
-              const ErrorBanner('Approval details could not be loaded — pull down to reload; if it persists check your connection.'),
+              const ErrorBanner('Approval details could not be loaded — go back and open this quotation again; if it persists check your connection.'),
             ],
           ]),
           if (_revisions.isNotEmpty)
@@ -354,8 +358,8 @@ class _QuotationScreenState extends State<QuotationScreen> {
                     'Qty ${fmtQty(it['quantity'])}',
                     if (_prices && q['pricing_mode'] != 'lumpsum') 'Price/Unit ${fmtAmount(asNum(it['unit_price']) ?? 0)}',
                     if (!_export && q['pricing_mode'] != 'lumpsum') 'GST ${txt(it['gst_percent'])}%',
-                    if (_prices && q['pricing_mode'] != 'lumpsum') 'Subtotal ${fmtAmount(asNum(it['subtotal']) ?? 0)}',
-                    if (_prices && q['pricing_mode'] != 'lumpsum') 'Total ${fmtAmount(asNum(it['total']) ?? 0)}',
+                    if (_prices && q['pricing_mode'] != 'lumpsum')
+                      '${_export ? 'Total' : 'Total incl. GST'} ${fmtAmount(asNum(it['total']) ?? asNum(it['subtotal']) ?? 0)}',
                   ], ' · '), color: Brand.body),
                 ]),
               ),
@@ -368,11 +372,15 @@ class _QuotationScreenState extends State<QuotationScreen> {
             if (_prices) FieldRow('Grand Total', quotationTotalText(q)),
           ]),
           DetailSection('Terms', children: [
-            row('Delivery Time', q['delivery_time']),
             row('Quote Validity Date', fmtDate(q['valid_until'])),
-            row('Quote Conditions', q['quote_conditions']),
-            row('Payment Terms', q['payment_terms']),
-            row('Notes', q['notes'], hideEmpty: true),
+            if (str(q['terms_html']).trim().isNotEmpty)
+              FieldRow('Terms & Conditions', termsPlainText(q['terms_html']))
+            else ...[
+              row('Delivery Time', q['delivery_time']),
+              row('Quote Conditions', q['quote_conditions']),
+              row('Payment Terms', q['payment_terms']),
+              row('Notes', q['notes'], hideEmpty: true),
+            ],
             row('Submitted', q['submitted_date'] == null ? null : fmtDate(q['submitted_date']), hideEmpty: true),
           ]),
           if (_prices)
@@ -386,13 +394,12 @@ class _QuotationScreenState extends State<QuotationScreen> {
             ),
         ]),
       ),
-      bottom: buttons.isEmpty ? null : actionBar(buttons),
     );
   }
 }
 
 /// The record's editable Word document of record (components/shared/ManagedDocumentPanel.tsx):
-/// "Save & Edit in Word" opens Word on the phone, Download .docx, version history.
+/// "Save & Edit in Word" opens Word on the device, Download .docx, version history.
 class ManagedWordDoc extends StatefulWidget {
   const ManagedWordDoc({
     super.key,
@@ -579,7 +586,75 @@ class _Line {
   }
 }
 
-final _deliveryPattern = RegExp(r'\d+.*\b(day|days|week|weeks|month|months|hour|hours|hrs?)\b', caseSensitive: false);
+// ── Terms & Conditions (one rich-text field since 2026-11-18) ───────────────
+
+/// Rich-text terms as readable plain text: numbered list items become
+/// "1. …" lines, bullets "• …", paragraphs lines.
+String termsPlainText(Object? html) {
+  var s = str(html);
+  if (s.trim().isEmpty) return '';
+  final out = StringBuffer();
+  final re = RegExp(r'<(ol|ul)[^>]*>(.*?)</\1>', caseSensitive: false, dotAll: true);
+  var last = 0;
+  for (final m in re.allMatches(s)) {
+    out.write(s.substring(last, m.start));
+    final ordered = m.group(1)!.toLowerCase() == 'ol';
+    final items = RegExp(r'<li[^>]*>(.*?)</li>', caseSensitive: false, dotAll: true).allMatches(m.group(2)!).toList();
+    for (var i = 0; i < items.length; i++) {
+      out.write('<p>${ordered ? '${i + 1}. ' : '• '}${items[i].group(1)}</p>');
+    }
+    last = m.end;
+  }
+  out.write(s.substring(last));
+  return stripHtml(out.toString());
+}
+
+/// Text typed as numbered lines ("1. …") → an ordered list; anything else → paragraphs.
+String termsHtmlOf(String text) {
+  final lines = text.split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
+  if (lines.isEmpty) return '';
+  String esc(String s) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  final numbered = RegExp(r'^\d{1,2}[.)]\s*');
+  if (lines.every(numbered.hasMatch)) {
+    return '<ol>${lines.map((l) => '<li>${esc(l.replaceFirst(numbered, ''))}</li>').join()}</ol>';
+  }
+  return lines.map((l) => '<p>${esc(l)}</p>').join();
+}
+
+/// Clauses of an older plain field ("1.The prices… 2.One-year…" or one per line).
+List<String> _clausesOf(Object? text) {
+  final t = str(text).trim();
+  if (t.isEmpty) return const [];
+  final parts = t
+      .split(RegExp(r'(?:^|\s)(?=\d{1,2}[.)](?:\s|[A-Za-z]))'))
+      .map((p) => p.replaceFirst(RegExp(r'^\d{1,2}[.)]\s*'), '').trim())
+      .where((p) => p.isNotEmpty)
+      .toList();
+  if (parts.length > 1) return parts;
+  return t
+      .split(RegExp(r'\r?\n'))
+      .map((l) => l.replaceFirst(RegExp(r'^\s*(?:[-•*]|\d{1,2}[.)])\s*'), '').trim())
+      .where((l) => l.isNotEmpty)
+      .toList();
+}
+
+/// The quotation's terms as editable numbered text (an older quotation's plain
+/// fields become ONE numbered list, same as the portal).
+String termsTextOf(Json? q) {
+  if (q == null) return '';
+  if (str(q['terms_html']).trim().isNotEmpty) return termsPlainText(q['terms_html']);
+  final payment = _clausesOf(q['payment_terms']);
+  final notes = _clausesOf(q['notes']);
+  final all = [...payment, ...notes].join(' ').toLowerCase();
+  final clauses = <String>[];
+  final basis = str(q['quote_conditions']).trim();
+  if (basis.isNotEmpty && basis != 'Standard T&C' && !all.contains(basis.toLowerCase())) clauses.add('Price basis: $basis');
+  clauses.addAll(payment);
+  final delivery = str(q['delivery_time']).trim();
+  if (delivery.isNotEmpty && !all.contains('deliver')) clauses.add('Delivery: $delivery');
+  clauses.addAll(notes);
+  return [for (var i = 0; i < clauses.length; i++) '${i + 1}. ${clauses[i]}'].join('\n');
+}
 
 /// Create / edit / "revision as new" quotation (QuotationsTab form). True when saved.
 Future<bool> showQuotationForm(
@@ -591,7 +666,8 @@ Future<bool> showQuotationForm(
   Json? source,
   bool asNewRevision = false,
 }) async {
-  final inqId = asInt(inquiry['id'])!;
+  final isTender = inquiry['_kind'] == 'tender';
+  final parentWord = isTender ? 'tender' : 'inquiry';
   final editing = source != null && !asNewRevision ? source : null;
   final prices = CrmPerm.seesQuotePrices;
 
@@ -610,9 +686,9 @@ Future<bool> showQuotationForm(
     paymentTerms = (await Api.list('/crm/payment-terms')).rows;
   } catch (_) {}
   try {
-    offers = (await Api.list('/crm/inquiries/$inqId/technical-offers')).rows;
+    offers = (await Api.list('${quotBase(inquiry)}/technical-offers')).rows;
   } catch (e) {
-    loadErrors.add("Could not load R&D's Technical Offers for this inquiry. ${crmError(e)}");
+    loadErrors.add("Could not load R&D's Technical Offers for this $parentWord. ${crmError(e)}");
   }
   if (!context.mounted) return false;
 
@@ -629,14 +705,10 @@ Future<bool> showQuotationForm(
   final contactName = TextEditingController(text: s != null ? str(s['client_contact_name']) : str(contact?['name']));
   final contactEmail = TextEditingController(text: s != null ? str(s['client_contact_email']) : str(contact?['email']));
   final contactPhone = TextEditingController(text: s != null ? str(s['client_contact_phone']) : str(contact?['mobile']));
-  final delivery = TextEditingController(text: str(s?['delivery_time']));
-  final paymentText = TextEditingController(text: str(s?['payment_terms']));
-  final notes = TextEditingController(text: str(s?['notes']));
+  // One Terms & Conditions field replaces Delivery Time / Quote Conditions / Payment Terms / Notes (2026-11-18).
+  final terms = TextEditingController(text: termsTextOf(s));
   final discount = TextEditingController(text: s?['discount'] == null ? '' : _Line.n(s!['discount']));
   var discountType = str(s?['discount_type']).isEmpty ? 'percent' : str(s!['discount_type']);
-  final conds = str(s?['quote_conditions']);
-  var conditions = conds.isEmpty ? '' : (CrmLists.quoteConditions.contains(conds) ? conds : 'Other/Custom');
-  final conditionsCustom = TextEditingController(text: conds.isNotEmpty && !CrmLists.quoteConditions.contains(conds) ? conds : '');
   final lumpPrice = TextEditingController(text: s?['price'] == null ? '' : _Line.n(s!['price']));
   final lumpGst = TextEditingController(text: s?['lump_sum_gst_percent'] == null ? '18' : _Line.n(s!['lump_sum_gst_percent']));
   var lines = s != null && jsonList(s['items']).isNotEmpty ? jsonList(s['items']).map(_Line.of).toList() : [_Line()];
@@ -665,7 +737,7 @@ Future<bool> showQuotationForm(
     });
     if (pricingMode == 'lumpsum' || !prices) return;
     try {
-      final r = await Api.get('/crm/inquiries/$inqId/quotation-products/${o.value}/price');
+      final r = await Api.get('${quotBase(inquiry)}/quotation-products/${o.value}/price');
       final price = r is Map ? asNum(r['price']) : null;
       if (price == null) {
         setS(() => notice =
@@ -676,52 +748,35 @@ Future<bool> showQuotationForm(
     } catch (_) {}
   }
 
-  Future<void> pickPaymentTerm(StateSetter setS) async {
-    final picked = await showModalBottomSheet<String>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      backgroundColor: Colors.white,
-      builder: (ctx) => FractionallySizedBox(
-        heightFactor: 0.7,
-        child: Column(children: [
-          const Padding(
-              padding: EdgeInsets.all(16),
-              child: Text('Payment Terms', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: Brand.heading))),
-          Expanded(
-            child: ListView(children: [
-              for (final t in paymentTerms)
-                ListTile(
-                  title: Text(str(t['label'])),
-                  subtitle: str(t['description']).isEmpty ? null : Text(str(t['description'])),
-                  onTap: () => Navigator.pop(ctx, str(t['description']).isEmpty ? str(t['label']) : str(t['description'])),
-                ),
-              if (paymentText.text.trim().isNotEmpty)
-                ListTile(
-                  leading: const Icon(Icons.add_rounded, color: Brand.primary),
-                  title: const Text('New Payment Term', style: TextStyle(color: Brand.primary, fontWeight: FontWeight.w600)),
-                  subtitle: Text('Save "${paymentText.text.trim()}" to the list'),
-                  onTap: () => Navigator.pop(ctx, '\u0000new'),
-                ),
-            ]),
-          ),
-        ]),
-      ),
-    );
-    if (picked == null) return;
-    if (picked == '\u0000new') {
-      final text = paymentText.text.trim();
-      try {
-        final created = await Api.post('/crm/payment-terms', data: {'label': text, 'description': text});
-        if (created is Map) paymentTerms = [...paymentTerms, Map<String, dynamic>.from(created)];
-      } catch (e) {
-        if (context.mounted) {
-          showSnack(context, 'Payment term "$text" was not added to the list. ${crmError(e)}', error: true);
-        }
-      }
-      return;
+  // Reuse terms: an earlier quotation's whole Terms & Conditions, or a saved payment term.
+  final termsSources = <(String, String, String)>[
+    for (final q in existing)
+      if (asInt(q['id']) != asInt(editing?['id']) && termsTextOf(q).trim().isNotEmpty)
+        (
+          'q:${q['id']}',
+          '${str(q['quot_number']).isEmpty ? 'Quotation #${q['id']}' : str(q['quot_number'])} · ${txt(q['client_name'])}',
+          termsTextOf(q),
+        ),
+    for (final t in paymentTerms)
+      if (str(t['description']).trim().isNotEmpty || str(t['label']).trim().isNotEmpty)
+        () {
+          final c = _clausesOf(str(t['description']).trim().isEmpty ? t['label'] : t['description']);
+          return ('t:${t['id']}', 'Saved payment term · ${str(t['label'])}', [for (var i = 0; i < c.length; i++) '${i + 1}. ${c[i]}'].join('\n'));
+        }(),
+  ];
+
+  Future<void> reuseTerms(String key, StateSetter setS) async {
+    final src = termsSources.where((x) => x.$1 == key).firstOrNull;
+    if (src == null) return;
+    // Reuse REPLACES the text; a non-empty field asks first.
+    if (terms.text.trim().isNotEmpty) {
+      final yes = await confirmDialog(context,
+          title: 'Replace the Terms & Conditions?',
+          message: 'The terms written now will be replaced with the terms of ${src.$2}. You can edit them after.',
+          confirmLabel: 'Replace');
+      if (!yes) return;
     }
-    setS(() => paymentText.text = picked);
+    setS(() => terms.text = src.$3);
   }
 
   final pastPick = <int?>[null];
@@ -750,7 +805,7 @@ Future<bool> showQuotationForm(
             ? 'Saving updates this quotation as revision r${(asInt(editing['revision_number']) ?? 0) + 1}; earlier versions stay available in its revision list.'
             : asNewRevision
                 ? 'Pre-filled from ${str(source?['quot_number'])} (items and terms). Dates are reset; saving creates a new draft quotation that needs approval — ${str(source?['quot_number'])} stays as it is.'
-                : 'Price offer to ${str(org?['name']).isEmpty ? 'the customer' : str(org?['name'])} for inquiry ${str(inquiry['universal_id'])}.'),
+                : 'Price offer to ${str(org?['name']).isEmpty ? 'the customer' : str(org?['name'])} for $parentWord ${str(inquiry['universal_id'])}.'),
         if (notice != null)
           InkWell(onTap: () => setS(() => notice = null), child: InfoBox(notice!, color: const Color(0xFF15803D), bg: const Color(0xFFF0FDF4))),
         if (editing == null && !asNewRevision && existing.isNotEmpty) ...[
@@ -777,14 +832,9 @@ Future<bool> showQuotationForm(
                 quotationType = str(p['quotation_type']).isEmpty ? 'Domestic' : str(p['quotation_type']);
                 gstType = str(p['gst_type']).isEmpty ? 'CGST_SGST' : str(p['gst_type']);
                 pricingMode = str(p['pricing_mode']).isEmpty ? 'itemwise' : str(p['pricing_mode']);
-                delivery.text = str(p['delivery_time']);
-                paymentText.text = str(p['payment_terms']);
-                notes.text = str(p['notes']);
+                terms.text = termsTextOf(p);
                 discount.text = p['discount'] == null ? '' : _Line.n(p['discount']);
                 discountType = str(p['discount_type']).isEmpty ? 'percent' : str(p['discount_type']);
-                final c = str(p['quote_conditions']);
-                conditions = c.isEmpty ? '' : (CrmLists.quoteConditions.contains(c) ? c : 'Other/Custom');
-                conditionsCustom.text = c.isNotEmpty && !CrmLists.quoteConditions.contains(c) ? c : '';
                 lumpPrice.text = p['price'] == null ? '' : _Line.n(p['price']);
                 lumpGst.text = p['lump_sum_gst_percent'] == null ? '18' : _Line.n(p['lump_sum_gst_percent']);
                 lines = jsonList(p['items']).isEmpty ? [_Line()] : jsonList(p['items']).map(_Line.of).toList();
@@ -792,7 +842,7 @@ Future<bool> showQuotationForm(
               });
             },
           ),
-          const Note('Customer, Technical Offer and dates stay as they are for this inquiry; everything copied can be edited before saving.'),
+          Note('Customer, Technical Offer and dates stay as they are for this $parentWord; everything copied can be edited before saving.'),
         ],
         const FormSection('Quotation'),
         AppSelect<String>(
@@ -828,7 +878,7 @@ Future<bool> showQuotationForm(
           }),
         ),
         if (offers.isEmpty)
-          const Note("Technical Offer: No Technical Offer yet — R&D uploads theirs and the R&D head releases it to the BD team, or upload your own in this inquiry's Technical Offers tab.")
+          Note("Technical Offer: No Technical Offer yet — R&D uploads theirs and the R&D head releases it to the BD team, or upload your own in this $parentWord's Technical Offers tab.")
         else
           AppSelect<int>(
             label: 'Technical Offer',
@@ -906,7 +956,11 @@ Future<bool> showQuotationForm(
                 ]),
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
-                  child: Text('Subtotal: $sym${fmtAmount(lines[i].subtotal())}   Total: $sym${fmtAmount(lines[i].total(export))}',
+                  // The line's amount WITH tax: Qty × Price/unit + GST; Export has no GST.
+                  child: Text(
+                      export
+                          ? 'Line total: $sym${fmtAmount(lines[i].total(export))}'
+                          : 'Line total incl. GST: $sym${fmtAmount(lines[i].total(export))}  (before GST $sym${fmtAmount(lines[i].subtotal())})',
                       style: const TextStyle(fontSize: 12.5, color: Brand.muted)),
                 ),
               ],
@@ -944,7 +998,6 @@ Future<bool> showQuotationForm(
               style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: Brand.heading)),
         ),
         const FormSection('Terms'),
-        AppTextField(label: 'Delivery Time', required: true, controller: delivery, hint: 'e.g. 7 days or 2 weeks'),
         DateField(label: 'Quote Validity Date', required: true, value: validUntil, onChanged: (v) => setS(() => validUntil = v)),
         if (!lump)
           Row(children: [
@@ -963,23 +1016,24 @@ Future<bool> showQuotationForm(
               ),
             ),
           ]),
-        AppSelect<String>(
-          label: lump ? 'Quote Conditions (not printed on a Commercial Offer)' : 'Quote Conditions',
-          required: !lump,
-          value: conditions.isEmpty ? null : conditions,
-          options: opts(CrmLists.quoteConditions),
-          onChanged: (o) => setS(() => conditions = o?.value ?? ''),
+        if (termsSources.isNotEmpty)
+          AppSelect<String>(
+            label: 'Reuse terms from an earlier quotation or a saved payment term',
+            value: null,
+            options: [for (final t in termsSources) Option(t.$1, t.$2, subtitle: t.$3.replaceAll('\n', ' ').characters.take(110).toString())],
+            onChanged: (o) {
+              if (o != null) reuseTerms(o.value, setS);
+            },
+          ),
+        AppTextField(
+          label: 'Terms & Conditions',
+          required: true,
+          controller: terms,
+          maxLines: 8,
+          hint: '1. Price basis: Ex-works Faridabad\n2. Payment: 30% advance, 70% before dispatch\n3. Delivery: 8 weeks\n4. Warranty: 12 months from commissioning',
         ),
-        if (conditions == 'Other/Custom')
-          AppTextField(
-              label: 'Custom Quote Conditions', controller: conditionsCustom, maxLines: 2, hint: 'e.g. Prices are ex-works; freight and insurance extra.'),
-        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Expanded(
-              child: AppTextField(
-                  label: 'Payment Terms', required: true, controller: paymentText, maxLines: 2, hint: 'Select from Payment Terms list or type your own')),
-          rowIconButton(Icons.list_alt_rounded, 'Pick from the Payment Terms list', () => pickPaymentTerm(setS)),
-        ]),
-        AppTextField(label: 'Notes', controller: notes, maxLines: 2, hint: 'Any additional remarks for this quotation (optional)'),
+        Note('Write one clause per line. Lines numbered "1.", "2." … print as a numbered list on the '
+            '${lump ? 'Commercial Offer' : 'quotation'}; bold text and other formatting can be added in the portal.'),
       ];
     },
     onSave: () async {
@@ -1015,10 +1069,8 @@ Future<bool> showQuotationForm(
         final g = double.tryParse(lumpGst.text);
         if (!export && lumpGst.text.trim().isNotEmpty && (g == null || g < 0 || g > 100)) errs.add('GST % must be between 0 and 100.');
       }
-      if (delivery.text.trim().isEmpty) {
-        errs.add('Delivery Time is required.');
-      } else if (!_deliveryPattern.hasMatch(delivery.text.trim())) {
-        errs.add('Delivery Time: include a unit, e.g. "7 days" or "2 weeks".');
+      if (terms.text.trim().isEmpty) {
+        errs.add('Terms & Conditions is required — write or paste the terms of this quotation (price basis, payment, delivery, warranty…).');
       }
       if (validUntil == null) {
         errs.add('Quote Validity Date is required.');
@@ -1036,9 +1088,6 @@ Future<bool> showQuotationForm(
           errs.add('Flat discount ($dn) is more than the line items total (${itemsTotal.toStringAsFixed(2)}). Reduce the discount.');
         }
       }
-      final condValue = conditions == 'Other/Custom' ? conditionsCustom.text.trim() : conditions;
-      if (!lump && condValue.isEmpty) errs.add('Quote Conditions is required.');
-      if (paymentText.text.trim().isEmpty) errs.add('Payment Terms is required.');
       if (errs.isNotEmpty) throw 'Please fix these before saving the quotation:\n${errs.join('\n')}';
 
       double? num(String v) => v.trim().isEmpty ? null : double.tryParse(v.trim());
@@ -1052,15 +1101,18 @@ Future<bool> showQuotationForm(
         'client_contact_phone': contactPhone.text.trim(),
         'technical_offer_id': offerId,
         'valid_until': apiDate(validUntil!),
-        'delivery_time': delivery.text.trim(),
-        'payment_terms': paymentText.text.trim(),
-        'notes': notes.text.trim(),
+        // The one Terms & Conditions text is the quotation's terms; the older fields are cleared so the
+        // document never prints both.
+        'terms_html': termsHtmlOf(terms.text),
+        'delivery_time': null,
+        'payment_terms': null,
+        'notes': null,
+        'quote_conditions': null,
         'pricing_mode': pricingMode,
         'discount': discount.text.trim().isNotEmpty && !lump ? num(discount.text) : null,
         'discount_type': discount.text.trim().isNotEmpty && !lump ? discountType : null,
         'price': lump ? num(lumpPrice.text) : null,
         'lump_sum_gst_percent': lump && !export && lumpGst.text.trim().isNotEmpty ? num(lumpGst.text) : null,
-        'quote_conditions': condValue.isEmpty ? null : condValue,
         'items': [
           for (final l in filled)
             <String, dynamic>{
@@ -1082,10 +1134,10 @@ Future<bool> showQuotationForm(
         for (final k in ['client_contact_name', 'client_contact_email', 'client_contact_phone', 'notes']) {
           if (payload[k] == '') payload[k] = null;
         }
-        await guard(() => Api.patch('/crm/inquiries/$inqId/quotations/${editing['id']}', data: payload));
+        await guard(() => Api.patch('${quotBase(inquiry)}/quotations/${editing['id']}', data: payload));
       } else {
         payload.removeWhere((k, v) => v == null || v == '');
-        await guard(() => Api.post('/crm/inquiries/$inqId/quotations', data: payload));
+        await guard(() => Api.post('${quotBase(inquiry)}/quotations', data: payload));
       }
     },
   );

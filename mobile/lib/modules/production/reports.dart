@@ -77,9 +77,8 @@ class _ReportsTabState extends State<ReportsTab> {
   }
 
   Widget _export(String file, List<String> header, List<List<Object?>> rows) => _canExport
-      ? TextButton(
-          onPressed: rows.isEmpty ? null : () => runAction(context, () => shareCsv(file, header, rows)),
-          child: const Text('Export CSV'))
+      ? WebButton('Export CSV',
+          small: true, onPressed: rows.isEmpty ? null : () => runAction(context, () => shareCsv(file, header, rows)))
       : const SizedBox.shrink();
 
   @override
@@ -97,22 +96,27 @@ class _ReportsTabState extends State<ReportsTab> {
       child: ListView(
         padding: const EdgeInsets.only(bottom: 32),
         children: [
-          const PageHeader('Production Reports'),
+          const PageHeader('Production Reports', eyebrow: 'Production Module'),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: Row(children: [
-              Expanded(child: DateField(label: 'From', value: _from, required: true, onChanged: (d) {
-                if (d != null) setState(() => _from = d);
-                _load();
-              })),
-              const SizedBox(width: 10),
-              Expanded(child: DateField(label: 'To', value: _to, required: true, onChanged: (d) {
-                if (d != null) setState(() => _to = d);
-                _load();
-              })),
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Wrap(spacing: 12, runSpacing: 8, children: [
+              SizedBox(
+                width: 180,
+                child: DateField(label: 'From', value: _from, required: true, onChanged: (d) {
+                  if (d != null) setState(() => _from = d);
+                  _load();
+                }),
+              ),
+              SizedBox(
+                width: 180,
+                child: DateField(label: 'To', value: _to, required: true, onChanged: (d) {
+                  if (d != null) setState(() => _to = d);
+                  _load();
+                }),
+              ),
             ]),
           ),
-          if (_error != null) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: ErrorBanner(ApiClient.describe(_error!))),
+          if (_error != null) Padding(padding: const EdgeInsets.only(bottom: 12), child: ErrorBanner(ApiClient.describe(_error!))),
           if (_loading) const LoadingView(),
           if (r != null && !_loading) ...[
             KpiGrid([
@@ -129,13 +133,15 @@ class _ReportsTabState extends State<ReportsTab> {
                 action: _export('production_output_$range.csv', ['Item Code', 'Item', 'UOM', 'Quantity', 'Work Orders'],
                     [for (final o in rowsOf(r['output'])) [o['item_code'], o['item_name'], o['uom'], o['quantity'], o['work_orders']]]),
                 children: [
-                  if (rowsOf(r['output']).isEmpty) emptyLine('No finished goods were received in this range.'),
-                  for (final o in rowsOf(r['output']))
-                    LineCard(
-                      title: '${txt(o['item_code'])} — ${txt(o['item_name'])}',
-                      trailing: Text('${fq(o['quantity'])} ${o['uom'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.w700)),
-                      lines: [KV('Work Orders', txt(o['work_orders']))],
-                    ),
+                  WebTable<Json>(
+                    rows: rowsOf(r['output']),
+                    emptyText: 'No finished goods were received in this range.',
+                    columns: [
+                      WebColumn<Json>('Item', cell: (o) => '${txt(o['item_code'])} — ${txt(o['item_name'])}', minWidth: 220, flex: 2),
+                      WebColumn<Json>('Quantity', cell: (o) => '${fq(o['quantity'])} ${o['uom'] ?? ''}'.trim(), numeric: true, width: 130),
+                      WebColumn<Json>('Work Orders', cell: (o) => o['work_orders'], minWidth: 200, flex: 2),
+                    ],
+                  ),
                 ]),
             if (_seeCosts)
               DetailSection('Work Order Cost — Estimated vs Actual (${costs.length})',
@@ -147,23 +153,28 @@ class _ReportsTabState extends State<ReportsTab> {
                           [c['wo_number'], c['product_name'], c['quantity_planned'], c['quantity_completed'], c['quantity_scrapped'], c['estimated_total_cost'], c['actual_total_cost'], c['variance'], c['variance_percent'], c['cost_per_unit']]
                       ]),
                   children: [
-                    if (costs.isEmpty) emptyLine('No work orders were completed in this range.'),
-                    for (final c in costs)
-                      LineCard(
-                        title: txt(c['wo_number']),
-                        subtitle: txt(c['product_name']),
-                        onTap: () => _openWo(c['work_order_id']),
-                        trailing: Text(
-                            '${signedInr(c['variance'])}${c['variance_percent'] != null ? ' (${c['variance_percent']}%)' : ''}',
-                            style: TextStyle(fontWeight: FontWeight.w700, color: n(c['variance']) > 0 ? cRed : cGreen)),
-                        lines: [
-                          KV('Built / Planned', '${fq(c['quantity_completed'])} / ${fq(c['quantity_planned'])}'),
-                          KV('Scrap', fq(c['quantity_scrapped'])),
-                          KV('Estimated', inr(c['estimated_total_cost'])),
-                          KV('Actual', inr(c['actual_total_cost'])),
-                          KV('Cost / Unit', c['cost_per_unit'] != null ? inr(c['cost_per_unit']) : '—'),
-                        ],
-                      ),
+                    WebTable<Json>(
+                      rows: costs,
+                      emptyText: 'No work orders were completed in this range.',
+                      onRowTap: (c) => _openWo(c['work_order_id']),
+                      columns: [
+                        WebColumn<Json>('WO Number', cell: (c) => txt(c['wo_number']), width: 130, link: true),
+                        WebColumn<Json>('Product', cell: (c) => c['product_name'], minWidth: 180, flex: 2),
+                        WebColumn<Json>('Built / Planned',
+                            cell: (c) => '${fq(c['quantity_completed'])} / ${fq(c['quantity_planned'])}', numeric: true, width: 130),
+                        WebColumn<Json>('Scrap', cell: (c) => fq(c['quantity_scrapped']), numeric: true, width: 90),
+                        WebColumn<Json>('Estimated', cell: (c) => inr(c['estimated_total_cost']), numeric: true, width: 130),
+                        WebColumn<Json>('Actual', cell: (c) => inr(c['actual_total_cost']), numeric: true, width: 130),
+                        WebColumn<Json>('Variance',
+                            cell: (c) => Text(
+                                '${signedInr(c['variance'])}${c['variance_percent'] != null ? ' (${c['variance_percent']}%)' : ''}',
+                                textAlign: TextAlign.right,
+                                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: n(c['variance']) > 0 ? cRed : cGreen)),
+                            numeric: true,
+                            width: 160),
+                        WebColumn<Json>('Cost / Unit', cell: (c) => c['cost_per_unit'] != null ? inr(c['cost_per_unit']) : '—', numeric: true, width: 120),
+                      ],
+                    ),
                   ]),
             DetailSection('Workstation Utilization (${rowsOf(r['utilization']).length})',
                 action: _export('production_utilization_$range.csv', ['Workstation', 'Hours Logged', 'Capacity Hours', 'Utilization %', 'Good Qty', 'Scrap Qty'], [
@@ -172,21 +183,32 @@ class _ReportsTabState extends State<ReportsTab> {
                 ]),
                 children: [
                   const Hint('Hours booked ÷ (daily capacity × working days, Monday–Saturday).'),
-                  if (rowsOf(r['utilization']).isEmpty) emptyLine('No workstations or time bookings in this range.'),
-                  for (final u in rowsOf(r['utilization']))
-                    LineCard(
-                      title: txt(u['workstation_name']),
-                      trailing: Text(u['utilization_percent'] != null ? '${u['utilization_percent']}%' : '—',
-                          style: const TextStyle(fontWeight: FontWeight.w700)),
-                      lines: [
-                        if (u['utilization_percent'] != null)
-                          Bar(n(u['utilization_percent']), color: n(u['utilization_percent']) > 100 ? cRed : cBlue),
-                        KV('Hours Logged', fq(u['hours_logged'])),
-                        KV('Capacity', fq(u['capacity_hours'])),
-                        KV('Good', fq(u['qty_good'])),
-                        KV('Scrap', fq(u['qty_scrap']), color: n(u['qty_scrap']) > 0 ? cRed : null),
-                      ],
-                    ),
+                  const SizedBox(height: 8),
+                  WebTable<Json>(
+                    rows: rowsOf(r['utilization']),
+                    emptyText: 'No workstations or time bookings in this range.',
+                    columns: [
+                      WebColumn<Json>('Workstation', cell: (u) => u['workstation_name'], minWidth: 180, flex: 2),
+                      WebColumn<Json>('Hours Logged', cell: (u) => fq(u['hours_logged']), numeric: true, width: 120),
+                      WebColumn<Json>('Capacity', cell: (u) => fq(u['capacity_hours']), numeric: true, width: 110),
+                      WebColumn<Json>('Utilization',
+                          cell: (u) => u['utilization_percent'] == null
+                              ? '—'
+                              : Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                  Bar(n(u['utilization_percent']), color: n(u['utilization_percent']) > 100 ? cRed : cBlue),
+                                  const SizedBox(height: 2),
+                                  Text('${u['utilization_percent']}%', style: const TextStyle(fontSize: 11, color: Brand.muted)),
+                                ]),
+                          width: 140),
+                      WebColumn<Json>('Good', cell: (u) => fq(u['qty_good']), numeric: true, width: 90),
+                      WebColumn<Json>('Scrap',
+                          cell: (u) => Text(fq(u['qty_scrap']),
+                              textAlign: TextAlign.right,
+                              style: TextStyle(fontSize: 13, color: n(u['qty_scrap']) > 0 ? cRed : Brand.body)),
+                          numeric: true,
+                          width: 90),
+                    ],
+                  ),
                 ]),
           ],
           if (_seeCosts) _wipSection(),
@@ -202,10 +224,13 @@ class _ReportsTabState extends State<ReportsTab> {
       const Hint(
           'Material issued (net of returns) + labour booked − cost already received into stock, for every work order not yet delivered on the date. Finance adds this to Store stock as closing stock at period end; it clears when the order delivers its last unit.'),
       const SizedBox(height: 8),
-      DateField(label: 'As of', value: _asOf, required: true, onChanged: (d) {
-        if (d != null) setState(() => _asOf = d);
-        _loadWip();
-      }),
+      SizedBox(
+        width: 180,
+        child: DateField(label: 'As of', value: _asOf, required: true, onChanged: (d) {
+          if (d != null) setState(() => _asOf = d);
+          _loadWip();
+        }),
+      ),
       if (_wipError != null) errorLine(_wipError!),
       if (w != null && rowsOf(w['by_rrv_build']).isNotEmpty)
         Padding(
@@ -215,21 +240,34 @@ class _ReportsTabState extends State<ReportsTab> {
               Pill('RRV ${b['rrv_build_number']}: ${inr(b['wip_value'])} (${b['orders']} order${n(b['orders']) == 1 ? '' : 's'})', cBlue),
           ]),
         ),
-      if (w != null && rows.isEmpty) emptyLine('No work in progress on this date.'),
-      for (final x in rows)
-        LineCard(
-          title: txt(x['wo_number']),
-          subtitle: '${txt(x['product_code'])} — ${txt(x['product_name'])}${x['rrv_build_number'] != null ? ' · ${x['rrv_build_number']}' : ''}',
-          onTap: () => _openWo(x['work_order_id']),
-          trailing: woStatusPill(x['status']),
-          lines: [
-            KV('Built / Planned', '${fq(x['quantity_completed'])} / ${fq(x['quantity_planned'])}'),
-            KV('Material', inr(x['material_cost'])),
-            KV('Labour', inr(x['labour_cost'])),
-            KV('Received to Stock', inr(x['cost_relieved'])),
-            KV('WIP', inr(x['wip_value']), bold: true, color: Brand.heading),
+      if (w != null) ...[
+        const SizedBox(height: 8),
+        WebTable<Json>(
+          rows: rows,
+          emptyText: 'No work in progress on this date.',
+          onRowTap: (x) => _openWo(x['work_order_id']),
+          columns: [
+            WebColumn<Json>('WO Number', cell: (x) => txt(x['wo_number']), width: 130, link: true),
+            WebColumn<Json>('Product',
+                cell: (x) =>
+                    '${txt(x['product_code'])} — ${txt(x['product_name'])}${x['rrv_build_number'] != null ? ' · ${x['rrv_build_number']}' : ''}',
+                minWidth: 200,
+                flex: 2),
+            WebColumn<Json>('Built / Planned',
+                cell: (x) => '${fq(x['quantity_completed'])} / ${fq(x['quantity_planned'])}', numeric: true, width: 130),
+            WebColumn<Json>('Material', cell: (x) => inr(x['material_cost']), numeric: true, width: 120),
+            WebColumn<Json>('Labour', cell: (x) => inr(x['labour_cost']), numeric: true, width: 120),
+            WebColumn<Json>('Received to Stock', cell: (x) => inr(x['cost_relieved']), numeric: true, width: 150),
+            WebColumn<Json>('WIP',
+                cell: (x) => Text(inr(x['wip_value']),
+                    textAlign: TextAlign.right,
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Brand.heading)),
+                numeric: true,
+                width: 130),
+            WebColumn<Json>('Status', cell: (x) => woStatusPill(x['status']), width: 130),
           ],
         ),
+      ],
     ]);
   }
 }

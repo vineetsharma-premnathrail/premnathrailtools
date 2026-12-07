@@ -6,6 +6,7 @@ import '../../ui/app_frame.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/perms.dart';
+import '../../ui/web_controls.dart' show FilterButton;
 import '../../ui/widgets.dart';
 import 'mt_assets.dart';
 import 'mt_common.dart';
@@ -51,48 +52,69 @@ class _ScheduleTabState extends State<ScheduleTab> {
   Widget _header() => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const MtHeader('PM Schedule',
-              subtitle: 'Preventive plans raise their work orders automatically every morning, a few days before they fall due.'),
+          MtHeader('PM Schedule',
+              subtitle: 'Preventive plans raise their work orders automatically every morning, a few days before they fall due.',
+              actions: [
+                FilterButton(
+                  active: countSet([_branch, if (_view == 'plans') ...[_active == 'active' ? null : 'x', _due]]),
+                  onClear: () => _refilter(() {
+                    _branch = null;
+                    _active = 'active';
+                    _due = null;
+                  }),
+                  builder: (ctx, setS) => [
+                    filterSelect<int>('Plant', 'All plants', _branch, MtLookups.branches(_lookups),
+                        (v) => setS(() => _refilter(() => _branch = v))),
+                    if (_view == 'plans') ...[
+                      filterSelect<String>('Plans', 'All plans', _active,
+                          const [Option('active', 'Active'), Option('inactive', 'Inactive')], (v) => setS(() => _refilter(() => _active = v))),
+                      filterSelect<String>(
+                          'Due date',
+                          'Any due date',
+                          _due,
+                          const [Option('overdue', 'Overdue'), Option('7', 'Due within 7 days'), Option('30', 'Due within 30 days')],
+                          (v) => setS(() => _refilter(() => _due = v))),
+                    ] else
+                      AppSelect<int>(
+                        label: 'Window',
+                        value: _weeks,
+                        clearable: false,
+                        options: const [Option(4, 'Next 4 weeks'), Option(8, 'Next 8 weeks'), Option(13, 'Next 3 months'), Option(26, 'Next 6 months')],
+                        onChanged: (o) => setS(() => setState(() => _weeks = o?.value ?? 8)),
+                      ),
+                  ],
+                ),
+                if (Mt.can('schedule', 'create'))
+                  HeaderButton('+ New PM Plan', onPressed: () async {
+                    final p = await pmPlanForm(context);
+                    if (p != null && mounted) {
+                      _list.currentState?.reload();
+                      openScreen(context, PmPlanDetailScreen(id: asInt(p['id'])!));
+                    }
+                  }),
+              ]),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-            child: SegmentedButton<String>(
-              segments: const [ButtonSegment(value: 'plans', label: Text('Plans')), ButtonSegment(value: 'upcoming', label: Text('Upcoming'))],
-              selected: {_view},
-              showSelectedIcon: false,
-              onSelectionChanged: (s) => setState(() => _view = s.first),
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: SegmentPills(
+                labels: const ['Plans', 'Upcoming'],
+                index: _view == 'plans' ? 0 : 1,
+                onChanged: (i) => setState(() => _view = i == 0 ? 'plans' : 'upcoming'),
+              ),
             ),
           ),
-          filterRow([
-            FilterSelect<int>(
-                allLabel: 'All plants', value: _branch, options: MtLookups.branches(_lookups), onChanged: (v) => _refilter(() => _branch = v)),
-            if (_view == 'plans') ...[
-              FilterSelect<String>(
-                allLabel: 'All plans',
-                value: _active,
-                options: const [Option('active', 'Active'), Option('inactive', 'Inactive')],
-                onChanged: (v) => _refilter(() => _active = v),
-              ),
-              FilterSelect<String>(
-                allLabel: 'Any due date',
-                value: _due,
-                options: const [Option('overdue', 'Overdue'), Option('7', 'Due within 7 days'), Option('30', 'Due within 30 days')],
-                onChanged: (v) => _refilter(() => _due = v),
-              ),
-            ] else
-              FilterSelect<int>(
-                allLabel: 'Next 8 weeks',
-                allowAll: false,
-                value: _weeks,
-                options: const [Option(4, 'Next 4 weeks'), Option(8, 'Next 8 weeks'), Option(13, 'Next 3 months'), Option(26, 'Next 6 months')],
-                onChanged: (v) => setState(() => _weeks = v ?? 8),
-              ),
-          ]),
         ],
       );
 
   @override
   Widget build(BuildContext context) {
-    final body = _view == 'plans'
+    Future<void> open(Json p, VoidCallback reload) async {
+      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => PmPlanDetailScreen(id: asInt(p['id'])!)));
+      reload();
+    }
+
+    return _view == 'plans'
         ? ApiListView(
             key: _list,
             header: _header(),
@@ -107,47 +129,28 @@ class _ScheduleTabState extends State<ScheduleTab> {
             emptyText: _branch != null || _due != null || _active != 'active'
                 ? 'No PM plans match these filters.'
                 : 'No PM plans yet. Create one per machine for lubrication, inspections, calibration and other routine servicing.',
-            itemBuilder: (ctx, p, reload) {
-              final state = str(p['due_state']).isEmpty ? 'scheduled' : str(p['due_state']);
-              return RecordCard(
-                code: str(p['plan_code']),
-                title: str(p['title']),
-                subtitle: '${str(p['asset_code'])} ${str(p['asset_name'])}'.trim(),
-                trailing: statusPill(pmDueStateLabels, dueHex, state),
-                meta: [
-                  ('Type', label(woTypeLabels, p['wo_type'])),
-                  ('Frequency', txt(p['frequency_label'])),
-                  (
-                    'Next Due',
-                    '${p['trigger_type'] == 'meter' ? '—' : fmtDate(p['next_due_date'])}'
-                        '${p['next_due_meter'] != null ? ' (at ${p['next_due_meter']} ${str(p['meter_unit'])}, now ${p['current_meter_reading'] ?? '—'})' : ''}'
-                  ),
-                  ('Last Done', fmtDate(p['last_done_date'])),
-                  ('Technician', str(p['default_assignee_name']).isEmpty ? 'Unassigned' : str(p['default_assignee_name'])),
-                  ('Current Job', txt(p['open_work_order_number'])),
-                ],
-                onTap: () async {
-                  await Navigator.of(ctx).push(MaterialPageRoute(builder: (_) => PmPlanDetailScreen(id: asInt(p['id'])!)));
-                  reload();
-                },
-              );
-            },
+            // Portal table: Plan, Asset, Title, Type, Frequency, Next Due, Last Done, Technician, Current Job, Status.
+            columns: [
+              WebColumn<Json>('Plan', cell: (p) => str(p['plan_code']), width: 120, link: true, sortKey: 'plan_code'),
+              WebColumn<Json>('Asset', cell: (p) => '${str(p['asset_code'])} ${str(p['asset_name'])}'.trim(), minWidth: 170),
+              WebColumn<Json>('Title', cell: (p) => str(p['title']), minWidth: 180, flex: 2),
+              WebColumn<Json>('Type', cell: (p) => label(woTypeLabels, p['wo_type'])),
+              WebColumn<Json>('Frequency', cell: (p) => str(p['frequency_label'])),
+              WebColumn<Json>('Next Due',
+                  cell: (p) => '${p['trigger_type'] == 'meter' ? '—' : fmtDate(p['next_due_date'])}'
+                      '${p['next_due_meter'] != null ? ' (at ${p['next_due_meter']} ${str(p['meter_unit'])}, now ${p['current_meter_reading'] ?? '—'})' : ''}',
+                  minWidth: 130),
+              WebColumn<Json>('Last Done', cell: (p) => fmtDate(p['last_done_date']), width: 120),
+              WebColumn<Json>('Technician',
+                  cell: (p) => str(p['default_assignee_name']).isEmpty ? 'Unassigned' : str(p['default_assignee_name'])),
+              WebColumn<Json>('Current Job', cell: (p) => str(p['open_work_order_number'])),
+              WebColumn<Json>('Status',
+                  cell: (p) => statusPill(pmDueStateLabels, dueHex, str(p['due_state']).isEmpty ? 'scheduled' : str(p['due_state'])),
+                  width: 130),
+            ],
+            onRowTap: (p, reload) => open(p, reload),
           )
         : _Upcoming(key: ValueKey('up-$_weeks-$_branch'), header: _header(), weeks: _weeks, branch: _branch);
-    return withFab(
-      body,
-      Mt.can('schedule', 'create')
-          ? CreateFab(
-              label: 'New PM Plan',
-              onPressed: () async {
-                final p = await pmPlanForm(context);
-                if (p != null && context.mounted) {
-                  _list.currentState?.reload();
-                  openScreen(context, PmPlanDetailScreen(id: asInt(p['id'])!));
-                }
-              })
-          : null,
-    );
   }
 }
 
@@ -193,7 +196,7 @@ class _Upcoming extends StatelessWidget {
             })(),
         ];
         return ListView(
-          padding: const EdgeInsets.only(bottom: 88),
+          padding: const EdgeInsets.only(bottom: 32),
           children: [
             header,
             if (groups.isEmpty) const EmptyView('Nothing due in this window.'),
@@ -309,7 +312,7 @@ class _PmPlanDetailScreenState extends State<PmPlanDetailScreen> {
         });
       }
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) showMessage(context, 'Action failed', ApiClient.describe(e), danger: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -335,9 +338,14 @@ class _PmPlanDetailScreenState extends State<PmPlanDetailScreen> {
         actions.add(BarAction('Delete', () => _run('delete'), danger: true));
       }
     }
+    final inHeader = actionsInHeader(context);
     return SubPage(
       title: p == null ? 'PM Plan' : '${p['plan_code']} — ${p['title']}',
-      bottom: actions.isEmpty ? null : ActionBar(actions, busy: _busy),
+      actions: [
+        if (p != null) statusPill(pmDueStateLabels, dueHex, str(p['due_state']).isEmpty ? 'scheduled' : str(p['due_state'])),
+        if (inHeader) ...headerActionsOf(actions, busy: _busy),
+      ],
+      bottom: actions.isEmpty || inHeader ? null : ActionBar(actions, busy: _busy),
       body: p == null ? (_error != null ? ErrorView(_error!, onRetry: _load) : const LoadingView()) : RefreshIndicator(onRefresh: _load, child: _body(p)),
     );
   }
@@ -351,7 +359,6 @@ class _PmPlanDetailScreenState extends State<PmPlanDetailScreen> {
     return ListView(
       padding: const EdgeInsets.only(bottom: 24),
       children: [
-        MtHeader('${p['plan_code']} — ${p['title']}', caps: 'Preventive Maintenance Plan', actions: [statusPill(pmDueStateLabels, dueHex, due)]),
         if (_notice != null) NoteBanner(_notice!, color: kGreen),
         if (p['open_work_order_id'] != null)
           NoteBanner(
@@ -454,7 +461,7 @@ Future<Json?> pmPlanForm(BuildContext context, {Json? initial, Json? presetAsset
   try {
     lk = await MtLookups.get();
   } catch (e) {
-    if (context.mounted) showSnack(context, ApiClient.describe(e), error: true);
+    if (context.mounted) await showMessage(context, 'Could not load the maintenance lists', ApiClient.describe(e), danger: true);
     return null;
   }
   final allow = await assigneeFilter('maintenance:schedule.default_assignee');

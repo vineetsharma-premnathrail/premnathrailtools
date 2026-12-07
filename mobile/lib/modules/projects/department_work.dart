@@ -104,6 +104,7 @@ class _DepartmentWorkTabState extends State<DepartmentWorkTab> {
     final c = _ctx;
     final children = <Widget>[
       const PageHeader('Department Work',
+          eyebrow: 'Project Management',
           subtitle: 'Milestones given to the departments you head: create and assign tasks, follow your team\'s work, attach evidence and submit.'),
     ];
     if (c == null) {
@@ -117,23 +118,26 @@ class _DepartmentWorkTabState extends State<DepartmentWorkTab> {
       final leads = depts.isNotEmpty || (i(c['lead_milestone_count']) ?? 0) > 0;
       final canOpenProject = Perm.hasApp('projects');
       children.addAll([
-        if (_error != null) Padding(padding: const EdgeInsets.all(16), child: ErrorBanner(ApiClient.describe(_error!))),
+        if (_error != null) Padding(padding: const EdgeInsets.only(bottom: 10), child: ErrorBanner(ApiClient.describe(_error!), onRetry: _load)),
         const GroupTitle('My projects'),
         if (rowsOf(c['departments']).length > 1)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: AppSelect<int>(
-              label: 'All my departments',
-              value: _deptId,
-              options: [for (final d in rowsOf(c['departments'])) Option(i(d['id'])!, '${d['name']} (#${d['id']})')],
-              onChanged: (o) {
-                _deptId = o?.value;
-                _load();
-              },
+          Align(
+            alignment: Alignment.centerLeft,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 320),
+              child: AppSelect<int>(
+                label: 'All my departments',
+                value: _deptId,
+                options: [for (final d in rowsOf(c['departments'])) Option(i(d['id'])!, txt(d['name']))],
+                onChanged: (o) {
+                  _deptId = o?.value;
+                  _load();
+                },
+              ),
             ),
           ),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4),
+          padding: const EdgeInsets.only(top: 4),
           child: CheckField(label: 'Show finished', value: _showClosed, onChanged: (v) => setState(() => _showClosed = v)),
         ),
         if (_loading) const LoadingView(),
@@ -141,24 +145,24 @@ class _DepartmentWorkTabState extends State<DepartmentWorkTab> {
         if (!_loading)
           for (final p in shown) _projectBlock(context, p, canOpenProject),
         if (leads && !_loading) ...[
-          GroupTitle('Team workload (${_workload.length})'),
+          const GroupTitle('Team workload'),
           if (_workload.isEmpty && _tasks.isEmpty)
             const MutedText('No open team tasks. Open a milestone above and assign its tasks — workload and open tasks show up here.')
           else if (_workload.isEmpty)
             const MutedText('No open tasks.')
           else
-            for (final w in _workload)
-              RecordCard(
-                title: txt(w['name']),
-                meta: [
-                  ('Open', '${w['open']}'),
-                  ('In progress', '${w['in_progress']}'),
-                  ('Blocked', '${w['blocked']}'),
-                  ('Overdue', '${w['overdue']}'),
-                  ('Est. h', n(w['hours']) == 0 ? '—' : n(w['hours']).toStringAsFixed(1)),
-                  ('Logged h', n(w['logged']) == 0 ? '—' : n(w['logged']).toStringAsFixed(1)),
-                ],
-              ),
+            WebTable<Json>(
+              rows: _workload,
+              columns: [
+                WebColumn<Json>('Person', minWidth: 180, flex: 2, cell: (w) => s(w['name'])),
+                WebColumn<Json>('Open', width: 80, numeric: true, cell: (w) => '${w['open'] ?? 0}'),
+                WebColumn<Json>('In progress', width: 110, numeric: true, cell: (w) => '${w['in_progress'] ?? 0}'),
+                WebColumn<Json>('Blocked', width: 90, numeric: true, cell: (w) => '${w['blocked'] ?? 0}'),
+                WebColumn<Json>('Overdue', width: 90, numeric: true, cell: (w) => '${w['overdue'] ?? 0}'),
+                WebColumn<Json>('Est. h', width: 80, numeric: true, cell: (w) => n(w['hours']) == 0 ? null : n(w['hours']).toStringAsFixed(1)),
+                WebColumn<Json>('Logged h', width: 90, numeric: true, cell: (w) => n(w['logged']) == 0 ? null : n(w['logged']).toStringAsFixed(1)),
+              ],
+            ),
           GroupTitle('Open team tasks (${_tasks.length})'),
           if (_tasks.isEmpty) const MutedText('No open tasks.'),
           for (final t in [..._tasks]..sort((a, c) {
@@ -238,10 +242,13 @@ class _DepartmentWorkTabState extends State<DepartmentWorkTab> {
           const SizedBox(height: 4),
           if (!(s(m['my_role']) == 'member' || (s(m['status']) == 'not_started' && n(m['progress_percent']) == 0)))
             ProgressBar(n(m['progress_percent'])),
-          Row(children: [
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text('Due ${fmtDate(m['target_date'])}', style: TextStyle(fontSize: 12, color: dueColor, fontWeight: FontWeight.w600)),
-            const Spacer(),
-            Text(hint, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Brand.muted)),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(hint,
+                  textAlign: TextAlign.right, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Brand.muted)),
+            ),
           ]),
           const Divider(height: 14),
         ]),
@@ -291,7 +298,7 @@ class WorkTaskCard extends StatelessWidget {
 
 extension on Widget {
   Widget withActions(Widget? a) =>
-      a == null ? this : Column(children: [this, Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 10), child: a)]);
+      a == null ? this : Column(children: [this, Padding(padding: const EdgeInsets.only(bottom: 10), child: a)]);
 }
 
 // ── Milestone workspace ─────────────────────────────────────────────────────
@@ -382,8 +389,9 @@ class _MilestoneWorkspaceScreenState extends State<MilestoneWorkspaceScreen> {
     final assistants = rowsOf(m['assistants']);
     return ListView(padding: const EdgeInsets.only(bottom: 40), children: [
       Padding(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+        padding: const EdgeInsets.only(bottom: 4),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          // The milestone title is the page title (SubPage); only its project and step show here.
           InkWell(
             onTap: Perm.hasApp('projects')
                 ? () => openScreen(context, ProjectWorkspaceScreen(projectId: i(m['project_id'])!, title: s(m['project_code'])))
@@ -392,10 +400,7 @@ class _MilestoneWorkspaceScreenState extends State<MilestoneWorkspaceScreen> {
                 style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Perm.hasApp('projects') ? hx('#2563eb') : Brand.muted)),
           ),
           const SizedBox(height: 4),
-          Text.rich(TextSpan(children: [
-            TextSpan(text: 'Step ${m['sequence']}  ', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: hx('#4338ca'))),
-            TextSpan(text: txt(m['title']), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: Brand.heading)),
-          ])),
+          Text('Step ${m['sequence']}', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: hx('#4338ca'))),
           const SizedBox(height: 6),
           Wrap(spacing: 6, runSpacing: 4, children: [
             Pill.of(s(m['status']), milestoneLabels, milestoneHex),
@@ -460,7 +465,7 @@ class _MilestoneWorkspaceScreenState extends State<MilestoneWorkspaceScreen> {
       if (role != 'guest') ...[
         GroupTitle(full ? 'Tasks (${live.length})' : 'My tasks (${live.length})'),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
+          padding: EdgeInsets.zero,
           child: Wrap(spacing: 8, children: [
             if (canAddOwn) SmallBtn('+ My own task', filled: !canPlan, onPressed: () => _taskForm(m, self: true)),
             if (canPlan) SmallBtn('+ Assign task', filled: true, onPressed: () => _taskForm(m)),
@@ -481,7 +486,7 @@ class _MilestoneWorkspaceScreenState extends State<MilestoneWorkspaceScreen> {
       if (full) ...[
         const GroupTitle('Evidence'),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
+          padding: EdgeInsets.zero,
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(
                 'Drawings, reports or certificates that prove the deliverable — management checks these before accepting.'
@@ -489,12 +494,15 @@ class _MilestoneWorkspaceScreenState extends State<MilestoneWorkspaceScreen> {
                 style: const TextStyle(fontSize: 12.5, color: Brand.muted)),
             const SizedBox(height: 8),
             if (canPlan) ...[
-              AppSelect<String>(
-                label: 'Document type',
-                value: _docType,
-                clearable: false,
-                options: [for (final e in docTypeLabels.entries) Option(e.key, e.value)],
-                onChanged: (o) => setState(() => _docType = o?.value ?? 'drawing'),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 320),
+                child: AppSelect<String>(
+                  label: 'Document type',
+                  value: _docType,
+                  clearable: false,
+                  options: [for (final e in docTypeLabels.entries) Option(e.key, e.value)],
+                  onChanged: (o) => setState(() => _docType = o?.value ?? 'drawing'),
+                ),
               ),
               const SizedBox(height: 8),
               SmallBtn('Attach files', icon: Icons.attach_file_rounded, onPressed: _busy
@@ -786,7 +794,7 @@ class _MilestoneChatState extends State<_MilestoneChat> {
         _names.clear();
       });
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) showMessage(context, 'Message not sent', ApiClient.describe(e), danger: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -825,7 +833,7 @@ class _MilestoneChatState extends State<_MilestoneChat> {
         ),
       if (!widget.readOnly) ...[
         const SizedBox(height: 6),
-        TextField(controller: _text, maxLines: 3, minLines: 1, decoration: fieldDecoration('Write a message…')),
+        AppTextField(label: '', controller: _text, maxLines: 3, hint: 'Write a message…'),
         const SizedBox(height: 6),
         MultiPersonField(
           label: 'Tag people',
@@ -944,7 +952,7 @@ class _WorkTaskScreenState extends State<WorkTaskScreen> {
       }
       return true;
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) showMessage(context, 'This could not be done', ApiClient.describe(e), danger: true);
       return false;
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -975,15 +983,14 @@ class _WorkTaskScreenState extends State<WorkTaskScreen> {
     final canLog = b(t['is_assignee']) && s(t['project_status']) == 'active' && ['in_progress', 'blocked', 'done'].contains(status);
     return ListView(padding: const EdgeInsets.only(bottom: 40), children: [
       Padding(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+        padding: const EdgeInsets.only(bottom: 4),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          // The task title is the page title (SubPage).
           InkWell(
             onTap: t['milestone_id'] == null ? null : () => openScreen(context, MilestoneWorkspaceScreen(milestoneId: i(t['milestone_id'])!)),
             child: Text('${txt(t['project_code'])} · ${txt(t['department_name'])} · ${txt(t['milestone_title'])}',
                 style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: hx('#2563eb'))),
           ),
-          const SizedBox(height: 4),
-          Text(txt(t['title']), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: Brand.heading)),
           const SizedBox(height: 6),
           Wrap(spacing: 6, runSpacing: 4, children: [
             Pill.of(status, taskLabels, taskHex),
@@ -1098,7 +1105,7 @@ class _WorkTaskScreenState extends State<WorkTaskScreen> {
           ]),
       ]),
       DetailSection('Comments', children: [
-        TextField(controller: _comment, maxLines: 3, minLines: 1, decoration: fieldDecoration('Write a comment…')),
+        AppTextField(label: '', controller: _comment, maxLines: 3, hint: 'Write a comment…'),
         const SizedBox(height: 6),
         MultiPersonField(
             label: 'Tag people',

@@ -431,7 +431,7 @@ Future<bool> uploadCompanyDocument(BuildContext context) {
                   final picked = await Files.pickFile();
                   if (picked != null) setS(() => file = picked);
                 } catch (e) {
-                  if (ctx.mounted) showSnack(ctx, ApiClient.describe(e), error: true);
+                  if (ctx.mounted) showMessage(ctx, 'File not picked', ApiClient.describe(e), danger: true);
                 }
               },
             ),
@@ -462,7 +462,7 @@ Future<bool> uploadCompanyDocument(BuildContext context) {
       _text(f, 'remarks', 'Remarks', keepEmpty: true),
     ],
     onSave: () async {
-      if (file == null) throw 'Select a file to upload — tap Choose next to Document File.';
+      if (file == null) throw 'Select a file to upload — ${tapWord.toLowerCase()} Choose next to Document File.';
       if (str(f['document_name']).trim().isEmpty) {
         throw 'Document Name is required — e.g. GST Registration Certificate.';
       }
@@ -481,28 +481,29 @@ Future<bool> uploadCompanyDocument(BuildContext context) {
 
 // ── Partners ────────────────────────────────────────────────────────────────
 
-/// Manage Partners (CompanyPartnersPanel): the company's top approval level.
+/// Manage Directors (CompanyPartnersPanel): the company's top approval level
+/// (flag is_partner; shown as "Directors" since 2026-12-02).
 Future<bool> editPartners(BuildContext context, List<Json> partners) {
   var draft = <int, String>{for (final p in partners) asInt(p['id'])!: str(p['name'])};
   return showFormSheet(
     context,
-    title: 'Manage Partners',
-    saveLabel: 'Save partners',
+    title: 'Manage Directors',
+    saveLabel: 'Save',
     builder: (ctx, setS) => [
-      const _Hint("The company's top approval level — pick them from the users synced from Azure."),
-      const _SheetTitle('Partners'),
+      const _Hint("The company's top approval level — pick them from the portal users."),
+      const _SheetTitle('Directors'),
       ChipsPicker(
-        label: 'Partner users',
+        label: 'Director users',
         selected: draft,
         loadOptions: loadUserOptions,
         onChanged: (m) => setS(() => draft = m),
       ),
       draft.isEmpty
           ? const _Hint(
-              'With no partners, nobody can give the final approval on legacy purchase orders still waiting for a Partner.',
+              'With no directors, nobody can give the final approval on purchase orders still waiting for a Director.',
               warn: true)
           : const _Hint(
-              'Partners give the final approval on legacy purchase orders, receive escalations, and are the default signatory on letters and certificates.'),
+              'Directors give the final approval on purchase orders, receive escalations, and are the default signatory on letters and certificates.'),
     ],
     onSave: () async {
       await Api.put('/organization/company/partners', data: {'user_ids': draft.keys.toList()});

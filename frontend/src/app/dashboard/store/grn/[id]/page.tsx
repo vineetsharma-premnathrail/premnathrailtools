@@ -323,7 +323,8 @@ export default function StoreGrnDetailPage() {
           </>}
         />
         <DetailGroup title="Order">
-          <DetailRow label="PO Number">{grn.po_number ? <RecLink href={safePath('/dashboard/p2p/purchase-orders', grn, 'purchase_order_id')} title="Open the purchase order">{grn.po_number}</RecLink> : null}</DetailRow>
+          <DetailRow label="Tally PO Number">{grn.tally_po_number || null}</DetailRow>
+                <DetailRow label="PO Number">{grn.po_number ? <RecLink href={safePath('/dashboard/p2p/purchase-orders', grn, 'purchase_order_id')} title="Open the purchase order">{grn.po_number}</RecLink> : null}</DetailRow>
           <DetailRow label="PR Number">{grn.p2p_number ? <RecLink href={grn.p2p_request_id ? safePath('/dashboard/p2p', grn, 'p2p_request_id') : null} title="Open the purchase request">{grn.p2p_number}</RecLink> : null}</DetailRow>
           <DetailRow label="Vendor">{grn.vendor_name}</DetailRow>
           <DetailRow label="Store Location">{grn.store_location_name}</DetailRow>

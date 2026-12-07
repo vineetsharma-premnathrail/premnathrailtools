@@ -359,7 +359,7 @@ class _DesignChangeNoticeDetailState extends State<DesignChangeNoticeDetail> {
         await _act(() => Api.post('/design/change-notices/${e['id']}/reject', data: {'comment': v}), '${e['ecn_number']} rejected.');
       default:
         if (v.length < 3) {
-          showSnack(context, 'Give a reason for cancelling the ECN (at least 3 characters).', error: true);
+          showMessage(context, 'Reason needed', 'Give a reason for cancelling the ECN (at least 3 characters).', danger: true);
           return;
         }
         await _act(() => Api.post('/design/change-notices/${e['id']}/cancel', data: {'reason': v}), '${e['ecn_number']} cancelled.');
@@ -418,7 +418,7 @@ class _DesignChangeNoticeDetailState extends State<DesignChangeNoticeDetail> {
     final e = _ecn;
     return SubPage(
       title: e == null ? 'Change notice' : str(e['ecn_number']),
-      bottom: e == null ? null : actionBar(context, _actions(e), busy: _busy),
+      actions: e == null ? const [] : headerActions(context, _actions(e), busy: _busy),
       body: e == null ? (_error != null ? ErrorView(_error!, onRetry: _load) : const LoadingView()) : RefreshIndicator(onRefresh: _load, child: _body(e)),
     );
   }

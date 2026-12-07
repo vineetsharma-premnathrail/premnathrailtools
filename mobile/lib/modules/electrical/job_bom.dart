@@ -82,7 +82,7 @@ class _BomTabState extends State<BomTab> {
       if (mounted && success != null) showSnack(context, success);
       return true;
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) showMessage(context, 'Could not update the BOM', ApiClient.describe(e), danger: true);
       return false;
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -329,11 +329,12 @@ class _BomTabState extends State<BomTab> {
 
   void _raisePr(Json i) {
     if (asInt(i['store_item_id']) == null) {
-      showSnack(
+      showMessage(
           context,
+          "Can't raise a requisition yet",
           "BOM line ${i['line_no']} isn't linked to an Item Master item, so a requisition can't be raised for it. Edit the "
           "line and pick its Store item (add the item in Store › Item Master first if it's new), then use Raise PR.",
-          error: true);
+          danger: true);
       return;
     }
     final params = Uri(queryParameters: {
@@ -366,7 +367,7 @@ class _BomTabState extends State<BomTab> {
     final cost = _items.fold<num>(0, (s, i) => s + (asNum(i['quantity']) ?? 0) * (asNum(i['estimated_unit_cost']) ?? 0));
 
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
+      padding: EdgeInsets.zero,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

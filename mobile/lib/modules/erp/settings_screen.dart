@@ -256,20 +256,15 @@ class _ServiceSettingsScreenState extends State<ServiceSettingsScreen> {
     if (!_canEdit || s['locked'] == true) return FieldRow(label, _display(s, _values[key]));
     switch (s['type']) {
       case 'bool':
-        return SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text(label, style: const TextStyle(fontSize: 14, color: Brand.body)),
-          subtitle: Text(v == true ? 'Yes' : 'No'),
-          value: v == true,
-          onChanged: (x) => _set(key, x),
-        );
+        return CheckField(label: label, value: v == true, onChanged: (x) => _set(key, x));
       case 'int':
       case 'decimal':
-        return TextFormField(
+        return AppTextField(
           key: ValueKey('f$key${_payload.hashCode}'),
+          label: label,
+          required: required,
           initialValue: '${v ?? ''}',
           keyboardType: AppTextField.number,
-          decoration: fieldDecoration(label, required: required),
           onChanged: (x) => _set(key, x),
         );
       case 'select':
@@ -283,21 +278,25 @@ class _ServiceSettingsScreenState extends State<ServiceSettingsScreen> {
         );
       case 'multi_select':
         final selected = v is List ? v.map((e) => '$e').toList() : <String>[];
-        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(label, style: const TextStyle(fontSize: 12.5, color: Brand.muted)),
-          const SizedBox(height: 6),
-          Wrap(spacing: 6, runSpacing: 6, children: [
+        return LabeledField(
+          label: label,
+          required: required,
+          child: Wrap(spacing: 6, runSpacing: 6, children: [
             for (final o in options)
-              FilterChip(
-                label: Text(o.label),
-                selected: selected.contains(o.value),
-                onSelected: (on) => _set(key, [
-                  for (final x in options)
-                    if (x.value == o.value ? on : selected.contains(x.value)) x.value,
-                ]),
+              WebButton(
+                selected.contains(o.value) ? '✓ ${o.label}' : o.label,
+                small: true,
+                active: selected.contains(o.value),
+                onPressed: () {
+                  final on = !selected.contains(o.value);
+                  _set(key, [
+                    for (final x in options)
+                      if (x.value == o.value ? on : selected.contains(x.value)) x.value,
+                  ]);
+                },
               ),
           ]),
-        ]);
+        );
       case 'user':
         return AppSelect<int>(
           label: label,
@@ -310,16 +309,20 @@ class _ServiceSettingsScreenState extends State<ServiceSettingsScreen> {
       case 'users':
         final ids = v is List ? v.map((e) => numOf(e).toInt()).toList() : <int>[];
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Text(label, style: const TextStyle(fontSize: 12.5, color: Brand.muted)),
-          const SizedBox(height: 6),
-          Wrap(spacing: 6, runSpacing: 6, children: [
-            for (final id in ids)
-              InputChip(
-                label: Text(_users.firstWhere((u) => u.value == id, orElse: () => Option(id, 'User #$id')).label),
-                onDeleted: () => _set(key, ids.where((x) => x != id).toList()),
-              ),
-          ]),
-          const SizedBox(height: 6),
+          FieldLabel(label, required: required),
+          if (ids.isNotEmpty) ...[
+            Wrap(spacing: 6, runSpacing: 6, children: [
+              for (final id in ids)
+                WebButton(
+                  '${_users.firstWhere((u) => u.value == id, orElse: () => Option(id, 'Unknown user')).label}  ×',
+                  small: true,
+                  active: true,
+                  tooltip: 'Remove',
+                  onPressed: () => _set(key, ids.where((x) => x != id).toList()),
+                ),
+            ]),
+            const SizedBox(height: 8),
+          ],
           AppSelect<int>(
             label: 'Add a person',
             value: null,
@@ -331,21 +334,21 @@ class _ServiceSettingsScreenState extends State<ServiceSettingsScreen> {
         ]);
       case 'longtext':
       case 'json':
-        return TextFormField(
+        return AppTextField(
           key: ValueKey('f$key${_payload.hashCode}'),
+          label: label,
+          required: required,
           initialValue: '${v ?? ''}',
           maxLines: 6,
-          minLines: 3,
-          decoration: fieldDecoration(label, required: required),
           onChanged: (x) => _set(key, x),
         );
       default:
-        return TextFormField(
+        return AppTextField(
           key: ValueKey('f$key${_payload.hashCode}'),
+          label: label,
+          required: required,
           initialValue: '${v ?? ''}',
-          textCapitalization: s['type'] == 'prefix' ? TextCapitalization.characters : TextCapitalization.none,
-          decoration: fieldDecoration(label,
-              required: required, hint: s['type'] == 'json_list' ? 'Separate entries with commas.' : null),
+          hint: s['type'] == 'json_list' ? 'Separate entries with commas.' : null,
           onChanged: (x) => _set(key, s['type'] == 'prefix' ? x.toUpperCase() : x),
         );
     }
@@ -365,48 +368,37 @@ class _ServiceSettingsScreenState extends State<ServiceSettingsScreen> {
     final groups = (_payload!['groups'] as List? ?? const []).whereType<Map>().toList();
     return SubPage(
       title: 'Service settings',
-      bottom: _canEdit
-          ? Row(children: [
-              if (dirty.isNotEmpty) ...[
-                Expanded(
-                  child: OutlinedButton(
-                    style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(46)),
-                    onPressed: _saving ? null : () => _apply(_payload!),
-                    child: const Text('Discard changes'),
-                  ),
-                ),
-                const SizedBox(width: 10),
-              ],
-              Expanded(
-                child: FilledButton(
-                  onPressed: _saving || dirty.isEmpty ? null : _save,
-                  child: Text(_saving
-                      ? 'Saving…'
-                      : dirty.isEmpty
-                          ? 'No changes'
-                          : 'Save ${dirty.length} change${dirty.length == 1 ? '' : 's'}'),
-                ),
-              ),
-            ])
-          : null,
+      actions: [
+        if (_canEdit && dirty.isNotEmpty)
+          HeaderButton('Discard changes', primary: false, onPressed: _saving ? null : () => _apply(_payload!)),
+        if (_canEdit)
+          HeaderButton(
+              _saving
+                  ? 'Saving…'
+                  : dirty.isEmpty
+                      ? 'No changes'
+                      : 'Save ${dirty.length} change${dirty.length == 1 ? '' : 's'}',
+              busy: _saving,
+              onPressed: _saving || dirty.isEmpty ? null : _save),
+      ],
       body: ListView(
         padding: const EdgeInsets.only(bottom: 32),
         children: [
           const Padding(
-            padding: EdgeInsets.fromLTRB(16, 14, 16, 10),
+            padding: EdgeInsets.only(bottom: 12),
             child: Text(
                 'Values you change here apply right away. A setting showing Default follows the value built into the system.',
                 style: TextStyle(fontSize: 13, color: Brand.muted)),
           ),
-          if (_error != null) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 10), child: ErrorBanner(_error!)),
+          if (_error != null) Padding(padding: const EdgeInsets.only(bottom: 10), child: ErrorBanner(_error!)),
           if (_notice != null && _error == null)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+              padding: const EdgeInsets.only(bottom: 10),
               child: Text(_notice!, style: const TextStyle(color: Color(0xFF166534), fontWeight: FontWeight.w600)),
             ),
           if (!_canEdit)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+              padding: const EdgeInsets.only(bottom: 10),
               child: Text('Read-only. ${_payload!['editors_note'] ?? ''}',
                   style: const TextStyle(fontSize: 13, color: Color(0xFF1E40AF))),
             ),
@@ -435,18 +427,18 @@ class _ServiceSettingsScreenState extends State<ServiceSettingsScreen> {
           if (isDefault) const HexPill('Default', Color(0xFF64748B)),
           if (s['locked'] == true) const HexPill('Locked', Color(0xFF64748B)),
           if (isDirty) const HexPill('Unsaved', Brand.primaryActive),
-          if (canReset)
-            InkWell(
-              onTap: () => _reset(s),
-              child: const Padding(
-                padding: EdgeInsets.symmetric(vertical: 4),
-                child: Text('Reset to default',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Brand.primary)),
-              ),
-            ),
+          if (canReset) WebButton('Reset to default', small: true, kind: WebButtonKind.ghost, onPressed: () => _reset(s)),
         ]),
         const SizedBox(height: 4),
-        _input(s),
+        // Portal caps setting inputs (240-320 px; long text wider) - never full width.
+        Align(
+          alignment: Alignment.centerLeft,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+                maxWidth: const ['longtext', 'json', 'users', 'multi_select'].contains(s['type']) ? 640 : 360),
+            child: _input(s),
+          ),
+        ),
         if (_fieldErrors[key] != null)
           Padding(
             padding: const EdgeInsets.only(top: 4),

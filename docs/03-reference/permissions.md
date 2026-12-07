@@ -1,6 +1,6 @@
 # Permission catalogue
 
-> **GENERATED FILE. Do not edit by hand.** Source: `app/core/permission_registry.py`. Generated on 2026-11-28 from commit ff742397 plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: `app/core/permission_registry.py`. Generated on 2026-12-07 from commit 3cdd5ead plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
 Permission id format: `module:tab:action`. Feature id: `module:tab.feature:action`. The Role editor shows exactly these modules (no phantom modules). Authority comes from the ticked grant; data scope is set separately per module.
@@ -30,7 +30,7 @@ Features (sub-tabs, sections, extra actions):
 | Tab | Feature | Kind | Label | Hint |
 |---|---|---|---|---|
 | `info` | `statutory` | subtab | Legal & Registration and Tax Configuration tabs | The Legal & Registration and Tax Configuration tabs of Company Info (CIN, PAN, TAN, GSTIN, registra… |
-| `info` | `partners` | subtab | Partners | The Partners tab of Company Info — who is a Partner (the top approval level). Edit changes the list… |
+| `info` | `partners` | subtab | Directors | The Directors tab of Company Info — who is a Director (the top approval level). Edit changes the li… |
 | `info` | `financial_years` | subtab | Financial Year | The Financial Year tab of Company Info: see, add, change and remove financial years. |
 | `info` | `documents` | subtab | Company documents | The Documents tab of Company Info: see the list, upload, delete and download / open documents. |
 | `branches` | `user_assignments` | subtab | Branch › Users | The Branch Users tab of a branch: who works at the branch, and adding / changing / removing them (a… |
@@ -74,7 +74,7 @@ Features (sub-tabs, sections, extra actions):
 | `service_contracts` | `billing_plan` | section | Billing plan & period invoices | The billing plan of an AMC / CMC: see the billing periods and raise a period's sales invoice into F… |
 | `service_contracts` | `renew` | action | Renew contract | Renew an active or expired contract into a new draft for the next term. |
 | `service_contracts` | `service_requests` | section | Service requests on the contract | The list of service requests raised under a contract. |
-| `reports` | `management` | sensitive | People & performance | Per-person figures across the team: engineer / buyer / owner performance tables, grouping and filte… |
+| `reports` | `management` | sensitive | People & performance | Per-person figures across the team: engineer / purchaser / owner performance tables, grouping and f… |
 
 ## CRM (`crm`)
 
@@ -107,7 +107,7 @@ Features (sub-tabs, sections, extra actions):
 | `inquiries_tenders` | `sales_engineer` | picker | Sales engineer | Only carries the "Set sales engineer to" assign-to rule of an inquiry's Sales Engineer field (who t… |
 | `inquiries_tenders` | `customer_contact` | section | Customer Organization & contact person | The Customer Organization / Contact Person card on an inquiry / tender's Info tab (GST number, addr… |
 | `inquiries_tenders` | `prices` | sensitive | Prices & margins | Quotation prices, discounts and totals, an inquiry's Expected Value and a tender's Tender / Contrac… |
-| `reports` | `management` | sensitive | People & performance | Per-person figures across the team: engineer / buyer / owner performance tables, grouping and filte… |
+| `reports` | `management` | sensitive | People & performance | Per-person figures across the team: engineer / purchaser / owner performance tables, grouping and f… |
 | `sales_library` | `confidential` | section | Confidential folders | See folders marked Confidential in the Knowledge Hub (Pricing & Quotations by default) and the file… |
 | `products` | `specifications` | section | Technical specifications | The Technical specifications table on a product (parameter / value / unit). |
 | `products` | `prices` | sensitive | Prices & sales values | Amounts in a product page's Pricing section (country prices). Without it the section still shows (P… |
@@ -122,7 +122,7 @@ Features (sub-tabs, sections, extra actions):
 | R.F.Q | `rfq` | view, create, edit, delete, export |
 | Purchase Orders | `purchase_orders` | view, create, edit, delete, submit, approve, reject, cancel, export, print |
 | M.I.S Report | `mis` | view, export |
-| Purchase Desk (buyer — sees and works every requisition, not only own / assigned) | `purchase_desk` | view |
+| Purchase Desk (purchaser — sees and works every requisition, not only own / assigned) | `purchase_desk` | view |
 | Settings | `settings` | view, edit |
 
 Features (sub-tabs, sections, extra actions):
@@ -134,9 +134,9 @@ Features (sub-tabs, sections, extra actions):
 | `purchase_requisitions` | `approvals` | subtab | Waiting for me segment | The Waiting for me segment: requisitions waiting for this person's decision. Only people named as P… |
 | `purchase_requisitions` | `purchase_order` | section | Purchase order block | The Purchase Order card on a requisition (vendor, PO lines, PO document) for the people who buy or … |
 | `purchase_requisitions` | `fulfilment` | action | Stock check & issue from stock | See each line's store-stock check, issue lines from stock (only the PR's Store Manager or an admin … |
-| `purchase_requisitions` | `buyer` | action | Assign buyer | Assign or change the Purchase-team buyer of an approved requisition, or move one line's not-yet-ord… |
+| `purchase_requisitions` | `buyer` | action | Assign purchaser | Assign or change the Purchase-team purchaser of an approved requisition, or move one line's not-yet… |
 | `purchase_requisitions` | `my_lines` | subtab | My Lines tab | The My Lines tab of Procurement (Purchase team): requisition lines this person buys — to quote, ord… |
-| `purchase_requisitions` | `all_lines` | action | All buyers' lines (purchase head) | See and work every buyer's lines: raise RFQs, award, upload POs and short-close lines bought by som… |
+| `purchase_requisitions` | `all_lines` | action | All purchasers' lines (purchase head) | See and work every purchaser's lines: raise RFQs, award, upload POs and short-close lines bought by… |
 | `purchase_requisitions` | `attachments` | section | Attachments | See, upload and remove supporting files. Uploading still needs Create (own PR) or Edit; removing on… |
 | `purchase_requisitions` | `close` | action | Close / short-close | Close a fully received requisition, or short-close a partly received one (writes the balance off). |
 | `purchase_requisitions` | `history` | section | Audit history | The requisition's change / approval history log. |
@@ -144,8 +144,8 @@ Features (sub-tabs, sections, extra actions):
 | `rfq` | `vendor_quotes` | subtab | Vendor quotations | Vendor quotation files and line-wise quotes on an RFQ: add, change and remove them (only your own f… |
 | `rfq` | `comparison` | subtab | Quotation comparison | The side-by-side quotation comparison and its Excel export. |
 | `rfq` | `award` | action | Award / split award | Select the winning vendor quotation, or award lines to several vendors. |
-| `rfq` | `send_to_accounts` | action | Send to Accounts | Send the awarded vendors of an RFQ to Accounts with the vendor's files, and take awards back before… |
-| `rfq` | `reopen` | action | Ask to reopen after Send to Accounts | Ask to take a vendor back from Accounts (its PO is cancelled if nothing was received or billed). Ne… |
+| `rfq` | `send_to_accounts` | action | Send to Accounts for PO | Send the awarded vendors of an RFQ to Accounts with the vendor's files, and take awards back before… |
+| `rfq` | `reopen` | action | Ask to reopen after Send to Accounts for PO | Ask to take a vendor back from Accounts (its PO is cancelled if nothing was received or billed). Ne… |
 | `rfq` | `prices` | sensitive | Prices & rates | Unit prices, tax, line totals and order values. Off = those figures are blanked on screen and in th… |
 | `mis` | `purchase_tracking` | action | Purchase tracking Excel | Excel of every requisition line: RFQ, vendor, rates, PO, approvals, goods receipt. Prices follow ea… |
 | `purchase_orders` | `amendments` | subtab | Amendments & versions | PO amendments (raise / withdraw) and the PO's version history. |
@@ -154,8 +154,9 @@ Features (sub-tabs, sections, extra actions):
 | `purchase_orders` | `po_document` | action | PO document | Download the PO document, and upload the Tally PO (number + PDF) on a draft PO — needed before it g… |
 | `purchase_orders` | `link_item` | action | Link PO line to Item Master | Link an older PO line to its Item Master item so goods can be received against it. |
 | `purchase_orders` | `history` | section | PO history | The PO's receipt / invoice / change history. |
-| `purchase_orders` | `documents` | section | Vendor papers sent to Accounts | GST certificate, bank proof and other files the buyer sent with the RFQ when the vendor was sent to… |
+| `purchase_orders` | `documents` | section | Vendor papers sent to Accounts | GST certificate, bank proof and other files the purchaser sent with the RFQ when the vendor was sen… |
 | `purchase_orders` | `prices` | sensitive | Prices & rates | Unit prices, tax, line totals and order values. Off = those figures are blanked on screen and in th… |
+| `purchase_orders` | `accounts_desk` | action | Accounts: make the PO | This person is an Accounts user: vendors a purchaser sends to Accounts come to them (notices, the S… |
 | `vendors` | `documents` | subtab | Vendor documents | A vendor's documents (GST, PAN, MSME, agreements …): see, upload and remove (only your own). |
 | `vendors` | `catalog` | subtab | Vendor catalog | The items a vendor supplies: add, change, remove, import and export catalog lines. |
 | `vendors` | `info_records` | subtab | Item Rates tab | The Item Rates tab of Procurement: saved vendor rates per item (rate contracts, last PO and quoted … |
@@ -641,14 +642,14 @@ Features (sub-tabs, sections, extra actions):
 | My HR (self-service) | `me` | view, create, edit |
 | Approvals | `approvals` | view, approve, reject |
 | Employees | `employees` | view, create, edit, delete |
-| Org Chart | `org_chart` | view |
+| Org Chart | `org_chart` | view, edit, export |
 | Lifecycle | `lifecycle` | view, create, edit, delete, approve |
 | Leave | `leave` | view, create, edit, delete, approve, reject, export |
 | Attendance | `attendance` | view, create, edit, delete, export, import |
 | Holidays | `holidays` | view, create, edit, delete |
 | Assets | `assets` | view, create, edit, delete |
 | Visitors | `visitors` | view, create, edit, delete |
-| Travel & Claims | `travel` | view, create, edit, delete, approve, reject |
+| Travel | `travel` | view, create, edit, delete, approve, reject |
 | Safety | `safety` | view, create, edit, delete, approve, export, print |
 | Reports | `reports` | view, export, print |
 | Masters | `masters` | view, create, edit, delete |
@@ -667,13 +668,13 @@ Features (sub-tabs, sections, extra actions):
 | `employees` | `leave` | subtab | Leave sub-tab | The employee's leave balances and requests on the employee record. |
 | `employees` | `attendance` | subtab | Attendance sub-tab | The employee's monthly attendance calendar on the employee record. |
 | `employees` | `assets` | subtab | Assets sub-tab | Company assets issued to / returned by the employee, on the employee record. |
+| `employees` | `history` | section | History | Every change to the employee record (who changed what, from what to what, when), plus lifecycle eve… |
 | `leave` | `balance_admin` | action | Allot & adjust leave balances | Yearly allotment of leave balances (create) and manual credit / debit adjustments of one balance (e… |
 | `attendance` | `roster` | subtab | Shift roster | The shift roster grid: see it, set shifts / weekly offs and generate from a pattern (edit), import … |
 | `attendance` | `punches` | subtab | Biometric punches | Raw biometric punch log: see punches, import a punch file and evaluate punches into attendance (imp… |
-| `attendance` | `periods` | subtab | Payroll periods | Lock a month's attendance for the ADP payroll cut-off (create), unlock it (cancel — Partners only, … |
+| `attendance` | `periods` | subtab | Payroll periods | Lock a month's attendance for the ADP payroll cut-off (create), unlock it (cancel — Directors only,… |
 | `attendance` | `time_evaluation` | subtab | Time evaluation page | The Time evaluation & overtime page (link on Attendance): worked hours per employee and month and t… |
 | `travel` | `complete_trip` | action | Mark trip completed | Close an approved travel request once the trip is over. |
-| `travel` | `claim_payment` | action | Record claim payment | Mark an approved expense claim as paid (date, mode, reference). Nobody can mark their own claim pai… |
 | `visitors` | `gate_desk` | action | Gate check-in / check-out | Check a visitor in at the gate (ID verified, pass issued) and check them out when they leave. |
 | `safety` | `investigation` | picker | Investigation | Carries only the 'Investigation lead' assign-to rule: who this role may make the lead when starting… |
 | `safety` | `capa` | action | CAPA actions | Add, change and cancel corrective / preventive actions on an incident. The incident's investigation… |

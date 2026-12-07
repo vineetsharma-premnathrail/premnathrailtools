@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 
 import '../../api/api.dart';
+import '../../theme.dart';
 import '../../ui/app_frame.dart';
 import '../../ui/files.dart';
 import '../../ui/form.dart';
@@ -45,6 +47,8 @@ class _ItemsTabState extends State<ItemsTab> {
   String _search = '';
   Json _meta = const {};
   List<Json> _cats = const [];
+  bool _reviewOnly = false;
+  int _reviewCount = 0;
 
   @override
   void initState() {
@@ -77,37 +81,65 @@ class _ItemsTabState extends State<ItemsTab> {
     return picked == null ? <Json>[] : _cats.where((c) => c['parent_id'] == picked!['id']).toList();
   }
 
+  Future<void> _add() async {
+    final created = await openItemForm(context);
+    if (created != null && mounted) {
+      _list.currentState?.reload();
+      openScreen(context, ItemDetailScreen(itemId: toInt(created['id'])!));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final hasFilters = _search.isNotEmpty || _type != null || _category != null || _subcategory != null;
-    return Scaffold(
-      floatingActionButton: can('items', 'create')
-          ? CreateFab(
-              label: 'Add Item',
-              onPressed: () async {
-                final created = await openItemForm(context);
-                if (created != null && context.mounted) {
-                  _list.currentState?.reload();
-                  openScreen(context, ItemDetailScreen(itemId: toInt(created['id'])!));
-                }
-              })
-          : null,
-      body: ApiListView(
-        key: _list,
-        searchHint: 'Search code, name or specification',
-        load: (page, search) async {
-          _search = search;
-          final p = await Api.list('/store/items', query: _filters);
-          for (final r in p.rows) {
-            final id = toInt(r['id']);
-            if (id != null) StoreData.itemById[id] = r;
-          }
-          return p;
-        },
-        emptyText:
-            hasFilters ? 'No items match these filters.' : 'No items yet — use + Add Item to create the first one.',
-        header: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+    final wide = !webNarrow(context);
+    return ApiListView(
+      key: _list,
+      searchHint: 'Search code, name or specification',
+      load: (page, search) async {
+        _search = search;
+        final p = await Api.list('/store/items', query: _filters);
+        for (final r in p.rows) {
+          final id = toInt(r['id']);
+          if (id != null) StoreData.itemById[id] = r;
+        }
+        final review = p.rows.where((r) => r['needs_review'] == true).length;
+        if (review != _reviewCount && mounted) setState(() => _reviewCount = review);
+        return _reviewOnly ? ApiPage(p.rows.where((r) => r['needs_review'] == true).toList()) : p;
+      },
+      emptyText: _reviewOnly
+          ? 'No item waits for review — $tapWord the Needs review count to see every item.'
+          : hasFilters
+              ? 'No items match these filters.'
+              : 'No items yet — use + Add Item to create the first one.',
+      header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        StorePageHeader(
+          'Item Master',
+          eyebrow: null,
+          chips: [
+            // Items added from a receipt whose details still need the Item Master owner.
+            if (_reviewCount > 0 || _reviewOnly)
+              CountChip('Needs review (added at inward)', _reviewCount,
+                  rightGap: 0,
+                  color: cAmber,
+                  selected: _reviewOnly,
+                  onTap: () => _set(() => _reviewOnly = !_reviewOnly)),
+          ],
+          actions: [
+            HeaderButton('Find duplicates',
+                primary: false, onPressed: () => openScreen(context, const ItemDuplicatesScreen())),
+            if (can('items', 'export'))
+              HeaderButton('Export',
+                  primary: false,
+                  onPressed: () => openApiFile(context, '/store/items/export',
+                      'item_master${_type != null ? '_$_type' : ''}_${todayIso()}.xlsx',
+                      query: _filters)),
+            if (can('items', 'import')) HeaderButton('Import', primary: false, onPressed: () => _import(context)),
+            if (can('items', 'create')) HeaderButton('+ Add Item', onPressed: _add),
+          ],
+        ),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
           child: Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
             FilterButton(
               active: countSet([_type, _category, _subcategory]),
@@ -156,55 +188,62 @@ class _ItemsTabState extends State<ItemsTab> {
                 ];
               },
             ),
-            if (can('items', 'export'))
-              PillButton('Export',
-                  icon: Icons.download_rounded,
-                  onPressed: () => openApiFile(context, '/store/items/export',
-                      'item_master${_type != null ? '_$_type' : ''}_${todayIso()}.xlsx',
-                      query: _filters)),
-            if (can('items', 'import'))
-              PillButton('Import', icon: Icons.upload_file_rounded, onPressed: () => _import(context)),
           ]),
         ),
-        itemBuilder: (ctx, i, reload) {
-          final spec = (i['description'] ?? '').toString();
-          return RecordCard(
-            code: txt(i['item_code']),
-            title: txt(i['item_name']),
-            subtitle: [
-              _typeLabel(_meta, i['item_type']),
-              if (i['category'] != null)
-                '${i['category']}${i['subcategory'] != null ? ' › ${i['subcategory']}' : ''}',
-            ].join(' · '),
-            trailing: pill(humanize(i['status']), _statusColor[i['status']] ?? cGrey),
-            meta: [
-              ('UOM', txt(i['uom'])),
-              if (spec.isNotEmpty)
-                ('Technical Specification', spec.length > 70 ? '${spec.substring(0, 70)}…' : spec),
-            ],
-            onTap: () => openThen(ctx, ItemDetailScreen(itemId: toInt(i['id'])!), reload),
-          );
-        },
-      ),
+      ]),
+      // Portal Item Master table: Code, Type, Category, Subcategory, Name, UOM, Technical Specification, Status.
+      columns: wide
+          ? [
+              WebColumn<Json>('Code', cell: (i) => txt(i['item_code']), width: 110, link: true, sortKey: 'item_code'),
+              WebColumn<Json>('Type', cell: (i) => _typeLabel(_meta, i['item_type']), width: 130),
+              WebColumn<Json>('Category', cell: (i) => i['category'] ?? '', width: 150, sortKey: 'category'),
+              WebColumn<Json>('Subcategory', cell: (i) => i['subcategory'] ?? '', width: 150),
+              WebColumn<Json>('Name',
+                  cell: (i) => Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                        Text(txt(i['item_name']), maxLines: 2, overflow: TextOverflow.ellipsis),
+                        if (i['needs_review'] == true)
+                          Padding(padding: const EdgeInsets.only(top: 4), child: pill('Needs review', cAmber)),
+                      ]),
+                  flex: 2,
+                  minWidth: 200,
+                  sortKey: 'item_name'),
+              WebColumn<Json>('UOM', cell: (i) => txt(i['uom']), width: 80),
+              WebColumn<Json>('Technical Specification', cell: (i) => i['description'] ?? '', flex: 2, minWidth: 200),
+              WebColumn<Json>('Status', cell: (i) => pill(humanize(i['status']), _statusColor[i['status']] ?? cGrey), width: 120),
+            ]
+          : null,
+      onRowTap: (i, reload) => openThen(context, ItemDetailScreen(itemId: toInt(i['id'])!), reload),
+      itemBuilder: (ctx, i, reload) {
+        final spec = (i['description'] ?? '').toString();
+        return RecordCard(
+          code: txt(i['item_code']),
+          title: txt(i['item_name']),
+          subtitle: [
+            _typeLabel(_meta, i['item_type']),
+            if (i['category'] != null)
+              '${i['category']}${i['subcategory'] != null ? ' › ${i['subcategory']}' : ''}',
+          ].join(' · '),
+          trailing: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            pill(humanize(i['status']), _statusColor[i['status']] ?? cGrey),
+            if (i['needs_review'] == true) ...[const SizedBox(height: 4), pill('Needs review', cAmber)],
+          ]),
+          meta: [
+            ('UOM', txt(i['uom'])),
+            if (spec.isNotEmpty)
+              ('Technical Specification', spec.length > 70 ? '${spec.substring(0, 70)}…' : spec),
+          ],
+          onTap: () => openThen(ctx, ItemDetailScreen(itemId: toInt(i['id'])!), reload),
+        );
+      },
     );
   }
 
   Future<void> _import(BuildContext context) async {
-    final go = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Import Items'),
-        content: const Text(
-            'Fill the Item Master template (one row per item) and upload it. New items are saved; rows that match an existing item are listed and not saved again. Item codes are assigned automatically.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, 'template'), child: const Text('Download template')),
-          FilledButton(
-              style: FilledButton.styleFrom(minimumSize: const Size(88, 40)),
-              onPressed: () => Navigator.pop(ctx, 'upload'),
-              child: const Text('Upload file')),
-        ],
-      ),
-    );
+    final go = await choiceDialog(context,
+        title: 'Import Items',
+        message:
+            'Fill the Item Master template (one row per item) and upload it. New items are saved; rows that match an existing item are listed and not saved again. Item codes are assigned automatically.',
+        choices: const [('template', 'Download template'), ('upload', 'Upload file')]);
     if (!context.mounted || go == null) return;
     if (go == 'template') {
       await openApiFile(context, '/store/items/import/template', 'item_master_import_template.xlsx');
@@ -259,7 +298,7 @@ Future<Json?> openItemForm(BuildContext context, {Json? item}) async {
       } catch (_) {}
     }
   } catch (e) {
-    if (context.mounted) showSnack(context, ApiClient.describe(e), error: true);
+    if (context.mounted) await showMessage(context, 'Could not open the item form', ApiClient.describe(e), danger: true);
     return null;
   }
   if (!context.mounted) return null;
@@ -362,6 +401,8 @@ Future<Json?> openItemForm(BuildContext context, {Json? item}) async {
           onChanged: (o) => setS(() => v['subcategory'] = o?.value),
         ),
         AppTextField(label: 'Item Name', required: true, controller: name, hint: 'Mild Steel Rod 12mm'),
+        // Similar item names already in the Item Master (typing assist), new items only.
+        if (item == null) _SimilarItemsHint(controller: name),
         AppSelect<String>(
           label: 'UOM',
           required: true,
@@ -479,13 +520,14 @@ Future<Json?> openItemForm(BuildContext context, {Json? item}) async {
         if (!editing) ...[
           const FormHeading('Photo'),
           Wrap(spacing: 8, runSpacing: 8, children: [
-            PillButton(photo == null ? 'Take photo' : 'Retake photo',
-                icon: Icons.photo_camera_outlined,
-                onPressed: () async {
-                  final p = await Files.takePhoto();
-                  if (p != null) setS(() => photo = p);
-                }),
-            PillButton('Pick from gallery',
+            if (!onWindows)
+              PillButton(photo == null ? 'Take photo' : 'Retake photo',
+                  icon: Icons.photo_camera_outlined,
+                  onPressed: () async {
+                    final p = await Files.takePhoto();
+                    if (p != null) setS(() => photo = p);
+                  }),
+            PillButton(onWindows ? (photo == null ? 'Choose file' : 'Change file') : 'Pick from gallery',
                 icon: Icons.photo_library_outlined,
                 onPressed: () async {
                   final p = await Files.pickPhoto();
@@ -594,9 +636,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
         final statusLabel = _itemStatuses
             .firstWhere((s) => s.value == it['status'], orElse: () => Option('', humanize(it['status'])))
             .label;
-        return SubPage(
-          title: txt(it['item_code']),
-          bottom: actionBar([
+        final acts = <Widget>[
             if (can('items', 'delete'))
               secondaryAction('Delete', () async {
                 final ok = await confirmDialog(ctx,
@@ -618,7 +658,11 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                 final s = await openItemForm(ctx, item: it);
                 if (s != null) setState(() => _v++);
               }),
-          ]),
+        ];
+        return SubPage(
+          title: txt(it['item_code']),
+          actions: detailActions(ctx, acts),
+          bottom: phoneActionBar(ctx, acts),
           body: detailList([
             SummaryCard(
               title: txt(it['item_name']),
@@ -631,6 +675,26 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                 if (it['part_number'] != null) 'Part code ${it['part_number']}',
               ],
             ),
+            // Added from a receipt: complete the details, then mark it reviewed.
+            if (it['needs_review'] == true)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  const InfoNote(
+                      'Added at inward — needs review. This item was added in a hurry from a goods receipt. Use Edit to complete its stock levels, quality check, HSN / GST and ledgers, then mark it reviewed.'),
+                  if (can('items', 'edit')) ...[
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: PillButton('Mark reviewed', icon: Icons.check_rounded, onPressed: () async {
+                        final ok = await runAction(ctx, () => Api.post('/store/items/${it['id']}/mark-reviewed'),
+                            success: 'Item marked reviewed.');
+                        if (ok) setState(() => _v++);
+                      }),
+                    ),
+                  ],
+                ]),
+              ),
             _ItemPhoto(itemId: toInt(it['id'])!, hasPhoto: it['has_photo'] == true, editable: can('items', 'edit')),
             DetailSection('Item Details', children: [
               FieldRow('Item Type', _typeLabel(meta, it['item_type'])),
@@ -647,7 +711,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                   'Purchase lead time',
                   it['lead_time_days'] != null
                       ? '${fmtQ(it['lead_time_days'])} calendar day(s)'
-                      : 'Not set — MRP will assume one'),
+                      : 'Not set — the system assumes one day'),
               FieldRow('Legacy code (v3 / Tally)', it['legacy_code']),
               if (seeStd) FieldRow('Standard cost', it['standard_cost'] == null ? null : fmtMoney(it['standard_cost'])),
               if (seeVal) FieldRow('Weighted average', avg()),
@@ -701,6 +765,8 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
             if (canFeature('items', 'plant_data', 'view'))
               _PlantData(itemId: toInt(it['id'])!, canEdit: canFeature('items', 'plant_data', 'edit')),
             if (canFeature('items', 'vendor_suggestions', 'view')) _VendorSuggestions(itemId: toInt(it['id'])!),
+            // Needs Store › GRN › Before PO › View, where the names are learnt.
+            if (can('grn', 'view') && canFeature('grn', 'before_po', 'view')) _BillNames(itemId: toInt(it['id'])!),
           ]),
         );
       },
@@ -783,9 +849,11 @@ class _ItemPhotoState extends State<_ItemPhoto> {
       if (widget.editable) ...[
         const SizedBox(height: 8),
         Wrap(spacing: 8, runSpacing: 8, children: [
-          PillButton(_has ? 'Replace — camera' : 'Take photo',
-              icon: Icons.photo_camera_outlined, onPressed: _busy ? null : () => _upload(true)),
-          PillButton(_has ? 'Replace — gallery' : 'Pick from gallery',
+          if (!onWindows)
+            PillButton(_has ? 'Replace — camera' : 'Take photo',
+                icon: Icons.photo_camera_outlined, onPressed: _busy ? null : () => _upload(true)),
+          PillButton(
+              onWindows ? (_has ? 'Replace photo' : 'Choose file') : (_has ? 'Replace — gallery' : 'Pick from gallery'),
               icon: Icons.photo_library_outlined, onPressed: _busy ? null : () => _upload(false)),
           if (_has)
             PillButton('Remove', icon: Icons.delete_outline_rounded, color: cRed, onPressed: _busy ? null : _remove),
@@ -933,7 +1001,9 @@ class _PlantDataState extends State<_PlantData> {
                 ),
               ),
               const SizedBox(width: 8),
-              IconButton.filledTonal(
+              WebButton(
+                'Add',
+                plus: true,
                 tooltip: 'Add',
                 onPressed: addPlant == null
                     ? null
@@ -946,7 +1016,6 @@ class _PlantDataState extends State<_PlantData> {
                           });
                           addPlant = null;
                         }),
-                icon: const Icon(Icons.add_rounded),
               ),
             ]),
         ];
@@ -981,15 +1050,15 @@ class _PlantDataState extends State<_PlantData> {
     final meta = jsonMap(d['meta']);
     final rows = jsonList(d['plants']);
     final stores = jsonList(meta['stores']);
-    String storeName(Object? id) {
+    String? storeName(Object? id) {
       for (final s in stores) {
         if (s['id'] == id) return txt(s['name']);
       }
-      return '—';
+      return null;
     }
 
     return DetailSection('Plant data (MRP views)',
-        action: widget.canEdit ? TextButton(onPressed: _edit, child: const Text('Edit plant data')) : null,
+        action: widget.canEdit ? WebButton('Edit plant data', small: true, onPressed: _edit) : null,
         children: [
           const Hint(
               "Planning per plant. Reorder runs per plant with that plant's stores' stock; a plant without a row uses the company-wide fields above. MRP type 'MRP' leaves the item to Production MRP."),
@@ -1003,8 +1072,10 @@ class _PlantDataState extends State<_PlantData> {
               subtitle:
                   '${_optLabel(meta['mrp_types'], r['mrp_type'])} · ${_optLabel(meta['procurement_types'], r['procurement_type'], short: false)}',
               facts: [
-                for (final f in _plantNums) MiniFact(f.$2, fmtQ(r[f.$1])),
-                MiniFact('Default store', storeName(r['default_location_id'])),
+                for (final f in _plantNums)
+                  if (r[f.$1] != null) MiniFact(f.$2, fmtQ(r[f.$1])),
+                if (storeName(r['default_location_id']) != null)
+                  MiniFact('Default store', storeName(r['default_location_id'])!),
                 MiniFact('Purch. blocked', r['purchasing_blocked'] == true ? 'Yes' : 'No'),
               ],
             ),
@@ -1040,17 +1111,189 @@ class _VendorSuggestions extends StatelessWidget {
                     ? Padding(padding: const EdgeInsets.only(top: 4), child: pill('Preferred', cGreen))
                     : null,
                 facts: [
-                  MiniFact('Last PO rate', rupees(r['last_po_rate'], r['last_po_unit'])),
-                  MiniFact('Last PO',
-                      r['last_po_number'] != null ? '${r['last_po_number']} · ${fmtDate(r['last_po_date'])}' : '—'),
-                  MiniFact('POs / Qty bought',
-                      (toNum(r['po_count']) ?? 0) > 0 ? '${fmtQ(r['po_count'])} / ${fmtQ(r['total_qty'])}' : '—'),
-                  MiniFact('Catalog price', rupees(r['catalog_price'], r['catalog_unit'])),
-                  MiniFact('Catalog lead time',
-                      r['catalog_lead_time_days'] != null ? '${r['catalog_lead_time_days']} day(s)' : '—'),
+                  if (r['last_po_rate'] != null) MiniFact('Last PO rate', rupees(r['last_po_rate'], r['last_po_unit'])),
+                  if (r['last_po_number'] != null)
+                    MiniFact('Last PO', '${r['last_po_number']} · ${fmtDate(r['last_po_date'])}'),
+                  if ((toNum(r['po_count']) ?? 0) > 0)
+                    MiniFact('POs / Qty bought', '${fmtQ(r['po_count'])} / ${fmtQ(r['total_qty'])}'),
+                  if (r['catalog_price'] != null) MiniFact('Catalog price', rupees(r['catalog_price'], r['catalog_unit'])),
+                  if (r['catalog_lead_time_days'] != null)
+                    MiniFact('Catalog lead time', '${r['catalog_lead_time_days']} day(s)'),
                 ],
               ),
           ]);
         },
+      );
+}
+
+/// "Similar already exists" under the Item Name of a new item (portal SimilarRecordsHint).
+class _SimilarItemsHint extends StatefulWidget {
+  const _SimilarItemsHint({required this.controller});
+  final TextEditingController controller;
+
+  @override
+  State<_SimilarItemsHint> createState() => _SimilarItemsHintState();
+}
+
+class _SimilarItemsHintState extends State<_SimilarItemsHint> {
+  List<Json> _matches = const [];
+  Timer? _t;
+  String _for = '';
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_changed);
+  }
+
+  @override
+  void dispose() {
+    _t?.cancel();
+    widget.controller.removeListener(_changed);
+    super.dispose();
+  }
+
+  void _changed() {
+    final q = widget.controller.text.trim();
+    if (q == _for) return;
+    _for = q;
+    _t?.cancel();
+    if (q.length < 3) {
+      if (_matches.isNotEmpty) setState(() => _matches = const []);
+      return;
+    }
+    _t = Timer(const Duration(milliseconds: 400), () async {
+      try {
+        final d = jsonMap(await Api.get('/typing-assist/similar', query: {'kind': 'item', 'q': q, 'limit': 5}));
+        if (mounted && q == _for) setState(() => _matches = jsonList(d['matches']));
+      } catch (_) {
+        // No hint without access - never in the way of typing.
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_matches.isEmpty) return const SizedBox.shrink();
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Hint('Similar already exists — $tapWord to open it instead of adding a duplicate:', color: cAmber),
+      for (final m in _matches)
+        RecLink('${m['code'] != null ? '${m['code']} — ' : ''}${txt(m['name'])}', '/dashboard/store/${m['id']}',
+            style: const TextStyle(fontSize: 13), maxLines: 2),
+    ]);
+  }
+}
+
+/// Item › "Names on vendor bills": what each vendor's bill calls this item, learnt from the
+/// Name on invoice of goods receipts (portal ItemBillNames).
+class _BillNames extends StatelessWidget {
+  const _BillNames({required this.itemId});
+  final int itemId;
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<List<Json>>(
+        future: Api.get('/store/pre-po-receipts/bill-names', query: {'store_item_id': itemId}).then(jsonList),
+        builder: (ctx, s) => DetailSection('Names on vendor bills', children: [
+          const Hint(
+              "What each vendor's bill calls this item, from the Name on invoice of goods receipts. The next bill from that vendor with the same name fills this item by itself."),
+          if (s.connectionState != ConnectionState.done)
+            const LoadingView()
+          else if (s.hasError)
+            ErrorBanner("Couldn't load the names on vendor bills — ${ApiClient.describe(s.error!)}")
+          else if (s.data!.isEmpty)
+            const Padding(
+                padding: EdgeInsets.only(top: 6),
+                child: Hint('No vendor bill name yet. It is saved when a goods receipt line for this item has a Name on invoice.'))
+          else
+            for (final r in s.data!)
+              LineTile(
+                title: txt(r['invoice_name']),
+                subtitle: txt(r['vendor_name']),
+                facts: [
+                  MiniFact('Times used', txt(r['times_used'])),
+                  if (r['last_used_on'] != null) MiniFact('Last used', fmtDate(r['last_used_on'])),
+                ],
+              ),
+        ]),
+      );
+}
+
+// ── Find duplicates (portal ItemDuplicatesDialog) ───────────────────────────────
+
+const _dupKinds = [
+  ('same_name_spec', 'Same name + specification', cRed,
+      'Same name and same technical specification once case, spaces and the size sign (*, x, ×) are ignored — keep one item, block the other.'),
+  ('similar_name', 'Similar name, same specification', cAmber,
+      'Same technical specification and a spelling slip in the name (TAPER / TAPPER WASHER). Another number, an extra word or MALE / FEMALE is a different item and is not listed — still check before marking one inactive.'),
+];
+
+/// Groups of items that are probably the same thing. Read-only; each item opens its page.
+class ItemDuplicatesScreen extends StatefulWidget {
+  const ItemDuplicatesScreen({super.key});
+
+  @override
+  State<ItemDuplicatesScreen> createState() => _ItemDuplicatesScreenState();
+}
+
+class _ItemDuplicatesScreenState extends State<ItemDuplicatesScreen> {
+  String? _kind;
+
+  @override
+  Widget build(BuildContext context) => SubPage(
+        title: 'Find duplicate items',
+        body: ApiLoader<Json>(
+          load: () async => jsonMap(await Api.get('/store/items/duplicates')),
+          builder: (ctx, d, reload) {
+            final groups = jsonList(d['groups']);
+            final counts = jsonMap(d['counts']);
+            final shown = groups.where((g) => _kind == null || g['kind'] == _kind).toList();
+            final kind = _dupKinds.where((k) => k.$1 == _kind).firstOrNull;
+            return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
+              // The title is the SubPage header; only the count line here.
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Text(
+                    '${txt(d['items_checked'])} items checked — ${groups.length} possible duplicate group${groups.length == 1 ? '' : 's'}',
+                    style: const TextStyle(fontSize: 13.5, height: 1.4, color: Brand.secondary)),
+              ),
+              ChipRow([
+                CountChip('All groups', groups.length, selected: _kind == null, onTap: () => setState(() => _kind = null)),
+                for (final k in _dupKinds)
+                  CountChip(k.$2, counts[k.$1] ?? 0,
+                      color: k.$3,
+                      selected: _kind == k.$1,
+                      onTap: () => setState(() => _kind = _kind == k.$1 ? null : k.$1)),
+              ]),
+              if (kind != null) Padding(padding: const EdgeInsets.only(bottom: 8), child: Hint(kind.$4)),
+              if (groups.isEmpty)
+                const EmptyView('No duplicates found — no two items share a name and technical specification.',
+                    icon: Icons.check_circle_outline_rounded)
+              else if (shown.isEmpty)
+                EmptyView('No group of this kind — $tapWord another count above.'),
+              for (final g in shown)
+                DetailSection(txt(g['reason']), children: [
+                  pill(_dupKinds.where((k) => k.$1 == g['kind']).firstOrNull?.$2 ?? humanize(g['kind']),
+                      _dupKinds.where((k) => k.$1 == g['kind']).firstOrNull?.$3 ?? cGrey),
+                  for (final it in jsonList(g['items']))
+                    LineTile(
+                      onTap: () => openRecordLink(ctx, '/dashboard/store/${it['id']}'),
+                      title: '${txt(it['item_code'])} — ${txt(it['item_name'])}',
+                      subtitle: [
+                        if (it['specification'] != null) '${it['specification']}',
+                        if (it['legacy_code'] != null) 'Old code ${it['legacy_code']}',
+                      ].join(' · '),
+                      facts: [
+                        if (it['category'] != null || it['subcategory'] != null)
+                          MiniFact('Category', [it['category'], it['subcategory']].where((x) => x != null).join(' › ')),
+                        MiniFact('UOM', txt(it['uom'])),
+                        MiniFact('Status', humanize(it['status']), color: _statusColor[it['status']]),
+                        MiniFact('Stock', fmtQ(it['stock_qty'])),
+                        MiniFact('Movements', txt(it['movements'])),
+                      ],
+                    ),
+                ]),
+            ]);
+          },
+        ),
       );
 }

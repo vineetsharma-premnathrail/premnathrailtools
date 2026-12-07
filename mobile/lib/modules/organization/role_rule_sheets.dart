@@ -295,7 +295,7 @@ Future<RuleResult?> showVisibilityRuleSheet(
         if (screens.length > 1)
           Wrap(spacing: 6, runSpacing: 6, children: [
             for (final (code, label) in screens)
-              ChoiceChip(
+              TogglePill(
                 label: Text(label),
                 selected: screen == code,
                 selectedColor: Brand.primarySoft,
@@ -309,7 +309,7 @@ Future<RuleResult?> showVisibilityRuleSheet(
                 final locked = e.value['locked'] == true;
                 final shown = locked || !hiddenSections.contains(e.key);
                 final sub = locked ? 'Required — always shown' : str(e.value['hint']);
-                return CheckboxListTile(
+                return OrgCheckTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,
                   controlAffinity: ListTileControlAffinity.leading,
@@ -336,7 +336,7 @@ Future<RuleResult?> showVisibilityRuleSheet(
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      SwitchListTile(
+                      OrgSwitchTile(
                         dense: true,
                         contentPadding: EdgeInsets.zero,
                         value: all,
@@ -357,7 +357,7 @@ Future<RuleResult?> showVisibilityRuleSheet(
                       ),
                       if (!all)
                         for (final v in values.entries)
-                          CheckboxListTile(
+                          OrgCheckTile(
                             dense: true,
                             contentPadding: const EdgeInsets.only(left: 4),
                             controlAffinity: ListTileControlAffinity.leading,
@@ -397,7 +397,7 @@ Future<RuleResult?> showVisibilityRuleSheet(
                   for (final c in jsonMap(t.value['columns']).entries)
                     Builder(builder: (_) {
                       final shown = !(hiddenColumns[t.key] ?? const []).contains(c.key);
-                      return CheckboxListTile(
+                      return OrgCheckTile(
                         dense: true,
                         contentPadding: EdgeInsets.zero,
                         controlAffinity: ListTileControlAffinity.leading,

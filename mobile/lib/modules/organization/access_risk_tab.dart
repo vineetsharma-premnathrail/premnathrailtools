@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../ui/web_kit.dart' show AutoGrid;
+
 import '../../api/api.dart';
 import '../../theme.dart';
 import '../../ui/format.dart';
@@ -111,16 +113,12 @@ class _OrgAccessRiskTabState extends State<OrgAccessRiskTab> {
               subtitle: 'Who holds two duties that should be split between people. Assigning a high-risk conflict on '
                   'the Users page needs a mitigation reason.'
                   '${_report != null ? ' ${_report!['admins_excluded'] ?? 0} admin account(s) hold everything by design and are not listed.' : ''}'),
-          if (_error.isNotEmpty) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 12), child: ErrorBanner(_error)),
+          if (_error.isNotEmpty) Padding(padding: const EdgeInsets.only(bottom: 12), child: ErrorBanner(_error)),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-            child: GridView.count(
-              crossAxisCount: 2,
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              mainAxisSpacing: 10,
-              crossAxisSpacing: 10,
-              childAspectRatio: 2.1,
+            padding: const EdgeInsets.only(bottom: 12),
+            child: AutoGrid(
+              // Portal grid auto-fill minmax(180px, 1fr): equal columns, no stretched tiles.
+              minWidth: (_) => 180,
               children: [
                 _stat('Users in conflict', _report == null ? '—' : '${users.length}', () => _go('users', false)),
                 _stat('Unmitigated high risk', _report == null ? '—' : '$unmitigatedHigh', () => _go('users', !_highOnly)),
@@ -133,7 +131,7 @@ class _OrgAccessRiskTabState extends State<OrgAccessRiskTab> {
             height: 44,
             child: ListView(
               scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 16),
+              padding: EdgeInsets.zero,
               children: [
                 for (final (k, label) in _tabs)
                   CountChip(label, k == _tab ? count : null, selected: _tab == k, onTap: () => _go(k, false)),

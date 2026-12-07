@@ -5,8 +5,10 @@ import '../../theme.dart';
 import '../../ui/app_frame.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
+import '../../ui/web_kit.dart' show AutoGrid;
 import '../../ui/widgets.dart';
 import 'fin_common.dart';
+import 'fin_old_hr_claims.dart';
 
 /// Finance › Payments (portal finance/payments + payments/advances +
 /// payments/runs). The portal's header links (Payment runs, Advances &
@@ -24,6 +26,7 @@ class FinPaymentsPage extends StatelessWidget {
           FinSubTab('Advances & write-offs', (_) => const _Advances(),
               visible: finCanFeature('payments', 'advances', 'view') || finCan('outstanding', 'view')),
           FinSubTab('Payment runs', (_) => const _Runs(), permTab: 'payment_runs'),
+          FinSubTab('Old HR claims', (_) => const OldHrClaimsTab(), permTab: 'payments'),
         ],
       );
 }
@@ -92,18 +95,42 @@ class _VouchersState extends State<_Vouchers> {
 
   void _reload() => _list.currentState?.reload();
 
+  bool get _periodChanged => dateOrNull(_from) != fyStartIso() || dateOrNull(_to) != todayIso();
+  int get _filterCount => (_status != null ? 1 : 0) + (_periodChanged ? 1 : 0);
+
+  Future<void> _openFilters() async {
+    var from = _from, to = _to;
+    var status = _status;
+    final ok = await showFinFilters(context, builder: (ctx, setS) => [
+          DateField(label: 'From', value: from, onChanged: (d) => setS(() => from = d)),
+          DateField(label: 'To', value: to, onChanged: (d) => setS(() => to = d)),
+          AppSelect<String>(
+            label: 'Status',
+            value: status,
+            options: [for (final e in _statusLabels.entries) Option(e.key, e.value)],
+            onChanged: (o) => setS(() => status = o?.value),
+          ),
+        ]);
+    if (!ok || !mounted) return;
+    setState(() {
+      _from = from;
+      _to = to;
+      _status = status;
+    });
+    _reload();
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      floatingActionButton: finCan('payments', 'create')
-          ? CreateFab(
-              label: 'New voucher',
-              onPressed: () async {
-                if (await showPaymentVoucherForm(context)) _reload();
-              })
-          : null,
-      body: ApiListView(
+    final tabs = _tabTypes.keys.toList();
+    return finListWithBar(
+      actions: [
+        if (finCan('payments', 'create'))
+          HeaderButton('+ New voucher', onPressed: () async {
+            if (await showPaymentVoucherForm(context)) _reload();
+          }),
+      ],
+      child: ApiListView(
         key: _list,
         load: (p, s) async => ApiPage(asRows(await Api.get('/accounts/payments', query: {
           'payment_type': _tabTypes[_tab],
@@ -113,64 +140,66 @@ class _VouchersState extends State<_Vouchers> {
         }))),
         emptyText: 'No vouchers in this period.',
         header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          ChipRow([
-            for (final t in _tabTypes.keys)
-              CountChip(t, null,
-                  selected: _tab == t,
-                  onTap: () => setState(() {
-                        _tab = t;
-                        _reload();
-                      })),
-          ]),
-          DateRangeRow(
-              from: _from,
-              to: _to,
-              onChanged: (f, t) => setState(() {
-                    _from = f;
-                    _to = t;
-                    _reload();
-                  })),
-          padded(AppSelect<String>(
-            label: 'Status',
-            value: _status,
-            options: [for (final e in _statusLabels.entries) Option(e.key, e.value)],
-            onChanged: (o) => setState(() {
-              _status = o?.value;
-              _reload();
-            }),
-          )),
-        ]),
-        itemBuilder: (ctx, p, reload) => RecordCard(
-          code: '${p['payment_number']}',
-          title: _partyCell(p),
-          subtitle:
-              '${p['bank_account_label'] ?? '—'}${p['payment_type'] == 'contra' && p['counter_bank_account_label'] != null ? ' → ${p['counter_bank_account_label']}' : ''}',
-          trailing: Padding(
-            padding: const EdgeInsets.only(left: 8),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-              FinStatusPill(p['status'], labels: _statusLabels, colors: _statusHex),
-              const SizedBox(height: 4),
-              FinStatusPill(p['payment_type'], labels: kPayTypeLabels, colors: _typeHex),
-            ]),
-          ),
-          meta: [
-            ('Date', fmtDate(p['payment_date'])),
-            ('Amount', inr(p['amount'])),
-            if (toD(p['unallocated_amount']) > 0.005) ('Unallocated', inr(p['unallocated_amount'])),
-            (
-              'Mode / ref',
-              '${kModeLabels['${p['payment_mode']}'] ?? p['payment_mode']}${p['cheque_number'] != null ? ' · Chq ${p['cheque_number']}' : p['reference_no'] != null ? ' · ${p['reference_no']}' : ''}'
+          // Portal SubTabs: the voucher types.
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: SegmentPills(
+              labels: tabs,
+              index: tabs.indexOf(_tab),
+              onChanged: (i) => setState(() {
+                _tab = tabs[i];
+                _reload();
+              }),
             ),
-            ('Bank reco', _reconLabels['${p['reconciliation_status']}'] ?? txt(p['reconciliation_status'])),
-            if (p['is_advance'] == true)
-              ('Advance', '${p['sales_order_number'] ?? p['purchase_order_number'] ?? 'On account'}'),
-            if (p['status'] == 'pending_approval' && p['approval_stage'] != null) ('Stage', '${p['approval_stage']}'),
-          ],
-          onTap: () async {
-            await Navigator.of(ctx).push(MaterialPageRoute(builder: (_) => PaymentVoucherScreen(id: toInt(p['id'])!)));
-            reload();
-          },
-        ),
+          ),
+          FinFilterButton(
+            count: _filterCount,
+            onOpen: _openFilters,
+            caption: '${_from == null ? 'Any date' : dmy(dateOrNull(_from))} – ${_to == null ? 'today' : dmy(dateOrNull(_to))}',
+            onClear: () {
+              setState(() {
+                _from = fyStart();
+                _to = DateTime.now();
+                _status = null;
+              });
+              _reload();
+            },
+          ),
+        ]),
+        // Portal voucher table: Number, Date, Type, Party / ledgers, Bank / cash,
+        // Mode / ref, Amount (₹), Unallocated (₹), Bank reco, Status.
+        columns: [
+          WebColumn<Json>('Number', cell: (p) => p['payment_number'], width: 140, link: true, sortKey: 'payment_number'),
+          WebColumn<Json>('Date', cell: (p) => dmy(p['payment_date']), width: 110, sortKey: 'payment_date'),
+          WebColumn<Json>('Type', cell: (p) => FinStatusPill(p['payment_type'], labels: kPayTypeLabels, colors: _typeHex), width: 150),
+          WebColumn<Json>('Party / ledgers', cell: (p) => _partyCell(p), minWidth: 180, flex: 2),
+          WebColumn<Json>('Bank / cash',
+              cell: (p) =>
+                  '${p['bank_account_label'] ?? '—'}${p['payment_type'] == 'contra' && p['counter_bank_account_label'] != null ? ' → ${p['counter_bank_account_label']}' : ''}',
+              minWidth: 160),
+          WebColumn<Json>('Mode / ref',
+              cell: (p) =>
+                  '${kModeLabels['${p['payment_mode']}'] ?? p['payment_mode']}${p['cheque_number'] != null ? '\nChq ${p['cheque_number']}' : p['reference_no'] != null ? '\n${p['reference_no']}' : ''}',
+              width: 130),
+          WebColumn<Json>('Amount (₹)', cell: (p) => amt(p['amount']), numeric: true, width: 130, sortKey: 'amount'),
+          WebColumn<Json>('Unallocated (₹)', cell: (p) => amt(p['unallocated_amount'], blankZero: true), numeric: true, width: 130),
+          WebColumn<Json>('Bank reco',
+              cell: (p) => FinStatusPill(p['reconciliation_status'], labels: _reconLabels, colors: _reconHex), width: 130),
+          WebColumn<Json>('Status',
+              cell: (p) => Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                    FinStatusPill(p['status'], labels: _statusLabels, colors: _statusHex),
+                    if (p['is_advance'] == true)
+                      Text('Advance${p['sales_order_number'] != null ? ' · ${p['sales_order_number']}' : p['purchase_order_number'] != null ? ' · ${p['purchase_order_number']}' : ''}',
+                          style: const TextStyle(fontSize: 11, color: Color(0xFF7C3AED))),
+                    if (p['status'] == 'pending_approval' && p['approval_stage'] != null)
+                      Text('${p['approval_stage']}', style: const TextStyle(fontSize: 11, color: Brand.muted)),
+                  ]),
+              width: 160),
+        ],
+        onRowTap: (p, reload) async {
+          await Navigator.of(context).push(MaterialPageRoute(builder: (_) => PaymentVoucherScreen(id: toInt(p['id'])!)));
+          reload();
+        },
       ),
     );
   }
@@ -243,10 +272,10 @@ class _PaymentVoucherScreenState extends State<PaymentVoucherScreen> {
         final allocations = listOf(p['allocations']);
         return SubPage(
           title: '${p['payment_number']}',
-          bottom: actions.isEmpty ? null : ActionBar(actions),
-          body: ListView(padding: const EdgeInsets.only(top: 12, bottom: 24), children: [
+          actions: actions,
+          body: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              padding: const EdgeInsets.only(bottom: 12),
               child: Wrap(spacing: 8, runSpacing: 6, children: [
                 FinStatusPill(p['payment_type'], labels: kPayTypeLabels, colors: _typeHex),
                 FinStatusPill(p['status'], labels: _statusLabels, colors: _statusHex),
@@ -256,8 +285,9 @@ class _PaymentVoucherScreenState extends State<PaymentVoucherScreen> {
             if (p['status'] == 'posted' && reconciled)
               const InfoBanner(
                   'This voucher has been matched to the bank statement, so it really went through the bank — record a reverse voucher instead of cancelling.'),
+            AutoGrid(minWidth: (_) => 420, children: [
             DetailSection('Payment', children: [
-              FieldRow('Date', fmtDate(p['payment_date'])),
+              FieldRow('Date', dmy(p['payment_date'])),
               FieldRow('Party / ledgers', _partyCell(p)),
               FieldRow('Bank / cash',
                   '${p['bank_account_label'] ?? '—'}${p['counter_bank_account_label'] != null ? ' → ${p['counter_bank_account_label']}' : ''}'),
@@ -266,9 +296,9 @@ class _PaymentVoucherScreenState extends State<PaymentVoucherScreen> {
               AmountRow('Unallocated', inr(p['unallocated_amount'])),
               FieldRow('Narration', p['narration']),
               if (p['cheque_number'] != null)
-                FieldRow('Cheque', 'No. ${p['cheque_number']}${p['cheque_date'] != null ? ' dated ${fmtDate(p['cheque_date'])}' : ''}'),
+                FieldRow('Cheque', 'No. ${p['cheque_number']}${p['cheque_date'] != null ? ' dated ${dmy(p['cheque_date'])}' : ''}'),
               if (p['reference_no'] != null) FieldRow('Reference', p['reference_no']),
-              if (p['cleared_date'] != null) FieldRow('Cleared in bank on', fmtDate(p['cleared_date'])),
+              if (p['cleared_date'] != null) FieldRow('Cleared in bank on', dmy(p['cleared_date'])),
               if (p['is_advance'] == true)
                 FieldRow('Advance against',
                     '${p['sales_order_number'] ?? p['purchase_order_number'] ?? 'On account${p['advance_reason'] != null ? ' — ${p['advance_reason']}' : ''}'}'),
@@ -278,6 +308,8 @@ class _PaymentVoucherScreenState extends State<PaymentVoucherScreen> {
               if (p['approved_by_name'] != null) FieldRow('Approved by', p['approved_by_name']),
               if (p['rejection_reason'] != null) FieldRow('Rejected because', p['rejection_reason']),
             ]),
+            ]),
+            const SizedBox(height: 12),
             if (p['status'] == 'pending_approval' || p['approval_request_id'] != null)
               ApprovalPanel(entityType: 'accounts_payment', entityId: toInt(p['id'])!, onChanged: reload),
             if (lines.isNotEmpty)
@@ -289,7 +321,7 @@ class _PaymentVoucherScreenState extends State<PaymentVoucherScreen> {
               DetailSection('Deductions (settled without cash)', children: [
                 for (final d in deductions)
                   AmountRow(
-                      '${d['target_number'] ?? '#${d['target_id']}'} · ${d['reason_label'] ?? d['reason']} · ${d['gl_account_code']} — ${d['gl_account_name']}${d['remarks'] != null ? ' · ${d['remarks']}' : ''}',
+                      '${d['target_number'] != null ? '${d['target_number']} · ' : ''}${d['reason_label'] ?? d['reason']} · ${d['gl_account_code']} — ${d['gl_account_name']}${d['remarks'] != null ? ' · ${d['remarks']}' : ''}',
                       inr(d['amount'])),
               ]),
             if (party && p['status'] == 'pending_approval')
@@ -300,12 +332,14 @@ class _PaymentVoucherScreenState extends State<PaymentVoucherScreen> {
                   const Text('Nothing allocated yet — the full amount is an advance on the party.', style: TextStyle(color: Brand.muted)),
                 for (final a in allocations)
                   Row(children: [
-                    Expanded(child: AmountRow('${a['target_number'] ?? '#${a['target_id']}'} · ${fmtDate(a['allocation_date'])}', inr(a['amount']))),
+                    Expanded(
+                        child: AmountRow(
+                            '${a['target_number'] != null ? '${a['target_number']} · ' : ''}${dmy(a['allocation_date'])}', inr(a['amount']))),
                     if (p['status'] == 'posted' && finCanFeature('payments', 'allocation', 'edit'))
-                      IconButton(
-                          tooltip: 'Remove',
-                          icon: const Icon(Icons.link_off_rounded, color: Brand.danger, size: 20),
-                          onPressed: () => _removeAllocation(a)),
+                      Padding(
+                        padding: const EdgeInsets.only(left: 8),
+                        child: WebButton('Remove', small: true, kind: WebButtonKind.danger, onPressed: () => _removeAllocation(a)),
+                      ),
                   ]),
               ]),
             FinanceAttachments(
@@ -340,7 +374,7 @@ Future<bool> showAllocateSheet(
   try {
     docs = listOf(asJson(await Api.get('/accounts/payments/open-items', query: {'party_type': partyType, 'party_id': partyId}))['documents']);
   } catch (e) {
-    if (context.mounted) showSnack(context, "Could not load the party's open bills. ${ApiClient.describe(e)}", error: true);
+    if (context.mounted) showMessage(context, "Could not load the party's open bills", ApiClient.describe(e), danger: true);
     return false;
   }
   final ctrls = {for (final d in docs) toInt(d['id'])!: TextEditingController()};
@@ -359,17 +393,14 @@ Future<bool> showAllocateSheet(
       if (docs.isNotEmpty)
         Align(
           alignment: Alignment.centerLeft,
-          child: TextButton(
-            onPressed: () => setS(() {
-              var left = available;
-              for (final d in docs) {
-                final take = left <= 0 ? 0.0 : round2(toD(d['amount_due']) < left ? toD(d['amount_due']) : left);
-                ctrls[toInt(d['id'])!]!.text = take > 0 ? '$take' : '';
-                left = round2(left - take);
-              }
-            }),
-            child: const Text('Fill oldest first'),
-          ),
+          child: WebButton('Fill oldest first', small: true, onPressed: () => setS(() {
+                var left = available;
+                for (final d in docs) {
+                  final take = left <= 0 ? 0.0 : round2(toD(d['amount_due']) < left ? toD(d['amount_due']) : left);
+                  ctrls[toInt(d['id'])!]!.text = take > 0 ? '$take' : '';
+                  left = round2(left - take);
+                }
+              })),
         ),
       for (final d in docs)
         Row(children: [
@@ -377,7 +408,7 @@ Future<bool> showAllocateSheet(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text('${d['doc_number']}', style: const TextStyle(fontWeight: FontWeight.w600)),
               Text(
-                  '${fmtDate(d['doc_date'])} · due ${fmtDate(d['due_date'])}${toInt(d['days_overdue']) != null && toInt(d['days_overdue'])! > 0 ? ' · ${d['days_overdue']} d overdue' : ''} · ${inr(d['amount_due'])} due',
+                  '${dmy(d['doc_date'])} · due ${dmy(d['due_date'])}${toInt(d['days_overdue']) != null && toInt(d['days_overdue'])! > 0 ? ' · ${d['days_overdue']} d overdue' : ''} · ${inr(d['amount_due'])} due',
                   style: const TextStyle(fontSize: 12, color: Brand.muted)),
             ]),
           ),
@@ -386,11 +417,9 @@ Future<bool> showAllocateSheet(
             child: AppTextField(
                 label: 'Allocate', controller: ctrls[toInt(d['id'])!], keyboardType: AppTextField.number, onChanged: (_) => setS(() {})),
           ),
-          TextButton(
-            onPressed: () => setS(() => ctrls[toInt(d['id'])!]!.text =
-                '${round2(toD(d['amount_due']) < available ? toD(d['amount_due']) : available)}'),
-            child: const Text('Max'),
-          ),
+          const SizedBox(width: 6),
+          WebButton('Max', small: true, kind: WebButtonKind.ghost, onPressed: () => setS(() => ctrls[toInt(d['id'])!]!.text =
+              '${round2(toD(d['amount_due']) < available ? toD(d['amount_due']) : available)}')),
         ]),
       Text('Allocating ${inr(total())} of ${inr(available)}',
           style: TextStyle(fontWeight: FontWeight.w600, color: total() > available + 0.001 ? Brand.danger : Brand.body)),
@@ -444,7 +473,7 @@ Future<bool> showPaymentVoucherForm(BuildContext context,
     banks = asRows(await Api.get('/accounts/bank-accounts', query: {'status': 'active'}));
     rules = await ProofRules.load();
   } catch (e) {
-    if (context.mounted) showSnack(context, 'Could not load bank accounts. ${ApiClient.describe(e)}', error: true);
+    if (context.mounted) showMessage(context, 'Could not load the bank accounts', ApiClient.describe(e), danger: true);
     return false;
   }
   String ptype = paymentType ?? (customerId != null && vendorId == null ? 'customer' : 'vendor');
@@ -453,6 +482,7 @@ Future<bool> showPaymentVoucherForm(BuildContext context,
   List<Json> openDocs = [];
   List<Json> openCredits = [];
   bool openLoading = false;
+  String? openError;
   final settle = <int, TextEditingController>{};
   final amount = TextEditingController();
   final lines = [_Split()];
@@ -482,7 +512,10 @@ Future<bool> showPaymentVoucherForm(BuildContext context,
 
   Future<void> loadOpen(StateSetter setS) async {
     if (partyId == null || (ptype != 'vendor' && ptype != 'customer')) return;
-    setS(() => openLoading = true);
+    setS(() {
+      openLoading = true;
+      openError = null;
+    });
     try {
       final d = asJson(await Api.get('/accounts/payments/open-items', query: {'party_type': ptype, 'party_id': partyId}));
       setS(() {
@@ -492,8 +525,9 @@ Future<bool> showPaymentVoucherForm(BuildContext context,
           ..clear()
           ..addAll({for (final x in openDocs) toInt(x['id'])!: TextEditingController()});
       });
-    } catch (_) {
-      // Shown again by the server on save if it matters.
+    } catch (e) {
+      // The server checks again on save; say why the bills are missing here.
+      setS(() => openError = "Could not load the party's open bills: ${ApiClient.describe(e)}");
     } finally {
       setS(() => openLoading = false);
     }
@@ -668,24 +702,21 @@ Future<bool> showPaymentVoucherForm(BuildContext context,
         ],
         if (isParty && partyId != null && !isAdvance) ...[
           Row(children: [
-            Caps('Open bills (${openDocs.length})'),
-            const Spacer(),
+            Expanded(child: Caps('Open bills (${openDocs.length})')),
             if (openDocs.isNotEmpty && amountNum > 0)
-              TextButton(
-                onPressed: () => setS(() {
-                  var left = amountNum;
-                  for (final d in openDocs) {
-                    final due = toD(d['amount_due']);
-                    final take = left <= 0 ? 0.0 : round2(due < left ? due : left);
-                    settle[toInt(d['id'])!]!.text = take > 0 ? '$take' : '';
-                    left = round2(left - take);
-                  }
-                }),
-                child: const Text('Auto-settle oldest first'),
-              ),
+              WebButton('Auto-settle oldest first', small: true, onPressed: () => setS(() {
+                    var left = amountNum;
+                    for (final d in openDocs) {
+                      final due = toD(d['amount_due']);
+                      final take = left <= 0 ? 0.0 : round2(due < left ? due : left);
+                      settle[toInt(d['id'])!]!.text = take > 0 ? '$take' : '';
+                      left = round2(left - take);
+                    }
+                  })),
           ]),
           if (openLoading) const Text('Loading open bills…', style: TextStyle(color: Brand.muted)),
-          if (!openLoading && openDocs.isEmpty)
+          if (!openLoading && openError != null) ErrorBanner(openError!),
+          if (!openLoading && openError == null && openDocs.isEmpty)
             const Text('No open bills — the whole amount will be recorded as an advance.', style: TextStyle(color: Brand.muted)),
           for (final d in openDocs)
             Container(
@@ -696,14 +727,14 @@ Future<bool> showPaymentVoucherForm(BuildContext context,
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Text('${d['doc_number']}', style: const TextStyle(fontWeight: FontWeight.w600)),
                     Text(
-                        '${fmtDate(d['doc_date'])} · due ${fmtDate(d['due_date'])}${(toInt(d['days_overdue']) ?? 0) > 0 ? ' · ${d['days_overdue']} d overdue' : ''}',
+                        '${dmy(d['doc_date'])} · due ${dmy(d['due_date'])}${(toInt(d['days_overdue']) ?? 0) > 0 ? ' · ${d['days_overdue']} d overdue' : ''}',
                         style: const TextStyle(fontSize: 12, color: Brand.muted)),
                     Text('Bill ${inr(d['total'])} · due ${inr(d['amount_due'])}', style: const TextStyle(fontSize: 12)),
-                    TextButton(
-                      style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(0, 28)),
-                      onPressed: () => setS(() => settle[toInt(d['id'])!]!.text = '${d['amount_due']}'),
-                      child: Text(ptype == 'vendor' ? 'Pay in full' : 'Receive in full'),
-                    ),
+                    const SizedBox(height: 4),
+                    WebButton(ptype == 'vendor' ? 'Pay in full' : 'Receive in full',
+                        small: true,
+                        kind: WebButtonKind.ghost,
+                        onPressed: () => setS(() => settle[toInt(d['id'])!]!.text = '${d['amount_due']}')),
                   ]),
                 ),
                 SizedBox(
@@ -719,13 +750,12 @@ Future<bool> showPaymentVoucherForm(BuildContext context,
           if (openCredits.isNotEmpty)
             Text(
                 'Existing unadjusted credits on this party (allocate them from the voucher list or Outstanding rather than paying again): '
-                '${openCredits.map((c) => '${c['doc_number']} (${fmtDate(c['doc_date'])}) ${inr(c['available'])}').join('; ')}',
+                '${openCredits.map((c) => '${c['doc_number']} (${dmy(c['doc_date'])}) ${inr(c['available'])}').join('; ')}',
                 style: const TextStyle(fontSize: 12, color: Brand.muted)),
           if (openDocs.isNotEmpty) ...[
             Row(children: [
-              Caps('Deductions ${ptype == 'customer' ? 'made by the customer' : 'made from the vendor'}'),
-              const Spacer(),
-              TextButton(onPressed: () => setS(() => deductions.add(_Deduction())), child: const Text('+ Add deduction')),
+              Expanded(child: Caps('Deductions ${ptype == 'customer' ? 'made by the customer' : 'made from the vendor'}')),
+              WebButton('+ Add deduction', small: true, onPressed: () => setS(() => deductions.add(_Deduction()))),
             ]),
             for (final d in deductions)
               Container(
@@ -742,7 +772,9 @@ Future<bool> showPaymentVoucherForm(BuildContext context,
                       ),
                     ),
                     IconButton(
-                        icon: const Icon(Icons.close_rounded, color: Brand.danger), onPressed: () => setS(() => deductions.remove(d))),
+                        tooltip: 'Remove deduction',
+                        icon: const Icon(Icons.close_rounded, color: Brand.danger),
+                        onPressed: () => setS(() => deductions.remove(d))),
                   ]),
                   const SizedBox(height: 8),
                   AppSelect<String>(
@@ -801,7 +833,10 @@ Future<bool> showPaymentVoucherForm(BuildContext context,
                     ),
                   ),
                   if (lines.length > 1)
-                    IconButton(icon: const Icon(Icons.close_rounded, color: Brand.danger), onPressed: () => setS(() => lines.remove(l))),
+                    IconButton(
+                        tooltip: 'Remove line',
+                        icon: const Icon(Icons.close_rounded, color: Brand.danger),
+                        onPressed: () => setS(() => lines.remove(l))),
                 ]),
                 const SizedBox(height: 8),
                 AppTextField(label: 'Amount (₹)', controller: l.amount, keyboardType: AppTextField.number, onChanged: (_) => setS(() {})),
@@ -837,8 +872,7 @@ Future<bool> showPaymentVoucherForm(BuildContext context,
             ),
           Align(
             alignment: Alignment.centerLeft,
-            child: OutlinedButton.icon(
-                onPressed: () => setS(() => lines.add(_Split())), icon: const Icon(Icons.add_rounded, size: 18), label: const Text('Add line')),
+            child: WebButton('+ Add line', small: true, onPressed: () => setS(() => lines.add(_Split()))),
           ),
         ],
         AppTextField(label: 'Narration', controller: narration, maxLines: 3, hint: 'What this money is for'),
@@ -988,15 +1022,13 @@ Future<bool> showPaymentVoucherForm(BuildContext context,
             ? ' It is held on the ${c['payment_type'] == 'customer' ? 'Advances from Customers' : 'Advances to Suppliers'} ledger until you adjust it against the invoice.'
             : ' ${inr(c['unallocated_amount'])} stays on account as an advance.')
         : '';
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(c['status'] == 'pending_approval' ? 'Sent for approval' : 'Voucher posted'),
-        content: Text(c['status'] == 'pending_approval'
-            ? '$type for ${inr(c['amount'])} has been recorded and is waiting for approval${c['approval_stage'] != null ? ' (${c['approval_stage']})' : ''}. It is posted — and the bills settled — only once the Finance approver and then a Partner approve it.'
-            : '$type ${c['payment_number']} for ${inr(c['amount'])} has been posted.$adv'),
-        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK'))],
-      ),
+    await showMessage(
+      context,
+      c['status'] == 'pending_approval' ? 'Sent for approval' : 'Voucher posted',
+      c['status'] == 'pending_approval'
+          ? '$type for ${inr(c['amount'])} has been recorded and is waiting for approval${c['approval_stage'] != null ? ' (${c['approval_stage']})' : ''}. It is posted — and the bills settled — only once the Finance approver and then a Director approve it.'
+          : '$type ${c['payment_number']} for ${inr(c['amount'])} has been posted.$adv',
+      success: true,
     );
   }
   return saved;
@@ -1030,6 +1062,31 @@ class _Advances extends StatelessWidget {
       );
 }
 
+final _advancesKey = GlobalKey<ApiListViewState>();
+
+/// "Adjust" in an open-advances row: sets the advance off against the party's bills.
+class _AdjustButton extends StatelessWidget {
+  const _AdjustButton({required this.advance, required this.reload});
+  final Json advance;
+  final VoidCallback reload;
+
+  @override
+  Widget build(BuildContext context) {
+    final a = advance;
+    return WebButton('Adjust', small: true, onPressed: () async {
+      final ok = await showAllocateSheet(context,
+          sourceType: 'advance',
+          sourceId: toInt(a['id'])!,
+          docNumber: '${a['payment_number']}',
+          available: toD(a['balance']),
+          partyType: '${a['party_type']}',
+          partyId: toInt(a['party_id'])!,
+          partyName: '${a['party_name'] ?? ''}');
+      if (ok) reload();
+    });
+  }
+}
+
 class _OpenAdvances extends StatelessWidget {
   const _OpenAdvances();
 
@@ -1037,39 +1094,29 @@ class _OpenAdvances extends StatelessWidget {
   Widget build(BuildContext context) {
     final canAllocate = finCanFeature('payments', 'allocation', 'edit');
     return ApiListView(
+      key: _advancesKey,
       load: (p, s) async => ApiPage(asRows(await Api.get('/accounts/payments/advances'))),
       header: const InfoBanner(
           'Customer advances sit on Advances from Customers (Other Current Liabilities) and supplier advances on Advances to Suppliers '
           '(Short-term Loans & Advances) — shown separately on the Balance Sheet, not netted in receivables / payables. When the invoice is '
           'raised, Adjust the advance against it.'),
       emptyText: 'No open advances.',
-      itemBuilder: (ctx, a, reload) => RecordCard(
-        code: '${a['payment_number']}',
-        title: txt(a['party_name']),
-        subtitle: a['party_type'] == 'customer' ? 'From customer' : 'To supplier',
-        meta: [
-          ('Date', fmtDate(a['payment_date'])),
-          ('Against', '${a['sales_order_number'] ?? a['purchase_order_number'] ?? 'On account — ${a['advance_reason'] ?? ''}'}'),
-          ('Advance', inr(a['amount'])),
-          ('Adjusted', inr(a['adjusted'])),
-          ('Open', inr(a['balance'])),
-        ],
-        trailing: canAllocate
-            ? TextButton(
-                onPressed: () async {
-                  final ok = await showAllocateSheet(ctx,
-                      sourceType: 'advance',
-                      sourceId: toInt(a['id'])!,
-                      docNumber: '${a['payment_number']}',
-                      available: toD(a['balance']),
-                      partyType: '${a['party_type']}',
-                      partyId: toInt(a['party_id'])!,
-                      partyName: '${a['party_name'] ?? ''}');
-                  if (ok) reload();
-                },
-                child: const Text('Adjust'))
-            : null,
-      ),
+      // Portal: Voucher, Date, Type, Party, Against, Advance / Adjusted / Open (₹), Adjust.
+      columns: [
+        WebColumn<Json>('Voucher', cell: (a) => a['payment_number'], width: 140, link: true),
+        WebColumn<Json>('Date', cell: (a) => dmy(a['payment_date']), width: 110),
+        WebColumn<Json>('Type', cell: (a) => a['party_type'] == 'customer' ? 'From customer' : 'To supplier', width: 120),
+        WebColumn<Json>('Party', cell: (a) => a['party_name'], minWidth: 160, flex: 2),
+        WebColumn<Json>('Against',
+            cell: (a) => '${a['sales_order_number'] ?? a['purchase_order_number'] ?? 'On account — ${a['advance_reason'] ?? ''}'}',
+            minWidth: 160),
+        WebColumn<Json>('Advance (₹)', cell: (a) => amt(a['amount']), numeric: true, width: 120),
+        WebColumn<Json>('Adjusted (₹)', cell: (a) => amt(a['adjusted']), numeric: true, width: 120),
+        WebColumn<Json>('Open (₹)', cell: (a) => amt(a['balance']), numeric: true, width: 120),
+        if (canAllocate)
+          WebColumn<Json>('',
+              cell: (a) => _AdjustButton(advance: a, reload: () => _advancesKey.currentState?.reload()), width: 100),
+      ],
     );
   }
 }
@@ -1144,7 +1191,7 @@ class _WriteOffsState extends State<_WriteOffs> {
           required: true,
           value: docId,
           options: [
-            for (final d in docs) Option(toInt(d['id'])!, '${d['doc_number']}', subtitle: '${fmtDate(d['doc_date'])} · ${inr(d['amount_due'])} due'),
+            for (final d in docs) Option(toInt(d['id'])!, '${d['doc_number']}', subtitle: '${dmy(d['doc_date'])} · ${inr(d['amount_due'])} due'),
           ],
           onChanged: (o) => setS(() => docId = o?.value),
         ),
@@ -1205,41 +1252,42 @@ class _WriteOffsState extends State<_WriteOffs> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      floatingActionButton: finCanFeature('payments', 'write_offs', 'create') ? CreateFab(label: 'Write off a bill', onPressed: _new) : null,
-      body: ApiListView(
+    final canCancel = finCanFeature('payments', 'write_offs', 'cancel');
+    return finListWithBar(
+      actions: [
+        if (finCanFeature('payments', 'write_offs', 'create')) HeaderButton('+ Write off a bill', onPressed: _new),
+      ],
+      child: ApiListView(
         key: _list,
         load: (p, s) async => ApiPage(asRows(await Api.get('/accounts/payments/write-offs'))),
         emptyText: 'No write-offs yet.',
-        itemBuilder: (ctx, w, reload) => RecordCard(
-          code: '${w['target_number']}',
-          title: txt(w['reason_label']),
-          subtitle: '${w['gl_account_code']} — ${w['gl_account_name']}',
-          status: null,
-          trailing: Padding(
-              padding: const EdgeInsets.only(left: 8),
-              child: FinStatusPill(w['status'], labels: _woStatusLabels, colors: _woStatusHex)),
-          meta: [
-            ('Date', fmtDate(w['adjustment_date'])),
-            ('Amount', inr(w['amount'])),
-            if ((w['remarks'] ?? '').toString().isNotEmpty) ('Remarks', '${w['remarks']}'),
-          ],
-          onTap: w['status'] == 'posted' && finCanFeature('payments', 'write_offs', 'cancel')
-              ? () async {
-                  final why = await promptDialog(ctx,
-                      title: 'Cancel this write-off?',
-                      message: '${inr(w['amount'])} on ${w['target_number']}',
-                      label: 'Reason for cancelling',
-                      confirmLabel: 'Cancel write-off');
-                  if (why == null || !ctx.mounted) return;
-                  if (await runAction(ctx, () => Api.post('/accounts/payments/write-offs/${w['id']}/cancel', data: {'reason': why}),
-                      success: 'Write-off cancelled.')) {
-                    reload();
-                  }
-                }
-              : null,
-        ),
+        // Portal: Date, Bill, Reason, Ledger, Amount (₹), Remarks, Status, Cancel.
+        columns: [
+          WebColumn<Json>('Date', cell: (w) => dmy(w['adjustment_date']), width: 110),
+          WebColumn<Json>('Bill', cell: (w) => w['target_number'], width: 140, link: true),
+          WebColumn<Json>('Reason', cell: (w) => w['reason_label'], minWidth: 160),
+          WebColumn<Json>('Ledger', cell: (w) => '${w['gl_account_code']} — ${w['gl_account_name']}', minWidth: 180),
+          WebColumn<Json>('Amount (₹)', cell: (w) => amt(w['amount']), numeric: true, width: 120),
+          WebColumn<Json>('Remarks', cell: (w) => w['remarks'], minWidth: 140),
+          WebColumn<Json>('Status', cell: (w) => FinStatusPill(w['status'], labels: _woStatusLabels, colors: _woStatusHex), width: 110),
+          if (canCancel)
+            WebColumn<Json>('',
+                cell: (w) => w['status'] == 'posted'
+                    ? WebButton('Cancel', small: true, kind: WebButtonKind.danger, onPressed: () async {
+                        final why = await promptDialog(context,
+                            title: 'Cancel this write-off?',
+                            message: '${inr(w['amount'])} on ${w['target_number']}',
+                            label: 'Reason for cancelling',
+                            confirmLabel: 'Cancel write-off');
+                        if (why == null || !context.mounted) return;
+                        if (await runAction(context, () => Api.post('/accounts/payments/write-offs/${w['id']}/cancel', data: {'reason': why}),
+                            success: 'Write-off cancelled.')) {
+                          _list.currentState?.reload();
+                        }
+                      })
+                    : const SizedBox.shrink(),
+                width: 100),
+        ],
       ),
     );
   }
@@ -1273,7 +1321,7 @@ class _RunsState extends State<_Runs> {
     try {
       banks = asRows(await Api.get('/accounts/bank-accounts', query: {'status': 'active'})).where((b) => b['account_kind'] != 'cash').toList();
     } catch (e) {
-      if (mounted) showSnack(context, 'Could not load bank accounts or vendors. ${ApiClient.describe(e)}', error: true);
+      if (mounted) showMessage(context, 'Could not load the bank accounts', ApiClient.describe(e), danger: true);
       return;
     }
     DateTime payBy = DateTime.now().add(const Duration(days: 7));
@@ -1349,44 +1397,50 @@ class _RunsState extends State<_Runs> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      floatingActionButton: finCan('payment_runs', 'create') ? CreateFab(label: 'New payment run', onPressed: _new) : null,
-      body: ApiListView(
+    return finListWithBar(
+      actions: [
+        if (finCan('payment_runs', 'create')) HeaderButton('+ New payment run', onPressed: _new),
+      ],
+      child: ApiListView(
         key: _list,
         load: (p, s) async => ApiPage(asRows(await Api.get('/accounts/payment-proposals', query: {'status': _status}))),
         header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           const InfoBanner(
-              'Pick the vendor bills due by a date, get the run approved (Finance approver, then a Partner) and pay them in one go — one voucher per vendor plus a bank upload file.'),
-          padded(AppSelect<String>(
-            label: 'Status',
-            value: _status,
-            options: [for (final e in _runStatusLabels.entries) Option(e.key, e.value)],
-            onChanged: (o) => setState(() {
-              _status = o?.value;
-              _list.currentState?.reload();
-            }),
-          )),
+              'Pick the vendor bills due by a date, get the run approved (Finance approver, then a Director) and pay them in one go — one voucher per vendor plus a bank upload file.'),
+          // Status chips filter the list (select again to clear) — no separate dropdown.
+          ChipRow([
+            for (final e in _runStatusLabels.entries)
+              CountChip(e.value, null,
+                  selected: _status == e.key,
+                  color: _runStatusHex[e.key],
+                  onTap: () => setState(() {
+                        _status = _status == e.key ? null : e.key;
+                        _list.currentState?.reload();
+                      })),
+          ]),
         ]),
         emptyText: 'No payment runs yet.',
-        itemBuilder: (ctx, r, reload) => RecordCard(
-          code: '${r['proposal_number']}',
-          title: '${r['bank_account_label'] ?? ''} · ${'${r['payment_mode'] ?? ''}'.toUpperCase()}',
-          trailing: Padding(
-              padding: const EdgeInsets.only(left: 8),
-              child: FinStatusPill(r['status'], labels: _runStatusLabels, colors: _runStatusHex)),
-          meta: [
-            ('Run date', fmtDate(r['run_date'])),
-            ('Due by', fmtDate(r['pay_by_date'])),
-            ('Vendors', txt(r['vendor_count'])),
-            ('To pay', inr(r['total_amount'])),
-            if (r['status'] == 'submitted' && r['approval_stage'] != null) ('Stage', '${r['approval_stage']}'),
-          ],
-          onTap: () async {
-            await Navigator.of(ctx).push(MaterialPageRoute(builder: (_) => _RunScreen(id: toInt(r['id'])!)));
-            reload();
-          },
-        ),
+        // Portal: Run no., Run date, Due by, Bank / mode, Vendors, To pay (₹), Status.
+        columns: [
+          WebColumn<Json>('Run no.', cell: (r) => r['proposal_number'], width: 140, link: true, sortKey: 'proposal_number'),
+          WebColumn<Json>('Run date', cell: (r) => dmy(r['run_date']), width: 110),
+          WebColumn<Json>('Due by', cell: (r) => dmy(r['pay_by_date']), width: 110),
+          WebColumn<Json>('Bank / mode',
+              cell: (r) => '${r['bank_account_label'] ?? ''} · ${'${r['payment_mode'] ?? ''}'.toUpperCase()}', minWidth: 180, flex: 2),
+          WebColumn<Json>('Vendors', cell: (r) => r['vendor_count'], numeric: true, width: 90),
+          WebColumn<Json>('To pay (₹)', cell: (r) => amt(r['total_amount']), numeric: true, width: 130),
+          WebColumn<Json>('Status',
+              cell: (r) => Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                    FinStatusPill(r['status'], labels: _runStatusLabels, colors: _runStatusHex),
+                    if (r['status'] == 'submitted' && r['approval_stage'] != null)
+                      Text('${r['approval_stage']}', style: const TextStyle(fontSize: 11, color: Brand.muted)),
+                  ]),
+              width: 190),
+        ],
+        onRowTap: (r, reload) async {
+          await Navigator.of(context).push(MaterialPageRoute(builder: (_) => _RunScreen(id: toInt(r['id'])!)));
+          reload();
+        },
       ),
     );
   }
@@ -1411,7 +1465,7 @@ class _RunScreenState extends State<_RunScreen> {
       showSnack(context, msg);
       setState(() => _tick++);
     } catch (e) {
-      if (mounted) showSnack(context, 'Could not ${what.toLowerCase()}. ${ApiClient.describe(e)}', error: true);
+      if (mounted) showMessage(context, 'Could not ${what.toLowerCase()}', ApiClient.describe(e), danger: true);
     }
   }
 
@@ -1467,12 +1521,12 @@ class _RunScreenState extends State<_RunScreen> {
         ];
         return SubPage(
           title: num,
-          bottom: actions.isEmpty ? null : ActionBar(actions),
-          body: ListView(padding: const EdgeInsets.only(top: 12, bottom: 24), children: [
+          actions: actions,
+          body: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
             DetailSection('Run', children: [
               Align(alignment: Alignment.centerLeft, child: FinStatusPill(r['status'], labels: _runStatusLabels, colors: _runStatusHex)),
-              FieldRow('Run date', fmtDate(r['run_date'])),
-              FieldRow('Due by', fmtDate(r['pay_by_date'])),
+              FieldRow('Run date', dmy(r['run_date'])),
+              FieldRow('Due by', dmy(r['pay_by_date'])),
               FieldRow('Bank / mode', '${r['bank_account_label']} · ${'${r['payment_mode'] ?? ''}'.toUpperCase()}'),
               AmountRow('To pay (${r['vendor_count']} vendor(s))', inr(r['total_amount']), bold: true),
               if (r['created_by_name'] != null) FieldRow('Built by', r['created_by_name']),
@@ -1484,66 +1538,86 @@ class _RunScreenState extends State<_RunScreen> {
             if (r['status'] == 'submitted' || r['approval_request_id'] != null)
               ApprovalPanel(entityType: 'accounts_payment_proposal', entityId: toInt(r['id'])!, onChanged: reload),
             SectionTitle('Bills (${lines.length})'),
-            for (final l in lines)
-              Opacity(
-                opacity: l['excluded'] == true ? 0.55 : 1,
-                child: RecordCard(
-                  code: '${l['invoice_number']}',
-                  title: txt(l['vendor_name']),
-                  subtitle: l['payment_number'] != null
-                      ? 'Paid — ${l['payment_number']}'
-                      : l['excluded'] == true
-                          ? 'Left out: ${l['exclusion_reason'] ?? ''}'
-                          : 'To pay',
-                  meta: [
-                    ('Due', fmtDate(l['due_date'])),
-                    ('Due amount', inr(l['amount_due'])),
-                    if (toD(l['credit_amount']) != 0) ('Notes/advances set off', inr(l['credit_amount'])),
-                    if (toD(l['discount_amount']) != 0) ('Discount', inr(l['discount_amount'])),
-                    ('Pay', inr(l['amount'])),
-                  ],
-                  trailing: canEdit
-                      ? PopupMenuButton<String>(
-                          onSelected: (v) async {
-                            if (v == 'amount') {
-                              final ctrl = TextEditingController(text: '${l['amount']}');
-                              final ok = await showFormSheet(context,
-                                  title: 'Change the amount',
-                                  builder: (c, s) => [AppTextField(label: 'Pay (₹)', controller: ctrl, keyboardType: AppTextField.number)],
-                                  onSave: () async {
-                                    final v = double.tryParse(ctrl.text);
-                                    if (v == null || v < 0) throw 'Enter the amount to pay — a number of zero or more.';
-                                    await Api.patch('/accounts/payment-proposals/${r['id']}/lines/${l['id']}', data: {'amount': v});
-                                  });
-                              if (ok) setState(() => _tick++);
-                            } else if (v == 'include') {
-                              _act(() => Api.patch('/accounts/payment-proposals/${r['id']}/lines/${l['id']}', data: {'excluded': false}),
-                                  'Include the bill');
-                            } else {
-                              final reason = await promptDialog(context,
-                                  title: 'Leave ${l['invoice_number']} out of the run?',
-                                  message: '${l['vendor_name']} · ${inr(l['amount'])}',
-                                  label: 'Reason',
-                                  confirmLabel: 'Leave out');
-                              if (reason != null) {
-                                _act(
-                                    () => Api.patch('/accounts/payment-proposals/${r['id']}/lines/${l['id']}',
-                                        data: {'excluded': true, 'exclusion_reason': reason}),
-                                    'Leave out the bill');
-                              }
-                            }
-                          },
-                          itemBuilder: (_) => [
-                            if (l['excluded'] != true) const PopupMenuItem(value: 'amount', child: Text('Change the amount')),
+            WebTable<Json>(
+              rows: lines,
+              emptyText: 'No bills in this run.',
+              rowEdge: (l) => l['excluded'] == true ? const Color(0xFF94A3B8) : null,
+              columns: [
+                WebColumn<Json>('Bill', cell: (l) => l['invoice_number'], width: 140, link: true),
+                WebColumn<Json>('Vendor', cell: (l) => l['vendor_name'], minWidth: 160),
+                // Where the line pays to (bank frozen at submit, masked) + the bank-change flags.
+                WebColumn<Json>('Pays to',
+                    cell: (l) {
+                      final to = (l['beneficiary_name'] ?? l['beneficiary_account_masked'] ?? l['beneficiary_ifsc']) == null
+                          ? 'No bank details saved'
+                          : '${l['beneficiary_name'] ?? '—'} · ${l['beneficiary_bank'] != null ? '${l['beneficiary_bank']} · ' : ''}'
+                              'a/c ${l['beneficiary_account_masked'] ?? '—'} · IFSC ${l['beneficiary_ifsc'] ?? '—'}';
+                      final flag = l['bank_change_pending'] == true
+                          ? 'Bank change waiting for approval — the run cannot be sent for approval until it is approved or withdrawn'
+                          : l['bank_changed_recently'] == true
+                              ? 'Bank changed recently${l['bank_details_changed_at'] != null ? ' (${dmy(l['bank_details_changed_at'])})' : ''} — confirm with the vendor before paying'
+                              : null;
+                      if (flag == null) return to;
+                      return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                        Text(to, style: const TextStyle(fontSize: 13)),
+                        Text(flag, style: const TextStyle(fontSize: 11.5, color: Color(0xFFB45309), fontWeight: FontWeight.w600)),
+                      ]);
+                    },
+                    minWidth: 240,
+                    flex: 2,
+                    maxLines: 4),
+                WebColumn<Json>('Due', cell: (l) => dmy(l['due_date']), width: 110),
+                WebColumn<Json>('Due amount (₹)', cell: (l) => amt(l['amount_due']), numeric: true, width: 130),
+                WebColumn<Json>('Set off (₹)', cell: (l) => amt(l['credit_amount'], blankZero: true), numeric: true, width: 110),
+                WebColumn<Json>('Discount (₹)', cell: (l) => amt(l['discount_amount'], blankZero: true), numeric: true, width: 110),
+                WebColumn<Json>('Pay (₹)', cell: (l) => amt(l['amount']), numeric: true, width: 120),
+                WebColumn<Json>('Status',
+                    cell: (l) => l['payment_number'] != null
+                        ? 'Paid — ${l['payment_number']}'
+                        : l['excluded'] == true
+                            ? 'Left out: ${l['exclusion_reason'] ?? ''}'
+                            : 'To pay',
+                    minWidth: 140,
+                    maxLines: 3),
+                if (canEdit)
+                  WebColumn<Json>('',
+                      cell: (l) => Wrap(spacing: 6, runSpacing: 4, children: [
+                            if (l['excluded'] != true)
+                              WebButton('Change amount', small: true, onPressed: () async {
+                                final ctrl = TextEditingController(text: '${l['amount']}');
+                                final ok = await showFormSheet(context,
+                                    title: 'Change the amount',
+                                    builder: (c, s) => [AppTextField(label: 'Pay (₹)', controller: ctrl, keyboardType: AppTextField.number)],
+                                    onSave: () async {
+                                      final v = double.tryParse(ctrl.text);
+                                      if (v == null || v < 0) throw 'Enter the amount to pay — a number of zero or more.';
+                                      await Api.patch('/accounts/payment-proposals/${r['id']}/lines/${l['id']}', data: {'amount': v});
+                                    });
+                                if (ok) setState(() => _tick++);
+                              }),
                             if (l['excluded'] == true)
-                              const PopupMenuItem(value: 'include', child: Text('Include'))
+                              WebButton('Include', small: true, onPressed: () {
+                                _act(() => Api.patch('/accounts/payment-proposals/${r['id']}/lines/${l['id']}', data: {'excluded': false}),
+                                    'Include the bill');
+                              })
                             else
-                              const PopupMenuItem(value: 'exclude', child: Text('Leave out')),
-                          ],
-                        )
-                      : null,
-                ),
-              ),
+                              WebButton('Leave out', small: true, kind: WebButtonKind.danger, onPressed: () async {
+                                final reason = await promptDialog(context,
+                                    title: 'Leave ${l['invoice_number']} out of the run?',
+                                    message: '${l['vendor_name']} · ${inr(l['amount'])}',
+                                    label: 'Reason',
+                                    confirmLabel: 'Leave out');
+                                if (reason != null) {
+                                  _act(
+                                      () => Api.patch('/accounts/payment-proposals/${r['id']}/lines/${l['id']}',
+                                          data: {'excluded': true, 'exclusion_reason': reason}),
+                                      'Leave out the bill');
+                                }
+                              }),
+                          ]),
+                      width: 230),
+              ],
+            ),
           ]),
         );
       },

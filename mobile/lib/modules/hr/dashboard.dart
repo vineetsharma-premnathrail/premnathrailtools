@@ -66,10 +66,9 @@ class _HrDashboardPageState extends State<HrDashboardPage> {
           final a = mapOf(d['approvals']);
           int t(String k) => toNum(mapOf(a[k])['total']).toInt();
           int h(String k) => toNum(mapOf(a[k])['awaiting_hr']).toInt();
-          final pending = t('leave') + t('regularization') + t('travel') + t('expense');
-          final awaitingHr = h('leave') + h('regularization') + h('travel') + h('expense');
+          final pending = t('leave') + t('regularization') + t('travel');
+          final awaitingHr = h('leave') + h('regularization') + h('travel');
           final att = mapOf(d['attendance_today']);
-          final docs = mapOf(d['documents']);
           final prob = mapOf(d['probation']);
           final head = mapOf(d['headcount']);
           final lc = mapOf(d['lifecycle']);
@@ -77,7 +76,7 @@ class _HrDashboardPageState extends State<HrDashboardPage> {
           final vis = mapOf(d['visitors']);
           final onLeave = rowsOf(d['on_leave_today']);
           final amber = hexColor('#B45309');
-          return ListView(padding: const EdgeInsets.only(bottom: 88), children: [
+          return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
             PageHeader('HR Dashboard',
                 subtitle: 'As of ${fmtDate(d['today'])} (IST). Headcount, joiners and leavers, leave and attendance today, pending approvals.',
                 actions: [IconButton(tooltip: 'Refresh', icon: const Icon(Icons.refresh_rounded), onPressed: reload)]),
@@ -89,9 +88,6 @@ class _HrDashboardPageState extends State<HrDashboardPage> {
               StatTile(label: 'Attendance today', value: '${numTxt(att['present'])}/${numTxt(att['headcount'])}',
                   sub: '${numTxt(att['absent'])} absent · ${numTxt(att['not_marked'])} not marked',
                   color: toNum(att['not_marked']) > 0 ? amber : null, onTap: () => widget.goTo('Attendance')),
-              StatTile(label: 'Documents expiring', value: numTxt(docs['expiring_count']),
-                  sub: toNum(docs['expired_count']) > 0 ? '${numTxt(docs['expired_count'])} already expired' : 'Next 30 days',
-                  color: toNum(docs['expiring_count']) + toNum(docs['expired_count']) > 0 ? amber : null),
               StatTile(label: 'Probation ending', value: numTxt(prob['count']),
                   sub: toNum(prob['overdue_count']) > 0 ? '${numTxt(prob['overdue_count'])} past end date' : 'Next 30 days',
                   color: toNum(prob['overdue_count']) > 0 ? Brand.danger : (toNum(prob['count']) > 0 ? amber : null)),
@@ -109,11 +105,9 @@ class _HrDashboardPageState extends State<HrDashboardPage> {
                 StatTile(label: 'Open lifecycle tasks', value: numTxt(lc['total_open']), sub: '${numTxt(a['checklist_items_pending'])} checklist tasks open', onTap: () => widget.goTo('Lifecycle')),
                 StatTile(label: 'Assets issued', value: numTxt(assets['issued']), sub: '${numTxt(assets['in_stock'])} in stock · ${numTxt(assets['under_repair'])} in repair', onTap: () => widget.goTo('Assets')),
                 StatTile(label: 'Visitors inside', value: numTxt(vis['inside_now']), sub: '${numTxt(vis['expected_today'])} more expected today', onTap: () => widget.goTo('Visitors')),
-                StatTile(label: 'Claims to pay', value: numTxt(a['claims_to_pay']),
-                    sub: toNum(a['claims_to_pay']) > 0 ? fmtMoney(a['claims_to_pay_amount']) : 'Approved, not yet paid', onTap: () => widget.goTo('Travel & Claims')),
               ]),
             DetailSection('Pending approvals', action: LinkAction('Open Approvals →', () => widget.goTo('Approvals')), children: [
-              for (final x in const [('Leave', 'leave'), ('Attendance corrections', 'regularization'), ('Travel requests', 'travel'), ('Expense claims', 'expense')])
+              for (final x in const [('Leave', 'leave'), ('Attendance corrections', 'regularization'), ('Travel requests', 'travel')])
                 FieldRow(x.$1, '${t(x.$2)} pending · ${h(x.$2)} with no manager (HR decides)'),
             ]),
             DetailSection('On leave today', children: [
@@ -122,7 +116,7 @@ class _HrDashboardPageState extends State<HrDashboardPage> {
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   dense: true,
-                  title: Text('${l['name']}${l['half_day'] == true ? ' (half day)' : ''}'),
+                  title: Text('${personLabel(l['name'], l['employee_code'])}${l['half_day'] == true ? ' (half day)' : ''}'),
                   subtitle: Text('${l['leave_type']} · ${fmtDate(l['from_date'])} – ${fmtDate(l['to_date'])}'),
                   onTap: () => openScreen(context, EmployeeDetailScreen(userId: asInt(l['user_id']))),
                 ),
@@ -147,9 +141,9 @@ class _HrDashboardPageState extends State<HrDashboardPage> {
             DetailSection('Joiners and exits this month', children: [
               if (rowsOf(d['joiners_this_month']).isEmpty && rowsOf(d['exits_this_month']).isEmpty) const HintText('No joiners or exits dated this month.'),
               for (final p in rowsOf(d['joiners_this_month']))
-                FieldRow(str(p['name']), '${p['pending'] == true ? 'Joining (pending)' : 'Joined'} · ${fmtDate(p['date'])}${str(p['department']).isEmpty ? '' : ' · ${p['department']}'}'),
+                FieldRow(personLabel(p['name'], p['employee_code']), '${p['pending'] == true ? 'Joining (pending)' : 'Joined'} · ${fmtDate(p['date'])}${str(p['department']).isEmpty ? '' : ' · ${p['department']}'}'),
               for (final p in rowsOf(d['exits_this_month']))
-                FieldRow(str(p['name']), '${p['status'] == 'scheduled' ? 'Exit scheduled' : 'Exited'} · ${fmtDate(p['date'])}${str(p['department']).isEmpty ? '' : ' · ${p['department']}'}'),
+                FieldRow(personLabel(p['name'], p['employee_code']), '${p['status'] == 'scheduled' ? 'Exit scheduled' : 'Exited'} · ${fmtDate(p['date'])}${str(p['department']).isEmpty ? '' : ' · ${p['department']}'}'),
             ]),
             DetailSection('Headcount by status', children: [
               Wrap(spacing: 6, runSpacing: 6, children: [
@@ -160,15 +154,9 @@ class _HrDashboardPageState extends State<HrDashboardPage> {
             DetailSection('Headcount by plant', children: [_bars(rowsOf(head['by_branch']), max: 6)]),
             DetailSection('Probation ending (30 days)', children: [
               if (rowsOf(prob['items']).isEmpty) const HintText('No probation periods end in the next 30 days.'),
-              for (final p in rowsOf(prob['items'])) FieldRow(str(p['name']), '${fmtDate(p['probation_end_date'])} (${_daysLabel(p['days_left'])})'),
+              for (final p in rowsOf(prob['items'])) FieldRow(personLabel(p['name'], p['employee_code']), '${fmtDate(p['probation_end_date'])} (${_daysLabel(p['days_left'])})'),
               if (toNum(prob['overdue_count']) > 0)
                 const HintText('Overdue ones are still on probation after their end date. Record a Confirmation under Lifecycle, or extend the end date on the profile.'),
-            ]),
-            DetailSection('Documents expiring (30 days)', children: [
-              if (rowsOf(docs['items']).isEmpty) const HintText('No employee documents expire in the next 30 days.'),
-              for (final x in rowsOf(docs['items'])) FieldRow(str(x['name']), '${x['document_type']} — ${x['document_name']} · ${fmtDate(x['expiry_date'])} (${_daysLabel(x['days_left'])})'),
-              if (toNum(docs['expired_count']) > 0)
-                Text("${numTxt(docs['expired_count'])} document(s) already expired. Open the employee's Documents tab to upload the renewed copy.", style: const TextStyle(color: Brand.danger, fontSize: 12.5)),
             ]),
             DetailSection('Visitors inside now', action: LinkAction('Visitors →', () => widget.goTo('Visitors')), children: [
               if (rowsOf(vis['inside']).isEmpty) const HintText('No visitors are checked in right now.'),

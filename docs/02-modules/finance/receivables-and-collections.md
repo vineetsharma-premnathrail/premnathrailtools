@@ -6,9 +6,9 @@ status: Draft
 version: 1.0
 owner: Vineet Sharma (Project Lead)
 audience: Finance users, collectors, approvers, store dispatch users, administrators, developers
-last_verified: 2026-11-28
+last_verified: 2026-12-07
 review_cycle: Monthly
-source_commit: ff742397 plus uncommitted working-tree changes
+source_commit: 3cdd5ead plus uncommitted working-tree changes
 sources: backend/app/modules/accounts/routes/receivables.py, backend/app/modules/accounts/routes/outstanding.py, backend/app/modules/accounts/routes/party_notes.py, backend/app/modules/accounts/receivables_access.py, backend/app/modules/accounts/services/collections.py, backend/app/modules/accounts/services/credit.py, backend/app/modules/accounts/services/disputes.py, backend/app/modules/accounts/services/outstanding.py, backend/app/modules/accounts/services/notes.py, backend/app/modules/accounts/models/collections.py, backend/app/modules/accounts/models/party_note.py, backend/app/modules/accounts/schemas/receivables.py, backend/app/modules/accounts/settings.py, backend/app/core/events/accounts_b.py, backend/app/core/events/direct_supply_finance.py, backend/app/main.py, backend/app/modules/store/routes/material_issues.py, frontend/src/app/dashboard/finance/outstanding/, frontend/src/app/dashboard/finance/sales/page.tsx, frontend/src/components/finance/OutstandingSubNav.tsx, frontend/src/components/finance/CreditReleaseDialog.tsx, frontend/src/components/finance/DunningLetterDoc.tsx
 ---
 
@@ -60,7 +60,7 @@ Title "Collections & Dunning", subtitle "Overdue customers ranked by priority (a
 
 ### 2.3 Credit Management
 
-Title "Credit Management" with the subtitle "Credit exposure = open invoices + delivered-not-billed + open order value − unapplied receipts, against the CRM credit limit. Over the limit, or an invoice overdue beyond its credit days, puts SO confirmation and dispatch on hold." A banner says a hold is lifted only by a credit release approved by a Finance approver (and a Partner for a large excess), that disputed amounts never count as overdue, and that dispatch follows Finance › Settings › Credit check at dispatch (`frontend/src/app/dashboard/finance/outstanding/credit/page.tsx:57`, `frontend/src/app/dashboard/finance/outstanding/credit/page.tsx:58`, `frontend/src/app/dashboard/finance/outstanding/credit/page.tsx:60`, `frontend/src/app/dashboard/finance/outstanding/credit/page.tsx:61`, `frontend/src/app/dashboard/finance/outstanding/credit/page.tsx:62`).
+Title "Credit Management" with the subtitle "Credit exposure = open invoices + delivered-not-billed + open order value − unapplied receipts, against the CRM credit limit. Over the limit, or an invoice overdue beyond its credit days, puts SO confirmation and dispatch on hold." A banner says a hold is lifted only by a credit release approved by a Finance approver ("Approvals inbox; a Director too for a large excess"), that disputed amounts never count as overdue, and that dispatch follows Finance › Settings › Credit check at dispatch (`frontend/src/app/dashboard/finance/outstanding/credit/page.tsx:57`, `frontend/src/app/dashboard/finance/outstanding/credit/page.tsx:58`, `frontend/src/app/dashboard/finance/outstanding/credit/page.tsx:60`, `frontend/src/app/dashboard/finance/outstanding/credit/page.tsx:61`, `frontend/src/app/dashboard/finance/outstanding/credit/page.tsx:62`).
 
 - Cards: Customers on hold (toggle), Releases waiting (toggle), Total exposure (`frontend/src/app/dashboard/finance/outstanding/credit/page.tsx:67`, `frontend/src/app/dashboard/finance/outstanding/credit/page.tsx:68`, `frontend/src/app/dashboard/finance/outstanding/credit/page.tsx:69`).
 - Table: Customer, Limit (₹), Open invoices (₹), Delivered, not billed (₹), Open orders (₹), Unapplied (₹), Exposure (₹), Available (₹), Overdue (₹), Status ("On hold" or "Within credit"), with "Request release" on a held customer (`frontend/src/app/dashboard/finance/outstanding/credit/page.tsx:75`, `frontend/src/app/dashboard/finance/outstanding/credit/page.tsx:77`, `frontend/src/app/dashboard/finance/outstanding/credit/page.tsx:97`, `frontend/src/app/dashboard/finance/outstanding/credit/page.tsx:100`). Empty text: "No customer has a credit limit, open invoices or open orders." (`frontend/src/app/dashboard/finance/outstanding/credit/page.tsx:82`).
@@ -234,7 +234,7 @@ The Word document is registered as a managed document of type `accounts_dunning_
 
 ### 5.6 Daily reminders
 
-The job `accounts_collection_reminders` runs every day at 08:45 in the scheduler's Asia/Kolkata time zone (`backend/app/main.py:912`, `backend/app/main.py:1034`, `backend/app/main.py:1037`, `backend/app/main.py:1038`). It settles promises, then:
+The job `accounts_collection_reminders` runs every day at 08:45 in the scheduler's Asia/Kolkata time zone (`backend/app/main.py:927`, `backend/app/main.py:1055`, `backend/app/main.py:1058`, `backend/app/main.py:1059`). It settles promises, then:
 
 - for each promise that this run turned `broken`, notifies the person who logged the note (bell and Teams, type `collections_promise_broken`): "Promise to pay broken — <customer>" with "₹<promised> was promised by <date>; ₹<received> received. Follow up in Finance › Outstanding › Collections."; and fires the role event `promise_broken` to subscribed roles, skipping that person (`backend/app/modules/accounts/services/collections.py:371`, `backend/app/modules/accounts/services/collections.py:379`, `backend/app/modules/accounts/services/collections.py:381`, `backend/app/modules/accounts/services/collections.py:384`, `backend/app/modules/accounts/services/collections.py:387`, `backend/app/modules/accounts/services/collections.py:392`, `backend/app/modules/accounts/services/collections.py:396`);
 - for each note whose follow-up date is today and that has not been reminded, marks it reminded and notifies its creator (bell and Teams, type `collections_follow_up`): "Collection follow-up today — <customer>" with "Your note of <date>: <first 160 characters of the remarks>" (`backend/app/modules/accounts/services/collections.py:397`, `backend/app/modules/accounts/services/collections.py:401`, `backend/app/modules/accounts/services/collections.py:404`, `backend/app/modules/accounts/services/collections.py:406`).
@@ -309,7 +309,7 @@ The engine type `accounts.credit_release` ("Credit block release") has two defau
 | Stage | Rule | Source |
 |---|---|---|
 | "Finance approver" | Any one holder of `accounts:credit_management:approve` | `backend/app/modules/accounts/receivables_access.py:75` |
-| "Partner (large excess)" | A Partner, only when `excess_amount` is above 2,500,000 (`PARTNER_THRESHOLD`) | `backend/app/modules/accounts/receivables_access.py:27`, `backend/app/modules/accounts/receivables_access.py:76`, `backend/app/modules/accounts/receivables_access.py:77` |
+| "Director (large excess)" | A Director (the rule and flag keep their old names `partner` and `is_partner`), only when `excess_amount` is above 2,500,000 (`PARTNER_THRESHOLD`) | `backend/app/modules/accounts/receivables_access.py:27`, `backend/app/modules/accounts/receivables_access.py:76`, `backend/app/modules/accounts/receivables_access.py:77` |
 
 Self approval is not allowed, a comment is required on approval, and a permission grant is required (`backend/app/modules/accounts/receivables_access.py:79`, `backend/app/modules/accounts/receivables_access.py:80`). The decision callback records the decision (`decide_release`), writes the audit entry "<actor> <outcome> credit release <number>: <comment>", tells the requester ("Released until <date> — the order / dispatch can go ahead now." or "Not released: <comment or 'no reason given'>.") by the direct notification `credit_release_decision`, and fires the role event `credit_release_decided` (`backend/app/modules/accounts/receivables_access.py:37`, `backend/app/modules/accounts/receivables_access.py:45`, `backend/app/modules/accounts/receivables_access.py:46`, `backend/app/modules/accounts/receivables_access.py:50`, `backend/app/modules/accounts/receivables_access.py:52`, `backend/app/modules/accounts/receivables_access.py:56`). A release is valid for `credit_release_validity_days` (default 7, 1 to 90) (`backend/app/modules/accounts/settings.py:36`).
 
@@ -410,7 +410,7 @@ A rejected credit note is cancelled with the reason "Rejected by <name>: <reason
 
 ## 9. Routes
 
-All routes are under `/api/v1` (`backend/app/main.py:696`, `backend/app/main.py:824`, `backend/app/main.py:826`). The generated list is in [Finance API](../../03-reference/api/accounts.md).
+All routes are under `/api/v1` (`backend/app/main.py:706`, `backend/app/main.py:836`). The generated list is in [Finance API](../../03-reference/api/accounts.md).
 
 ### 9.1 Outstanding routes (`/accounts/outstanding`)
 
@@ -494,7 +494,7 @@ If the order is outside their Store plants the answer is 403 "This sales order b
 
 | Document | Approval type | Approver | Source |
 |---|---|---|---|
-| Credit release | `accounts.credit_release`: "Finance approver" then, above an excess of 2,500,000, "Partner (large excess)" | Holders of Credit Management > Approve; a Partner | `backend/app/modules/accounts/receivables_access.py:24`, `backend/app/modules/accounts/receivables_access.py:74` |
+| Credit release | `accounts.credit_release`: "Finance approver" then, above an excess of 2,500,000, "Director (large excess)" | Holders of Credit Management > Approve; a Director | `backend/app/modules/accounts/receivables_access.py:24`, `backend/app/modules/accounts/receivables_access.py:74` |
 | Credit note | `accounts.credit_note`: "Credit note approver" | Holders of Credit Notes > Approve | `backend/app/modules/accounts/access.py:535`, `backend/app/modules/accounts/access.py:538` |
 | Dispute resolution, collection notes, reminder letters | No approval | Write-off above the tolerance needs a Payments & Receipts approval right at the click | `backend/app/modules/accounts/services/disputes.py:172` |
 
@@ -516,10 +516,10 @@ If the order is outside their Store plants the answer is 403 "This sales order b
 | Role event `dispute_raised` "Customer dispute raised" | Roles subscribed, holding Disputes > View | Bell | `backend/app/core/events/accounts_b.py:57` |
 | Role event `dispute_resolved` "Customer dispute resolved" | Same | Bell | `backend/app/core/events/accounts_b.py:62` |
 | Role event `promise_broken` "Customer promise to pay broken" | Roles subscribed, holding Collections > View | Bell | `backend/app/core/events/accounts_b.py:84` |
-| Direct `accounts_dispute_assigned` "Dispute assigned to you" | The dispute owner | Bell, Teams | `backend/app/core/events/direct_supply_finance.py:175` |
-| Direct `collections_promise_broken` | The collector who logged the promise | Bell, Teams | `backend/app/core/events/direct_supply_finance.py:179` |
-| Direct `collections_follow_up` | The collector who logged the note | Bell, Teams | `backend/app/core/events/direct_supply_finance.py:184` |
-| Direct `credit_release_decision` "Your credit release was decided" | The requester | Bell | `backend/app/core/events/direct_supply_finance.py:192` |
+| Direct `accounts_dispute_assigned` "Dispute assigned to you" | The dispute owner | Bell, Teams | `backend/app/core/events/direct_supply_finance.py:206` |
+| Direct `collections_promise_broken` | The collector who logged the promise | Bell, Teams | `backend/app/core/events/direct_supply_finance.py:210` |
+| Direct `collections_follow_up` | The collector who logged the note | Bell, Teams | `backend/app/core/events/direct_supply_finance.py:215` |
+| Direct `credit_release_decision` "Your credit release was decided" | The requester | Bell | `backend/app/core/events/direct_supply_finance.py:223` |
 
 Events fired in a job go out on bell and Teams only, never by email (`backend/app/core/events/accounts_b.py:8`). The full list for the module is in [finance-settings-and-access.md](finance-settings-and-access.md) and the [notification events](../../03-reference/notification-events.md) reference.
 
@@ -538,7 +538,7 @@ Finance › Settings groups used here (defaults in code):
 | `dunning_min_amount` | "Minimum overdue to remind (₹)" | 1000 | 0 and above | Dunning | `backend/app/modules/accounts/settings.py:43`, `backend/app/modules/accounts/services/collections.py:241` |
 | `small_difference_tolerance` | "Small-difference tolerance (₹)" | 10 | 0 to 1000 | Dispute write-off | `backend/app/modules/accounts/settings.py:23`, `backend/app/modules/accounts/services/disputes.py:170` |
 
-The settings group labels are "Credit management" and "Collections & dunning" (`backend/app/modules/accounts/settings.py:12`, `backend/app/modules/accounts/settings.py:13`). The Partner threshold of the credit release (2,500,000) is a constant in code, not a setting (`backend/app/modules/accounts/receivables_access.py:27`). All settings, their editing and audit are in [finance-settings-and-access.md](finance-settings-and-access.md).
+The settings group labels are "Credit management" and "Collections & dunning" (`backend/app/modules/accounts/settings.py:12`, `backend/app/modules/accounts/settings.py:13`). The Director threshold of the credit release (2,500,000) is a constant in code, not a setting (`backend/app/modules/accounts/receivables_access.py:27`). All settings, their editing and audit are in [finance-settings-and-access.md](finance-settings-and-access.md).
 
 ## 15. Links to other modules
 
@@ -590,7 +590,7 @@ The settings group labels are "Credit management" and "Collections & dunning" (`
 
 ## Open questions
 
-- Which roles in production hold Credit Management > Approve, and is a Partner flagged for the large-excess stage? Only the code defaults were read (`backend/app/modules/accounts/receivables_access.py:75`, `backend/app/modules/accounts/receivables_access.py:76`).
+- Which roles in production hold Credit Management > Approve, and is a Director flagged for the large-excess stage? Only the code defaults were read (`backend/app/modules/accounts/receivables_access.py:75`, `backend/app/modules/accounts/receivables_access.py:76`).
 - Are the live values of `credit_check_at_dispatch`, the dunning day counts and the minimum amount the code defaults? The settings table was not read.
 - Are reminder letters sent to customers by hand after the run, and is the cancel feature used when a letter is not sent? The code has no sending step.
 - Should the credit check also apply when a sales order is confirmed? Sales Orders are retired in code, so the checkpoint has no caller.

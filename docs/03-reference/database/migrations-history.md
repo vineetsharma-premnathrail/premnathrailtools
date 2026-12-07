@@ -1,12 +1,14 @@
 # Migration history
 
-> **GENERATED FILE. Do not edit by hand.** Source: `backend/alembic/versions`. Generated on 2026-11-28 from commit ff742397 plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: `backend/alembic/versions`. Generated on 2026-12-07 from commit 3cdd5ead plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
-**351 migrations.** Heads found: **1** (b6d8f0a2c4e7). The release rule is exactly one head and a linear chain.
+**372 migrations.** Heads found: **1** (b3e9d1f7a5c2). The release rule is exactly one head and a linear chain.
 
 | Created | Revision | Previous | Description | File |
 |---|---|---|---|---|
+|  | `03d6fe4998ba` | `d8a4f6b2c0e7` | HR employee profile: PF / ESIC applicable flags (owner, 2026-12-04). | `03d6fe4998ba_hr_pf_esic_applicable.py` |
+|  | `293359aef091` | `adb76064413c` | Employee documents - previous employment (owner, 2026-12-04) | `293359aef091_user_documents_previous_employment.py` |
 |  | `31f14474d1f5` | `cb6d3cd292f9` | EAM wave 2: measuring points + measuring documents (IK01/IK11), counter- | `31f14474d1f5_eam_counters_permits_visits_sla.py` |
 |  | `4815a1529592` | `8259348ce2e6` | FI treasury: electronic bank statement (FF67/FEBAN), cash position | `4815a1529592_fi_treasury_bank_statements_cash_position_guarantees.py` |
 |  | `574fa59bee73` | `9f550ec8b661` | MM purchasing (2026-10-14): ME21N PO split by vendor (line PR link, | `574fa59bee73_mm_po_split_amendments_quotations_info_records.py` |
@@ -30,7 +32,9 @@
 |  | `a4c9e1d7b2f6` | `f3b8d6c1a9e4` | Sales order number typed on a Project Management project. | `a4c9e1d7b2f6_pm_project_sales_order_ref.py` |
 |  | `a4e7c1b9d306` | `b8d2f6a1c3e5` | Roles: UI visibility rules (roles.visibility_rules) — which sections, | `a4e7c1b9d306_role_visibility_rules.py` |
 |  | `a6c2e8f4b1d7` | `f3b7d1a9c5e2` | Procurement: emailed RFQs — vendors invited by email with a quote-by date, | `a6c2e8f4b1d7_rfq_vendor_email_invites.py` |
+|  | `a7c2e4f6b8d1` | `f2b4d6f8a0c3` | HR employee record: Father's name (owner, 2026-12-03) | `a7c2e4f6b8d1_hr_profile_father_name.py` |
 |  | `a7c3e91f2b40` | `9e4b2c7a1d38` | App lock: app password on users (hash, lockout, emailed temporary | `a7c3e91f2b40_app_password_lock.py` |
+|  | `a7c9e1b3d5f2` | `f3c5e7a9b1d4` | Partner signatures: one signature image per Partner, stamped on the documents they approve (first: the Tally P | `a7c9e1b3d5f2_partner_signatures.py` |
 |  | `a7c9e1f3b5d8` | `41292e2c20ef` | Rental sales orders get their own hire terms (owner, 2026-10-28). | `a7c9e1f3b5d8_sales_order_rental_hire_terms.py` |
 |  | `a7c9e2f4b6d1` | `a1c5e8d3f7b2` | add PO approval roles and fields | `a7c9e2f4b6d1_add_po_approval_roles.py` |
 |  | `a7d3e9c1b5f2` | `f2c8a4d6b913` | One PEW number series for every project (2026-10-19). | `a7d3e9c1b5f2_pew_project_numbers.py` |
@@ -39,7 +43,10 @@
 |  | `a8f3c5e7b291` | `d7a3c9e1f548` | Purchase (P2P): Order Project links — PR header project, and the | `a8f3c5e7b291_p2p_order_project_links.py` |
 |  | `a9d3f5b7c1e2` | `c4e8b2a6d9f1` | Store Before-PO receipts: goods that arrive before their purchase order exists. | `a9d3f5b7c1e2_store_pre_po_receipts.py` |
 |  | `abc1fc700df1` | `ffa8e3c9cc68` | CO-PC / EC-PCA: CK11N product cost estimates (+ itemisation lines), CK24 | `abc1fc700df1_co_product_costing_profit_centers.py` |
+|  | `adb76064413c` | `e6a8c0d2f4b9` | HR biometric machines - ADMS push receiver, Phase 0 (owner, 2026-12-04) | `adb76064413c_hr_biometric_adms_receiver.py` |
 |  | `b2e6c4a8d1f7` | `a8d3f5b7c9e1` | CRM customer organization type: one name per type in both scopes. | `b2e6c4a8d1f7_crm_org_type_one_name.py` |
+|  | `b3e9d1f7a5c2` | `03d6fe4998ba` | HR biometric machines: approval + connection test columns (owner, 2026-12-04). | `b3e9d1f7a5c2_hr_biometric_connection_test.py` |
+|  | `b4d6f8a0c2e5` | `a7c9e1b3d5f2` | PO buyer-terms step, approval return reason, company stamp image | `b4d6f8a0c2e5_po_buyer_terms_return_reason_company_stamp.py` |
 |  | `b4d8e2f6a1c3` | `a6c2e8f4b1d7` | Procurement: purpose of a purchase requisition — customer order, machine | `b4d8e2f6a1c3_pr_purpose.py` |
 |  | `b4e1c7a9d2f6` | `a7d3e9c1b5f2` | Purchase Team is not a module (2026-10-19). | `b4e1c7a9d2f6_purchase_team_into_procurement.py` |
 |  | `b4e8d2f61c97` | `a7c3e91f2b40` | HR workforce master: worker type (office / factory / contract) on the | `b4e8d2f61c97_hr_worker_type_no_login_employees.py` |
@@ -57,20 +64,25 @@
 |  | `c2f7a1d9e4b3` | `b8d4f2a6c1e7` | Inquiries and tenders get their own document date. | `c2f7a1d9e4b3_crm_inquiry_tender_document_date.py` |
 |  | `c3b9e5a1f7d4` | `f1a7c3e9b5d2` | Before-PO receipt posts stock (owner, 2026-11-06): goods booked before their PO go | `c3b9e5a1f7d4_pre_po_receipt_posts_stock.py` |
 |  | `c3d9e7a1b452` | `b4e8d2f6a915` | Design / Electrical / Hydraulic: link engineering work to the Order Project | `c3d9e7a1b452_design_order_project_links.py` |
+|  | `c4e8a1d3f5b7` | `a7c2e4f6b8d1` | HR lifecycle events target HR employee records (2026-12-03) | `c4e8a1d3f5b7_hr_lifecycle_event_profile_id.py` |
+|  | `c4e8a2f6b1d3` | `f2a6c8e0d4b1` | HR phone (GPS) attendance + General shift (owner, 2026-12-04) | `c4e8a2f6b1d3_hr_geo_punch_locations.py` |
 |  | `c4e8a2f6b913` | `f1b6d3a8c472` | R&D projects: origin + source — why the project exists (customer | `c4e8a2f6b913_rnd_project_origin.py` |
 |  | `c4e8b2a6d9f1` | `f7c3a9e1d5b2` | Project numbers continue the old machine series: PEW-78, PEW-79 ... (2026-10-26). | `c4e8b2a6d9f1_pew_number_series_continues.py` |
 |  | `c4f1a7d9e2b3` | `b2e6c4a8d1f7` | R&D questions to BD (own table) and the reason on each requirement revision. | `c4f1a7d9e2b3_rnd_bd_queries_and_revision_reason.py` |
 |  | `c6d2e8a4f190` | `e3b9f2a6c814` | Project Plan: tasks lose the manual progress % and dependencies (depends on | `c6d2e8a4f190_pm_drop_task_progress_dependencies.py` |
+|  | `c6e8a0b2d4f7` | `b4d6f8a0c2e5` | Approval stage names: Partners are now called Directors, the old Director flag "Senior manager" | `c6e8a0b2d4f7_partner_stages_renamed_director.py` |
 |  | `c7e1a3f9d2b5` | `b4d8e2f6a1c3` | Procurement: cost centre on the purchase order — picked by Purchase, not on | `c7e1a3f9d2b5_po_cost_center.py` |
 |  | `c7e2a9d4b1f8` | `b5d1e8a2c7f6` | Item names on vendor bills (owner, 2026-11-13): vendor + "Name on invoice" -> Item Master item, learnt | `c7e2a9d4b1f8_store_item_vendor_names.py` |
 |  | `c7e3a9d1f2b4` | `a4e7c1b9d306` | R&D tasks on Project Management projects: rnd_project_tasks and rnd_documents | `c7e3a9d1f2b4_rnd_tasks_on_pm_projects.py` |
 |  | `c8d2f6a1e9b3` | `a3e7c1f9d4b6` | Sales orders link CRM documents of their source inquiry / tender (link only, no copy). | `c8d2f6a1e9b3_sales_order_crm_documents.py` |
+|  | `c8e2a4f6b9d1` | `b6d8f0a2c4e7` | Send to Accounts: the buyer's delivery time in days after the PO on each vendor hand-off (rfq_vendor_handoffs. | `c8e2a4f6b9d1_handoff_delivery_days.py` |
 |  | `c8f2a5d3e7b1` | `b4e1c7a9d2f6` | Product Management is not a module; it lives inside Sales (2026-10-19). | `c8f2a5d3e7b1_product_management_into_sales.py` |
 |  | `c9e1f3a5b7d8` | `b6c8d0e2f4a7` | Product technical specifications as one free-text field. | `c9e1f3a5b7d8_product_technical_specification_text.py` |
 |  | `c9e4a7d1f3b8` | `a3c8e1f5d7b4` | CRM Sales Library: nested folders, documents, versions, links, favourites; seeds the 7 root folders. | `c9e4a7d1f3b8_crm_sales_library.py` |
 |  | `c9e5a3b7d2f4` | `b8d4f2a6c1e9` | Per-user notification overrides (Role editor › Notifications › for one user). | `c9e5a3b7d2f4_user_notification_overrides.py` |
 |  | `cb6d3cd292f9` | `e33654e2b478` | SD: pricing conditions (VK11), product master merge (COMMPR01), customer | `cb6d3cd292f9_sd_pricing_product_merge_service_contracts.py` |
 |  | `cfbe9f919704` | `4815a1529592` | FI: integrated asset acquisition / capital-order settlement, partial | `cfbe9f919704_fi_asset_accounting_and_foreign_currency.py` |
+|  | `d1f3a5c7e9b2` | `c8e2a4f6b9d1` | Vendors: several contact people, each with several phones and emails (vendors.contacts, JSON) | `d1f3a5c7e9b2_vendor_contacts.py` |
 |  | `d1f6b4a8c3e5` | `c9e5a3b7d2f4` | Charge New development purchases to an R&D project. | `d1f6b4a8c3e5_rnd_project_charge.py` |
 |  | `d2f4a6c8e0b1` | `c9e1f3a5b7d8` | Applications become products of type 'application' (one master, one form). | `d2f4a6c8e0b1_applications_into_products.py` |
 |  | `d2f7b9c4e8a1` | `c7e1a3f9d2b5` | Order Projects move from Sales to Project Management (2026-10-23). | `d2f7b9c4e8a1_order_projects_into_pm.py` |
@@ -79,13 +91,18 @@
 |  | `d4f8b2c6e913` | `c6d2e8a4f190` | Store job work: the processed item expected back on a job-work challan | `d4f8b2c6e913_store_job_work_output_item.py` |
 |  | `d5b9e2c7a4f1` | `a7e3c9d1f5b8` | R&D 'Improvement of existing product' names the existing project (machine). | `d5b9e2c7a4f1_rnd_project_improves_existing_machine.py` |
 |  | `d5f1b7a3c9e2` | `c7e3a9d1f2b4` | Matrix cleanup (2026-11-03): screens that rode on another tab's permission became their own features | `d5f1b7a3c9e2_matrix_cleanup_new_features.py` |
+|  | `d5f7b9c1e3a2` | `c4e8a1d3f5b7` | HR employee record: full Aadhaar number and family members (owner, 2026-12-03) | `d5f7b9c1e3a2_hr_profile_aadhaar_family.py` |
 |  | `d6f1b3a5c7e9` | `b7e2d4f6a8c1` | R&D tasks on past machines of All Projects (owner, 2026-11-17: every project shows | `d6f1b3a5c7e9_rnd_tasks_on_past_machines.py` |
 |  | `d7a1c5e93b20` | `b4e8d2f61c97` | PM: sub-tasks inside a milestone task — pm_task_subtasks.parent_id. | `d7a1c5e93b20_pm_subtask_parent.py` |
 |  | `d7a2c5e9b1f4` | `c9e4a7d1f3b8` | Product codes = running number per type; only three product types. | `d7a2c5e9b1f4_product_codes_per_type.py` |
 |  | `d7a3c9e1f548` | `c4e8a2f6b913` | Sales: Order Projects (OP-YYYY-NNN) — the execution project of a confirmed | `d7a3c9e1f548_sales_order_projects.py` |
 |  | `d7f2a4c8e1b5` | `b6e2d8f4a1c7` | Before-PO receipt files (invoice / challan) and p2p_rfqs.source. | `d7f2a4c8e1b5_pre_po_receipt_attachments_rfq_source.py` |
+|  | `d8a4f6b2c0e7` | `c4e8a2f6b1d3` | HR Org Chart: positions, position holders, reporting changes, org change log, snapshots | `d8a4f6b2c0e7_hr_org_chart_positions_snapshots.py` |
+|  | `d8f0b2c4e6a8` | `c6e8a0b2d4f7` | Stored labels: "buyer" is now called "purchaser" (owner, 2026-12-02) | `d8f0b2c4e6a8_buyer_labels_to_purchaser.py` |
 |  | `ddd3283b1071` | `574fa59bee73` | MM: GRN gate entry + vendor document fields, blind receipt (invoice qty), | `ddd3283b1071_mm_grn_gate_entry_serials_bins.py` |
+|  | `e1a3c5e7f9b1` | `d8f0b2c4e6a8` | RFQ vendor email as edited on the RFQ form: rfqs.mail_subject, rfqs.mail_intro (owner, 2026-12-03) | `e1a3c5e7f9b1_rfq_mail_subject_intro.py` |
 |  | `e2a7c5b9d1f3` | `d1f6b4a8c3e5` | Milestones on an R&D requirement. | `e2a7c5b9d1f3_rnd_requirement_milestones.py` |
+|  | `e2b4d6f8a0c3` | `d1f3a5c7e9b2` | Purchase orders: the two terms pages sent behind the Tally PO, and when the PO was mailed to the vendor | `e2b4d6f8a0c3_po_terms_pages.py` |
 |  | `e2c9a4b7d351` | `d7a1c5e93b20` | HR dynamic workforce form: contractor details, contract period, portal | `e2c9a4b7d351_hr_dynamic_workforce_form.py` |
 |  | `e33654e2b478` | `6c15dcfd5695` | SD: customer master (PAN, GST state, ship-to / consignee addresses), quotation | `e33654e2b478_sd_bp_master_quotation_status_proforma.py` |
 |  | `e3a9c1f7b2d4` | `d7f2a4c8e1b5` | Finance budget linked to a Project Management project. | `e3a9c1f7b2d4_pm_project_finance_budget.py` |
@@ -98,6 +115,7 @@
 |  | `e5a7c9e1d3f6` | `d2f4a6c8e0b1` | Country prices: a price record may apply to every customer in one country. | `e5a7c9e1d3f6_price_condition_country.py` |
 |  | `e5b1d7c3a9f2` | `a9d3f5b7c1e2` | Purchase requisition lines carry their own buyer. | `e5b1d7c3a9f2_p2p_line_buyer.py` |
 |  | `e5b1f7c3a924` | `c3d9e7a1b452` | Quality: link inspection calls and inspection lots to the Order Project | `e5b1f7c3a924_quality_order_project_links.py` |
+|  | `e6a8c0d2f4b9` | `d5f7b9c1e3a2` | HR Add Employee form rework (owner, 2026-12-04) | `e6a8c0d2f4b9_hr_employee_form_rework.py` |
 |  | `e6b4d2a8c1f9` | `f3a8c1d5e7b2` | Product Management: seed the finished products published on premnathrail.com (2026-10-13). | `e6b4d2a8c1f9_seed_website_products.py` |
 |  | `e6f1a3c8b2d5` | `d4e8a2c6b1f9` | Item Master: the item's own name at each unit / plant (owner, 2026-11-07). | `e6f1a3c8b2d5_store_item_unit_names.py` |
 |  | `e7a3c9d1f582` | `d4f8b2c6e913` | Roles: notification subscriptions (roles.notification_events) — which | `e7a3c9d1f582_role_notification_events.py` |
@@ -106,6 +124,8 @@
 |  | `f1a7c3e9b5d2` | `b7d3f1a9c5e8` | Built-in role presets removed (owner, 2026-11-03): the seeded per-module "<Module> – Full Access" / | `f1a7c3e9b5d2_remove_builtin_role_presets.py` |
 |  | `f1b6d3a8c472` | `e7a3c9d1f582` | Roles: assign-to rules (roles.assignee_rules) — who a role's members may | `f1b6d3a8c472_role_assignee_rules.py` |
 |  | `f1c8a4e6b2d9` | `d5b9e2c7a4f1` | CRM customer engagements (meetings, calls, visits, discussions) on an organization. | `f1c8a4e6b2d9_crm_customer_engagements.py` |
+|  | `f2a6c8e0d4b1` | `293359aef091` | HR travel - departure/return time + attachments (owner, 2026-12-04) | `f2a6c8e0d4b1_hr_travel_times_attachments.py` |
+|  | `f2b4d6f8a0c3` | `e1a3c5e7f9b1` | Accounts users come from Role & Permissions (owner, 2026-12-03) | `f2b4d6f8a0c3_accounts_users_by_permission.py` |
 |  | `f2b7d4a9c3e1` | `e6f1a3c8b2d5` | Before-PO receipt: delivery challan date (owner, 2026-11-07) - the challan's date next to its number, | `f2b7d4a9c3e1_pre_po_receipt_challan_date.py` |
 |  | `f2c8a4d6b913` | `e5b1f7c3a924` | Store: link stock reservations and material issues to the Order Project | `f2c8a4d6b913_store_order_project_links.py` |
 |  | `f3a7c9e1b5d2` | `d6f1b3a5c7e9` | CRM quotations can belong to a tender (price bid) as well as an inquiry: crm_quotations | `f3a7c9e1b5d2_crm_quotations_tender_parent.py` |
@@ -113,6 +133,7 @@
 |  | `f3b5d7e9a1c2` | `e2a4c6e8f0b1` | add p2p_request_po_approvers (PO approvers picked per PR) | `f3b5d7e9a1c2_add_p2p_request_po_approvers.py` |
 |  | `f3b7d1a9c5e2` | `e5a1c9d3f7b2` | Finance: supporting documents (voucher proof) on purchase invoices, debit / | `f3b7d1a9c5e2_finance_attachments.py` |
 |  | `f3b8d6c1a9e4` | `e2a7c5b9d1f3` | Customer scope (Domestic / International) and international tax fields. | `f3b8d6c1a9e4_crm_org_scope.py` |
+|  | `f3c5e7a9b1d4` | `e2b4d6f8a0c3` | CRM documents: R&D files shared with the BD team | `f3c5e7a9b1d4_crm_doc_shared_with_bd.py` |
 |  | `f4b92c6a05de` | `5750cffe0886` | MM standards (2026-10-13): PO item categories, service entry sheets, GRN | `f4b92c6a05de_mm_item_categories_service_entries_line_match.py` |
 |  | `f5b1d8c3a926` | `e2c9a4b7d351` | HR employee documents: files for employees without a portal account | `f5b1d8c3a926_hr_employee_documents_upload.py` |
 |  | `f6b8d0a2c4e7` | `b30482f9e048` | Inquiry status 'Qualified' renamed to 'Qualified Inquiry' (owner, 2026-10-28). | `f6b8d0a2c4e7_rename_qualified_inquiry_status.py` |

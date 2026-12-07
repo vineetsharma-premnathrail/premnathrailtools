@@ -6,9 +6,9 @@ status: Draft
 version: 1.0
 owner: Vineet Sharma (Project Lead)
 audience: Administrators, role managers, developers
-last_verified: 2026-11-30
+last_verified: 2026-12-07
 review_cycle: Monthly
-source_commit: ff742397 plus uncommitted working-tree changes
+source_commit: 3cdd5ead plus uncommitted working-tree changes
 sources: backend/app/core/permission_registry.py, backend/app/core/permissions.py, backend/app/core/features/, backend/app/core/assignee_rules.py, backend/app/core/reporting/features.py, backend/app/modules/p2p/pricing.py, backend/app/modules/design/features.py, backend/app/modules/crm/routes/inquiries.py, backend/app/modules/p2p/routes/p2p_requests.py, backend/app/modules/main/routes/roles.py, frontend/src/components/organization/PermissionMatrixEditor.tsx, frontend/src/lib/permissions.ts, frontend/src/app/dashboard/p2p/page.tsx
 ---
 
@@ -71,7 +71,8 @@ An `inherit` value of `None` makes the action explicit-only: never inherited fro
 |---|---|---|---|
 | `crm:sales_library.confidential` | view | See folders marked Confidential in the Knowledge Hub | `backend/app/core/features/crm.py:88`, `backend/app/core/features/crm.py:91` |
 | `p2p:purchase_requisitions.all_requisitions` | view | The All segment: every requisition the data access allows | `backend/app/core/features/p2p.py:29` |
-| `p2p:purchase_requisitions.all_lines` | view, edit | See and work every buyer's lines | `backend/app/core/features/p2p.py:44` |
+| `p2p:purchase_requisitions.all_lines` | view, edit | See and work every purchaser's lines | `backend/app/core/features/p2p.py:44` |
+| `p2p:purchase_orders.accounts_desk` | view, edit | "Accounts: make the PO": this person is an Accounts user, so vendors a purchaser sends to Accounts come to them and they upload the Tally PO; an admin is not an Accounts user by being admin | `backend/app/core/features/p2p.py:107` |
 | `p2p:purchase_orders.documents` | view | Vendor papers sent to Accounts (identity and bank papers) | `backend/app/core/features/p2p.py:100` |
 | `rnd:requirements.review` | approve | Review (accept) | `backend/app/core/features/rnd.py:41` |
 | `rnd:requirements.offer_team` | view, create | Technical Offer team (every requirement) | `backend/app/core/features/rnd.py:50` |
@@ -96,7 +97,7 @@ The exact features, their kinds, actions and hints are in the generated [permiss
 |---|---|---|---|
 | Organization | `organization.py` | sub-tabs of Company Info, Branches, Users, Roles; actions of Workflows (Preview and check, Reset to default, Change history) | `backend/app/core/features/organization.py:8`, `backend/app/core/features/organization.py:70` |
 | CRM | `crm.py`, `products.py` | Quotations, Documents, Technical Offers, Follow-ups, Timeline, Send TOR, Move pipeline stage, two pickers, Prices and margins (sensitive) | `backend/app/core/features/crm.py:30` |
-| Procurement | `p2p.py` | segments, buyer assignment, close, attachments, history, per-tab Prices switches | `backend/app/core/features/p2p.py:23` |
+| Procurement | `p2p.py` | segments, purchaser assignment (feature key `buyer`, label "Assign purchaser"), the Accounts desk, close, attachments, history, per-tab Prices switches | `backend/app/core/features/p2p.py:23` |
 | Design | `design.py` | check and release, revisions, files, ECR and ECN actions, Cost impact (sensitive), pickers | `backend/app/core/features/design.py:36` |
 | Store | `store.py` | items, stock, issues, adjustments, transfers, GRN; Stock value and rates (sensitive) | `backend/app/core/features/store.py:13`, `backend/app/core/features/store.py:21` |
 | Finance | `accounts.py`, `accounts_b.py` | proof documents, payments, vendors, reconciliation, guarantees, assets, GST, costing, planning | `backend/app/core/features/accounts.py:27`, `backend/app/core/features/accounts_b.py:19` |
@@ -109,7 +110,7 @@ Sensitive features switch money and personal data off for a role. The "sensitive
 
 ### 5.1 Procurement prices as the worked example
 
-Each Procurement tab that shows money has its own "Prices & rates" feature, because a feature belongs to one tab and one module-wide switch would have to inherit from one tab's View (`backend/app/core/features/p2p.py:9`). The tabs are Purchase Requisitions ("Prices & PO values"), R.F.Q, Purchase Orders and Vendors (`backend/app/core/features/p2p.py:53`, `backend/app/core/features/p2p.py:71`, `backend/app/core/features/p2p.py:103`, `backend/app/core/features/p2p.py:116`). The hint reads: "Unit prices, tax, line totals and order values. Off = those figures are blanked on screen and in the API. Holders of Edit on this tab always see them (they enter the rates)." (`backend/app/core/features/p2p.py:20`).
+Each Procurement tab that shows money has its own "Prices & rates" feature, because a feature belongs to one tab and one module-wide switch would have to inherit from one tab's View (`backend/app/core/features/p2p.py:9`). The tabs are Purchase Requisitions ("Prices & PO values"), R.F.Q, Purchase Orders and Vendors (`backend/app/core/features/p2p.py:53`, `backend/app/core/features/p2p.py:71`, `backend/app/core/features/p2p.py:103`, `backend/app/core/features/p2p.py:122`). The hint reads: "Unit prices, tax, line totals and order values. Off = those figures are blanked on screen and in the API. Holders of Edit on this tab always see them (they enter the rates)." (`backend/app/core/features/p2p.py:20`).
 
 `modules/p2p/pricing.py` applies it:
 
@@ -120,7 +121,7 @@ Each Procurement tab that shows money has its own "Prices & rates" feature, beca
 | `strip_prices(obj, fields)` | Sets every named money field to `None` in pydantic models, dicts and lists, in place; non-nullable model fields are left alone; PO amendment `old` and `new` are blanked when the changed field is a price | `backend/app/modules/p2p/pricing.py:73`, `backend/app/modules/p2p/pricing.py:85`, `backend/app/modules/p2p/pricing.py:93` |
 | `mask_for(user, tab, obj, extra_fields)` | Returns `obj` unchanged when the user sees prices, else the blanked object | `backend/app/modules/p2p/pricing.py:100` |
 
-`PRICE_FIELDS` is a fixed set of money field names (for example `unit_price`, `line_total`, `po_value`, `tax_amount`) and `LANDED_COST_FIELDS` adds the landed-cost fields (`backend/app/modules/p2p/pricing.py:19`, `backend/app/modules/p2p/pricing.py:31`). The blanking changes the response only, never the database (`backend/app/modules/p2p/pricing.py:1`). The requisition route applies it with `mask_for` (`backend/app/modules/p2p/routes/p2p_requests.py:380`).
+`PRICE_FIELDS` is a fixed set of money field names (for example `unit_price`, `line_total`, `po_value`, `tax_amount`) and `LANDED_COST_FIELDS` adds the landed-cost fields (`backend/app/modules/p2p/pricing.py:19`, `backend/app/modules/p2p/pricing.py:31`). The blanking changes the response only, never the database (`backend/app/modules/p2p/pricing.py:1`). The requisition route applies it with `mask_for` (`backend/app/modules/p2p/routes/p2p_requests.py:383`).
 
 For CRM, the Prices and margins feature covers quotation prices, discounts and totals, an inquiry's Expected Value and a tender's Tender or Contract Value on screen, in exports and in revision history. People who can create, edit or approve quotations still see quotation prices; without the switch, quotation PDF and Word cannot be opened. The CRM Dashboard pipeline values are not covered (`backend/app/core/features/crm.py:71`).
 
@@ -138,7 +139,7 @@ Examples:
 
 - CRM inquiry routes require the Timeline feature View, Send TOR Create, Stage Edit and Follow-ups Print (`backend/app/modules/crm/routes/inquiries.py:348`, `backend/app/modules/crm/routes/inquiries.py:458`, `backend/app/modules/crm/routes/inquiries.py:557`, `backend/app/modules/crm/routes/inquiries.py:698`, `backend/app/modules/crm/routes/inquiries.py:790`).
 - The role routes require the Roles-tab features `data_access`, `notifications` and `members` (`backend/app/modules/main/routes/roles.py:322`, `backend/app/modules/main/routes/roles.py:324`, `backend/app/modules/main/routes/roles.py:497`).
-- Procurement: whether a person may open any requisition in the data scope depends on Purchase Desk or View on the All segment feature (`backend/app/modules/p2p/routes/p2p_requests.py:207`, `backend/app/modules/p2p/routes/p2p_requests.py:210`). The Purchase Desk grant is a data-scope right only and never gates a tab, page or button (`backend/app/modules/p2p/routes/p2p_requests.py:200`).
+- Procurement: whether a person may open any requisition in the data scope depends on Purchase Desk or View on the All segment feature (`backend/app/modules/p2p/routes/p2p_requests.py:210`, `backend/app/modules/p2p/routes/p2p_requests.py:213`). The Purchase Desk grant is a data-scope right only and never gates a tab, page or button (`backend/app/modules/p2p/routes/p2p_requests.py:203`).
 - Record-level rules stay on top of features (named approvers, the Store Manager of a requisition, requester-only uploads, the data scope) (`backend/app/core/features/p2p.py:5`).
 
 ### 6.1 Design: a gate only for holders of the tab
@@ -147,11 +148,11 @@ Design maps the allowed actions of a record to a feature action (`ACTION_FEATURE
 
 ## 7. How screens consume features
 
-The frontend hides what the server would refuse. `canFeature(user, module, tab, feature, action)` is `can` with the tab key `tab.feature` and reads `user.permissions`, which the server sends already resolved with inheritance (`frontend/src/lib/permissions.ts:34`, `backend/app/modules/main/routes/auth.py:905`). The Procurement list shows its segments on feature ticks: `canApprove` (PR approver flag plus the `approvals` View feature) gives the segments Waiting for me and Approved by me; `canMine` (`my_requisitions` View) gives Mine, Approved and Rejected; All needs `all_requisitions` View (`frontend/src/app/dashboard/p2p/page.tsx:65`, `frontend/src/app/dashboard/p2p/page.tsx:66`, `frontend/src/app/dashboard/p2p/page.tsx:67`). The role detail page uses `canFeature` for the Data access, Notifications and Users tabs (`frontend/src/app/dashboard/organization/roles/[id]/page.tsx:257`).
+The frontend hides what the server would refuse. `canFeature(user, module, tab, feature, action)` is `can` with the tab key `tab.feature` and reads `user.permissions`, which the server sends already resolved with inheritance (`frontend/src/lib/permissions.ts:34`, `backend/app/modules/main/routes/auth.py:906`). The Procurement list shows its segments on feature ticks: `canApprove` (PR approver flag plus the `approvals` View feature) gives the segments Waiting for me and Approved by me; `canMine` (`my_requisitions` View) gives Mine, Approved and Rejected; All needs `all_requisitions` View (`frontend/src/app/dashboard/p2p/page.tsx:66`, `frontend/src/app/dashboard/p2p/page.tsx:67`, `frontend/src/app/dashboard/p2p/page.tsx:68`). The role detail page uses `canFeature` for the Data access, Notifications and Users tabs (`frontend/src/app/dashboard/organization/roles/[id]/page.tsx:257`).
 
 ## 8. Assign-to rules on picker features
 
-A feature may carry an assign-to rule: who the holder may pick in an "Assign to" field. The rule is stored per role under `<module>:<tab>.<feature>` (`backend/app/modules/main/models/role.py:42`). Modules declare their pickers with `register_pickers(module, tab, (feature, label, hint), …)`; the feature must exist (`backend/app/core/assignee_rules.py:28`, `backend/app/core/assignee_rules.py:31`). Example: `register_pickers("crm", "inquiries_tenders", ("bd_owner", …), ("sales_engineer", …))` and the Procurement `buyer` picker (`backend/app/core/features/crm.py:79`, `backend/app/core/features/p2p.py:122`).
+A feature may carry an assign-to rule: who the holder may pick in an "Assign to" field. The rule is stored per role under `<module>:<tab>.<feature>` (`backend/app/modules/main/models/role.py:42`). Modules declare their pickers with `register_pickers(module, tab, (feature, label, hint), …)`; the feature must exist (`backend/app/core/assignee_rules.py:28`, `backend/app/core/assignee_rules.py:31`). Example: `register_pickers("crm", "inquiries_tenders", ("bd_owner", …), ("sales_engineer", …))` and the Procurement `buyer` picker (`backend/app/core/features/crm.py:79`, `backend/app/core/features/p2p.py:128`).
 
 | Mode | Meaning | Source |
 |---|---|---|

@@ -63,7 +63,7 @@ Future<Json?> openEmployeeForm(BuildContext context, {required EmployeeFormMode 
     rules = mapOf(await Api.get('/hr/employees/form-rules'));
     if (!isNew) emp = mapOf(await Api.get(isWorker ? '/hr/employees/workers/$id' : '/hr/employees/$id'));
   } catch (e) {
-    if (context.mounted) showSnack(context, ApiClient.describe(e), error: true);
+    if (context.mounted) showMessage(context, 'Form not opened', ApiClient.describe(e), danger: true);
     return null;
   }
   if (!context.mounted) return null;
@@ -245,7 +245,7 @@ Future<Json?> openEmployeeForm(BuildContext context, {required EmployeeFormMode 
               Text(label('weekly_off'), style: const TextStyle(fontSize: 12.5, color: Brand.muted)),
               Wrap(spacing: 6, children: [
                 for (final d in _weekdays.entries)
-                  FilterChip(
+                  TogglePill(
                     label: Text(d.value),
                     selected: val('weekly_off').split(',').contains(d.key),
                     onSelected: (on) => setS(() {
@@ -318,7 +318,7 @@ Future<Json?> openEmployeeForm(BuildContext context, {required EmployeeFormMode 
           if (!isWorker)
             CheckField(label: 'HR owns department, designation, manager and plant', value: orgLocked, onChanged: (v) => setS(() => orgLocked = v)),
           if (!isWorker)
-            const HintText('When ticked, Azure AD login and "Sync Azure Users" won\'t overwrite these fields. Untick to let Azure keep them in step again.'),
+            const HintText('When ticked, the Microsoft sign-in does not overwrite these fields. Untick to let the Microsoft account keep them in step again.'),
           const Divider(),
           CheckField(label: 'Save as draft (skip the required-field checks)', value: draft, onChanged: (v) => setS(() => draft = v)),
           const HintText('A draft record shows as Draft until saved normally. Documents are uploaded on the Documents tab after saving.'),

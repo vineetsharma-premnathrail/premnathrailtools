@@ -2,9 +2,10 @@ import 'package:flutter/material.dart';
 
 import '../../api/api.dart';
 import '../../theme.dart';
-import '../../ui/app_frame.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
+import '../../ui/perms.dart';
+import '../../ui/web_kit.dart' show AutoGrid;
 import '../../ui/widgets.dart';
 import 'fin_common.dart';
 
@@ -47,31 +48,67 @@ num? _num(TextEditingController c) => c.text.trim().isEmpty ? null : num.tryPars
 
 Widget _pill(Object? s) => FinStatusPill(s, labels: _statusLabels, colors: _statusHex);
 
-/// Small reload-able list body with a FAB.
+/// A master list with its "+ New …" button top-right (portal header row).
 class _ListPage extends StatelessWidget {
-  const _ListPage({required this.body, this.fab});
+  const _ListPage({required this.body, this.actions = const []});
   final Widget body;
-  final Widget? fab;
+  final List<Widget> actions;
 
   @override
-  Widget build(BuildContext context) => Scaffold(backgroundColor: Colors.transparent, floatingActionButton: fab, body: body);
+  Widget build(BuildContext context) => finListWithBar(actions: actions, child: body);
 }
 
-Future<void> _menu(BuildContext context, List<(String, VoidCallback, bool)> items) => showModalBottomSheet<void>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          for (final (label, fn, danger) in items)
-            ListTile(
-              title: Text(label, style: TextStyle(color: danger ? Brand.danger : null)),
-              onTap: () {
-                Navigator.pop(ctx);
-                fn();
-              },
+/// Row actions (Edit, Delete …) for a clicked row: a small popup that closes
+/// only with an action, Cancel or X - never on a click outside.
+Future<void> _menu(BuildContext context, List<(String, VoidCallback, bool)> items, {String title = 'Choose an action'}) {
+  if (items.isEmpty) return Future.value();
+  return showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    barrierColor: const Color.fromRGBO(20, 14, 8, .35),
+    builder: (ctx) => Dialog(
+      backgroundColor: Colors.white,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 360),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 14, 12, 18),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(children: [
+              Expanded(
+                  child: Text(title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Brand.heading))),
+              IconButton(tooltip: 'Close', icon: const Icon(Icons.close_rounded, size: 18), onPressed: () => Navigator.pop(ctx)),
+            ]),
+            const SizedBox(height: 8),
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                for (final (label, fn, danger) in items)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: WebButton(label,
+                        expand: true,
+                        kind: danger ? WebButtonKind.danger : WebButtonKind.secondary,
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          fn();
+                        }),
+                  ),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: WebButton('Cancel', kind: WebButtonKind.ghost, onPressed: () => Navigator.pop(ctx)),
+                ),
+              ]),
             ),
-        ]),
+          ]),
+        ),
       ),
-    );
+    ),
+  );
+}
 
 // ── Company & FY ─────────────────────────────────────────────────────────────
 
@@ -85,8 +122,9 @@ class _CompanyFy extends StatelessWidget {
           final fy = s['current_financial_year'] is Map ? asJson(s['current_financial_year']) : null;
           final gst = asJson(s['company_gst']);
           final warnings = [for (final w in (s['warnings'] is List ? s['warnings'] as List : const [])) '$w'.replaceAll('Company Info>', 'Company Info > ')];
-          return ListView(padding: const EdgeInsets.only(top: 8, bottom: 24), children: [
+          return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
             if (warnings.isNotEmpty) InfoBanner(warnings.map((w) => '• $w').join('\n'), tone: Tone.warning),
+            AutoGrid(minWidth: (_) => 420, children: [
             DetailSection(fy != null ? 'Financial year ${fy['code']}' : 'No financial year covers today', action: fy == null ? null : _pill(fy['status']), children: [
               const Text(
                   'The year and GST registration every voucher, invoice and return in Finance is booked against. Nothing can be posted outside an open year. '
@@ -94,8 +132,8 @@ class _CompanyFy extends StatelessWidget {
                   style: TextStyle(fontSize: 12.5, color: Brand.muted)),
               if (fy != null) ...[
                 FieldRow('Year', fy['code']),
-                FieldRow('Period', '${fmtDate(fy['start_date'])} to ${fmtDate(fy['end_date'])}'),
-                FieldRow('Lock date', fy['lock_date'] != null ? '${fmtDate(fy['lock_date'])} — no postings on or before this date' : 'Not set'),
+                FieldRow('Period', '${dmy(fy['start_date'])} to ${dmy(fy['end_date'])}'),
+                FieldRow('Lock date', fy['lock_date'] != null ? '${dmy(fy['lock_date'])} — no postings on or before this date' : 'Not set'),
                 FieldRow('Source', fy['is_defined'] == true ? 'Defined in Company Info' : 'Using the standard April to March year until you set one'),
               ],
             ]),
@@ -105,14 +143,19 @@ class _CompanyFy extends StatelessWidget {
               const Text("Our state vs the party's state decides CGST + SGST (same state) or IGST (different state) on every invoice.",
                   style: TextStyle(fontSize: 12, color: Brand.muted)),
             ]),
+            ]),
             SectionTitle('Financial years (${listOf(s['financial_years']).length})'),
-            if (listOf(s['financial_years']).isEmpty) const EmptyView('No financial years defined in Company Info yet.'),
-            for (final y in listOf(s['financial_years']))
-              RecordCard(
-                title: '${y['code']}${fy?['code'] == y['code'] ? ' (current)' : ''}',
-                trailing: _pill(y['status']),
-                meta: [('Start', fmtDate(y['start_date'])), ('End', fmtDate(y['end_date'])), ('Lock date', fmtDate(y['lock_date']))],
-              ),
+            WebTable<Json>(
+              rows: listOf(s['financial_years']),
+              emptyText: 'No financial years defined in Company Info yet.',
+              columns: [
+                WebColumn<Json>('Financial year', cell: (y) => '${y['code']}${fy?['code'] == y['code'] ? ' (current)' : ''}', width: 170, link: true),
+                WebColumn<Json>('Start', cell: (y) => dmy(y['start_date']), width: 110),
+                WebColumn<Json>('End', cell: (y) => dmy(y['end_date']), width: 110),
+                WebColumn<Json>('Status', cell: (y) => _pill(y['status']), width: 120),
+                WebColumn<Json>('Lock date', cell: (y) => dmy(y['lock_date']), width: 110),
+              ],
+            ),
           ]);
         },
       );
@@ -263,41 +306,51 @@ class _GroupsState extends State<_Groups> {
         final (groups, heads) = data;
         final tree = _tree(groups);
         final hasChildren = {for (final g in groups) toInt(g['parent_id'])};
+        void rowMenu(Json g) {
+          final deletable = g['is_system'] != true && (toInt(g['ledger_count']) ?? 0) == 0 && !hasChildren.contains(toInt(g['id']));
+          _menu(ctx, title: '${g['name']}', [
+            if (canCreate) ('+ Sub-group', () => _form(groups, heads, parentId: toInt(g['id'])), false),
+            if (canEdit) ('Edit', () => _form(groups, heads, editing: g), false),
+            if (deletable && finCan('account_groups', 'delete'))
+              ('Delete', () async {
+                final ok = await confirmDialog(context,
+                    title: 'Delete this account group?',
+                    message: 'Delete "${g['name']}"? Only empty custom groups can be deleted.',
+                    confirmLabel: 'Delete',
+                    danger: true);
+                if (ok && context.mounted && await runAction(context, () => Api.delete('/accounts/account-groups/${g['id']}'))) {
+                  setState(() => _tick++);
+                }
+              }, true),
+          ]);
+        }
+
+        final depthOf = {for (final (g, depth, _) in tree) g: depth};
         return _ListPage(
-          fab: canCreate ? CreateFab(label: 'New Sub-group', onPressed: () => _form(groups, heads)) : null,
-          body: ListView(padding: const EdgeInsets.only(top: 8, bottom: 88), children: [
-            if (tree.isEmpty) const EmptyView('No account groups yet — use + New Sub-group to add one under a primary group.'),
-            for (final (g, depth, _) in tree)
-              Padding(
-                padding: EdgeInsets.only(left: (depth * 12).toDouble().clamp(0, 48)),
-                child: RecordCard(
-                  code: '${g['code']}',
-                  title: '${depth > 0 ? '└ ' : ''}${g['name']}',
-                  subtitle: '${_natureLabels['${g['nature']}'] ?? g['nature']} · ${g['schedule_iii_label'] ?? g['schedule_iii_head']}',
-                  trailing: _pill(g['is_system'] == true ? 'system' : 'custom'),
-                  meta: [('Gross profit', g['affects_gross_profit'] == true ? 'Yes' : '—'), ('Ledgers', '${g['ledger_count'] ?? 0}')],
-                  onTap: !canCreate && !canEdit
-                      ? null
-                      : () {
-                          final deletable = g['is_system'] != true && (toInt(g['ledger_count']) ?? 0) == 0 && !hasChildren.contains(toInt(g['id']));
-                          _menu(ctx, [
-                            if (canCreate) ('+ Sub-group', () => _form(groups, heads, parentId: toInt(g['id'])), false),
-                            if (canEdit) ('Edit', () => _form(groups, heads, editing: g), false),
-                            if (deletable && finCan('account_groups', 'delete'))
-                              ('Delete', () async {
-                                final ok = await confirmDialog(context,
-                                    title: 'Delete this account group?',
-                                    message: 'Delete "${g['name']}"? Only empty custom groups can be deleted.',
-                                    confirmLabel: 'Delete',
-                                    danger: true);
-                                if (ok && context.mounted && await runAction(context, () => Api.delete('/accounts/account-groups/${g['id']}'))) {
-                                  setState(() => _tick++);
-                                }
-                              }, true),
-                          ]);
-                        },
-                ),
-              ),
+          actions: [if (canCreate) HeaderButton('+ New Sub-group', onPressed: () => _form(groups, heads))],
+          body: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
+            WebTable<Json>(
+              rows: [for (final t in tree) t.$1],
+              emptyText: 'No account groups yet — use + New Sub-group to add one under a primary group.',
+              onRowTap: !canCreate && !canEdit ? null : rowMenu,
+              columns: [
+                WebColumn<Json>('Group',
+                    cell: (g) => Padding(
+                          padding: EdgeInsets.only(left: ((depthOf[g] ?? 0) * 14).toDouble().clamp(0, 56)),
+                          child: Text('${(depthOf[g] ?? 0) > 0 ? '└ ' : ''}${g['code']} · ${g['name']}',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Brand.heading)),
+                        ),
+                    minWidth: 240,
+                    flex: 2),
+                WebColumn<Json>('Nature', cell: (g) => _natureLabels['${g['nature']}'] ?? g['nature'], width: 130),
+                WebColumn<Json>('Schedule III head', cell: (g) => g['schedule_iii_label'] ?? g['schedule_iii_head'], minWidth: 180),
+                WebColumn<Json>('Gross profit', cell: (g) => g['affects_gross_profit'] == true ? 'Yes' : '—', width: 110),
+                WebColumn<Json>('Ledgers', cell: (g) => '${g['ledger_count'] ?? 0}', numeric: true, width: 90),
+                WebColumn<Json>('Type', cell: (g) => _pill(g['is_system'] == true ? 'system' : 'custom'), width: 110),
+              ],
+            ),
           ]),
         );
       },
@@ -340,6 +393,7 @@ class _LedgersState extends State<_Ledgers> {
       builder: (ctx, setS) {
         final g = grp();
         final isPl = g != null && (g['nature'] == 'revenue' || g['nature'] == 'expense');
+        if (isPl && cc != null && ccLabel == null) FinLookups.warm(costObjects: true, then: () => setS(() {}));
         return [
           AppSelect<int>(
             label: 'Group',
@@ -390,7 +444,7 @@ class _LedgersState extends State<_Ledgers> {
             AppSelect<int>(
               label: 'Default cost centre',
               value: cc,
-              valueLabel: ccLabel ?? (cc == null ? null : '#$cc'),
+              valueLabel: ccLabel ?? (cc == null ? null : FinLookups.costCentreLabel(cc)),
               loadOptions: (q) async => (await FinLookups.costCentres())
                   .where((o) => q.isEmpty || o.label.toLowerCase().contains(q.toLowerCase()))
                   .toList(),
@@ -452,61 +506,86 @@ class _LedgersState extends State<_Ledgers> {
                     (q.isEmpty || '${a['code']} ${a['name']}'.toLowerCase().contains(q)))
                 .toList(),
             'code');
+        final canDelete = finCan('ledgers', 'delete');
+        void rowMenu(Json a) => _menu(ctx, title: '${a['code']} — ${a['name']}', [
+              if (canEdit) ('Edit', () => _form(groups, editing: a), false),
+              if (canDelete)
+                ('Delete', () async {
+                  final ok = await confirmDialog(context,
+                      title: 'Delete this ledger?',
+                      message: 'Delete ${a['code']} — ${a['name']}? A ledger with postings cannot be deleted; set it Inactive instead.',
+                      confirmLabel: 'Delete',
+                      danger: true);
+                  if (ok && context.mounted && await runAction(context, () => Api.delete('/accounts/gl-accounts/${a['id']}'))) {
+                    FinLookups.clear();
+                    setState(() => _tick++);
+                  }
+                }, true),
+            ]);
+        final groupOpts = [for (final t in _tree(groups)) Option(toInt(t.$1['id'])!, t.$3)];
+        String? groupLabel() => groupOpts.where((o) => o.value == _group).firstOrNull?.label;
         return _ListPage(
-          fab: canCreate ? CreateFab(label: 'New Ledger', onPressed: () => _form(groups)) : null,
-          body: ListView(padding: const EdgeInsets.only(bottom: 88), children: [
-            padded(SearchField(hint: 'Code or name', onChanged: (v) => setState(() => _search = v.trim()))),
-            padded(Row(children: [
-              Expanded(
-                child: AppSelect<int>(
-                  label: 'Group',
-                  value: _group,
-                  options: [for (final t in _tree(groups)) Option(toInt(t.$1['id'])!, t.$3)],
-                  onChanged: (o) => setState(() => _group = o?.value),
-                ),
+          actions: [if (canCreate) HeaderButton('+ New Ledger', onPressed: () => _form(groups))],
+          body: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
+            Wrap(spacing: 10, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 360),
+                child: SearchField(hint: 'Code or name', onChanged: (v) => setState(() => _search = v.trim())),
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: AppSelect<String>(
-                  label: 'Status',
-                  value: _status,
-                  options: const [Option('active', 'Active'), Option('inactive', 'Inactive')],
-                  onChanged: (o) => setState(() => _status = o?.value),
-                ),
+              FinFilterButton(
+                count: [_group, _status].where((x) => x != null).length,
+                caption: groupLabel(),
+                onClear: () => setState(() {
+                  _group = null;
+                  _status = null;
+                }),
+                onOpen: () async {
+                  var group = _group;
+                  var status = _status;
+                  final ok = await showFinFilters(context, builder: (ctx, setS) => [
+                        AppSelect<int>(
+                          label: 'Group (incl. sub-groups)',
+                          value: group,
+                          options: groupOpts,
+                          onChanged: (o) => setS(() => group = o?.value),
+                        ),
+                        AppSelect<String>(
+                          label: 'Status',
+                          value: status,
+                          options: const [Option('active', 'Active'), Option('inactive', 'Inactive')],
+                          onChanged: (o) => setS(() => status = o?.value),
+                        ),
+                      ]);
+                  if (ok && mounted) {
+                    setState(() {
+                      _group = group;
+                      _status = status;
+                    });
+                  }
+                },
               ),
-            ])),
-            if (rows.isEmpty) const EmptyView('No ledgers match the filters — clear the search or set Status to All.'),
-            for (final a in rows)
-              RecordCard(
-                code: '${a['code']}',
-                title: '${a['name']}',
-                subtitle: '${a['group_name'] ?? ''} · ${_natureLabels['${a['account_type']}'] ?? a['account_type'] ?? ''}',
-                trailing: _pill(a['status']),
-                meta: [
-                  ('Flags', [
-                    if (a['is_posting_account'] != true) 'Header',
-                    if (a['is_control_account'] == true) 'Control',
-                    if (a['cost_object_required'] == true) 'Cost object',
-                  ].join(', ').let((s) => s.isEmpty ? '—' : s)),
-                ],
-                onTap: canEdit || finCan('ledgers', 'delete')
-                    ? () => _menu(ctx, [
-                          if (canEdit) ('Edit', () => _form(groups, editing: a), false),
-                          if (finCan('ledgers', 'delete'))
-                            ('Delete', () async {
-                              final ok = await confirmDialog(context,
-                                  title: 'Delete this ledger?',
-                                  message: 'Delete ${a['code']} — ${a['name']}? A ledger with postings cannot be deleted; set it Inactive instead.',
-                                  confirmLabel: 'Delete',
-                                  danger: true);
-                              if (ok && context.mounted && await runAction(context, () => Api.delete('/accounts/gl-accounts/${a['id']}'))) {
-                                FinLookups.clear();
-                                setState(() => _tick++);
-                              }
-                            }, true),
-                        ])
-                    : null,
-              ),
+            ]),
+            WebTable<Json>(
+              rows: rows,
+              emptyText: 'No ledgers match the filters — clear the search or set Status to All.',
+              onRowTap: canEdit || canDelete ? rowMenu : null,
+              columns: [
+                WebColumn<Json>('Code', cell: (a) => a['code'], width: 110, link: true),
+                WebColumn<Json>('Name', cell: (a) => a['name'], minWidth: 200, flex: 2),
+                WebColumn<Json>('Type',
+                    cell: (a) => '${a['group_name'] ?? ''} · ${_natureLabels['${a['account_type']}'] ?? a['account_type'] ?? ''}',
+                    minWidth: 180,
+                    flex: 2),
+                WebColumn<Json>('Flags',
+                    cell: (a) => [
+                          if (a['is_posting_account'] != true) 'Header',
+                          if (a['is_control_account'] == true) 'Control',
+                          if (a['cost_object_required'] == true) 'Cost object',
+                        ].join(', ').let((s) => s.isEmpty ? '—' : s),
+                    minWidth: 140),
+                WebColumn<Json>('Status', cell: (a) => _pill(a['status']), width: 110),
+              ],
+            ),
           ]),
         );
       },
@@ -539,17 +618,19 @@ class _LedgerSettingsState extends State<_LedgerSettings> {
 
   @override
   Widget build(BuildContext context) {
-    final canManage = isFinanceManager && finCan('ledger_settings', 'edit');
+    final canManage = finCan('ledger_settings', 'edit');
     return ApiLoader<List<Json>>(
       key: ValueKey(_tick),
       load: () async => asRows(await Api.get('/accounts/ledger-settings')),
-      builder: (ctx, settings, _) => ListView(padding: const EdgeInsets.only(top: 8, bottom: 24), children: [
+      builder: (ctx, settings, _) => ListView(padding: const EdgeInsets.only(bottom: 24), children: [
         const InfoBanner(
             'When the system posts on its own (a purchase invoice, a sales invoice, GST, round-off, closing stock), it needs to know which ledger '
             'plays each role. Defaults come from the standard chart; change one only if your chart uses a different ledger. Changing a role affects '
             'new postings only — past vouchers stay where they were posted.'),
         if (!canManage)
-          const InfoBanner("Only a Finance Manager (or admin) can change these. Ask an admin to tick 'Finance Manager' on your user.", tone: Tone.warning),
+          const InfoBanner(
+              "You can see these, but changing them needs 'Edit' on Finance & Accounting › Ledger Settings. Ask an admin to tick it on your role in Organization › Role & Permissions.",
+              tone: Tone.warning),
         if (settings.isEmpty) const EmptyView('No ledger roles defined.'),
         for (final s in settings)
           DetailSection('${s['label']}', action: _pill(s['is_default'] == true ? 'default' : 'changed'), children: [
@@ -568,7 +649,12 @@ class _LedgerSettingsState extends State<_LedgerSettings> {
               },
             ),
             if (s['is_default'] != true && canManage)
-              Align(alignment: Alignment.centerRight, child: TextButton(onPressed: () => _change(s, null), child: const Text('Reset to default'))),
+              Align(
+                  alignment: Alignment.centerRight,
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: WebButton('Reset to default', small: true, kind: WebButtonKind.ghost, onPressed: () => _change(s, null)),
+                  )),
           ]),
       ]),
     );
@@ -621,33 +707,35 @@ class _GstRatesState extends State<_GstRates> {
 
   @override
   Widget build(BuildContext context) {
-    final canManage = isFinanceManager;
+    // The role matrix alone decides (portal, 2026-11-17): Create / Edit on GST Rates.
     return ApiLoader<List<Json>>(
       key: ValueKey(_tick),
       load: () async => asRows(await Api.get('/accounts/gst-rates')),
       builder: (ctx, rates, _) => _ListPage(
-        fab: canManage && finCan('gst_rates', 'create') ? CreateFab(label: 'Add Rate', onPressed: _add) : null,
-        body: ListView(padding: const EdgeInsets.only(top: 8, bottom: 88), children: [
+        actions: [if (finCan('gst_rates', 'create')) HeaderButton('+ Add Rate', onPressed: _add)],
+        body: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
           const InfoBanner(
               'From 22-Sep-2025 the GST slabs are 0%, 5%, 18% and 40% — the 12% and 28% slabs were withdrawn. They are kept as inactive rates so '
               'documents dated before that (and credit/debit notes against them) can still be read. An inactive rate simply stops appearing on new documents.'),
-          if (!canManage) const InfoBanner('Only a Finance Manager (or admin) can add or change GST rates.', tone: Tone.warning),
-          for (final r in rates)
-            RecordCard(
-              title: '${fmtNumber(r['rate'])}%',
-              subtitle: r['description'] as String?,
-              trailing: _pill(r['is_active'] == true ? 'active' : 'inactive'),
-              onTap: canManage && finCan('gst_rates', 'edit')
-                  ? () => _menu(ctx, [
-                        ('Edit description', () async {
-                          final d = await promptDialog(context,
-                              title: 'Edit GST rate ${r['rate']}%', message: 'Change the label shown next to this rate.', label: 'Description', required: false, confirmLabel: 'Save');
-                          if (d != null) _update(r, {'description': d.isEmpty ? null : d});
-                        }, false),
-                        (r['is_active'] == true ? 'Deactivate' : 'Activate', () => _update(r, {'is_active': r['is_active'] != true}), r['is_active'] == true),
-                      ])
-                  : null,
-            ),
+          WebTable<Json>(
+            rows: rates,
+            emptyText: 'No GST rates yet.',
+            onRowTap: finCan('gst_rates', 'edit')
+                ? (r) => _menu(ctx, title: 'GST rate ${fmtNumber(r['rate'])}%', [
+                      ('Edit description', () async {
+                        final d = await promptDialog(context,
+                            title: 'Edit GST rate ${r['rate']}%', message: 'Change the label shown next to this rate.', label: 'Description', required: false, confirmLabel: 'Save');
+                        if (d != null) _update(r, {'description': d.isEmpty ? null : d});
+                      }, false),
+                      (r['is_active'] == true ? 'Deactivate' : 'Activate', () => _update(r, {'is_active': r['is_active'] != true}), r['is_active'] == true),
+                    ])
+                : null,
+            columns: [
+              WebColumn<Json>('Rate', cell: (r) => '${fmtNumber(r['rate'])}%', numeric: true, width: 90),
+              WebColumn<Json>('Description', cell: (r) => r['description'], minWidth: 200, flex: 2),
+              WebColumn<Json>('Status', cell: (r) => _pill(r['is_active'] == true ? 'active' : 'inactive'), width: 120),
+            ],
+          ),
         ]),
       ),
     );
@@ -760,36 +848,48 @@ class _BanksState extends State<_Banks> {
     return ApiLoader<List<Json>>(
       key: ValueKey(_tick),
       load: () async => asRows(await Api.get('/accounts/bank-accounts')),
-      builder: (ctx, rows, _) => _ListPage(
-        fab: finCan('bank_cash_accounts', 'create') ? CreateFab(label: 'New Account', onPressed: () => _form()) : null,
-        body: ListView(padding: const EdgeInsets.only(top: 8, bottom: 88), children: [
-          if (rows.isEmpty) const EmptyView('No bank or cash accounts yet.'),
-          for (final a in rows)
-            RecordCard(
-              title: '${a['bank_name']}',
-              subtitle: a['account_kind'] == 'bank'
-                  ? '${a['account_no'] ?? ''}${a['ifsc_code'] != null ? ' · ${a['ifsc_code']}' : ''}${a['branch_name'] != null ? ' · ${a['branch_name']}' : ''}'
-                  : 'Cash',
-              trailing: _pill(a['status']),
-              meta: [
-                ('Ledger', a['gl_account_code'] != null ? '${a['gl_account_code']} — ${a['gl_account_name'] ?? ''}' : 'No GL ledger linked'),
-                ('Book balance', drcr(a['book_balance'])),
+      builder: (ctx, rows, _) {
+        final canEdit = finCan('bank_cash_accounts', 'edit');
+        final canDelete = finCan('bank_cash_accounts', 'delete');
+        return _ListPage(
+          actions: [if (finCan('bank_cash_accounts', 'create')) HeaderButton('+ New Account', onPressed: () => _form())],
+          body: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
+            WebTable<Json>(
+              rows: rows,
+              emptyText: 'No bank or cash accounts yet.',
+              onRowTap: canEdit || canDelete
+                  ? (a) => _menu(ctx, title: '${a['bank_name']}', [
+                        if (canEdit) ('Edit', () => _form(editing: a), false),
+                        if (canDelete)
+                          ('Delete', () async {
+                            final ok = await confirmDialog(context,
+                                title: 'Delete this account?',
+                                message: 'Delete ${a['bank_name']}? An account with vouchers cannot be deleted; set it Inactive instead.',
+                                confirmLabel: 'Delete',
+                                danger: true);
+                            if (ok && context.mounted && await runAction(context, () => Api.delete('/accounts/bank-accounts/${a['id']}'))) {
+                              setState(() => _tick++);
+                            }
+                          }, true),
+                      ])
+                  : null,
+              columns: [
+                WebColumn<Json>('Kind', cell: (a) => a['account_kind'] == 'bank' ? 'Bank' : 'Cash', width: 80),
+                WebColumn<Json>('Name', cell: (a) => a['bank_name'], minWidth: 180, flex: 2, link: true),
+                WebColumn<Json>('Account no.', cell: (a) => a['account_kind'] == 'bank' ? a['account_no'] : null, width: 150),
+                WebColumn<Json>('IFSC / Branch',
+                    cell: (a) => [a['ifsc_code'], a['branch_name']].where((x) => x != null && '$x'.isNotEmpty).join(' · '), minWidth: 160),
+                WebColumn<Json>('Ledger',
+                    cell: (a) => a['gl_account_code'] != null ? '${a['gl_account_code']} — ${a['gl_account_name'] ?? ''}' : 'No GL ledger linked',
+                    minWidth: 180),
+                WebColumn<Json>('Balance per books (₹)',
+                    cell: (a) => drcr(a['book_balance']).replaceAll('₹', ''), numeric: true, width: 170),
+                WebColumn<Json>('Status', cell: (a) => _pill(a['status']), width: 110),
               ],
-              onTap: () => _menu(ctx, [
-                if (finCan('bank_cash_accounts', 'edit')) ('Edit', () => _form(editing: a), false),
-                if (finCan('bank_cash_accounts', 'delete'))
-                  ('Delete', () async {
-                    final ok = await confirmDialog(context,
-                        title: 'Delete this account?',
-                        message: 'Delete ${a['bank_name']}? An account with vouchers cannot be deleted; set it Inactive instead.',
-                        confirmLabel: 'Delete',
-                        danger: true);
-                    if (ok && context.mounted && await runAction(context, () => Api.delete('/accounts/bank-accounts/${a['id']}'))) setState(() => _tick++);
-                  }, true),
-              ]),
             ),
-        ]),
-      ),
+          ]),
+        );
+      },
     );
   }
 }
@@ -831,6 +931,7 @@ class _VendorsState extends State<_Vendors> {
     };
     String? refLabel = editing?['referred_by_user_name'] as String?;
     final refName = t('referred_by_name'), refPhone = t('referred_by_phone');
+    var bankPendingNote = false;
     if (!mounted) return;
     final ok = await showFormSheet(
       context,
@@ -897,7 +998,22 @@ class _VendorsState extends State<_Vendors> {
           AppTextField(label: 'Phone', controller: refPhone, keyboardType: TextInputType.phone),
         ],
         const Caps('Bank details (optional)'),
+        if (editing != null && editing['bank_change_pending'] == true)
+          InfoBanner(
+              'Bank change waiting for approval: new account ${editing['pending_bank_account_masked'] ?? '—'}, IFSC ${editing['pending_ifsc_code'] ?? '—'}'
+              "${editing['pending_bank_name'] != null ? ', bank ${editing['pending_bank_name']}' : ''}"
+              ', asked by ${editing['pending_bank_requested_by_name'] ?? 'someone'}'
+              "${editing['pending_bank_requested_at'] != null ? ' on ${dmy(editing['pending_bank_requested_at'])}' : ''}. "
+              'The fields below still show the account in use; payments keep going there until it is approved '
+              '(close this form and ${tapWord.toLowerCase()} the vendor to approve, reject or withdraw).',
+              tone: Tone.warning),
+        if (editing != null && editing['bank_change_pending'] != true && _bankChangedRecently(editing))
+          Text('Bank details changed on ${dmy(editing['bank_details_changed_at'])}. Confirm with the vendor before large payments.',
+              style: const TextStyle(fontSize: 12, color: Color(0xFFB45309), fontWeight: FontWeight.w600)),
         if (!bankWritable) const Text('You can view but not change the bank details.', style: TextStyle(fontSize: 12, color: Brand.muted)),
+        if (bankWritable)
+          const Text('A changed bank account is not used straight away: a second person with bank edit access must approve it first.',
+              style: TextStyle(fontSize: 12, color: Brand.muted)),
         AppTextField(label: 'Bank name', controller: bName, enabled: bankWritable),
         AppTextField(label: 'Account no.', controller: bAcc, enabled: bankWritable),
         AppTextField(label: 'IFSC', controller: bIfsc, enabled: bankWritable),
@@ -958,20 +1074,102 @@ class _VendorsState extends State<_Vendors> {
             'referral_type': 'employee', 'referred_by_user_id': int.tryParse(refChoice!.substring(2)), 'referred_by_name': null, 'referred_by_phone': null,
           },
         };
-        if (editing != null) {
-          await Api.patch('/accounts/vendors/${editing['id']}', data: payload);
-        } else {
-          await Api.post('/accounts/vendors', data: payload);
+        final res = editing != null
+            ? await Api.patch('/accounts/vendors/${editing['id']}', data: payload)
+            : await Api.post('/accounts/vendors', data: payload);
+        if (res is Map && res['bank_change_pending'] == true) {
+          bool diff(String k, TextEditingController c) => c.text.trim() != '${editing?[k] ?? ''}'.trim();
+          final bankDirty = bankWritable &&
+              editing != null &&
+              (diff('bank_name', bName) || diff('bank_account_no', bAcc) || diff('ifsc_code', bIfsc) || diff('account_holder_name', bHolder));
+          if (bankDirty || editing?['bank_change_pending'] != true) bankPendingNote = true;
         }
       },
     );
     if (ok) _list.currentState?.reload();
+    if (ok && bankPendingNote && mounted) {
+      await showMessage(
+          context,
+          'Bank change waiting for approval',
+          "The other details of '${name.text.trim()}' are saved, but the new bank details are NOT live yet. A second person with "
+              'Vendors › Bank details › Edit must approve them (${tapWord.toLowerCase()} the vendor and use Approve bank change). Until then payments still go '
+              'to the old account, and payment runs for this vendor cannot be sent for approval.');
+    }
+  }
+
+  static bool _bankChangedRecently(Json v) {
+    final at = DateTime.tryParse('${v['bank_details_changed_at'] ?? ''}');
+    return at != null && DateTime.now().difference(at).inDays < 7;
+  }
+
+  /// Approve / reject / withdraw a pending vendor bank change (a vendor's bank
+  /// account is never changed by one person alone).
+  Future<void> _bankAction(Json v, String action) async {
+    String? reason;
+    if (action == 'approve') {
+      final ok = await confirmDialog(context,
+          title: 'Approve this bank change?',
+          message: "Payments to '${v['name']}' will go to ${v['pending_bank_name'] ?? 'the new bank'}, a/c ${v['pending_bank_account_masked'] ?? '—'}, "
+              'IFSC ${v['pending_ifsc_code'] ?? '—'}. Check the new details with the vendor first.',
+          confirmLabel: 'Approve change');
+      if (!ok) return;
+    } else if (action == 'withdraw') {
+      final ok = await confirmDialog(context,
+          title: 'Withdraw your bank change request?',
+          message: 'The old bank details stay as they are. You can ask again later.',
+          confirmLabel: 'Withdraw request');
+      if (!ok) return;
+    } else {
+      if (!mounted) return;
+      reason = await promptDialog(context,
+          title: 'Reject this bank change?',
+          message: 'The old bank details stay as they are. Tell the requester why, so they can correct it.',
+          label: 'Reason for rejecting',
+          confirmLabel: 'Reject change');
+      if (reason == null) return;
+    }
+    if (!mounted) return;
+    final seen = v['pending_bank_version'];
+    final done = await runAction(
+      context,
+      () => action == 'approve'
+          ? Api.post('/accounts/vendors/${v['id']}/bank-change/approve', data: {'pending_version': seen})
+          : Api.post('/accounts/vendors/${v['id']}/bank-change/reject', data: {'reason': reason, 'pending_version': seen}),
+      success: action == 'approve'
+          ? "The new bank details of '${v['name']}' are now live and will be used for payments."
+          : action == 'withdraw'
+              ? 'Request withdrawn. The bank details stay as they were.'
+              : "Bank change rejected. The bank details of '${v['name']}' stay as they were.",
+    );
+    if (done) _list.currentState?.reload();
   }
 
   @override
   Widget build(BuildContext context) {
+    void rowMenu(Json v, VoidCallback reload) => _menu(context, title: '${v['name']}', [
+          if (finCan('vendors', 'edit')) ('Edit', () => _form(editing: v), false),
+          if (v['bank_change_pending'] == true && v['pending_bank_requested_by_id'] == Perm.userId)
+            ('Withdraw bank change request', () => _bankAction(v, 'withdraw'), false),
+          // The server wants the grant itself (role or extra), not admin-ness.
+          if (v['bank_change_pending'] == true &&
+              v['pending_bank_requested_by_id'] != Perm.userId &&
+              Perm.user['permissions'] is List &&
+              (Perm.user['permissions'] as List).contains('accounts:vendors.bank_details:edit')) ...[
+            ('Approve bank change', () => _bankAction(v, 'approve'), false),
+            ('Reject bank change', () => _bankAction(v, 'reject'), true),
+          ],
+          if (finCan('vendors', 'delete'))
+            ('Delete', () async {
+              final ok = await confirmDialog(context,
+                  title: 'Delete this vendor?',
+                  message: "Delete '${v['name']}'? A vendor with bills or payments cannot be deleted; set it Inactive or Blocked instead.",
+                  confirmLabel: 'Delete',
+                  danger: true);
+              if (ok && context.mounted && await runAction(context, () => Api.delete('/accounts/vendors/${v['id']}'))) reload();
+            }, true),
+        ]);
     return _ListPage(
-      fab: finCan('vendors', 'create') ? CreateFab(label: 'New Vendor', onPressed: () => _form()) : null,
+      actions: [if (finCan('vendors', 'create')) HeaderButton('+ New Vendor', onPressed: () => _form())],
       body: ApiListView(
         key: _list,
         searchHint: 'Search code, name, GSTIN, city',
@@ -983,30 +1181,28 @@ class _VendorsState extends State<_Vendors> {
               : rows.where((v) => [v['code'], v['name'], v['gstin'], v['city']].any((x) => '${x ?? ''}'.toLowerCase().contains(q))).toList());
         },
         emptyText: 'No vendors yet.',
-        itemBuilder: (ctx, v, reload) => RecordCard(
-          code: '${v['code']}',
-          title: '${v['name']}',
-          subtitle: [v['gstin'], v['city'], v['state']].where((x) => x != null && '$x'.isNotEmpty).join(' · '),
-          trailing: _pill(v['status']),
-          meta: [
-            ('GST', _gstRegLabels['${v['gst_registration_type']}'] ?? txt(v['gst_registration_type'])),
-            if (v['payment_days'] != null) ('Payment days', '${v['payment_days']}'),
-            if (v['credit_limit'] != null) ('Credit limit', inr(v['credit_limit'])),
-            if (v['msme_category'] != null) ('MSME', '${v['msme_category']}'),
-          ],
-          onTap: () => _menu(ctx, [
-            if (finCan('vendors', 'edit')) ('Edit', () => _form(editing: v), false),
-            if (finCan('vendors', 'delete'))
-              ('Delete', () async {
-                final ok = await confirmDialog(context,
-                    title: 'Delete this vendor?',
-                    message: "Delete '${v['name']}'? A vendor with bills or payments cannot be deleted; set it Inactive or Blocked instead.",
-                    confirmLabel: 'Delete',
-                    danger: true);
-                if (ok && context.mounted && await runAction(context, () => Api.delete('/accounts/vendors/${v['id']}'))) reload();
-              }, true),
-          ]),
-        ),
+        onRowTap: rowMenu,
+        columns: [
+          WebColumn<Json>('Code', cell: (v) => v['code'], width: 110, link: true, sortKey: 'code'),
+          WebColumn<Json>('Name',
+              cell: (v) => v['bank_change_pending'] == true
+                  ? Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                      Text('${v['name']}', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, color: Brand.heading)),
+                      const StatusBadge('Bank change pending', color: Color(0xFFB45309)),
+                    ])
+                  : v['name'],
+              minWidth: 200,
+              flex: 2,
+              sortKey: 'name'),
+          WebColumn<Json>('GST type', cell: (v) => _gstRegLabels['${v['gst_registration_type']}'] ?? v['gst_registration_type'], width: 130),
+          WebColumn<Json>('GSTIN', cell: (v) => v['gstin'], width: 160),
+          WebColumn<Json>('City / State',
+              cell: (v) => [v['city'], v['state']].where((x) => x != null && '$x'.isNotEmpty).join(' · '), minWidth: 150),
+          WebColumn<Json>('Payment days', cell: (v) => v['payment_days'], numeric: true, width: 120),
+          WebColumn<Json>('Credit limit (₹)', cell: (v) => v['credit_limit'] != null ? amt(v['credit_limit']) : null, numeric: true, width: 140),
+          WebColumn<Json>('MSME', cell: (v) => v['msme_category'], width: 100),
+          WebColumn<Json>('Status', cell: (v) => _pill(v['status']), width: 110),
+        ],
       ),
     );
   }
@@ -1020,7 +1216,7 @@ const _ioNext = {
 const _ioAction = {
   'in_progress': ('Start', 'The order is released and keeps taking postings.'),
   'completed': ('Complete', 'Work is done (technically complete): no new postings are allowed. It can be set back to In progress if a late bill arrives.'),
-  'closed': ('Close', 'Closing is final: no postings, and reopening needs a Partner’s approval. Open purchase orders on it must be invoiced or moved first.'),
+  'closed': ('Close', 'Closing is final: no postings, and reopening needs a Director’s approval. Open purchase orders on it must be invoiced or moved first.'),
 };
 const _ioTypes = {'capital': 'Capital', 'maintenance': 'Maintenance', 'it': 'IT', 'training': 'Training', 'development': 'Development (R&D)'};
 
@@ -1104,7 +1300,7 @@ class _InternalOrdersState extends State<_InternalOrders> {
     if (o['status'] == 'closed') {
       reason = await promptDialog(context,
           title: 'Reopen ${o['code']}?',
-          message: "Reopening a closed order needs a Partner's approval.",
+          message: "Reopening a closed order needs a Director's approval.",
           label: 'Reason',
           confirmLabel: 'Ask to reopen');
       if (reason == null) return;
@@ -1122,11 +1318,13 @@ class _InternalOrdersState extends State<_InternalOrders> {
       showSnack(
           context,
           res.statusCode == 202
-              ? '${d is Map && d['message'] != null ? d['message'] : "Reopening ${o['code']} is waiting for a Partner's approval."}'
+              ? '${d is Map && d['message'] != null ? d['message'] : "Reopening ${o['code']} is waiting for a Director's approval."}'
               : 'Status changed.');
       setState(() => _tick++);
     } catch (e) {
-      if (mounted) showSnack(context, 'Could not change the status of internal order ${o['code']}. ${ApiClient.describe(e)}', error: true);
+      if (mounted) {
+        showMessage(context, 'Could not change the status of internal order ${o['code']}', ApiClient.describe(e), danger: true);
+      }
     }
   }
 
@@ -1137,39 +1335,42 @@ class _InternalOrdersState extends State<_InternalOrders> {
       key: ValueKey(_tick),
       load: () async => sortByCode(asRows(await Api.get('/accounts/internal-orders')), 'code'),
       builder: (ctx, rows, _) => _ListPage(
-        fab: finCan('internal_orders', 'create') ? CreateFab(label: 'New Order', onPressed: () => _form()) : null,
-        body: ListView(padding: const EdgeInsets.only(top: 8, bottom: 88), children: [
-          if (rows.isEmpty) const EmptyView('No internal orders yet.'),
-          for (final o in rows)
-            RecordCard(
-              code: '${o['code']}',
-              title: '${o['name']}',
-              subtitle: '${_ioTypes['${o['order_type']}'] ?? o['order_type']}${o['cost_center_name'] != null ? ' · ${o['cost_center_name']}' : ''}',
-              trailing: _pill(o['status']),
-              meta: [
-                if (o['start_date'] != null || o['end_date'] != null) ('Period', '${fmtDate(o['start_date'])} – ${fmtDate(o['end_date'])}'),
-                ('Budget', o['budgeted_amount'] != null ? inr(o['budgeted_amount']) : '—'),
-              ],
-              onTap: () => _menu(ctx, [
-                if (canEdit) ('Edit', () => _form(editing: o), false),
-                if (canEdit)
-                  for (final to in _ioNext['${o['status']}'] ?? const <String>[])
-                    (
-                      o['status'] == 'closed' ? 'Reopen' : (o['status'] == 'completed' && to == 'in_progress' ? 'Undo complete' : _ioAction[to]!.$1),
-                      () => _status(o, to),
-                      false
-                    ),
-                if (finCan('internal_orders', 'delete'))
-                  ('Delete', () async {
-                    final ok = await confirmDialog(context,
-                        title: 'Delete this internal order?',
-                        message: 'Delete ${o['code']}? An order with postings cannot be deleted; close it instead.',
-                        confirmLabel: 'Delete',
-                        danger: true);
-                    if (ok && context.mounted && await runAction(context, () => Api.delete('/accounts/internal-orders/${o['id']}'))) setState(() => _tick++);
-                  }, true),
-              ]),
-            ),
+        actions: [if (finCan('internal_orders', 'create')) HeaderButton('+ New Internal Order', onPressed: () => _form())],
+        body: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
+          WebTable<Json>(
+            rows: rows,
+            emptyText: 'No internal orders yet.',
+            onRowTap: (o) => _menu(ctx, title: '${o['code']} — ${o['name']}', [
+              if (canEdit) ('Edit', () => _form(editing: o), false),
+              if (canEdit)
+                for (final to in _ioNext['${o['status']}'] ?? const <String>[])
+                  (
+                    o['status'] == 'closed' ? 'Reopen' : (o['status'] == 'completed' && to == 'in_progress' ? 'Undo complete' : _ioAction[to]!.$1),
+                    () => _status(o, to),
+                    false
+                  ),
+              if (finCan('internal_orders', 'delete'))
+                ('Delete', () async {
+                  final ok = await confirmDialog(context,
+                      title: 'Delete this internal order?',
+                      message: 'Delete ${o['code']}? An order with postings cannot be deleted; close it instead.',
+                      confirmLabel: 'Delete',
+                      danger: true);
+                  if (ok && context.mounted && await runAction(context, () => Api.delete('/accounts/internal-orders/${o['id']}'))) setState(() => _tick++);
+                }, true),
+            ]),
+            columns: [
+              WebColumn<Json>('Code', cell: (o) => o['code'], width: 110, link: true),
+              WebColumn<Json>('Name', cell: (o) => o['name'], minWidth: 180, flex: 2),
+              WebColumn<Json>('Type', cell: (o) => _ioTypes['${o['order_type']}'] ?? o['order_type'], width: 140),
+              WebColumn<Json>('Cost center', cell: (o) => o['cost_center_name'], minWidth: 150),
+              WebColumn<Json>('Period',
+                  cell: (o) => o['start_date'] != null || o['end_date'] != null ? '${dmy(o['start_date'])} – ${dmy(o['end_date'])}' : null,
+                  width: 200),
+              WebColumn<Json>('Budget (₹)', cell: (o) => o['budgeted_amount'] != null ? amt(o['budgeted_amount']) : null, numeric: true, width: 130),
+              WebColumn<Json>('Status', cell: (o) => _pill(o['status']), width: 120),
+            ],
+          ),
         ]),
       ),
     );
@@ -1212,6 +1413,7 @@ class _OpeningState extends State<_Opening> {
   bool _posting = false;
   String? _error;
   String? _posted;
+  String? _setupError;
 
   @override
   void initState() {
@@ -1219,16 +1421,22 @@ class _OpeningState extends State<_Opening> {
     Api.get('/accounts/setup').then((s) {
       final fy = asJson(asJson(s)['current_financial_year']);
       if (mounted && fy['start_date'] != null) setState(() => _asOf = isoToDate(fy['start_date']));
-    }).catchError((_) {});
+    }).catchError((Object e) {
+      // Only pre-fills the opening date; say why so it can be picked by hand.
+      if (mounted) {
+        setState(() => _setupError =
+            'Could not read the current financial year, so the opening date is not filled in: ${ApiClient.describe(e)} Pick the date yourself.');
+      }
+    });
   }
 
-  bool get _canManage => isFinanceManager && finCan('opening_balances', 'edit');
+  bool get _canManage => finCan('opening_balances', 'edit');
 
   Future<void> _post(double total) async {
     final ok = await confirmDialog(context,
         title: 'Post opening balances?',
         message:
-            'This posts one Opening Balance voucher dated ${fmtDate(_asOf)} for ${inr(total)}. It can only be done once — to redo it, the voucher has to be reversed first.',
+            'This posts one Opening Balance voucher dated ${dmy(_asOf)} for ${inr(total)}. It can only be done once — to redo it, the voucher has to be reversed first.',
         confirmLabel: 'Post Opening Balances');
     if (!ok || !mounted) return;
     setState(() {
@@ -1268,7 +1476,7 @@ class _OpeningState extends State<_Opening> {
   }
 
   Widget _bill(_ObBill b, bool vendor, VoidCallback remove) => Container(
-        margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+        margin: const EdgeInsets.only(bottom: 8),
         padding: const EdgeInsets.all(10),
         decoration: BoxDecoration(color: Colors.white, border: Border.all(color: Brand.border), borderRadius: BorderRadius.circular(12)),
         child: Column(children: [
@@ -1285,7 +1493,10 @@ class _OpeningState extends State<_Opening> {
                 }),
               ),
             ),
-            IconButton(icon: const Icon(Icons.close_rounded, color: Brand.danger), onPressed: remove),
+            IconButton(
+                tooltip: vendor ? 'Remove bill' : 'Remove invoice',
+                icon: const Icon(Icons.close_rounded, color: Brand.danger),
+                onPressed: remove),
           ]),
           const SizedBox(height: 8),
           AppTextField(label: vendor ? 'Bill no.' : 'Invoice no.', controller: b.number),
@@ -1310,44 +1521,24 @@ class _OpeningState extends State<_Opening> {
     final totalCr = round2(ledgerCr + vTotal);
     final diff = round2(totalDr - totalCr);
     final balanced = diff.abs() < 0.005 && totalDr > 0;
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      bottomNavigationBar: _canManage
-          ? SafeArea(
-              child: Container(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                decoration: const BoxDecoration(color: Colors.white, border: Border(top: BorderSide(color: Brand.border))),
-                child: Row(children: [
-                  Expanded(
-                    child: Text(
-                      !balanced
-                          ? (totalDr == 0 ? 'Enter at least one balance.' : 'Debits must equal credits before posting.')
-                          : (_asOf == null ? 'Pick the opening date.' : 'Balanced'),
-                      style: TextStyle(fontSize: 12.5, color: balanced && _asOf != null ? Brand.success : Brand.danger),
-                    ),
-                  ),
-                  actionBtn(_posting ? 'Posting…' : 'Post Opening Balances',
-                      balanced && _asOf != null && !_posting ? () => _post(totalDr) : null,
-                      primary: true),
-                ]),
-              ),
-            )
-          : null,
-      body: ListView(padding: const EdgeInsets.only(top: 8, bottom: 24), children: [
+    return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
         const InfoBanner('Posted once, as one Opening Balance voucher dated the first day the books start in this system.'),
+        if (_setupError != null) InfoBanner(_setupError!, tone: Tone.warning),
         if (_error != null) padded(ErrorBanner(_error!)),
         if (_posted != null) InfoBanner(_posted!, tone: Tone.success),
-        if (!_canManage) const InfoBanner('Only a Finance Manager (or admin) can post opening balances.', tone: Tone.warning),
+        if (!_canManage) const InfoBanner(
+            "Posting opening balances needs 'Edit' on Finance & Accounting › Opening Balances. Ask an admin to tick it on your role in Organization › Role & Permissions.",
+            tone: Tone.warning),
         padded(DateField(label: 'Opening date (first day of books)', required: true, value: _asOf, onChanged: (d) => setState(() => _asOf = d))),
         padded(AppTextField(label: 'Narration', controller: _narration)),
         SectionTitle('Ledger balances',
-            action: TextButton(onPressed: () => setState(() => _ledgers.add(_ObLine())), child: const Text('+ Add line'))),
+            action: WebButton('+ Add line', small: true, onPressed: () => setState(() => _ledgers.add(_ObLine())))),
         padded(const Text(
             'Assets, liabilities and capital only — party control accounts are entered bill-wise below, and income / expense ledgers start each year at zero.',
             style: TextStyle(fontSize: 12, color: Brand.muted))),
         for (final l in _ledgers)
           Container(
-            margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            margin: const EdgeInsets.only(bottom: 8),
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(color: Colors.white, border: Border.all(color: Brand.border), borderRadius: BorderRadius.circular(12)),
             child: Column(children: [
@@ -1368,7 +1559,10 @@ class _OpeningState extends State<_Opening> {
                   ),
                 ),
                 if (_ledgers.length > 1)
-                  IconButton(icon: const Icon(Icons.close_rounded, color: Brand.danger), onPressed: () => setState(() => _ledgers.remove(l))),
+                  IconButton(
+                      tooltip: 'Remove line',
+                      icon: const Icon(Icons.close_rounded, color: Brand.danger),
+                      onPressed: () => setState(() => _ledgers.remove(l))),
               ]),
               const SizedBox(height: 8),
               Row(children: [
@@ -1382,10 +1576,11 @@ class _OpeningState extends State<_Opening> {
               ]),
             ]),
           ),
-        SectionTitle('Vendor bills (unpaid)', action: TextButton(onPressed: () => setState(() => _vendors.add(_ObBill())), child: const Text('+ Add bill'))),
+        SectionTitle('Vendor bills (unpaid)',
+            action: WebButton('+ Add bill', small: true, onPressed: () => setState(() => _vendors.add(_ObBill())))),
         for (final b in [..._vendors]) _bill(b, true, () => setState(() => _vendors.remove(b))),
         SectionTitle('Customer invoices (unpaid)',
-            action: TextButton(onPressed: () => setState(() => _customers.add(_ObBill())), child: const Text('+ Add invoice'))),
+            action: WebButton('+ Add invoice', small: true, onPressed: () => setState(() => _customers.add(_ObBill())))),
         for (final b in [..._customers]) _bill(b, false, () => setState(() => _customers.remove(b))),
         DetailSection('Totals', children: [
           AmountRow('Ledger debits', inr(ledgerDr)),
@@ -1396,7 +1591,20 @@ class _OpeningState extends State<_Opening> {
           AmountRow('Total credit', inr(totalCr), bold: true),
           AmountRow(diff.abs() < 0.005 ? 'Balanced' : 'Difference', inr(diff.abs()), bold: true, color: diff.abs() < 0.005 ? Brand.success : Brand.danger),
         ]),
-      ]),
-    );
+        // Portal: the post button sits under the form at normal width.
+        if (_canManage)
+          Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            WebButton(_posting ? 'Posting…' : 'Post Opening Balances',
+                kind: WebButtonKind.primary,
+                busy: _posting,
+                onPressed: balanced && _asOf != null && !_posting ? () => _post(totalDr) : null),
+            Text(
+              !balanced
+                  ? (totalDr == 0 ? 'Enter at least one balance.' : 'Debits must equal credits before posting.')
+                  : (_asOf == null ? 'Pick the opening date.' : 'Balanced'),
+              style: TextStyle(fontSize: 12.5, color: balanced && _asOf != null ? Brand.success : Brand.danger),
+            ),
+          ]),
+      ]);
   }
 }

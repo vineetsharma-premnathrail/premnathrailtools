@@ -359,7 +359,8 @@ export default function NewP2PRequestPage() {
           return
         }
         setEditing(pr)
-        setProjectId(pr.project_label || '')
+        // A store requirement with no project carries the purpose as its label ("Store requirement"): not a project.
+        setProjectId(pr.purpose === 'stock' && pr.project_label === 'Store requirement' ? '' : (pr.project_label || ''))
         setProjectHeadId(pr.project_head_id ? String(pr.project_head_id) : '')
         {
           const a = pr as unknown as Record<string, unknown>
@@ -552,7 +553,8 @@ export default function NewP2PRequestPage() {
         purpose: purpose || null,
         // Only a machine project names a project; for the rest the server
         // fills the label from what it is charged to (or the purpose).
-        project_label: (purpose === 'machine_project' || purpose === 'customer_order') ? projectId.trim() : null,
+        project_label: (purpose === 'machine_project' || purpose === 'customer_order') ? projectId.trim()
+          : purpose === 'stock' ? (projectId.trim() || null) : null,
         project_head_id: showProjectHead && projectHeadId ? Number(projectHeadId) : null,
         account_assignment: acctKind || null,
         ...Object.fromEntries(ACCOUNT_ASSIGNMENTS.map((x) => [x.fk, x.value === acctKind && acctId ? Number(acctId) : null])),
@@ -696,9 +698,10 @@ export default function NewP2PRequestPage() {
                 <VisOptionValues vis={vis} dropdown="purpose" />
               </div>
               {/* Charged To is hidden for now (owner 2026-10-28); the Project sits beside the Purpose. */}
-              {(purpose === 'machine_project' || purpose === 'customer_order') && (
+              {(purpose === 'machine_project' || purpose === 'customer_order' || purpose === 'stock') && (
                 <div data-tour="pr-new-project" style={{ minWidth: 0 }}>
-                  <label style={labelStyle}>Project <Req /></label>
+                  {/* Store requirement: optional — the project this stock is bought for (owner, 2026-12-07). */}
+                  <label style={labelStyle}>Project {isProjectPurpose ? <Req /> : <span style={{ fontWeight: 400, color: '#78716c' }}>(if for a project)</span>}</label>
                   <div id="pr-field-project">
                     {/* Typed by hand for now (owner, 2026-11-18): no project list. */}
                     <input aria-label="Project" style={inputStyle} maxLength={255} value={projectId}

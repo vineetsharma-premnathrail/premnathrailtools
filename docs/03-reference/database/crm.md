@@ -1,6 +1,6 @@
 # Database dictionary: crm
 
-> **GENERATED FILE. Do not edit by hand.** Source: SQLAlchemy metadata (`app.db.base.Base`). Generated on 2026-11-28 from commit ff742397 plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: SQLAlchemy metadata (`app.db.base.Base`). Generated on 2026-12-07 from commit 3cdd5ead plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
 24 tables. Type names are the SQLAlchemy types; `PK` primary key, `FK` foreign key, `NN` not null, `U` unique.
@@ -95,6 +95,8 @@ Model: `CrmDocument`. A file uploaded against an Inquiry/Tender, stored in Share
 | `org_id` | INTEGER |  |  | crm_organizations.id |
 | `created_by_id` | INTEGER |  |  |  |
 | `shared_via_tor` | BOOLEAN | NN | False |  |
+| `shared_with_bd_at` | DATETIME |  |  |  |
+| `shared_with_bd_by_id` | INTEGER |  |  |  |
 | `created_at` | DATETIME | NN | db: now() |  |
 | `updated_at` | DATETIME | NN | db: now() |  |
 | `is_deleted` | BOOLEAN | NN | False |  |

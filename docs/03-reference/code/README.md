@@ -1,23 +1,23 @@
 # Code reference index
 
-> **GENERATED FILE. Do not edit by hand.** Source: source tree. Generated on 2026-11-28 from commit ff742397 plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: source tree. Generated on 2026-12-07 from commit 3cdd5ead plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
 Per-area listings of classes and functions:
 
 | Area | Python files | File |
 |---|---|---|
-| accounts | 144 | [backend-accounts.md](backend-accounts.md) |
+| accounts | 145 | [backend-accounts.md](backend-accounts.md) |
 | crm | 74 | [backend-crm.md](backend-crm.md) |
 | design | 48 | [backend-design.md](backend-design.md) |
 | electrical | 33 | [backend-electrical.md](backend-electrical.md) |
 | erp | 39 | [backend-erp.md](backend-erp.md) |
-| hr | 81 | [backend-hr.md](backend-hr.md) |
+| hr | 95 | [backend-hr.md](backend-hr.md) |
 | hydraulic | 38 | [backend-hydraulic.md](backend-hydraulic.md) |
 | main | 44 | [backend-main.md](backend-main.md) |
 | maintenance | 43 | [backend-maintenance.md](backend-maintenance.md) |
-| organization | 44 | [backend-organization.md](backend-organization.md) |
-| p2p | 94 | [backend-p2p.md](backend-p2p.md) |
+| organization | 46 | [backend-organization.md](backend-organization.md) |
+| p2p | 98 | [backend-p2p.md](backend-p2p.md) |
 | platform-auth | 2 | [backend-platform-auth.md](backend-platform-auth.md) |
 | platform-cli | 4 | [backend-platform-cli.md](backend-platform-cli.md) |
 | platform-core | 80 | [backend-platform-core.md](backend-platform-core.md) |
@@ -26,8 +26,8 @@ Per-area listings of classes and functions:
 | platform-modules | 1 | [backend-platform-modules.md](backend-platform-modules.md) |
 | platform-root | 2 | [backend-platform-root.md](backend-platform-root.md) |
 | platform-services | 1 | [backend-platform-services.md](backend-platform-services.md) |
-| platform-tasks | 17 | [backend-platform-tasks.md](backend-platform-tasks.md) |
-| platform-utils | 9 | [backend-platform-utils.md](backend-platform-utils.md) |
+| platform-tasks | 18 | [backend-platform-tasks.md](backend-platform-tasks.md) |
+| platform-utils | 10 | [backend-platform-utils.md](backend-platform-utils.md) |
 | production | 48 | [backend-production.md](backend-production.md) |
 | products | 16 | [backend-products.md](backend-products.md) |
 | projects | 31 | [backend-projects.md](backend-projects.md) |

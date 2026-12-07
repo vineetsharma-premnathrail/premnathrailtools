@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 
@@ -8,6 +10,7 @@ import '../../ui/files.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/perms.dart';
+import '../../ui/web_controls.dart' show FilterButton;
 import '../../ui/widgets.dart';
 import 'mt_assets.dart';
 import 'mt_common.dart';
@@ -62,73 +65,70 @@ class _RequestsListState extends State<RequestsList> {
   @override
   Widget build(BuildContext context) {
     final branches = MtLookups.branches(_lookups);
-    final header = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        MtHeader(_isMt ? 'Maintenance Requests' : 'My Maintenance Requests'),
-        filterRow([
-          FilterSelect<String>(
-            allLabel: 'All statuses',
-            value: _status,
-            options: optionsOf(requestStatusLabels),
-            onChanged: (v) => _refilter(() => _status = v),
-          ),
+    final header = MtHeader(_isMt ? 'Maintenance Requests' : 'My Maintenance Requests', actions: [
+      FilterButton(
+        active: countSet([_status, _branch, _mine]),
+        onClear: () => _refilter(() {
+          _status = null;
+          _branch = null;
+          _mine = false;
+        }),
+        builder: (ctx, setS) => [
+          filterSelect<String>('Status', 'All statuses', _status, optionsOf(requestStatusLabels),
+              (v) => setS(() => _refilter(() => _status = v))),
           if (branches.length > 1 || _branch != null)
-            FilterSelect<int>(
-              allLabel: 'All plants',
-              value: _branch,
-              options: branches,
-              onChanged: (v) => _refilter(() => _branch = v),
-            ),
-          if (_isMt) FilterToggle(label: 'Raised by me', value: _mine, onChanged: (v) => _refilter(() => _mine = v)),
-        ]),
-      ],
-    );
-    return withFab(
-      ApiListView(
-        key: _list,
-        load: _load,
-        searchHint: 'Search by number, asset or problem…',
-        header: header,
-        emptyText: _status != null || _mine || _branch != null
-            ? 'No requests match these filters.'
-            : 'No maintenance requests yet. Use “Report Breakdown” when a machine stops or misbehaves.',
-        itemBuilder: (ctx, r, reload) => _requestCard(ctx, r, reload),
+            filterSelect<int>('Plant', 'All plants', _branch, branches, (v) => setS(() => _refilter(() => _branch = v))),
+          if (_isMt) filterCheck('Raised by me', _mine, (v) => setS(() => _refilter(() => _mine = v))),
+        ],
       ),
-      CreateFab(
-        label: 'Report Breakdown',
-        onPressed: () => reportBreakdown(context, onCreated: () => _list.currentState?.reload()),
-      ),
-    );
-  }
+      HeaderButton('+ Report Breakdown',
+          onPressed: () => reportBreakdown(context, onCreated: () => _list.currentState?.reload())),
+    ]);
+    Future<void> open(Json r, VoidCallback reload) async {
+      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => RequestDetailScreen(id: asInt(r['id'])!)));
+      reload();
+    }
 
-  Widget _requestCard(BuildContext context, Json r, VoidCallback reload) {
-    final wo = asMap(r['work_order']);
-    final type = label(requestTypeLabels, r['request_type']).split(' (').first;
-    return RecordCard(
-      code: str(r['request_number']),
-      title: _vis.column('requests', 'asset') ? '${str(r['asset_code'])} ${str(r['asset_name'])}'.trim() : str(r['request_number']),
-      subtitle: _vis.column('requests', 'problem') ? str(r['problem_description']) : null,
-      trailing: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-        statusPill(requestStatusLabels, requestStatusHex, r['status']),
-        if (r['can_confirm'] == true)
-          const Padding(
-            padding: EdgeInsets.only(top: 4),
-            child: Text('Confirm repair', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: kAmber)),
-          ),
-      ]),
-      meta: [
-        if (_vis.column('requests', 'type')) ('Type', r['machine_down'] == true ? '$type · Machine down' : type),
-        if (_vis.column('requests', 'priority')) ('Priority', priorityText(r['priority'])),
-        if (_vis.column('requests', 'reported')) ('Reported', fmtDateTime(r['reported_at'])),
-        if (_vis.column('requests', 'raised_by')) ('Raised By', txt(r['raised_by_name'])),
+    String type(Json r) => label(requestTypeLabels, r['request_type']).split(' (').first;
+    return ApiListView(
+      key: _list,
+      load: _load,
+      searchHint: 'Search by number, asset or problem…',
+      header: header,
+      emptyText: _status != null || _mine || _branch != null
+          ? 'No requests match these filters.'
+          : 'No maintenance requests yet. Use “Report Breakdown” when a machine stops or misbehaves.',
+      // Portal table: Request No., Asset, Type, Problem, Priority, Reported, Raised By, Status, Work Order.
+      columns: [
+        WebColumn<Json>('Request No.', cell: (r) => str(r['request_number']), width: 140, link: true, sortKey: 'request_number'),
+        if (_vis.column('requests', 'asset'))
+          WebColumn<Json>('Asset', cell: (r) => '${str(r['asset_code'])} ${str(r['asset_name'])}'.trim(), minWidth: 180),
+        if (_vis.column('requests', 'type'))
+          WebColumn<Json>('Type', cell: (r) => r['machine_down'] == true ? '${type(r)} · Machine down' : type(r)),
+        if (_vis.column('requests', 'problem'))
+          WebColumn<Json>('Problem', cell: (r) => str(r['problem_description']), minWidth: 200, flex: 2, maxLines: 1),
+        if (_vis.column('requests', 'priority'))
+          WebColumn<Json>('Priority', cell: (r) => priorityPill(r['priority']), width: 110),
+        if (_vis.column('requests', 'reported'))
+          WebColumn<Json>('Reported', cell: (r) => fmtDateTime(r['reported_at']), width: 150),
+        if (_vis.column('requests', 'raised_by')) WebColumn<Json>('Raised By', cell: (r) => str(r['raised_by_name'])),
+        WebColumn<Json>('Status',
+            cell: (r) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  statusPill(requestStatusLabels, requestStatusHex, r['status']),
+                  if (r['can_confirm'] == true)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 4),
+                      child: Text('Confirm repair', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: kAmber)),
+                    ),
+                ]),
+            width: 160),
         if (_vis.column('requests', 'work_order'))
-          ('Work Order', wo == null ? '—' : '${wo['wo_number']} · ${label(woStatusLabels, wo['status'])}'),
+          WebColumn<Json>('Work Order', cell: (r) {
+            final wo = asMap(r['work_order']);
+            return wo == null ? '—' : '${wo['wo_number']} · ${label(woStatusLabels, wo['status'])}';
+          }, minWidth: 170),
       ],
-      onTap: () async {
-        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => RequestDetailScreen(id: asInt(r['id'])!)));
-        reload();
-      },
+      onRowTap: (r, reload) => open(r, reload),
     );
   }
 }
@@ -187,16 +187,16 @@ Future<void> reportBreakdown(BuildContext context, {Json? asset, VoidCallback? o
               border: Border.all(color: machineDown ? kRed.withValues(alpha: 0.35) : Brand.border),
               color: machineDown ? kRed.withValues(alpha: 0.06) : null,
             ),
-            child: CheckboxListTile(
-              value: machineDown,
-              controlAffinity: ListTileControlAffinity.leading,
-              onChanged: (v) => setS(() => machineDown = v ?? false),
-              title: Text('Machine is stopped',
-                  style: TextStyle(fontWeight: FontWeight.w700, color: machineDown ? const Color(0xFFB91C1C) : Brand.heading)),
-              subtitle: const Text(
-                  "Starts the downtime clock from the time below and blocks the machine in Production until it's repaired.",
-                  style: TextStyle(fontSize: 12)),
-            ),
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              CheckField(label: 'Machine is stopped', value: machineDown, onChanged: (v) => setS(() => machineDown = v)),
+              const Padding(
+                padding: EdgeInsets.only(left: 32, top: 4),
+                child: Text(
+                    "Starts the downtime clock from the time below and blocks the machine in Production until it's repaired.",
+                    style: TextStyle(fontSize: 12, color: Brand.muted)),
+              ),
+            ]),
           ),
         ],
         if (vis.section('problem')) ...[
@@ -239,28 +239,22 @@ Future<void> reportBreakdown(BuildContext context, {Json? asset, VoidCallback? o
         ],
         if (vis.section('photos')) ...[
           sheetSection('Photos', extra: '(optional)'),
-          Row(children: [
-            Expanded(
-              child: smallBtn('Take photo', () async {
+          // Windows has no camera: one "Choose files" button.
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            if (!Platform.isWindows)
+              smallBtn('Take photo', () async {
                 final f = await Files.takePhoto();
                 if (f != null) setS(() => photos.add(f));
               }),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: smallBtn('Choose photos', () async {
-                final f = await Files.pickPhoto();
-                if (f != null) setS(() => photos.add(f));
-              }),
-            ),
+            smallBtn(Platform.isWindows ? 'Choose files' : 'Choose photos', () async {
+              final f = await Files.pickPhoto();
+              if (f != null) setS(() => photos.add(f));
+            }),
           ]),
           for (var i = 0; i < photos.length; i++)
             Row(children: [
               Expanded(child: Text(photos[i].filename ?? 'Photo ${i + 1}', overflow: TextOverflow.ellipsis)),
-              TextButton(
-                onPressed: () => setS(() => photos.removeAt(i)),
-                child: const Text('Remove', style: TextStyle(color: kRed)),
-              ),
+              WebButton('Remove', small: true, kind: WebButtonKind.danger, onPressed: () => setS(() => photos.removeAt(i))),
             ]),
           hintText(photos.isEmpty
               ? 'A photo of the fault, panel alarm or leak helps the technician come prepared.'
@@ -350,7 +344,7 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
       if (d is Map) setState(() => _req = Map<String, dynamic>.from(d));
       if (success != null) showSnack(context, success);
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) await showMessage(context, 'Action failed', ApiClient.describe(e), danger: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -389,7 +383,7 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
     try {
       lk = await MtLookups.get();
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) await showMessage(context, 'Could not open the work order form', ApiClient.describe(e), danger: true);
       return;
     }
     final allow = await assigneeFilter('maintenance:work_orders.assign');
@@ -493,9 +487,15 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
   Widget build(BuildContext context) {
     final req = _req;
     final actions = req == null ? <BarAction>[] : _actions(req);
+    final inHeader = actionsInHeader(context);
     return SubPage(
       title: str(req?['request_number']).isEmpty ? 'Request' : str(req!['request_number']),
-      bottom: actions.isEmpty ? null : ActionBar(actions, busy: _busy),
+      actions: [
+        if (req != null) statusPill(requestStatusLabels, requestStatusHex, req['status']),
+        if (req != null && req['machine_down'] == true) const Pill('Machine down', kRed),
+        if (inHeader) ...headerActionsOf(actions, busy: _busy),
+      ],
+      bottom: actions.isEmpty || inHeader ? null : ActionBar(actions, busy: _busy),
       body: req == null
           ? (_error != null ? ErrorView(_error!, onRetry: _load) : const LoadingView())
           : RefreshIndicator(onRefresh: _load, child: _body(req)),
@@ -510,14 +510,6 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
     return ListView(
       padding: const EdgeInsets.only(bottom: 24),
       children: [
-        MtHeader(str(req['request_number']), caps: 'Maintenance Request'),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-          child: Wrap(spacing: 8, runSpacing: 6, children: [
-            statusPill(requestStatusLabels, requestStatusHex, req['status']),
-            if (req['machine_down'] == true) const Pill('Machine down', kRed),
-          ]),
-        ),
         if (req['can_confirm'] == true && wo != null)
           NoteBanner(
             'Maintenance says this is fixed — is the machine OK?\n'

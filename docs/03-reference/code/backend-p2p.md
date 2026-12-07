@@ -1,6 +1,6 @@
 # Code reference (backend): p2p
 
-> **GENERATED FILE. Do not edit by hand.** Source: Python source parsed with `ast` (no code is executed). Generated on 2026-11-28 from commit ff742397 plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: Python source parsed with `ast` (no code is executed). Generated on 2026-12-07 from commit 3cdd5ead plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
 Public classes and functions with the first line of their docstring. Private names (leading `_`) are counted, not listed.
@@ -52,6 +52,7 @@ Procurement approvals on the central approval engine
 - `submit_pr(db: Session, pr: P2PRequest, requester: User)`: Send a requisition into approval. If the workflow is off (or no stage
 - `po_risk_context(po: P2PPurchaseOrder, risk: dict)`: The PO fields of the approval context (see _PO_CONTEXT_FIELDS).
 - `submit_po(db: Session, pr: P2PRequest, po: P2PPurchaseOrder, submitter: User)`: Send a PO into approval (PO → issued; the requisition's header status is
+- `preview_po_approvers(db: Session, pr: P2PRequest, po: P2PPurchaseOrder)`: Who will approve this PO, stage by stage, before it is sent for approval (owner, 2026-12-03: shown …
 - `pr_request(db: Session, pr_id: int)`: 
 - `latest_po(db: Session, pr_id: int, *, live_only: bool=True)`: 
 - `pending_po_requests(db: Session, pr_id: int)`: (PO, its pending approval request) for every live PO of the requisition
@@ -61,9 +62,10 @@ Procurement approvals on the central approval engine
 - `engine_party_pr_ids(user: User)`: SELECT of requisition ids the user approves (or approved) through the
 - `po_engine_party_pr_ids(user: User)`: Requisition ids whose PO the user approves (or approved) through the engine.
 - `pr_engine_party_pr_ids(user: User)`: Requisition ids the user approves (or approved) at PR stage through the engine.
+- `pr_engine_approved_by_pr_ids(user: User)`: Requisition ids on which the user APPROVED a PR-stage step through the engine (as approver,
 - `can_act_now(db: Session, user: User, pr: P2PRequest)`: Delegate / escalation target / approver of the live PR step or of any live
 - `is_approver_user(db: Session, user: User)`: (is_pr_approver, is_po_approver) through the engine — someone with an
-- _16 private name(s) not listed_
+- _19 private name(s) not listed_
 
 ### `app/modules/p2p/buyer_responsibility.py`
 
@@ -160,10 +162,12 @@ Landed cost: delivery costs loaded into stock value (SAP ME21N delivery
 
 Where every line of a requisition stands, derived (never stored).
 
+- `pr_rollup(lines: dict[int, 'LineProgress'])`: (stage, label, note) of a requisition from its lines' progress, or None when it has no lines.
 - class `LineProgress()`: 
 - `line_progress(db: Session, pr: P2PRequest)`: pr_item_id -> LineProgress for every line of `pr`, a fixed number of queries.
 - `line_progress_many(db: Session, prs: list[P2PRequest])`: pr id -> {pr_item_id -> LineProgress} for several requisitions at once. The queries are shared (one…
-- _4 private name(s) not listed_
+- `tracker_label(lp: LineProgress)`: The line's stage on the requisition page's Fulfillment column (owner, 2026-12-03), one step further…
+- _5 private name(s) not listed_
 
 ### `app/modules/p2p/models/goods_receipt.py`
 
@@ -334,12 +338,31 @@ Accounts makes the PO - Procurement > Purchase Orders (owner, 2026-11-26; merged
 - `get_handoff_or_404(db: Session, handoff_id: int)`: 
 - `po_out(db: Session, po: P2PPurchaseOrder, pr: P2PRequest \| None=None)`: A PO for the Accounts entry: the PO response plus, per line, the quantity received so far and the a…
 - `detail(db: Session, h: RFQVendorHandoff)`: The whole Accounts entry in one answer: RFQ terms, requisition, vendor, awarded lines, shared files…
-- `ensure_can_upload(db: Session, handoff_id: int, rfq: RFQ, user: User)`: 409 / 403 with the reason when this Accounts entry can't take a PO now: taken back, a request to ta…
+- `ensure_can_upload(db: Session, handoff_id: int, rfq: RFQ, user: User)`: 409 with the reason when this Accounts entry can't take a PO now: taken back, or a request to take …
 - `mark_papers_checked(db: Session, handoff_id: int, user: User, note: str \| None)`: KYC of a NEW vendor: an Accounts user (not the person who chose the vendor) confirms they checked i…
 - `ensure_no_reopen_pending(db: Session, po: P2PPurchaseOrder)`: 409 while a request to take the PO's vendor back is waiting (move / close wait for its decision).
+- `tell_buyer_po_uploaded(db: Session, rfq: RFQ, pr: P2PRequest, po: P2PPurchaseOrder, user: User)`: Owner, 2026-12-02: when Accounts uploads the Tally PO it WAITS for the buyer - the buyer is asked t…
+- `tell_buyer_po_reuploaded(db: Session, rfq: RFQ, pr: P2PRequest, po: P2PPurchaseOrder, user: User)`: Accounts uploaded the corrected Tally PO after a PO-mistake return: the buyer is asked again for th…
 - `move_to_grn(db: Session, po_id: int, user: User, note: str \| None)`: Send an APPROVED PO Accounts uploaded to the store (the store can receive goods only after this). F…
 - `close_po(db: Session, po_id: int, user: User, reason: str)`: Close (short-close) a released PO: the balance (ordered - accepted received) is written off on its …
 - _5 private name(s) not listed_
+
+### `app/modules/p2p/po_signature.py`
+
+Company stamp + the approving Director's signature on the approved PO (owner, 2026-12-01 / 2026-12-02).
+
+- `setting_specs()`: 
+- `approving_partner(db: Session, po: P2PPurchaseOrder)`: (User, decided_at) of the Director who gave the final approval of this PO, or None. Only for a fina…
+- `signature_status(db: Session, po: P2PPurchaseOrder)`: What the PO page says about the stamp and signature: {"signed_by": name\|None, "note": str\|None}.
+- `terms_signoff_spot()`: Where the sign-off block goes on the terms pages: {"x_mm", "y_mm", "width_mm", "max_height_mm"} fro…
+- `tally_changed_problem(po: P2PPurchaseOrder)`: 
+- `plan(db: Session, po: P2PPurchaseOrder, pdf: bytes, *, terms_pages: bool=False)`: (draw, problem) for a PDF of an approved PO. draw = {"png", "caption", "x_mm", "y_mm", "width_mm", …
+- `apply(pdf: bytes, draw: dict)`: Draw the block on EVERY page (pure; no database).
+- `sign_checked(db: Session, po: P2PPurchaseOrder, pdf: bytes, *, terms_pages: bool=False)`: (pdf, problem): the PDF with the block drawn on every page, and what stopped a complete sign-off (s…
+- `async sign_checked_async(db: Session, po: P2PPurchaseOrder, pdf: bytes, *, terms_pages: bool=False)`: sign_checked with the PDF work in a worker thread (the event loop serves every request): the databa…
+- `sign(db: Session, po: P2PPurchaseOrder, pdf: bytes)`: The Tally PO PDF with the stamp + signature block on EVERY page, at the position of Procurement > S…
+- `sign_terms(db: Session, po: P2PPurchaseOrder, pdf: bytes)`: The terms pages PDF with the same block on EVERY page, at the portal's fixed sign-off spot.
+- _2 private name(s) not listed_
 
 ### `app/modules/p2p/po_split.py`
 
@@ -364,6 +387,37 @@ ME21N: one approved requisition, several purchase orders.
 - `rollup_pr_status(db: Session, pr: P2PRequest, actor_id: int \| None=None, *, force: bool=False)`: Re-derive the approved requisition's header status (and PO value /
 - _3 private name(s) not listed_
 
+### `app/modules/p2p/po_terms.py`
+
+PO terms pages (owner, 2026-12-01): the two pages of the company's standard PO (PO STD. 1) - page 2 the commercial
+
+- `po_buyer_id(db: Session, po: P2PPurchaseOrder)`: The PO's buyer. A PO Accounts uploaded (store_release_required): the RFQ's buyer, else whoever sent…
+- `may_work(user: User, po: P2PPurchaseOrder, buyer_id: int \| None)`: Who may OPEN the terms pages, download the PO with its terms and send it to the vendor: the PO's bu…
+- `may_edit_terms(user: User, po: P2PPurchaseOrder, buyer_id: int \| None)`: Who may CHANGE the terms and send the PO for approval: the PO's buyer, the Purchase head (All buyer…
+- `is_approved(stage: str)`: Send to vendor opens only for a PO with its final approval (an Accounts PO still to be moved to the…
+- `has_document(po: P2PPurchaseOrder)`: 
+- `terms_editable(po: P2PPurchaseOrder)`: The state half of 'may the terms change now': only while the PO is a draft the buyer works - an Acc…
+- `locked_reason(po: P2PPurchaseOrder, stage: str)`: Why the terms can't change now (plain words, with what to do), or None while the state allows it.
+- `can_send_for_approval(user: User)`: Sending a PO for approval (the buyer's 'Add terms pages' > Save): Edit on Procurement > R.F.Q (the …
+- `is_po_approver(db: Session, user: User, po: P2PPurchaseOrder)`: True when the user is, or was, an approver (or the one who decided a step) of any approval request …
+- `sha256_hex(data: bytes)`: 
+- `freeze_terms(db: Session, po: P2PPurchaseOrder, user: User, tally_sha256: str \| None=None, extra: dict \| No…`: The moment a PO is submitted for approval: every field and section as shown is frozen into the PO, …
+- `tally_matches(po: P2PPurchaseOrder, tally_bytes: bytes)`: False only when a SHA-256 was frozen at submission and the Tally file now is another one. A PO subm…
+- `purchase_head_users(db: Session)`: The Purchase heads: active people holding All buyers' lines (edit) - told when a PO waits for terms…
+- `terms_for(db: Session, po: P2PPurchaseOrder)`: {"fields": {key: text}, "sections": {key: text}, "saved": bool, "updated_by": str\|None, "updated_a…
+- `clean_payload(fields: dict \| None, sections: dict \| None)`: 
+- `build_docx(po: P2PPurchaseOrder, terms: dict, tally_pages: int=1, terms_pages: int=2)`: The two terms pages in the company's own PO format (owner, 2026-12-02): plain A4 with NO letterhead…
+- `async terms_pdf(db: Session, po: P2PPurchaseOrder, user: User, tally_pages: int \| None=None)`: The terms pages as PDF (SharePoint renders the Word file). The Word file is kept on the PO and over…
+- `async final_pdf(db: Session, po: P2PPurchaseOrder, user: User, with_terms: bool=True, tally_bytes: bytes \| N…`: The ONE builder of the PO file that is opened, downloaded and mailed: the uploaded Tally PO and, be…
+- `async merged_pdf(db: Session, po: P2PPurchaseOrder, user: User, strict: bool=False)`: The uploaded Tally PO followed by the two terms pages (final_pdf); 422 when the upload isn't a PDF.
+- `vendor_emails(db: Session, po: P2PPurchaseOrder)`: Every email of the vendor's contact people (main contact first) and the main contact's name.
+- `vendor_contact_list(db: Session, po: P2PPurchaseOrder)`: [{name, email}] - every email of every contact person on the vendor (Procurement > Vendors), for th…
+- `draft_mail(db: Session, po: P2PPurchaseOrder, sender: User)`: 
+- `po_line_file_rows(db: Session, po: P2PPurchaseOrder)`: The requisition line files of the lines on this PO.
+- `async send_mail(sender: User, to: list[str], cc: list[str], subject: str, body: str, filename: str, pdf: byte…`: extra_files: [{name, content_type, content_bytes}] sent after the PO PDF (the line files).
+- `now_iso()`: 
+- _5 private name(s) not listed_
+
 ### `app/modules/p2p/po_tracking.py`
 
 Purchase Order tracking: the lifecycle stage of every PO, in batches.
@@ -376,6 +430,13 @@ Purchase Order tracking: the lifecycle stage of every PO, in batches.
 - `filter_options(db: Session, query, pr_scope: Any=_SKIP)`: Vendors and buyers that appear on the viewer's POs (and, with `pr_scope`, on the vendors sent to Ac…
 - `reminder_pos(db: Session, today: date \| None=None)`: POs the daily reminder may chase, with days overdue: released, delivery date passed, goods still
 - _13 private name(s) not listed_
+
+### `app/modules/p2p/pr_export.py`
+
+Purchase Requisitions Excel export with everything about each requisition (owner, 2026-12-01).
+
+- `build_requisitions_xlsx(db: Session, prs: list[P2PRequest], show_prices: bool)`: 
+- _3 private name(s) not listed_
 
 ### `app/modules/p2p/pr_notify_people.py`
 
@@ -437,9 +498,8 @@ Purpose of a purchase requisition (2026-10-23).
 - `apply_line_project_mode(db, purpose: str \| None, items)`: Make the lines say what the purpose's mode dictates: inhouse = every line
 - `project_type_for(purpose: str \| None)`: The older existing/new project type, still filled on every requisition:
 - `header_problems(purpose: str \| None, account_assignment: str \| None, project_label: str \| None, db=None)`: What is missing / wrong on a submitted requisition's header, worded as
-- `check_po_charge(db, pr: P2PRequest, po: P2PPurchaseOrder)`: 400 when a department running-cost PO goes for approval with no cost
 - `check_cost_center(db, cost_center_id: int \| None)`: 400 unless the cost centre exists and is active.
-- _3 private name(s) not listed_
+- _4 private name(s) not listed_
 
 ### `app/modules/p2p/quotation_compare.py`
 
@@ -475,15 +535,15 @@ Purchase tracking Excel (Procurement > M.I.S Report): where every requisition li
 
 Send to Accounts (owner, 2026-11-26): once the buyer has quotes and awards, each awarded vendor is HANDED OFF to
 
-- `po_desk_users(db: Session)`: The people the Accounts work goes to: the users picked in Procurement > Settings > Accounts users (…
+- `po_desk_users(db: Session)`: The people the Accounts work goes to: active users whose role (or own extras) has the tick Organiza…
 - `po_desk_user_ids(db: Session)`: 
 - `no_desk_users_error()`: 
 - `user_label(db: Session, user_id: int \| None)`: 
 - `live_po_qty_by_quote_line(db: Session, quote_item_ids: list[int])`: vendor_quotation_item_id -> quantity on live (not cancelled) POs.
+- `plant_address(db: Session, branch_id: int \| None, location=None)`: A plant's delivery address: the ship-to store's own address, else the plant's primary address (Orga…
+- `ship_to_address(db: Session, label: str \| None, cache: dict \| None=None)`: The delivery address of a line's ship-to plant (owner, 2026-12-03), for Accounts to put on the Tall…
 - `awarded_lines(db: Session, rfq: RFQ, vq: VendorQuotation)`: The awarded lines of one vendor's quote on this RFQ's active lines, with what is already on live PO…
 - `is_new_vendor(db: Session, vendor_id: int \| None)`: True when no PO of this vendor ever reached approval (a draft or cancelled PO does not count) - Acc…
-- `chose_vendor_ids(db: Session, rfq: RFQ, h: RFQVendorHandoff)`: Everyone who chose this vendor: the RFQ's buyer, whoever sent it to Accounts, and whoever awarded i…
-- `chose_vendor(db: Session, user: User, rfq: RFQ, h: RFQVendorHandoff)`: Separation of duties: True when `user` picked this vendor (buyer / sender / awarder) - they must no…
 - `short_mail_error(err: str \| None)`: A mail error for the screen: the status code and a short readable message, never a raw response bod…
 - `required_doc_types(vendor: Vendor \| None, new: bool)`: What a NEW vendor's hand-off must carry: gst_certificate (unless the vendor is unregistered / overs…
 - `live_handoff(db: Session, rfq_id: int, vendor_quotation_id: int)`: 
@@ -491,7 +551,7 @@ Send to Accounts (owner, 2026-11-26): once the buyer has quotes and awards, each
 - `ensure_no_live_handoff(db: Session, rfq_id: int, vendor_quotation_ids, what: str)`: 409 when any of these quotes is already with Accounts (the award / quote may not move under Account…
 - `pending_reopen(db: Session, rfq_id: int)`: 
 - `reopen_pending_error(db: Session, req: RFQReopenRequest, vendor_name: str \| None=None)`: 
-- `po_state(po: P2PPurchaseOrder, released: bool)`: draft \| in_approval \| approved (released but Accounts has not moved it to GRN) \| released \| clo…
+- `po_state(po: P2PPurchaseOrder, released: bool)`: reupload \| draft \| buyer_terms \| in_approval \| approved (released but Accounts has not moved it…
 - `live_pos_of(db: Session, rfq_ids: list[int])`: (rfq id, vendor quotation id) -> the live POs made for that vendor on that RFQ, oldest first.
 - `state_of(h: RFQVendorHandoff, pos: list[P2PPurchaseOrder], released: dict[int, bool])`: The hand-off's sub-state: withdrawn once taken back, else the EARLIEST state among its live POs
 - `states_for(db: Session, handoffs: list[RFQVendorHandoff])`: handoff id -> (state, its live POs), in a fixed number of queries for any number of hand-offs.
@@ -512,10 +572,17 @@ Send to Accounts (owner, 2026-11-26): once the buyer has quotes and awards, each
 
 The RFQ email a vendor receives (2026-10-22): what we need, how much, by
 
+- `default_subject(quote_due_date)`: The standard subject without the RFQ number (added when the mail goes out).
+- `default_intro(quote_due_date)`: 
+- `mail_subject(rfq, reminder: bool)`: The purchaser's subject (RFQ form) or the standard one; the RFQ number is always in it so replies c…
 - `build_rfq_email(rfq: RFQ, pr: P2PRequest, buyer: User \| None, contact_name: str \| None, reminder: bool, ven…`: 
-- `async send_invite(db: Session, rfq: RFQ, pr: P2PRequest, invite: RFQVendorInvite, buyer: User \| None, contac…`: Emails one vendor. Returns (ok, the real reason when not).
+- `line_attachment_rows(db: Session, pr_id: int, pr_item_ids)`: The requisition files of these lines (drawings, specs), oldest first.
+- `async line_files(db: Session, rfq: RFQ, pr: P2PRequest)`: The files on the lines this RFQ asks quotes for (owner, 2026-12-03), read once for every vendor's m…
+- `async read_files(rows: list, budget: int=MAX_ATTACH_BYTES)`: Download these requisition files for a mail. Returns (attachments for _send_graph_mail, names left …
+- `cc_people(db: Session, rfq: RFQ)`: The people picked under CC on the RFQ (rfq_notify_users): put in CC of every vendor's mail (owner, …
+- `async send_invite(db: Session, rfq: RFQ, pr: P2PRequest, invite: RFQVendorInvite, buyer: User \| None, contac…`: Emails one vendor, with the line files attached and the RFQ's CC people in CC. Returns (ok, the rea…
 - `quote_due_default(db: Session)`: 
-- _2 private name(s) not listed_
+- _3 private name(s) not listed_
 
 ### `app/modules/p2p/rfq_notify_people.py`
 
@@ -539,7 +606,8 @@ Taking a vendor back from Accounts (owner, 2026-11-26): once a vendor is sent to
 - `request_reopen(db: Session, rfq: RFQ, user: User, vendor_quotation_ids: list[int], reason: str)`: Validate and submit a reopen request into the approval engine. The caller holds the requisition loc…
 - `withdraw(db: Session, rfq: RFQ, request_id: int, user: User)`: The person who asked takes the pending request back (the engine request is cancelled, on_decided cl…
 - `request_out(db: Session, row: RFQReopenRequest)`: 
-- _4 private name(s) not listed_
+- `admin_revert_awards(db: Session, rfq: RFQ, pr, user: User, vendor_quotation_ids: list[int] \| None, reason: s…`: Admin only, no approval: take the awards of these vendors (None = every awarded vendor) back at ANY…
+- _5 private name(s) not listed_
 
 ### `app/modules/p2p/routes/account_assignment.py`
 
@@ -569,7 +637,7 @@ Procurement > Settings > Buyer responsibility: which buyer owns which Item
 - `async inspect_goods_receipt(grn_id: int, payload: P2PGoodsReceiptInspectPayload, db: Session=Depends(get_db),…`: Records the quality-inspection result per line (accepted/rejected
 - `apply_quality_decision(db: Session, *, grn_item_id: int, accepted: float, rejected: float, user_id: int, reas…`: Hook called by Quality (services/lots.decide) when an incoming
 - `async reverse_goods_receipt(grn_id: int, payload: P2PGoodsReceiptReversePayload, db: Session=Depends(get_db),…`: Cancels a wrongly entered GRN as a whole (SAP movement 102): the
-- _19 private name(s) not listed_
+- _20 private name(s) not listed_
 
 ### `app/modules/p2p/routes/info_records.py`
 
@@ -630,7 +698,7 @@ ME47 line-level quotations, ME49 comparison / award, and the ME21N split
 
 My Lines: the buyer's worklist (2026-10-31, multi-buyer split).
 
-- `my_lines(buyer_id: int \| None=Query(None, description="Another buyer's id (0 = lines with no buyer); needs A…`: 
+- `my_lines(buyer_id: int \| None=Query(None, description="Another purchaser's id (0 = lines with no purchaser);…`: 
 - _4 private name(s) not listed_
 
 ### `app/modules/p2p/routes/p2p_requests.py`
@@ -640,12 +708,14 @@ My Lines: the buyer's worklist (2026-10-31, multi-buyer split).
 - `async create_p2p_request(payload: P2PRequestCreate, background_tasks: BackgroundTasks, db: Session=Depends(ge…`: 
 - `async edit_p2p_request(pr_id: int, payload: P2PRequestEdit, background_tasks: BackgroundTasks, db: Session=De…`: Re-write a requisition's header and lines. Allowed until an RFQ is
 - `async stock_availability(item_ids: str=Query(..., description='Comma-separated Item Master ids'), db: Session…`: Free stock of the PR form's items, per plant and store (owner,
-- `async list_p2p_requests(queue: str \| None=Query(None, pattern='^(pr-approval\|po-approval)$'), status: str \…`: 
+- `async list_p2p_requests(queue: str \| None=Query(None, pattern='^(pr-approval\|pr-approved-by-me\|po-approval…`: 
 - `async my_approver_flags(db: Session=Depends(get_db), user: User=Depends(get_current_user))`: Whether the viewer approves requisitions / POs at all — shows the
 - `async get_p2p_request_by_po(po_id: int, db: Session=Depends(get_db), user: User=Depends(_requester_or_purchas…`: The requisition a purchase order belongs to — the approval engine links
 - `async get_p2p_request(pr_id: int, db: Session=Depends(get_db), user: User=Depends(_requester_or_purchase))`: 
 - `async get_p2p_request_audit(pr_id: int, db: Session=Depends(get_db), user: User=Depends(_requester_or_purchas…`: 
 - `async get_p2p_request_audit_document(pr_id: int, log_id: int, db: Session=Depends(get_db), user: User=Depends…`: The Tally PO PDF exactly as uploaded at that point of the requisition's
+- class `ProjectHeadPayload(BaseModel)`: 
+- `async set_project_head(pr_id: int, payload: ProjectHeadPayload, db: Session=Depends(get_db), user: User=Depen…`: Add or change the Project Head after the requisition was raised (owner, 2026-12-01) — e.g. a
 - `async update_p2p_request(pr_id: int, payload: P2PRequestUpdate, db: Session=Depends(get_db), user: User=Depen…`: 
 - `async approve_p2p_request(pr_id: int, background_tasks: BackgroundTasks, payload: P2PRequestApprovePayload=P2…`: 
 - `async approve_po(pr_id: int, background_tasks: BackgroundTasks, payload: P2PRequestApprovePayload=P2PRequestA…`: 
@@ -662,7 +732,7 @@ My Lines: the buyer's worklist (2026-10-31, multi-buyer split).
 - `async preview_p2p_attachment(pr_id: int, attachment_id: int, db: Session=Depends(get_db), user: User=Depends(…`: Short-lived Microsoft-viewer link for the in-portal viewer (Word, Excel,
 - `async get_p2p_attachment_content(pr_id: int, attachment_id: int, db: Session=Depends(get_db), user: User=Depe…`: Raw bytes for in-app preview, fetched via the app-only Graph token —
 - `async delete_attachment(pr_id: int, attachment_id: int, db: Session=Depends(get_db), user: User=Depends(_requ…`: 
-- _51 private name(s) not listed_
+- _57 private name(s) not listed_
 
 ### `app/modules/p2p/routes/po_amendments.py`
 
@@ -685,7 +755,7 @@ Accounts makes the PO - Procurement > Purchase Orders (owner, 2026-11-26; merged
 - `async desk_document(handoff_id: int, shared_id: int, db: Session=Depends(get_db), user: User=Depends(get_curr…`: A vendor file the buyer shared. The people who make the PO (Create on Purchase Orders + the 'Vendor…
 - `desk_papers_checked(handoff_id: int, payload: PapersCheckedPayload=PapersCheckedPayload(), db: Session=Depend…`: KYC of a NEW vendor: an Accounts user - never the person who chose the vendor - confirms the GST ce…
 - `async desk_upload_po(handoff_id: int, background_tasks: BackgroundTasks, tally_po_no: str=Form(...), details:…`: Upload the Tally PO of one vendor sent to Accounts. The vendor is the hand-off's quote - never pick…
-- `desk_move_to_grn(po_id: int, payload: MoveToGrnPayload=MoveToGrnPayload(), db: Session=Depends(get_db), user:…`: 
+- `desk_move_to_grn(po_id: int, payload: MoveToGrnPayload=MoveToGrnPayload(), db: Session=Depends(get_db), user:…`: The PO's purchaser (or the Purchase head / admin) sends the approved PO to the store - checked in p…
 - `desk_close_po(po_id: int, payload: ClosePOPayload, db: Session=Depends(get_db), user: User=Depends(_desk('edi…`: 
 - _3 private name(s) not listed_
 
@@ -695,11 +765,27 @@ PO reporting (SAP ME2N by PO / ME2L by vendor / ME2M by material /
 
 - `item_lines(db: Session, pairs: list[tuple[P2PPurchaseOrderItem, P2PPurchaseOrder]], today: date)`: One dict per PO line (ordered / received / delivered / open ...), in the
 - `open_items(db: Session, *, vendor_id: int \| None=None, vendor_name: str \| None=None, store_item_id: int \| …`: The line-level report. Only released POs (final approval given) count —
-- `async po_tracking_list(stage: str \| None=Query(None, description='awaiting_po (a vendor sent to Accounts wit…`: Every PO with its true lifecycle stage, delivery progress and days to its expected delivery — plus …
+- `async po_tracking_list(stage: str \| None=Query(None, description="awaiting_po (a vendor sent to Accounts wit…`: Every PO with its true lifecycle stage, delivery progress and days to its expected delivery — plus …
 - `async po_tracking_filters(db: Session=Depends(get_db), user: User=Depends(get_current_user), _tab: User=Depen…`: Vendors and buyers on the viewer's POs (and on the vendors sent to Accounts with no PO yet), for th…
 - `async po_open_items(vendor_id: int \| None=Query(None), vendor_name: str \| None=Query(None), store_item_id: …`: 
 - `async po_open_items_export(vendor_id: int \| None=Query(None), vendor_name: str \| None=Query(None), store_it…`: 
 - `async po_history(po_id: int, db: Session=Depends(get_db), _user: User=Depends(require_tab_access('p2p', 'purc…`: ME23N PO history: per PO line, every GRN, Return to Vendor, service
+- _6 private name(s) not listed_
+
+### `app/modules/p2p/routes/po_terms.py`
+
+PO terms pages + Send to vendor (owner, 2026-12-01). See p2p/po_terms.py.
+
+- class `TermsPayload(BaseModel)`: 
+- class `VendorMailPayload(BaseModel)`: 
+- `get_terms(po_id: int, db: Session=Depends(get_db), user: User=Depends(_po_terms_gate))`: 
+- `save_terms(po_id: int, payload: TermsPayload, db: Session=Depends(get_db), user: User=Depends(_po_terms_gate))`: 
+- `remove_terms(po_id: int, db: Session=Depends(get_db), user: User=Depends(_po_terms_gate))`: Remove the saved terms pages (owner, 2026-12-03): the PO goes back to the standard terms text until…
+- `async submit_terms(po_id: int, payload: TermsPayload, background_tasks: BackgroundTasks, db: Session=Depends(…`: 'Add terms pages' > Save (owner, 2026-12-02): the buyer's last step on the PO Accounts uploaded. Th…
+- `async terms_pdf(po_id: int, db: Session=Depends(get_db), user: User=Depends(_po_terms_gate))`: 
+- `approval_preview(po_id: int, db: Session=Depends(get_db), user: User=Depends(_po_terms_gate))`: The PO's approvers before it is sent for approval (owner, 2026-12-03): stages with names, or the sk…
+- `vendor_mail_draft(po_id: int, db: Session=Depends(get_db), user: User=Depends(_po_terms_gate))`: 
+- `async send_vendor_mail(po_id: int, payload: VendorMailPayload, db: Session=Depends(get_db), user: User=Depend…`: 
 - _6 private name(s) not listed_
 
 ### `app/modules/p2p/routes/pr_lines.py`
@@ -708,8 +794,9 @@ Per-line actions on a requisition and the requester's tracker (2026-10-31, multi
 
 - `reassign_line_buyer(pr_id: int, item_id: int, payload: ReassignBuyerPayload, db: Session=Depends(get_db), use…`: The Purchase head hands the NOT-YET-ORDERED quantity of one line to another buyer. Quantity that is
 - `short_close_line(pr_id: int, item_id: int, payload: ShortClosePayload, db: Session=Depends(get_db), user: Use…`: Writes off quantity of ONE line that has not been ordered (the buyer decided not to buy it). The li…
+- `change_delivery_date(pr_id: int, po_id: int, payload: DeliveryDatePayload, db: Session=Depends(get_db), user:…`: 
 - `get_tracker(pr_id: int, db: Session=Depends(get_db), user: User=Depends(_requester_or_purchase))`: What is happening to this requisition, for the person who raised it and the people who work it: the…
-- _13 private name(s) not listed_
+- _17 private name(s) not listed_
 
 ### `app/modules/p2p/routes/pr_transfer.py`
 
@@ -736,6 +823,7 @@ Procurement side of Before-PO receipts: see what Store holds without a PO and
 ### `app/modules/p2p/routes/purchase_orders.py`
 
 - `async list_purchase_orders(status: str \| None=None, search: str \| None=None, p2p_request_id: int \| None=No…`: 
+- `pos_to_send_to_vendor(db: Session=Depends(get_db), user: User=Depends(get_current_user))`: My approved POs still to send to the vendor or, for an Accounts PO, to move to GRN (owner, 2026-12-…
 - `async get_purchase_order(po_id: int, db: Session=Depends(get_db), user: User=Depends(get_current_user))`: 
 - `async update_purchase_order(po_id: int, payload: P2PPurchaseOrderUpdate, db: Session=Depends(get_db), user: U…`: 
 - `async link_po_item_to_master(po_id: int, item_id: int, payload: P2PPurchaseOrderItemLinkPayload, db: Session=…`: One-time link of an older PO line (raised before lines carried the
@@ -783,10 +871,10 @@ Procurement > Settings > Purpose rules: GET / PUT / reset of what the
 - `parse_upload_details(details: str)`: The `details` JSON of an Upload PO call, 422 naming every missing / wrong field.
 - `async update_po_draft(rfq_id: int, po_id: int, payload: P2PPurchaseOrderDraftUpdatePayload, db: Session=Depen…`: 
 - `async upload_po_document(rfq_id: int, po_id: int, tally_po_no: str=Form(...), file: UploadFile=File(...), db:…`: The Tally PO (owner, 2026-10-27): every portal PO is also made in Tally,
-- `async get_po_document_content(rfq_id: int, po_id: int, db: Session=Depends(get_db), user: User=Depends(_p2p_t…`: 
+- `async get_po_document_content(rfq_id: int, po_id: int, with_terms: bool=True, db: Session=Depends(get_db), us…`: 
 - `async submit_po_draft(rfq_id: int, po_id: int, background_tasks: BackgroundTasks, db: Session=Depends(get_db)…`: Finalizes the draft PO and sends it into PO approval — the "Purchase
 - `discard_po_draft(rfq_id: int, po_id: int, payload: P2PPurchaseOrderDiscardPayload, db: Session=Depends(get_db…`: Discard a DRAFT PO - one returned for changes or withdrawn from approval that the buyer no longer
-- _43 private name(s) not listed_
+- _44 private name(s) not listed_
 
 ### `app/modules/p2p/routes/rfq_handoff.py`
 
@@ -796,6 +884,7 @@ Send to Accounts, Back to quotes and Ask to reopen (owner, 2026-11-26). Service:
 - `async send_to_accounts(rfq_id: int, payload: SendToAccountsPayload, db: Session=Depends(get_db), user: User=D…`: Hand the awarded vendors to Accounts. Under the requisition lock (no await between lock and commit)…
 - `async resend_handoff_mail(rfq_id: int, handoff_id: int, db: Session=Depends(get_db), user: User=Depends(_p2p_…`: 
 - `back_to_quotes(rfq_id: int, payload: BackToQuotesPayload, db: Session=Depends(get_db), user: User=Depends(_p2…`: Before Send to Accounts: take the awards of all vendors (or of the given quotes) back to the quotes…
+- `admin_revert_awards(rfq_id: int, payload: BackToQuotesPayload, db: Session=Depends(get_db), user: User=Depend…`: Admin only (owner, 2026-12-04): revert the awards at any stage, no approval - also after Send to Ac…
 - `list_reopen_requests(rfq_id: int, db: Session=Depends(get_db), user: User=Depends(_p2p_tab('rfq', 'view')))`: 
 - `create_reopen_request(rfq_id: int, payload: ReopenRequestPayload, db: Session=Depends(get_db), user: User=Dep…`: Ask to take vendors back from Accounts. The RFQ's buyer (with the feature) or Accounts (Edit on Pur…
 - `withdraw_reopen_request(rfq_id: int, request_id: int, db: Session=Depends(get_db), user: User=Depends(_p2p_ta…`: 
@@ -805,8 +894,10 @@ Send to Accounts, Back to quotes and Ask to reopen (owner, 2026-11-26). Service:
 Emailed RFQs (2026-10-22): pick the vendors, the system emails each one
 
 - class `InviteSetPayload(BaseModel)`: 
+- class `MailPreviewPayload(BaseModel)`: What the RFQ form has now, before anything is saved.
 - class `InviteAddPayload(BaseModel)`: 
 - `async send_invites(db: Session, rfq: RFQ, invites: list[RFQVendorInvite], user: User \| None, reminder: bool=…`: Email each invite (refreshing its address from the vendor master) and
+- `mail_preview(payload: MailPreviewPayload, db: Session=Depends(get_db), user: User=Depends(_p2p_tab('rfq', 'cr…`: The vendor email exactly as it will go (owner, 2026-12-03): To, CC, subject, the full message (HTML…
 - `list_invites(rfq_id: int, db: Session=Depends(get_db), user: User=Depends(_p2p_tab('rfq', 'view')))`: 
 - `set_invites(rfq_id: int, payload: InviteSetPayload, db: Session=Depends(get_db), user: User=Depends(_p2p_tab(…`: While the RFQ is a draft: who gets it, the quote-by date and the note.
 - `async add_invites(rfq_id: int, payload: InviteAddPayload, db: Session=Depends(get_db), user: User=Depends(_p2…`: After the RFQ went out: ask more vendors (they are emailed at once).
@@ -952,6 +1043,8 @@ Schemas for ME47/ME49 line quotations, ME21N PO split, ME22N amendments
 - class `P2PRequestCreatePOPayload(BaseModel)`: 
 - class `P2PRequestApprovalResponse(BaseModel)`: 
 - class `P2PRequestNotifyPerson(BaseModel)`: One person on the requisition's Notify list.
+- class `P2PRequestRfqRef(BaseModel)`: 
+- class `P2PRequestPoRef(BaseModel)`: 
 - class `P2PRequestResponse(BaseModel)`: 
 
 ### `app/modules/p2p/schemas/po_desk.py`
@@ -972,6 +1065,7 @@ Requisition line actions, the requester tracker and the buyers' My Lines worklis
 - class `TrackerApproval(BaseModel)`: 
 - class `TrackerGrn(BaseModel)`: 
 - class `TrackerPo(BaseModel)`: 
+- class `DeliveryDatePayload(BaseModel)`: New delivery date of a PO whose date has passed, and why (owner, 2026-12-01).
 - class `TrackerRfq(BaseModel)`: 
 - class `TrackerLine(BaseModel)`: 
 - class `TrackerProgress(BaseModel)`: 

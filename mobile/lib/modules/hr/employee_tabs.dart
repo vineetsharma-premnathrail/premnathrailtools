@@ -59,7 +59,7 @@ class _AssignmentHistoryState extends State<AssignmentHistory> {
           if ((str(c['status']).isEmpty ? 'active' : str(c['status'])) == 'active') Option(asInt(c['id']) ?? 0, '${c['code']} — ${c['name']}'),
       ];
     } catch (e) {
-      if (mounted) showSnack(context, "Couldn't load the lists for the change form: ${ApiClient.describe(e)}", error: true);
+      if (mounted) showMessage(context, 'Lists not loaded', "Couldn't load the lists for the change form: ${ApiClient.describe(e)}", danger: true);
       return;
     }
     if (!mounted) return;
@@ -255,7 +255,7 @@ class _EmployeeAttendanceTabState extends State<EmployeeAttendanceTab> {
           const BlockTitle('Attendance'),
           Center(child: MonthBar(year: _y, month: _m, onChanged: (y, m) => setState(() { _y = y; _m = m; }))),
           padded(AttendanceLegend(counts: mapOf(d['counts']))),
-          Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: AttendanceCalendar(year: _y, month: _m, days: rowsOf(d['days']))),
+          Padding(padding: EdgeInsets.zero, child: AttendanceCalendar(year: _y, month: _m, days: rowsOf(d['days']))),
         ]),
       );
 }

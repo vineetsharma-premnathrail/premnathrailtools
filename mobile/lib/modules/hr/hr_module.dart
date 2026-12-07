@@ -64,13 +64,14 @@ class HrModuleHome extends StatelessWidget {
         ModuleTab(label: 'Holidays', icon: Icons.celebration_outlined, visible: tab(['holidays', 'me'], hrOnly: false), builder: (_) => const HolidaysPage()),
         ModuleTab(label: 'Assets', icon: Icons.laptop_outlined, visible: tab(['assets']), builder: (_) => const HrAssetsPage()),
         ModuleTab(label: 'Visitors', icon: Icons.badge_outlined, visible: tab(['visitors']), builder: (_) => const VisitorsPage()),
-        ModuleTab(label: 'Travel & Claims', icon: Icons.flight_takeoff_rounded, visible: tab(['travel']), builder: (_) => const HrTravelPage()),
+        ModuleTab(label: 'Travel', icon: Icons.flight_takeoff_rounded, visible: tab(['travel']), builder: (_) => const HrTravelPage()),
         ModuleTab(label: 'Safety', icon: Icons.health_and_safety_outlined, visible: tab(['safety', 'me'], hrOnly: false), builder: (_) => const SafetyPage()),
         ModuleTab(label: 'Reports', icon: Icons.bar_chart_rounded, visible: tab(['reports']), builder: (_) => const HrReportsPage()),
         ModuleTab(label: 'Masters', icon: Icons.storage_outlined, visible: tab(['masters']),
             builder: (_) => const _PortalTab(
                   title: 'Masters',
-                  message: 'Grades, designations, shifts, leave types and checklist templates are HR set-up tables, maintained on the web portal.',
+                  message: 'Designations, grades, shifts, punch locations (with the map), biometric machines, leave types and '
+                      'checklist templates are HR set-up tables, maintained on the web portal.',
                   path: '/dashboard/hr/masters',
                 )),
       ],

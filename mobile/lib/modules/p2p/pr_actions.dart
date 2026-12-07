@@ -25,12 +25,12 @@ Future<bool> reassignLine(BuildContext context, int prId, LineRef line) async {
   final unit = line.unit ?? '';
   return showFormSheet(
     context,
-    title: 'Move line to another buyer',
+    title: 'Move line to another purchaser',
     saveLabel: 'Move line',
     builder: (ctx, setS) => [
       Text(line.itemName, style: const TextStyle(fontWeight: FontWeight.w600, color: Brand.heading)),
-      Text('This moves ${fmtQty(line.openToOrder)} $unit not yet ordered; quantity already on POs stays with its buyer. '
-          "The old buyer's RFQ line is taken off, and awards without a PO are cleared. Their quotes stay as history."),
+      Text('This moves ${fmtQty(line.openToOrder)} $unit not yet ordered; quantity already on POs stays with its purchaser. '
+          "The old purchaser's RFQ line is taken off, and awards without a PO are cleared. Their quotes stay as history."),
       AppSelect<int>(
         label: 'Move to purchaser',
         required: true,
@@ -45,12 +45,12 @@ Future<bool> reassignLine(BuildContext context, int prId, LineRef line) async {
       AppTextField(
           label: 'Reason', required: true, controller: reason, maxLines: 3,
           hint: 'e.g. Rahul is on leave; this vendor is handled by Anita'),
-      const Hint('At least 5 characters. It is saved in the requisition history and sent with the notice to the old buyer and the requester.'),
+      const Hint('At least 5 characters. It is saved in the requisition history and sent with the notice to the old purchaser and the requester.'),
     ],
     onSave: () async {
-      if (buyerId == null) throw 'Pick the buyer who should take this line over.';
+      if (buyerId == null) throw 'Pick the purchaser who should take this line over.';
       if (reason.text.trim().length < 5) {
-        throw 'Write why the line is moving (at least 5 characters), so the old buyer and the requester can see the reason.';
+        throw 'Write why the line is moving (at least 5 characters), so the old purchaser and the requester can see the reason.';
       }
       await Api.post('/p2p/requests/$prId/lines/${line.prItemId}/reassign-buyer',
           data: {'buyer_id': buyerId, 'reason': reason.text.trim()});
@@ -119,7 +119,7 @@ Future<bool> discardPoDraft(BuildContext context, {required int rfqId, required 
       AppTextField(
           label: 'Reason', required: true, controller: reason, maxLines: 3,
           hint: 'e.g. Vendor changed the price; a new PO will be made in Tally'),
-      const Hint('At least 5 characters. It is saved in the requisition history and sent to the requester and the buyers of these lines.'),
+      const Hint('At least 5 characters. It is saved in the requisition history and sent to the requester and the purchasers of these lines.'),
     ],
     onSave: () async {
       if (reason.text.trim().length < 5) {
@@ -313,15 +313,12 @@ Future<bool> uploadPo(BuildContext context, Json rfq, Json pr) async {
               tone: NoteTone.warn),
         if (awardMode)
           for (final v in orderable)
-            RadioListTile<int>(
-              contentPadding: EdgeInsets.zero,
-              value: v.vqId,
-              // ignore: deprecated_member_use
-              groupValue: selected?.vqId,
-              // ignore: deprecated_member_use
-              onChanged: (_) => setS(() => selected = v),
-              title: Text(v.vendorName),
-              subtitle: Text('${v.lines.where((l) => l.max > eps).length} line(s) left to order'),
+            PickTile(
+              multi: false,
+              selected: selected?.vqId == v.vqId,
+              onTap: () => setS(() => selected = v),
+              title: v.vendorName,
+              subtitle: '${v.lines.where((l) => l.max > eps).length} line(s) left to order',
             ),
         if (awardMode && orderable.isNotEmpty) const Hint('One PO is made for one vendor. Upload the next vendor’s PO after this one.'),
         if (presetVendor != null) Text(presetVendor, style: const TextStyle(fontWeight: FontWeight.w600)),
@@ -340,15 +337,12 @@ Future<bool> uploadPo(BuildContext context, Json rfq, Json pr) async {
         ],
         if (showTiers)
           for (final t in tierKeys)
-            RadioListTile<String>(
-              contentPadding: EdgeInsets.zero,
-              value: t,
-              // ignore: deprecated_member_use
-              groupValue: tier,
-              // ignore: deprecated_member_use
-              onChanged: (v) => setS(() => tier = v ?? 'L1'),
-              title: Text('$t · ${tiers[t]!['vendor_name']}'),
-              subtitle: Text([if (t == 'L1') 'lowest', jStr(tiers[t], 'vendor_contact')].whereType<String>().join(' · ')),
+            PickTile(
+              multi: false,
+              selected: tier == t,
+              onTap: () => setS(() => tier = t),
+              title: '$t · ${tiers[t]!['vendor_name']}',
+              subtitle: [if (t == 'L1') 'lowest', jStr(tiers[t], 'vendor_contact')].whereType<String>().join(' · '),
             ),
         if (showTiers && tier != 'L1')
           AppTextField(
@@ -381,13 +375,11 @@ Future<bool> uploadPo(BuildContext context, Json rfq, Json pr) async {
               : 'No line of this RFQ has quantity left to order. Everything is on a PO, issued from stock or short-closed.'),
         for (final l in ls)
           InnerCard(key: ValueKey('pol-${selected?.vqId}-${l.prItemId}'), children: [
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              controlAffinity: ListTileControlAffinity.leading,
-              value: l.on,
-              onChanged: (v) => setS(() => l.on = v ?? false),
-              title: Text('${l.itemCode != null ? '${l.itemCode} — ' : ''}${l.itemName}'),
-              subtitle: Text('Left to order: ${fmtQty(l.max)} ${l.unit ?? ''}'),
+            PickTile(
+              selected: l.on,
+              onTap: () => setS(() => l.on = !l.on),
+              title: '${l.itemCode != null ? '${l.itemCode} — ' : ''}${l.itemName}',
+              subtitle: 'Left to order: ${fmtQty(l.max)} ${l.unit ?? ''}',
             ),
             if (l.on) ...[
               AppTextField(label: 'Quantity', required: true, controller: l.qty, keyboardType: AppTextField.number, onChanged: (_) => setS(() {})),

@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../../api/api.dart';
 import '../../theme.dart';
-import '../../ui/app_frame.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/widgets.dart';
@@ -93,6 +92,7 @@ class _JobWorkTabState extends State<JobWorkTab> {
     final seeVal = seeValues;
     final overdue = _challans.where((c) => c['status'] == 'overdue').length;
     final atVendor = _vendorStock.fold<double>(0, (a, s) => a + numOr0(s['value']));
+    final wide = !webNarrow(context);
     final body = <Widget>[];
     if (_loading) {
       body.add(const LoadingView());
@@ -100,7 +100,7 @@ class _JobWorkTabState extends State<JobWorkTab> {
       body.add(ErrorView(_error!, onRetry: _load));
     } else if (_tab == 'challans') {
       body.add(Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8),
+        padding: const EdgeInsets.only(bottom: 8),
         child: CheckField(
             label: 'Show closed challans too',
             value: _showAll,
@@ -114,7 +114,38 @@ class _JobWorkTabState extends State<JobWorkTab> {
             ? 'No job-work challans yet — use + New Challan to send material to a job worker.'
             : 'No job-work material is out at vendors — tick “Show closed challans too” to see past ones.'));
       }
-      for (final c in _challans) {
+      String lineText(Json l) =>
+          '${txt(l['item_name'])}${l['batch_number'] != null ? ' · ${l['batch_number']}' : ''}: '
+          '${fmtQ(l['quantity_sent'])} / ${fmtQ(l['quantity_returned'])} / ${fmtQ(numOr0(l['quantity_consumed']) + numOr0(l['quantity_scrap']))} / ${fmtQ(l['quantity_outstanding'], l['uom'])}'
+          '${numOr0(l['quantity_return_pending']) > 0 ? ' (${fmtQ(l['quantity_return_pending'])} return awaiting approval)' : ''}';
+      if (wide && _challans.isNotEmpty) {
+        body.add(WebTable<Json>(
+          rows: _challans,
+          onRowTap: (c) => openScreen(context, IssueDetailScreen(issueId: toInt(c['issue_id'])!)),
+          columns: [
+            WebColumn('Challan', cell: (c) => txt(c['challan_number']), width: 130, link: true),
+            WebColumn('Issue', cell: (c) => txt(c['issue_number']), width: 130),
+            WebColumn('Vendor', cell: (c) => txt(c['vendor_name']), flex: 1, minWidth: 170),
+            WebColumn('Date', cell: (c) => fmtDate(c['challan_date']), width: 110),
+            WebColumn('Process', cell: (c) => c['process'] == null ? '' : humanize(c['process']), width: 120),
+            WebColumn('Material (sent / back / used / at vendor)',
+                cell: (c) => [for (final l in jsonList(c['lines'])) lineText(l)].join('\n'), flex: 2, minWidth: 280, maxLines: 4),
+            if (seeVal) WebColumn('Value at vendor', cell: (c) => fmtMoney(c['outstanding_value']), width: 130, numeric: true),
+            WebColumn('Days out', cell: (c) => fmtQ(c['days_out']), width: 90, numeric: true),
+            WebColumn('Return by (Rule 45)', cell: (c) => fmtDate(c['return_deadline']), width: 150),
+            WebColumn('Status', cell: (c) => pill(_jwLabel[c['status']] ?? humanize(c['status']), _jwColor[c['status']] ?? cGrey), width: 130),
+            WebColumn('', cell: (c) {
+              final open = c['status'] != 'closed';
+              return Wrap(spacing: 6, runSpacing: 4, children: [
+                if (open && canFeature('issues', 'job_work_receipts', 'create'))
+                  WebButton('Receive', small: true, onPressed: () => _doReceive(c)),
+                if (open && can('returns', 'create')) WebButton('Return as-is', small: true, onPressed: () => _doReturn(c)),
+              ]);
+            }, width: 220),
+          ],
+        ));
+      }
+      for (final c in wide ? const <Json>[] : _challans) {
         final open = c['status'] != 'closed';
         body.add(RecordCard(
           code: '${txt(c['challan_number'])} · ${txt(c['issue_number'])}',
@@ -137,14 +168,25 @@ class _JobWorkTabState extends State<JobWorkTab> {
       }
     } else if (_tab == 'vendor') {
       if (_vendorStock.isEmpty) body.add(const EmptyView('No stock is with vendors — material shows here once a job-work challan is issued.'));
-      for (final s in _vendorStock) {
+      if (wide && _vendorStock.isNotEmpty) {
+        body.add(WebTable<Json>(rows: _vendorStock, columns: [
+          WebColumn('Vendor', cell: (s) => txt(s['vendor_name']), flex: 1, minWidth: 170),
+          WebColumn('Item', cell: (s) => '${txt(s['item_code'])} — ${txt(s['item_name'])}', flex: 2, minWidth: 200),
+          WebColumn('Quantity', cell: (s) => fmtQ(s['quantity'], s['uom']), width: 120, numeric: true),
+          if (seeVal) WebColumn('Value', cell: (s) => fmtMoney(s['value']), width: 120, numeric: true),
+          WebColumn('Challans', cell: (s) => s['challans'] is List ? (s['challans'] as List).join(', ') : '', width: 180),
+          WebColumn('Oldest challan',
+              cell: (s) => '${fmtDate(s['oldest_challan_date'])}${s['overdue'] == true ? ' · Rule 45 limit passed' : ''}', width: 200),
+        ]));
+      }
+      for (final s in wide ? const <Json>[] : _vendorStock) {
         body.add(RecordCard(
           title: txt(s['vendor_name']),
           subtitle: '${txt(s['item_code'])} — ${txt(s['item_name'])}',
           trailing: Text(fmtQ(s['quantity'], s['uom']), style: const TextStyle(fontWeight: FontWeight.w700, color: cPurple)),
           meta: [
             if (seeVal) ('Value', fmtMoney(s['value'])),
-            ('Challans', s['challans'] is List && (s['challans'] as List).isNotEmpty ? (s['challans'] as List).join(', ') : '—'),
+            if (s['challans'] is List && (s['challans'] as List).isNotEmpty) ('Challans', (s['challans'] as List).join(', ')),
             ('Oldest challan', '${fmtDate(s['oldest_challan_date'])}${s['overdue'] == true ? ' · Rule 45 limit passed' : ''}'),
           ],
         ));
@@ -158,7 +200,7 @@ class _JobWorkTabState extends State<JobWorkTab> {
           title: txt(r['vendor_name']),
           subtitle: [
             fmtDate(r['receipt_date']),
-            'Challan ${r['challan_number'] ?? r['issue_number'] ?? '—'}',
+            if ((r['challan_number'] ?? r['issue_number']) != null) 'Challan ${r['challan_number'] ?? r['issue_number']}',
             if (r['vendor_challan_number'] != null) 'Vendor DC ${r['vendor_challan_number']}',
           ].join(' · '),
           meta: [
@@ -167,7 +209,7 @@ class _JobWorkTabState extends State<JobWorkTab> {
                 '${fmtQ(o['quantity'], o['uom'])} ${txt(o['item_name'])}',
                 [
                   'Batch ${txt(o['batch_number'])}',
-                  'Job charge ${o['job_charge_rate'] != null ? '${fmtMoney(o['job_charge_rate'])} / ${o['uom'] ?? 'unit'}' : '—'}',
+                  if (o['job_charge_rate'] != null) 'Job charge ${fmtMoney(o['job_charge_rate'])} / ${o['uom'] ?? 'unit'}',
                   if (seeVal) 'Unit cost ${fmtMoney(o['unit_cost'])}',
                   'Inspection ${txt(o['inspection_lot_number'])}',
                 ].join(' · ')
@@ -179,94 +221,89 @@ class _JobWorkTabState extends State<JobWorkTab> {
     } else {
       body.add(_Itc04(canExport: canFeature('issues', 'job_work', 'export')));
     }
-    return Scaffold(
-      floatingActionButton: canFeature('issues', 'job_work', 'create')
-          ? CreateFab(
-              label: 'New Challan',
-              onPressed: () async {
-                final i = await openIssueForm(context, challan: true);
-                if (i != null && context.mounted) {
-                  _load();
-                  openScreen(context, IssueDetailScreen(issueId: toInt(i['id'])!));
-                }
-              })
-          : null,
-      body: RefreshIndicator(
+    final tabs = [
+      ('challans', 'Challans'),
+      ('vendor', 'Stock with Vendors'),
+      if (_seeReceipts) ('receipts', 'Job Work Receipts'),
+      ('itc04', 'ITC-04'),
+    ];
+    return RefreshIndicator(
         onRefresh: _load,
-        child: ListView(padding: const EdgeInsets.only(bottom: 96), children: [
-          const StorePageHeader('Job Work',
+        child: ListView(padding: const EdgeInsets.only(bottom: 32), children: [
+          StorePageHeader('Job Work',
               subtitle:
-                  'Material sent to job workers on a challan stays ours and valued (stock with vendor) until it comes back or is used in the processed item. GST Rule 45: it must be back within 1 year (inputs) / 3 years (capital goods).'),
+                  'Material sent to job workers on a challan stays ours and valued (stock with vendor) until it comes back or is used in the processed item. GST Rule 45: it must be back within 1 year (inputs) / 3 years (capital goods).',
+              actions: [
+                if (canFeature('issues', 'job_work', 'create'))
+                  HeaderButton('+ New Challan', onPressed: () async {
+                    final i = await openIssueForm(context, challan: true);
+                    if (i != null && context.mounted) {
+                      _load();
+                      openScreen(context, IssueDetailScreen(issueId: toInt(i['id'])!));
+                    }
+                  }),
+              ]),
           KpiGrid([
             KpiTile('Open challans', fmtQ(_challans.where((c) => c['status'] != 'closed').length),
                 onTap: () => setState(() => _tab = 'challans')),
             if (seeVal) KpiTile('Value at vendors', fmtMoney(atVendor), onTap: () => setState(() => _tab = 'vendor')),
             KpiTile('Past Rule 45 limit', fmtQ(overdue), color: overdue > 0 ? cRed : Brand.heading),
           ]),
-          ChipRow([
-            for (final (k, l) in [
-              ('challans', 'Challans'),
-              ('vendor', 'Stock with Vendors'),
-              if (_seeReceipts) ('receipts', 'Job Work Receipts'),
-              ('itc04', 'ITC-04'),
-            ])
-              CountChip(l, null, selected: _tab == k, onTap: () => setState(() => _tab = k)),
-          ]),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: SegmentPills(
+              labels: [for (final t in tabs) t.$2],
+              index: tabs.indexWhere((t) => t.$1 == _tab).clamp(0, tabs.length - 1),
+              onChanged: (i) => setState(() => _tab = tabs[i].$1),
+            ),
+          ),
           ...body,
         ]),
-      ),
     );
   }
 
-  void _challanActions(Json c, bool open) {
+  Future<void> _doReceive(Json c) async {
+    final r = await _receive(c);
+    if (r != null && mounted) {
+      await messageDialog(
+          context,
+          'Job Work Receipt Posted',
+          '${txt(r['receipt_number'])}: ${_outs(r).map((o) => '${fmtQ(o['quantity'], o['uom'])} ${txt(o['item_name'])} received'
+              '${o['inspection_lot_number'] != null ? ' into Quality stock under lot ${o['inspection_lot_number']}' : ''}'
+              '${o['unit_cost'] != null ? ' at ${fmtMoney(o['unit_cost'])} each' : ''}').join('; ')}.');
+      _load();
+    }
+  }
+
+  Future<void> _doReturn(Json c) async {
+    final msg = await _returnAsIs(c);
+    if (msg != null && mounted) {
+      await messageDialog(context, 'Return Recorded', msg);
+      _load();
+    }
+  }
+
+  /// Phone: a tap on a challan asks what to do with it (popup, not a sheet).
+  Future<void> _challanActions(Json c, bool open) async {
     final canReceive = canFeature('issues', 'job_work_receipts', 'create');
     final canReturn = can('returns', 'create');
-    showModalBottomSheet<void>(
-      context: context,
-      builder: (sheet) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          ListTile(
-            leading: const Icon(Icons.description_outlined),
-            title: const Text('Open challan (issue)'),
-            onTap: () {
-              Navigator.pop(sheet);
-              openScreen(context, IssueDetailScreen(issueId: toInt(c['issue_id'])!));
-            },
-          ),
-          if (open && canReceive)
-            ListTile(
-              leading: const Icon(Icons.inventory_2_outlined, color: Brand.primaryActive),
-              title: const Text('Receive processed items'),
-              onTap: () async {
-                Navigator.pop(sheet);
-                final r = await _receive(c);
-                if (r != null && mounted) {
-                  await messageDialog(
-                      context,
-                      'Job Work Receipt Posted',
-                      '${txt(r['receipt_number'])}: ${_outs(r).map((o) => '${fmtQ(o['quantity'], o['uom'])} ${txt(o['item_name'])} received'
-                          '${o['inspection_lot_number'] != null ? ' into Quality stock under lot ${o['inspection_lot_number']}' : ''}'
-                          '${o['unit_cost'] != null ? ' at ${fmtMoney(o['unit_cost'])} each' : ''}').join('; ')}.');
-                  _load();
-                }
-              },
-            ),
-          if (open && canReturn)
-            ListTile(
-              leading: const Icon(Icons.undo_rounded, color: cBlue),
-              title: const Text('Return as-is'),
-              onTap: () async {
-                Navigator.pop(sheet);
-                final msg = await _returnAsIs(c);
-                if (msg != null && mounted) {
-                  await messageDialog(context, 'Return Recorded', msg);
-                  _load();
-                }
-              },
-            ),
-        ]),
-      ),
-    );
+    final pick = await choiceDialog(context,
+        title: '${txt(c['challan_number'])} · ${txt(c['vendor_name'])}',
+        message: 'Open the challan, receive the processed items, or return the material as-is.',
+        choices: [
+          if (open && canReturn) ('return', 'Return as-is'),
+          if (open && canReceive) ('receive', 'Receive processed items'),
+          ('open', 'Open challan (issue)'),
+        ]);
+    if (!mounted || pick == null) return;
+    switch (pick) {
+      case 'open':
+        openScreen(context, IssueDetailScreen(issueId: toInt(c['issue_id'])!));
+      case 'receive':
+        await _doReceive(c);
+      case 'return':
+        await _doReturn(c);
+    }
   }
 
   Future<Json?> _receive(Json c) async {
@@ -554,7 +591,7 @@ class _Itc04State extends State<_Itc04> {
       final d = jsonMap(await Api.get('/store/job-work/itc04', query: {'from': apiDate(_from), 'to': apiDate(_to)}));
       if (mounted) setState(() => _data = d);
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) showMessage(context, 'Could not build the ITC-04 report', ApiClient.describe(e), danger: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -567,19 +604,19 @@ class _Itc04State extends State<_Itc04> {
     final received = jsonList(d?['received']);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Padding(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Row(children: [
-            Expanded(child: DateField(label: 'From', required: true, value: _from, onChanged: (v) => setState(() => _from = v ?? _from))),
-            const SizedBox(width: 8),
-            Expanded(child: DateField(label: 'To', required: true, value: _to, onChanged: (v) => setState(() => _to = v ?? _to))),
-          ]),
+        padding: const EdgeInsets.only(top: 4, bottom: 8),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 520),
+            child: Row(children: [
+              Expanded(child: DateField(label: 'From', required: true, value: _from, onChanged: (v) => setState(() => _from = v ?? _from))),
+              const SizedBox(width: 8),
+              Expanded(child: DateField(label: 'To', required: true, value: _to, onChanged: (v) => setState(() => _to = v ?? _to))),
+            ]),
+          ),
           const SizedBox(height: 8),
-          Wrap(spacing: 8, children: [
-            FilledButton(
-                style: FilledButton.styleFrom(minimumSize: const Size(0, 40), textStyle: const TextStyle(fontSize: 14)),
-                onPressed: _busy ? null : _run,
-                child: Text(_busy ? 'Building…' : 'Show report')),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            WebButton(_busy ? 'Building…' : 'Show report', kind: WebButtonKind.primary, busy: _busy, onPressed: _run),
             if (widget.canExport)
               PillButton('Download Excel',
                   icon: Icons.download_rounded,
@@ -590,7 +627,7 @@ class _Itc04State extends State<_Itc04> {
       ),
       if (d != null) ...[
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          padding: const EdgeInsets.only(bottom: 8),
           child: Hint(
               'Table 4 (sent): ${sent.length} line${sent.length == 1 ? '' : 's'} · Table 5A (received back / used): ${received.length} line${received.length == 1 ? '' : 's'} · Outstanding at job workers: ${jsonList(d['outstanding']).length}'
               '${jsonList(d['overdue']).isNotEmpty ? ' · ${jsonList(d['overdue']).length} past the Rule 45 limit' : ''}'),
@@ -603,7 +640,7 @@ class _Itc04State extends State<_Itc04> {
               trailing: fmtQ(r['quantity_sent'], r['uom']),
               subtitle: '${fmtDate(r['challan_date'])} · ${txt(r['vendor_name'])}',
               facts: [
-                MiniFact('HSN', txt(r['hsn_code'])),
+                if (r['hsn_code'] != null) MiniFact('HSN', txt(r['hsn_code'])),
                 MiniFact('Taxable value', fmtMoney(r['taxable_value'])),
                 MiniFact('Type', r['goods_type'] == 'capital_goods' ? 'Capital goods' : 'Inputs'),
               ],

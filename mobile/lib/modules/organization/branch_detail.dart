@@ -142,21 +142,24 @@ class _BranchDetailScreenState extends State<BranchDetailScreen> {
     final tab = _seeTab(_tab) ? _tab : 'basic';
 
     return ListView(
-      padding: const EdgeInsets.only(top: 12, bottom: 32),
+      padding: const EdgeInsets.only(bottom: 32),
       children: [
         // Summary (DetailSummary)
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-          child: Card(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Container(
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
             child: Padding(
               padding: const EdgeInsets.all(14),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  // The page title already shows the branch name.
                   const Caps('Organization › Branches'),
-                  const SizedBox(height: 4),
-                  Text(str(b['name']),
-                      style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: Brand.heading)),
                   if (str(b['description']).isNotEmpty || place.isNotEmpty) ...[
                     const SizedBox(height: 4),
                     Text(str(b['description']).isNotEmpty ? str(b['description']) : place,
@@ -179,32 +182,15 @@ class _BranchDetailScreenState extends State<BranchDetailScreen> {
             ),
           ),
         ),
-        // Inner tabs
-        SizedBox(
-          height: 44,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            children: [
-              for (final t in tabs)
-                Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: ChoiceChip(
-                    label: Text(counts[t.$1] == null ? t.$2 : '${t.$2}  ${counts[t.$1]}'),
-                    selected: tab == t.$1,
-                    showCheckmark: false,
-                    selectedColor: Brand.primary,
-                    labelStyle: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: tab == t.$1 ? Colors.white : Brand.body),
-                    onSelected: (_) => setState(() => _tab = t.$1),
-                  ),
-                ),
-            ],
+        // Inner tabs (portal underline tabs inside the record)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: UnderlineTabs(
+            tabs: [for (final t in tabs) UnderlineTab(t.$2, count: counts[t.$1])],
+            index: tabs.indexWhere((t) => t.$1 == tab).clamp(0, tabs.length - 1),
+            onChanged: (i) => setState(() => _tab = tabs[i].$1),
           ),
         ),
-        const SizedBox(height: 8),
         ..._tabBody(tab, d),
       ],
     );
@@ -216,20 +202,20 @@ class _BranchDetailScreenState extends State<BranchDetailScreen> {
       TextButton(onPressed: onTap, child: Text(label, style: const TextStyle(fontWeight: FontWeight.w600)));
 
   Widget _addBtn(String label, VoidCallback onTap) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+        padding: const EdgeInsets.only(bottom: 10),
         child: Align(
           alignment: Alignment.centerLeft,
-          child: PillButton(label, icon: Icons.add_rounded, onPressed: onTap),
+          child: HeaderButton(label.startsWith('+ ') ? label : '+ $label', onPressed: onTap),
         ),
       );
 
   Widget _hint(String text) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+        padding: const EdgeInsets.only(bottom: 10),
         child: Text(text, style: const TextStyle(fontSize: 12.5, color: Brand.muted)),
       );
 
   Widget _empty(String text) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+        padding: const EdgeInsets.only(top: 8, bottom: 8),
         child: Text(text, style: const TextStyle(fontSize: 13, color: Brand.muted)),
       );
 
@@ -281,7 +267,7 @@ class _BranchDetailScreenState extends State<BranchDetailScreen> {
         return [
           if (_canEdit) _addBtn('Add Address', () => _after(showBranchAddressSheet(context, _id), 'Address saved.')),
           if (d.addresses.isEmpty)
-            _empty(_canEdit ? 'No addresses added yet — tap Add Address to add this branch’s address.' : 'No addresses added yet.'),
+            _empty(_canEdit ? 'No addresses added yet — ${tapWord.toLowerCase()} + Add Address to add this branch’s address.' : 'No addresses added yet.'),
           for (final a in d.addresses)
             _item(
               title: str(a['address_type']).isEmpty ? 'Address' : str(a['address_type']),
@@ -336,7 +322,7 @@ class _BranchDetailScreenState extends State<BranchDetailScreen> {
             _addBtn('Add Branch User',
                 () => _after(showBranchUserSheet(context, _id, d.departments), 'Branch user saved.')),
           if (d.assignments.isEmpty)
-            _empty(_editUsers ? 'No users assigned to this branch yet — tap Add Branch User to assign people.' : 'No users assigned to this branch yet.'),
+            _empty(_editUsers ? 'No users assigned to this branch yet — ${tapWord.toLowerCase()} + Add Branch User to assign people.' : 'No users assigned to this branch yet.'),
           for (final a in d.assignments)
             _item(
               title: str(a['user_name']).isEmpty ? 'User #${a['user_id']}' : str(a['user_name']),
@@ -439,7 +425,7 @@ class _BranchDetailScreenState extends State<BranchDetailScreen> {
             _addBtn('Add Branch Document', () => _after(showBranchDocumentSheet(context, _id), 'Document uploaded.')),
           if (d.documents.isEmpty)
             _empty(mayUpload
-                ? 'No documents uploaded yet — tap Add Branch Document to upload licences and certificates.'
+                ? 'No documents uploaded yet — ${tapWord.toLowerCase()} + Add Branch Document to upload licences and certificates.'
                 : 'No documents uploaded yet.'),
           for (final doc in d.documents)
             _item(

@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 
@@ -150,9 +152,8 @@ Future<Json?> _openMachineForm(BuildContext context, {required Json? initial, re
             hint: 'e.g. CAM Injection Car for IRCON MAHSR-T2',
             onChanged: (v) => projectName = v,
           ),
-        text('serial_number', 'Serial Number',
-            req: !projectMode, hint: projectMode ? 'Blank = project number' : 'e.g. PNR-RR-2026-88'),
-        if (projectMode) const Hint('Blank = project number, e.g. PEW-78.'),
+        text('serial_number', 'Serial Number', req: true, hint: projectMode ? 'e.g. PEW-53' : 'e.g. PNR-RR-2026-88'),
+        if (projectMode) const Hint('PEW-<number>; a repeat: PEW-40-A or PEW-40-1. It is also the project number.'),
         text('model_name', 'Model Name', hint: 'e.g. Catenary Track Car Pro'),
         pick('machine_type', 'Machine Classification', [for (final m in machineTypes) (m, m)], setS),
         if (f['machine_type'] == 'Other')
@@ -268,6 +269,8 @@ Future<Json?> _openMachineForm(BuildContext context, {required Json? initial, re
               names.addAll(picked.map((p) => p.filename ?? 'file'));
             });
           }),
+          // No camera on Windows: "Choose files" covers it.
+          if (!Platform.isWindows)
           SmallBtn('Take photo', icon: Icons.photo_camera_outlined, onPressed: () async {
             final p = await Files.takePhoto();
             if (p != null) {
@@ -297,7 +300,16 @@ Future<Json?> _openMachineForm(BuildContext context, {required Json? initial, re
     ],
     onSave: () async {
       if (projectMode && projectName.trim().isEmpty) throw 'Project name is required. Enter it on the Machine Identity tab.';
-      if (!projectMode && f['serial_number']!.trim().isEmpty) throw 'Serial number is required.';
+      if (f['serial_number']!.trim().isEmpty) {
+        throw projectMode
+            ? 'Serial number is required — it is also the project number. Enter it on the Machine Identity tab (e.g. PEW-53).'
+            : 'Serial number is required.';
+      }
+      // A new project takes only the PEW series: PEW-53, or a repeat PEW-64A / PEW-40-A / PEW-40-1 (portal ProjectForm).
+      if (projectMode && !RegExp(r'^PEW-0*[1-9]\d*[A-Z0-9]*(-[A-Z0-9]+)*$').hasMatch(f['serial_number']!.trim().toUpperCase())) {
+        throw 'Serial number "${f['serial_number']!.trim()}" is not a PEW number — use PEW-<number>, e.g. PEW-53 for a new project '
+            'or PEW-40-A / PEW-40-1 for a repeat of PEW-40.';
+      }
       if (f['machine_type'] == 'Other' && machineTypeCustom.trim().isEmpty) {
         throw 'Please specify the custom machine classification.';
       }

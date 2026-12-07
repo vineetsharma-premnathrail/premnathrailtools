@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../../api/api.dart';
-import '../../ui/app_frame.dart';
 import '../../ui/files.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
@@ -60,71 +59,86 @@ class _HydComponentsListState extends State<HydComponentsList> {
   @override
   Widget build(BuildContext context) {
     final seeCosts = hydSeeCosts();
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      floatingActionButton: hydCan('components', 'create')
-          ? CreateFab(
-              label: 'New Component',
-              onPressed: () async {
-                await openComponentForm(context);
-                _list.currentState?.reload();
-              })
-          : null,
-      body: ApiListView(
-        key: _list,
-        searchHint: 'Search code, name, make, model or part no…',
-        load: (page, search) async {
-          final p = await Api.list('/hydraulic/components',
-              query: {'category': _category, 'system_type': _medium, 'status': _status, 'search': search});
-          if (mounted) setState(() => _count = p.rows.length);
-          return p;
-        },
-        header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const PageHeader('Component Master', subtitle: 'Hydraulic & Pneumatic'),
-          FilterBar(children: [
-            FilterPill(
-                label: 'Category',
-                value: _category,
-                allLabel: 'All categories',
-                options: componentCategoryLabels,
-                onChanged: (v) => _refilter(() => _category = v)),
-            FilterPill(
-                label: 'Medium',
-                value: _medium,
-                allLabel: 'Hydraulic + Pneumatic',
-                options: systemTypeLabels,
-                onChanged: (v) => _refilter(() => _medium = v)),
-            FilterPill(
-                label: 'Status',
-                value: _status,
-                allLabel: 'All statuses',
-                options: _statusLabels,
-                onChanged: (v) => _refilter(() => _status = v)),
-          ]),
-          if (_count != null) RowCountLine(_count!),
+    return ApiListView(
+      key: _list,
+      searchHint: 'Search code, name, make, model or part no…',
+      load: (page, search) async {
+        final p = await Api.list('/hydraulic/components',
+            query: {'category': _category, 'system_type': _medium, 'status': _status, 'search': search});
+        if (mounted) setState(() => _count = p.rows.length);
+        return p;
+      },
+      header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        PageHeader('Component Master', eyebrow: 'Hydraulic & Pneumatic', actions: [
+          if (hydCan('components', 'create'))
+            HeaderButton('+ New Component', onPressed: () async {
+              await openComponentForm(context);
+              _list.currentState?.reload();
+            }),
         ]),
-        emptyText: 'No components match. Add the pumps, valves, cylinders and fittings your circuits and BOMs use.',
-        itemBuilder: (ctx, c, reload) {
-          final used = toInt(c['bom_usage_count']) ?? 0;
-          return RecordCard(
-            code: txt(c['code']),
-            title: txt(c['name']),
-            subtitle: lbl(componentCategoryLabels, c['category']),
-            trailing: Padding(padding: const EdgeInsets.only(left: 8), child: pill(_statusLabels, _statusHex, c['status'])),
-            meta: [
-              ('Medium', lbl(mediaTypeLabels, c['system_type'])),
-              ('Make / Model', _makeModel(c)),
-              ('Rating', _ratingSummary(c)),
-              if (seeCosts) ('Unit Cost', inr(c['unit_cost'])),
-              ('Used In', used > 0 ? '$used BOM${used > 1 ? 's' : ''}' : '—'),
+        FilterBar(children: [
+          FilterPill(
+              label: 'Category',
+              value: _category,
+              allLabel: 'All categories',
+              options: componentCategoryLabels,
+              onChanged: (v) => _refilter(() => _category = v)),
+          FilterPill(
+              label: 'Medium',
+              value: _medium,
+              allLabel: 'Hydraulic + Pneumatic',
+              options: systemTypeLabels,
+              onChanged: (v) => _refilter(() => _medium = v)),
+          FilterPill(
+              label: 'Status',
+              value: _status,
+              allLabel: 'All statuses',
+              options: _statusLabels,
+              onChanged: (v) => _refilter(() => _status = v)),
+        ]),
+        if (_count != null) RowCountLine(_count!),
+      ]),
+      emptyText: 'No components match. Add the pumps, valves, cylinders and fittings your circuits and BOMs use.',
+      columns: webNarrow(context)
+          ? null
+          : [
+              WebColumn<Json>('Code', cell: (c) => txt(c['code']), width: 120, link: true),
+              WebColumn<Json>('Name', cell: (c) => txt(c['name']), flex: 2, minWidth: 180),
+              WebColumn<Json>('Category', cell: (c) => lbl(componentCategoryLabels, c['category']), minWidth: 140),
+              WebColumn<Json>('Medium', cell: (c) => lbl(mediaTypeLabels, c['system_type']), width: 110),
+              WebColumn<Json>('Make / Model', cell: _makeModel, minWidth: 140),
+              WebColumn<Json>('Rating', cell: _ratingSummary, minWidth: 150),
+              if (seeCosts) WebColumn<Json>('Unit Cost', cell: (c) => inr(c['unit_cost']), width: 120, numeric: true),
+              WebColumn<Json>('Used In', cell: (c) {
+                final used = toInt(c['bom_usage_count']) ?? 0;
+                return used > 0 ? '$used BOM${used > 1 ? 's' : ''}' : '—';
+              }, width: 100),
+              WebColumn<Json>('Status', cell: (c) => pill(_statusLabels, _statusHex, c['status']), width: 110),
             ],
-            onTap: () async {
-              await pushPage(ctx, HydComponentDetail(id: toInt(c['id'])!));
-              reload();
-            },
-          );
-        },
-      ),
+      onRowTap: (c, reload) async {
+        await pushPage(context, HydComponentDetail(id: toInt(c['id'])!));
+        reload();
+      },
+      itemBuilder: (ctx, c, reload) {
+        final used = toInt(c['bom_usage_count']) ?? 0;
+        return RecordCard(
+          code: txt(c['code']),
+          title: txt(c['name']),
+          subtitle: lbl(componentCategoryLabels, c['category']),
+          trailing: Padding(padding: const EdgeInsets.only(left: 8), child: pill(_statusLabels, _statusHex, c['status'])),
+          meta: [
+            ('Medium', lbl(mediaTypeLabels, c['system_type'])),
+            ('Make / Model', _makeModel(c)),
+            ('Rating', _ratingSummary(c)),
+            if (seeCosts) ('Unit Cost', inr(c['unit_cost'])),
+            ('Used In', used > 0 ? '$used BOM${used > 1 ? 's' : ''}' : '—'),
+          ],
+          onTap: () async {
+            await pushPage(ctx, HydComponentDetail(id: toInt(c['id'])!));
+            reload();
+          },
+        );
+      },
     );
   }
 }
@@ -401,7 +415,7 @@ class HydComponentDetail extends StatelessWidget {
           ),
           if (url != null && url.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              padding: const EdgeInsets.only(bottom: 8),
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: linkBtn('Open datasheet ↗', () => runAction(ctx, () => Files.openUrl(url))),

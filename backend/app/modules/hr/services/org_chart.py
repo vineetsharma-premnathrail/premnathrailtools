@@ -149,9 +149,11 @@ def build_graph(db: Session, viewer: User | None = None, *, include_vacant: bool
         people[key] = {
             "key": key, "kind": "person", "user_id": r.uid, "profile_id": r.pid,
             "name": (r.uname if r.uid else r.pname) or "-", "employee_code": r.code,
-            "designation": r.desig or r.udesig, "department_id": r.pdept_id or r.udept_id, "department": r.dept or r.udept,
+            # A Director with no designation on record still reads as Director on the card.
+            "designation": r.desig or r.udesig or ("Director" if r.partner else None), "department_id": r.pdept_id or r.udept_id, "department": r.dept or r.udept,
             "branch_id": r.pbranch or r.ubranch, "branch": r.branch, "photo_url": r.photo if r.uid else None,
             "work_email": r.uemail if r.uid else (r.pemail or None), "has_login": r.uid is not None,
+            "is_director": bool(r.partner),
             "position_id": None, "position_code": None, "position_title": None, "manager_key": None,
             "direct_count": 0, "total_count": 0, "vacant_seats": 0, "vacant_since": None, "hr": None,
         }
@@ -269,7 +271,7 @@ def build_graph(db: Session, viewer: User | None = None, *, include_vacant: bool
         vacant_nodes[vkey] = {
             "key": vkey, "kind": "vacant", "user_id": None, "profile_id": None, "name": pos["title"], "employee_code": None,
             "designation": pos["desig"], "department_id": pos["dept_id"], "department": pos["dept"], "branch_id": pos["branch_id"],
-            "branch": pos["branch"], "photo_url": None, "work_email": None, "has_login": False, "position_id": pos["id"],
+            "branch": pos["branch"], "photo_url": None, "work_email": None, "has_login": False, "is_director": False, "position_id": pos["id"],
             "position_code": pos["code"], "position_title": pos["title"], "manager_key": nearest if nearest in people else None,
             "direct_count": 0, "total_count": 0, "vacant_seats": seats, "vacant_since": since, "hr": None,
         }

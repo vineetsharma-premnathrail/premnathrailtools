@@ -91,7 +91,7 @@ class _RequirementDocumentsTabState extends State<RequirementDocumentsTab> {
       title: 'Upload Documents',
       saveLabel: 'Upload',
       builder: (ctx, setS) => [
-        const Hint("Added to this requirement's documents — never shown in CRM."),
+        const Hint("Added to this requirement's documents — shown in CRM only after you tap Share with BD."),
         AppSelect<String>(
           label: 'Category',
           required: true,
@@ -136,6 +136,42 @@ class _RequirementDocumentsTabState extends State<RequirementDocumentsTab> {
     if (ok) await _load();
   }
 
+  final _sharing = <Object?>{};
+
+  /// "Share with BD": the file shows under the record's Internal Documents in
+  /// CRM. Allowed any time; the sharer (or R&D head) may stop sharing.
+  Future<void> _toggleShare(Json d) async {
+    final shared = boolOf(d['shared_with_bd']);
+    setState(() => _sharing.add(d['id']));
+    final path = '/rnd/requirement-work/documents/${d['id']}/share-with-bd';
+    final ok = await runAction(
+      context,
+      () => shared ? Api.delete(path) : Api.post(path),
+      success: shared ? 'Stopped sharing with the BD team.' : 'Shared with the BD team - it shows in CRM under Internal Documents.',
+    );
+    if (mounted) setState(() => _sharing.remove(d['id']));
+    if (ok) await _load();
+  }
+
+  Widget _shareButton(Json d) {
+    final busy = _sharing.contains(d['id']);
+    final shared = boolOf(d['shared_with_bd']);
+    if (shared && !boolOf(d['can_unshare_bd'])) return const Pill('Shared with BD', Color(0xFF15803D));
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: OutlinedButton.icon(
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size(0, Control.heightSm),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          foregroundColor: shared ? const Color(0xFF15803D) : null,
+        ),
+        onPressed: busy ? null : () => _toggleShare(d),
+        icon: Icon(shared ? Icons.check_rounded : Icons.send_outlined, size: 16),
+        label: Text(busy ? (shared ? 'Updating…' : 'Sharing…') : (shared ? 'Shared with BD - tap to stop' : 'Share with BD')),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final all = _docs;
@@ -159,9 +195,10 @@ class _RequirementDocumentsTabState extends State<RequirementDocumentsTab> {
       child: ListView(
         padding: const EdgeInsets.only(top: 12, bottom: 32),
         children: [
-          const NoteBox(
+          const RndNote(
             'Everything on this requirement in one place — files from the business team, task files and the documents R&D '
-            'uploaded. Each uploaded file has one category. Nothing here shows in CRM.',
+            'uploaded. Each uploaded file has one category. R&D files stay in R&D until you tap Share with BD - you can share '
+            'at any time, before or after the response.',
             color: Brand.muted,
           ),
           if (widget.canUpload)
@@ -175,20 +212,26 @@ class _RequirementDocumentsTabState extends State<RequirementDocumentsTab> {
             ),
           if (_error != null)
             Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 12), child: ErrorBanner(ApiClient.describe(_error!))),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: SearchField(hint: 'Search file name, uploaded by, task…', onChanged: (v) => setState(() => _search = v)),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
-            child: AppSelect<String>(
-              label: 'Category',
-              value: _category,
-              options: [...rndDocCategories, const Option('technical_offer', 'Technical Offer')],
-              onChanged: (o) => setState(() => _category = o?.value),
+          SearchWithFilter(
+            hint: 'Search file name, uploaded by, task…',
+            onChanged: (v) => setState(() => _search = v),
+            filter: FilterFunnel(
+              active: _category == null ? 0 : 1,
+              onClear: () => setState(() => _category = null),
+              builder: (ctx, setS) => [
+                AppSelect<String>(
+                  label: 'Category',
+                  value: _category,
+                  options: [...rndDocCategories, const Option('technical_offer', 'Technical Offer')],
+                  onChanged: (o) {
+                    setS(() {});
+                    setState(() => _category = o?.value);
+                  },
+                ),
+              ],
             ),
           ),
-          ChipRow(
+          ChipBar(
             children: [
               for (final g in const ['all', 'crm', 'task', 'rnd'])
                 CountChip(
@@ -239,6 +282,10 @@ class _RequirementDocumentsTabState extends State<RequirementDocumentsTab> {
                         ].whereType<String>().join(' · '),
                         style: const TextStyle(fontSize: 11.5),
                       ),
+                      if (d['group'] != 'crm' && widget.canDownload) ...[
+                        const SizedBox(height: 8),
+                        _shareButton(d),
+                      ],
                     ],
                   ),
                   trailing: boolOf(d['can_change_category'])
@@ -252,7 +299,7 @@ class _RequirementDocumentsTabState extends State<RequirementDocumentsTab> {
               ),
             ),
           if (!widget.canDownload && all.isNotEmpty)
-            const NoteBox(
+            const RndNote(
               'You can see the list but not open files — ask the R&D head for the Download right.',
               color: Brand.muted,
             ),

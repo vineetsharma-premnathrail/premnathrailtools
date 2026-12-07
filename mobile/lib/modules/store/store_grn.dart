@@ -10,10 +10,42 @@ import '../../ui/format.dart';
 import '../../ui/perms.dart';
 import '../../ui/widgets.dart';
 import 'store_common.dart';
+import 'store_inward.dart' show openBeforePoForm, BeforePoDetailScreen;
+import 'store_quick_add.dart';
 import 'store_widgets.dart';
 
 // GRN & Quality check (portal: store/grn, grn/new, grn/[id]) — the same
 // goods-receipts API as the P2P GRN pages.
+
+/// Plant unit (and store) a PO's goods come to.
+String _poUnit(Json po) {
+  final units = po['pr_delivery_units'] is List ? (po['pr_delivery_units'] as List).join(', ') : '';
+  final unit = po['delivery_unit'] ?? (units.isEmpty ? null : units);
+  final s = [unit, po['ship_to_store_name']].where((x) => x != null && '$x'.isNotEmpty).join(' · ');
+  return s;
+}
+
+/// What the PO's goods are bought for (project, line projects, Inhouse).
+String _poProject(Json po, {bool long = false}) {
+  final p = po['pr_project'];
+  if (p is Map && p['code'] != null) return '${p['code']} — ${txt(p['name'])}';
+  final lines = po['pr_line_projects'] is List ? (po['pr_line_projects'] as List).join(', ') : '';
+  if (lines.isNotEmpty) return lines;
+  final charged = '${po['pr_charged_to'] ?? ''}'.trim();
+  if (long) {
+    if (charged.isNotEmpty && charged != po['pr_purpose'] && charged.toLowerCase() != 'inhouse') return charged;
+    return po['pr_inhouse'] == true ? 'Inhouse — no project' : 'No project';
+  }
+  if (po['pr_inhouse'] == true) return 'Inhouse';
+  return charged;
+}
+
+// Item types a GRN puts into stock (a service is confirmed on a service entry, never here).
+const _standardTypes = ['material', 'service', 'asset', 'consumable', 'tool_equipment'];
+const _grnTypes = ['material', 'consumable', 'tool_equipment', 'asset'];
+bool _grnTypeFits(Object? t) => !_standardTypes.contains(t ?? '') || _grnTypes.contains(t ?? '');
+// A PR line typed by hand carries its technical details in its name ("Name — details").
+const _manualSep = ' — ';
 
 const _grnLabel = {'draft': 'Pending quality check', 'completed': 'Completed', 'reversed': 'Reversed'};
 const _grnColor = {'draft': cAmber, 'completed': cGreen, 'reversed': cRed};
@@ -48,8 +80,13 @@ class _GrnTabState extends State<GrnTab> {
       _error = null;
     });
     try {
-      final g = (await Api.list('/p2p/goods-receipts')).rows;
-      final u = isPurchaseTeam ? (await Api.list('/p2p/goods-receipts/pending-purchase-orders')).rows : <Json>[];
+      // Sorted by number, A → Z (tables sort by code ascending).
+      final g = (await Api.list('/p2p/goods-receipts')).rows
+        ..sort((a, b) => '${a['grn_number']}'.compareTo('${b['grn_number']}'));
+      final u = isPurchaseTeam
+          ? ((await Api.list('/p2p/goods-receipts/pending-purchase-orders')).rows
+            ..sort((a, b) => '${a['po_number']}'.compareTo('${b['po_number']}')))
+          : <Json>[];
       if (mounted) {
         setState(() {
           _grns = g;
@@ -75,6 +112,25 @@ class _GrnTabState extends State<GrnTab> {
     }
   }
 
+  /// + New Goods Receipt: from the portal's PO list, or a PO made outside the
+  /// portal (Tally / vendor) typed by hand — saved as a Before PO receipt.
+  Future<void> _pickSource() async {
+    if (!canFeature('grn', 'before_po', 'create')) return _new();
+    final choice = await choiceDialog(context,
+        title: 'Purchase order',
+        message: 'From PO list: an approved purchase order in the portal.\n\n'
+            'PO not in list: the PO was made in Tally or sent by the vendor — type its PO number and date, and attach it.',
+        choices: const [('manual', 'PO not in list'), ('list', 'From PO list')]);
+    final pick = choice == null ? null : choice == 'manual';
+    if (pick == null || !mounted) return;
+    if (!pick) return _new();
+    final r = await openBeforePoForm(context, poNotInList: true);
+    if (r != null && mounted) {
+      _load();
+      openScreen(context, BeforePoDetailScreen(receiptId: toInt(r['id'])!));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final buckets = [
@@ -94,23 +150,61 @@ class _GrnTabState extends State<GrnTab> {
       'completed': 'No completed goods receipts yet.',
       'all': 'No goods receipts recorded yet — receive a delivery from the Upcoming tab or + New Goods Receipt.',
     };
-    return Scaffold(
-      floatingActionButton:
-          isPurchaseTeam && can('grn', 'create') ? CreateFab(label: 'New Goods Receipt', onPressed: () => _new()) : null,
-      body: RefreshIndicator(
+    final canReceive = isPurchaseTeam && can('grn', 'create');
+    final wide = !webNarrow(context);
+    final pending = <Json, List<Json>>{
+      for (final po in _upcoming) po: [for (final it in jsonList(po['items'])) if (numOr0(it['pending_quantity']) > 0) it],
+    };
+    return RefreshIndicator(
         onRefresh: _load,
-        child: ListView(padding: const EdgeInsets.only(bottom: 96), children: [
-          const StorePageHeader('Goods Receipt (GRN) & Quality check',
+        child: ListView(padding: const EdgeInsets.only(bottom: 32), children: [
+          StorePageHeader('Goods Receipt (GRN) & Quality check',
               subtitle:
-                  'Record goods that arrive against a purchase order. Items flagged for a quality check wait for Quality; the rest go straight into Free stock.'),
-          ChipRow([
-            for (final (k, l, n) in buckets)
-              CountChip(l, _loading ? null : n, selected: _bucket == k, onTap: () => setState(() => _bucket = k)),
-          ]),
+                  'Record goods that arrive against a purchase order. Items flagged for a quality check wait for Quality; the rest go straight into Free stock.',
+              actions: [if (canReceive) HeaderButton('+ New Goods Receipt', onPressed: _pickSource)]),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: SegmentPills(
+              labels: [for (final b in buckets) b.$2],
+              counts: [for (final b in buckets) _loading ? null : b.$3],
+              index: buckets.indexWhere((b) => b.$1 == _bucket).clamp(0, buckets.length - 1),
+              onChanged: (i) => setState(() => _bucket = buckets[i].$1),
+            ),
+          ),
           if (_loading) const LoadingView(),
-          if (_error != null) ErrorView(_error!, onRetry: _load),
+          if (_error != null && !_loading) ErrorView(_error!, onRetry: _load),
           if (!_loading && _error == null && _bucket == 'upcoming') ...[
             if (_upcoming.isEmpty) EmptyView(empty['upcoming']!),
+            if (wide && _upcoming.isNotEmpty)
+              WebTable<Json>(
+                rows: _upcoming,
+                onRowTap: canReceive ? (po) => _new(toInt(po['id'])) : null,
+                columns: [
+                  WebColumn('PO Number', cell: (po) => txt(po['po_number']), width: 130, link: true),
+                  WebColumn('PR Number', cell: (po) => po['p2p_number'] ?? '', width: 130),
+                  WebColumn('PO Date', cell: (po) => po['po_date'] == null ? '' : fmtDate(po['po_date']), width: 110),
+                  WebColumn('Vendor', cell: (po) => txt(po['vendor_name']), flex: 1, minWidth: 170),
+                  WebColumn('Unit', cell: _poUnit, width: 150),
+                  WebColumn('Project', cell: (po) => _poProject(po), width: 170),
+                  WebColumn('Expected Delivery',
+                      cell: (po) => po['expected_delivery'] == null ? '' : fmtDate(po['expected_delivery']), width: 140),
+                  WebColumn('Pending from Vendor',
+                      cell: (po) => [
+                            for (final it in pending[po]!)
+                              '${txt(it['item_name'])}: ${fmtQ(it['pending_quantity'])} of ${fmtQ(it['quantity'], it['unit'])}'
+                          ].join('\n'),
+                      flex: 1,
+                      minWidth: 220,
+                      maxLines: 4),
+                  WebColumn('Status',
+                      cell: (po) => pill(_poLabel[po['status']] ?? humanize(po['status']),
+                          po['status'] == 'partially_fulfilled' ? cAmber : cBlue),
+                      width: 150),
+                  if (canReceive)
+                    WebColumn('', cell: (po) => WebButton('Receive →', small: true, onPressed: () => _new(toInt(po['id']))), width: 120),
+                ],
+              )
+            else
             for (final po in _upcoming)
               RecordCard(
                 code: txt(po['po_number']),
@@ -123,16 +217,33 @@ class _GrnTabState extends State<GrnTab> {
                 trailing: pill(_poLabel[po['status']] ?? humanize(po['status']),
                     po['status'] == 'partially_fulfilled' ? cAmber : cBlue),
                 meta: [
-                  for (final it in jsonList(po['items']))
-                    if (numOr0(it['pending_quantity']) > 0)
-                      (txt(it['item_name']), '${fmtQ(it['pending_quantity'])} of ${fmtQ(it['quantity'], it['unit'])}'),
-                  if (can('grn', 'create')) ('', 'Tap to receive →'),
+                  // Which plant the goods come to and what they are bought for.
+                  if (_poUnit(po).isNotEmpty) ('Unit', _poUnit(po)),
+                  if (_poProject(po).isNotEmpty) ('Project', _poProject(po)),
+                  for (final it in pending[po]!)
+                    (txt(it['item_name']), '${fmtQ(it['pending_quantity'])} of ${fmtQ(it['quantity'], it['unit'])}'),
                 ],
-                onTap: can('grn', 'create') ? () => _new(toInt(po['id'])) : null,
+                onTap: canReceive ? () => _new(toInt(po['id'])) : null,
               ),
           ],
           if (!_loading && _error == null && _bucket != 'upcoming') ...[
             if (rows.isEmpty) EmptyView(empty[_bucket]!),
+            if (wide && rows.isNotEmpty)
+              WebTable<Json>(
+                rows: rows,
+                onRowTap: (g) => openThen(context, GrnDetailScreen(grnId: toInt(g['id'])!), _load),
+                columns: [
+                  WebColumn('GRN No.', cell: (g) => txt(g['grn_number']), width: 140, link: true),
+                  WebColumn('Vendor', cell: (g) => txt(g['vendor_name']), flex: 1, minWidth: 180),
+                  WebColumn('PO Number', cell: (g) => g['po_number'] ?? '', width: 140),
+                  WebColumn('PO Date', cell: (g) => g['po_date'] == null ? '' : fmtDate(g['po_date']), width: 110),
+                  WebColumn('Received Date', cell: (g) => g['received_date'] == null ? '' : fmtDate(g['received_date']), width: 130),
+                  WebColumn('Status',
+                      cell: (g) => pill(_grnLabel[g['status']] ?? humanize(g['status']), _grnColor[g['status']] ?? cGrey),
+                      width: 170),
+                ],
+              )
+            else
             for (final g in rows)
               RecordCard(
                 code: txt(g['grn_number']),
@@ -147,7 +258,6 @@ class _GrnTabState extends State<GrnTab> {
               ),
           ],
         ]),
-      ),
     );
   }
 }
@@ -168,6 +278,24 @@ class _GrnLine {
   final serials = TextEditingController();
   int? binId;
   final heats = <_Heat>[_Heat()];
+
+  /// Item Master item Store gives a PO line with no item code (typed by hand on the PR).
+  int? linkItemId;
+
+  /// Quality check asked on this line: null = the Item Master flag; and who checks it.
+  bool? qc;
+  int? inspectorId;
+
+  bool get noCode => po['store_item_id'] == null;
+  Json? get picked => linkItemId == null ? null : StoreData.itemById[linkItemId];
+
+  /// Batch / serial / expiry rules: the PO line's item, else the item picked here.
+  bool flag(String key) => noCode ? (picked?[key] == true) : (po[key] == true);
+
+  bool get quality =>
+      qc ?? (noCode ? (picked?['inspection_on_receipt'] == true) : (po['inspection_on_receipt'] == true));
+
+  bool get isAsset => po['category'] == 'asset';
 }
 
 List<String> _splitSerials(String s) =>
@@ -185,15 +313,21 @@ const _docKeys = [
 
 Future<Json?> openGrnForm(BuildContext context, {int? poId}) async {
   if (!isPurchaseTeam) {
-    showSnack(context, 'Only Store or Purchase users can record a goods receipt — ask an admin to give you Store access.',
-        error: true);
+    showMessage(context, 'Cannot record a goods receipt',
+        'Only Store or Purchase users can record a goods receipt — ask an admin to give you Store access.',
+        danger: true);
     return null;
   }
   List<Json> pos;
+  List<Json> locations = const [];
   try {
-    pos = (await Api.list('/p2p/goods-receipts/pending-purchase-orders')).rows;
+    pos = (await Api.list('/p2p/goods-receipts/pending-purchase-orders')).rows
+      ..sort((a, b) => '${a['po_number']}'.compareTo('${b['po_number']}'));
+    try {
+      locations = await StoreData.locations();
+    } catch (_) {}
   } catch (e) {
-    if (context.mounted) showSnack(context, 'Failed to load purchase orders: ${ApiClient.describe(e)}', error: true);
+    if (context.mounted) await showMessage(context, 'Failed to load purchase orders', ApiClient.describe(e), danger: true);
     return null;
   }
   if (!context.mounted) return null;
@@ -204,6 +338,9 @@ Future<Json?> openGrnForm(BuildContext context, {int? poId}) async {
   final docs = {for (final k in _docKeys) k: TextEditingController()};
   DateTime? invoiceDate;
   DateTime? challanDate;
+  // Goods came with a tax invoice or a delivery challan — only that document's fields are sent.
+  String docType = 'invoice';
+  MultipartFile? docFile;
   var lines = <_GrnLine>[];
   List<Json> bins = const [];
   final canTc = canFeature('grn', 'mill_tc', 'create');
@@ -215,7 +352,18 @@ Future<Json?> openGrnForm(BuildContext context, {int? poId}) async {
     return null;
   }
 
-  void buildLines() => lines = [for (final it in jsonList(selected()?['items'])) _GrnLine(it)];
+  int? binsFor;
+
+  void buildLines() {
+    final sel = selected();
+    lines = [for (final it in jsonList(sel?['items'])) _GrnLine(it)];
+    // Fill the receiving store from the PO: a Before-PO receipt's store first (its goods sit there), else the ship-to.
+    if (loc == null && sel != null) {
+      final ship = toInt(sel['pre_po_store_location_id']) ?? toInt(sel['ship_to_location_id']);
+      if (ship != null && locations.any((l) => toInt(l['id']) == ship)) loc = ship;
+    }
+  }
+
   buildLines();
 
   Widget heatBox(_GrnLine l, _Heat h, bool expiry, StateSetter setS) => Container(
@@ -266,11 +414,51 @@ Future<Json?> openGrnForm(BuildContext context, {int? poId}) async {
       key: ObjectKey(l),
       opacity: pending <= 0 ? 0.5 : 1,
       child: LineBox(
-        title: txt(it['item_name']),
+        title: '${it['item_code'] != null ? '${it['item_code']} — ' : ''}${txt(it['item_name'])}',
         children: [
+          if (it['make'] != null || it['part_code'] != null)
+            Hint([
+              if (it['make'] != null) 'Make ${it['make']}',
+              if (it['part_code'] != null) 'Part ${it['part_code']}',
+            ].join(' · ')),
+          if (it['specification'] != null && '${it['specification']}'.trim().isNotEmpty) Hint('${it['specification']}'),
           if (it['order_project_number'] != null)
             Hint(
                 'Project ${it['order_project_number']}${it['order_project_element_no'] != null ? ' · ${it['order_project_element_no']}' : ''}'),
+          if (numOr0(it['pre_po_unsettled_qty']) > 0)
+            Hint(
+                '${fmtQ(it['pre_po_unsettled_qty'], it['unit'])} already in stock via ${it['pre_po_receipt_number'] ?? 'a Before PO receipt'} — receiving it here settles it, stock is not added again',
+                color: const Color(0xFFB45309)),
+          // A PO line typed by hand on the requisition: Store gives it its Item Master item here.
+          if (l.noCode && pending > 0) ...[
+            const Hint(
+                'No item code yet (typed by hand on the requisition) — pick its Item Master item or add a new one, then receive it.',
+                color: Color(0xFFB45309)),
+            ItemSelect(
+              label: 'Item code',
+              required: false,
+              activeOnly: true,
+              value: l.linkItemId,
+              where: (x) => _grnTypeFits(x['item_type']),
+              onChanged: (x) => setS(() => l.linkItemId = toInt(x?['id'])),
+            ),
+            if (can('items', 'create'))
+            Align(
+              alignment: Alignment.centerLeft,
+              child: PillButton('New item code', icon: Icons.add_rounded, onPressed: () async {
+                final name = txt(it['item_name']);
+                final at = name.indexOf(_manualSep);
+                final made = await openQuickAddItem(context,
+                    allowedTypes: _grnTypeFits,
+                    initialName: at < 0 ? name : name.substring(0, at),
+                    initialSpec: at < 0 ? null : name.substring(at + _manualSep.length),
+                    initialCategory: it['pr_item_category']?.toString(),
+                    initialUom: it['unit']?.toString(),
+                    subtitle: 'Item code for "$name" — the rest of its details are completed later in the Item Master.');
+                if (made != null) setS(() => l.linkItemId = toInt(made['id']));
+              }),
+            ),
+          ],
           Wrap(spacing: 16, runSpacing: 6, children: [
             MiniFact('Unit', txt(it['unit'])),
             MiniFact('Ordered Qty', fmtQ(it['quantity'])),
@@ -307,9 +495,38 @@ Future<Json?> openGrnForm(BuildContext context, {int? poId}) async {
               ],
               onChanged: (o) => setS(() => l.binId = o?.value),
             ),
-            if (it['batch_controlled'] == true && now > 0) ...[
+            // Quality check asked per line (pre-ticked from the Item Master) and who checks it.
+            if (now > 0 && !l.isAsset) ...[
+              CheckField(
+                  label: 'Quality check needed', value: l.quality, onChanged: (v) => setS(() => l.qc = v)),
+              if (l.quality) ...[
+                AppSelect<int>(
+                  label: 'Who checks it? (any department)',
+                  required: true,
+                  value: l.inspectorId,
+                  valueLabel: StoreData.userName(l.inspectorId),
+                  loadOptions: (s) async {
+                    final q = s.toLowerCase();
+                    final rows = [...await StoreData.directory()]
+                      ..sort((a, b) => '${a['department'] ?? ''}${a['name']}'.compareTo('${b['department'] ?? ''}${b['name']}'));
+                    return [
+                      for (final u in rows)
+                        if (toInt(u['id']) != null &&
+                            '${u['name']} ${u['department'] ?? ''} ${u['designation'] ?? ''}'.toLowerCase().contains(q))
+                          Option(toInt(u['id'])!, txt(u['name']),
+                              subtitle: [u['designation'], u['department']]
+                                  .where((x) => x != null && '$x'.isNotEmpty)
+                                  .join(' · ')),
+                    ];
+                  },
+                  onChanged: (o) => setS(() => l.inspectorId = o?.value),
+                ),
+                const Hint('Goes to Quality stock — it can be issued only after the check.'),
+              ],
+            ],
+            if (l.flag('batch_controlled') && now > 0) ...[
               const Caps('Batch-tracked — heat / batch numbers from the mill TC'),
-              for (final h in l.heats) heatBox(l, h, it['expiry_controlled'] == true, setS),
+              for (final h in l.heats) heatBox(l, h, l.flag('expiry_controlled'), setS),
               Row(children: [
                 TextButton(onPressed: () => setS(() => l.heats.add(_Heat())), child: const Text('+ Another heat')),
                 Expanded(
@@ -317,7 +534,7 @@ Future<Json?> openGrnForm(BuildContext context, {int? poId}) async {
                         color: (heatSum - now).abs() > 1e-6 ? cRed : cGreen)),
               ]),
             ],
-            if (it['serial_controlled'] == true && now > 0)
+            if (l.flag('serial_controlled') && now > 0)
               AppTextField(
                   label: 'Serial numbers — one per unit (${_splitSerials(l.serials.text).length} of ${fmtQ(now)})',
                   controller: l.serials,
@@ -336,6 +553,10 @@ Future<Json?> openGrnForm(BuildContext context, {int? poId}) async {
     saveLabel: 'Save Goods Receipt',
     builder: (ctx, setS) {
       final sel = selected();
+      if (loc != null && binsFor != loc) {
+        binsFor = loc;
+        BinSerialPicker.binsOf(loc!).then((b) => setS(() => bins = b));
+      }
       return [
         const Hint(
             "Goods received against a purchase order — count what arrived. Items flagged 'Quality check on receipt' go to Quality; everything else goes straight into stock."),
@@ -362,28 +583,77 @@ Future<Json?> openGrnForm(BuildContext context, {int? poId}) async {
             setS(() {
               loc = toInt(l?['id']);
               bins = const [];
+              binsFor = null;
               for (final x in lines) {
                 x.binId = null;
               }
             });
-            if (loc != null) BinSerialPicker.binsOf(loc!).then((b) => setS(() => bins = b));
           },
         ),
         DateField(
             label: 'Received Date', required: true, value: received, onChanged: (d) => setS(() => received = d ?? received)),
         if (sel != null) ...[
-          const FormHeading('Gate Entry & Vendor Documents'),
-          AppTextField(label: 'Gate Entry No.', controller: docs['gate_entry_number'], hint: 'Auto if blank'),
-          AppTextField(label: 'Vendor Invoice No.', controller: docs['vendor_invoice_number'], hint: 'As on the bill'),
-          DateField(label: 'Invoice Date', value: invoiceDate, onChanged: (d) => setS(() => invoiceDate = d)),
-          AppTextField(label: 'Delivery Challan No.', controller: docs['delivery_challan_number']),
-          DateField(label: 'Challan Date', value: challanDate, onChanged: (d) => setS(() => challanDate = d)),
+          // Who asked for these goods and what for, so the material goes to the right person / project.
+          const FormHeading('Purchase Requisition'),
+          Wrap(spacing: 16, runSpacing: 8, children: [
+            if (sel['p2p_number'] != null) MiniFact('Requisition', txt(sel['p2p_number'])),
+            if (sel['pr_requested_by'] != null || sel['pr_department'] != null)
+              MiniFact('Requested by',
+                  [sel['pr_requested_by'], sel['pr_department']].where((x) => x != null && '$x'.isNotEmpty).join(' · ')),
+            MiniFact('Project', _poProject(sel, long: true)),
+            if (sel['pr_delivery_units'] is List && (sel['pr_delivery_units'] as List).isNotEmpty)
+              MiniFact('Deliver to', (sel['pr_delivery_units'] as List).join(', ')),
+            if (sel['pr_required_date'] != null) MiniFact('Required by', fmtDate(sel['pr_required_date'])),
+            MiniFact('Expected delivery', () {
+              final dates = [for (final i in jsonList(sel['items'])) if (i['delivery_date'] != null) '${i['delivery_date']}']
+                ..sort();
+              final d = sel['expected_delivery'] ?? (dates.isEmpty ? null : dates.last);
+              return d == null ? 'Not set on the PO' : fmtDate(d);
+            }()),
+            if (sel['pr_priority'] == 'urgent') MiniFact('Priority', 'Urgent', color: cRed, bold: true),
+          ]),
+          const FormHeading('Vendor Documents'),
+          ChoicePills<String>(
+            label: 'Goods came with',
+            options: const [Option('invoice', 'Tax Invoice'), Option('challan', 'Delivery Challan')],
+            value: docType,
+            onChanged: (v) => setS(() => docType = v),
+          ),
+          if (docType == 'invoice') ...[
+            AppTextField(label: 'Vendor Invoice No.', controller: docs['vendor_invoice_number'], hint: 'As on the bill'),
+            DateField(label: 'Invoice Date', value: invoiceDate, onChanged: (d) => setS(() => invoiceDate = d)),
+          ] else ...[
+            AppTextField(label: 'Delivery Challan No.', controller: docs['delivery_challan_number']),
+            DateField(label: 'Challan Date', value: challanDate, onChanged: (d) => setS(() => challanDate = d)),
+          ],
           AppTextField(label: 'E-way Bill No.', controller: docs['eway_bill_number'], hint: '12 digits'),
           AppTextField(label: 'Vehicle No.', controller: docs['vehicle_number'], hint: 'MH12AB1234'),
           AppTextField(label: 'Transporter', controller: docs['transporter_name']),
           AppTextField(label: 'LR No.', controller: docs['lr_number']),
-          const Hint(
-              'A vendor invoice number can be received only once per vendor. The gate entry number is generated when left blank.'),
+          Row(children: [
+            Expanded(
+              child: Text(
+                docFile == null
+                    ? '${docType == 'invoice' ? 'Invoice' : 'Challan'} file (PDF or photo) — none attached'
+                    : docFile!.filename ?? 'File attached',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 13, color: Brand.body),
+              ),
+            ),
+            if (docFile != null)
+              IconButton(
+                  tooltip: 'Remove file',
+                  icon: const Icon(Icons.close_rounded, size: 20),
+                  onPressed: () => setS(() => docFile = null)),
+            PillButton(docFile == null ? 'Attach' : 'Change', icon: Icons.attach_file_rounded, onPressed: () async {
+              final f = await Files.pickFile(extensions: const ['pdf', 'jpg', 'jpeg', 'png']);
+              if (f != null) setS(() => docFile = f);
+            }),
+          ]),
+          Hint(docType == 'invoice'
+              ? 'A vendor invoice number can be received only once per vendor. The gate entry number is generated automatically.'
+              : "Goods sent on a challan — the vendor's invoice follows later. The gate entry number is generated automatically."),
         ],
         const FormHeading('Remarks'),
         AppTextField(label: 'Remarks', controller: remarks, maxLines: 3, hint: 'Condition on arrival, packing, etc.'),
@@ -391,14 +661,24 @@ Future<Json?> openGrnForm(BuildContext context, {int? poId}) async {
         const Hint(
             "Count the goods and enter what actually arrived — the Invoice Qty is what the vendor's bill says, and the difference shows as Variance. Anything less than pending stays open on the PO and Purchase is notified of the balance due from the vendor. Items flagged 'Quality check on receipt' in the Item Master wait in Quality stock under an inspection lot; every other item goes straight into Free stock when this receipt is saved."),
         if (sel != null) ...[
-          FormHeading('Line Items (${lines.length})',
-              trailing: TextButton(
-                  onPressed: () => setS(() {
-                        for (final l in lines) {
-                          if (numOr0(l.po['pending_quantity']) > 0) l.invoice.text = '${l.po['pending_quantity']}';
-                        }
-                      }),
-                  child: const Text('Invoice qty = pending'))),
+          FormHeading('Line Items (${lines.length})'),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            PillButton('Invoice qty = pending',
+                icon: Icons.done_all_rounded,
+                onPressed: () => setS(() {
+                      for (final l in lines) {
+                        if (numOr0(l.po['pending_quantity']) > 0) l.invoice.text = '${l.po['pending_quantity']}';
+                      }
+                    })),
+            // Add a new item to the Item Master without leaving this goods receipt.
+            if (can('items', 'create'))
+              PillButton('New item code',
+                  icon: Icons.add_rounded,
+                  onPressed: () => openQuickAddItem(ctx,
+                      allowedTypes: _grnTypeFits,
+                      subtitle:
+                          'Quick add from this goods receipt — the rest of its details are completed later in the Item Master.')),
+          ]),
           for (final l in lines) lineBox(l, setS),
         ],
       ];
@@ -408,15 +688,24 @@ Future<Json?> openGrnForm(BuildContext context, {int? poId}) async {
       if (loc == null) {
         throw "Pick the store the goods were received into — the GRN puts them into that store's stock.";
       }
-      if (docs['vendor_invoice_number']!.text.trim().isNotEmpty && invoiceDate == null) {
+      if (docType == 'invoice' && docs['vendor_invoice_number']!.text.trim().isNotEmpty && invoiceDate == null) {
         throw 'Enter the vendor invoice date too — it is printed next to the invoice number on the bill.';
+      }
+      for (final l in lines) {
+        if (l.noCode && (parseNum(l.received.text) ?? 0) > 0 && l.linkItemId == null) {
+          throw "'${txt(l.po['item_name'])}' has no item code yet (typed by hand on the requisition). Pick its Item Master item on the line, or use 'New item code' to add it, then save.";
+        }
       }
       final items = <Json>[];
       for (final l in lines) {
         final q = parseNum(l.received.text) ?? 0;
         if (q <= 0) continue;
-        final serials = l.po['serial_controlled'] == true ? _splitSerials(l.serials.text) : <String>[];
-        final batches = l.po['batch_controlled'] == true
+        final qc = l.isAsset ? null : l.quality;
+        if (qc == true && l.inspectorId == null) {
+          throw "'${txt(l.po['item_name'])}' is ticked for a quality check — pick the person who checks it, or untick the quality check.";
+        }
+        final serials = l.flag('serial_controlled') ? _splitSerials(l.serials.text) : <String>[];
+        final batches = l.flag('batch_controlled')
             ? <Json>[
                 for (final h in l.heats)
                   if (h.heat.text.trim().isNotEmpty || h.qty.text.trim().isNotEmpty)
@@ -429,10 +718,10 @@ Future<Json?> openGrnForm(BuildContext context, {int? poId}) async {
               ]
             : <Json>[];
         final name = txt(l.po['item_name']);
-        if (l.po['serial_controlled'] == true && serials.length != q) {
+        if (l.flag('serial_controlled') && serials.length != q) {
           throw "'$name' is serial-numbered — enter ${fmtQ(q)} serial number(s), one per unit (${serials.length} entered).";
         }
-        if (l.po['batch_controlled'] == true) {
+        if (l.flag('batch_controlled')) {
           if (batches.isEmpty) {
             throw "'$name' is batch-tracked — add the vendor's heat / batch number(s) with their quantities and mill TC number.";
           }
@@ -444,28 +733,42 @@ Future<Json?> openGrnForm(BuildContext context, {int? poId}) async {
         items.add({
           'po_item_id': l.po['id'],
           'received_quantity': q,
+          if (l.noCode && l.linkItemId != null) 'store_item_id': l.linkItemId,
           'invoice_quantity': parseNum(l.invoice.text),
           'bin_id': l.binId,
+          'quality_check': ?qc,
+          if (qc == true) 'quality_inspector_id': l.inspectorId,
           'serials': serials,
           'batches': batches,
         });
       }
       if (items.isEmpty) throw 'Enter a received quantity for at least one item.';
+      // Only the chosen document (invoice or challan) is sent; the other one's fields are dropped.
+      final dropped = docType == 'invoice' ? 'delivery_challan_number' : 'vendor_invoice_number';
       saved = jsonMap(await Api.post('/p2p/goods-receipts', data: {
         'purchase_order_id': po,
         'store_location_id': loc,
         'received_date': apiDate(received),
         'remarks': blankToNull(remarks.text),
         for (final e in docs.entries)
-          if (e.value.text.trim().isNotEmpty) e.key: e.value.text.trim(),
-        if (invoiceDate != null) 'vendor_invoice_date': apiDate(invoiceDate!),
-        if (challanDate != null) 'delivery_challan_date': apiDate(challanDate!),
+          if (e.key != dropped && e.key != 'gate_entry_number' && e.value.text.trim().isNotEmpty)
+            e.key: e.value.text.trim(),
+        if (docType == 'invoice' && invoiceDate != null) 'vendor_invoice_date': apiDate(invoiceDate!),
+        if (docType == 'challan' && challanDate != null) 'delivery_challan_date': apiDate(challanDate!),
         'items': items,
       }));
     },
   );
   if (!ok || saved == null) return null;
-  // Mill TC scans go up after the GRN exists; a failed upload doesn't undo it.
+  // The invoice / challan file and mill TC scans go up after the GRN exists; a failed upload doesn't undo it.
+  String? docFailed;
+  if (docFile != null) {
+    try {
+      await uploadMultipart('/p2p/goods-receipts/${saved!['id']}/attachments', docFile!, fields: {'doc_type': docType});
+    } catch (e) {
+      docFailed = ApiClient.describe(e);
+    }
+  }
   final failed = <String>[];
   for (final gl in jsonList(saved!['items'])) {
     for (final l in lines.where((l) => l.po['id'] == gl['po_item_id'])) {
@@ -482,9 +785,16 @@ Future<Json?> openGrnForm(BuildContext context, {int? poId}) async {
       }
     }
   }
-  if (failed.isNotEmpty && context.mounted) {
-    await messageDialog(context, 'Mill TC Not Uploaded',
-        "GRN ${txt(saved!['grn_number'])} is saved, but the mill TC for heat ${failed.join(', ')} couldn't be uploaded — attach it from Store › Batches.");
+  if ((failed.isNotEmpty || docFailed != null) && context.mounted) {
+    await messageDialog(
+        context,
+        'File Not Uploaded',
+        [
+          if (docFailed != null)
+            "GRN ${txt(saved!['grn_number'])} is saved, but the ${docType == 'invoice' ? 'invoice' : 'challan'} file \"${docFile?.filename ?? ''}\" couldn't be uploaded ($docFailed) — open the GRN and add it under Vendor Documents.",
+          if (failed.isNotEmpty)
+            "GRN ${txt(saved!['grn_number'])} is saved, but the mill TC for heat ${failed.join(', ')} couldn't be uploaded — attach it from Store › Batches.",
+        ].join('\n\n'));
   }
   return saved;
 }
@@ -528,6 +838,28 @@ class _GrnDetailScreenState extends State<GrnDetailScreen> {
   final Map<int, _Inspect> _rows = {};
 
   bool get _seeReturns => canFeature('grn', 'return_to_vendor', 'view');
+  bool _uploading = false;
+
+  Future<void> _addFile() async {
+    final g = _grn;
+    if (g == null) return;
+    final file = await Files.pickFile(extensions: const ['pdf', 'jpg', 'jpeg', 'png']);
+    if (file == null || !mounted) return;
+    setState(() => _uploading = true);
+    final kind = g['vendor_invoice_number'] != null
+        ? 'invoice'
+        : g['delivery_challan_number'] != null
+            ? 'challan'
+            : 'other';
+    try {
+      await uploadMultipart('/p2p/goods-receipts/${g['id']}/attachments', file, fields: {'doc_type': kind});
+      await _load();
+    } catch (e) {
+      if (mounted) showMessage(context, 'Upload failed', ApiClient.describe(e), danger: true);
+    } finally {
+      if (mounted) setState(() => _uploading = false);
+    }
+  }
 
   @override
   void initState() {
@@ -595,7 +927,7 @@ class _GrnDetailScreenState extends State<GrnDetailScreen> {
           : const [];
       await _load();
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) showMessage(context, 'Quality check not saved', ApiClient.describe(e), danger: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -701,7 +1033,10 @@ class _GrnDetailScreenState extends State<GrnDetailScreen> {
             .firstWhere((o) => o.value == qs, orElse: () => Option('', qs == 'pending' ? 'Pending' : humanize(qs)))
             .label;
     final reasonText = it['rejection_reason'] ?? (qs == 'in_quality' ? it['remarks'] : null);
+    final itemLink = itemPath(it['store_item_id']);
     return LineTile(
+      // A finished line opens its Item Master item.
+      onTap: !editable && itemLink != null ? () => openRecordLink(context, itemLink) : null,
       title:
           '${it['item_code'] != null ? '${it['item_code']} — ' : ''}${txt(it['item_name'])}${it['unit'] != null ? ' (${it['unit']})' : ''}',
       subtitle: [
@@ -749,14 +1084,16 @@ class _GrnDetailScreenState extends State<GrnDetailScreen> {
                 ],
                 if (serials.isNotEmpty && r.status == 'partial') ...[
                   const SizedBox(height: 6),
-                  const Hint('Tap the rejected serial(s):'),
+                  Hint('$tapWord the rejected serial(s):'),
                   Wrap(spacing: 6, runSpacing: 6, children: [
                     for (final s in serials)
-                      FilterChip(
-                        label: Text(s),
-                        selected: r.rejectedSerials.contains(s),
-                        selectedColor: cRed.withValues(alpha: 0.15),
-                        onSelected: (on) => setState(() => on ? r.rejectedSerials.add(s) : r.rejectedSerials.remove(s)),
+                      WebButton(
+                        s,
+                        small: true,
+                        icon: r.rejectedSerials.contains(s) ? Icons.close_rounded : null,
+                        kind: r.rejectedSerials.contains(s) ? WebButtonKind.danger : WebButtonKind.secondary,
+                        onPressed: () => setState(() =>
+                            r.rejectedSerials.contains(s) ? r.rejectedSerials.remove(s) : r.rejectedSerials.add(s)),
                       ),
                   ]),
                 ],
@@ -790,28 +1127,30 @@ class _GrnDetailScreenState extends State<GrnDetailScreen> {
         .toList();
     final canReverse = canFeature('grn', 'reverse', 'approve') && !isReversed && _returns.isEmpty;
     final pendingLines = items.any((it) => it['quality_status'] == 'pending');
-    return SubPage(
-      title: txt(g['grn_number']),
-      bottom: actionBar([
+    final acts = <Widget>[
         if (!isReversed && canFeature('grn', 'return_to_vendor', 'create') && returnable.isNotEmpty)
           secondaryAction('↩ Return to Vendor', () => _returnToVendor(returnable)),
         if (canReverse) secondaryAction('Reverse GRN', _busy ? null : _reverse, color: cRed),
         if (isDraft && canInspect && pendingLines)
           primaryAction(_busy ? 'Completing…' : 'Complete quality check', _busy ? null : _complete),
-      ]),
+    ];
+    return SubPage(
+      title: txt(g['grn_number']),
+      actions: detailActions(context, acts),
+      bottom: phoneActionBar(context, acts),
       body: RefreshIndicator(
         onRefresh: _load,
         child: detailList([
           if (isReversed)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              padding: const EdgeInsets.only(bottom: 12),
               child: InfoNote(
                   'This GRN was reversed: ${txt(g['reversal_reason'])}${g['reversed_by_name'] != null ? ' — by ${g['reversed_by_name']}' : ''}${g['reversed_at'] != null ? ' on ${fmtDate(g['reversed_at'])}' : ''}. Its stock was taken back out; it no longer counts as received.',
                   color: cRed),
             ),
           if (_stockNotes.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              padding: const EdgeInsets.only(bottom: 12),
               child: InfoNote(
                   'Stock was not fully updated:\n${_stockNotes.map((n) => '• $n').join('\n')}\nAdd the missing item in Item Master (+ Add Item).',
                   color: cAmber),
@@ -830,8 +1169,10 @@ class _GrnDetailScreenState extends State<GrnDetailScreen> {
             ],
           ),
           DetailSection('Order', children: [
-            FieldRow('PO Number', g['po_number']),
-            FieldRow('PR Number', g['p2p_number']),
+            FieldRow('PO Number',
+                g['po_number'] == null ? null : RecLink(txt(g['po_number']), recPath('/dashboard/p2p/purchase-orders', g['purchase_order_id']))),
+            FieldRow('PR Number',
+                g['p2p_number'] == null ? null : RecLink(txt(g['p2p_number']), recPath('/dashboard/p2p', g['p2p_request_id']))),
             FieldRow('Vendor', g['vendor_name']),
             FieldRow('Store Location', g['store_location_name']),
           ]),
@@ -856,6 +1197,38 @@ class _GrnDetailScreenState extends State<GrnDetailScreen> {
                 [g['vehicle_number'], g['transporter_name']].where((x) => x != null).join(' · ')),
             FieldRow('LR No.', g['lr_number']),
             if (g['remarks'] != null) FieldRow('Remarks', g['remarks']),
+            // Vendor invoice / delivery challan files: added on receipt, or later here.
+            if (jsonList(g['attachments']).isNotEmpty || (can('grn', 'create') && !isReversed))
+              FieldRow(
+                  'Files',
+                  Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    for (final a in jsonList(g['attachments']))
+                      InkWell(
+                        onTap: () => openApiFile(context,
+                            '/p2p/goods-receipts/${g['id']}/attachments/${a['id']}/content', txt(a['filename'])),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          child: Row(children: [
+                            const Icon(Icons.description_outlined, size: 18, color: cBlue),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                  '${a['doc_type'] == 'invoice' ? 'Invoice' : a['doc_type'] == 'challan' ? 'Challan' : 'File'} · ${txt(a['filename'])}',
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 13.5, color: cBlue, fontWeight: FontWeight.w600)),
+                            ),
+                            const Icon(Icons.download_rounded, size: 18, color: Brand.muted),
+                          ]),
+                        ),
+                      ),
+                    if (can('grn', 'create') && !isReversed)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: PillButton(_uploading ? 'Uploading…' : 'Add invoice / challan file',
+                            icon: Icons.upload_rounded, onPressed: _uploading ? null : _addFile),
+                      ),
+                  ])),
           ]),
           DetailSection(isDraft ? 'Quality check' : 'Quality check result', children: [
             for (final it in items) _line(it, canInspect, isDraft),
@@ -876,9 +1249,9 @@ class _GrnDetailScreenState extends State<GrnDetailScreen> {
                   facts: [
                     for (final i in jsonList(r['items']))
                       MiniFact(txt(i['item_name']), '${fmtQ(i['quantity'], i['unit'])} (${i['source']})'),
-                    if (seeValues) MiniFact('Value', r['total_value'] == null ? '—' : fmtMoney(r['total_value'])),
-                    MiniFact('Vehicle', txt(r['vehicle_number'])),
-                    MiniFact('By', txt(r['created_by_name'])),
+                    if (seeValues && r['total_value'] != null) MiniFact('Value', fmtMoney(r['total_value'])),
+                    if (r['vehicle_number'] != null) MiniFact('Vehicle', txt(r['vehicle_number'])),
+                    if (r['created_by_name'] != null) MiniFact('By', txt(r['created_by_name'])),
                   ],
                   extra: r['debit_note_message'] != null || r['remarks'] != null
                       ? Hint([

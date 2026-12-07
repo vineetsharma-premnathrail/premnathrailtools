@@ -197,7 +197,7 @@ class _TechnicalOffersTabState extends State<TechnicalOffersTab> {
       child: ListView(
         padding: const EdgeInsets.only(top: 12, bottom: 32),
         children: [
-          const NoteBox(
+          const RndNote(
             "R&D's answer to this requirement — upload the final Word or PDF file. The R&D head releases it to the BD team "
             '(they can then quote it) or returns it with a reason.',
             color: Brand.muted,
@@ -211,7 +211,7 @@ class _TechnicalOffersTabState extends State<TechnicalOffersTab> {
                 label: const Text('Upload Technical Offer'),
               ),
             ),
-          if (widget.acceptedHint != null) NoteBox(widget.acceptedHint!, color: const Color(0xFFD97706)),
+          if (widget.acceptedHint != null) RndNote(widget.acceptedHint!, color: const Color(0xFFD97706)),
           if (_error != null)
             Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 12), child: ErrorBanner(ApiClient.describe(_error!))),
           if (offers.isEmpty)
@@ -266,13 +266,13 @@ class _TechnicalOffersTabState extends State<TechnicalOffersTab> {
               if (o['notes'] != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text('Notes: ${o['notes']}')),
               if (quoted.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text('Quoted in: $quoted')),
               if (o['returned_reason'] != null && (status == 'draft' || status == 'submitted'))
-                NoteBox(
+                RndNote(
                   '${status == 'draft' ? 'Needs a new upload:' : 'Returned by the R&D head:'} ${o['returned_reason']}',
                   color: const Color(0xFFD97706),
                   margin: const EdgeInsets.only(top: 8),
                 ),
               if (status == 'submitted' && o['returned_reason'] == null)
-                NoteBox(
+                RndNote(
                   'Waiting for the R&D head to release it to the BD team${_isHead ? '' : ' or return it for changes'}.',
                   margin: const EdgeInsets.only(top: 8),
                 ),
@@ -294,7 +294,7 @@ class _TechnicalOffersTabState extends State<TechnicalOffersTab> {
                     ),
                   if (status == 'submitted' && _canApprove) ...[
                     FilledButton(
-                      style: FilledButton.styleFrom(minimumSize: const Size(0, 40)),
+                      style: FilledButton.styleFrom(minimumSize: const Size(0, Control.heightSm)),
                       onPressed: () => _release(o),
                       child: const Text('Release to BD'),
                     ),

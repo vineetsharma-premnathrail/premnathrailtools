@@ -37,7 +37,8 @@ Widget employeeHeader(Json p) {
     if (str(p['reporting_manager_name']).isNotEmpty) '${p['has_login'] == false ? 'Supervisor' : 'Reports to'} ${p['reporting_manager_name']}',
   ];
   final st = str(p['employment_status']);
-  return DetailSection(str(p['name']),
+  // SubPage already shows the name: no second title here.
+  return DetailSection('',
       action: p['has_profile'] == true || p['has_login'] == false
           ? HrPill(labelOf(employmentStatusLabels, st), employmentStatusHex[st] ?? '#64748B')
           : const HrPill('No HR profile', '#D97706'),
@@ -139,8 +140,7 @@ List<Widget> profileSections(Json p, {required bool hr}) {
           if (str(p['portal_role_name']).isNotEmpty) FieldRow('Application role', p['portal_role_name']),
         ] else ...[
           FieldRow('Portal account', p['is_active'] == true ? 'Active' : 'Deactivated'),
-          FieldRow('Org fields owned by', p['has_profile'] == true ? (p['org_fields_locked'] == true ? 'HR (Azure sync will not overwrite)' : 'Azure AD sync') : null),
-          FieldRow('Department on user account', p['user_department']),
+                    FieldRow('Department on user account', p['user_department']),
           FieldRow('Designation on user account', p['user_designation']),
         ],
         if (see('hr_notes')) FieldRow('HR remarks', p['notes']),
@@ -162,7 +162,7 @@ class EmployeesPage extends StatefulWidget {
 class _EmployeesPageState extends State<EmployeesPage> {
   Json? _lookups;
   Json? _stats;
-  int? _dept, _desig, _branch;
+  int? _dept, _branch;
   String? _status, _type, _worker;
   String _account = 'active';
   int _rev = 0;
@@ -180,7 +180,7 @@ class _EmployeesPageState extends State<EmployeesPage> {
       ];
 
   void _clear() => setState(() {
-        _dept = _desig = _branch = null;
+        _dept = _branch = null;
         _status = _type = _worker = null;
         _account = 'active';
       });
@@ -193,89 +193,111 @@ class _EmployeesPageState extends State<EmployeesPage> {
     setState(() => _rev++);
   }
 
+  int get _activeFilters =>
+      [_dept, _branch, _status, _type, _worker].where((v) => v != null).length + (_account != 'active' ? 1 : 0);
+
+  Widget _empCell(Json e) {
+    final noLogin = e['has_login'] == false;
+    final line = noLogin
+        ? '${labelOf(workerTypeLabels, str(e['worker_type']).isEmpty ? 'other' : e['worker_type'])}${str(e['contractor_name']).isEmpty ? '' : ' · ${e['contractor_name']}'} · no portal login'
+        : '${e['email']}${str(e['worker_type']).isNotEmpty && e['worker_type'] != 'office' ? ' · ${labelOf(workerTypeLabels, e['worker_type'])}' : ''}';
+    final name = str(e['name']);
+    return Row(children: [
+      CircleAvatar(
+        radius: 15,
+        backgroundColor: const Color(0xFFFFEDE3),
+        child: Text(name.isEmpty ? '?' : name.substring(0, 1).toUpperCase(),
+            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFFC2410C))),
+      ),
+      const SizedBox(width: 10),
+      Expanded(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Brand.heading)),
+          if (line.trim().isNotEmpty)
+            Text(line, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Brand.muted)),
+        ]),
+      ),
+    ]);
+  }
+
+  Widget _statusCell(Json e) {
+    final today = todayIso();
+    final noLogin = e['has_login'] == false;
+    final st = str(e['employment_status']);
+    final rs = str(e['record_status']);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+      e['has_profile'] != true && !noLogin
+          ? const HrPill('No HR profile', '#D97706')
+          : HrPill(labelOf(employmentStatusLabels, st), employmentStatusHex[st] ?? '#64748B'),
+      if (e['is_active'] == false && !noLogin)
+        const Text('Account deactivated', style: TextStyle(fontSize: 11.5, color: Brand.muted)),
+      if (rs.isNotEmpty && rs != 'complete')
+        Text('Record ${labelOf(recordStatusLabels, rs).toLowerCase()}', style: const TextStyle(fontSize: 11.5, color: Color(0xFFCA8A04))),
+      if (str(e['contract_end_date']).isNotEmpty && str(e['contract_end_date']).compareTo(today) < 0 && st != 'exited')
+        Text('Contract expired ${fmtDate(e['contract_end_date'])}', style: const TextStyle(fontSize: 11.5, color: Brand.danger)),
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) {
-    final filters = _dept != null || _desig != null || _branch != null || _status != null || _type != null || _worker != null || _account != 'active';
+    final filters = _activeFilters > 0;
     final s = _stats;
     return ApiListView(
-      key: ValueKey('emp_${_dept}_${_desig}_${_branch}_${_status}_${_type}_${_worker}_${_account}_$_rev'),
+      key: ValueKey('emp_${_dept}_${_branch}_${_status}_${_type}_${_worker}_${_account}_$_rev'),
       paged: true,
       pageSize: 50,
       searchHint: 'Search name, email or employee code…',
       load: (page, q) async {
         final d = mapOf(await Api.get('/hr/employees', query: {
           'page': page, 'page_size': 50, 'sort': 'name', 'order': 'asc', 'user_status': _account, 'search': q,
-          'department_id': _dept, 'branch_id': _branch, 'designation_id': _desig, 'employment_status': _status,
+          'department_id': _dept, 'branch_id': _branch, 'employment_status': _status,
           'employment_type': _type, 'worker_type': _worker, 'has_profile': true,
         }));
         if (page == 1 && mounted) setState(() => _stats = d);
         return ApiPage.from(d);
       },
-      emptyText: filters ? 'Nobody matches these filters.' : 'No employees found. People appear here once they sign in to the portal or an admin runs "Sync Azure Users".',
+      emptyText: filters ? 'Nobody matches these filters.' : 'No employees yet. Use + Add Employee to add the first one.',
       header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         PageHeader('Employees',
-            subtitle: 'Every HR employee record. Open someone to view or edit their record.',
+            eyebrow: 'HR & Administration',
+            subtitle: 'Employees added in HR. Use + Add Employee to add someone; open a row to view or edit their record.',
             actions: [
               if (Perm.can('hr', 'employees', 'create'))
-                headerButton('Add Employee', () async {
+                headerButton('+ Add Employee', () async {
                   final r = await openEmployeeForm(context, mode: EmployeeFormMode.newWorker);
                   if (r != null && mounted) setState(() => _rev++);
                 }),
+              headerButton('View Org Chart', widget.openOrgChart, primary: false),
             ]),
-        padded(Align(alignment: Alignment.centerLeft, child: headerButton('View Org Chart', widget.openOrgChart, primary: false))),
-        if (s != null)
-          TileGrid([
-            StatTile(label: 'Employees', value: numTxt(s['with_profile']), onTap: _clear),
-          ]),
-        ExpansionTile(
-          title: Text(filters ? 'Filters (on)' : 'Filters', style: const TextStyle(fontWeight: FontWeight.w600)),
-          tilePadding: const EdgeInsets.symmetric(horizontal: 16),
-          childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-          children: [
-            for (final w in <Widget>[
-              AppSelect<int>(label: 'All departments', value: _dept, options: _lk('departments'), onChanged: (o) => setState(() => _dept = o?.value)),
-              AppSelect<int>(label: 'All designations', value: _desig, options: _lk('designations'), onChanged: (o) => setState(() => _desig = o?.value)),
-              AppSelect<int>(label: 'All plants', value: _branch, options: _lk('branches'), onChanged: (o) => setState(() => _branch = o?.value)),
-              AppSelect<String>(label: 'Any status', value: _status, options: optionsOf(employmentStatusLabels), onChanged: (o) => setState(() => _status = o?.value)),
-              AppSelect<String>(label: 'Any type', value: _type, options: optionsOf(employmentTypeLabels), onChanged: (o) => setState(() => _type = o?.value)),
-              AppSelect<String>(label: 'Any worker type', value: _worker, options: optionsOf({for (final e in workerTypeLabels.entries) if (e.key != 'contract') e.key: e.value}), onChanged: (o) => setState(() => _worker = o?.value)),
-              AppSelect<String>(label: 'Accounts', value: _account, clearable: false,
+        padded(Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          if (s != null) StatChip('Employees', toNum(s['with_profile']), active: !filters, onTap: _clear),
+          HrFilterButton(
+            active: _activeFilters,
+            apply: setState,
+            onClear: _clear,
+            fields: (set) => [
+              AppSelect<int>(label: 'Department', hint: 'All departments', value: _dept, options: _lk('departments'), onChanged: (o) => set(() => _dept = o?.value)),
+              AppSelect<int>(label: 'Plant', hint: 'All plants', value: _branch, options: _lk('branches'), onChanged: (o) => set(() => _branch = o?.value)),
+              AppSelect<String>(label: 'Employment status', hint: 'Any status', value: _status, options: optionsOf(employmentStatusLabels), onChanged: (o) => set(() => _status = o?.value)),
+              AppSelect<String>(label: 'Employment type', hint: 'Any type', value: _type, options: optionsOf(employmentTypeLabels), onChanged: (o) => set(() => _type = o?.value)),
+              AppSelect<String>(label: 'Worker category', hint: 'Any worker category', value: _worker, options: optionsOf({for (final e in workerTypeLabels.entries) if (e.key != 'contract') e.key: e.value}), onChanged: (o) => set(() => _worker = o?.value)),
+              AppSelect<String>(label: 'Portal account', value: _account, clearable: false,
                   options: const [Option('active', 'Active accounts'), Option('inactive', 'Deactivated accounts'), Option('all', 'All accounts')],
-                  onChanged: (o) => setState(() => _account = o?.value ?? 'active')),
-              if (filters) Align(alignment: Alignment.centerLeft, child: LinkAction('Clear filters', _clear)),
-            ])
-              Padding(padding: const EdgeInsets.only(bottom: 8), child: w),
-          ],
-        ),
+                  onChanged: (o) => set(() => _account = o?.value ?? 'active')),
+            ],
+          ),
+        ])),
       ]),
-      itemBuilder: (ctx, e, reload) {
-        final today = todayIso();
-        final noLogin = e['has_login'] == false;
-        final st = str(e['employment_status']);
-        final rs = str(e['record_status']);
-        return RecordCard(
-          code: str(e['employee_code']),
-          title: str(e['name']),
-          subtitle: noLogin
-              ? '${labelOf(workerTypeLabels, str(e['worker_type']).isEmpty ? 'other' : e['worker_type'])}${str(e['contractor_name']).isEmpty ? '' : ' · ${e['contractor_name']}'} · no portal login'
-              : '${e['email']}${str(e['worker_type']).isNotEmpty && e['worker_type'] != 'office' ? ' · ${labelOf(workerTypeLabels, e['worker_type'])}' : ''}',
-          trailing: e['has_profile'] != true && !noLogin
-              ? const HrPill('No HR profile', '#D97706')
-              : HrPill(labelOf(employmentStatusLabels, st), employmentStatusHex[st] ?? '#64748B'),
-          meta: [
-            ('Department', str(e['department_name']).isEmpty ? '—' : str(e['department_name'])),
-            ('Designation', '${str(e['designation_name']).isEmpty ? '—' : e['designation_name']}${str(e['grade_name']).isEmpty ? '' : ' · ${e['grade_name']}'}'),
-            ('Plant', str(e['branch_name']).isEmpty ? '—' : str(e['branch_name'])),
-            ('Manager', str(e['reporting_manager_name']).isEmpty ? '—' : str(e['reporting_manager_name'])),
-            ('Joined', fmtDate(e['date_of_joining'])),
-            if (e['is_active'] == false && !noLogin) ('Account', 'Deactivated'),
-            if (rs.isNotEmpty && rs != 'complete') ('Record', labelOf(recordStatusLabels, rs)),
-            if (str(e['contract_end_date']).isNotEmpty && str(e['contract_end_date']).compareTo(today) < 0 && st != 'exited')
-              ('Contract', 'Expired ${fmtDate(e['contract_end_date'])}'),
-          ],
-          onTap: () => _open(e),
-        );
-      },
+      columns: [
+        WebColumn<Json>('Employee', cell: _empCell, minWidth: 240, flex: 2),
+        WebColumn<Json>('Code', cell: (e) => e['employee_code'], width: 110),
+        WebColumn<Json>('Department', cell: (e) => e['department_name']),
+        WebColumn<Json>('Plant', cell: (e) => e['branch_name']),
+        WebColumn<Json>('Manager', cell: (e) => e['reporting_manager_name']),
+        WebColumn<Json>('Joined', cell: (e) => str(e['date_of_joining']).isEmpty ? null : fmtDate(e['date_of_joining']), width: 110),
+        WebColumn<Json>('Status', cell: _statusCell, minWidth: 140),
+      ],
+      onRowTap: (e, reload) => _open(e),
     );
   }
 }
@@ -348,7 +370,7 @@ class _EmployeeDetailScreenState extends State<EmployeeDetailScreen> {
         body = Column(children: [
           if (!hasProfile)
             padded(const WarnBanner(
-                'No HR profile yet — only the details synced from Azure are shown below. Use Create HR Profile to record employee code, grade, shift, employment type, statutory IDs and emergency contact.')),
+                'No HR record yet. Use Create HR Profile to add the employee code, grade, shift, employment type, statutory IDs and emergency contact.')),
           ...profileSections(p, hr: true),
         ]);
     }
@@ -356,21 +378,17 @@ class _EmployeeDetailScreenState extends State<EmployeeDetailScreen> {
       title: str(p['name']),
       actions: [
         if (canEdit)
-          TextButton(
-            onPressed: () async {
-              final r = await openEmployeeForm(context,
-                  mode: _worker ? EmployeeFormMode.worker : EmployeeFormMode.user, id: _worker ? widget.profileId : widget.userId);
-              if (r != null) _load();
-            },
-            child: Text(hasProfile ? 'Edit Profile' : 'Create HR Profile'),
-          ),
+          headerButton(hasProfile ? 'Edit Profile' : 'Create HR Profile', () async {
+            final r = await openEmployeeForm(context,
+                mode: _worker ? EmployeeFormMode.worker : EmployeeFormMode.user, id: _worker ? widget.profileId : widget.userId);
+            if (r != null) _load();
+          }, primary: !hasProfile),
       ],
       body: RefreshIndicator(
         onRefresh: _load,
-        child: ListView(padding: const EdgeInsets.only(top: 12, bottom: 40), children: [
+        child: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
           employeeHeader(p),
-          if (tabs.length > 1) SubTabs(labels: [for (final t in tabs) t.$2], index: _tab, onChanged: (i) => setState(() => _tab = i)),
-          const SizedBox(height: 8),
+          if (tabs.length > 1) RecordTabs(labels: [for (final t in tabs) t.$2], index: _tab, onChanged: (i) => setState(() => _tab = i)),
           body,
         ]),
       ),

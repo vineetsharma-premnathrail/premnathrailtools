@@ -4,6 +4,7 @@ import '../../api/api.dart';
 import '../../ui/files.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
+import '../../ui/web_controls.dart' show FilterButton;
 import '../../ui/widgets.dart';
 import 'mt_assets.dart';
 import 'mt_common.dart';
@@ -98,7 +99,37 @@ class _ContractsListState extends State<ContractsList> {
           subtitle: "Warranty is the maker's / supplier's promise to repair defects free for a fixed period after purchase — it comes with the machine. "
               'AMC (Annual Maintenance Contract) is a service contract you pay a vendor for, covering periodic servicing and breakdown support. '
               'Once either lapses, every repair is billed. Dates and vendors are edited on the asset; planners get a reminder 30, 15, 7 and 1 day before expiry and the day after.',
-          actions: [if (canExport) smallBtn('Export Excel', _export)],
+          actions: [
+            FilterButton(
+              active: countSet([_branch, _kind == 'all' ? null : _kind, _status, _window == 60 ? null : _window]),
+              onClear: () => _refilter(() {
+                _branch = null;
+                _kind = 'all';
+                _status = null;
+                _window = 60;
+              }),
+              builder: (ctx, setS) => [
+                if (branches.length > 1)
+                  filterSelect<int>('Plant', 'All plants', _branch, branches, (v) => setS(() => _refilter(() => _branch = v))),
+                AppSelect<String>(
+                  label: 'Cover',
+                  value: _kind,
+                  clearable: false,
+                  options: const [Option('all', 'Warranty + AMC'), Option('warranty', 'Warranty only'), Option('amc', 'AMC only')],
+                  onChanged: (o) => setS(() => _refilter(() => _kind = o?.value ?? 'all')),
+                ),
+                filterSelect<String>('Status', 'Any status', _status, optionsOf(_statusLabels), (v) => setS(() => _refilter(() => _status = v))),
+                AppSelect<int>(
+                  label: 'Expiring within',
+                  value: _window,
+                  clearable: false,
+                  options: [for (final d in const [30, 60, 90, 180]) Option(d, 'Expiring within $d days')],
+                  onChanged: (o) => setS(() => _refilter(() => _window = o?.value ?? 60)),
+                ),
+              ],
+            ),
+            if (canExport) HeaderButton('Export Excel', primary: false, onPressed: _export),
+          ],
         ),
         kpiGrid([
           for (final (key, lbl, caption) in tiles)
@@ -115,29 +146,9 @@ class _ContractsListState extends State<ContractsList> {
               ),
             ),
         ]),
-        filterRow([
-          if (branches.length > 1)
-            FilterSelect<int>(allLabel: 'All plants', value: _branch, options: branches, onChanged: (v) => _refilter(() => _branch = v)),
-          FilterSelect<String>(
-            allLabel: 'Warranty + AMC',
-            allowAll: false,
-            value: _kind,
-            options: const [Option('all', 'Warranty + AMC'), Option('warranty', 'Warranty only'), Option('amc', 'AMC only')],
-            onChanged: (v) => _refilter(() => _kind = v ?? 'all'),
-          ),
-          FilterSelect<String>(
-              allLabel: 'Any status', value: _status, options: optionsOf(_statusLabels), onChanged: (v) => _refilter(() => _status = v)),
-          FilterSelect<int>(
-            allLabel: 'Expiring within',
-            allowAll: false,
-            value: _window,
-            options: [for (final d in const [30, 60, 90, 180]) Option(d, 'Expiring within $d days')],
-            onChanged: (v) => _refilter(() => _window = v ?? 60),
-          ),
-        ]),
         if (_asOf != null && _asOf!.isNotEmpty)
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            padding: const EdgeInsets.only(bottom: 8),
             child: smallText('As of ${fmtDate(_asOf)} · decommissioned assets are not listed · warranty vendor = the supplier the asset was bought from.'),
           ),
       ],
@@ -150,20 +161,18 @@ class _ContractsListState extends State<ContractsList> {
       emptyText: _branch != null || _status != null || _kind != 'all'
           ? 'No assets match these filters.'
           : 'No assets in the register yet. Add assets under Maintenance › Assets and record their warranty / AMC expiry there.',
-      itemBuilder: (ctx, r, reload) => RecordCard(
-        code: str(r['asset_code']),
-        title: str(r['asset_name']),
-        trailing: Pill(_statusLabels[r['status']] ?? str(r['status']), _statusHex[r['status']] ?? kGrey),
-        meta: [
-          ('Plant', txt(r['branch_name'])),
-          ('Crit.', str(r['criticality'])),
-          ('Cover', _kindLabels[r['kind']] ?? str(r['kind'])),
-          ('Vendor', txt(r['vendor_name'])),
-          ('Expiry Date', fmtDate(r['expiry_date'])),
-          ('Days Left', _daysLeft(r['days_left'])),
-        ],
-        onTap: () => openScreen(ctx, AssetDetailScreen(id: asInt(r['asset_id'])!)),
-      ),
+      // Portal table: Asset, Plant, Crit., Cover, Vendor, Expiry Date, Days Left, Status.
+      columns: [
+        WebColumn<Json>('Asset', cell: (r) => '${str(r['asset_code'])} ${str(r['asset_name'])}'.trim(), minWidth: 200, flex: 2, link: true),
+        WebColumn<Json>('Plant', cell: (r) => str(r['branch_name'])),
+        WebColumn<Json>('Crit.', cell: (r) => Pill(str(r['criticality']), critHex[r['criticality']] ?? kGrey), width: 80),
+        WebColumn<Json>('Cover', cell: (r) => Pill(_kindLabels[r['kind']] ?? str(r['kind']), kindColor(r['kind'])), width: 110),
+        WebColumn<Json>('Vendor', cell: (r) => str(r['vendor_name'])),
+        WebColumn<Json>('Expiry Date', cell: (r) => fmtDate(r['expiry_date']), width: 120),
+        WebColumn<Json>('Days Left', cell: (r) => _daysLeft(r['days_left']), width: 110),
+        WebColumn<Json>('Status', cell: (r) => Pill(_statusLabels[r['status']] ?? str(r['status']), _statusHex[r['status']] ?? kGrey), width: 130),
+      ],
+      onRowTap: (r, reload) => openScreen(context, AssetDetailScreen(id: asInt(r['asset_id'])!)),
     );
   }
 }

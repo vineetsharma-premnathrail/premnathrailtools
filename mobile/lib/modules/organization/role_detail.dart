@@ -201,19 +201,7 @@ class _RoleDetailScreenState extends State<RoleDetailScreen> {
         'is_active': _isActive,
       };
 
-  Future<void> _error(String msg) => showDialog<void>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Role & Permissions'),
-          content: Text(msg),
-          actions: [
-            FilledButton(
-                style: FilledButton.styleFrom(minimumSize: const Size(88, 40)),
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('OK')),
-          ],
-        ),
-      );
+  Future<void> _error(String msg) => showMessage(context, 'Role & Permissions', msg, danger: true);
 
   Future<void> _save() async {
     if (_name.text.trim().length < 2) {
@@ -321,7 +309,7 @@ class _RoleDetailScreenState extends State<RoleDetailScreen> {
   // ── UI ──
 
   Widget _note(String text, Color fg, Color bg) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        padding: const EdgeInsets.only(bottom: 12),
         child: Container(
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
@@ -396,16 +384,16 @@ class _RoleDetailScreenState extends State<RoleDetailScreen> {
       ..sort((a, b) => str(modules[a]!['label']).compareTo(str(modules[b]!['label'])));
 
     final body = ListView(
-      padding: const EdgeInsets.only(top: 12, bottom: 24),
+      padding: const EdgeInsets.only(bottom: 24),
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+          padding: const EdgeInsets.only(bottom: 12),
           child: Text(subtitle, style: const TextStyle(fontSize: 13, color: Brand.muted)),
         ),
         if (readOnly)
           _note(
               'Built-in preset — you can assign it to users but not change it.'
-              '${orgCan('roles', 'create') ? ' Tap Copy to make an editable role from it.' : ''}',
+              '${orgCan('roles', 'create') ? ' $tapWord Copy to make an editable role from it.' : ''}',
               const Color(0xFF1E40AF),
               const Color(0x122563EB)),
         if (!readOnly && !canSave)
@@ -421,7 +409,7 @@ class _RoleDetailScreenState extends State<RoleDetailScreen> {
               enabled: !locked,
               hint: 'Who this role is for and what it allows'),
           const SizedBox(height: 4),
-          CheckboxListTile(
+          OrgCheckTile(
             contentPadding: EdgeInsets.zero,
             controlAffinity: ListTileControlAffinity.leading,
             value: _isActive,
@@ -429,7 +417,7 @@ class _RoleDetailScreenState extends State<RoleDetailScreen> {
             title: const Text('Active'),
             subtitle: const Text('(an inactive role gives nobody anything)', style: TextStyle(fontSize: 11.5)),
           ),
-          CheckboxListTile(
+          OrgCheckTile(
             contentPadding: EdgeInsets.zero,
             controlAffinity: ListTileControlAffinity.leading,
             value: _isDefault,
@@ -439,31 +427,18 @@ class _RoleDetailScreenState extends State<RoleDetailScreen> {
                 style: TextStyle(fontSize: 11.5)),
           ),
         ]),
-        SizedBox(
-          height: 46,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-            children: [
-              for (final t in _tabs.where(_seeTab))
-                Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: ChoiceChip(
-                    label: Text(_tabLabel(t)),
-                    selected: v == t,
-                    selectedColor: Brand.primary,
-                    labelStyle: TextStyle(color: v == t ? Colors.white : Brand.body, fontWeight: FontWeight.w600),
-                    showCheckmark: false,
-                    onSelected: (_) => setState(() => _tab = t),
-                  ),
-                ),
-            ],
-          ),
-        ),
+        Builder(builder: (context) {
+          final seen = _tabs.where(_seeTab).toList();
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: UnderlineTabs.labels([for (final t in seen) _tabLabel(t)],
+                index: seen.indexOf(v).clamp(0, seen.length - 1), onChanged: (i) => setState(() => _tab = seen[i])),
+          );
+        }),
         const SizedBox(height: 8),
         if (v != 'Users' && !isNew && holders.isNotEmpty)
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            padding: const EdgeInsets.only(bottom: 12),
             child: Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
@@ -614,7 +589,7 @@ class _RoleDetailScreenState extends State<RoleDetailScreen> {
     }
     final members = _memberIds.map(_findUser).whereType<Json>().toList();
     return DetailSection('Who holds this role', children: [
-      if (isNew) _hint('The people you add here get the role when you tap Create Role.'),
+      if (isNew) _hint('The people you add here get the role when you ${tapWord.toLowerCase()} Create Role.'),
       if (canEditMembers)
         Padding(
           padding: const EdgeInsets.only(bottom: 12),

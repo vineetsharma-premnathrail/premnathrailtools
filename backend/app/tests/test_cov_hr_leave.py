@@ -456,6 +456,146 @@ class TestSandwichRuleOn:
         assert sat.status == "on_leave"
 
 
+class TestSandwichAcrossRequests:
+    """Sandwich rule ON across two separate requests (owner, 2026-12-07): Saturday leave + Sunday off +
+    Monday leave = 3 days; Friday leave + Saturday holiday + Sunday off + Monday leave = 4. The gap is charged
+    to the later request; a gap day the employee worked breaks it; cancelling releases the gap's attendance."""
+
+    @pytest.fixture
+    def setup(self, client, db):
+        admin = make_user(db, "x.admin@premnathrail.com", role="admin")
+        plant = make_branch(db, "PX", "Mon-Sat")  # Sunday off
+        mgr = make_user(db, "x.mgr@premnathrail.com", branch_id=plant.id)
+        emp = make_user(db, "x.emp@premnathrail.com", branch_id=plant.id, reporting_manager_id=mgr.id)
+        cl = make_leave_type(db, "CL", "Casual Leave", 12)
+        make_balance(db, emp, cl, allotted=10)
+        set_sandwich(client, admin, True)
+        return {"emp": emp, "mgr": mgr, "cl": cl}
+
+    def test_saturday_and_monday_separately(self, client, db, setup):
+        emp, cl = setup["emp"], setup["cl"]
+        r = apply(client, emp, cl, date(2026, 11, 7), date(2026, 11, 7))  # Saturday
+        assert r.status_code in (200, 201), r.text
+        assert Decimal(str(r.json()["days"])) == Decimal("1")
+        p = preview(client, emp, cl, date(2026, 11, 9), date(2026, 11, 9))  # Monday
+        assert Decimal(str(p["days"])) == Decimal("2")  # Monday + the Sunday between
+        sun = next(x for x in p["breakdown"] if x["date"] == "2026-11-08")
+        assert sun["kind"] == "weekly_off" and Decimal(str(sun["portion"])) == Decimal("1")
+        p = preview(client, emp, cl, date(2026, 11, 3), date(2026, 11, 3))
+        assert Decimal(str(p["days"])) == Decimal("1")  # a Tuesday with no leave next to it
+
+    def test_holiday_and_weekly_off_between(self, client, db, setup):
+        emp, cl = setup["emp"], setup["cl"]
+        db.add(HrHoliday(holiday_date=date(2026, 11, 14), name="Plant holiday", holiday_type="national", year=2026))
+        db.commit()
+        assert apply(client, emp, cl, date(2026, 11, 13), date(2026, 11, 13)).status_code in (200, 201)  # Friday
+        p = preview(client, emp, cl, date(2026, 11, 16), date(2026, 11, 16))  # Monday
+        assert Decimal(str(p["days"])) == Decimal("3")  # Monday + Saturday holiday + Sunday
+
+    def test_half_day_or_worked_gap_breaks_it(self, client, db, setup):
+        emp, cl = setup["emp"], setup["cl"]
+        assert apply(client, emp, cl, date(2026, 11, 21), date(2026, 11, 21), "first_half", "first_half").status_code in (200, 201)
+        p = preview(client, emp, cl, date(2026, 11, 23), date(2026, 11, 23))
+        assert Decimal(str(p["days"])) == Decimal("1")  # worked Saturday afternoon: no sandwich
+        assert apply(client, emp, cl, date(2026, 11, 28), date(2026, 11, 28)).status_code in (200, 201)
+        db.add(HrAttendance(user_id=emp.id, attendance_date=date(2026, 11, 29), status="present", source="manual"))
+        db.commit()
+        p = preview(client, emp, cl, date(2026, 11, 30), date(2026, 11, 30))
+        assert Decimal(str(p["days"])) == Decimal("1")  # worked the Sunday
+
+    def test_approve_marks_gap_and_cancel_clears_it(self, client, db, setup):
+        emp, mgr, cl = setup["emp"], setup["mgr"], setup["cl"]
+        first = apply(client, emp, cl, date(2026, 11, 7), date(2026, 11, 7)).json()
+        second = apply(client, emp, cl, date(2026, 11, 9), date(2026, 11, 9)).json()
+        assert Decimal(str(second["days"])) == Decimal("2")
+        for req in (first, second):  # the earlier one first: its recount must not take the Sunday too
+            r = client.post(f"{L}/requests/{req['id']}/approve", headers=hdr(mgr))
+            assert r.status_code == 200, r.text
+        assert bal(db, emp, cl).used == Decimal("3")
+        sun = db.query(HrAttendance).filter_by(user_id=emp.id, attendance_date=date(2026, 11, 8)).one()
+        assert sun.status == "on_leave" and second["request_no"] in sun.remarks
+        r = client.post(f"{L}/requests/{second['id']}/cancel", json={"remarks": "Plans changed"}, headers=hdr(emp))
+        assert r.status_code == 200, r.text
+        db.expire_all()
+        assert db.query(HrAttendance).filter_by(user_id=emp.id, attendance_date=date(2026, 11, 8)).first() is None
+
+
+def _scenario(client, user, statuses, **policy):
+    days = [{"label": f"D{i}", "status": st} for i, st in enumerate(statuses)]
+    r = client.post(f"{HR}/settings/sandwich-scenario", json={"days": days, **policy}, headers=hdr(user))
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+class TestSandwichScenarios:
+    """The HR policy scenarios (owner, 2026-12-07), through Settings › Try a sandwich scenario."""
+
+    @pytest.fixture
+    def admin(self, db):
+        return make_user(db, "scen.admin@premnathrail.com", role="admin")
+
+    def test_1_sat_leave_sun_off_mon_leave(self, client, admin):
+        b = _scenario(client, admin, ["leave_full", "weekly_off", "leave_full"])
+        assert b["total"] == 3 and b["sandwich_days"] == 1
+
+    def test_2_fri_leave_sat_holiday_sun_off_mon_leave(self, client, admin):
+        b = _scenario(client, admin, ["leave_full", "holiday", "weekly_off", "leave_full"])
+        assert b["total"] == 4
+
+    def test_3_holiday_leave_off_is_policy(self, client, admin):
+        days = ["present", "holiday", "leave_full", "weekly_off", "present"]
+        assert _scenario(client, admin, days, scope="both_sides")["total"] == 1
+        assert _scenario(client, admin, days, scope="flanked")["total"] == 3
+        assert _scenario(client, admin, days, scope="either_side")["total"] == 3
+        # Only one side: flanked needs off days on both sides of the leave, either_side does not.
+        one = ["present", "leave_full", "weekly_off", "present"]
+        assert _scenario(client, admin, one, scope="flanked")["total"] == 1
+        assert _scenario(client, admin, one, scope="either_side")["total"] == 2
+
+    def test_4_half_days_both_sides(self, client, admin):
+        adjacent = ["leave_second_half", "holiday", "weekly_off", "leave_first_half"]
+        assert _scenario(client, admin, adjacent, half_day="adjacent_half")["total"] == 3
+        assert _scenario(client, admin, adjacent, half_day="full_only")["total"] == 1
+        away = ["leave_first_half", "holiday", "weekly_off", "leave_second_half"]  # worked the halves next to the break
+        assert _scenario(client, admin, away, half_day="adjacent_half")["total"] == 1
+        assert _scenario(client, admin, away, half_day="any_half")["total"] == 3
+
+    def test_5_half_day_and_full_day(self, client, admin):
+        days = ["leave_second_half", "holiday", "weekly_off", "leave_full"]
+        assert _scenario(client, admin, days, half_day="adjacent_half")["total"] == 3.5
+        assert _scenario(client, admin, days, half_day="full_only")["total"] == 1.5
+
+    def test_6_and_7_no_leave_no_deduction(self, client, admin):
+        for days in (["present", "holiday", "weekly_off", "present"], ["half_present", "holiday", "weekly_off", "present"]):
+            for scope in ("both_sides", "flanked", "either_side"):
+                b = _scenario(client, admin, days, scope=scope, half_day="any_half")
+                assert b["total"] == 0 and "no leave" in b["verdict"]
+
+    def test_worked_holiday_breaks_it_and_bad_policy_refused(self, client, admin):
+        assert _scenario(client, admin, ["leave_full", "holiday_worked", "weekly_off", "leave_full"])["total"] == 2
+        r = client.post(f"{HR}/settings/sandwich-scenario", json={"days": [{"status": "present"}], "scope": "x"}, headers=hdr(admin))
+        assert r.status_code == 422
+
+    def test_policy_settings_apply_to_real_requests(self, client, db, admin):
+        plant = make_branch(db, "PZ", "Mon-Sat")  # Sunday off
+        emp = make_user(db, "scen.emp@premnathrail.com", branch_id=plant.id)
+        cl = make_leave_type(db, "CL", "Casual Leave", 12)
+        make_balance(db, emp, cl, allotted=10)
+        db.add(HrHoliday(holiday_date=date(2026, 11, 13), name="Plant holiday", holiday_type="national", year=2026))
+        db.commit()
+        set_sandwich(client, admin, True)
+        sat = (date(2026, 11, 14), date(2026, 11, 14))  # Fri holiday, Sat leave, Sun off
+        assert Decimal(str(preview(client, emp, cl, *sat)["days"])) == Decimal("1")
+        r = client.put(f"{HR}/settings", json={"values": {"leave_sandwich_scope": "flanked"}}, headers=hdr(admin))
+        assert r.status_code == 200, r.text
+        assert Decimal(str(preview(client, emp, cl, *sat)["days"])) == Decimal("3")
+        # Half-day policy inside one request: Fri afternoon .. Mon morning.
+        r = client.put(f"{HR}/settings", json={"values": {"leave_sandwich_scope": "both_sides", "leave_sandwich_half_day": "full_only"}}, headers=hdr(admin))
+        assert r.status_code == 200, r.text
+        p = preview(client, emp, cl, date(2026, 11, 20), date(2026, 11, 23), "second_half", "first_half")
+        assert Decimal(str(p["days"])) == Decimal("2")  # Fri 0.5 + Sat 1 + Mon 0.5, Sunday not charged
+
+
 def test_count_leave_days_sandwich_unit(db):
     plant = make_branch(db, "PS", "Mon-Fri")
     u = make_user(db, "unit.sandwich@premnathrail.com", branch_id=plant.id)

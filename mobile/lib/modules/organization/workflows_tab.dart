@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../api/api.dart';
 import '../../theme.dart';
 import '../../ui/form.dart';
+import '../../ui/web_controls.dart' show FilterButton;
 import '../../ui/widgets.dart';
 import 'org_common.dart';
 import 'workflow_editor.dart';
@@ -67,38 +68,48 @@ class _OrgWorkflowsTabState extends State<OrgWorkflowsTab> {
     final groups = _groups;
     final children = <Widget>[
       const PageHeader('Approval Workflows',
+          eyebrow: 'Organization',
           subtitle: 'Who approves each kind of document, in what order. The workflow decides who approves; the '
               "approver's role permissions decide whether they are allowed to. Changes apply to documents submitted "
               'after you save — documents already waiting keep the approvers they were sent to.'),
       Padding(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-        child: AppSelect<String>(
-          label: 'Show',
-          value: _show,
-          clearable: false,
-          options: const [
-            Option('all', 'Show: all'),
-            Option('customised', 'Show: customised'),
-            Option('off', 'Show: approval off'),
-          ],
-          onChanged: (o) => setState(() => _show = o?.value ?? 'all'),
-        ),
-      ),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-        child: SearchField(hint: 'Search…', onChanged: (v) => setState(() => _query = v)),
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Row(children: [
+          Flexible(child: SearchField(hint: 'Search…', maxWidth: 520, onChanged: (v) => setState(() => _query = v))),
+          const SizedBox(width: 8),
+          FilterButton(
+            active: _show == 'all' ? 0 : 1,
+            onClear: () => setState(() => _show = 'all'),
+            builder: (ctx, setS) => [
+              AppSelect<String>(
+                label: 'Show',
+                value: _show,
+                clearable: false,
+                options: const [
+                  Option('all', 'All'),
+                  Option('customised', 'Customised'),
+                  Option('off', 'Approval off'),
+                ],
+                onChanged: (o) {
+                  setState(() => _show = o?.value ?? 'all');
+                  setS(() {});
+                },
+              ),
+            ],
+          ),
+        ]),
       ),
     ];
     if (_error != null) {
       children.add(Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12), child: ErrorView(_error!, onRetry: _load)));
+          padding: const EdgeInsets.only(bottom: 12), child: ErrorView(_error!, onRetry: _load)));
     } else if (_rows == null) {
       children.add(const LoadingView());
     } else if (_rows!.isEmpty) {
       children.add(const EmptyView('No module has registered an approval type yet.'));
     } else if (groups.isEmpty) {
       children.add(const EmptyView(
-          'No workflow matches this search and filter. Clear the search or choose "Show: all".'));
+          'No workflow matches this search and filter. Clear the search or use Clear filters.'));
     } else {
       for (final e in groups.entries) {
         children.add(DetailSection(e.key, children: [

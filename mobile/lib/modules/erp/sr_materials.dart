@@ -1,3 +1,4 @@
+import 'dart:io' show Platform;
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -282,10 +283,9 @@ class _SrMaterialsTabState extends State<SrMaterialsTab> {
                 ),
               );
             }),
-          OutlinedButton.icon(
-            onPressed: () => setS(() => lines.add(_MrLine())),
-            icon: const Icon(Icons.add_rounded),
-            label: const Text('Add Item'),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: SmallButton('+ Add Item', onPressed: () => setS(() => lines.add(_MrLine()))),
           ),
           Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
             const Text('Part not in the list? Add it in Store › Item Master, then ',
@@ -330,7 +330,7 @@ class _SrMaterialsTabState extends State<SrMaterialsTab> {
       onSave: () async {
         final picked = lines.where((l) => l.itemId != null).toList();
         if (picked.isEmpty) {
-          throw "Pick at least one item from the Item Master. If it's a new part, add it first in Store › Item Master, then tap \"refresh items\".";
+          throw "Pick at least one item from the Item Master. If it's a new part, add it first in Store › Item Master, then ${tapWord.toLowerCase()} \"refresh items\".";
         }
         for (var i = 0; i < lines.length; i++) {
           if (lines[i].itemId == null) continue;
@@ -437,7 +437,10 @@ class _SrMaterialsTabState extends State<SrMaterialsTab> {
         if (o.value == locationId) locationLabel = o.label;
       }
     } catch (e) {
-      if (mounted) showSnack(context, 'Could not load the stores: ${ApiClient.describe(e)}', error: true);
+      if (mounted) {
+        showMessage(context, 'Could not load the stores',
+            '${ApiClient.describe(e)} Check your connection and try Issue again.', danger: true);
+      }
       return;
     }
     if (!mounted) return;
@@ -515,12 +518,17 @@ class _SrMaterialsTabState extends State<SrMaterialsTab> {
   @override
   Widget build(BuildContext context) {
     final mats = _materials;
+    Json? open;
+    for (final m in mats ?? const <Json>[]) {
+      if (m['id'] == _expanded) open = m;
+    }
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      if (_error != null) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 10), child: ErrorBanner(_error!)),
+      if (_error != null) Padding(padding: const EdgeInsets.only(bottom: 10), child: ErrorBanner(_error!, onRetry: _load)),
       if (widget.canRaisePr || widget.canAdd)
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            SmallButton('+ Material Request', primary: true, onPressed: _request),
             Text(
               _message ?? 'Need a part for this job? Raise a material request — store stock is checked for you.',
               style: TextStyle(
@@ -530,102 +538,105 @@ class _SrMaterialsTabState extends State<SrMaterialsTab> {
                       : (_message!.startsWith('Material requested') ? const Color(0xFF047857) : Brand.danger),
                   fontWeight: _message == null ? FontWeight.w400 : FontWeight.w600),
             ),
-            const SizedBox(height: 8),
-            FilledButton.icon(
-              onPressed: _request,
-              icon: const Icon(Icons.add_shopping_cart_rounded),
-              label: const Text('Material Request'),
-            ),
           ]),
         ),
-      if (mats == null && _error == null) const LoadingView(),
-      if (mats != null && mats.isEmpty) const EmptyView('No materials added.'),
-      for (final m in mats ?? const <Json>[]) _card(m),
-    ]);
-  }
-
-  Widget _card(Json m) {
-    final st = _materialStatus[m['status'] ?? 'pending'] ?? _materialStatus['pending']!;
-    final pr = m['pr_status'] == null ? null : (_prStatus[m['pr_status']] ?? _prStatus['submitted']!);
-    final canReceive = widget.canEdit && m['pr_id'] != null && m['receiving_status'] != 'received';
-    final photos = (m['attachments'] as List? ?? const []).whereType<Map>().map((x) => Map<String, dynamic>.from(x)).toList();
-    final expanded = _expanded == m['id'];
-    final fromStore = m['store_item_id'] == null
-        ? '—'
-        : [
-            'Issued ${qtyText(m['qty_issued'])}',
-            if (numOf(m['qty_returned']) > 0) 'returned ${qtyText(m['qty_returned'])}',
-            if (m['unit_price'] != null) '₹${m['unit_price']}/${m['unit']}',
-            if (m['is_warranty_covered'] == true) 'warranty',
-          ].join(' · ');
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(txt(m['material_name']),
-                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Brand.heading)),
-                  if ((m['description'] ?? '').toString().isNotEmpty)
-                    Text(m['description'].toString(), style: const TextStyle(fontSize: 12, color: Brand.muted)),
-                ]),
-              ),
-              HexPill(st.$1, st.$2, solid: true),
-            ]),
-            const SizedBox(height: 10),
-            Wrap(spacing: 16, runSpacing: 6, children: [
-              _meta('Part No.', (m['part_number'] ?? '').toString().isEmpty ? 'Not provided' : m['part_number'].toString()),
-              _meta('Qty', qtyText(m['quantity'])),
-              _meta('Received',
-                  '${qtyText(m['received_quantity'])}/${qtyText(m['quantity'])}${m['receiving_status'] == 'received' ? ' ✓' : ''}'),
-              _meta('From Store', fromStore),
-            ]),
-            if (pr != null) ...[
-              const SizedBox(height: 8),
-              HexPill('${m['pr_number'] ?? ''} · ${pr.$1}', pr.$2),
-            ],
-            const SizedBox(height: 10),
-            Wrap(spacing: 8, runSpacing: 8, children: [
-              SmallButton('Photos (${photos.length}) ${expanded ? '▴' : '▾'}',
-                  onPressed: () => setState(() => _expanded = expanded ? null : m['id'] as int)),
-              if (canReceive) SmallButton('Mark received', onPressed: () => _receive(m)),
-              if (m['store_item_id'] != null && _canIssue) SmallButton('Issue', primary: true, icon: Icons.local_shipping_outlined, onPressed: () => _issue(m)),
-              if (m['store_item_id'] != null && _canReturn && numOf(m['net_issued']) > 0)
-                SmallButton('Return', onPressed: () => _return(m)),
-              if (widget.canDelete && numOf(m['qty_issued']) == 0)
-                SmallButton('Remove', danger: true, onPressed: () => _remove(m)),
-            ]),
-            if (expanded)
+      if (mats != null || _error == null)
+        WebTable<Json>(
+          loading: mats == null,
+          rows: mats ?? const [],
+          emptyText: widget.canRaisePr || widget.canAdd
+              ? 'No materials added - use + Material Request to ask for parts.'
+              : 'No materials added.',
+          columns: [
+            WebColumn<Json>('Material', cell: (m) {
+              final desc = (m['description'] ?? '').toString();
+              return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                Text(txt(m['material_name']),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Web.ink)),
+                if (desc.isNotEmpty)
+                  Text(desc,
+                      maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Brand.muted)),
+              ]);
+            }, minWidth: 200, flex: 2),
+            WebColumn<Json>('Photos', cell: (m) {
+              final n = (m['attachments'] as List? ?? const []).length;
+              final isOpen = _expanded == m['id'];
+              return WebButton('$n ${isOpen ? '▴' : '▾'}',
+                  small: true,
+                  active: isOpen,
+                  tooltip: isOpen ? 'Hide photos' : 'Show photos',
+                  onPressed: () => setState(() => _expanded = isOpen ? null : m['id'] as int));
+            }, width: 90),
+            WebColumn<Json>('Part No.',
+                cell: (m) => (m['part_number'] ?? '').toString().isEmpty ? 'Not provided' : m['part_number'], width: 130),
+            WebColumn<Json>('Qty', cell: (m) => qtyText(m['quantity']), width: 70, numeric: true),
+            WebColumn<Json>('Status', cell: (m) {
+              final st = _materialStatus[m['status'] ?? 'pending'] ?? _materialStatus['pending']!;
+              return HexPill(st.$1, st.$2, solid: true);
+            }, width: 110),
+            WebColumn<Json>('PR', cell: (m) {
+              if (m['pr_status'] == null) return null;
+              final pr = _prStatus[m['pr_status']] ?? _prStatus['submitted']!;
+              return HexPill('${m['pr_number'] ?? ''} · ${pr.$1}', pr.$2);
+            }, minWidth: 160),
+            WebColumn<Json>('Received',
+                cell: (m) =>
+                    '${qtyText(m['received_quantity'])}/${qtyText(m['quantity'])}${m['receiving_status'] == 'received' ? ' ✓' : ''}',
+                width: 100),
+            WebColumn<Json>('From Store', cell: (m) {
+              if (m['store_item_id'] == null) return null;
+              return [
+                'Issued ${qtyText(m['qty_issued'])}',
+                if (numOf(m['qty_returned']) > 0) 'returned ${qtyText(m['qty_returned'])}',
+                if (m['unit_price'] != null) '₹${m['unit_price']}/${m['unit']}',
+                if (m['is_warranty_covered'] == true) 'warranty',
+              ].join(' · ');
+            }, minWidth: 160),
+            WebColumn<Json>('', cell: _actions, minWidth: 220, flex: 1.2),
+          ],
+        ),
+      if (open != null) ...[
+        const SizedBox(height: 12),
+        DetailSection('Photos · ${txt(open['material_name'])}',
+            action: WebButton('Hide', kind: WebButtonKind.ghost, small: true, onPressed: () => setState(() => _expanded = null)),
+            children: [
               _PhotoGallery(
+                key: ValueKey('ph${open['id']}'),
                 srId: widget.srId,
-                material: m,
-                photos: photos,
+                material: open,
+                photos: (open['attachments'] as List? ?? const [])
+                    .whereType<Map>()
+                    .map((x) => Map<String, dynamic>.from(x))
+                    .toList(),
                 canAdd: widget.canAdd,
                 canDelete: widget.canDelete,
                 onChanged: _load,
               ),
-          ]),
-        ),
-      ),
-    );
+            ]),
+      ],
+    ]);
   }
 
-  Widget _meta(String label, String value) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(label, style: const TextStyle(fontSize: 11, color: Brand.muted)),
-          Text(value, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: Brand.body)),
-        ],
-      );
+  Widget _actions(Json m) {
+    final canReceive = widget.canEdit && m['pr_id'] != null && m['receiving_status'] != 'received';
+    return Wrap(spacing: 6, runSpacing: 6, children: [
+      if (canReceive) WebButton('Mark received', small: true, onPressed: () => _receive(m)),
+      if (m['store_item_id'] != null && _canIssue)
+        WebButton('Issue', small: true, kind: WebButtonKind.primary, onPressed: () => _issue(m)),
+      if (m['store_item_id'] != null && _canReturn && numOf(m['net_issued']) > 0)
+        WebButton('Return', small: true, onPressed: () => _return(m)),
+      if (widget.canDelete && numOf(m['qty_issued']) == 0)
+        WebButton('Remove', small: true, kind: WebButtonKind.danger, onPressed: () => _remove(m)),
+    ]);
+  }
 }
 
 /// Photos of one material: take / pick (JPG/PNG), thumbnails, delete.
 class _PhotoGallery extends StatefulWidget {
   const _PhotoGallery({
+    super.key,
     required this.srId,
     required this.material,
     required this.photos,
@@ -681,16 +692,16 @@ class _PhotoGalleryState extends State<_PhotoGallery> {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.only(top: 12),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-          color: Brand.background, borderRadius: BorderRadius.circular(12), border: Border.all(color: Brand.border)),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (widget.canAdd) ...[
           PickButtons(photosOnly: true, enabled: !_uploading, onPicked: (f) => setState(() => _staged.addAll(f))),
           const SizedBox(height: 6),
-          Text(_uploading ? 'Uploading…' : 'Take a photo, or pick from the gallery (JPG/PNG)',
+          Text(
+              _uploading
+                  ? 'Uploading…'
+                  : Platform.isWindows
+                      ? 'Choose JPG or PNG photos'
+                      : 'Take a photo, or pick from the gallery (JPG/PNG)',
               style: const TextStyle(fontSize: 11.5, color: Brand.muted)),
           if (_staged.isNotEmpty) ...[
             const SizedBox(height: 8),
@@ -698,7 +709,7 @@ class _PhotoGalleryState extends State<_PhotoGallery> {
             const SizedBox(height: 8),
             Row(children: [
               SmallButton(_uploading ? 'Uploading…' : 'Upload ${_staged.length}',
-                  primary: true, icon: Icons.cloud_upload_outlined, onPressed: _uploading ? null : _upload),
+                  primary: true, onPressed: _uploading ? null : _upload),
               const SizedBox(width: 8),
               SmallButton('Cancel', onPressed: _uploading ? null : () => setState(_staged.clear)),
             ]),
@@ -731,8 +742,7 @@ class _PhotoGalleryState extends State<_PhotoGallery> {
                   ),
               ]),
           ]),
-      ]),
-    );
+      ]);
   }
 }
 

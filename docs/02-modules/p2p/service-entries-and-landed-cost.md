@@ -6,9 +6,9 @@ status: Draft
 version: 1.0
 owner: Vineet Sharma (Project Lead)
 audience: Purchase team, Store team, Finance team, developers, administrators
-last_verified: 2026-11-28
+last_verified: 2026-12-07
 review_cycle: Monthly
-source_commit: ff742397 plus uncommitted working-tree changes
+source_commit: 3cdd5ead plus uncommitted working-tree changes
 sources: backend/app/modules/p2p/routes/service_entries.py, backend/app/modules/p2p/models/service_entry.py, backend/app/modules/p2p/routes/landed_cost.py, backend/app/modules/p2p/landed_cost.py, backend/app/modules/p2p/models/landed_cost.py, backend/app/modules/p2p/grn_posting.py, frontend/src/components/p2p/ServiceEntriesPanel.tsx, frontend/src/components/p2p/PoDeliveryCostsPanel.tsx
 ---
 
@@ -20,19 +20,19 @@ Related documents: [Purchase orders](purchase-orders.md), [PO amendments](po-ame
 
 ## 1. Place in the business flow
 
-A PO line has an item category. It is `stock` (received into store stock on the GRN), `service` (received by a service entry, no store stock) or `asset` (received on the GRN and capitalised by Finance, no store stock) (`backend/app/modules/p2p/models/purchase_order.py:18`). The category comes from the Item Master item type: `service` and `asset` map to their own categories, every other type is `stock` (`backend/app/modules/p2p/models/purchase_order.py:25`, `backend/app/modules/p2p/models/purchase_order.py:30`, `backend/app/modules/p2p/models/purchase_order.py:32`, `backend/app/modules/p2p/models/purchase_order.py:34`). The category is stored on the PO line when the draft is built (`backend/app/modules/p2p/routes/rfq.py:1124`).
+A PO line has an item category. It is `stock` (received into store stock on the GRN), `service` (received by a service entry, no store stock) or `asset` (received on the GRN and capitalised by Finance, no store stock) (`backend/app/modules/p2p/models/purchase_order.py:18`). The category comes from the Item Master item type: `service` and `asset` map to their own categories, every other type is `stock` (`backend/app/modules/p2p/models/purchase_order.py:25`, `backend/app/modules/p2p/models/purchase_order.py:30`, `backend/app/modules/p2p/models/purchase_order.py:32`, `backend/app/modules/p2p/models/purchase_order.py:34`). The category is stored on the PO line when the draft is built (`backend/app/modules/p2p/routes/rfq.py:1120`).
 
-- A service line is received by a service entry. A GRN refuses it (`backend/app/modules/p2p/routes/goods_receipts.py:790`).
+- A service line is received by a service entry. A GRN refuses it (`backend/app/modules/p2p/routes/goods_receipts.py:840`, `backend/app/modules/p2p/routes/goods_receipts.py:844`).
 - Delivery costs are spread over the stock lines only (`backend/app/modules/p2p/landed_cost.py:40`).
 
 ## 2. Screens
 
-Both panels sit on the requisition page, under the PO block.
+The Service Entries panel sits on the requisition page, inside the pane of the PO picked from the PO list. The Delivery costs & landed cost panel exists as a component, but no screen mounts it (section 6).
 
 | Panel | Shown when | Source |
 |---|---|---|
-| Delivery costs & landed cost | The PO is not cancelled, the user has the feature `delivery_costs` view, and the PO has a stock line | `frontend/src/app/dashboard/p2p/[id]/page.tsx:1231`, `frontend/src/components/p2p/PoDeliveryCostsPanel.tsx:82` |
-| Service Entries | The user has the feature `service_entries` view and the PO has a service line. The panel is empty-hidden when there are no service lines and no entries | `frontend/src/app/dashboard/p2p/[id]/page.tsx:1235`, `frontend/src/components/p2p/ServiceEntriesPanel.tsx:119` |
+| Delivery costs & landed cost | Not mounted by any page. The requisition page carries a comment that delivery costs are entered with the PO upload, but neither upload dialog has a delivery cost field. The component hides itself when the server refuses the read | `frontend/src/app/dashboard/p2p/[id]/page.tsx:1379`, `frontend/src/components/p2p/PoDeliveryCostsPanel.tsx:54` |
+| Service Entries | The user has the feature `service_entries` view and the PO has a service line. The panel is empty-hidden when there are no service lines and no entries | `frontend/src/app/dashboard/p2p/[id]/page.tsx:1380`, `frontend/src/components/p2p/ServiceEntriesPanel.tsx:119` |
 
 ## 3. Service entries
 
@@ -56,7 +56,7 @@ stateDiagram-v2
     cancelled --> [*]
 ```
 
-Accepting is the receipt. An accepted entry counts as received quantity on its PO line. After accept, and after cancelling an accepted entry, the PO status is recomputed (`backend/app/modules/p2p/routes/service_entries.py:169`, `backend/app/modules/p2p/routes/service_entries.py:200`, `backend/app/modules/p2p/routes/service_entries.py:201`). The recompute adds the accepted service quantity to the accepted goods quantity, so the PO becomes `partially_fulfilled` or `fulfilled` (`backend/app/modules/p2p/routes/goods_receipts.py:335`, `backend/app/modules/p2p/routes/goods_receipts.py:336`, `backend/app/modules/p2p/routes/goods_receipts.py:344`, `backend/app/modules/p2p/routes/goods_receipts.py:347`). The accepted quantity is the sum of accepted entries per PO line (`backend/app/modules/p2p/service.py:134`, `backend/app/modules/p2p/service.py:139`).
+Accepting is the receipt. An accepted entry counts as received quantity on its PO line. After accept, and after cancelling an accepted entry, the PO status is recomputed (`backend/app/modules/p2p/routes/service_entries.py:169`, `backend/app/modules/p2p/routes/service_entries.py:200`, `backend/app/modules/p2p/routes/service_entries.py:201`). The recompute adds the accepted service quantity to the accepted goods quantity, so the PO becomes `partially_fulfilled` or `fulfilled`. A PO that Accounts closed (balance written off) stays `fulfilled` (`backend/app/modules/p2p/routes/goods_receipts.py:334`, `backend/app/modules/p2p/routes/goods_receipts.py:329`, `backend/app/modules/p2p/routes/goods_receipts.py:330`, `backend/app/modules/p2p/routes/goods_receipts.py:338`, `backend/app/modules/p2p/routes/goods_receipts.py:341`). The accepted quantity is the sum of accepted entries per PO line (`backend/app/modules/p2p/service.py:134`, `backend/app/modules/p2p/service.py:139`).
 
 ### 3.2 Record an entry
 
@@ -64,8 +64,8 @@ Accepting is the receipt. An accepted entry counts as received quantity on its P
 
 | Check | Status | Source |
 |---|---|---|
-| The PO is `issued`, `acknowledged` or `partially_fulfilled` | 409 "a service can only be confirmed on an issued PO that is still open" | `backend/app/modules/p2p/routes/service_entries.py:113`, `backend/app/modules/p2p/routes/service_entries.py:114`, `backend/app/modules/p2p/routes/goods_receipts.py:57` |
-| The PO's own approval is complete. A PO Accounts uploaded must also have been moved to the store (Move to GRN). A closed requisition refuses | 409 with the reason | `backend/app/modules/p2p/routes/service_entries.py:115`, `backend/app/modules/p2p/routes/service_entries.py:116`, `backend/app/modules/p2p/routes/goods_receipts.py:88`, `backend/app/modules/p2p/routes/goods_receipts.py:91` |
+| The PO is `issued`, `acknowledged` or `partially_fulfilled` | 409 "a service can only be confirmed on an issued PO that is still open" | `backend/app/modules/p2p/routes/service_entries.py:113`, `backend/app/modules/p2p/routes/service_entries.py:114`, `backend/app/modules/p2p/routes/goods_receipts.py:56` |
+| The PO's own approval is complete. A PO Accounts uploaded must also have been moved to the store: its purchaser clicks Move to GRN (the message names the purchaser and the button). A closed requisition refuses | 409 with the reason | `backend/app/modules/p2p/routes/service_entries.py:115`, `backend/app/modules/p2p/routes/service_entries.py:116`, `backend/app/modules/p2p/routes/goods_receipts.py:73`, `backend/app/modules/p2p/routes/goods_receipts.py:81`, `backend/app/modules/p2p/routes/goods_receipts.py:84` |
 | The line is on the PO | 422 | `backend/app/modules/p2p/routes/service_entries.py:120` |
 | The line is a service line | 422 "goods are received on a GRN" | `backend/app/modules/p2p/routes/service_entries.py:121`, `backend/app/modules/p2p/routes/service_entries.py:122` |
 | Quantity above 0 | 422 | `backend/app/modules/p2p/routes/service_entries.py:123`, `backend/app/modules/p2p/routes/service_entries.py:124` |
@@ -103,7 +103,7 @@ Every service entry route first needs access to the Procurement or the Purchase 
 
 The feature `service_entries` has the actions view, create, approve and cancel, each inheriting the tab action of the same name for roles that were never customised (`backend/app/core/features/p2p.py:88`, `backend/app/core/features/p2p.py:89`).
 
-The buttons follow the same ticks. "+ Record service entry" shows when the PO status is `issued`, `acknowledged` or `partially_fulfilled`, the user has `create` on the tab and on the feature, and an open service line exists. "Accept" shows on a draft entry for users with `approve` on both. "Cancel" shows on any entry that is not cancelled for users with `cancel` on both (`frontend/src/components/p2p/ServiceEntriesPanel.tsx:120`, `frontend/src/components/p2p/ServiceEntriesPanel.tsx:156`, `frontend/src/components/p2p/ServiceEntriesPanel.tsx:217`, `frontend/src/components/p2p/ServiceEntriesPanel.tsx:220`, `frontend/src/app/dashboard/p2p/[id]/page.tsx:1236`).
+The buttons follow the same ticks. "+ Record service entry" shows when the PO status is `issued`, `acknowledged` or `partially_fulfilled`, the user has `create` on the tab and on the feature, and an open service line exists. "Accept" shows on a draft entry for users with `approve` on both. "Cancel" shows on any entry that is not cancelled for users with `cancel` on both (`frontend/src/components/p2p/ServiceEntriesPanel.tsx:120`, `frontend/src/components/p2p/ServiceEntriesPanel.tsx:156`, `frontend/src/components/p2p/ServiceEntriesPanel.tsx:217`, `frontend/src/components/p2p/ServiceEntriesPanel.tsx:220`, `frontend/src/app/dashboard/p2p/[id]/page.tsx:1381`).
 
 ### 3.6 Numbering
 
@@ -115,8 +115,8 @@ The buttons follow the same ticks. "+ Record service entry" shows when the PO st
 
 | Reads from or writes to | What | Source |
 |---|---|---|
-| PO status | Accepted entries count as received for `partially_fulfilled` and `fulfilled` | `backend/app/modules/p2p/routes/goods_receipts.py:335` |
-| Close PO | A draft service entry on the PO blocks Close PO (409) | `backend/app/modules/p2p/po_desk.py:370`, `backend/app/modules/p2p/po_desk.py:371` |
+| PO status | Accepted entries count as received for `partially_fulfilled` and `fulfilled` | `backend/app/modules/p2p/routes/goods_receipts.py:329` |
+| Close PO | A draft service entry on the PO blocks Close PO (409 "Service entry <number> on PO <number> is still a draft. Accept or cancel it ... then close the PO.") | `backend/app/modules/p2p/po_desk.py:394`, `backend/app/modules/p2p/po_desk.py:422`, `backend/app/modules/p2p/po_desk.py:424` |
 | PO amendment | A line with a service entry that is not cancelled cannot be deleted | `backend/app/modules/p2p/po_amendments.py:81`, `backend/app/modules/p2p/po_amendments.py:99` |
 | Vendor taken back from Accounts | A service entry that is not cancelled on the PO blocks it (409) | `backend/app/modules/p2p/rfq_reopen.py:60`, `backend/app/modules/p2p/rfq_reopen.py:63`, `backend/app/modules/p2p/rfq_reopen.py:93` |
 | PO reports | A service line's delivered quantity is the sum of accepted entries; the PO history lists every entry | `backend/app/modules/p2p/routes/po_reports.py:60`, `backend/app/modules/p2p/routes/po_reports.py:106`, `backend/app/modules/p2p/routes/po_reports.py:371` |
@@ -155,13 +155,13 @@ Rules when a planned charge is added, changed or deleted (`ensure_charges_editab
 | The amount is above 0 | 422 | `backend/app/modules/p2p/landed_cost.py:127`, `backend/app/modules/p2p/landed_cost.py:128`, `backend/app/modules/p2p/landed_cost.py:129` |
 | The GST rate, when given, is between 0 and 28 | 422 | `backend/app/modules/p2p/landed_cost.py:130`, `backend/app/modules/p2p/landed_cost.py:131`, `backend/app/modules/p2p/landed_cost.py:132` |
 
-The PO charge has an optional vendor (for example a separate transporter) and an optional description of up to 200 characters (`backend/app/modules/p2p/models/landed_cost.py:43`, `backend/app/modules/p2p/models/landed_cost.py:47`). The screen offers Add and Remove for a planned cost; it has no Edit button, although the PATCH route exists (`frontend/src/components/p2p/PoDeliveryCostsPanel.tsx:63`, `frontend/src/components/p2p/PoDeliveryCostsPanel.tsx:104`, `frontend/src/lib/mmLogisticsApi.ts:115`).
+The PO charge has an optional vendor (for example a separate transporter) and an optional description of up to 200 characters (`backend/app/modules/p2p/models/landed_cost.py:43`, `backend/app/modules/p2p/models/landed_cost.py:47`). The panel component offers Add and Remove for a planned cost; it has no Edit button, although the PATCH route exists. Because no page mounts the panel, the routes in this section have no screen in the portal (`frontend/src/components/p2p/PoDeliveryCostsPanel.tsx:110`, `frontend/src/components/p2p/PoDeliveryCostsPanel.tsx:157`, `frontend/src/lib/mmLogisticsApi.ts:115`).
 
 The view returns the charges, the total planned, the PO rate, allocated cost and landed rate per line, and the vouchers. It also states whether planned costs are still editable: no unreversed GRN and the PO not cancelled or fulfilled (`backend/app/modules/p2p/landed_cost.py:150`, `backend/app/modules/p2p/landed_cost.py:163`, `backend/app/modules/p2p/landed_cost.py:167`).
 
 ### 4.3 Landed-cost voucher
 
-`POST /api/v1/p2p/purchase-orders/{po_id}/landed-cost-vouchers` (`backend/app/modules/p2p/routes/landed_cost.py:128`). The screen shows "Post landed-cost voucher" instead of "Add delivery cost" when the planned costs are no longer editable (`frontend/src/components/p2p/PoDeliveryCostsPanel.tsx:50`, `frontend/src/components/p2p/PoDeliveryCostsPanel.tsx:151`). The form takes a bill or BOE reference and a voucher date (`frontend/src/components/p2p/PoDeliveryCostsPanel.tsx:199`).
+`POST /api/v1/p2p/purchase-orders/{po_id}/landed-cost-vouchers` (`backend/app/modules/p2p/routes/landed_cost.py:128`). The panel component shows the button "+ Post landed-cost voucher" instead of "+ Add delivery cost" when the planned costs are no longer editable (`frontend/src/components/p2p/PoDeliveryCostsPanel.tsx:56`, `frontend/src/components/p2p/PoDeliveryCostsPanel.tsx:157`). The form takes a bill or BOE reference ("Bill / BOE ref.") and a voucher date (`frontend/src/components/p2p/PoDeliveryCostsPanel.tsx:205`, `frontend/src/components/p2p/PoDeliveryCostsPanel.tsx:209`).
 
 | Rule | Status | Source |
 |---|---|---|
@@ -215,7 +215,8 @@ Money fields are blanked for a user without the Purchase Orders prices switch. T
 
 ## 6. Not built or switched off
 
-- A planned delivery cost has no Edit button on the screen (section 4.2).
+- The Delivery costs & landed cost panel is not mounted on any page, so planned delivery costs and landed-cost vouchers can be reached only through the API routes (section 2, section 4.2). The requisition page keeps a comment that delivery costs are entered with the PO upload, and the upload dialogs have no such field (`frontend/src/app/dashboard/p2p/[id]/page.tsx:1379`, `frontend/src/components/p2p/PoDeliveryCostsPanel.tsx:54`).
+- The panel component has no Edit button for a planned delivery cost (section 4.2).
 - A landed-cost voucher cannot be cancelled or reversed by any code found (section 4.3).
 - The landed-cost code reads an `exchange_rate` attribute of the PO and defaults to 1 when it is absent. The PO model has no such column, so the rate is always 1 (`backend/app/modules/p2p/landed_cost.py:45`, `backend/app/modules/p2p/landed_cost.py:46`).
 - Asset lines are costed by their own documents; delivery costs are not spread over service or asset lines (`backend/app/modules/p2p/landed_cost.py:146`, `backend/app/modules/p2p/landed_cost.py:147`).

@@ -8,7 +8,7 @@ import '../../ui/widgets.dart';
 import 'erp_common.dart';
 
 /// SR › Attachments (portal: AttachmentsTab) - site photos from the camera,
-/// gallery or files; tap a file to open it; delete with confirmation.
+/// gallery or files (files only on Windows); tap a file to open it; delete with confirmation.
 class SrAttachmentsTab extends StatefulWidget {
   const SrAttachmentsTab(
       {super.key, required this.sr, required this.canUpload, required this.canDelete, required this.onChanged});
@@ -78,7 +78,7 @@ class _SrAttachmentsTabState extends State<SrAttachmentsTab> {
             const SizedBox(height: 8),
             Row(children: [
               SmallButton(_uploading ? 'Uploading…' : 'Upload ${_staged.length}',
-                  primary: true, icon: Icons.cloud_upload_outlined, onPressed: _uploading ? null : _upload),
+                  primary: true, onPressed: _uploading ? null : _upload),
               const SizedBox(width: 8),
               SmallButton('Cancel', onPressed: _uploading ? null : () => setState(_staged.clear)),
             ]),
@@ -89,26 +89,44 @@ class _SrAttachmentsTabState extends State<SrAttachmentsTab> {
         if (files.isEmpty)
           const Text('No attachments uploaded.', style: TextStyle(fontSize: 13, color: Brand.muted))
         else
-          for (final a in files)
-            Container(
-              margin: const EdgeInsets.only(bottom: 8),
-              decoration: BoxDecoration(borderRadius: BorderRadius.circular(10), border: Border.all(color: Brand.border)),
-              child: ListTile(
-                dense: true,
-                leading: Icon(_iconFor(a['filename']), color: Brand.muted),
-                title: Text(txt(a['filename']), style: const TextStyle(color: Color(0xFF2563EB), fontSize: 13.5)),
-                subtitle: a['created_at'] == null ? null : Text(fmtDateTime(a['created_at'])),
-                onTap: () => openApiFile(context, '$_base/${a['id']}/content', txt(a['filename'])),
-                trailing: widget.canDelete
-                    ? IconButton(
-                        tooltip: 'Delete',
-                        icon: const Icon(Icons.delete_outline_rounded, color: Brand.danger),
-                        onPressed: () => _delete(a),
-                      )
-                    : null,
-              ),
-            ),
+          for (var i = 0; i < files.length; i++) ...[
+            if (i > 0) const Divider(height: 1),
+            _fileRow(files[i]),
+          ],
       ],
+    );
+  }
+
+  Widget _fileRow(Json a) {
+    void open() => openApiFile(context, '$_base/${a['id']}/content', txt(a['filename']));
+    return WebTap(
+      onTap: open,
+      radius: 8,
+      scaleOnPress: false,
+      builder: (context, st) => Container(
+        color: st.hovered ? Web.rowHover : null,
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+        child: Row(children: [
+          Icon(_iconFor(a['filename']), size: 18, color: Brand.muted),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(txt(a['filename']),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Color(0xFF2563EB), fontSize: 13.5, fontWeight: FontWeight.w500)),
+              if (a['created_at'] != null)
+                Text(fmtDateTime(a['created_at']), style: const TextStyle(fontSize: 12, color: Brand.muted)),
+            ]),
+          ),
+          const SizedBox(width: 8),
+          WebButton('View', small: true, onPressed: open),
+          if (widget.canDelete) ...[
+            const SizedBox(width: 6),
+            WebButton('Delete', small: true, kind: WebButtonKind.danger, onPressed: () => _delete(a)),
+          ],
+        ]),
+      ),
     );
   }
 

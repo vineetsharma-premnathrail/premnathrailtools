@@ -58,7 +58,7 @@ Future<Json?> showReportIncident(BuildContext context) async {
   try {
     meta = mapOf(await Api.get('/hr/safety/meta'));
   } catch (e) {
-    if (context.mounted) showSnack(context, ApiClient.describe(e), error: true);
+    if (context.mounted) showMessage(context, 'Form not opened', ApiClient.describe(e), danger: true);
     return null;
   }
   if (!context.mounted) return null;
@@ -102,7 +102,7 @@ Future<Json?> showReportIncident(BuildContext context) async {
                 options: [for (final p in rowsOf(meta['projects'])) Option(asInt(p['id']) ?? 0, str(p['label']))], onChanged: (o) => setS(() => project = o?.value)),
             const Caps('Photos / Documents (optional)'),
             Wrap(spacing: 4, children: [
-              LinkAction('Take photo', () async { final f = await Files.takePhoto(); if (f != null) setS(() => files.add(f)); }),
+              if (canUseCamera) LinkAction('Take photo', () async { final f = await Files.takePhoto(); if (f != null) setS(() => files.add(f)); }),
               LinkAction('Choose files', () async { final f = await Files.pickFiles(); setS(() => files.addAll(f)); }),
             ]),
             if (files.isNotEmpty) HintText('${files.length} file(s) — uploaded after the report is saved.'),
@@ -210,7 +210,7 @@ class _SafetyPageState extends State<SafetyPage> {
           subtitle: _ehs
               ? 'Accidents, near misses, dangerous occurrences and first-aid cases: investigation, CAPA, Form 18 to the Inspector (Factories Act s.88 / 88A) and closure approval.'
               : 'Report an accident, near miss or unsafe occurrence. Incidents you reported or are involved in, and safety actions assigned to you, are listed here.',
-          actions: [headerButton('Report incident', _report)]),
+          actions: [headerButton('+ Report incident', _report)]),
       if (_actions.isNotEmpty) ...[
         BlockTitle('Safety actions assigned to you · ${_actions.length}'),
         for (final a in _actions)

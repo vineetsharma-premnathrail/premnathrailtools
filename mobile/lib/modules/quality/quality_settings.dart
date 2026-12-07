@@ -9,12 +9,8 @@ import '../../ui/perms.dart';
 import '../../ui/widgets.dart';
 import 'quality_common.dart';
 
-const _lists = [
-  ('ncr_sources', 'NCR sources', 'Where a manual NCR can come from.'),
-  ('complaint_categories', 'Complaint categories', 'Used from Phase 3 (customer complaints).'),
-  ('audit_types', 'Audit types', 'Used from Phase 4 (audits).'),
-  ('inspection_agencies', 'Inspection agencies', 'Third-party inspection (RITES / RDSO / customer), Phase 2.'),
-];
+// Live master lists only (portal LIVE_QUALITY_MASTER_LISTS, qualityLive.ts).
+const _lists = [('inspection_agencies', 'Inspection agencies', 'Third-party inspection (RITES / RDSO / customer), Phase 2.')];
 
 /// Quality Settings (portal settings/page.tsx) — opened from the gear icon.
 class QualitySettingsScreen extends StatefulWidget {
@@ -104,7 +100,7 @@ class _QualitySettingsScreenState extends State<QualitySettingsScreen> {
         if (sp['type'] == 'int' || sp['type'] == 'float') {
           final n = num.tryParse(t.trim());
           if (n == null) {
-            showSnack(context, '${sp['label']} must be a number - fix it and save again.', error: true);
+            showMessage(context, 'Settings not saved', '${sp['label']} must be a number — fix it and save again.', danger: true);
             return;
           }
           payload[k] = n;
@@ -114,14 +110,20 @@ class _QualitySettingsScreenState extends State<QualitySettingsScreen> {
       }
     }
     setState(() => _busy = true);
-    final ok = await runAction(context, () => Api.put('/quality/settings', data: {'values': payload}),
-        success: 'Quality settings saved. The change is recorded in the audit log.');
+    final ok = await runAction(
+      context,
+      () => Api.put('/quality/settings', data: {'values': payload}),
+      success: 'Quality settings saved. The change is recorded in the audit log.',
+    );
     if (mounted) setState(() => _busy = false);
     if (ok) _load();
   }
 
   Future<void> _toggleValue(Json v) async {
-    final ok = await runAction(context, () => Api.patch('/quality/masters/values/${v['id']}', data: {'is_active': v['is_active'] != true}));
+    final ok = await runAction(
+      context,
+      () => Api.patch('/quality/masters/values/${v['id']}', data: {'is_active': v['is_active'] != true}),
+    );
     if (ok) _load();
   }
 
@@ -173,8 +175,10 @@ class _QualitySettingsScreenState extends State<QualitySettingsScreen> {
           options: [for (final r in _roles) Option(str(r['key']), txt(r['label']))],
           onChanged: (o) => setS(() => role = o?.value ?? role),
         ),
-        const Text('The user gets every permission of this role; permissions they already hold are kept.',
-            style: TextStyle(fontSize: 12, color: Brand.muted)),
+        const Text(
+          'The user gets every permission of this role; permissions they already hold are kept.',
+          style: TextStyle(fontSize: 12, color: Brand.muted),
+        ),
       ],
       onSave: () async {
         if (userId == null) throw 'Pick the user.';
@@ -214,96 +218,170 @@ class _QualitySettingsScreenState extends State<QualitySettingsScreen> {
         keyboardType: sp['type'] == 'str'
             ? null
             : sp['type'] == 'int'
-                ? TextInputType.number
-                : AppTextField.number,
+            ? TextInputType.number
+            : AppTextField.number,
       );
     }
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        field,
-        if (help.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: Text(help, style: const TextStyle(fontSize: 11.5, color: Brand.muted)),
-          ),
-      ]),
+    // Portal: fields wrap side by side, 240–320 px each.
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 320),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          field,
+          if (help.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(help, style: const TextStyle(fontSize: 11.5, color: Brand.muted)),
+            ),
+        ],
+      ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    // Deny by default: the page opens on Quality › Quality Settings › View (the server checks it too).
+    if (!Perm.can('quality', 'settings', 'view')) {
+      return const SubPage(
+        title: 'Quality Settings',
+        body: EmptyView(
+          "Quality settings need 'View' on Quality › Quality Settings — ask an admin to add it to one of your roles in Organization › Role & Permissions.",
+          icon: Icons.lock_outline_rounded,
+        ),
+      );
+    }
     if (!_loaded) {
       return SubPage(
-          title: 'Quality Settings', body: _error != null ? ErrorView(_error!, onRetry: _load) : const LoadingView());
+        title: 'Quality Settings',
+        body: _error != null ? ErrorView(_error!, onRetry: _load) : const LoadingView(),
+      );
     }
     return SubPage(
       title: 'Quality Settings',
-      bottom: _canEdit
-          ? primaryBtn(_busy ? 'Saving…' : 'Save settings', _busy ? null : _save, icon: Icons.save_outlined)
-          : null,
       body: RefreshIndicator(
         onRefresh: _load,
         child: ListView(
-          padding: const EdgeInsets.only(top: 12, bottom: 32),
+          padding: const EdgeInsets.only(bottom: 32),
           children: [
             if (!_canEdit)
-              const Hint('Read-only — only a Quality head or an admin can change Quality settings.',
-                  color: Color(0xFFB45309)),
-            const Hint('Who approves — NCR dispositions (incl. the scrap value that needs a Partner), inspection plans, '
-                'vendor blocks, CAPA D8 and complaint closure — is set in Organization › Approval Workflows, not here.'),
+              const Hint(
+                "Read-only — changing Quality settings needs 'Edit' on Quality › Quality Settings (ask an admin).",
+                color: Color(0xFFB45309),
+              ),
+            const Hint('Who approves is set in Organization › Approval Workflows, not here.'),
             for (final g in _groups)
-              DetailSection(txt(g['label']), children: [
-                for (final sp in _specs.where((s) => s['group'] == g['key'])) _specField(sp),
-              ]),
-            DetailSection('Master lists', children: [
-              const Text(
+              DetailSection(
+                txt(g['label']),
+                children: [
+                  Wrap(
+                    spacing: 14,
+                    runSpacing: 14,
+                    children: [for (final sp in _specs.where((s) => s['group'] == g['key'])) _specField(sp)],
+                  ),
+                ],
+              ),
+            if (_canEdit)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: WebButton(
+                    _busy ? 'Saving…' : 'Save settings',
+                    kind: WebButtonKind.primary,
+                    busy: _busy,
+                    onPressed: _busy ? null : _save,
+                  ),
+                ),
+              ),
+            DetailSection(
+              'Master lists',
+              children: [
+                const Text(
                   'Values are never deleted — retire them so old records keep their meaning. Defect and disposition codes, '
                   'characteristics and the sampling table are under Quality → Masters.',
-                  style: TextStyle(fontSize: 12, color: Brand.muted)),
-              for (final (key, label, note) in _lists) ...[
-                const SizedBox(height: 12),
-                Text(label, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Brand.heading)),
-                Text(note, style: const TextStyle(fontSize: 11.5, color: Brand.muted)),
-                for (final v in _values.where((v) => v['list_key'] == key))
-                  Opacity(
-                    opacity: v['is_active'] == true ? 1 : 0.5,
-                    child: Row(children: [
-                      Expanded(child: Text(txt(v['label']), style: const TextStyle(fontSize: 13.5))),
-                      if (_canEdit)
-                        TextButton(
-                          onPressed: () => _toggleValue(v),
-                          child: Text(v['is_active'] == true ? 'Retire' : 'Reactivate',
-                              style: TextStyle(
-                                  fontSize: 12.5, fontWeight: FontWeight.w600, color: v['is_active'] == true ? qRed : qGreen)),
-                        ),
-                    ]),
-                  ),
-                if (_canEdit) ActionWrap(children: [secondaryBtn('+ Add value', () => _addValue(key, label, note), icon: Icons.add_rounded)]),
-              ],
-            ]),
-            DetailSection('Quality roles', children: [
-              const Text(
-                  'Roles are Permission Matrix sets. Usage decisions, plan approval, NCR disposition approvals and these settings '
-                  'need the role explicitly (admins always pass). Partner approval comes from Company Info → Partners; Design and '
-                  'Purchase approvals from module access.',
-                  style: TextStyle(fontSize: 12, color: Brand.muted)),
-              if (_isAdmin) ActionWrap(children: [primaryBtn('+ Grant role', _grant, icon: Icons.shield_outlined)]),
-              const SizedBox(height: 8),
-              for (final u in _users)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                    Text(txt(u['name']), style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
-                    if (u['is_admin'] == true) pill('Admin', const Color(0xFF7C3AED)),
-                    if (u['is_partner'] == true) pill('Partner', const Color(0xFF0891B2)),
-                    for (final r in (u['roles'] is List ? u['roles'] as List : const []))
-                      pill(str(_roles.where((x) => x['key'] == r).firstOrNull?['label'] ?? r), qGreen),
-                    if (u['is_admin'] != true && (u['roles'] is! List || (u['roles'] as List).isEmpty))
-                      const Text('No Quality role', style: TextStyle(fontSize: 12, color: Brand.muted)),
-                  ]),
+                  style: TextStyle(fontSize: 12, color: Brand.muted),
                 ),
-            ]),
+                for (final (key, label, note) in _lists)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: ConstrainedBox(
+                      // Portal: each list is a column of at most 360 px.
+                      constraints: const BoxConstraints(maxWidth: 360),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            label,
+                            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Brand.heading),
+                          ),
+                          Text(note, style: const TextStyle(fontSize: 11.5, color: Brand.muted)),
+                          for (final v in _values.where((v) => v['list_key'] == key))
+                            Opacity(
+                              opacity: v['is_active'] == true ? 1 : 0.5,
+                              child: Row(
+                                children: [
+                                  Expanded(child: Text(txt(v['label']), style: const TextStyle(fontSize: 13.5))),
+                                  if (_canEdit)
+                                    WebTap(
+                                      onTap: () => _toggleValue(v),
+                                      builder: (_, _) => Padding(
+                                        padding: const EdgeInsets.symmetric(vertical: 4),
+                                        child: Text(
+                                          v['is_active'] == true ? 'Retire' : 'Reactivate',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600,
+                                            color: v['is_active'] == true ? qRed : qGreen,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          if (_canEdit)
+                            ActionWrap(children: [WebButton('+ Add value', onPressed: () => _addValue(key, label, note))]),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            DetailSection(
+              'Quality roles',
+              children: [
+                const Text(
+                  'Roles are Permission Matrix sets. Decisions on lots, checklist approval and these settings '
+                  'need the role explicitly (admins always pass). Director approval comes from Company Info → Directors; Design and '
+                  'Purchase approvals from module access.',
+                  style: TextStyle(fontSize: 12, color: Brand.muted),
+                ),
+                if (_isAdmin)
+                  ActionWrap(
+                    children: [WebButton('+ Grant role', kind: WebButtonKind.primary, onPressed: _grant)],
+                  ),
+                const SizedBox(height: 8),
+                for (final u in _users)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(txt(u['name']), style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+                        if (u['is_admin'] == true) pill('Admin', const Color(0xFF7C3AED)),
+                        if (u['is_partner'] == true) pill('Director', const Color(0xFF0891B2)),
+                        for (final r in (u['roles'] is List ? u['roles'] as List : const []))
+                          pill(str(_roles.where((x) => x['key'] == r).firstOrNull?['label'] ?? r), qGreen),
+                        if (u['is_admin'] != true && (u['roles'] is! List || (u['roles'] as List).isEmpty))
+                          const Text('No Quality role', style: TextStyle(fontSize: 12, color: Brand.muted)),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
           ],
         ),
       ),

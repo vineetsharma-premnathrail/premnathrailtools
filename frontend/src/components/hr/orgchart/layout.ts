@@ -68,6 +68,15 @@ export function layoutHierarchy(tree: OrgTree, visible: VisibleSet, expanded: Se
     const p = tree.parent.get(k)
     if (p && inTree.has(p) && !stacked.has(p) && !visible.roots.includes(k)) g.setEdge(p, k)
   })
+  // Directors on the top row: any other top-of-tree person is laid out one row below the first Director
+  // (layout only — no line is drawn, they do not report to the Director).
+  const isDirector = (k: string) => !!tree.byKey.get(k)?.is_director
+  const topDirector = visible.roots.find(isDirector)
+  if (topDirector) {
+    visible.roots.forEach((r) => {
+      if (!isDirector(r) && inTree.has(r) && !stacked.has(r)) g.setEdge(topDirector, r, { weight: 0 })
+    })
+  }
   dagre.layout(g)
 
   const nodes: Node[] = []

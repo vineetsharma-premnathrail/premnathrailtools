@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../../modules.dart';
 import '../../record_router.dart';
 import '../../ui/app_frame.dart';
+import '../../ui/ph_icons.dart';
+import '../../ui/web_kit.dart' show RoundNavButton;
 import '../../ui/widgets.dart';
 import 'dashboard_tab.dart';
 import 'erp_common.dart';
@@ -36,7 +38,8 @@ class _ServiceModuleHomeState extends State<ServiceModuleHome> {
       ModuleTab(
         label: 'Dashboard',
         icon: Icons.grid_view_rounded,
-        visible: ErpPerm.tabVisible('dashboard'),
+        // The Dashboard is built from the Service Requests list, so it needs both ticks (portal seesErpDashboard).
+        visible: ErpPerm.tabVisible('dashboard') && ErpPerm.tabVisible('service_requests'),
         builder: (_) => ServiceDashboardTab(onViewAll: () {
           setState(() {
             _initial = 1;
@@ -83,9 +86,12 @@ class _ServiceModuleHomeState extends State<ServiceModuleHome> {
       tabs: tabs,
       topActions: [
         if (ErpPerm.tabVisible('settings'))
-          IconButton(
+          RoundNavButton(
             tooltip: 'Service settings',
-            icon: const Icon(Icons.settings_outlined),
+            icon: Ph.gear,
+            size: 36,
+            iconSize: 17,
+            white: true,
             onPressed: () => openScreen(context, const ServiceSettingsScreen()),
           ),
       ],

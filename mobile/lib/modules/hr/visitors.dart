@@ -226,7 +226,7 @@ class _VisitorsPageState extends State<VisitorsPage> {
       if (_canCancel(v)) LinkAction('Cancel', () { Navigator.pop(context); _pending('cancel', v); }, color: Brand.danger),
     ];
     if (acts.isEmpty) return;
-    showModalBottomSheet<void>(context: context, builder: (_) => SafeArea(child: Padding(padding: const EdgeInsets.all(16), child: actionRow(acts))));
+    showRowActions(context, (_) => acts);
   }
 
   Widget _card(Json v) {
@@ -257,7 +257,7 @@ class _VisitorsPageState extends State<VisitorsPage> {
               ? 'Gate register — who is expected, who is inside right now, and who has left.'
               : 'Visitors you are hosting. Pre-register them so reception can check them in quickly.',
           actions: [
-            if (_hrCreate || Perm.can('hr', 'me', 'create')) headerButton(_hrCreate ? 'Register Visitor' : 'Pre-register Visitor', _register),
+            if (_hrCreate || Perm.can('hr', 'me', 'create')) headerButton(_hrCreate ? '+ Register Visitor' : '+ Pre-register Visitor', _register),
           ]),
       if (_notice != null) padded(NoticeBanner(_notice!)),
       if (_isHr) SubTabs(labels: const ["Today's board", 'All visits'], index: _tab, onChanged: (i) => setState(() => _tab = i)),
@@ -277,10 +277,10 @@ class _VisitorsPageState extends State<VisitorsPage> {
             ]);
           }
 
-          return ListView(padding: const EdgeInsets.only(bottom: 88), children: [
+          return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
             header,
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              padding: const EdgeInsets.only(bottom: 8),
               child: Column(children: [
                 DateField(label: 'Date', required: true, value: _boardDate, onChanged: (d) { if (d != null) setState(() => _boardDate = d); }),
                 const SizedBox(height: 8),
@@ -310,7 +310,7 @@ class _VisitorsPageState extends State<VisitorsPage> {
         header,
         if (_isHr)
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            padding: const EdgeInsets.only(bottom: 8),
             child: Column(children: [
               Row(children: [
                 Expanded(child: DateField(label: 'From', value: _from, onChanged: (d) => setState(() => _from = d))),

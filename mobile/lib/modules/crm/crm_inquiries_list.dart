@@ -1,10 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../../api/api.dart';
-import '../../theme.dart';
-import '../../ui/app_frame.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
+import '../../ui/web_controls.dart' show FilterButton;
 import '../../ui/widgets.dart';
 import 'crm_common.dart';
 import 'crm_inquiry_detail.dart';
@@ -61,9 +60,12 @@ class _Row {
 
 /// CRM › Inquiries & Tenders list.
 class InquiriesTab extends StatefulWidget {
-  const InquiriesTab({super.key, this.initialType = 'inquiry', this.initialStat});
+  const InquiriesTab({super.key, this.initialType = 'inquiry', this.initialStat, this.showTitle = true});
   final String initialType;
   final InqStat? initialStat;
+
+  /// False when pushed inside a SubPage that already shows the title.
+  final bool showTitle;
 
   @override
   State<InquiriesTab> createState() => _InquiriesTabState();
@@ -99,7 +101,15 @@ class _InquiriesTabState extends State<InquiriesTab> {
         });
       }
     }
-    return ApiPage(_visible().map((r) => {'__row': r}).toList());
+    return ApiPage(_visible()
+        .map((r) => <String, dynamic>{
+              '__row': r,
+              'universal_id': r.id.toLowerCase(),
+              'org_name': r.orgName.toLowerCase(),
+              'created_at': str(r.rec['created_at']),
+              'created_by_name': r.createdBy.toLowerCase(),
+            })
+        .toList());
   }
 
   bool _colOk(_Row r) =>
@@ -134,55 +144,58 @@ class _InquiriesTabState extends State<InquiriesTab> {
     return s;
   }
 
-  Future<void> _filters() async {
-    var type = _type;
-    var status = _status;
-    var org = _org;
-    var by = _createdBy;
-    var sort = _sort;
-    final ok = await showFormSheet(
-      context,
-      title: 'Filter',
-      saveLabel: 'Apply',
-      builder: (ctx, setS) => [
-        AppSelect<String>(
-          label: 'Type',
-          value: type,
-          clearable: false,
-          options: const [Option('inquiry', 'Inquiries'), Option('tender', 'Tenders'), Option('all', 'Inquiries and tenders')],
-          onChanged: (o) => setS(() => type = o?.value ?? type),
-        ),
-        AppSelect<String>(
-            label: 'Status', value: status.isEmpty ? null : status, options: opts(_values((r) => r.status)), onChanged: (o) => setS(() => status = o?.value ?? '')),
-        AppSelect<String>(
-            label: 'Customer Organization',
-            value: org.isEmpty ? null : org,
-            options: opts(_values((r) => r.orgName)),
-            onChanged: (o) => setS(() => org = o?.value ?? '')),
-        AppSelect<String>(
-            label: 'Created By', value: by.isEmpty ? null : by, options: opts(_values((r) => r.createdBy)), onChanged: (o) => setS(() => by = o?.value ?? '')),
-        AppSelect<String>(
-          label: 'Sort',
-          value: sort,
-          clearable: false,
-          options: const [
-            Option('id_asc', 'ID (A–Z)'),
-            Option('id_desc', 'ID (Z–A)'),
-            Option('created_desc', 'Created Date (Latest)'),
-            Option('created_asc', 'Created Date (Old)'),
-          ],
-          onChanged: (o) => setS(() => sort = o?.value ?? sort),
-        ),
-      ],
-      onSave: () async {},
-    );
-    if (!ok) return;
-    _type = type;
-    _status = status;
-    _org = org;
-    _createdBy = by;
-    _sort = sort;
-    if (_stat != null && type != 'all' && _stat!.kind.key != type) _stat = null;
+  /// Filter fields (portal FilterMenu: Type, Status, Customer Organization,
+  /// Created By) plus the sort order. They apply as soon as they change.
+  List<Widget> _filterFields(StateSetter setS) {
+    void apply(VoidCallback change) {
+      change();
+      if (_stat != null && _type != 'all' && _stat!.kind.key != _type) _stat = null;
+      setS(() {});
+      _refilter();
+    }
+
+    return [
+      AppSelect<String>(
+        label: 'Type',
+        value: _type,
+        clearable: false,
+        options: const [Option('inquiry', 'Inquiries'), Option('tender', 'Tenders'), Option('all', 'Inquiries and tenders')],
+        onChanged: (o) => apply(() => _type = o?.value ?? _type),
+      ),
+      AppSelect<String>(
+          label: 'Status',
+          value: _status.isEmpty ? null : _status,
+          options: opts(_values((r) => r.status)),
+          onChanged: (o) => apply(() => _status = o?.value ?? '')),
+      AppSelect<String>(
+          label: 'Customer Organization',
+          value: _org.isEmpty ? null : _org,
+          options: opts(_values((r) => r.orgName)),
+          onChanged: (o) => apply(() => _org = o?.value ?? '')),
+      AppSelect<String>(
+          label: 'Created By',
+          value: _createdBy.isEmpty ? null : _createdBy,
+          options: opts(_values((r) => r.createdBy)),
+          onChanged: (o) => apply(() => _createdBy = o?.value ?? '')),
+      AppSelect<String>(
+        label: 'Sort',
+        value: _sort,
+        clearable: false,
+        options: const [
+          Option('id_asc', 'ID (A–Z)'),
+          Option('id_desc', 'ID (Z–A)'),
+          Option('created_desc', 'Created Date (Latest)'),
+          Option('created_asc', 'Created Date (Old)'),
+        ],
+        onChanged: (o) => apply(() => _sort = o?.value ?? _sort),
+      ),
+    ];
+  }
+
+  void _clearAll() {
+    _type = 'inquiry';
+    _stat = null;
+    _status = _org = _createdBy = '';
     _refilter();
   }
 
@@ -204,77 +217,79 @@ class _InquiriesTabState extends State<InquiriesTab> {
     if (id != null) openCrmRecord(context, r.$1, id, onChanged: _reloadAll);
   }
 
+  void _open(_Row r) => openCrmRecord(context, r.kind, asInt(r.rec['id'])!, onChanged: _reloadAll);
+
   @override
   Widget build(BuildContext context) {
+    final wide = !webNarrow(context);
     final base = _all.where(_colOk).toList();
     final filtersOn = _status.isNotEmpty || _org.isNotEmpty || _createdBy.isNotEmpty;
+    final active = [_status, _org, _createdBy].where((v) => v.isNotEmpty).length + (_type != 'inquiry' ? 1 : 0);
     final header = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      SizedBox(
-        height: 44,
-        child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 16), children: [
+      listHeader(
+        'Inquiries & Tenders',
+        showTitle: widget.showTitle,
+        chips: [
           for (final s in InqStat.values)
             CountChip(s.label, base.where((r) => r.matches(s)).length,
-                selected: _stat == s, color: s.color, onTap: () => _toggleStat(s)),
-        ]),
+                rightGap: 0, selected: _stat == s, color: s.color, onTap: () => _toggleStat(s)),
+        ],
+        actions: [
+          if (CrmPerm.can('inquiries_tenders', 'create')) HeaderButton('+ New inquiry or tender', onPressed: _create),
+        ],
       ),
       Padding(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-        child: Row(children: [
-          Expanded(
-            child: Text(
-              '${_type == 'all' ? 'Inquiries and tenders' : _type == 'tender' ? 'Tenders' : 'Inquiries'}'
-              '${filtersOn ? ' · filtered' : ''} · ${_visible().length} records',
-              style: const TextStyle(color: Brand.muted, fontSize: 13),
-            ),
-          ),
-          if (filtersOn || _stat != null || _type != 'inquiry')
-            TextButton(
-                onPressed: () {
-                  _type = 'inquiry';
-                  _stat = null;
-                  _status = _org = _createdBy = '';
-                  _refilter();
-                },
-                child: const Text('Clear')),
-          OutlinedButton.icon(onPressed: _filters, icon: const Icon(Icons.filter_list_rounded, size: 18), label: const Text('Filter')),
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          FilterButton(active: active, onClear: _clearAll, builder: (ctx, setS) => _filterFields(setS)),
+          if (filtersOn || _stat != null || _type != 'inquiry') WebButton('Clear', small: true, kind: WebButtonKind.ghost, onPressed: _clearAll),
+          countLine('${_type == 'all' ? 'Inquiries and tenders' : _type == 'tender' ? 'Tenders' : 'Inquiries'}'
+              '${filtersOn ? ' · filtered' : ''} · ${_visible().length} records'),
         ]),
       ),
     ]);
-    return Scaffold(
-      backgroundColor: Brand.background,
-      floatingActionButton: CrmPerm.can('inquiries_tenders', 'create') ? CreateFab(label: 'New inquiry or tender', onPressed: _create) : null,
-      body: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        const PageHeader('Inquiries & Tenders'),
-        Expanded(
-          child: ApiListView(
-            key: _list,
-            searchHint: 'Search ID, customer organization, product, owner, zone...',
-            header: header,
-            emptyText: 'No records found.',
-            load: _load,
-            itemBuilder: (ctx, json, reload) {
-              final r = json['__row'] as _Row;
-              final inq = r.kind == CrmKind.inquiry;
-              return RecordCard(
-                code: r.id,
-                title: r.orgName,
-                subtitle: inq ? r.product : joinNonEmpty([r.rec['tender_name'], r.rec['tender_number']], ' · '),
-                trailing: Padding(
-                  padding: const EdgeInsets.only(left: 8),
-                  child: pill(r.status, inq ? CrmLists.inquiryColor(r.status) : CrmLists.tenderColor(r.status)),
-                ),
-                meta: [
-                  if (_type == 'all') ('Type', r.kind.label),
-                  ('Created Date', fmtDate(r.rec['created_at'])),
-                  ('Created By', r.createdBy.isEmpty ? 'Not provided' : r.createdBy),
-                  if (!inq && r.rec['submission_date'] != null) ('Submission', fmtDate(r.rec['submission_date'])),
-                ],
-                onTap: () => openCrmRecord(context, r.kind, asInt(r.rec['id'])!, onChanged: _reloadAll),
-              );
-            },
+    _Row rowOf(Json j) => j['__row'] as _Row;
+    return ApiListView(
+      key: _list,
+      searchHint: 'Search ID, customer organization, product, owner, zone...',
+      header: header,
+      emptyText: 'No records found.',
+      load: _load,
+      // Wide windows: the portal table (inquiries/page.tsx:284-289).
+      columns: wide
+          ? [
+              WebColumn<Json>('ID', cell: (j) => rowOf(j).id, width: 150, link: true, sortKey: 'universal_id'),
+              WebColumn<Json>('Customer Organization', cell: (j) => rowOf(j).orgName, flex: 2, minWidth: 200, sortKey: 'org_name'),
+              WebColumn<Json>('Product', cell: (j) {
+                final r = rowOf(j);
+                return r.kind == CrmKind.inquiry ? r.product : joinNonEmpty([r.rec['tender_name'], r.rec['tender_number']], ' · ');
+              }, flex: 2, minWidth: 180),
+              WebColumn<Json>('Created Date', cell: (j) => fmtDate(rowOf(j).rec['created_at']), width: 130, sortKey: 'created_at'),
+              WebColumn<Json>('Created By', cell: (j) => rowOf(j).createdBy.isEmpty ? 'Not provided' : rowOf(j).createdBy,
+                  minWidth: 150, sortKey: 'created_by_name'),
+            ]
+          : null,
+      onRowTap: (j, _) => _open(rowOf(j)),
+      itemBuilder: (ctx, json, reload) {
+        final r = rowOf(json);
+        final inq = r.kind == CrmKind.inquiry;
+        return RecordCard(
+          code: r.id,
+          title: r.orgName,
+          subtitle: inq ? r.product : joinNonEmpty([r.rec['tender_name'], r.rec['tender_number']], ' · '),
+          trailing: Padding(
+            padding: const EdgeInsets.only(left: 8),
+            child: pill(r.status, inq ? CrmLists.inquiryColor(r.status) : CrmLists.tenderColor(r.status)),
           ),
-        ),
-      ]),
+          meta: [
+            if (_type == 'all') ('Type', r.kind.label),
+            ('Created Date', fmtDate(r.rec['created_at'])),
+            ('Created By', r.createdBy.isEmpty ? 'Not provided' : r.createdBy),
+            if (!inq && r.rec['submission_date'] != null) ('Submission', fmtDate(r.rec['submission_date'])),
+          ],
+          onTap: () => _open(r),
+        );
+      },
     );
   }
 }

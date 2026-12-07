@@ -5,7 +5,8 @@ import '../../theme.dart';
 import '../../ui/app_frame.dart';
 import '../../ui/files.dart';
 import '../../ui/form.dart';
-import '../../ui/format.dart';
+import '../../ui/ph_icons.dart';
+import '../../ui/web_controls.dart' show FilterButton;
 import '../../ui/widgets.dart';
 import 'fin_common.dart';
 import 'fin_gst.dart' show FinPeriodPicker;
@@ -43,6 +44,52 @@ const _red = Color(0xFFDC2626);
 const _green = Color(0xFF15803D);
 
 Widget _pill(Object? s) => FinStatusPill(s, labels: _statusLabels, colors: _statusHex);
+
+/// Coloured, right-aligned amount for a table cell (variances, totals).
+Widget _amtText(String text, {Color? color, bool bold = false}) => Text(text,
+    textAlign: TextAlign.right,
+    maxLines: 1,
+    style: TextStyle(
+        fontSize: 13,
+        fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
+        color: color ?? Brand.heading,
+        fontFeatures: const [FontFeature.tabularFigures()]));
+
+/// Small row buttons in a table's last column (portal Edit / Delete links).
+Widget _rowButtons(List<Widget> buttons) => Wrap(spacing: 6, runSpacing: 4, children: buttons);
+
+/// A chosen value with a remove (X) button (portal chip in a multi-select).
+class _RemovableChip extends StatelessWidget {
+  const _RemovableChip(this.text, {this.onRemove});
+  final String text;
+  final VoidCallback? onRemove;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: EdgeInsets.only(left: 10, right: onRemove == null ? 10 : 2, top: 2, bottom: 2),
+        decoration: BoxDecoration(
+          color: Brand.primarySoft,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: Web.primaryBorder),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Flexible(
+            child: Text(text,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Web.orangeInk)),
+          ),
+          if (onRemove != null)
+            IconButton(
+              tooltip: 'Remove $text',
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+              padding: EdgeInsets.zero,
+              icon: const Icon(Ph.x, size: 13, color: Web.orangeInk),
+              onPressed: onRemove,
+            ),
+        ]),
+      );
+}
 
 String _currentFy() {
   final s = fyStart();
@@ -159,18 +206,18 @@ class _PlanningState extends State<_Planning> {
       builder: (ctx, setS) => [
         Text('${r['cost_center_name']} — ${r['gl_account_name']}', style: const TextStyle(color: Brand.muted)),
         if (editable)
-          Row(children: [
-            TextButton(
-              onPressed: () => setS(() {
-                final total = periods.fold<double>(0, (s, p) => s + (double.tryParse(ctrls[p]!.text) ?? 0));
-                final each = round2(total / periods.length);
-                for (var k = 0; k < periods.length; k++) {
-                  ctrls[periods[k]]!.text = '${k == periods.length - 1 ? round2(total - each * (periods.length - 1)) : each}';
-                }
-              }),
-              child: const Text('Spread evenly'),
-            ),
-          ]),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: WebButton('Spread evenly',
+                small: true,
+                onPressed: () => setS(() {
+                      final total = periods.fold<double>(0, (s, p) => s + (double.tryParse(ctrls[p]!.text) ?? 0));
+                      final each = round2(total / periods.length);
+                      for (var k = 0; k < periods.length; k++) {
+                        ctrls[periods[k]]!.text = '${k == periods.length - 1 ? round2(total - each * (periods.length - 1)) : each}';
+                      }
+                    })),
+          ),
         for (var k = 0; k < periods.length; k++)
           AppTextField(
               label: labels.length > k ? labels[k] : periods[k],
@@ -350,35 +397,19 @@ class _PlanningState extends State<_Planning> {
         }),
     ];
     final periodTotals = {for (final p in periods) p: _rows.fold<double>(0, (s, r) => s + toD(asJson(r['amounts'])[p]))};
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      bottomNavigationBar: editable
-          ? SafeArea(
-              child: Container(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                decoration: const BoxDecoration(color: Colors.white, border: Border(top: BorderSide(color: Brand.border))),
-                child: ActionBar([
-                  actionBtn('+ Add row', _addRow),
-                  actionBtn(_busy ? 'Saving…' : 'Save plan', _busy || !_dirty
-                      ? null
-                      : () => _act(
-                          () => Api.put('$_b/plan-versions/${v['id']}/grid', data: {
-                                'rows': [
-                                  for (final r in _rows) {'cost_center_id': r['cost_center_id'], 'gl_account_id': r['gl_account_id'], 'amounts': r['amounts']},
-                                ],
-                              }),
-                          'Plan saved.'),
-                      primary: true),
-                ]),
-              ),
-            )
-          : null,
-      body: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
-        const InfoBanner(
-            "Plan each cost centre's costs (and income) by ledger and month. Costs are positive, income negative — the same sign as actuals. Keep one primary version per year: Plan vs Actual uses it by default. Lock a version once it's agreed; a later change is a new \"revised\" version copied from it."),
-        if (_error != null) padded(ErrorBanner(_error!)),
-        padded(Row(children: [
-          Expanded(
+    final grandTotal = periodTotals.values.fold<double>(0, (a, b) => a + b);
+    // Table rows: plan-row indexes, then -1 for the Total line.
+    final tableRows = [for (var i = 0; i < _rows.length; i++) i, if (_rows.isNotEmpty) -1];
+    return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
+      const InfoBanner(
+          "Plan each cost centre's costs (and income) by ledger and month. Costs are positive, income negative — the same sign as actuals. Keep one primary version per year: Plan vs Actual uses it by default. Lock a version once it's agreed; a later change is a new \"revised\" version copied from it."),
+      if (_error != null) padded(ErrorBanner(_error!)),
+      // Portal: year + version pickers, then the version's buttons in one row.
+      Padding(
+        padding: const EdgeInsets.only(top: 4, bottom: 8),
+        child: Wrap(spacing: 10, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.end, children: [
+          SizedBox(
+            width: 180,
             child: AppSelect<String>(
               label: 'Financial year',
               value: _fy,
@@ -391,60 +422,83 @@ class _PlanningState extends State<_Planning> {
               },
             ),
           ),
-          const SizedBox(width: 8),
-          if (actions.isNotEmpty)
-            PopupMenuButton<int>(
-              icon: const Icon(Icons.more_vert_rounded),
-              onSelected: (i) => actions[i].$2(),
-              itemBuilder: (_) => [for (var i = 0; i < actions.length; i++) PopupMenuItem(value: i, child: Text(actions[i].$1))],
-            ),
-        ])),
-        padded(AppSelect<int>(
-          label: 'Plan version',
-          value: _selected,
-          valueLabel: _versions.isEmpty ? 'No versions for $_fy' : null,
-          options: [
-            for (final x in _versions)
-              Option(toInt(x['id'])!, '${x['code']} — ${x['name']}', subtitle: '${x['version_type']}${x['is_primary'] == true ? ', primary' : ''}'),
-          ],
-          onChanged: (o) {
-            if (_dirty) showSnack(context, 'Unsaved plan changes were dropped.');
-            _selected = o?.value;
-            _loadGrid();
-          },
-        )),
-        if (v != null) padded(Align(alignment: Alignment.centerLeft, child: _pill(v['status']))),
-        if (g != null) ...[
-          if (_rows.isEmpty)
-            EmptyView(editable ? 'No plan yet — add a row below, or upload the Excel template.' : 'No plan lines in this version.'),
-          for (var i = 0; i < _rows.length; i++)
-            RecordCard(
-              code: '${_rows[i]['cost_center_code']} — ${_rows[i]['cost_center_name']}',
-              title: '${_rows[i]['gl_account_code']} — ${_rows[i]['gl_account_name']}',
-              meta: [
-                for (var k = 0; k < periods.length; k++)
-                  if (toD(asJson(_rows[i]['amounts'])[periods[k]]) != 0) (labels.length > k ? labels[k] : periods[k], inr(asJson(_rows[i]['amounts'])[periods[k]])),
-                ('Total', inr(_rowTotal(_rows[i]))),
+          SizedBox(
+            width: 320,
+            child: AppSelect<int>(
+              label: 'Plan version',
+              value: _selected,
+              valueLabel: _versions.isEmpty ? 'No versions for $_fy' : null,
+              options: [
+                for (final x in _versions)
+                  Option(toInt(x['id'])!, '${x['code']} — ${x['name']}', subtitle: '${x['version_type']}${x['is_primary'] == true ? ', primary' : ''}'),
               ],
-              trailing: editable
-                  ? IconButton(
-                      tooltip: 'Remove',
-                      icon: const Icon(Icons.delete_outline_rounded, color: Brand.danger),
-                      onPressed: () => setState(() {
-                            _rows.removeAt(i);
-                            _dirty = true;
-                          }))
-                  : null,
-              onTap: () => _editRow(i),
+              onChanged: (o) {
+                if (_dirty) showSnack(context, 'Unsaved plan changes were dropped.');
+                _selected = o?.value;
+                _loadGrid();
+              },
             ),
-          if (_rows.isNotEmpty)
-            DetailSection('Total', children: [
-              for (var k = 0; k < periods.length; k++) AmountRow(labels.length > k ? labels[k] : periods[k], inr(periodTotals[periods[k]])),
-              AmountRow('Total', inr(periodTotals.values.fold<double>(0, (a, b) => a + b)), bold: true),
-            ]),
+          ),
+          if (v != null) Padding(padding: const EdgeInsets.only(bottom: 8), child: _pill(v['status'])),
+        ]),
+      ),
+      FinListBar(
+        leading: [
+          for (final a in actions)
+            WebButton(a.$1,
+                small: true,
+                kind: a.$1 == 'Delete' ? WebButtonKind.danger : WebButtonKind.secondary,
+                onPressed: _busy ? null : a.$2),
         ],
-      ]),
-    );
+        actions: [
+          if (editable) ...[
+            HeaderButton('+ Add row', primary: false, onPressed: _addRow),
+            HeaderButton('Save plan',
+                busy: _busy,
+                onPressed: _busy || !_dirty
+                    ? null
+                    : () => _act(
+                        () => Api.put('$_b/plan-versions/${v['id']}/grid', data: {
+                              'rows': [
+                                for (final r in _rows) {'cost_center_id': r['cost_center_id'], 'gl_account_id': r['gl_account_id'], 'amounts': r['amounts']},
+                              ],
+                            }),
+                        'Plan saved.')),
+          ],
+        ],
+      ),
+      if (g != null)
+        WebTable<int>(
+          rows: tableRows,
+          emptyText: editable ? 'No plan yet — use + Add row, or upload the Excel template.' : 'No plan lines in this version.',
+          onRowTap: (i) {
+            if (i >= 0) _editRow(i);
+          },
+          columns: [
+            WebColumn<int>('Cost centre', minWidth: 180,
+                cell: (i) => i < 0 ? _amtText('Total', bold: true) : '${_rows[i]['cost_center_code']} — ${_rows[i]['cost_center_name']}'),
+            WebColumn<int>('Ledger', minWidth: 200, cell: (i) => i < 0 ? '' : '${_rows[i]['gl_account_code']} — ${_rows[i]['gl_account_name']}'),
+            for (var k = 0; k < periods.length; k++)
+              WebColumn<int>(labels.length > k ? labels[k] : periods[k], numeric: true, width: 110,
+                  cell: (i) => i < 0
+                      ? _amtText(amt(periodTotals[periods[k]]), bold: true)
+                      : amt(asJson(_rows[i]['amounts'])[periods[k]], blankZero: true)),
+            WebColumn<int>('Total (₹)', numeric: true, width: 130,
+                cell: (i) => i < 0 ? _amtText(amt(grandTotal), bold: true) : _amtText(amt(_rowTotal(_rows[i])))),
+            if (editable)
+              WebColumn<int>('', width: 90,
+                  cell: (i) => i < 0
+                      ? ''
+                      : WebButton('Remove',
+                          small: true,
+                          kind: WebButtonKind.danger,
+                          onPressed: () => setState(() {
+                                _rows.removeAt(i);
+                                _dirty = true;
+                              }))),
+          ],
+        ),
+    ]);
   }
 }
 
@@ -477,67 +531,115 @@ class _PlanVsActualState extends State<_PlanVsActual> {
     ];
   }
 
+  String? _versionL;
+
+  int get _filterCount => [
+        _fy != _currentFy(),
+        _version != null,
+        _from != null,
+        _to != null,
+        _cc != null,
+      ].where((x) => x).length;
+
+  // Portal: one Filter button (FY, plan version, from / to month, cost
+  // centre) that applies live; a caption says what is shown.
+  Widget _filters() => FilterButton(
+        active: _filterCount,
+        onClear: () => setState(() {
+          _fy = _currentFy();
+          _version = null;
+          _versionL = null;
+          _from = _to = null;
+          _cc = null;
+          _ccL = null;
+        }),
+        builder: (ctx, setS) {
+          void upd(VoidCallback f) {
+            setState(f);
+            setS(() {});
+          }
+
+          return [
+            AppSelect<String>(
+              label: 'Financial year',
+              value: _fy,
+              clearable: false,
+              options: [for (final f in _fyOptions()) Option(f, f)],
+              onChanged: (o) => upd(() {
+                _fy = o?.value ?? _fy;
+                _version = null;
+                _versionL = null;
+                _from = _to = null;
+              }),
+            ),
+            AppSelect<int>(
+              key: ValueKey('ver$_fy'),
+              label: 'Plan version',
+              value: _version,
+              valueLabel: _versionL ?? 'Primary version',
+              loadOptions: (q) async => [
+                for (final v in asRows(await Api.get('$_b/plan-versions', query: {'financial_year': _fy})))
+                  if (q.isEmpty || '${v['code']} ${v['name']}'.toLowerCase().contains(q.toLowerCase()))
+                    Option(toInt(v['id'])!, '${v['code']} — ${v['name']}${v['is_primary'] == true ? ' (primary)' : ''}'),
+              ],
+              onChanged: (o) => upd(() {
+                _version = o?.value;
+                _versionL = o?.label;
+              }),
+            ),
+            AppSelect<String>(
+                label: 'From month',
+                value: _from,
+                valueLabel: _from == null ? 'FY start' : periodLabel(_from!),
+                options: [for (final m in _months) Option(m, periodLabel(m))],
+                onChanged: (o) => upd(() => _from = o?.value)),
+            AppSelect<String>(
+                label: 'To month',
+                value: _to,
+                valueLabel: _to == null ? 'FY end' : periodLabel(_to!),
+                options: [for (final m in _months) Option(m, periodLabel(m))],
+                onChanged: (o) => upd(() => _to = o?.value)),
+            AppSelect<int>(
+              label: 'Cost centre (with sub-centres)',
+              value: _cc,
+              valueLabel: _ccL ?? 'All cost centres',
+              loadOptions: _ccOptions,
+              onChanged: (o) => upd(() {
+                _cc = o?.value;
+                _ccL = o?.label;
+              }),
+            ),
+          ];
+        },
+      );
+
   @override
   Widget build(BuildContext context) => ListView(padding: const EdgeInsets.only(bottom: 24), children: [
         const InfoBanner(
             'Variance = actual − plan. On a cost, a positive variance is an overspend (red); on income it is a shortfall. Actuals are posted journal lines carrying the cost centre, including CO allocations.'),
-        padded(AppSelect<String>(
-          label: 'Financial year',
-          value: _fy,
-          clearable: false,
-          options: [for (final f in _fyOptions()) Option(f, f)],
-          onChanged: (o) => setState(() {
-            _fy = o?.value ?? _fy;
-            _version = null;
-            _from = _to = null;
-          }),
-        )),
         ApiLoader<List<Json>>(
           key: ValueKey('v$_fy'),
           load: () async => asRows(await Api.get('$_b/plan-versions', query: {'financial_year': _fy})),
           builder: (ctx, versions, _) {
             final def = versions.where((x) => x['is_primary'] == true).firstOrNull ?? versions.firstOrNull;
             final vid = _version ?? toInt(def?['id']);
+            final ver = versions.where((x) => toInt(x['id']) == vid).firstOrNull;
+            final caption = [
+              'FY $_fy',
+              ver == null ? 'no plan version' : '${ver['code']} — ${ver['name']}',
+              '${_from == null ? 'FY start' : periodLabel(_from!)} – ${_to == null ? 'FY end' : periodLabel(_to!)}',
+              _ccL ?? 'all cost centres',
+            ].join(' · ');
             return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              padded(AppSelect<int>(
-                label: 'Plan version',
-                value: vid,
-                valueLabel: versions.isEmpty ? 'No versions for $_fy' : null,
-                clearable: false,
-                options: [
-                  for (final v in versions) Option(toInt(v['id'])!, '${v['code']} — ${v['name']}${v['is_primary'] == true ? ' (primary)' : ''}'),
-                ],
-                onChanged: (o) => setState(() => _version = o?.value),
-              )),
-              padded(Row(children: [
-                Expanded(
-                    child: AppSelect<String>(
-                        label: 'From month',
-                        value: _from,
-                        valueLabel: _from ?? 'FY start',
-                        options: [for (final m in _months) Option(m, periodLabel(m))],
-                        onChanged: (o) => setState(() => _from = o?.value))),
-                const SizedBox(width: 8),
-                Expanded(
-                    child: AppSelect<String>(
-                        label: 'To month',
-                        value: _to,
-                        valueLabel: _to ?? 'FY end',
-                        options: [for (final m in _months) Option(m, periodLabel(m))],
-                        onChanged: (o) => setState(() => _to = o?.value))),
-              ])),
-              padded(AppSelect<int>(
-                label: 'Cost centre (with sub-centres)',
-                value: _cc,
-                valueLabel: _ccL ?? 'All cost centres',
-                loadOptions: _ccOptions,
-                onChanged: (o) => setState(() {
-                  _cc = o?.value;
-                  _ccL = o?.label;
-                }),
-              )),
+              FinListBar(leading: [
+                _filters(),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(caption, style: const TextStyle(fontSize: 12.5, color: Brand.muted)),
+                ),
+              ]),
               if (vid == null)
-                const EmptyView('Pick a plan version.')
+                EmptyView(versions.isEmpty ? 'No plan version for $_fy — create one on the Planning tab.' : 'Pick a plan version.')
               else
                 ApiLoader<Json>(
                   key: ValueKey('pva$vid$_from$_to$_cc'),
@@ -545,28 +647,27 @@ class _PlanVsActualState extends State<_PlanVsActual> {
                       query: {'version_id': vid, 'from_period': _from, 'to_period': _to, 'cost_center_id': _cc})),
                   builder: (c2, d, _) {
                     final rows = listOf(d['rows']);
-                    return Column(children: [
+                    bool bad(Json r) => r['account_type'] == 'expense' ? toD(r['variance']) > 0 : toD(r['variance']) < 0;
+                    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                       StatGrid([
                         StatCard('Plan', inr(d['total_plan'])),
                         StatCard('Actual', inr(d['total_actual'])),
                         StatCard('Variance', inr(d['total_variance']), tone: toD(d['total_variance']) > 0 ? _red : _green),
                         StatCard('Variance %', d['total_variance_pct'] == null ? '—' : '${d['total_variance_pct']}%'),
                       ]),
-                      if (rows.isEmpty) const EmptyView('No plan or actuals for this selection.'),
-                      for (final r in rows)
-                        () {
-                          final bad = r['account_type'] == 'expense' ? toD(r['variance']) > 0 : toD(r['variance']) < 0;
-                          return RecordCard(
-                            code: '${r['cost_center_code']} — ${r['cost_center_name']}',
-                            title: '${r['gl_account_code']} — ${r['gl_account_name']}',
-                            trailing: StatusBadge(inr(r['variance']), color: bad ? _red : _green),
-                            meta: [
-                              ('Plan', inr(r['plan'])),
-                              ('Actual', inr(r['actual'])),
-                              ('Var. %', r['variance_pct'] == null ? '—' : '${r['variance_pct']}%'),
-                            ],
-                          );
-                        }(),
+                      WebTable<Json>(
+                        rows: rows,
+                        emptyText: 'No plan or actuals for this selection.',
+                        columns: [
+                          WebColumn<Json>('Cost centre', minWidth: 180, cell: (r) => '${r['cost_center_code']} — ${r['cost_center_name']}'),
+                          WebColumn<Json>('Ledger', minWidth: 200, cell: (r) => '${r['gl_account_code']} — ${r['gl_account_name']}'),
+                          WebColumn<Json>('Plan (₹)', numeric: true, width: 130, cell: (r) => amt(r['plan'])),
+                          WebColumn<Json>('Actual (₹)', numeric: true, width: 130, cell: (r) => amt(r['actual'])),
+                          WebColumn<Json>('Variance (₹)', numeric: true, width: 140,
+                              cell: (r) => _amtText(amt(r['variance']), color: bad(r) ? _red : _green)),
+                          WebColumn<Json>('Var. %', numeric: true, width: 90, cell: (r) => r['variance_pct'] == null ? null : '${r['variance_pct']}%'),
+                        ],
+                      ),
                     ]);
                   },
                 ),
@@ -590,9 +691,13 @@ class _RatesState extends State<_Rates> {
 
   Future<void> _form({Json? r}) async {
     List<Json> types = [];
+    String? typesError;
     try {
       types = asRows(await Api.get('$_b/activity-types'));
-    } catch (_) {}
+    } catch (e) {
+      // The form still opens (the server keeps its default type); say why the list is short.
+      typesError = 'Could not load the activity types: ${ApiClient.describe(e)}';
+    }
     String type = '${r?['activity_type'] ?? (types.isNotEmpty ? types.first['value'] : 'MCH')}';
     String object = r == null || r['workstation_id'] != null ? 'workstation' : 'cost_center';
     int? ws = toInt(r?['workstation_id']);
@@ -610,6 +715,7 @@ class _RatesState extends State<_Rates> {
       title: r != null ? 'Edit activity rate' : 'Add activity rate',
       builder: (ctx, setS) => [
         const Text('Hour rate for production costing, valid within one financial year.', style: TextStyle(color: Brand.muted)),
+        if (typesError != null) ErrorBanner(typesError),
         const Caps('Activity'),
         AppSelect<String>(
             label: 'Activity type',
@@ -682,59 +788,54 @@ class _RatesState extends State<_Rates> {
     if (ok) setState(() => _tick++);
   }
 
+  Future<void> _delete(Json r) async {
+    final ok = await confirmDialog(context,
+        title: 'Delete activity rate?',
+        message:
+            'The ${r['activity_type']} rate of ${r['workstation_label'] ?? r['cost_center_label']} will be deleted. Time logs already booked keep the rate they were booked at.',
+        confirmLabel: 'Delete',
+        danger: true);
+    if (ok && mounted && await runAction(context, () => Api.delete('$_b/activity-rates/${r['id']}'))) setState(() => _tick++);
+  }
+
   @override
-  Widget build(BuildContext context) => Scaffold(
-        backgroundColor: Colors.transparent,
-        floatingActionButton: finCan('activity_rates', 'create') ? CreateFab(label: 'Add rate', onPressed: () => _form()) : null,
-        body: ApiLoader<List<Json>>(
-          key: ValueKey(_tick),
-          load: () async => asRows(await Api.get('$_b/activity-rates')),
-          builder: (ctx, rows, _) => ListView(padding: const EdgeInsets.only(bottom: 88), children: [
-            const InfoBanner(
-                "Activity prices for production costing. A time log is costed at the rate valid on its date: the workstation's own rate, else its cost centre's, else the workstation's flat hourly rate. A plain hour (no activity type) costs machine + labour hour. Rates belong to one financial year; fixed vs variable split shows how much is capacity cost."),
-            if (rows.isEmpty) const EmptyView("No activity rates yet — production uses each workstation's flat hourly rate until you add some."),
-            for (final r in rows)
-              RecordCard(
-                code: '${r['activity_type']} ${r['activity_label'] ?? ''}',
-                title: '${r['workstation_label'] ?? r['cost_center_label']}${r['workstation_label'] != null ? ' (workstation)' : ' (cost centre)'}',
-                meta: [
-                  ('FY', txt(r['financial_year'])),
-                  ('Valid', '${fmtDate(r['valid_from'])} → ${r['valid_to'] != null ? fmtDate(r['valid_to']) : 'open'}'),
-                  ('Fixed ₹/h', inr(r['fixed_rate'])),
-                  ('Variable ₹/h', inr(r['variable_rate'])),
-                  ('Rate ₹/h', inr(r['rate'])),
-                  ('Fixed %', '${r['fixed_share_pct']}%'),
-                ],
-                onTap: () => showModalBottomSheet<void>(
-                  context: ctx,
-                  builder: (s) => SafeArea(
-                    child: Column(mainAxisSize: MainAxisSize.min, children: [
-                      if (finCan('activity_rates', 'edit'))
-                        ListTile(title: const Text('Edit'), onTap: () {
-                          Navigator.pop(s);
-                          _form(r: r);
-                        }),
-                      if (finCan('activity_rates', 'delete'))
-                        ListTile(
-                          title: const Text('Delete', style: TextStyle(color: Brand.danger)),
-                          onTap: () async {
-                            Navigator.pop(s);
-                            final ok = await confirmDialog(context,
-                                title: 'Delete activity rate?',
-                                message:
-                                    'The ${r['activity_type']} rate of ${r['workstation_label'] ?? r['cost_center_label']} will be deleted. Time logs already booked keep the rate they were booked at.',
-                                confirmLabel: 'Delete',
-                                danger: true);
-                            if (ok && context.mounted && await runAction(context, () => Api.delete('$_b/activity-rates/${r['id']}'))) setState(() => _tick++);
-                          },
-                        ),
-                    ]),
-                  ),
-                ),
-              ),
-          ]),
-        ),
-      );
+  Widget build(BuildContext context) {
+    final canEdit = finCan('activity_rates', 'edit');
+    final canDelete = finCan('activity_rates', 'delete');
+    return finListWithBar(
+      actions: [if (finCan('activity_rates', 'create')) HeaderButton('+ Add rate', onPressed: () => _form())],
+      child: ApiLoader<List<Json>>(
+        key: ValueKey(_tick),
+        load: () async => asRows(await Api.get('$_b/activity-rates')),
+        builder: (ctx, rows, _) => ListView(padding: const EdgeInsets.only(bottom: 24), children: [
+          const InfoBanner(
+              "Activity prices for production costing. A time log is costed at the rate valid on its date: the workstation's own rate, else its cost centre's, else the workstation's flat hourly rate. A plain hour (no activity type) costs machine + labour hour. Rates belong to one financial year; fixed vs variable split shows how much is capacity cost."),
+          WebTable<Json>(
+            rows: rows,
+            emptyText: "No activity rates yet — production uses each workstation's flat hourly rate until you add some.",
+            columns: [
+              WebColumn<Json>('Activity', width: 160, cell: (r) => '${r['activity_type']} ${r['activity_label'] ?? ''}'.trim()),
+              WebColumn<Json>('Workstation / cost centre', minWidth: 220,
+                  cell: (r) =>
+                      '${r['workstation_label'] ?? r['cost_center_label'] ?? ''}${r['workstation_label'] != null ? ' (workstation)' : ' (cost centre)'}'),
+              WebColumn<Json>('FY', width: 90, cell: (r) => r['financial_year']),
+              WebColumn<Json>('Valid', width: 200, cell: (r) => '${dmy(r['valid_from'])} → ${r['valid_to'] != null ? dmy(r['valid_to']) : 'open'}'),
+              WebColumn<Json>('Fixed (₹/h)', numeric: true, width: 120, cell: (r) => amt(r['fixed_rate'])),
+              WebColumn<Json>('Variable (₹/h)', numeric: true, width: 130, cell: (r) => amt(r['variable_rate'])),
+              WebColumn<Json>('Rate (₹/h)', numeric: true, width: 120, cell: (r) => amt(r['rate'])),
+              WebColumn<Json>('Fixed %', numeric: true, width: 90, cell: (r) => r['fixed_share_pct'] == null ? null : '${r['fixed_share_pct']}%'),
+              if (canEdit || canDelete)
+                WebColumn<Json>('', width: 150,
+                    cell: (r) => _rowButtons([
+                          if (canEdit) WebButton('Edit', small: true, kind: WebButtonKind.ghost, onPressed: () => _form(r: r)),
+                          if (canDelete) WebButton('Delete', small: true, kind: WebButtonKind.danger, onPressed: () => _delete(r)),
+                        ])),
+            ],
+          ),
+        ]),
+      ),
+    );
+  }
 }
 
 // ── Allocations ──────────────────────────────────────────────────────────────
@@ -780,7 +881,7 @@ class _AllocationsState extends State<_Allocations> {
     try {
       res = asJson(await Api.post('$_b/allocation-cycles/${c['id']}/run', data: {'period': _period, 'test_run': true}));
     } catch (e) {
-      if (mounted) showSnack(context, 'Test run of ${c['code']} failed. ${ApiClient.describe(e)}', error: true);
+      if (mounted) showMessage(context, 'Test run of ${c['code']} failed', ApiClient.describe(e), danger: true);
       return;
     }
     if (!mounted) return;
@@ -789,8 +890,8 @@ class _AllocationsState extends State<_Allocations> {
       context,
       SubPage(
         title: 'Test run — ${c['code']} · ${res['period']}',
-        bottom: canPost
-            ? ActionBar([
+        actions: [
+          if (canPost)
                 actionBtn('Post allocation', () async {
                   try {
                     final r = asJson(await Api.post('$_b/allocation-cycles/${c['id']}/run', data: {'period': _period, 'test_run': false}));
@@ -799,22 +900,29 @@ class _AllocationsState extends State<_Allocations> {
                     showSnack(context, '${c['code']} $_period posted as ${r['entry_number']} (${inr(r['total_amount'])}).');
                     setState(() => _tick++);
                   } catch (e) {
-                    if (mounted) showSnack(context, 'Could not post the allocation. ${ApiClient.describe(e)}', error: true);
+                    if (mounted) showMessage(context, 'Could not post the allocation', ApiClient.describe(e), danger: true);
                   }
                 }, primary: true),
-              ])
-            : null,
-        body: ListView(padding: const EdgeInsets.only(top: 12, bottom: 24), children: [
+        ],
+        body: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
           StatGrid([StatCard('Amount', inr(res['total_amount']))]),
           if (res['already_posted_run_id'] != null)
             InfoBanner('This cycle is already posted for ${res['period']}. Reverse that run below before posting again.', tone: Tone.warning),
           for (final m in (res['messages'] is List ? res['messages'] as List : const [])) InfoBanner('$m', tone: Tone.warning),
-          for (final s in listOf(res['segments']))
-            DetailSection('${s['name']}: ${s['sender_label']} sends ${inr(s['allocated'])} of ${inr(s['sender_amount'])} (${_basisLabels['${s['basis']}'] ?? s['basis']})',
-                children: [
-                  for (final r in listOf(s['receivers']))
-                    AmountRow('${r['label']} · basis ${r['basis_value']} · ${toD(r['share_pct']).toStringAsFixed(2)}%', inr(r['amount'])),
-                ]),
+          for (final s in listOf(res['segments'])) ...[
+            SectionTitle(
+                '${s['name']}: ${s['sender_label']} sends ${inr(s['allocated'])} of ${inr(s['sender_amount'])} (${_basisLabels['${s['basis']}'] ?? s['basis']})'),
+            WebTable<Json>(
+              rows: listOf(s['receivers']),
+              emptyText: 'No receivers.',
+              columns: [
+                WebColumn<Json>('Receiver', minWidth: 200, cell: (r) => r['label']),
+                WebColumn<Json>('Basis', numeric: true, width: 110, cell: (r) => '${r['basis_value'] ?? ''}'),
+                WebColumn<Json>('Share %', numeric: true, width: 100, cell: (r) => '${toD(r['share_pct']).toStringAsFixed(2)}%'),
+                WebColumn<Json>('Amount (₹)', numeric: true, width: 140, cell: (r) => amt(r['amount'])),
+              ],
+            ),
+          ],
         ]),
       ),
     );
@@ -835,7 +943,10 @@ class _AllocationsState extends State<_Allocations> {
       context,
       title: c != null ? 'Edit cycle ${c['code']}' : 'New allocation cycle',
       saveLabel: 'Save cycle',
-      builder: (ctx, setS) => [
+      builder: (ctx, setS) {
+        // Saved sender ledgers carry ids only: load the names for the chips.
+        FinLookups.warm(then: () => setS(() {}));
+        return [
         const Text("Move a month's actual cost from service cost centres to the cost centres that use them.", style: TextStyle(color: Brand.muted)),
         const Caps('Cycle'),
         AppTextField(label: 'Code', required: true, controller: code, hint: 'DIST-ADMIN'),
@@ -869,7 +980,7 @@ class _AllocationsState extends State<_Allocations> {
         Row(children: [
           const Caps('Segments'),
           const Spacer(),
-          TextButton(onPressed: () => setS(() => segs.add(_Seg())), child: const Text('+ Add segment')),
+          WebButton('+ Add segment', small: true, onPressed: () => setS(() => segs.add(_Seg()))),
         ]),
         for (var i = 0; i < segs.length; i++)
           Container(
@@ -879,7 +990,10 @@ class _AllocationsState extends State<_Allocations> {
               Row(children: [
                 Expanded(child: AppTextField(label: 'Segment ${i + 1} name', controller: segs[i].name)),
                 if (segs.length > 1)
-                  IconButton(icon: const Icon(Icons.delete_outline_rounded, color: Brand.danger), onPressed: () => setS(() => segs.removeAt(i))),
+                  IconButton(
+                      tooltip: 'Remove segment',
+                      icon: const Icon(Ph.trash, size: 18, color: Brand.danger),
+                      onPressed: () => setS(() => segs.removeAt(i))),
               ]),
               const SizedBox(height: 8),
               AppSelect<int>(
@@ -910,10 +1024,14 @@ class _AllocationsState extends State<_Allocations> {
               ],
               const SizedBox(height: 8),
               Text('Sender ledgers (blank = every expense ledger)', style: const TextStyle(fontSize: 12, color: Brand.muted)),
-              Wrap(spacing: 6, children: [
-                for (final g in segs[i].ledgers)
-                  InputChip(label: Text(FinLookups.ledgerLabel(g)), onDeleted: () => setS(() => segs[i].ledgers.remove(g))),
-              ]),
+              if (segs[i].ledgers.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6, bottom: 6),
+                  child: Wrap(spacing: 6, runSpacing: 6, children: [
+                    for (final g in segs[i].ledgers)
+                      _RemovableChip(FinLookups.ledgerLabel(g), onRemove: () => setS(() => segs[i].ledgers.remove(g))),
+                  ]),
+                ),
               AppSelect<int>(
                   label: '+ Add ledger',
                   value: null,
@@ -939,17 +1057,21 @@ class _AllocationsState extends State<_Allocations> {
                       const SizedBox(width: 6),
                       SizedBox(width: 80, child: AppTextField(label: '%', controller: segs[i].receivers[k].$3, keyboardType: AppTextField.number)),
                     ],
-                    IconButton(icon: const Icon(Icons.close_rounded, color: Brand.danger), onPressed: () => setS(() => segs[i].receivers.removeAt(k))),
+                    IconButton(
+                        tooltip: 'Remove receiver',
+                        icon: const Icon(Ph.x, size: 16, color: Brand.danger),
+                        onPressed: () => setS(() => segs[i].receivers.removeAt(k))),
                   ]),
                 ),
               Align(
                 alignment: Alignment.centerLeft,
-                child: TextButton(
-                    onPressed: () => setS(() => segs[i].receivers.add((null, null, TextEditingController()))), child: const Text('+ Add receiver')),
+                child: WebButton('+ Add receiver',
+                    small: true, onPressed: () => setS(() => segs[i].receivers.add((null, null, TextEditingController())))),
               ),
             ]),
           ),
-      ],
+      ];
+      },
       onSave: () async {
         final payload = {
           'code': code.text.trim(),
@@ -985,111 +1107,102 @@ class _AllocationsState extends State<_Allocations> {
     if (ok) setState(() => _tick++);
   }
 
+  Future<void> _deleteCycle(Json c) async {
+    final ok = await confirmDialog(context,
+        title: 'Delete cycle?',
+        message: "Cycle ${c['code']} will be deleted. A cycle that has been run can't be deleted — set it Inactive instead.",
+        confirmLabel: 'Delete',
+        danger: true);
+    if (ok && mounted && await runAction(context, () => Api.delete('$_b/allocation-cycles/${c['id']}'))) {
+      setState(() => _tick++);
+    }
+  }
+
+  Future<void> _reverseRun(Json r) async {
+    final reason = await promptDialog(context,
+        title: 'Reverse allocation run',
+        message:
+            'Posts a reversal of ${r['entry_number']} dated the same day, putting the cost back on the senders. You can then run the cycle again.',
+        confirmLabel: 'Reverse');
+    if (reason != null && mounted &&
+        await runAction(context, () => Api.post('$_b/allocation-runs/${r['id']}/reverse', data: {'reason': reason}),
+            success: 'Run ${r['cycle_code']} ${r['accounting_period']} reversed.')) {
+      setState(() => _tick++);
+    }
+  }
+
   @override
-  Widget build(BuildContext context) => Scaffold(
-        backgroundColor: Colors.transparent,
-        floatingActionButton: finCan('allocations', 'create') ? CreateFab(label: 'New cycle', onPressed: () => _form()) : null,
-        body: ListView(padding: const EdgeInsets.only(bottom: 88), children: [
-          const InfoBanner(
-              "Cycles move a month's actual cost from service cost centres (admin, maintenance, stores…) to the cost centres that use them. Distribution moves each ledger as it is; assessment moves the total on one assessment ledger. P&L totals never change. Always test-run first; a posted run is one journal you can reverse and run again."),
-          FinPeriodPicker(period: _period, label: 'Period', onChanged: (p) => setState(() => _period = p)),
-          ApiLoader<List<Json>>(
-            key: ValueKey('c$_tick'),
-            load: () async => asRows(await Api.get('$_b/allocation-cycles')),
-            builder: (ctx, cycles, _) => Column(children: [
-              if (cycles.isEmpty) const EmptyView("No allocation cycles yet — use + New cycle to share a cost centre's costs out to others."),
-              for (final c in cycles)
-                RecordCard(
-                  code: '${c['code']}',
-                  title: '${c['name']}',
-                  subtitle: [
-                    '${c['method_label'] ?? c['method']}${c['assessment_gl_label'] != null ? ' · ${c['assessment_gl_label']}' : ''}',
-                    for (final s in listOf(c['segments']))
-                      '${s['sender_label']} → ${listOf(s['receivers']).map((r) => r['label']).join(', ')} (${_basisLabels['${s['basis']}'] ?? s['basis']})',
-                  ].join('\n'),
-                  trailing: _pill(c['status']),
-                  meta: [('Last posted', txt(c['last_posted_period']))],
-                  onTap: () => showModalBottomSheet<void>(
-                    context: ctx,
-                    builder: (s) => SafeArea(
-                      child: Column(mainAxisSize: MainAxisSize.min, children: [
-                        ListTile(title: Text('Test run $_period'), onTap: () {
-                          Navigator.pop(s);
-                          _testRun(c);
-                        }),
-                        if (finCan('allocations', 'edit'))
-                          ListTile(title: const Text('Edit'), onTap: () {
-                            Navigator.pop(s);
-                            _form(c: c);
-                          }),
-                        if (finCan('allocations', 'delete'))
-                          ListTile(
-                            title: const Text('Delete', style: TextStyle(color: Brand.danger)),
-                            onTap: () async {
-                              Navigator.pop(s);
-                              final ok = await confirmDialog(context,
-                                  title: 'Delete cycle?',
-                                  message: "Cycle ${c['code']} will be deleted. A cycle that has been run can't be deleted — set it Inactive instead.",
-                                  confirmLabel: 'Delete',
-                                  danger: true);
-                              if (ok && context.mounted && await runAction(context, () => Api.delete('$_b/allocation-cycles/${c['id']}'))) {
-                                setState(() => _tick++);
-                              }
-                            },
-                          ),
-                      ]),
-                    ),
-                  ),
-                ),
-            ]),
-          ),
-          const SectionTitle('Runs'),
-          ApiLoader<List<Json>>(
-            key: ValueKey('r$_tick'),
-            load: () async => asRows(await Api.get('$_b/allocation-runs')),
-            builder: (ctx, runs, _) => Column(children: [
-              if (runs.isEmpty) const EmptyView('No runs posted yet.'),
-              for (final r in runs)
-                RecordCard(
-                  code: '${r['entry_number'] ?? ''}${r['reversal_entry_number'] != null ? ' · reversed by ${r['reversal_entry_number']}' : ''}',
-                  title: '${r['cycle_code']} — ${r['cycle_name']}',
-                  subtitle: r['reversal_reason'] as String?,
-                  trailing: _pill(r['status']),
-                  meta: [('Period', '${r['accounting_period']}'), ('Amount', inr(r['total_amount']))],
-                  onTap: () => showModalBottomSheet<void>(
-                    context: ctx,
-                    builder: (s) => SafeArea(
-                      child: Column(mainAxisSize: MainAxisSize.min, children: [
-                        if (r['journal_entry_id'] != null)
-                          ListTile(title: const Text('Open voucher'), onTap: () {
-                            Navigator.pop(s);
-                            openScreen(context, FinVoucherScreen(entryId: toInt(r['journal_entry_id'])!));
-                          }),
-                        if (finCanFeature('allocations', 'reversal', 'cancel') && r['status'] == 'posted')
-                          ListTile(
-                            title: const Text('Reverse', style: TextStyle(color: Brand.danger)),
-                            onTap: () async {
-                              Navigator.pop(s);
-                              final reason = await promptDialog(context,
-                                  title: 'Reverse allocation run',
-                                  message:
-                                      'Posts a reversal of ${r['entry_number']} dated the same day, putting the cost back on the senders. You can then run the cycle again.',
-                                  confirmLabel: 'Reverse');
-                              if (reason != null && context.mounted &&
-                                  await runAction(context, () => Api.post('$_b/allocation-runs/${r['id']}/reverse', data: {'reason': reason}),
-                                      success: 'Run ${r['cycle_code']} ${r['accounting_period']} reversed.')) {
-                                setState(() => _tick++);
-                              }
-                            },
-                          ),
-                      ]),
-                    ),
-                  ),
-                ),
-            ]),
-          ),
-        ]),
-      );
+  Widget build(BuildContext context) {
+    final canEdit = finCan('allocations', 'edit');
+    final canDelete = finCan('allocations', 'delete');
+    final canReverse = finCanFeature('allocations', 'reversal', 'cancel');
+    return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
+      const InfoBanner(
+          "Cycles move a month's actual cost from service cost centres (admin, maintenance, stores…) to the cost centres that use them. Distribution moves each ledger as it is; assessment moves the total on one assessment ledger. P&L totals never change. Always test-run first; a posted run is one journal you can reverse and run again."),
+      FinListBar(
+        leading: [
+          SizedBox(width: 220, child: FinPeriodPicker(period: _period, label: 'Period', onChanged: (p) => setState(() => _period = p))),
+        ],
+        actions: [if (finCan('allocations', 'create')) HeaderButton('+ New cycle', onPressed: () => _form())],
+      ),
+      ApiLoader<List<Json>>(
+        key: ValueKey('c$_tick'),
+        load: () async => asRows(await Api.get('$_b/allocation-cycles')),
+        builder: (ctx, cycles, _) => WebTable<Json>(
+          rows: cycles,
+          emptyText: "No allocation cycles yet — use + New cycle to share a cost centre's costs out to others.",
+          columns: [
+            WebColumn<Json>('Cycle', minWidth: 180, cell: (c) => '${c['code']} — ${c['name']}'),
+            WebColumn<Json>('Method', width: 170,
+                cell: (c) => '${c['method_label'] ?? c['method']}${c['assessment_gl_label'] != null ? ' · ${c['assessment_gl_label']}' : ''}'),
+            WebColumn<Json>('Segments', minWidth: 240, maxLines: 4,
+                cell: (c) => [
+                      for (final s in listOf(c['segments']))
+                        '${s['sender_label']} → ${listOf(s['receivers']).map((r) => r['label']).join(', ')} (${_basisLabels['${s['basis']}'] ?? s['basis']})',
+                    ].join('\n')),
+            WebColumn<Json>('Last posted', width: 110, cell: (c) => c['last_posted_period']),
+            WebColumn<Json>('Status', width: 100, cell: (c) => _pill(c['status'])),
+            WebColumn<Json>('', width: 230,
+                cell: (c) => _rowButtons([
+                      WebButton('Test run $_period', small: true, onPressed: () => _testRun(c)),
+                      if (canEdit) WebButton('Edit', small: true, kind: WebButtonKind.ghost, onPressed: () => _form(c: c)),
+                      if (canDelete) WebButton('Delete', small: true, kind: WebButtonKind.danger, onPressed: () => _deleteCycle(c)),
+                    ])),
+          ],
+        ),
+      ),
+      const SectionTitle('Runs'),
+      ApiLoader<List<Json>>(
+        key: ValueKey('r$_tick'),
+        load: () async => asRows(await Api.get('$_b/allocation-runs')),
+        builder: (ctx, runs, _) => WebTable<Json>(
+          rows: runs,
+          emptyText: 'No runs posted yet.',
+          columns: [
+            WebColumn<Json>('Period', width: 100, cell: (r) => r['accounting_period']),
+            WebColumn<Json>('Cycle', minWidth: 180, cell: (r) => '${r['cycle_code']} — ${r['cycle_name']}'),
+            WebColumn<Json>('Amount (₹)', numeric: true, width: 140, cell: (r) => amt(r['total_amount'])),
+            WebColumn<Json>('Journal', minWidth: 170,
+                cell: (r) => [
+                      '${r['entry_number'] ?? ''}${r['reversal_entry_number'] != null ? ' · reversed by ${r['reversal_entry_number']}' : ''}',
+                      if (r['reversal_reason'] != null) '${r['reversal_reason']}',
+                    ].join('\n')),
+            WebColumn<Json>('Status', width: 100, cell: (r) => _pill(r['status'])),
+            WebColumn<Json>('', width: 200,
+                cell: (r) => _rowButtons([
+                      if (r['journal_entry_id'] != null)
+                        WebButton('Open voucher',
+                            small: true,
+                            kind: WebButtonKind.ghost,
+                            onPressed: () => openScreen(context, FinVoucherScreen(entryId: toInt(r['journal_entry_id'])!))),
+                      if (canReverse && r['status'] == 'posted')
+                        WebButton('Reverse', small: true, kind: WebButtonKind.danger, onPressed: () => _reverseRun(r)),
+                    ])),
+          ],
+        ),
+      ),
+    ]);
+  }
 }
 
 // ── Overhead ─────────────────────────────────────────────────────────────────
@@ -1121,7 +1234,7 @@ class _OverheadState extends State<_Overhead> {
       });
       if (!test && mounted) showSnack(context, 'Overhead for $_period applied to ${listOf(r['rows']).length} work order(s): ${inr(r['total_overhead'])}.');
     } catch (e) {
-      if (mounted) showSnack(context, 'The overhead run failed. ${ApiClient.describe(e)}', error: true);
+      if (mounted) showMessage(context, 'The overhead run failed', ApiClient.describe(e), danger: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -1185,79 +1298,90 @@ class _OverheadState extends State<_Overhead> {
     return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
       const InfoBanner(
           "The costing sheet puts production overhead on work orders: a % on material and a % on labour/machine cost, per plant (a row without a plant applies to every plant without its own). The month-end run adds it to each order's actual cost — so it is in WIP and in finished-goods cost. BOM standard cost and work-order estimates show the same overhead. Nothing is posted to the ledger (periodic inventory)."),
-      SectionTitle('Costing sheet', action: finCan('overhead', 'create') ? TextButton(onPressed: () => _form(), child: const Text('+ Add row')) : null),
+      SectionTitle('Costing sheet',
+          action: finCan('overhead', 'create') ? WebButton('+ Add row', small: true, onPressed: () => _form()) : null),
       ApiLoader<List<Json>>(
         key: ValueKey('s$_tick'),
         load: () async => asRows(await Api.get('$_b/costing-sheet')),
-        builder: (ctx, sheet, _) => Column(children: [
-          if (sheet.isEmpty) const EmptyView('No costing-sheet rows — work orders carry no overhead.'),
-          for (final r in sheet)
-            RecordCard(
-              title: '${r['branch_name'] ?? 'All plants'}',
-              subtitle: r['notes'] as String?,
-              meta: [
-                ('Valid', '${fmtDate(r['valid_from'])} → ${r['valid_to'] != null ? fmtDate(r['valid_to']) : 'open'}'),
-                ('Material overhead', '${r['material_overhead_pct']}%'),
-                ('Labour overhead', '${r['labour_overhead_pct']}%'),
-              ],
-              onTap: finCan('overhead', 'edit') ? () => _form(r: r) : null,
-            ),
-        ]),
+        builder: (ctx, sheet, _) => WebTable<Json>(
+          rows: sheet,
+          emptyText: 'No costing-sheet rows — work orders carry no overhead.',
+          onRowTap: finCan('overhead', 'edit') ? (r) => _form(r: r) : null,
+          columns: [
+            WebColumn<Json>('Plant', minWidth: 150, cell: (r) => r['branch_name'] ?? 'All plants'),
+            WebColumn<Json>('Valid', width: 200, cell: (r) => '${dmy(r['valid_from'])} → ${r['valid_to'] != null ? dmy(r['valid_to']) : 'open'}'),
+            WebColumn<Json>('Material overhead %', numeric: true, width: 160, cell: (r) => '${r['material_overhead_pct']}%'),
+            WebColumn<Json>('Labour overhead %', numeric: true, width: 150, cell: (r) => '${r['labour_overhead_pct']}%'),
+            WebColumn<Json>('Notes', minWidth: 180, cell: (r) => r['notes']),
+          ],
+        ),
       ),
-      FinPeriodPicker(period: _period, label: 'Period', onChanged: (v) => setState(() {
-            _period = v;
-            _preview = null;
-          })),
-      padded(Wrap(spacing: 8, children: [
-        actionBtn('Test run', _busy ? null : () => _run(true)),
+      const SizedBox(height: 12),
+      FinListBar(leading: [
+        SizedBox(
+            width: 220,
+            child: FinPeriodPicker(period: _period, label: 'Period', onChanged: (v) => setState(() {
+                  _period = v;
+                  _preview = null;
+                }))),
+        // FinPeriodPicker keeps 8 px under its field: line the buttons up with it.
+        Padding(padding: const EdgeInsets.only(bottom: 8), child: actionBtn('Test run', _busy ? null : () => _run(true))),
         if (finCan('overhead', 'approve') && p != null && p['period'] == _period && p['already_posted_run_id'] == null && listOf(p['rows']).isNotEmpty)
-          actionBtn('Apply overhead for $_period', _busy ? null : () => _run(false), primary: true),
-      ])),
+          Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: actionBtn('Apply overhead for $_period', _busy ? null : () => _run(false), primary: true)),
+      ]),
       if (p != null) ...[
         if (p['already_posted_run_id'] != null)
           InfoBanner('Overhead is already applied for ${p['period']}. Reverse that run below to apply it again.', tone: Tone.warning),
         for (final m in (p['messages'] is List ? p['messages'] as List : const [])) InfoBanner('$m', tone: Tone.warning),
-        if (listOf(p['rows']).isEmpty) EmptyView('No work order gets overhead for ${p['period']}.'),
-        for (final r in listOf(p['rows']))
-          RecordCard(
-            code: '${r['wo_number']}',
-            title: 'Overhead ${inr(r['amount'])}',
-            meta: [
-              ('Material', inr(r['material_base'])),
-              ('Mat. %', '${r['material_overhead_pct']}%'),
-              ('Labour', inr(r['labour_base'])),
-              ('Lab. %', '${r['labour_overhead_pct']}%'),
-            ],
-          ),
-        if (listOf(p['rows']).isNotEmpty) DetailSection('Total', children: [AmountRow('Overhead', inr(p['total_overhead']), bold: true)]),
+        WebTable<Json>(
+          rows: [
+            ...listOf(p['rows']),
+            if (listOf(p['rows']).isNotEmpty) {'_total': true, 'amount': p['total_overhead']},
+          ],
+          emptyText: 'No work order gets overhead for ${p['period']}.',
+          columns: [
+            WebColumn<Json>('Work order', width: 140, cell: (r) => r['_total'] == true ? _amtText('Total', bold: true) : r['wo_number']),
+            WebColumn<Json>('Material (₹)', numeric: true, width: 130, cell: (r) => r['_total'] == true ? '' : amt(r['material_base'])),
+            WebColumn<Json>('Mat. %', numeric: true, width: 80, cell: (r) => r['_total'] == true ? '' : '${r['material_overhead_pct']}%'),
+            WebColumn<Json>('Labour (₹)', numeric: true, width: 130, cell: (r) => r['_total'] == true ? '' : amt(r['labour_base'])),
+            WebColumn<Json>('Lab. %', numeric: true, width: 80, cell: (r) => r['_total'] == true ? '' : '${r['labour_overhead_pct']}%'),
+            WebColumn<Json>('Overhead (₹)', numeric: true, width: 140,
+                cell: (r) => r['_total'] == true ? _amtText(amt(r['amount']), bold: true) : amt(r['amount'])),
+          ],
+        ),
       ],
       const SectionTitle('Overhead runs'),
       ApiLoader<List<Json>>(
         key: ValueKey('runs$_tick'),
         load: () async => asRows(await Api.get('$_b/overhead-runs')),
-        builder: (ctx, runs, _) => Column(children: [
-          if (runs.isEmpty) const EmptyView('No overhead runs yet.'),
-          for (final r in runs)
-            RecordCard(
-              title: periodLabel('${r['accounting_period']}'),
-              subtitle: r['reversal_reason'] as String?,
-              trailing: _pill(r['status']),
-              meta: [('Orders', '${r['order_count']}'), ('Overhead', inr(r['total_overhead']))],
-              onTap: finCanFeature('overhead', 'reversal', 'cancel') && r['status'] == 'posted'
-                  ? () async {
-                      final reason = await promptDialog(context,
-                          title: 'Reverse overhead run',
-                          message: 'Takes the ${r['accounting_period']} overhead back off every work order. Blocked once that period is closed.',
-                          confirmLabel: 'Reverse');
-                      if (reason != null && context.mounted &&
-                          await runAction(context, () => Api.post('$_b/overhead-runs/${r['id']}/reverse', data: {'reason': reason}),
-                              success: 'Overhead ${r['accounting_period']} reversed.')) {
-                        setState(() => _tick++);
-                      }
-                    }
-                  : null,
-            ),
-        ]),
+        builder: (ctx, runs, _) => WebTable<Json>(
+          rows: runs,
+          emptyText: 'No overhead runs yet.',
+          columns: [
+            WebColumn<Json>('Period', minWidth: 140,
+                cell: (r) => [periodLabel('${r['accounting_period']}'), if (r['reversal_reason'] != null) '${r['reversal_reason']}'].join('\n')),
+            WebColumn<Json>('Orders', numeric: true, width: 90, cell: (r) => '${r['order_count'] ?? ''}'),
+            WebColumn<Json>('Overhead (₹)', numeric: true, width: 140, cell: (r) => amt(r['total_overhead'])),
+            WebColumn<Json>('Status', width: 100, cell: (r) => _pill(r['status'])),
+            if (finCanFeature('overhead', 'reversal', 'cancel'))
+              WebColumn<Json>('', width: 110,
+                  cell: (r) => r['status'] != 'posted'
+                      ? ''
+                      : WebButton('Reverse', small: true, kind: WebButtonKind.danger, onPressed: () async {
+                          final reason = await promptDialog(context,
+                              title: 'Reverse overhead run',
+                              message: 'Takes the ${r['accounting_period']} overhead back off every work order. Blocked once that period is closed.',
+                              confirmLabel: 'Reverse');
+                          if (reason != null && context.mounted &&
+                              await runAction(context, () => Api.post('$_b/overhead-runs/${r['id']}/reverse', data: {'reason': reason}),
+                                  success: 'Overhead ${r['accounting_period']} reversed.')) {
+                            setState(() => _tick++);
+                          }
+                        })),
+          ],
+        ),
       ),
     ]);
   }

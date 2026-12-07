@@ -89,9 +89,9 @@ class _IssuesTabState extends State<IssuesTab> {
       if (Elec.sees('cables')) cables = rowsOf(await Api.get('/electrical/jobs/$jobId/cables'));
     } catch (e) {
       if (mounted) {
-        showSnack(context,
-            "Couldn't load this job's tests / panels / cables for the pickers — you can still log the issue without them. ${ApiClient.describe(e)}",
-            error: true);
+        showMessage(context, "Couldn't load the tests, panels and cables",
+            "The pickers are empty - you can still log the issue without them. ${ApiClient.describe(e)}",
+            danger: true);
       }
     }
     if (!mounted) return;
@@ -223,7 +223,7 @@ class _IssuesTabState extends State<IssuesTab> {
         await _after('Issue ${i['issue_number']} reopened.');
       }
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) showMessage(context, 'Could not update the issue', ApiClient.describe(e), danger: true);
     } finally {
       if (mounted) setState(() => _busyId = null);
     }
@@ -247,7 +247,7 @@ class _IssuesTabState extends State<IssuesTab> {
     final openCount = _issues.where((i) => _openStatuses.contains(i['status'])).length;
     final visible = _openOnly ? _issues.where((i) => _openStatuses.contains(i['status'])).toList() : _issues;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
+      padding: EdgeInsets.zero,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

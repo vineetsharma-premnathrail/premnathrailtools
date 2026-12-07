@@ -258,6 +258,7 @@ def _to_response(db: Session, grn: P2PGoodsReceipt) -> P2PGoodsReceiptResponse:
     resp = P2PGoodsReceiptResponse.model_validate(grn)
     po = grn.purchase_order
     resp.po_number = po.po_number
+    resp.tally_po_number = po.external_ref or None
     resp.po_date = po.po_date
     resp.p2p_request_id = po.p2p_request_id
     resp.vendor_name = po.vendor_name
@@ -523,6 +524,7 @@ async def list_pending_purchase_orders(
         result.append({
             "id": po.id,
             "po_number": po.po_number,
+            "tally_po_number": po.external_ref or None,
             "vendor_name": po.vendor_name,
             "p2p_number": pr.p2p_number if pr else None,
             # Who asked for these goods and what for — the store keeper sees it

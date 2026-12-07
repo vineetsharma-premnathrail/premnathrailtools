@@ -8,6 +8,7 @@ import '../../ui/files.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/perms.dart';
+import '../../ui/web_controls.dart' show FilterButton;
 import '../../ui/widgets.dart';
 
 // Shared bits of the Procurement module (portal: components/p2p/*).
@@ -315,7 +316,8 @@ class MiniField extends StatelessWidget {
       );
 }
 
-/// Grid of MiniFields, two per row.
+/// Grid of MiniFields: two per row on a phone, as many 180 px+ columns as fit
+/// on a wide window (portal auto-fit grid).
 class MiniGrid extends StatelessWidget {
   const MiniGrid(this.fields, {super.key});
   final List<Widget> fields;
@@ -323,7 +325,10 @@ class MiniGrid extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
         builder: (ctx, c) {
-          final w = (c.maxWidth - 12) / 2;
+          var cols = ((c.maxWidth + 12) / (180 + 12)).floor();
+          if (cols < 2) cols = 2;
+          if (cols > 6) cols = 6;
+          final w = (c.maxWidth - 12 * (cols - 1)) / cols;
           return Wrap(
             spacing: 12,
             runSpacing: 10,
@@ -353,34 +358,13 @@ class InnerCard extends StatelessWidget {
       );
 }
 
-// Buttons sized for rows (the theme's FilledButton is full width).
-ButtonStyle _size(ButtonStyle s) => s.copyWith(
-      minimumSize: const WidgetStatePropertyAll(Size(0, 42)),
-      padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 14)),
-      textStyle: const WidgetStatePropertyAll(TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-    );
+// Buttons: the portal button scale (34 high, 13 / 600, radius 10), never full width.
 
-Widget primaryBtn(String label, VoidCallback? onTap, {Color? color, IconData? icon}) {
-  final style = _size(FilledButton.styleFrom(
-    backgroundColor: color ?? Brand.primary,
-    foregroundColor: Colors.white,
-    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-  ));
-  return icon == null
-      ? FilledButton(style: style, onPressed: onTap, child: Text(label))
-      : FilledButton.icon(style: style, onPressed: onTap, icon: Icon(icon, size: 18), label: Text(label));
-}
+Widget primaryBtn(String label, VoidCallback? onTap, {Color? color, IconData? icon}) =>
+    WebButton(label, icon: icon, onPressed: onTap, kind: color == Brand.danger ? WebButtonKind.dangerSolid : WebButtonKind.primary);
 
-Widget secondaryBtn(String label, VoidCallback? onTap, {Color? color, IconData? icon}) {
-  final style = _size(OutlinedButton.styleFrom(
-    foregroundColor: color ?? Brand.body,
-    side: BorderSide(color: (color ?? Brand.body).withValues(alpha: 0.3)),
-    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-  ));
-  return icon == null
-      ? OutlinedButton(style: style, onPressed: onTap, child: Text(label))
-      : OutlinedButton.icon(style: style, onPressed: onTap, icon: Icon(icon, size: 18), label: Text(label));
-}
+Widget secondaryBtn(String label, VoidCallback? onTap, {Color? color, IconData? icon}) =>
+    WebButton(label, icon: icon, onPressed: onTap, kind: color == Brand.danger ? WebButtonKind.danger : WebButtonKind.secondary);
 
 Widget dangerBtn(String label, VoidCallback? onTap) => secondaryBtn(label, onTap, color: Brand.danger);
 
@@ -393,91 +377,90 @@ Widget linkBtn(String label, VoidCallback? onTap, {Color color = const Color(0xF
       ),
     );
 
-/// Bottom bar of buttons (wraps onto two rows when many).
+/// Bottom bar of buttons (wraps onto two rows when many) - phone only; see [detailActions].
 Widget? actionBar(List<Widget> buttons) => buttons.isEmpty
     ? null
     : Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.end, children: buttons);
 
-/// Horizontal strip of count chips above a list.
+/// Detail-page buttons (Approve, Edit, Delete ...): in the header row on a wide
+/// window (portal: top-right, "← Back" last), a bottom bar on a phone.
+({List<Widget> header, Widget? bottom}) detailActions(BuildContext context, List<Widget> buttons) =>
+    webNarrow(context) ? (header: const <Widget>[], bottom: actionBar(buttons)) : (header: buttons, bottom: null);
+
+/// Count chips above a list - they wrap onto more rows, never scroll sideways.
 class ChipStrip extends StatelessWidget {
   const ChipStrip(this.children, {super.key});
   final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-        height: 44,
-        child: ListView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
-          children: children,
-        ),
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Wrap(runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: children),
       );
 }
 
-/// Segment row (portal segmentBtnStyle tabs inside a page).
+/// View switch inside a page (portal segmentBtnStyle pills), or the in-record
+/// tabs with [underline] (portal text tabs with an orange underline).
 class SegmentRow extends StatelessWidget {
-  const SegmentRow({super.key, required this.items, required this.selected, required this.onTap});
+  const SegmentRow(
+      {super.key, required this.items, required this.selected, required this.onTap, this.underline = false});
   final List<(String, String, int?)> items; // key, label, badge
   final String selected;
   final ValueChanged<String> onTap;
+  final bool underline;
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-        height: 44,
-        child: ListView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
-          children: [
-            for (final (key, label, badge) in items)
-              Padding(
-                padding: const EdgeInsets.only(right: 6),
-                child: ChoiceChip(
-                  label: Row(mainAxisSize: MainAxisSize.min, children: [
-                    Text(label),
-                    if (badge != null && badge > 0) ...[
-                      const SizedBox(width: 6),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                        decoration:
-                            BoxDecoration(color: const Color(0xFFDC2626), borderRadius: BorderRadius.circular(10)),
-                        child: Text('$badge', style: const TextStyle(color: Colors.white, fontSize: 11)),
-                      ),
-                    ],
-                  ]),
-                  selected: selected == key,
-                  onSelected: (_) => onTap(key),
-                ),
-              ),
-          ],
+  Widget build(BuildContext context) {
+    final idx = items.indexWhere((i) => i.$1 == selected);
+    if (underline) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: UnderlineTabs(
+          tabs: [for (final (_, label, badge) in items) UnderlineTab(label, count: (badge ?? 0) > 0 ? badge : null)],
+          index: idx < 0 ? 0 : idx,
+          onChanged: (i) => onTap(items[i].$1),
         ),
       );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: SegmentPills(
+        labels: [for (final i in items) i.$2],
+        counts: items.any((i) => (i.$3 ?? 0) > 0) ? [for (final i in items) (i.$3 ?? 0) > 0 ? i.$3 : null] : null,
+        index: idx < 0 ? 0 : idx,
+        onChanged: (i) => onTap(items[i].$1),
+      ),
+    );
+  }
 }
 
-/// A row with the Filters button (and its active count) and Clear.
-class FilterBar extends StatelessWidget {
-  const FilterBar({super.key, required this.count, required this.onOpen, this.onClear, this.leading = const [], this.trailing = const []});
-  final int count;
-  final VoidCallback onOpen;
-  final VoidCallback? onClear;
-  final List<Widget> leading;
+/// Search box + the one Filter button (+ extra buttons) on one row (portal
+/// toolbar). Search is 280-520 wide on a wide window, full width on a phone.
+/// [filter] is usually the shared [FilterButton].
+class ListToolbar extends StatelessWidget {
+  const ListToolbar({super.key, this.search, this.filter, this.trailing = const []});
+  final Widget? search;
+  final Widget? filter;
   final List<Widget> trailing;
 
   @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
-        child: Wrap(
-          spacing: 8,
-          runSpacing: 6,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            ...leading,
-            secondaryBtn(count > 0 ? 'Filters ($count)' : 'Filters', onOpen,
-                icon: Icons.filter_alt_outlined, color: count > 0 ? const Color(0xFFC2410C) : null),
-            if (count > 0 && onClear != null) secondaryBtn('Clear', onClear),
-            ...trailing,
-          ],
-        ),
-      );
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
+        final narrow = box.maxWidth <= 640;
+        final searchW = narrow ? box.maxWidth : (box.maxWidth * .5).clamp(280.0, 520.0);
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (search != null) SizedBox(width: searchW, child: search),
+              ?filter,
+              ...trailing,
+            ],
+          ),
+        );
+      });
 }
 
 // ── Actions ──────────────────────────────────────────────────────────────────
@@ -488,7 +471,7 @@ Future<void> openApiFile(BuildContext context, String path, String fileName, {Ma
   try {
     await Files.downloadAndOpen(path, fileName, query: query);
   } catch (e) {
-    if (context.mounted) showSnack(context, ApiClient.describe(e), error: true);
+    if (context.mounted) showMessage(context, 'Could not open $fileName', ApiClient.describe(e), danger: true);
   }
 }
 
@@ -506,7 +489,7 @@ Future<T?> withLoading<T>(BuildContext context, Future<T> Function() load) async
   } catch (e) {
     if (context.mounted) {
       Navigator.of(context, rootNavigator: true).pop();
-      showSnack(context, ApiClient.describe(e), error: true);
+      showMessage(context, 'Could not load the form', ApiClient.describe(e), danger: true);
     }
     return null;
   }
@@ -516,12 +499,13 @@ Future<T?> withLoading<T>(BuildContext context, Future<T> Function() load) async
 Future<String?> reasonDialog(BuildContext context,
     {required String title, String? message, String label = 'Reason', int minLength = 1, String confirmLabel = 'Submit', bool required = true}) async {
   while (true) {
+    if (!context.mounted) return null;
     final v = await promptDialog(context,
         title: title, message: message, label: label, required: required, confirmLabel: confirmLabel);
     if (v == null) return null;
     if (v.trim().length >= minLength || (!required && v.trim().isEmpty)) return v.trim();
     if (!context.mounted) return null;
-    showSnack(context, 'Write at least $minLength characters - it is saved in the history.', error: true);
+    await showMessage(context, 'Reason too short', 'Write at least $minLength characters - it is saved in the history.', danger: true);
   }
 }
 
@@ -800,16 +784,16 @@ class CheckList<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           for (final o in options)
-            CheckboxListTile(
-              dense: true,
-              contentPadding: EdgeInsets.zero,
-              controlAffinity: ListTileControlAffinity.leading,
-              title: Text(o.label),
-              subtitle: o.subtitle == null ? null : Text(o.subtitle!),
-              value: values.contains(o.value),
-              onChanged: (v) => onChanged(v == true ? [...values, o.value] : values.where((x) => x != o.value).toList()),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: CheckField(
+                label: o.subtitle == null || o.subtitle!.isEmpty ? o.label : '${o.label} · ${o.subtitle}',
+                value: values.contains(o.value),
+                onChanged: (v) => onChanged(v ? [...values, o.value] : values.where((x) => x != o.value).toList()),
+              ),
             ),
         ],
       );
@@ -838,3 +822,60 @@ String itemDetail(Json i) => [
       jStr(i, 'uom'),
       jStr(i, 'category'),
     ].whereType<String>().join(' · ');
+
+/// A pickable row inside a form (portal tick box / radio row): a 20 px tick
+/// box ([multi]) or radio dot, the title, an optional muted line. Replaces the
+/// Material CheckboxListTile / RadioListTile.
+class PickTile extends StatelessWidget {
+  const PickTile(
+      {super.key, required this.selected, required this.title, this.subtitle, this.onTap, this.multi = true, this.bold = false});
+  final bool selected;
+  final String title;
+  final String? subtitle;
+  final VoidCallback? onTap;
+  final bool multi;
+  final bool bold;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onTap != null;
+    final mark = Container(
+      width: 20,
+      height: 20,
+      margin: const EdgeInsets.only(top: 1),
+      decoration: BoxDecoration(
+        color: selected && multi ? Brand.primary : Colors.white,
+        shape: multi ? BoxShape.rectangle : BoxShape.circle,
+        borderRadius: multi ? BorderRadius.circular(6) : null,
+        border: Border.all(color: selected ? Brand.primary : const Color(0xFFFFC3A8), width: 2),
+      ),
+      child: selected
+          ? (multi
+              ? const Icon(Icons.check_rounded, size: 14, color: Colors.white)
+              : Center(
+                  child: Container(width: 8, height: 8, decoration: const BoxDecoration(color: Brand.primary, shape: BoxShape.circle))))
+          : null,
+    );
+    return Opacity(
+      opacity: enabled ? 1 : .55,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            mark,
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                Text(title,
+                    style: TextStyle(fontSize: 13, color: Brand.heading, fontWeight: bold ? FontWeight.w700 : FontWeight.w500)),
+                if (subtitle != null && subtitle!.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 2), child: Hint(subtitle!)),
+              ]),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+}

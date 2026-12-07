@@ -6,10 +6,10 @@ status: Draft
 version: 1.0
 owner: Vineet Sharma (Project Lead)
 audience: Approvers, administrators, security reviewers, developers
-last_verified: 2026-11-30
+last_verified: 2026-12-07
 review_cycle: Monthly
-source_commit: ff742397 plus uncommitted working-tree changes
-sources: backend/app/modules/organization/routes/approval_mail.py, backend/app/modules/organization/services/approval_mail.py, backend/app/modules/organization/routes/delegations.py, backend/app/modules/organization/models/approval.py, backend/app/modules/organization/services/approval_engine.py, backend/app/auth/jwt_handler.py, backend/app/middleware/owasp.py, backend/app/main.py, frontend/src/app/dashboard/organization/delegations/page.tsx, frontend/src/app/dashboard/approvals/page.tsx, frontend/src/components/organization/DelegationForm.tsx, frontend/src/lib/api.ts
+source_commit: 3cdd5ead plus uncommitted working-tree changes
+sources: backend/app/modules/organization/routes/approval_mail.py, backend/app/modules/organization/services/approval_mail.py, backend/app/modules/organization/routes/delegations.py, backend/app/modules/organization/models/approval.py, backend/app/modules/organization/services/approval_engine.py, backend/app/modules/hr/approval_mail_lines.py, backend/app/modules/p2p/approvals.py, backend/app/auth/jwt_handler.py, backend/app/middleware/owasp.py, backend/app/main.py, frontend/src/app/dashboard/organization/delegations/page.tsx, frontend/src/app/dashboard/approvals/page.tsx, frontend/src/components/organization/DelegationForm.tsx, frontend/src/lib/api.ts
 ---
 
 # Security - Approval emails and delegation
@@ -26,18 +26,19 @@ A link that approved on GET would be approved by a mail scanner that opens every
 
 ## 2. When an email is queued
 
-The engine calls `_queue_mail` in these situations (`backend/app/modules/organization/services/approval_engine.py:728`).
+The engine calls `_queue_mail` in these situations (`backend/app/modules/organization/services/approval_engine.py:749`).
 
 | Situation | Recipients | Source |
 |---|---|---|
-| A stage is activated (submission or the stage before it passed) | Each approver of the stage and each delegate whose delegation is active today for that approver | `backend/app/modules/organization/services/approval_engine.py:741` |
-| An administrator reassigns one step and the step is pending | The new approver | `backend/app/modules/organization/services/approval_engine.py:1101` |
-| A handover of all open steps (HR exit or move) reaches a pending step | The new approver | `backend/app/modules/organization/services/approval_engine.py:1032` |
-| A step escalates | The escalation targets | `backend/app/modules/organization/services/approval_engine.py:1780` |
+| A stage is activated (submission or the stage before it passed) | Each approver of the stage and each delegate whose delegation is active today for that approver | `backend/app/modules/organization/services/approval_engine.py:762` |
+| An administrator reassigns one step and the step is pending | The new approver | `backend/app/modules/organization/services/approval_engine.py:1208` |
+| A handover of all open steps (HR exit or move) reaches a pending step | The new approver | `backend/app/modules/organization/services/approval_engine.py:1138` |
+| A step escalates | The escalation targets | `backend/app/modules/organization/services/approval_engine.py:2138` |
+| Open approvals are refreshed after a change to roles, permissions, flags, heads or managers, and a person is added to a stage that is already open | The added approver and the delegates whose delegation is active today | `backend/app/modules/organization/services/approval_engine.py:1328` |
 
-Nobody who the four-eyes rule bars gets a link: the requester and every user in the document's `_excluded_user_ids` are removed from the recipient list, so a delegate who is also the requester is not mailed a link that `decide()` would refuse (`backend/app/modules/organization/services/approval_engine.py:733`).
+Nobody who the four-eyes rule bars gets a link: the requester and every user in the document's `_excluded_user_ids` are removed from the recipient list, so a delegate who is also the requester is not mailed a link that `decide()` would refuse (`backend/app/modules/organization/services/approval_engine.py:754`).
 
-When the caller submits with `notify=False` (a one-click decision of the first stage in the same request), no mail is queued for that activation (`backend/app/modules/organization/services/approval_engine.py:755`).
+When the caller submits with `notify=False` (a one-click decision of the first stage in the same request), no mail is queued for that activation (`backend/app/modules/organization/services/approval_engine.py:776`).
 
 ## 3. Queueing and sending
 
@@ -55,20 +56,20 @@ The unusable-link test runs again at send time, so a mail for a step that was de
 
 ## 4. The email
 
-`build_email` produces the subject and HTML body (`backend/app/modules/organization/services/approval_mail.py:334`).
+`build_email` produces the subject and HTML body (`backend/app/modules/organization/services/approval_mail.py:335`).
 
 | Part | Content | Source |
 |---|---|---|
-| Subject | "Approval needed: {reference or title}", cut to 250 characters | `backend/app/modules/organization/services/approval_mail.py:356` |
-| Greeting | "Hello {name}," then "{type label} {reference or title} is waiting for your approval." | `backend/app/modules/organization/services/approval_mail.py:344` |
-| Acting notice | When the recipient is not the step's named approver: "You are deciding on behalf of {name} (delegation / escalation)." | `backend/app/modules/organization/services/approval_mail.py:340` |
-| Details table | Document, Reference, Title, Amount (when set), Requested by, Submitted (India time, "%d %b %Y, %I:%M %p"), Your stage, Decide by (when the step has a due time), then every non-empty context field of the type; empty values are dropped. Formatting: amounts as "₹ 1,234.00" (`money`), booleans Yes or No, choices in words, users by name, numbers with thousands separators; the "Amount" row comes from the request amount and the context field `amount` is skipped (`backend/app/modules/organization/services/approval_mail.py:196`, `:203`, `:239`) | `backend/app/modules/organization/services/approval_mail.py:218`, `:188` |
-| Lines table | Optional, from a provider registered for the document type. At most 25 rows; more shows "+ N more line(s) — open the document in the portal to see all." Providers are the Procurement and Accounts modules | `backend/app/modules/organization/services/approval_mail.py:50`, `:167`, `:289` |
-| Earlier decisions | One line per approved, rejected or returned step: stage, status, decider and comment | `backend/app/modules/organization/services/approval_mail.py:246`, `:313` |
-| Buttons | "Approve" (green) and "Reject" (red), each a link to the confirm page with `d=approve` or `d=reject` | `backend/app/modules/organization/services/approval_mail.py:348` |
-| Footer | "The button opens a short page where you can add a comment and confirm. A reason is needed to reject. The link works for 72 hours and only for you — please don't forward this email." and a link "Open the document in the portal" | `backend/app/modules/organization/services/approval_mail.py:350` |
+| Subject | "Approval needed: {reference or title}", cut to 250 characters | `backend/app/modules/organization/services/approval_mail.py:357` |
+| Greeting | "Hello {name}," then "{type label} {reference or title} is waiting for your approval." | `backend/app/modules/organization/services/approval_mail.py:345` |
+| Acting notice | When the recipient is not the step's named approver: "You are deciding on behalf of {name} (delegation / escalation)." | `backend/app/modules/organization/services/approval_mail.py:341` |
+| Details table | Document, Reference, Title, Amount (when set), Requested by, Submitted (India time, "%d %b %Y, %I:%M %p"), Your stage, Decide by (when the step has a due time), then every non-empty context field of the type; empty values are dropped. Formatting: amounts as "₹ 1,234.00" (`money`), booleans Yes or No, choices in words, users by name, numbers with thousands separators; the "Amount" row comes from the request amount and the context field `amount` is skipped (`backend/app/modules/organization/services/approval_mail.py:197`, `:204`, `:240`) | `backend/app/modules/organization/services/approval_mail.py:219`, `:189` |
+| Lines table | Optional, from a provider registered for the document type. At most 25 rows; more shows "+ N more line(s) — open the document in the portal to see all." Providers are the Procurement, Accounts and HR modules (HR supplies the leave request lines) | `backend/app/modules/organization/services/approval_mail.py:50`, `:167`, `:290` |
+| Earlier decisions | One line per approved, rejected or returned step: stage, status, decider and comment | `backend/app/modules/organization/services/approval_mail.py:247`, `:314` |
+| Buttons | "Approve" (green) and "Reject" (red), each a link to the confirm page with `d=approve` or `d=reject` | `backend/app/modules/organization/services/approval_mail.py:349` |
+| Footer | "The button opens a short page where you can add a comment and confirm. A reason is needed to reject. The link works for 72 hours and only for you — please don't forward this email." and a link "Open the document in the portal". The link is the type's page template with the signed record reference, or `/dashboard/approvals` for a type without a page. A purchase requisition's template carries `?from=approval`, and the requisition page then opens on its Details tab (not on the lines or the Procurement tab) with the approval buttons and a Back link to the requisition approval list | `backend/app/modules/organization/services/approval_mail.py:269`, `:351`, `backend/app/modules/p2p/approvals.py:439`, `frontend/src/app/dashboard/p2p/[id]/page.tsx:269`, `:326`, `:639` |
 
-A line provider receives the reader (the approver the mail is for) so it can hide what that person may not see. A provider that raises is logged and the mail is sent without lines (`backend/app/modules/organization/services/approval_mail.py:172`, `:257`). The email has no Return button: returning for changes is available only in the portal (`backend/app/modules/organization/routes/approval_mail.py:111`).
+A line provider receives the reader (the approver the mail is for) so it can hide what that person may not see. A provider that raises is logged and the mail is sent without lines (`backend/app/modules/organization/services/approval_mail.py:173`, `:258`). The email has no Return button: returning for changes (which now asks for a reason on some types and where the document goes afterwards) is available only in the portal (`backend/app/modules/organization/routes/approval_mail.py:111`).
 
 ## 5. The token
 
@@ -97,7 +98,7 @@ The last condition uses the engine's `_via` test, so a delegate's link dies the 
 
 ## 6. The confirm page
 
-The route is `/api/v1/approvals/email` (prefix `/approvals/email`, mounted under `/api/v1`) (`backend/app/modules/organization/routes/approval_mail.py:30`, `backend/app/main.py:857`).
+The route is `/api/v1/approvals/email` (prefix `/approvals/email`, mounted under `/api/v1`) (`backend/app/modules/organization/routes/approval_mail.py:30`, `backend/app/main.py:865`).
 
 | Method | Parameters | Behaviour | Source |
 |---|---|---|---|
@@ -125,36 +126,36 @@ The email link cannot return a document for changes. Only approve and reject are
 
 | Control | Behaviour | Source |
 |---|---|---|
-| No portal session | The path is added to the public paths of the request-protection middleware; the signed token is the gate | `backend/app/middleware/owasp.py:181`, `:183`, `:184` |
+| No portal session | The path is added to the public paths of the request-protection middleware; the signed token is the gate | `backend/app/middleware/owasp.py:188`, `:190`, `:191` |
 | Content security policy | The page sets `default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`: inline styles only, no scripts, forms post back to the same site only, no framing | `backend/app/modules/organization/routes/approval_mail.py:39` |
 | Page meta | `referrer` set to `no-referrer`, `robots` set to `noindex,nofollow` | `backend/app/modules/organization/routes/approval_mail.py:45` |
-| No caching | The response carries `Cache-Control: no-store, no-cache, must-revalidate, private` and `Pragma: no-cache` | `backend/app/middleware/owasp.py:402`, `:403`, `:404` |
-| Token and the injection scan | The `t=` value is removed from the URL before the injection scan, because a random token can match a pattern; the token is not logged | `backend/app/middleware/owasp.py:538`, `:541` |
+| No caching | The response carries `Cache-Control: no-store, no-cache, must-revalidate, private` and `Pragma: no-cache` | `backend/app/middleware/owasp.py:411`, `:412`, `:413` |
+| Token and the injection scan | The `t=` value is removed from the URL before the injection scan, because a random token can match a pattern; the token is not logged | `backend/app/middleware/owasp.py:547`, `:550` |
 | Log redaction | The token is blanked in the server access log by the shared redaction filter | `backend/app/modules/organization/routes/approval_mail.py:9`, `:35` |
-| Escaping | Every dynamic value is HTML-escaped before it is placed in the page or the mail | `backend/app/modules/organization/routes/approval_mail.py:47`, `backend/app/modules/organization/services/approval_mail.py:279` |
+| Escaping | Every dynamic value is HTML-escaped before it is placed in the page or the mail | `backend/app/modules/organization/routes/approval_mail.py:47`, `backend/app/modules/organization/services/approval_mail.py:280` |
 
 How the middleware treats public paths in general is in [request-protection-and-headers.md](request-protection-and-headers.md).
 
 ## 7. Mail line providers
 
-A module adds line items to the mail and the page with `register_email_lines(workflow_key, fn)`. `fn(db, request, reader)` returns `{"columns", "rows", "align"}` or nothing, and an optional `title` (default "Lines"). The provider modules are `app.modules.p2p.approval_mail_lines` and `app.modules.accounts.approval_mail_lines`; they are imported on first use and a provider that fails to import is logged (`backend/app/modules/organization/services/approval_mail.py:166`, `:171`, `:176`).
+A module adds line items to the mail and the page with `register_email_lines(workflow_key, fn)`. `fn(db, request, reader)` returns `{"columns", "rows", "align"}` or nothing, and an optional `title` (default "Lines"). The provider modules are `app.modules.p2p.approval_mail_lines`, `app.modules.accounts.approval_mail_lines` and `app.modules.hr.approval_mail_lines` (the leave request type, `backend/app/modules/hr/approval_mail_lines.py:48`, `:70`); they are imported on first use and a provider that fails to import is logged (`backend/app/modules/organization/services/approval_mail.py:166`, `:172`, `:177`).
 
 ## 8. Delegation: the data
 
-`approval_delegations` holds one row per hand-over (`backend/app/modules/organization/models/approval.py:165`).
+`approval_delegations` holds one row per hand-over (`backend/app/modules/organization/models/approval.py:168`).
 
 | Field | Meaning | Source |
 |---|---|---|
-| `delegator_id` | The person whose approvals are handed over | `backend/app/modules/organization/models/approval.py:173` |
-| `delegate_id` | The person who may decide in their place | `backend/app/modules/organization/models/approval.py:174` |
-| `start_date`, `end_date` | Inclusive dates. Active while today is within both | `backend/app/modules/organization/models/approval.py:175` |
-| `module_key` | Optional: only one module's approvals | `backend/app/modules/organization/models/approval.py:177` |
-| `workflow_key` | Optional: only one document type | `backend/app/modules/organization/models/approval.py:178` |
-| `reason` | Optional free text, at most 300 characters | `backend/app/modules/organization/models/approval.py:179` |
-| `is_active` | False once ended | `backend/app/modules/organization/models/approval.py:180` |
-| `created_by_id` | Who set it up | `backend/app/modules/organization/models/approval.py:181` |
+| `delegator_id` | The person whose approvals are handed over | `backend/app/modules/organization/models/approval.py:176` |
+| `delegate_id` | The person who may decide in their place | `backend/app/modules/organization/models/approval.py:177` |
+| `start_date`, `end_date` | Inclusive dates. Active while today is within both | `backend/app/modules/organization/models/approval.py:178` |
+| `module_key` | Optional: only one module's approvals | `backend/app/modules/organization/models/approval.py:180` |
+| `workflow_key` | Optional: only one document type | `backend/app/modules/organization/models/approval.py:181` |
+| `reason` | Optional free text, at most 300 characters | `backend/app/modules/organization/models/approval.py:182` |
+| `is_active` | False once ended | `backend/app/modules/organization/models/approval.py:183` |
+| `created_by_id` | Who set it up | `backend/app/modules/organization/models/approval.py:184` |
 
-When both module and type are empty the delegation covers all approvals. When both are set both filters apply (`backend/app/modules/organization/services/approval_engine.py:675`).
+When both module and type are empty the delegation covers all approvals. When both are set both filters apply (`backend/app/modules/organization/services/approval_engine.py:696`).
 
 ### 8.1 Delegation state
 
@@ -166,32 +167,32 @@ When both module and type are empty the delegation covers all approvals. When bo
 | `active` | `ended` | The end date passes (computed) | `backend/app/modules/organization/routes/delegations.py:34` |
 | `upcoming` or `active` | `ended` | "End now" sets `is_active` false | `backend/app/modules/organization/routes/delegations.py:132` |
 
-The state is computed on read: `ended` when not active or past the end date, `upcoming` when the start is after today, otherwise `active`. No job changes delegations. The date used is the server's local date (`date.today()`) (`backend/app/modules/organization/routes/delegations.py:33`, `backend/app/modules/organization/services/approval_engine.py:669`).
+The state is computed on read: `ended` when not active or past the end date, `upcoming` when the start is after today, otherwise `active`. No job changes delegations. The date used is the server's local date (`date.today()`) (`backend/app/modules/organization/routes/delegations.py:33`, `backend/app/modules/organization/services/approval_engine.py:690`).
 
 ## 9. Delegation: effect on approvals
 
 | Effect | Behaviour | Source |
 |---|---|---|
-| Deciding | A user may decide a pending step addressed to the delegator when an active delegation (today within the dates, matching module and type) names the user as delegate. The step's `via` is `delegation` and the audit text reads "(on behalf of {delegator})" | `backend/app/modules/organization/services/approval_engine.py:682`, `:697`, `:952` |
-| Inbox | Pending requests of every delegator with an active delegation to the user appear in the user's "Waiting for me" | `backend/app/modules/organization/services/approval_engine.py:1214` |
-| Notification and mail at activation | When a stage activates, each active delegate of each approver is notified and mailed together with the approver | `backend/app/modules/organization/services/approval_engine.py:752` |
-| Already pending steps | Notifications and mails are queued only when a stage activates, a step escalates or is reassigned. A delegation created after the step became pending therefore sends no notification and no mail, but while it is active the step shows in the delegate's "Waiting for me" list. A mail link works only for a person `_via` accepts, so a delegate's link works only while the delegation is active | `backend/app/modules/organization/services/approval_engine.py:752`, `:1214`, `:697` |
-| Sidebar | A user who is a delegate today sees My Approvals | `backend/app/modules/organization/services/approval_engine.py:1276` |
-| Panel | The panel shows "You are deciding on behalf of {name}." | `frontend/src/components/shared/ApprovalPanel.tsx:98` |
+| Deciding | A user may decide a pending step addressed to the delegator when an active delegation (today within the dates, matching module and type) names the user as delegate. The step's `via` is `delegation` and the audit text reads "(on behalf of {delegator})" | `backend/app/modules/organization/services/approval_engine.py:703`, `:718`, `:1055` |
+| Inbox | Pending requests of every delegator with an active delegation to the user appear in the user's "Waiting for me" | `backend/app/modules/organization/services/approval_engine.py:1538` |
+| Notification and mail at activation | When a stage activates, each active delegate of each approver is notified and mailed together with the approver | `backend/app/modules/organization/services/approval_engine.py:773` |
+| Already pending steps | Notifications and mails are queued only when a stage activates, a step escalates or is reassigned. A delegation created after the step became pending therefore sends no notification and no mail, but while it is active the step shows in the delegate's "Waiting for me" list. A mail link works only for a person `_via` accepts, so a delegate's link works only while the delegation is active | `backend/app/modules/organization/services/approval_engine.py:773`, `:1538`, `:718` |
+| Sidebar | A user who is a delegate today sees My Approvals | `backend/app/modules/organization/services/approval_engine.py:1600` |
+| Panel | The panel shows "You are deciding on behalf of {name}." | `frontend/src/components/shared/ApprovalPanel.tsx:194` |
 
-A delegation does not widen authority. The delegate is still held to every check of the engine (`backend/app/modules/organization/services/approval_engine.py:917`):
+A delegation does not widen authority. The delegate is still held to every check of the engine (`backend/app/modules/organization/services/approval_engine.py:1008`):
 
 - the Approve permission of the tab, when the workflow requires it (the screens say "They still need the module's Approve permission where the workflow requires it.");
 - four-eyes: a delegate who raised or prepared the document cannot approve it;
 - "Different person per stage".
 
-Delegation is not transitive. `_via` looks only at delegations from the step's own approver, so a delegate's own delegate cannot act, and the delegations of an escalation target or an "also allowed" holder are not consulted (`backend/app/modules/organization/services/approval_engine.py:690`).
+Delegation is not transitive. `_via` looks only at delegations from the step's own approver, so a delegate's own delegate cannot act, and the delegations of an escalation target or an "also allowed" holder are not consulted (`backend/app/modules/organization/services/approval_engine.py:711`).
 
-Delegation never lets an administrator decide through the back door. An administrator who sets up another person's delegation may not make themselves the delegate (section 11), and `reassign_step` refuses a target who has delegated to the acting administrator (`backend/app/modules/organization/services/approval_engine.py:1072`).
+Delegation never lets an administrator decide through the back door. An administrator who sets up another person's delegation may not make themselves the delegate (section 11), and `reassign_step` refuses a target who has delegated to the acting administrator (`backend/app/modules/organization/services/approval_engine.py:1178`).
 
 ## 10. Delegation routes
 
-All paths are under `/api/v1`. Router prefix `/organization/delegations` (`backend/app/modules/organization/routes/delegations.py:19`, `backend/app/main.py:858`).
+All paths are under `/api/v1`. Router prefix `/organization/delegations` (`backend/app/modules/organization/routes/delegations.py:19`, `backend/app/main.py:866`).
 
 | Method and path | Permission | Purpose | Source |
 |---|---|---|---|
@@ -237,7 +238,7 @@ The My delegations card text: "While you're away, the delegate can decide anythi
 
 **New delegation popup.** Title "New delegation"; subtitle "Someone else decides your approvals while you are away" (own) or "Someone else decides a person’s approvals while they are away" (for others). Fields: "Whose approvals" (only for others, one user), "Approved by (delegate)" (one user, hint "The delegate still needs the module's Approve permission where the workflow requires it."), "From" and "To" (default today), "For" (All approvals, "{module} — all", or "{module} — {type}"), "Reason" (placeholder "e.g. On leave"). Buttons Cancel and "Add delegation". The form keeps a draft per variant (`org-delegation-new-others` or `org-delegation-new-self`) (`frontend/src/components/organization/DelegationForm.tsx:36`, `:60`, `:73`, `:84`). The Organization page adds the client messages "Pick whose approvals are being delegated." and "Pick the delegate." (`frontend/src/app/dashboard/organization/delegations/page.tsx:52`).
 
-Client calls: `/organization/delegations/mine`, `/organization/delegations`, POST `/organization/delegations`, POST `/organization/delegations/{id}/end`, `/approvals/types` for the type picker (`frontend/src/lib/api.ts:5101`).
+Client calls: `/organization/delegations/mine`, `/organization/delegations`, POST `/organization/delegations`, POST `/organization/delegations/{id}/end`, `/approvals/types` for the type picker (`frontend/src/lib/api.ts:5295`).
 
 ## 13. Who can do what
 
@@ -265,8 +266,8 @@ Data scope does not apply to delegations; they are people-to-people records.
 1. **"One-time use" is by state, not by token.** A leaked mail can be opened repeatedly for 72 hours, and a second device can decide as long as the step is still pending for the person. The notification "You approved … from your email" is the detection control (`backend/app/modules/organization/routes/approval_mail.py:141`).
 2. **No resend and no delivery record.** A failed or filtered mail is only logged; the approver can still use My Approvals (`backend/app/modules/organization/services/approval_mail.py:154`).
 3. **Silent when the sender is not configured.** Without `SENDER_EMAIL` no approval mail is sent and only an info log line is written (`backend/app/modules/organization/services/approval_mail.py:128`).
-4. **Two base URLs.** The confirm-page link uses `APP_BASE_URL` and the portal links use `FRONTEND_URL` (`backend/app/modules/organization/services/approval_mail.py:79`, `:271`). Their live values are not recorded here.
-5. **Server-local date for delegations.** Delegation activity uses `date.today()` of the server, whereas the access-governance code uses India time explicitly (`backend/app/modules/organization/services/approval_engine.py:669`, `backend/app/modules/main/services/grc.py:25`). Around midnight in another server time zone, the day on which a delegation starts or ends can differ from the company's day.
+4. **Two base URLs.** The confirm-page link uses `APP_BASE_URL` and the portal links use `FRONTEND_URL` (`backend/app/modules/organization/services/approval_mail.py:79`, `:272`). Their live values are not recorded here.
+5. **Server-local date for delegations.** Delegation activity uses `date.today()` of the server, whereas the access-governance code uses India time explicitly (`backend/app/modules/organization/services/approval_engine.py:690`, `backend/app/modules/main/services/grc.py:25`). Around midnight in another server time zone, the day on which a delegation starts or ends can differ from the company's day.
 6. **No notification on creation.** The delegate learns of a delegation only when a stage activates or by opening the inbox (`backend/app/modules/organization/routes/delegations.py:109`).
 7. **Delete permission unused.** The tab offers Delete but no route uses it (`backend/app/core/permission_registry.py:70`).
 8. **Mail module imports engine privates.** `link_problem` calls `engine._via` (`backend/app/modules/organization/services/approval_mail.py:100`).

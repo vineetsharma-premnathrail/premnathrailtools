@@ -66,12 +66,8 @@ class _ManagedDocButtonsState extends State<ManagedDocButtons> {
   @override
   Widget build(BuildContext context) => Wrap(spacing: 8, runSpacing: 8, children: [
         if (widget.canModify)
-          FilledButton.icon(
-            style: FilledButton.styleFrom(minimumSize: const Size(0, 40), textStyle: const TextStyle(fontSize: 14)),
-            onPressed: _busy ? null : _editInWord,
-            icon: const Icon(Icons.edit_note_rounded, size: 18),
-            label: const Text('Save & Edit in Word'),
-          ),
+          WebButton('Save & Edit in Word',
+              kind: WebButtonKind.primary, icon: Icons.edit_note_rounded, onPressed: _busy ? null : _editInWord),
         PillButton('Download Word', icon: Icons.download_rounded, onPressed: _busy ? null : _download),
         ...widget.extra,
       ]);
@@ -242,11 +238,7 @@ class _ApprovalPanelState extends State<ApprovalPanel> {
         AppTextField(label: 'Comment (required to reject or return)', controller: _comment, maxLines: 3),
         const SizedBox(height: 10),
         Wrap(spacing: 8, runSpacing: 8, children: [
-          FilledButton(
-            style: FilledButton.styleFrom(minimumSize: const Size(0, 40), textStyle: const TextStyle(fontSize: 14)),
-            onPressed: _busy ? null : () => _decide(req['id'], 'approve'),
-            child: const Text('Approve'),
-          ),
+          WebButton('Approve', kind: WebButtonKind.primary, onPressed: _busy ? null : () => _decide(req['id'], 'approve')),
           PillButton('Return for changes',
               icon: Icons.undo_rounded, onPressed: _busy ? null : () => _decide(req['id'], 'return')),
           PillButton('Reject',
@@ -438,7 +430,13 @@ class _BinSerialPickerState extends State<BinSerialPicker> {
         AppSelect<int>(
           label: 'Bin',
           value: widget.binId,
-          valueLabel: widget.binId == null ? null : 'Bin ${widget.binId}',
+          // Show the bin's code, never its internal id.
+          valueLabel: widget.binId == null
+              ? null
+              : _bins
+                  .where((b) => toInt(b['id']) == widget.binId)
+                  .map((b) => 'Bin ${txt(b['code'])}${b['name'] != null ? ' — ${b['name']}' : ''}')
+                  .firstOrNull,
           options: [
             for (final b in _bins)
               if (toInt(b['id']) != null)
@@ -458,11 +456,14 @@ class _BinSerialPickerState extends State<BinSerialPicker> {
         if (_units.isEmpty) const Hint('No units in stock here'),
         Wrap(spacing: 6, runSpacing: 6, children: [
           for (final u in _units)
-            FilterChip(
-              label: Text(txt(u['serial_no'])),
-              selected: picked.contains(u['serial_no']),
-              onSelected: (on) {
+            WebButton(
+              txt(u['serial_no']),
+              small: true,
+              active: picked.contains(u['serial_no']),
+              icon: picked.contains(u['serial_no']) ? Icons.check_rounded : null,
+              onPressed: () {
                 final s = u['serial_no'].toString();
+                final on = !picked.contains(s);
                 widget.onChanged(widget.binId, on ? [...picked, s] : picked.where((x) => x != s).toList());
               },
             ),

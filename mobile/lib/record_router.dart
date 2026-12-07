@@ -38,6 +38,7 @@ import 'modules/maintenance/mt_work_orders.dart' as mt;
 import 'modules/organization/organization_module.dart' as org;
 import 'modules/organization/role_detail.dart' as org;
 import 'modules/p2p/p2p_module.dart' as p2p;
+import 'modules/p2p/po_accounts.dart' as p2p;
 import 'modules/p2p/pr_detail.dart' as p2p;
 import 'modules/p2p/purchase_orders.dart' as p2p;
 import 'modules/production/bom.dart' as prod;
@@ -214,8 +215,10 @@ Future<Widget?> _resolve(String path) async {
           final quote = await Api.get('/crm/quotations/${await _id(at(1)!)}');
           final inquiryId = quote is Map ? quote['inquiry_id'] : null;
           final tenderId = quote is Map ? quote['tender_id'] : null;
-          // A tender's price bid: open the tender (the app has no tender Quotations tab yet).
-          if (inquiryId is! int && tenderId is int) return crm.CrmRecordScreen(kind: crm.CrmKind.tender, id: tenderId);
+          // A tender's price bid: open the tender on its Quotations tab.
+          if (inquiryId is! int && tenderId is int) {
+            return crm.CrmRecordScreen(kind: crm.CrmKind.tender, id: tenderId, initialTab: 'Quotations');
+          }
           if (inquiryId is! int) return _home('crm', 'Inquiries & Tenders');
           return crm.CrmRecordScreen(kind: crm.CrmKind.inquiry, id: inquiryId, initialTab: 'Quotations');
         case 'followups':
@@ -234,6 +237,12 @@ Future<Widget?> _resolve(String path) async {
         case 'purchase-orders':
           if (at(1) == null) return _home('p2p', 'Purchase Orders');
           if (at(1) == 'amendments') return null; // PO amendments: web only
+          // Sent to Accounts entry (RFQ hand-off): /purchase-orders/sent/{ref}
+          if (at(1) == 'sent') {
+            return at(2) == null
+                ? _home('p2p', 'Purchase Orders')
+                : p2p.HandoffScreen(handoffId: await _id(at(2)!));
+          }
           final poId = await _id(at(1)!);
           final po = await Api.get('/p2p/purchase-orders/$poId');
           final pr = po is Map ? po['p2p_request_id'] : null;
@@ -407,15 +416,11 @@ Future<Widget?> _resolve(String path) async {
             case 'assets':
               return _page('My Assets', const hr.MyAssetsPage());
             case 'claims':
+              // Claims left HR (now in Finance); old links to one claim still open it.
               if (at(2) != null) return hr.ClaimDetailScreen(claimId: await _id(at(2)!));
-              return _page('My Claims', const hr.MyClaimsPage());
+              return _home('hr', 'My HR');
             case 'travel':
-              return Builder(
-                builder: (ctx) => _page(
-                  'My Travel',
-                  hr.MyTravelPage(openClaims: () => openScreenRoute(ctx, _page('My Claims', const hr.MyClaimsPage()))),
-                ),
-              );
+              return _page('My Travel', const hr.MyTravelPage());
           }
           return _home('hr', 'My HR');
         case 'lifecycle':
@@ -431,7 +436,7 @@ Future<Widget?> _resolve(String path) async {
         case 'employees':
           return _home('hr', 'Employees');
         case 'travel':
-          return _home('hr', 'Travel & Claims');
+          return _home('hr', 'Travel');
         case 'assets':
           return _home('hr', 'Assets');
       }
@@ -453,7 +458,7 @@ Future<Widget?> _resolve(String path) async {
         case 'complaints':
           return id == null ? _home('quality', 'Complaints') : qa.ComplaintDetailScreen(id: id);
         case 'lots':
-          return id == null ? _home('quality', 'Inspection Lots') : qa.LotDetailScreen(id: id);
+          return id == null ? _home('quality', 'Incoming Inspection') : qa.LotDetailScreen(id: id);
         case 'first-articles':
           return id == null ? _home('quality', 'First Article') : qa.FirstArticleDetailScreen(id: id);
         case 'inspection-calls':

@@ -8,17 +8,18 @@ import '../../ui/widgets.dart';
 
 /// Small pieces shared by Alerts, My Approvals and My Tasks.
 
-/// Horizontal row of clickable chips (portal tab buttons / count chips).
+/// Row of clickable chips (portal tab buttons / count chips). Wraps onto
+/// more lines like the portal (never scrolls sideways); no side padding -
+/// the shell already pads the page. Chips bring their own 8 px right gap.
 class ChipBar extends StatelessWidget {
-  const ChipBar({super.key, required this.children, this.padding = const EdgeInsets.fromLTRB(16, 10, 16, 6)});
+  const ChipBar({super.key, required this.children, this.padding = const EdgeInsets.fromLTRB(0, 10, 0, 6)});
   final List<Widget> children;
   final EdgeInsets padding;
 
   @override
-  Widget build(BuildContext context) => SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
+  Widget build(BuildContext context) => Padding(
         padding: padding,
-        child: Row(children: children),
+        child: Wrap(runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: children),
       );
 }
 
@@ -28,12 +29,9 @@ class Pill extends StatelessWidget {
   final String text;
   final Color color;
 
+  // Same pill as StatusBadge: readable text on the tint, one line.
   @override
-  Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-        decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(20)),
-        child: Text(text, style: TextStyle(color: color, fontSize: 11.5, fontWeight: FontWeight.w600)),
-      );
+  Widget build(BuildContext context) => TintPill(text, color);
 }
 
 /// Thin progress bar with the percentage after it.
@@ -74,14 +72,14 @@ class HintCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+        padding: const EdgeInsets.only(top: 4, bottom: 10),
         child: Container(
           width: double.infinity,
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           decoration: BoxDecoration(
             color: Colors.white,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: Brand.border),
+            borderRadius: BorderRadius.circular(Control.cardRadius),
+            border: Border.all(color: Web.line),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -105,7 +103,7 @@ class GroupHeading extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) =>
-      Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 8), child: Caps(title, color: color));
+      Padding(padding: const EdgeInsets.only(top: 12, bottom: 8), child: Caps(title, color: color));
 }
 
 /// Loads a value once (with reload) and shows loading / error / content,
@@ -167,8 +165,12 @@ class LoadedState<T> extends State<Loaded<T>> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          // Reloading with data on screen: a thin bar instead of a blank page.
+          SizedBox(height: 2, child: _loading ? const LinearProgressIndicator(minHeight: 2) : null),
           if (_error != null)
-            Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 0), child: ErrorBanner(ApiClient.describe(_error!))),
+            Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: ErrorBanner(ApiClient.describe(_error!), onRetry: reload)),
           Expanded(child: widget.builder(context, _data as T, reload)),
         ],
       ),

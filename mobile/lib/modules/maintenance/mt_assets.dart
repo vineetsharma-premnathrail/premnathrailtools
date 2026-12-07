@@ -8,6 +8,7 @@ import '../../ui/files.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/perms.dart';
+import '../../ui/web_controls.dart' show FilterButton;
 import '../../ui/widgets.dart';
 import 'mt_common.dart';
 import 'mt_requests.dart';
@@ -51,53 +52,52 @@ class _AssetsListState extends State<AssetsList> {
   @override
   Widget build(BuildContext context) {
     final branches = MtLookups.branches(_lookups);
-    final header = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        MtHeader('Asset Register', actions: [
-          PopupMenuButton<String>(
-            tooltip: 'More',
-            icon: const Icon(Icons.more_vert_rounded),
-            onSelected: (v) {
-              if (v == 'labels') {
-                runAction(context,
-                    () => Files.openInPortal('/dashboard/maintenance/assets/labels${_branch != null ? '?branch_id=$_branch' : ''}'));
-              } else if (v == 'import') {
-                Navigator.of(context)
-                    .push(MaterialPageRoute(builder: (_) => const AssetImportScreen()))
-                    .then((_) => _list.currentState?.reload());
-              }
-            },
-            itemBuilder: (_) => [
-              const PopupMenuItem(value: 'labels', child: Text('Print QR Labels')),
-              if (Mt.can('assets', 'import')) const PopupMenuItem(value: 'import', child: Text('Import from Excel')),
-            ],
-          ),
-        ]),
-        filterRow([
+    final header = MtHeader('Asset Register', actions: [
+      FilterButton(
+        active: countSet([_branch, _category, _crit, _status]),
+        onClear: () => _refilter(() {
+          _branch = null;
+          _category = null;
+          _crit = null;
+          _status = null;
+        }),
+        builder: (ctx, setS) => [
           if (branches.length > 1)
-            FilterSelect<int>(allLabel: 'All plants', value: _branch, options: branches, onChanged: (v) => _refilter(() => _branch = v)),
-          FilterSelect<String>(
-              allLabel: 'All categories',
-              value: _category,
-              options: optionsOf(assetCategoryLabels),
-              onChanged: (v) => _refilter(() => _category = v)),
-          FilterSelect<String>(
-              allLabel: 'Any criticality',
-              value: _crit,
-              options: const [Option('A', 'A'), Option('B', 'B'), Option('C', 'C')],
-              onChanged: (v) => _refilter(() => _crit = v)),
-          FilterSelect<String>(
-            allLabel: 'All statuses',
-            value: _status,
-            options: [const Option('down', 'Down (breakdown + under maintenance)'), ...optionsOf(assetStatusLabels)],
-            onChanged: (v) => _refilter(() => _status = v),
-          ),
-        ]),
-      ],
-    );
-    return withFab(
-      ApiListView(
+            filterSelect<int>('Plant', 'All plants', _branch, branches, (v) => setS(() => _refilter(() => _branch = v))),
+          filterSelect<String>('Category', 'All categories', _category, optionsOf(assetCategoryLabels),
+              (v) => setS(() => _refilter(() => _category = v))),
+          filterSelect<String>('Criticality', 'Any criticality', _crit,
+              const [Option('A', 'A'), Option('B', 'B'), Option('C', 'C')], (v) => setS(() => _refilter(() => _crit = v))),
+          filterSelect<String>('Status', 'All statuses', _status,
+              [const Option('down', 'Down (breakdown + under maintenance)'), ...optionsOf(assetStatusLabels)],
+              (v) => setS(() => _refilter(() => _status = v))),
+        ],
+      ),
+      HeaderButton('Print QR Labels',
+          primary: false,
+          onPressed: () => runAction(context,
+              () => Files.openInPortal('/dashboard/maintenance/assets/labels${_branch != null ? '?branch_id=$_branch' : ''}'))),
+      if (Mt.can('assets', 'import'))
+        HeaderButton('Import from Excel',
+            primary: false,
+            onPressed: () => Navigator.of(context)
+                .push(MaterialPageRoute(builder: (_) => const AssetImportScreen()))
+                .then((_) => _list.currentState?.reload())),
+      if (Mt.can('assets', 'create'))
+        HeaderButton('+ New Asset', onPressed: () async {
+          final created = await assetForm(context);
+          if (created != null && context.mounted) {
+            _list.currentState?.reload();
+            openScreen(context, AssetDetailScreen(id: asInt(created['id'])!));
+          }
+        }),
+    ]);
+    Future<void> open(Json a, VoidCallback reload) async {
+      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => AssetDetailScreen(id: asInt(a['id'])!)));
+      reload();
+    }
+
+    return ApiListView(
         key: _list,
         header: header,
         searchHint: 'Search by code, name, serial or location…',
@@ -111,36 +111,23 @@ class _AssetsListState extends State<AssetsList> {
         emptyText: _status != null || _category != null || _crit != null || _branch != null
             ? 'No assets match these filters.'
             : 'No assets yet. Add the machines, cranes, compressors and other plant equipment you maintain.',
-        itemBuilder: (ctx, a, reload) => RecordCard(
-          code: str(a['asset_code']),
-          title: str(a['name']),
-          subtitle: str(a['parent_asset_code']).isNotEmpty ? 'part of ${a['parent_asset_code']}' : null,
-          trailing: statusPill(assetStatusLabels, assetStatusHex, a['status']),
-          meta: [
-            ('Category', label(assetCategoryLabels, a['category'])),
-            ('Plant', txt(a['branch_name'])),
-            ('Location', txt(a['location_text'])),
-            ('Crit.', str(a['criticality'])),
-            ('Open WOs', (asInt(a['open_work_orders']) ?? 0) == 0 ? '—' : '${a['open_work_orders']}'),
-          ],
-          onTap: () async {
-            await Navigator.of(ctx).push(MaterialPageRoute(builder: (_) => AssetDetailScreen(id: asInt(a['id'])!)));
-            reload();
-          },
-        ),
-      ),
-      Mt.can('assets', 'create')
-          ? CreateFab(
-              label: 'New Asset',
-              onPressed: () async {
-                final created = await assetForm(context);
-                if (created != null && context.mounted) {
-                  _list.currentState?.reload();
-                  openScreen(context, AssetDetailScreen(id: asInt(created['id'])!));
-                }
-              })
-          : null,
-    );
+        // Portal table: Code, Name, Category, Plant, Location, Crit., Open WOs, Status.
+        columns: [
+          WebColumn<Json>('Code', cell: (a) => str(a['asset_code']), width: 120, link: true, sortKey: 'asset_code'),
+          WebColumn<Json>('Name',
+              cell: (a) => str(a['parent_asset_code']).isNotEmpty ? '${a['name']} · part of ${a['parent_asset_code']}' : str(a['name']),
+              minWidth: 200,
+              flex: 2),
+          WebColumn<Json>('Category', cell: (a) => label(assetCategoryLabels, a['category'])),
+          WebColumn<Json>('Plant', cell: (a) => str(a['branch_name'])),
+          WebColumn<Json>('Location', cell: (a) => str(a['location_text'])),
+          WebColumn<Json>('Crit.', cell: (a) => Pill(str(a['criticality']), critHex[a['criticality']] ?? kGrey), width: 80),
+          WebColumn<Json>('Open WOs',
+              cell: (a) => (asInt(a['open_work_orders']) ?? 0) == 0 ? '—' : '${a['open_work_orders']}', width: 100, numeric: true),
+          WebColumn<Json>('Status', cell: (a) => statusPill(assetStatusLabels, assetStatusHex, a['status']), width: 160),
+        ],
+        onRowTap: (a, reload) => open(a, reload),
+      );
   }
 }
 
@@ -154,7 +141,7 @@ Future<Json?> assetForm(BuildContext context, {Json? initial}) async {
   try {
     lk = await MtLookups.get();
   } catch (e) {
-    if (context.mounted) showSnack(context, ApiClient.describe(e), error: true);
+    if (context.mounted) await showMessage(context, 'Could not open the asset form', ApiClient.describe(e), danger: true);
     return null;
   }
   if (!context.mounted) return null;
@@ -408,9 +395,14 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
         actions.add(BarAction('Delete', () => _delete(a), danger: true));
       }
     }
+    final inHeader = actionsInHeader(context);
     return SubPage(
       title: a == null ? 'Asset' : '${a['asset_code']} — ${a['name']}',
-      bottom: actions.isEmpty ? null : ActionBar(actions),
+      actions: [
+        if (a != null) statusPill(assetStatusLabels, assetStatusHex, a['status']),
+        if (inHeader) ...headerActionsOf(actions),
+      ],
+      bottom: actions.isEmpty || inHeader ? null : ActionBar(actions),
       body: a == null ? (_error != null ? ErrorView(_error!, onRetry: _load) : const LoadingView()) : _body(a),
     );
   }
@@ -421,36 +413,18 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Container(
-          color: Colors.white,
-          height: 48,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            children: [
-              for (final (k, l) in _tabs)
-                Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: ChoiceChip(
-                    label: Text(l),
-                    selected: _tab == k,
-                    showCheckmark: false,
-                    selectedColor: Brand.primary,
-                    labelStyle: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: _tab == k ? Colors.white : Brand.body),
-                    onSelected: (_) => setState(() => _tab = k),
-                  ),
-                ),
-            ],
-          ),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 14),
+          child: UnderlineTabs.labels([for (final (_, l) in _tabs) l],
+              index: _tabs.indexWhere((t) => t.$1 == _tab).clamp(0, _tabs.length - 1),
+              onChanged: (i) => setState(() => _tab = _tabs[i].$1)),
         ),
-        const Divider(height: 1),
         Expanded(
           child: RefreshIndicator(
             onRefresh: _load,
             child: ListView(
               padding: const EdgeInsets.only(bottom: 24),
               children: [
-                MtHeader('${a['asset_code']} — ${a['name']}', caps: 'Maintenance Asset', actions: [statusPill(assetStatusLabels, assetStatusHex, a['status'])]),
                 if (isDown)
                   NoteBanner(
                     '${a['down_since'] != null ? 'Down since ${fmtDateTime(a['down_since'])}. ' : ''}'
@@ -695,7 +669,7 @@ class _BomSectionState extends State<BomSection> {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
                 Expanded(child: Text('${draft[i].code} ${draft[i].name}', style: const TextStyle(fontWeight: FontWeight.w600))),
-                TextButton(onPressed: () => setS(() => draft.removeAt(i)), child: const Text('Remove', style: TextStyle(color: kRed))),
+                WebButton('Remove', small: true, kind: WebButtonKind.danger, onPressed: () => setS(() => draft.removeAt(i))),
               ]),
               AppTextField(
                   label: 'Qty / Replacement${draft[i].uom.isNotEmpty ? ' (${draft[i].uom})' : ''}',
@@ -753,7 +727,7 @@ class _BomSectionState extends State<BomSection> {
         const SizedBox(height: 4),
         Align(
           alignment: Alignment.centerLeft,
-          child: smallBtn('Spares stock', () => openScreen(context, const SubPage(title: 'Spares', body: SparesList()))),
+          child: smallBtn('Spares stock', () => openScreen(context, const SubPage(title: 'Spares', body: MtSubBody(child: SparesList())))),
         ),
         if (_error != null) ErrorBanner(_error!),
         if (lines == null && _error == null) mutedText('Loading…'),
@@ -1015,9 +989,7 @@ class _AssetImportScreenState extends State<AssetImportScreen> {
     final rows = asList(r?['rows']);
     final bad = rows.where((x) => asList(x['errors']).isNotEmpty || (x['errors'] is List && (x['errors'] as List).isNotEmpty)).toList();
     final canImport = _file != null && r != null && asInt(r['error_rows']) == 0 && (asInt(r['total_rows']) ?? 0) > 0 && _busy.isEmpty;
-    return SubPage(
-      title: 'Import assets from Excel',
-      bottom: ActionBar([
+    final importActions = [
         BarAction(
           _busy == 'import' ? 'Importing…' : r != null && asInt(r['error_rows']) == 0 ? 'Import ${r['total_rows']} asset(s)' : 'Import',
           canImport
@@ -1037,13 +1009,22 @@ class _AssetImportScreenState extends State<AssetImportScreen> {
                   final res = await _send(true);
                   setState(() => _result = res);
                 })),
-      ]),
+    ];
+    final inHeader = actionsInHeader(context);
+    return SubPage(
+      title: 'Import assets from Excel',
+      actions: inHeader ? headerActionsOf(importActions) : const [],
+      bottom: inHeader ? null : ActionBar(importActions),
       body: ListView(
         padding: const EdgeInsets.only(bottom: 24),
         children: [
-          const MtHeader('Import assets from Excel',
-              subtitle: 'Load your existing machine list in one go. Validate first — nothing is saved until every row is correct, and then all rows are saved together.'),
-          if (_error != null) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 12), child: ErrorBanner(_error!)),
+          const Padding(
+            padding: EdgeInsets.only(bottom: 14),
+            child: Text(
+                'Load your existing machine list in one go. Validate first — nothing is saved until every row is correct, and then all rows are saved together.',
+                style: TextStyle(fontSize: 13.5, height: 1.4, color: Brand.secondary)),
+          ),
+          if (_error != null) Padding(padding: const EdgeInsets.only(bottom: 12), child: ErrorBanner(_error!)),
           if (_done != null) NoteBanner(_done!, color: kGreen),
           DetailSection('Template & File', children: [
             const Text('1. Download the template — one machine per row; the Instructions sheet lists the allowed categories, criticality and your plant names.'),

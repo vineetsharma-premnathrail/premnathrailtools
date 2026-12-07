@@ -11,10 +11,12 @@ import '../../ui/perms.dart';
 import '../../ui/widgets.dart';
 import 'org_common.dart';
 import 'permission_tree.dart';
+import 'role_member_access.dart' show sodGuard;
 
 /// One user - copy of frontend/src/app/dashboard/users/[id]/page.tsx: User
-/// Details, Assignments, Roles & Permissions, Data Access, Permission History,
-/// Login History, User Activity, User Documents.
+/// Details (with the admin-only HR employee link), Roles & Permissions, Data
+/// Access (incl. plants for "Multiple plants"), Permission History, Login
+/// History, User Activity, User Documents. (Assignments tab removed 008df5e9.)
 class UserDetailScreen extends StatefulWidget {
   const UserDetailScreen({super.key, required this.userId, this.name = 'User'});
   final int userId;
@@ -26,7 +28,6 @@ class UserDetailScreen extends StatefulWidget {
 
 const _tabs = [
   'User Details',
-  'Assignments',
   'Roles & Permissions',
   'Data Access',
   'Permission History',
@@ -38,8 +39,6 @@ const _tabs = [
 bool _seeTab(String t) {
   bool f(String tab, String feature) => Perm.canFeature('organization', tab, feature, 'view');
   switch (t) {
-    case 'Assignments':
-      return f('users', 'assignments');
     case 'Roles & Permissions':
       return orgCan('roles', 'view');
     case 'Data Access':
@@ -102,24 +101,16 @@ class _UserDetailScreenState extends State<UserDetailScreen> {
         child: ListView(
           padding: const EdgeInsets.only(bottom: 40),
           children: [
+            // The page title already shows the name: status pill + email line only.
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Wrap(
+                spacing: 10,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  const Caps('Organization › Users'),
-                  const SizedBox(height: 4),
-                  Wrap(
-                    spacing: 10,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Text(str(u['name']),
-                          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: Brand.heading)),
-                      StatusBadge(active ? 'Active' : 'Inactive',
-                          color: active ? const Color(0xFF047857) : const Color(0xFF64748B)),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
+                  StatusBadge(active ? 'Active' : 'Inactive',
+                      color: active ? const Color(0xFF047857) : const Color(0xFF64748B)),
                   Text(
                       [u['email'], u['designation'], u['department']]
                           .where((x) => x != null && str(x).isNotEmpty)
@@ -129,17 +120,10 @@ class _UserDetailScreenState extends State<UserDetailScreen> {
                 ],
               ),
             ),
-            SizedBox(
-              height: 46,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                children: [
-                  for (final t in tabs) CountChip(t, null, selected: t == _tab, onTap: () => setState(() => _tab = t)),
-                ],
-              ),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: UnderlineTabs.labels(tabs, index: tabs.indexOf(_tab).clamp(0, tabs.length - 1), onChanged: (i) => setState(() => _tab = tabs[i])),
             ),
-            const SizedBox(height: 8),
             KeyedSubtree(key: ValueKey('$_tab-$_gen'), child: _tabBody(u)),
           ],
         ),
@@ -151,8 +135,6 @@ class _UserDetailScreenState extends State<UserDetailScreen> {
   Widget _tabBody(Json u) {
     final id = widget.userId;
     switch (_tab) {
-      case 'Assignments':
-        return _AssignmentsTab(user: u);
       case 'Roles & Permissions':
         return _RolesPermissionsTab(user: u, onRefresh: _load);
       case 'Data Access':
@@ -198,7 +180,7 @@ class _LoadState<T> extends State<_Load<T>> {
           if (s.connectionState != ConnectionState.done) return const LoadingView();
           if (s.hasError) {
             return Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
+                padding: EdgeInsets.zero,
                 child: ErrorView(s.error!, onRetry: _reload));
           }
           return widget.builder(ctx, s.data as T, _reload);
@@ -265,57 +247,6 @@ Widget _primary(String label, VoidCallback? onPressed) => Align(
 
 String _cap(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
 
-// ── Approves in (read-only) ──────────────────────────────────────────────────
-
-const _kind = {
-  'approver': ('Approver', Color(0xFFC2410C)),
-  'also': ('May also decide', Color(0xFF1E40AF)),
-  'escalation': ('Escalation', Color(0xFF92400E)),
-};
-
-class _ApprovesInList extends StatelessWidget {
-  const _ApprovesInList({required this.rows, required this.empty});
-  final List<Json> rows;
-  final String empty;
-
-  @override
-  Widget build(BuildContext context) {
-    if (rows.isEmpty) return _Hint(empty);
-    return Column(children: [
-      for (final r in rows)
-        Opacity(
-          opacity: r['workflow_active'] == false ? 0.6 : 1,
-          child: Container(
-            width: double.infinity,
-            margin: const EdgeInsets.only(bottom: 6),
-            padding: const EdgeInsets.all(10),
-            decoration:
-                BoxDecoration(borderRadius: BorderRadius.circular(10), border: Border.all(color: Brand.border)),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Row(children: [
-                Expanded(
-                  child: Text('${str(r['module_label'])} › ${str(r['document'])}',
-                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Brand.heading)),
-                ),
-                StatusBadge(_kind[r['kind']]?.$1 ?? str(r['kind']), color: _kind[r['kind']]?.$2),
-              ]),
-              Text(
-                  'Stage ${str(r['stage_sequence'])} “${str(r['stage_name'])}”'
-                  '${r['workflow_active'] == false ? ' · approval switched off' : ''}',
-                  style: const TextStyle(fontSize: 12, color: Brand.muted)),
-              const SizedBox(height: 2),
-              Text('${str(r['how'])} · Applies to: ${str(r['applies_when'])}',
-                  style: const TextStyle(fontSize: 12, color: Brand.body)),
-              if (r['sole'] == true && r['kind'] == 'approver')
-                const Text('Only approver of this stage — nobody else can approve it.',
-                    style: TextStyle(fontSize: 11.5, color: Color(0xFFB91C1C))),
-            ]),
-          ),
-        ),
-    ]);
-  }
-}
-
 // ── User Details ────────────────────────────────────────────────────────────
 
 class _DetailsTab extends StatefulWidget {
@@ -328,8 +259,9 @@ class _DetailsTab extends StatefulWidget {
 }
 
 class _DetailsTabState extends State<_DetailsTab> {
+  // Approval stages this person takes part in - only for the deactivate
+  // warning and the "waiting" pill (the Approves in list left this page, 008df5e9).
   Json? _approvesIn;
-  String? _approvesErr;
   bool _toggling = false;
 
   Json get u => widget.user;
@@ -339,11 +271,7 @@ class _DetailsTabState extends State<_DetailsTab> {
     super.initState();
     Api.get('/organization/workflows/-/approves-in/user/${u['id']}').then((r) {
       if (mounted) setState(() => _approvesIn = jsonMap(r));
-    }).catchError((Object e) {
-      if (mounted) {
-        setState(() => _approvesErr = 'Could not load the approvals this person takes part in: ${ApiClient.describe(e)}');
-      }
-    });
+    }).catchError((Object _) {});
   }
 
   String get _deactivateWarning {
@@ -412,208 +340,16 @@ class _DetailsTabState extends State<_DetailsTab> {
         FieldRow('Date of joining', u['date_of_joining'] == null ? null : fmtDate(u['date_of_joining'])),
         FieldRow('Phone', u['phone']),
       ]),
-      DetailSection('Approves in', children: [
-        const _Hint(
-            'Read-only — the approval stages this person can decide, from Organization › Approval Workflows (the only place approvals are set up).'),
-        if (_approvesErr != null)
-          _Hint(_approvesErr!, color: const Color(0xFFB91C1C))
-        else if (_approvesIn == null)
-          const _Hint('Loading…')
-        else
-          _ApprovesInList(rows: jsonList(_approvesIn!['stages']), empty: 'Not an approver in any workflow.'),
-      ]),
+      // Only a portal admin links an account to its HR employee record (owner, 2026-12-05).
+      if (Perm.user['role'] == 'admin') _HrRecordLinkPanel(user: u),
     ]);
-  }
-}
-
-// ── Assignments ─────────────────────────────────────────────────────────────
-
-class _AssignmentsTab extends StatefulWidget {
-  const _AssignmentsTab({required this.user});
-  final Json user;
-
-  @override
-  State<_AssignmentsTab> createState() => _AssignmentsTabState();
-}
-
-class _AssignmentsTabState extends State<_AssignmentsTab> {
-  List<Json>? _rows;
-  List<Json> _branches = [];
-  List<Json> _departments = [];
-  Object? _error;
-
-  int get _uid => asInt(widget.user['id'])!;
-  bool get _canEdit =>
-      Perm.canFeature('organization', 'users', 'assignments', 'edit') ||
-      Perm.canFeature('organization', 'branches', 'user_assignments', 'edit');
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    try {
-      final res = await Future.wait([
-        Api.list('/users/$_uid/assignments'),
-        Api.list('/organization/branches'),
-        Api.list('/organization/departments'),
-      ]);
-      if (!mounted) return;
-      setState(() {
-        _rows = res[0].rows;
-        _branches = res[1].rows;
-        _departments = res[2].rows;
-        _error = null;
-      });
-    } catch (e) {
-      if (mounted) setState(() => _error = e);
-    }
-  }
-
-  String _branchName(Object? id) =>
-      str(_branches.firstWhere((b) => b['id'] == id, orElse: () => {'name': 'Branch #$id'})['name']);
-
-  Future<void> _edit(Json? a) async {
-    int? branchId = asInt(a?['branch_id']);
-    int? deptId = asInt(a?['department_id']);
-    final empId = TextEditingController(text: str(a?['employee_id']));
-    final designation = TextEditingController(text: str(a?['designation']));
-    final role = TextEditingController(text: str(a?['role']));
-    String? access = str(a?['access_level']).isEmpty ? null : str(a?['access_level']);
-    DateTime? from = parseDate(a?['effective_from']);
-    DateTime? to = parseDate(a?['effective_to']);
-    String status = str(a?['status']).isEmpty ? 'active' : str(a?['status']);
-    bool primary = a?['is_primary_branch'] == true;
-    final name = str(widget.user['name']);
-    final saved = await showFormSheet(context,
-        title: a == null ? 'Add Assignment' : 'Edit Assignment',
-        saveLabel: a == null ? 'Save Assignment' : 'Save Changes', builder: (ctx, setS) {
-      final depts = branchId == null ? _departments : _departments.where((d) => d['branch_id'] == branchId).toList();
-      return [
-        _Hint(a == null ? 'Post $name to a branch' : '$name at ${_branchName(a['branch_id'])}'),
-        const Caps('Branch & post'),
-        AppSelect<int>(
-          label: 'Branch',
-          required: true,
-          enabled: a == null,
-          value: branchId,
-          options: [for (final b in _branches) Option(asInt(b['id'])!, str(b['name']))],
-          onChanged: (o) => setS(() => branchId = o?.value),
-        ),
-        if (a != null)
-          const _Hint('Branch is locked while editing — remove and re-add to move someone to a different branch.'),
-        AppTextField(label: 'Employee ID', controller: empId),
-        AppSelect<int>(
-          label: 'Department',
-          value: deptId,
-          options: [for (final d in depts) Option(asInt(d['id'])!, str(d['name']))],
-          onChanged: (o) => setS(() => deptId = o?.value),
-        ),
-        AppTextField(label: 'Designation', controller: designation),
-        AppTextField(label: 'Role', controller: role),
-        AppSelect<String>(
-          label: 'Access Level',
-          value: access,
-          options: const [Option('view', 'View'), Option('edit', 'Edit'), Option('admin', 'Admin')],
-          onChanged: (o) => setS(() => access = o?.value),
-        ),
-        const Caps('Validity & status'),
-        DateField(label: 'Effective From', value: from, onChanged: (d) => setS(() => from = d)),
-        DateField(label: 'Effective To', value: to, onChanged: (d) => setS(() => to = d)),
-        AppSelect<String>(
-          label: 'Status',
-          required: true,
-          value: status,
-          options: const [Option('active', 'Active'), Option('inactive', 'Inactive')],
-          onChanged: (o) => setS(() => status = o?.value ?? 'active'),
-        ),
-        CheckField(label: 'Primary Branch', value: primary, onChanged: (v) => setS(() => primary = v)),
-        const _Hint("Tick for the person's main branch (one per person). Leave Effective To blank if open-ended."),
-      ];
-    }, onSave: () async {
-      if (branchId == null) throw 'Branch is required';
-      final payload = {
-        'branch_id': branchId,
-        'employee_id': empId.text.trim(),
-        'department_id': deptId,
-        'designation': designation.text.trim(),
-        'role': role.text.trim(),
-        'access_level': access ?? '',
-        'is_primary_branch': primary,
-        'effective_from': from == null ? null : apiDate(from!),
-        'effective_to': to == null ? null : apiDate(to!),
-        'status': status,
-        'user_id': _uid,
-      };
-      if (a != null) {
-        await Api.patch('/organization/branches/${a['branch_id']}/user-assignments/${a['id']}', data: payload);
-      } else {
-        await Api.post('/organization/branches/$branchId/user-assignments', data: payload);
-      }
-    });
-    if (saved) _load();
-  }
-
-  Future<void> _remove(Json a) async {
-    final ok = await confirmDialog(context,
-        title: 'Remove this assignment?',
-        message: 'Remove this branch assignment for "${str(widget.user['name'])}"? This cannot be undone.',
-        confirmLabel: 'Remove',
-        danger: true);
-    if (!ok || !mounted) return;
-    if (await runAction(context,
-        () => Api.delete('/organization/branches/${a['branch_id']}/user-assignments/${a['id']}'),
-        success: 'Assignment removed.')) {
-      _load();
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final rows = _rows;
-    return DetailSection('Assignments',
-        action: _canEdit
-            ? TextButton.icon(
-                onPressed: () => _edit(null), icon: const Icon(Icons.add_rounded, size: 18), label: const Text('Add Assignment'))
-            : null,
-        children: [
-          if (rows == null)
-            _error != null ? ErrorView(_error!, onRetry: _load) : const LoadingView()
-          else if (rows.isEmpty)
-            _Hint('No branch assignments yet${_canEdit ? ' — use + Add Assignment to post this person to a branch.' : '.'}')
-          else
-            for (final a in rows)
-              _Item(
-                title: _branchName(a['branch_id']),
-                sub: str(a['role']),
-                tags: [
-                  if (a['is_primary_branch'] == true)
-                    const StatusBadge('Primary branch', color: Color(0xFF047857)),
-                  if (str(a['status']).isNotEmpty && a['status'] != 'active')
-                    const StatusBadge('Inactive', color: Color(0xFF64748B)),
-                ],
-                body: [
-                  str(a['designation']),
-                  str(a['department_name']),
-                  if (str(a['access_level']).isNotEmpty) '${_cap(str(a['access_level']))} access',
-                  if (str(a['employee_id']).isNotEmpty) 'Emp. ID ${a['employee_id']}',
-                  if (a['effective_from'] != null)
-                    'From ${fmtDate(a['effective_from'])}${a['effective_to'] != null ? ' to ${fmtDate(a['effective_to'])}' : ''}',
-                ].where((s) => s.isNotEmpty).join(' · '),
-                actions: _canEdit
-                    ? [_linkBtn('Edit', () => _edit(a)), _linkBtn('Remove', () => _remove(a), danger: true)]
-                    : const [],
-              ),
-        ]);
   }
 }
 
 // ── Roles & Permissions ─────────────────────────────────────────────────────
 
 const _approvalFlags = <(String, String, String)>[
-  ('is_director', 'Director', 'Director stages (e.g. large sales orders) and project management'),
+  ('is_director', 'Senior manager', 'Senior manager stages (e.g. large sales orders) and project management'),
   ('is_department_head', 'Department Head',
       'Flag-based stages and Sales Head fallback. "Department head" stages use the heads set in Organization › Department'),
   ('is_plant_head', 'Plant Head',
@@ -664,83 +400,7 @@ String _permissionWords(Json? registry, String id) {
 /// Segregation of Duties check before saving roles / extras (portal
 /// useSodGuard). Returns the mitigation reason (may be null); throws a
 /// readable message when the user cancels.
-Future<String?> _sodGuard(BuildContext context, int userId, Json planned) async {
-  final preview = jsonMap(await Api.post('/organization/grc/sod/preview', data: {'user_id': userId, ...planned}));
-  final conflicts = jsonList(preview['new_conflicts']);
-  if (conflicts.isEmpty) return null;
-  if (!context.mounted) throw 'Not saved.';
-  final high = conflicts.any((c) => c['risk'] == 'high');
-  final ctrl = TextEditingController();
-  String? err;
-  final reason = await showDialog<String>(
-    context: context,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setS) => AlertDialog(
-        title: Text(high ? 'Segregation of Duties conflict — mitigation needed' : 'Segregation of Duties warning'),
-        content: SingleChildScrollView(
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(high
-                ? 'Enter the mitigating control (who reviews their work, until when) to assign it anyway.'
-                : 'You can save anyway; a reason is recorded if you give one.'),
-            const SizedBox(height: 10),
-            const Caps('What clashes'),
-            for (final c in conflicts)
-              Container(
-                margin: const EdgeInsets.only(top: 6),
-                padding: const EdgeInsets.all(8),
-                decoration:
-                    BoxDecoration(borderRadius: BorderRadius.circular(8), border: Border.all(color: Brand.border)),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Wrap(spacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                    Text('${str(c['rule_id'])} ${str(c['title'])}',
-                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-                    StatusBadge('${_cap(str(c['risk']))} risk',
-                        color: c['risk'] == 'high' ? const Color(0xFFDC2626) : const Color(0xFFF59E0B)),
-                  ]),
-                  Text(str(c['why']), style: const TextStyle(fontSize: 12.5)),
-                ]),
-              ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: ctrl,
-              maxLines: 3,
-              decoration: InputDecoration(
-                labelText: high ? 'Who checks this person’s work, and until when? *' : 'Why is this needed?',
-                hintText: high ? 'e.g. Finance manager reviews every JV this user posts, until 31-03-2027' : 'Optional reason…',
-                errorText: err,
-                border: const OutlineInputBorder(),
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-                high
-                    ? 'Recorded as the mitigation for this conflict (Organization › Access Risk › Mitigations).'
-                    : 'Recorded with the assignment.',
-                style: const TextStyle(fontSize: 11.5, color: Brand.muted)),
-          ]),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Brand.danger, minimumSize: const Size(88, 40)),
-            onPressed: () {
-              if (high && ctrl.text.trim().isEmpty) {
-                setS(() => err = 'Enter the mitigating control - a high-risk conflict needs one.');
-                return;
-              }
-              Navigator.pop(ctx, ctrl.text.trim());
-            },
-            child: const Text('Assign anyway'),
-          ),
-        ],
-      ),
-    ),
-  );
-  if (reason == null) {
-    throw 'Not saved — the Segregation of Duties conflict was not accepted. Remove the conflicting role or give a mitigation reason.';
-  }
-  return reason.isEmpty ? null : reason;
-}
+Future<String?> _sodGuard(BuildContext context, int userId, Json planned) => sodGuard(context, userId, planned);
 
 class _RolesPermissionsTab extends StatefulWidget {
   const _RolesPermissionsTab({required this.user, required this.onRefresh});
@@ -812,7 +472,7 @@ class _RolesPermissionsTabState extends State<_RolesPermissionsTab> {
       if (mounted) showSnack(context, ok);
       await widget.onRefresh();
     } catch (e) {
-      if (mounted) showSnack(context, e is String ? e : 'Could not save $what: ${ApiClient.describe(e)}', error: true);
+      if (mounted) showMessage(context, 'Not saved', e is String ? e : 'Could not save $what: ${ApiClient.describe(e)}', danger: true);
     } finally {
       if (mounted) setState(() => _saving = '');
     }
@@ -870,7 +530,7 @@ class _RolesPermissionsTabState extends State<_RolesPermissionsTab> {
         for (final r in shown)
           Opacity(
             opacity: r['is_active'] == true ? 1 : 0.55,
-            child: CheckboxListTile(
+            child: OrgCheckTile(
               dense: true,
               contentPadding: EdgeInsets.zero,
               controlAffinity: ListTileControlAffinity.leading,
@@ -911,12 +571,12 @@ class _RolesPermissionsTabState extends State<_RolesPermissionsTab> {
           contentPadding: EdgeInsets.zero,
           leading: Icon(u['is_partner'] == true ? Icons.check_circle_rounded : Icons.remove_circle_outline,
               color: u['is_partner'] == true ? const Color(0xFFB45309) : Brand.muted),
-          title: Text(u['is_partner'] == true ? 'Partner' : 'Not a Partner',
+          title: Text(u['is_partner'] == true ? 'Director' : 'Not a Director',
               style: const TextStyle(fontWeight: FontWeight.w600)),
-          subtitle: const Text('Change in Organization › Info › Partners'),
+          subtitle: const Text('Change in Organization › Info › Directors'),
         ),
         for (final (k, label, hint) in _approvalFlags)
-          CheckboxListTile(
+          OrgCheckTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
             controlAffinity: ListTileControlAffinity.leading,
@@ -1138,6 +798,103 @@ class _DenialsSection extends StatelessWidget {
   }
 }
 
+// ── HR employee record (admin only, portal HrRecordLinkPanel, 6f88f189) ─────────
+
+String _recordLabel(Json r) =>
+    '${str(r['full_name']).isEmpty ? 'Unnamed record' : str(r['full_name'])}${str(r['employee_code']).isEmpty ? '' : ' · ID ${r['employee_code']}'}';
+
+/// The HR employee record this account belongs to. Only a portal admin links
+/// one; linking gives no role. From then on the record's machine punches,
+/// leave and My HR belong to this account.
+class _HrRecordLinkPanel extends StatefulWidget {
+  const _HrRecordLinkPanel({required this.user});
+  final Json user;
+
+  @override
+  State<_HrRecordLinkPanel> createState() => _HrRecordLinkPanelState();
+}
+
+class _HrRecordLinkPanelState extends State<_HrRecordLinkPanel> {
+  Json? _linked;
+  bool _loaded = false;
+  String? _loadError;
+
+  Json get u => widget.user;
+
+  @override
+  void initState() {
+    super.initState();
+    Api.get('/hr/employees/by-account/${u['id']}/record').then((r) {
+      if (mounted) setState(() { _linked = r is Map ? jsonMap(r) : null; _loaded = true; });
+    }).catchError((Object e) {
+      if (mounted) setState(() => _loadError = 'Could not load the linked HR record: ${ApiClient.describe(e)}');
+    });
+  }
+
+  Future<void> _link() async {
+    List<Json>? records;
+    Json? picked;
+    final email = str(u['email']).toLowerCase();
+    final ok = await showFormSheet(
+      context,
+      title: 'Link HR employee',
+      saveLabel: 'Link',
+      builder: (ctx, setS) => [
+        _Hint('${u['name']} · ${u['email']}'),
+        AppSelect<int>(
+          label: 'Employee record',
+          required: true,
+          value: asInt(picked?['id']),
+          valueLabel: picked == null ? null : _recordLabel(picked!),
+          loadOptions: (q) async {
+            records ??= (await Api.list('/hr/employees/linkable-records')).rows;
+            final s = q.trim().toLowerCase();
+            return [
+              for (final r in records!)
+                if (s.isEmpty || _recordLabel(r).toLowerCase().contains(s) || str(r['work_email']).toLowerCase().contains(s))
+                  Option(asInt(r['id']) ?? 0, _recordLabel(r),
+                      subtitle: str(r['work_email']).isEmpty
+                          ? null
+                          : '${r['work_email']}${str(r['work_email']).toLowerCase() == email ? ' (same email)' : ''}'),
+            ];
+          },
+          onChanged: (o) => setS(() => picked = o == null ? null : records?.firstWhere((r) => asInt(r['id']) == o.value)),
+        ),
+        const _Hint('Only HR records with no portal account are listed. If the person is missing, HR adds the record in '
+            'HR › Employees › Add Employee.'),
+        _Hint("After linking, machine punches with this record's Employee ID, leave and My HR belong to ${u['name']}. "
+            'Linking gives no role; roles stay under Roles & Permissions.'),
+      ],
+      onSave: () async {
+        if (picked == null) throw 'Pick the HR employee record that belongs to this person.';
+        await Api.post('/hr/employees/workers/${picked!['id']}/account', data: {'user_id': u['id']});
+      },
+    );
+    if (ok && mounted) {
+      setState(() => _linked = picked);
+      showSnack(context, '${_recordLabel(picked!)} is now linked to ${u['name']}.');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final active = u['is_active'] == true;
+    return DetailSection('HR employee record', children: [
+      if (_loadError != null)
+        _Hint(_loadError!, color: const Color(0xFFB91C1C))
+      else if (!_loaded)
+        const _Hint('Loading…')
+      else if (_linked != null)
+        FieldRow('Linked record', _recordLabel(_linked!))
+      else ...[
+        const _Hint('Not linked — this account has no attendance, leave or My HR yet.'),
+        PillButton('Link HR employee', icon: Icons.link_rounded, onPressed: active ? _link : null),
+        if (!active) const _Hint('Activate the user first.'),
+      ],
+    ]);
+  }
+}
+
 // ── Data Access ─────────────────────────────────────────────────────────────
 
 const _scopeOptions = [
@@ -1180,12 +937,37 @@ class _DataAccessTabState extends State<_DataAccessTab> {
     };
   }
 
+  // Plants a "Multiple plants" scope covers, besides the person's own branch
+  // (always included) - portal 008df5e9.
+  int? _homeBranch;
+  Set<int>? _plants;
+  List<Json> _branches = [];
+  String? _plantsError;
+
+  void _setPlants(Object? p) {
+    final m = jsonMap(p);
+    _homeBranch = asInt(m['home_branch_id']);
+    _plants = {for (final x in jsonList(m['plant_ids'])) ?asInt(x)};
+  }
+
   Future<void> _load() async {
     try {
       final p = await Api.list('/users/${widget.userId}/data-scopes');
       if (mounted) setState(() => _set(p.rows));
     } catch (e) {
       if (mounted) setState(() => _error = e);
+    }
+    try {
+      final r = await Future.wait([Api.get('/users/${widget.userId}/data-plants'), Api.list('/organization/branches')]);
+      final b = (r[1] as ApiPage).rows..sort((a, c) => str(a['name']).toLowerCase().compareTo(str(c['name']).toLowerCase()));
+      if (mounted) {
+        setState(() {
+          _setPlants(r[0]);
+          _branches = b;
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => _plantsError = 'Could not load the plants for "Multiple plants": ${ApiClient.describe(e)}');
     }
   }
 
@@ -1195,9 +977,15 @@ class _DataAccessTabState extends State<_DataAccessTab> {
       final out = await Api.put('/users/${widget.userId}/data-scopes', data: {'overrides': _draft});
       if (!mounted) return;
       setState(() => _set(ApiPage.from(out).rows));
+      if (_plants != null) {
+        final p = await Api.put('/users/${widget.userId}/data-plants', data: {'plant_ids': _plants!.toList()});
+        if (!mounted) return;
+        setState(() => _setPlants(p));
+      }
+      if (!mounted) return;
       showSnack(context, 'Data access saved. It applies on the user’s next page load.');
     } catch (e) {
-      if (mounted) showSnack(context, 'Could not save data access: ${ApiClient.describe(e)}', error: true);
+      if (mounted) showMessage(context, 'Data access not saved', 'Could not save data access: ${ApiClient.describe(e)}', danger: true);
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -1237,6 +1025,36 @@ class _DataAccessTabState extends State<_DataAccessTab> {
               ),
             ]),
           ),
+        const Divider(height: 24),
+        const Text('Plants for “Multiple plants”',
+            style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: Brand.heading)),
+        const SizedBox(height: 4),
+        const _Hint('A module set to “Multiple plants” (here or by a role) shows this person the records of their own branch '
+            'plus the plants ticked here. “Plant / branch” shows only their own branch.'),
+        if (_plantsError != null)
+          _Hint(_plantsError!, color: const Color(0xFFB91C1C))
+        else if (_plants == null)
+          const _Hint('Loading…')
+        else if (_branches.isEmpty)
+          const _Hint('No branches yet — add them in Organization › Branches.')
+        else
+          for (final b in _branches)
+            Builder(builder: (_) {
+              final id = asInt(b['id']) ?? 0;
+              final home = id == _homeBranch;
+              return OrgCheckTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                value: home || _plants!.contains(id),
+                title: Text(str(b['name']), style: const TextStyle(fontSize: 13.5)),
+                subtitle: home ? const Text('Own branch — always included', style: TextStyle(fontSize: 11.5)) : null,
+                onChanged: !_canEdit || home
+                    ? null
+                    : (v) => setState(() => v == true ? _plants!.add(id) : _plants!.remove(id)),
+              );
+            }),
+        const SizedBox(height: 8),
         if (_canEdit) _primary(_saving ? 'Saving…' : 'Save data access', _saving ? null : _save),
       ],
     ]);
@@ -1316,7 +1134,7 @@ class _LoginHistoryTab extends StatelessWidget {
                         reload();
                       } catch (e) {
                         if (ctx.mounted) {
-                          showSnack(ctx, 'Could not sign the user out: ${ApiClient.describe(e)}', error: true);
+                          showMessage(ctx, 'Sign-out failed', 'Could not sign the user out: ${ApiClient.describe(e)}', danger: true);
                         }
                       }
                     },
@@ -1394,7 +1212,7 @@ class _DocumentsTabState extends State<_DocumentsTab> {
                       });
                     }
                   } catch (e) {
-                    if (ctx.mounted) showSnack(ctx, 'Could not pick the file. ${ApiClient.describe(e)}', error: true);
+                    if (ctx.mounted) showMessage(ctx, 'File not picked', 'Could not pick the file. ${ApiClient.describe(e)}', danger: true);
                   }
                 },
               ),
@@ -1486,7 +1304,7 @@ class _DocumentsTabState extends State<_DocumentsTab> {
                               try {
                                 await Files.openUrl(str(d['sharepoint_url']));
                               } catch (e) {
-                                if (context.mounted) showSnack(context, ApiClient.describe(e), error: true);
+                                if (context.mounted) showMessage(context, 'File not opened', ApiClient.describe(e), danger: true);
                               }
                             }),
                           if (_canDelete) _linkBtn('Delete', () => _delete(d, reload), danger: true),

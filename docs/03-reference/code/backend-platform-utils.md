@@ -1,6 +1,6 @@
 # Code reference (backend): platform-utils
 
-> **GENERATED FILE. Do not edit by hand.** Source: Python source parsed with `ast` (no code is executed). Generated on 2026-11-28 from commit ff742397 plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: Python source parsed with `ast` (no code is executed). Generated on 2026-12-07 from commit 3cdd5ead plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
 Public classes and functions with the first line of their docstring. Private names (leading `_`) are counted, not listed.
@@ -57,6 +57,15 @@ In-app notification side effects for ERP events (sync SQLAlchemy Session).
 - `broadcast_notification(db: Session, title: str, message: str, notification_type: str, entity_type: str \| Non…`: Notify every user with access to `app_name` (except the actor), on the
 - `notify_user(db: Session, user_id: int, title: str, message: str, notification_type: str, entity_type: str \| …`: Direct notification to one person. Channels come from the type's
 - _7 private name(s) not listed_
+
+### `app/utils/pdf_signature.py`
+
+Signature and stamp images: clean an uploaded image, compose the sign-off block, and stamp it on a PDF (owner, 2026-12-01 / 12-02).
+
+- `clean_signature(raw: bytes, filename: str='', what: str='signature')`: (png bytes, width px, height px). 422 with the reason when the file isn't a usable image. `what` na…
+- `compose_signoff(stamp_png: bytes \| None, signature_png: bytes \| None)`: The company stamp and the Director's signature as ONE picture (png, width px, height px): the stamp…
+- `stamp_pdf(pdf: bytes, image_png: bytes, *, pages: str='last', x_mm: float=140, y_mm: float=30, width_mm: floa…`: The PDF with the image drawn on `pages` ("first" / "last" / "all"); its bottom-left corner at
+- _1 private name(s) not listed_
 
 ### `app/utils/sharepoint.py`
 

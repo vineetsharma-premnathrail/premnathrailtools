@@ -77,7 +77,7 @@ class _PermitsSectionState extends State<PermitsSection> {
       await _load();
       widget.onChanged();
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) showMessage(context, 'Action failed', ApiClient.describe(e), danger: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }

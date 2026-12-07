@@ -94,7 +94,11 @@ class _TestsTabState extends State<TestsTab> {
       if (Elec.sees('panels')) panels = rowsOf(await Api.get('/electrical/jobs/$jobId/panels'));
       if (Elec.sees('cables')) cables = rowsOf(await Api.get('/electrical/jobs/$jobId/cables'));
     } catch (e) {
-      if (mounted) showSnack(context, "Couldn't load this job's panels / cables for the pickers — you can still record the test without them. ${ApiClient.describe(e)}", error: true);
+      if (mounted) {
+        showMessage(context, "Couldn't load the panels and cables",
+            "The panel and cable pickers are empty - you can still record the test without them. ${ApiClient.describe(e)}",
+            danger: true);
+      }
     }
     if (!mounted) return;
 
@@ -164,25 +168,18 @@ class _TestsTabState extends State<TestsTab> {
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(mode == 'edit' ? 'Result' : 'Result *', style: const TextStyle(fontSize: 12, color: Brand.muted)),
-              const SizedBox(height: 6),
-              if (mode == 'edit')
-                pill(result, testResultLabels, testResultHex)
-              else
-                Row(children: [
-                  for (final r in ['pass', 'fail'])
-                    Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: ChoiceChip(
-                        label: Text(testResultLabels[r]!),
-                        selected: result == r,
-                        selectedColor: testResultHex[r]!.withValues(alpha: 0.15),
-                        labelStyle: TextStyle(
-                            fontWeight: FontWeight.w600, color: result == r ? testResultHex[r] : Brand.body),
-                        onSelected: (_) => setS(() => result = r),
-                      ),
-                    ),
-                ]),
+              if (mode == 'edit') ...[
+                const FieldLabel('Result'),
+                pill(result, testResultLabels, testResultHex),
+              ] else
+                ChoicePills<String>(
+                  label: 'Result',
+                  required: true,
+                  options: [for (final r in ['pass', 'fail']) Option(r, testResultLabels[r]!)],
+                  value: result,
+                  colors: {for (final r in ['pass', 'fail']) r: testResultHex[r]!},
+                  onChanged: (r) => setS(() => result = r),
+                ),
               if (mode == 'edit')
                 const Padding(
                   padding: EdgeInsets.only(top: 6),
@@ -283,7 +280,7 @@ class _TestsTabState extends State<TestsTab> {
     final passed = visible.where((t) => t['result'] == 'pass').length;
     final failures = visible.where((t) => asBool(t['needs_retest'])).length;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
+      padding: EdgeInsets.zero,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

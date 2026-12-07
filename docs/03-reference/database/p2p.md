@@ -1,6 +1,6 @@
 # Database dictionary: p2p
 
-> **GENERATED FILE. Do not edit by hand.** Source: SQLAlchemy metadata (`app.db.base.Base`). Generated on 2026-11-28 from commit ff742397 plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: SQLAlchemy metadata (`app.db.base.Base`). Generated on 2026-12-07 from commit 3cdd5ead plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
 29 tables. Type names are the SQLAlchemy types; `PK` primary key, `FK` foreign key, `NN` not null, `U` unique.
@@ -247,6 +247,9 @@ Model: `P2PPurchaseOrder`. A formal Purchase Order, optionally raised against a 
 | `document_sharepoint_url` | VARCHAR(1000) |  |  |  |
 | `document_uploaded_by_id` | INTEGER |  |  |  |
 | `document_uploaded_at` | DATETIME |  |  |  |
+| `terms_pages` | JSON |  |  |  |
+| `sent_to_vendor_at` | DATETIME |  |  |  |
+| `sent_to_vendor_by_id` | INTEGER |  |  | users.id |
 | `plant_branch_id` | INTEGER |  |  | branches.id |
 | `ship_to_location_id` | INTEGER |  |  | store_locations.id |
 | `vendor_quotation_id` | INTEGER |  |  | p2p_vendor_quotations.id |
@@ -257,13 +260,16 @@ Model: `P2PPurchaseOrder`. A formal Purchase Order, optionally raised against a 
 | `store_release_required` | BOOLEAN | NN | False |  |
 | `released_to_store_at` | DATETIME |  |  |  |
 | `released_to_store_by_id` | INTEGER |  |  | users.id |
+| `waiting_on` | VARCHAR(20) |  |  |  |
+| `terms_submitted_at` | DATETIME |  |  |  |
+| `terms_submitted_by_id` | INTEGER |  |  | users.id |
 | `closed_at` | DATETIME |  |  |  |
 | `closed_by_id` | INTEGER |  |  | users.id |
 | `close_reason` | TEXT |  |  |  |
 | `created_at` | DATETIME | NN | db: now() |  |
 | `updated_at` | DATETIME | NN | db: now() |  |
 
-Indexes: `ix_p2p_purchase_orders_cost_center_id` (cost_center_id); `ix_p2p_purchase_orders_internal_order_id` (internal_order_id); `ix_p2p_purchase_orders_po_number` (po_number) unique; `ix_p2p_purchase_orders_rfq_id` (rfq_id); `uq_p2p_purchase_orders_source_external_ref` (source, external_ref) unique
+Indexes: `ix_p2p_purchase_orders_cost_center_id` (cost_center_id); `ix_p2p_purchase_orders_internal_order_id` (internal_order_id); `ix_p2p_purchase_orders_po_number` (po_number) unique; `ix_p2p_purchase_orders_rfq_id` (rfq_id); `ix_p2p_purchase_orders_waiting_on` (waiting_on); `uq_p2p_purchase_orders_source_external_ref` (source, external_ref) unique
 
 ## `p2p_request_approvals`
 
@@ -730,6 +736,7 @@ Model: `RFQVendorHandoff`. One awarded vendor of an RFQ handed to Accounts ("Sen
 | `sent_by_id` | INTEGER |  |  | users.id |
 | `sent_at` | DATETIME | NN |  |  |
 | `note` | TEXT |  |  |  |
+| `delivery_days` | INTEGER |  |  |  |
 | `mail_status` | VARCHAR(20) |  |  |  |
 | `mail_error` | TEXT |  |  |  |
 | `withdrawn_at` | DATETIME |  |  |  |
@@ -785,6 +792,8 @@ Model: `RFQ`. A Request-for-Quotation raised against an approved P2PRequest. Car
 | `terms_conditions` | TEXT |  |  |  |
 | `quote_due_date` | DATE |  |  |  |
 | `invite_message` | TEXT |  |  |  |
+| `mail_subject` | VARCHAR(250) |  |  |  |
+| `mail_intro` | TEXT |  |  |  |
 | `created_by_id` | INTEGER |  |  | users.id |
 | `buyer_id` | INTEGER |  |  | users.id |
 | `locked_by_id` | INTEGER |  |  | users.id |

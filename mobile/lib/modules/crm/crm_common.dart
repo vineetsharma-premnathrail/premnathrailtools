@@ -32,6 +32,15 @@ class CrmPerm {
   /// Creator-or-admin (backend rule on edits).
   static bool ownerOrAdmin(Object? createdById) => Perm.isAdmin || (createdById != null && createdById == Perm.userId);
 
+  /// May CHANGE this record (portal changeRights.ts): the server's Edit-scope answer on a detail read
+  /// (`can_change`), else the creator / named assignees (admins always).
+  static bool changeable(Map<String, dynamic>? rec, {List<Object?> assignedIds = const []}) {
+    if (rec == null) return false;
+    final flag = rec['can_change'];
+    if (flag is bool) return flag;
+    return ownerOrAdmin(rec['created_by_id']) || assignedIds.any((id) => id != null && id == Perm.userId);
+  }
+
   /// portal canDelete: Delete on the tab AND own record (admins any).
   static bool canDelete(String tab, Object? ownerId) {
     if (!can(tab, 'delete')) return false;
@@ -58,14 +67,15 @@ Future<T> guard<T>(Future<T> Function() fn) async {
   }
 }
 
-/// Server action with a snack for the result (crmError text); true when it worked.
-Future<bool> crmRun(BuildContext context, Future<void> Function() action, {String? success}) async {
+/// Server action: a snack for success, a message dialog with the server's
+/// real reason on failure (crmError text); true when it worked.
+Future<bool> crmRun(BuildContext context, Future<void> Function() action, {String? success, String failTitle = 'Action failed'}) async {
   try {
     await action();
     if (context.mounted && success != null) showSnack(context, success);
     return true;
   } catch (e) {
-    if (context.mounted) showSnack(context, crmError(e), error: true);
+    if (context.mounted) showMessage(context, failTitle, crmError(e), danger: true);
     return false;
   }
 }
@@ -344,7 +354,7 @@ Future<void> postAndOpenFile(BuildContext context, String path, Object? body, St
       await saveBytesAndOpen(res.data ?? const [], fileName);
     });
 
-/// Writes downloaded bytes to the phone's temp folder and opens them in the viewer app.
+/// Writes downloaded bytes to the device's temp folder and opens them in the viewer app.
 Future<void> saveBytesAndOpen(List<int> bytes, String fileName) async {
   final dir = await getTemporaryDirectory();
   final safe = fileName.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
@@ -352,7 +362,7 @@ Future<void> saveBytesAndOpen(List<int> bytes, String fileName) async {
   await file.writeAsBytes(bytes, flush: true);
   final r = await OpenFilex.open(file.path);
   if (r.type != ResultType.done) {
-    throw 'The file was saved but no app on this phone can open "$safe". '
+    throw 'The file was saved but no app on this device can open "$safe". '
         'Install a viewer for this file type (for example Microsoft Word or a PDF reader).';
   }
 }
@@ -362,41 +372,30 @@ Future<void> saveBytesAndOpen(List<int> bytes, String fileName) async {
 ButtonStyle _pill(Color bg, Color fg, {Color? side}) => FilledButton.styleFrom(
       backgroundColor: bg,
       foregroundColor: fg,
-      minimumSize: const Size(0, 42),
+      minimumSize: const Size(0, Control.height),
       padding: const EdgeInsets.symmetric(horizontal: 14),
-      textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+      textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
       shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12), side: side == null ? BorderSide.none : BorderSide(color: side)),
+          borderRadius: BorderRadius.circular(Control.radius), side: side == null ? BorderSide.none : BorderSide(color: side)),
     );
 
-Widget primaryBtn(String label, VoidCallback? onPressed, {IconData? icon}) => FilledButton(
-      style: _pill(Brand.primary, Colors.white),
-      onPressed: onPressed,
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        if (icon != null) ...[Icon(icon, size: 18), const SizedBox(width: 6)],
-        Text(label),
-      ]),
-    );
+/// Portal primary / secondary / danger buttons (34 high, 13 / 600).
+Widget primaryBtn(String label, VoidCallback? onPressed, {IconData? icon}) =>
+    WebButton(label, icon: icon, onPressed: onPressed, kind: WebButtonKind.primary);
 
-Widget secondaryBtn(String label, VoidCallback? onPressed, {IconData? icon}) => FilledButton(
-      style: _pill(Colors.white, Brand.body, side: Brand.border),
-      onPressed: onPressed,
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        if (icon != null) ...[Icon(icon, size: 18), const SizedBox(width: 6)],
-        Text(label),
-      ]),
-    );
+Widget secondaryBtn(String label, VoidCallback? onPressed, {IconData? icon}) =>
+    WebButton(label, icon: icon, onPressed: onPressed);
 
 Widget dangerBtn(String label, VoidCallback? onPressed) =>
-    FilledButton(style: _pill(Brand.dangerSoft, Brand.danger, side: Brand.danger.withValues(alpha: 0.3)), onPressed: onPressed, child: Text(label));
+    WebButton(label, onPressed: onPressed, kind: WebButtonKind.danger);
 
 Widget wordBtn(String label, VoidCallback? onPressed) => FilledButton(
       style: _pill(const Color(0xFF2563EB), Colors.white),
       onPressed: onPressed,
       child: Row(mainAxisSize: MainAxisSize.min, children: [
-        const Icon(Icons.description_outlined, size: 18),
+        const Icon(Icons.description_outlined, size: 16),
         const SizedBox(width: 6),
-        Text(label),
+        Flexible(child: Text(label, textAlign: TextAlign.center)),
       ]),
     );
 
@@ -406,46 +405,229 @@ Widget actionBar(List<Widget> buttons) => Wrap(spacing: 8, runSpacing: 8, alignm
 /// Coloured pill with a fixed colour (portal Pill).
 Widget pill(Object? text, Color color) => StatusBadge(text, color: color);
 
-/// Record sub-tabs (portal segment buttons).
+/// Record sub-tabs (portal underlined record tabs).
 class SubTabs extends StatelessWidget {
-  const SubTabs({super.key, required this.tabs, required this.index, required this.onChanged});
+  const SubTabs({super.key, required this.tabs, required this.index, required this.onChanged, this.counts});
   final List<String> tabs;
   final int index;
   final ValueChanged<int> onChanged;
 
+  /// Optional count pill per tab (same length; null = no pill).
+  final List<int?>? counts;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: UnderlineTabs(
+          tabs: [
+            for (var i = 0; i < tabs.length; i++)
+              UnderlineTab(tabs[i], count: counts != null && i < counts!.length ? counts![i] : null),
+          ],
+          index: index,
+          onChanged: onChanged,
+        ),
+      );
+}
+
+/// A list page's header. [showTitle] false = the page was pushed inside a
+/// SubPage that already shows the title: only the chips and buttons stay.
+Widget listHeader(String title,
+    {bool showTitle = true, String? subtitle, List<Widget> chips = const [], List<Widget> actions = const []}) {
+  if (showTitle) return PageHeader(title, subtitle: subtitle, chips: chips, actions: actions);
+  if (chips.isEmpty && actions.isEmpty) return const SizedBox.shrink();
+  return Padding(
+    padding: const EdgeInsets.only(bottom: 16),
+    child: Wrap(
+      spacing: 12,
+      runSpacing: 10,
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        if (chips.isNotEmpty) ChipWrap(children: chips),
+        if (actions.isNotEmpty) Wrap(spacing: 10, runSpacing: 8, children: actions),
+      ],
+    ),
+  );
+}
+
+/// Muted count / scope line in a list toolbar.
+Widget countLine(String text) =>
+    Text(text, style: const TextStyle(color: Brand.muted, fontSize: 12.5));
+
+/// The portal's white mini-row on dashboards and short lists (crm/page.tsx
+/// rowStyle): 10 x 14 padding, radius 10, hairline border, title 13 / 600,
+/// sub-line 12 stone.
+class ListRow extends StatelessWidget {
+  const ListRow({super.key, required this.title, this.sub, this.onTap, this.trailing});
+  final String title;
+  final String? sub;
+  final VoidCallback? onTap;
+  final Widget? trailing;
+
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: 46,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-        itemCount: tabs.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 6),
-        itemBuilder: (ctx, i) {
-          final sel = i == index;
-          return Material(
-            color: sel ? Brand.primarySoft : Colors.white,
-            shape: StadiumBorder(side: BorderSide(color: sel ? Brand.primary : Brand.border)),
-            child: InkWell(
-              customBorder: const StadiumBorder(),
-              onTap: () => onChanged(i),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                child: Center(
-                  child: Text(tabs[i],
-                      style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: sel ? FontWeight.w700 : FontWeight.w500,
-                          color: sel ? Brand.primaryActive : Brand.body)),
-                ),
-              ),
-            ),
-          );
-        },
+    final body = Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color.fromRGBO(0, 0, 0, .06)),
       ),
+      child: Row(children: [
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(title, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF1F1108))),
+            if (sub != null && sub!.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text(sub!,
+                    maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Color(0xFF57534E))),
+              ),
+          ]),
+        ),
+        ?trailing,
+      ]),
+    );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: onTap == null
+          ? body
+          : Material(
+              type: MaterialType.transparency,
+              child: InkWell(borderRadius: BorderRadius.circular(10), onTap: onTap, child: body),
+            ),
     );
   }
+}
+
+/// A titled, divided group inside one white DetailSection (portal DetailCard
+/// groups): hairline above every group but the first, 11.5 / 700 caps title.
+Widget detailGroup(String title, {bool first = false}) => Padding(
+      padding: EdgeInsets.only(top: first ? 0 : 14, bottom: 4),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (!first) const Divider(height: 1, color: Color(0xFFE2E8F0)),
+        if (!first) const SizedBox(height: 14),
+        Text(title.toUpperCase(),
+            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, letterSpacing: .58, color: Brand.muted)),
+      ]),
+    );
+
+/// A short inline table on wide windows (record sub-tabs: linked inquiries,
+/// tenders, audit); null on a phone so the caller keeps its cards.
+Widget? wideTable(BuildContext context, List<Json> rows, List<WebColumn<Json>> columns,
+        {void Function(Json row)? onRowTap, String emptyText = 'Nothing here yet.'}) =>
+    webNarrow(context)
+        ? null
+        : Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: WebTable<Json>(columns: columns, rows: rows, onRowTap: onRowTap, emptyText: emptyText),
+          );
+
+/// One choice from a short list (status, priority, "what to do" menus): a
+/// portal popup with a title, an X and one row per choice; a click picks it.
+/// Closes only through the X or a choice (no tap-outside close). [current]
+/// gets a tick and cannot be picked again.
+Future<T?> crmChoose<T>(BuildContext context, String title, List<Option<T>> options,
+    {T? current, Map<T, IconData> icons = const {}, Map<T, Color> colors = const {}}) {
+  return showDialog<T>(
+    context: context,
+    barrierDismissible: false,
+    builder: (ctx) => Dialog(
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 440),
+        child: DecoratedBox(
+          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18), boxShadow: Web.dialogShadow),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 12, 16),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(children: [
+                Expanded(
+                  child: Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Web.ink)),
+                ),
+                IconButton(tooltip: 'Close', icon: const Icon(Icons.close_rounded, size: 20), onPressed: () => Navigator.pop(ctx)),
+              ]),
+              const SizedBox(height: 8),
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    for (final o in options)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: Material(
+                          color: o.value == current ? Brand.primarySoft : Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                            side: BorderSide(color: o.value == current ? Brand.primary : const Color.fromRGBO(0, 0, 0, .08)),
+                          ),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: o.value == current ? null : () => Navigator.pop(ctx, o.value),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                              child: Row(children: [
+                                if (icons[o.value] != null) ...[
+                                  Icon(icons[o.value], size: 18, color: colors[o.value] ?? Brand.body),
+                                  const SizedBox(width: 10),
+                                ],
+                                Expanded(
+                                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                    Text(o.label,
+                                        style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                            color: colors[o.value] ?? const Color(0xFF1F1108))),
+                                    if (o.subtitle != null && o.subtitle!.isNotEmpty)
+                                      Text(o.subtitle!, style: const TextStyle(fontSize: 12, color: Brand.muted)),
+                                  ]),
+                                ),
+                                if (o.value == current) const Icon(Icons.check_rounded, size: 18, color: Brand.primary),
+                              ]),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ]),
+                ),
+              ),
+            ]),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// On / off pill for picking several people (attendees): 30 high, white
+/// with a hairline border; picked = orange tint, orange border and a tick.
+class TogglePill extends StatelessWidget {
+  const TogglePill(this.label, {super.key, required this.selected, required this.onChanged});
+  final String label;
+  final bool selected;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) => Material(
+        color: selected ? Brand.primarySoft : Colors.white,
+        shape: StadiumBorder(side: BorderSide(color: selected ? Brand.primary : const Color.fromRGBO(0, 0, 0, .10))),
+        child: InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: () => onChanged(!selected),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              if (selected) ...[const Icon(Icons.check_rounded, size: 14, color: Web.orangeInk), const SizedBox(width: 4)],
+              Text(label,
+                  style: TextStyle(
+                      fontSize: 12.5, fontWeight: FontWeight.w600, color: selected ? Web.orangeInk : const Color(0xFF57534E))),
+            ]),
+          ),
+        ),
+      );
 }
 
 /// Small grey note / hint text.
@@ -497,9 +679,10 @@ class FormSection extends StatelessWidget {
 Widget rowIconButton(IconData icon, String tooltip, VoidCallback? onPressed, {Color color = Brand.primary}) => Padding(
       padding: const EdgeInsets.only(left: 8),
       child: SizedBox(
-        width: 44,
-        height: 44,
+        width: Control.height,
+        height: Control.height,
         child: IconButton.outlined(
+          padding: EdgeInsets.zero,
           tooltip: tooltip,
           style: IconButton.styleFrom(
             foregroundColor: color,
@@ -507,7 +690,7 @@ Widget rowIconButton(IconData icon, String tooltip, VoidCallback? onPressed, {Co
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
           ),
           onPressed: onPressed,
-          icon: Icon(icon, size: 20),
+          icon: Icon(icon, size: 17),
         ),
       ),
     );
@@ -552,13 +735,15 @@ class MultiValueField extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(children: [
+        Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
           Expanded(
-            child: TextField(
+            child: AppTextField(
+              label: label,
+              required: required,
+              hint: hint,
               controller: values.main,
               keyboardType: keyboardType,
               onChanged: (_) => setState(() {}),
-              decoration: fieldDecoration(label, required: required, hint: hint),
             ),
           ),
           rowIconButton(Icons.add_rounded, values.canAdd ? addTooltip : 'Fill in the $label first.',
@@ -568,13 +753,14 @@ class MultiValueField extends StatelessWidget {
           Padding(
             key: ObjectKey(values.extras[i]),
             padding: const EdgeInsets.only(top: 8),
-            child: Row(children: [
+            child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
               Expanded(
-                child: TextField(
+                child: AppTextField(
+                  label: '$label ${i + 2}',
+                  hint: hint,
                   controller: values.extras[i],
                   keyboardType: keyboardType,
                   onChanged: (_) => setState(() {}),
-                  decoration: fieldDecoration('$label ${i + 2}', hint: hint),
                 ),
               ),
               rowIconButton(Icons.close_rounded, 'Remove', () => setState(() => values.extras.removeAt(i)),
@@ -623,7 +809,7 @@ class SelectWithOther extends StatelessWidget {
       ),
       if (value == otherValue) ...[
         const SizedBox(height: 8),
-        TextField(controller: other, decoration: fieldDecoration(otherHint)),
+        AppTextField(label: otherHint, controller: other),
       ],
     ]);
   }

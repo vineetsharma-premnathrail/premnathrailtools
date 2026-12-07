@@ -85,7 +85,7 @@ class _DrawingsTabState extends State<DrawingsTab> {
       if (mounted) showSnack(context, success);
       return true;
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) showMessage(context, 'Could not update the drawing', ApiClient.describe(e), danger: true);
       return false;
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -281,7 +281,7 @@ class _DrawingsTabState extends State<DrawingsTab> {
     final asBuiltApproved =
         _drawings.where((d) => asBool(d['is_as_built']) && str(d['approved_revision_label']).isNotEmpty).length;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
+      padding: EdgeInsets.zero,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -461,9 +461,8 @@ class _DrawingsTabState extends State<DrawingsTab> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(children: [
+          Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
             Text(str(rev['revision_label']), style: const TextStyle(fontWeight: FontWeight.w700, color: Brand.heading)),
-            const SizedBox(width: 8),
             pill(status, revisionStatusLabels, revisionStatusHex),
           ]),
           if (str(rev['change_summary']).isNotEmpty)

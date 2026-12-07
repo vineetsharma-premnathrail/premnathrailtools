@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../api/api.dart';
@@ -5,17 +7,21 @@ import '../../theme.dart';
 import '../../ui/app_frame.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
+import '../../ui/perms.dart';
+import '../../ui/web_controls.dart' show FilterButton;
 import '../../ui/widgets.dart';
 import 'p2p_common.dart';
+import 'po_accounts.dart';
+import 'po_vendor.dart';
 import 'pr_detail.dart';
 import 'requisitions.dart';
 
-// Purchase Orders tab (portal app/dashboard/p2p/purchase-orders): Before PO,
-// Approvals and Tracking. POs are made in Tally and uploaded on the requisition.
+// Purchase Orders tab (portal app/dashboard/p2p/purchase-orders): All POs (every PO
+// with its status, plus vendors sent to Accounts with no PO yet) and Before PO.
+// POs are made in Tally and uploaded by Accounts; PO approvals are given in My Approvals.
 
 class PurchaseOrdersTab extends StatefulWidget {
-  const PurchaseOrdersTab({super.key, required this.poApprover});
-  final bool poApprover;
+  const PurchaseOrdersTab({super.key});
 
   @override
   State<PurchaseOrdersTab> createState() => _PurchaseOrdersTabState();
@@ -23,55 +29,35 @@ class PurchaseOrdersTab extends StatefulWidget {
 
 class _PurchaseOrdersTabState extends State<PurchaseOrdersTab> {
   String? _picked;
-  String _bucket = 'pending';
 
   @override
   Widget build(BuildContext context) {
-    final purchase = P2pAccess.isPurchaseTeam || P2pAccess.isAdmin;
+    // Each view follows its own Purchase Orders tick: All POs = View, Before PO = Create.
     final views = [
-      if (purchase && P2pAccess.can('purchase_orders', 'create')) ('before_po', 'Before PO'),
-      if (widget.poApprover) ('approvals', 'Approvals'),
-      if (purchase) ('tracking', 'Tracking'),
+      if (P2pAccess.can('purchase_orders', 'view')) ('all', 'All POs'),
+      if (P2pAccess.can('purchase_orders', 'create')) ('before_po', 'Before PO'),
     ];
-    if (views.isEmpty) return const EmptyView('Purchase Orders are for the purchase team and the PO approvers.');
+    if (views.isEmpty) {
+      return ListView(children: const [
+        PageHeader('Purchase Orders'),
+        EmptyView("You can't open Purchase Orders: your role has no 'View' or 'Create' on Procurement › Purchase Orders. "
+            'Ask an admin to add it in Organization › Role & Permissions.'),
+      ]);
+    }
     final view = views.any((v) => v.$1 == _picked) ? _picked! : views.first.$1;
     final top = <Widget>[
       const PageHeader('Purchase Orders'),
-      SegmentRow(
-        items: [for (final v in views) (v.$1, v.$2, null)],
-        selected: view,
-        onTap: (v) => setState(() => _picked = v),
-      ),
+      if (views.length > 1)
+        SegmentRow(
+          underline: true,
+          items: [for (final v in views) (v.$1, v.$2, null)],
+          selected: view,
+          onTap: (v) => setState(() => _picked = v),
+        ),
     ];
-    switch (view) {
-      case 'before_po':
-        return BeforePoList(key: const ValueKey('before'), top: top);
-      case 'approvals':
-        const buckets = {
-          'pending': ('Waiting for approval', ['po_raised'], 'No PO is waiting for approval.'),
-          'approved': ('Approved', ['po_approved', 'partially_received', 'received', 'closed'], 'No approved POs yet.'),
-          'rejected': ('Rejected', ['rejected'], 'No rejected POs.'),
-          'all': ('All', ['po_raised', 'po_approved', 'partially_received', 'received', 'closed', 'rejected'], 'No POs found.'),
-        };
-        final b = buckets[_bucket]!;
-        return PrList(
-          key: ValueKey('po-appr-$_bucket'),
-          statuses: b.$2,
-          emptyLabel: b.$3,
-          contextKey: 'po-approval',
-          queue: 'po-approval',
-          top: [
-            ...top,
-            SegmentRow(
-              items: [for (final e in buckets.entries) (e.key, e.value.$1, null)],
-              selected: _bucket,
-              onTap: (v) => setState(() => _bucket = v),
-            ),
-          ],
-        );
-      default:
-        return PoTrackingList(key: const ValueKey('tracking'), top: top);
-    }
+    return view == 'before_po'
+        ? BeforePoList(key: const ValueKey('before'), top: top)
+        : PoTrackingList(key: const ValueKey('all'), top: top);
   }
 }
 
@@ -118,7 +104,7 @@ class _BeforePoListState extends State<BeforePoList> {
       if (prId != null) openScreen(context, PrDetailScreen(prId: prId));
     } catch (e) {
       if (mounted) {
-        showSnack(context, '${ApiClient.describe(e)} Reload the list and try again.', error: true);
+        showMessage(context, 'Could not create the requisition', '${ApiClient.describe(e)} Reload the list and try again.', danger: true);
       }
     }
   }
@@ -134,19 +120,34 @@ class _BeforePoListState extends State<BeforePoList> {
         ...widget.top,
         ChipStrip([CountChip('Receipts waiting for a PO', _count, selected: true, color: const Color(0xFFEA580C))]),
         const Padding(
-          padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+          padding: EdgeInsets.only(bottom: 10),
           child: Hint('The store already holds these goods. Create the requisition for the same vendor and items, make the PO in Tally and upload it on the '
               'requisition; the goods enter stock only when the GRN is done after the PO is approved.'),
         ),
       ]),
       emptyText: 'No goods are waiting for a PO. When the store receives material before its PO exists, it records a Before PO receipt and it appears here.',
+      columns: webNarrow(context)
+          ? null
+          : [
+              WebColumn<Json>('Receipt No.', cell: (r) => jStr(r, 'receipt_number'), width: 140, link: true, sortKey: 'receipt_number'),
+              WebColumn<Json>('Vendor', cell: (r) => jStr(r, 'vendor_name'), flex: 2, minWidth: 170),
+              WebColumn<Json>('Received on', cell: (r) => fmtDate(r['received_date']), width: 120),
+              WebColumn<Json>('Items', cell: (r) {
+                final items = jList(r, 'items');
+                return '${items.length} · ${items.take(2).map((i) => i['item_name']).join(', ')}${items.length > 2 ? ' +${items.length - 2} more' : ''}';
+              }, flex: 2, minWidth: 200),
+              WebColumn<Json>('Challan / Invoice',
+                  cell: (r) => [jStr(r, 'delivery_challan_number'), jStr(r, 'vendor_invoice_number')].whereType<String>().join(' / '),
+                  minWidth: 140),
+              WebColumn<Json>('', cell: (r) => _actions(r, canCreate), width: 260),
+            ],
       itemBuilder: (ctx, r, reload) {
         final items = jList(r, 'items');
         final atts = jList(r, 'attachments');
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           RecordCard(
             code: jStr(r, 'receipt_number'),
-            title: jStr(r, 'vendor_name') ?? '—',
+            title: jStr(r, 'vendor_name') ?? 'Vendor not named',
             subtitle: '${items.length} · ${items.take(2).map((i) => i['item_name']).join(', ')}${items.length > 2 ? ' +${items.length - 2} more' : ''}',
             meta: [
               ('Received on', fmtDate(r['received_date'])),
@@ -156,37 +157,68 @@ class _BeforePoListState extends State<BeforePoList> {
             ],
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-            child: Wrap(spacing: 8, runSpacing: 6, alignment: WrapAlignment.end, children: [
-              for (final a in atts)
-                linkBtn('${a['filename']}', () => openApiFile(context, '/p2p/pre-po-receipts/${r['id']}/attachments/${a['id']}/content', '${a['filename']}')),
-              if (r['p2p_request_id'] != null)
-                secondaryBtn('Upload PO on ${r['p2p_number'] ?? 'requisition'}',
-                    () => openScreen(context, PrDetailScreen(prId: jInt(r, 'p2p_request_id')!)))
-              else
-                secondaryBtn('Create requisition', canCreate ? () => _create(r) : null),
-            ]),
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Align(alignment: Alignment.centerRight, child: _actions(r, canCreate)),
           ),
         ]);
       },
     );
   }
+
+  Widget _actions(Json r, bool canCreate) => Wrap(spacing: 8, runSpacing: 6, alignment: WrapAlignment.end, children: [
+        for (final a in jList(r, 'attachments'))
+          linkBtn('${a['filename']}', () => openApiFile(context, '/p2p/pre-po-receipts/${r['id']}/attachments/${a['id']}/content', '${a['filename']}')),
+        if (r['p2p_request_id'] != null)
+          secondaryBtn('Upload PO on ${r['p2p_number'] ?? 'requisition'}',
+              () => openScreen(context, PrDetailScreen(prId: jInt(r, 'p2p_request_id')!)))
+        else
+          secondaryBtn('Create requisition', canCreate ? () => _create(r) : null),
+      ]);
 }
 
 // ── PO Tracking ──────────────────────────────────────────────────────────────
 
-const stageOrder = ['draft', 'in_approval', 'with_vendor', 'partly_received', 'received', 'short_closed', 'closed', 'cancelled'];
+const stageOrder = [
+  'awaiting_po', 'reupload', 'draft', 'buyer_terms', 'in_approval', 'approved', 'rejected', 'returned', 'with_vendor',
+  'partly_received', 'received', 'short_closed', 'closed', 'cancelled',
+];
 const stageHex = {
-  'draft': 0xFF94A3B8, 'in_approval': 0xFFF59E0B, 'with_vendor': 0xFF2563EB, 'partly_received': 0xFFD97706,
-  'received': 0xFF16A34A, 'short_closed': 0xFF7C3AED, 'closed': 0xFF64748B, 'cancelled': 0xFFDC2626,
+  'awaiting_po': 0xFF0891B2, 'reupload': 0xFFF59E0B, 'buyer_terms': 0xFFF59E0B, 'draft': 0xFF94A3B8, 'in_approval': 0xFFF59E0B,
+  'approved': 0xFF7C3AED, 'rejected': 0xFFDC2626, 'returned': 0xFFEA580C, 'with_vendor': 0xFF2563EB, 'partly_received': 0xFFD97706,
+  'received': 0xFF16A34A, 'short_closed': 0xFF7C3AED, 'closed': 0xFF64748B, 'cancelled': 0xFF94A3B8,
+};
+
+/// What the Status column says for each stage (the purchaser's words).
+const _stageLabels = {
+  'awaiting_po': 'Awaiting PO (with Accounts)', 'reupload': 'Returned - Accounts to upload a corrected Tally PO',
+  'buyer_terms': "Waiting for purchaser's terms", 'draft': 'Draft', 'in_approval': 'In approval', 'approved': 'Approved',
+  'rejected': 'Rejected', 'returned': 'Returned', 'with_vendor': 'With vendor', 'partly_received': 'Partly received',
+  'received': 'Received (GRN done)', 'short_closed': 'Short-closed', 'closed': 'Closed', 'cancelled': 'Cancelled',
 };
 const _sortOptions = [
   Option('code', 'PO number (A → Z)'), Option('urgency', 'Most urgent first'), Option('due', 'Delivery date'),
-  Option('date', 'PO date'), Option('vendor', 'Vendor'), Option('stage', 'Stage'), Option('value', 'PO value'),
+  Option('date', 'PO date'), Option('vendor', 'Vendor'), Option('stage', 'Status'), Option('value', 'PO value'),
   Option('progress', 'Delivered %'),
 ];
 
-String _stageLabel(String s) => s == 'with_vendor' ? 'With vendor' : typeLabel(s);
+String _stageLabel(String s, [String? serverLabel]) => _stageLabels[s] ?? serverLabel ?? typeLabel(s);
+
+/// Status badge + where the PO is with the store + "Reopen requested" (portal StatusCell).
+Widget poStatusCell(Json r) {
+  final stage = jStr(r, 'stage') ?? '';
+  final showStore = jStr(r, 'kind') != 'awaiting_po' && r['handoff_id'] != null &&
+      const ['approved', 'with_vendor', 'partly_received', 'received'].contains(stage);
+  return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+    Pill(_stageLabel(stage, jStr(r, 'stage_label')), Color(stageHex[stage] ?? 0xFF64748B)),
+    if (showStore)
+      Padding(
+        padding: const EdgeInsets.only(top: 3),
+        child: Hint(jBool(r, 'sent_to_store') ? 'Sent to store' : 'Not sent to store yet',
+            color: jBool(r, 'sent_to_store') ? Brand.muted : const Color(0xFF7C3AED)),
+      ),
+    if (jBool(r, 'reopen_pending')) const Padding(padding: EdgeInsets.only(top: 3), child: Pill('Reopen requested', Color(0xFFDC2626))),
+  ]);
+}
 
 Widget dueChip(Json r) {
   final d = jInt(r, 'days_to_due');
@@ -222,6 +254,26 @@ class _PoTrackingListState extends State<PoTrackingList> {
   bool _desc = false;
   List<Json> _vendors = [];
   List<Json> _buyers = [];
+  String? _filtersError;
+  String _search = '';
+  final _searchCtrl = TextEditingController();
+  Timer? _debounce;
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  void _onSearch(String v) {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 350), () {
+      if (!mounted) return;
+      _search = v.trim();
+      _reload();
+    });
+  }
 
   @override
   void initState() {
@@ -234,7 +286,7 @@ class _PoTrackingListState extends State<PoTrackingList> {
         });
       }
     }).catchError((e) {
-      if (mounted) showSnack(context, '${ApiClient.describe(e)} The Vendor and Buyer filters are empty until it loads.', error: true);
+      if (mounted) setState(() => _filtersError = '${ApiClient.describe(e)} The Vendor and Purchaser filters are empty until it loads.');
     });
   }
 
@@ -242,7 +294,7 @@ class _PoTrackingListState extends State<PoTrackingList> {
     final p = _project;
     final d = asJson(await Api.get('/p2p/po-reports/tracking', query: {
       'stage': _stage,
-      'search': search,
+      'search': _search,
       'vendor_id': _vendorId,
       'buyer_id': _buyerId,
       'overdue_only': _overdue ? true : null,
@@ -265,14 +317,13 @@ class _PoTrackingListState extends State<PoTrackingList> {
       .where((x) => x)
       .length;
 
+  /// Count chips = quick filters (All, Awaiting PO); the active one clears on a second tap.
   void _chip(String c) {
-    final chipOverdue = _overdue && _stage.isEmpty;
-    final chipDue = _dueSoon && _stage.isEmpty;
-    final chipWith = _stage == 'with_vendor' && !_overdue && !_dueSoon;
+    final awaitingOn = _stage == 'awaiting_po' && !_overdue && !_dueSoon;
     setState(() {
-      _stage = c == 'with_vendor' && !chipWith ? 'with_vendor' : '';
-      _overdue = c == 'overdue' && !chipOverdue;
-      _dueSoon = c == 'due_soon' && !chipDue;
+      _stage = c == 'awaiting_po' && !awaitingOn ? 'awaiting_po' : '';
+      _overdue = false;
+      _dueSoon = false;
     });
     _reload();
   }
@@ -293,77 +344,141 @@ class _PoTrackingListState extends State<PoTrackingList> {
     _reload();
   }
 
-  Future<void> _filters() async {
-    var stage = _stage;
-    var delivery = _overdue ? 'overdue' : _dueSoon ? 'due_soon' : '';
-    var vendor = _vendorId;
-    var buyer = _buyerId;
-    var from = _from;
-    var to = _to;
-    var project = _project;
-    var sort = _sort;
+  /// Filter fields (portal FilterMenu, applies as they change; Sort is in here too).
+  List<Widget> _filterFields(BuildContext ctx, StateSetter setS) {
     final days = jInt(_data, 'due_soon_days') ?? 7;
-    final ok = await showFormSheet(context, title: 'Filters', saveLabel: 'Apply Filters', builder: (ctx, setS) => [
-          const Hint('Narrow the purchase orders, then press Apply.'),
-          AppSelect<String>(
-            label: 'Stage',
-            value: stage.isEmpty ? null : stage,
-            options: [for (final s in stageOrder) Option(s, _stageLabel(s))],
-            onChanged: (o) => setS(() => stage = o?.value ?? ''),
-          ),
-          AppSelect<String>(
-            label: 'Delivery',
-            value: delivery.isEmpty ? null : delivery,
-            options: [const Option('overdue', 'Overdue'), Option('due_soon', 'Due in $days days')],
-            onChanged: (o) => setS(() => delivery = o?.value ?? ''),
-          ),
-          AppSelect<int>(
-            label: 'Vendor',
-            value: vendor,
-            options: [for (final v in _vendors) Option(jInt(v, 'id')!, jStr(v, 'name') ?? '')],
-            onChanged: (o) => setS(() => vendor = o?.value),
-          ),
-          AppSelect<int>(
-            label: 'Purchaser',
-            value: buyer,
-            options: [for (final b in _buyers) Option(jInt(b, 'id')!, jStr(b, 'name') ?? '')],
-            onChanged: (o) => setS(() => buyer = o?.value),
-          ),
-          AppSelect<String>(
-            label: 'Project',
-            value: project == null ? null : '${project!.projectId}:${project!.elementId ?? ''}',
-            valueLabel: project?.label,
-            loadOptions: projectUnitOptions,
-            onChanged: (o) => setS(() {
-              if (o == null) {
-                project = null;
-              } else {
-                final parts = o.value.split(':');
-                project = (projectId: int.parse(parts[0]), elementId: int.tryParse(parts.length > 1 ? parts[1] : ''), label: o.label);
-              }
-            }),
-          ),
-          DateField(label: 'PO date from', value: from, onChanged: (d) => setS(() => from = d)),
-          DateField(label: 'PO date to', value: to, onChanged: (d) => setS(() => to = d)),
-          AppSelect<String>(label: 'Sort by', value: sort, clearable: false, options: _sortOptions, onChanged: (o) => setS(() => sort = o?.value ?? 'code')),
-        ], onSave: () async {});
-    if (!ok) return;
-    setState(() {
-      _stage = stage;
-      _overdue = delivery == 'overdue';
-      _dueSoon = delivery == 'due_soon';
-      _vendorId = vendor;
-      _buyerId = buyer;
-      _from = from;
-      _to = to;
-      _project = project;
-      if (sort != _sort) {
-        _sort = sort;
-        _desc = false;
+    final delivery = _overdue ? 'overdue' : _dueSoon ? 'due_soon' : '';
+    void apply(VoidCallback change) {
+      setState(change);
+      setS(() {});
+      _reload();
+    }
+
+    return [
+      if (_filtersError != null) Hint(_filtersError!, color: Brand.danger),
+      AppSelect<String>(
+        label: 'Status',
+        value: _stage.isEmpty ? null : _stage,
+        options: [for (final s in stageOrder) Option(s, _stageLabel(s))],
+        onChanged: (o) => apply(() => _stage = o?.value ?? ''),
+      ),
+      AppSelect<String>(
+        label: 'Delivery',
+        value: delivery.isEmpty ? null : delivery,
+        options: [const Option('overdue', 'Overdue'), Option('due_soon', 'Due in $days days')],
+        onChanged: (o) => apply(() {
+          _overdue = o?.value == 'overdue';
+          _dueSoon = o?.value == 'due_soon';
+        }),
+      ),
+      AppSelect<int>(
+        label: 'Vendor',
+        value: _vendorId,
+        options: [for (final v in _vendors) Option(jInt(v, 'id')!, jStr(v, 'name') ?? '')],
+        onChanged: (o) => apply(() => _vendorId = o?.value),
+      ),
+      AppSelect<int>(
+        label: 'Purchaser',
+        value: _buyerId,
+        options: [for (final b in _buyers) Option(jInt(b, 'id')!, jStr(b, 'name') ?? '')],
+        onChanged: (o) => apply(() => _buyerId = o?.value),
+      ),
+      AppSelect<String>(
+        label: 'Project',
+        value: _project == null ? null : '${_project!.projectId}:${_project!.elementId ?? ''}',
+        valueLabel: _project?.label,
+        loadOptions: projectUnitOptions,
+        onChanged: (o) => apply(() {
+          if (o == null) {
+            _project = null;
+          } else {
+            final parts = o.value.split(':');
+            _project = (projectId: int.parse(parts[0]), elementId: int.tryParse(parts.length > 1 ? parts[1] : ''), label: o.label);
+          }
+        }),
+      ),
+      DateField(label: 'PO date from', value: _from, onChanged: (d) => apply(() => _from = d)),
+      DateField(label: 'PO date to', value: _to, onChanged: (d) => apply(() => _to = d)),
+      AppSelect<String>(
+          label: 'Sort by',
+          value: _sort,
+          clearable: false,
+          options: _sortOptions,
+          onChanged: (o) => apply(() {
+            final v = o?.value ?? 'code';
+            if (v != _sort) {
+              _sort = v;
+              _desc = false;
+            }
+          })),
+      CheckField(label: 'Reverse the order', value: _desc, onChanged: (v) => apply(() => _desc = v)),
+    ];
+  }
+
+  Future<void> _open(Json r) async {
+    if (jStr(r, 'kind') == 'awaiting_po') {
+      final hid = jInt(r, 'handoff_id');
+      if (hid == null) {
+        await showMessage(context, 'Could not open this entry',
+            'Its link is missing. Reload the list; if it keeps happening, tell an admin.',
+            danger: true);
+        return;
       }
-    });
+      await openScreen(context, HandoffScreen(handoffId: hid));
+    } else {
+      await openScreen(context, PoTrackingDetailScreen(row: r));
+    }
     _reload();
   }
+
+  bool _showProgress(Json r) =>
+      jStr(r, 'kind') != 'awaiting_po' &&
+      !const ['draft', 'buyer_terms', 'reupload', 'in_approval', 'cancelled', 'rejected', 'returned'].contains(jStr(r, 'stage') ?? '');
+
+  /// Delivered progress bar + figures (portal POTrackingList Delivered column).
+  Widget _delivered(Json r) {
+    if (!_showProgress(r)) return const Text('—', style: TextStyle(color: Brand.muted));
+    final pct = (toDouble(r['received_pct']) ?? 0).clamp(0, 100).toDouble();
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+      ClipRRect(
+        borderRadius: BorderRadius.circular(99),
+        child: LinearProgressIndicator(
+          value: pct / 100,
+          minHeight: 6,
+          backgroundColor: const Color(0xFFF1F5F9),
+          color: pct >= 100 ? const Color(0xFF16A34A) : const Color(0xFFD97706),
+        ),
+      ),
+      const SizedBox(height: 3),
+      Text('${pct.round()}%', style: const TextStyle(fontSize: 11.5, color: Brand.muted)),
+    ]);
+  }
+
+  List<WebColumn<Json>> _columns() => [
+        WebColumn<Json>('PO', cell: (r) {
+          final awaiting = jStr(r, 'kind') == 'awaiting_po';
+          final code = awaiting
+              ? (jStr(r, 'rfq_number') != null ? 'RFQ ${r['rfq_number']}' : 'No PO yet')
+              : '${r['po_number']}${(jInt(r, 'amendment_no') ?? 0) > 0 ? ' · Rev ${r['amendment_no']}' : ''}';
+          return code;
+        }, width: 160, link: true),
+        WebColumn<Json>('PO date', cell: (r) => fmtDate(r['po_date']), width: 110),
+        WebColumn<Json>('Status', cell: poStatusCell, width: 190),
+        WebColumn<Json>('Vendor', cell: (r) => jStr(r, 'vendor_name'), flex: 2, minWidth: 170),
+        WebColumn<Json>('Requisition', cell: (r) => jStr(r, 'p2p_number'), width: 140),
+        WebColumn<Json>('Charged to', cell: (r) => jStr(r, 'charged_to') ?? jStr(r, 'purpose_label'), minWidth: 140),
+        WebColumn<Json>('Purchaser', cell: (r) => jStr(r, 'buyer_name'), minWidth: 130),
+        WebColumn<Json>('Delivery', cell: (r) {
+          if (jStr(r, 'kind') == 'awaiting_po') return null;
+          return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            Text(r['expected_delivery'] != null ? fmtDate(r['expected_delivery']) : 'Not set', style: const TextStyle(fontSize: 13)),
+            if (r['days_to_due'] != null) Padding(padding: const EdgeInsets.only(top: 3), child: dueChip(r)),
+          ]);
+        }, width: 140),
+        WebColumn<Json>('Delivered', cell: _delivered, width: 110),
+        WebColumn<Json>('Value', cell: (r) => r['total_value'] == null ? null : money(r['total_value']), width: 140, numeric: true),
+        WebColumn<Json>('Last activity', cell: (r) => fmtDate(r['last_activity']), width: 120),
+      ];
 
   @override
   Widget build(BuildContext context) {
@@ -374,44 +489,45 @@ class _PoTrackingListState extends State<PoTrackingList> {
       load: _load,
       paged: true,
       pageSize: 50,
-      searchHint: 'PO no., vendor, item, requisition...',
       header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         ...widget.top,
         ChipStrip([
-          CountChip('Purchase orders', jInt(d, 'all') ?? 0,
+          CountChip('All', jInt(d, 'all') ?? 0,
               selected: _stage.isEmpty && !_overdue && !_dueSoon, color: const Color(0xFF3B82F6), onTap: () => _chip('all')),
-          CountChip('Overdue', jInt(d, 'overdue') ?? 0, selected: _overdue && _stage.isEmpty, color: const Color(0xFFDC2626), onTap: () => _chip('overdue')),
-          CountChip('Due in ${jInt(d, 'due_soon_days') ?? 7} days', jInt(d, 'due_soon') ?? 0,
-              selected: _dueSoon && _stage.isEmpty, color: const Color(0xFFCA8A04), onTap: () => _chip('due_soon')),
-          CountChip('With vendor', counts['with_vendor'] ?? 0,
-              selected: _stage == 'with_vendor' && !_overdue && !_dueSoon, color: const Color(0xFF16A34A), onTap: () => _chip('with_vendor')),
+          CountChip(_stageLabel('awaiting_po'), counts['awaiting_po'] ?? 0,
+              selected: _stage == 'awaiting_po' && !_overdue && !_dueSoon, color: Color(stageHex['awaiting_po']!), onTap: () => _chip('awaiting_po')),
         ]),
         if (d?['open_value'] != null)
-          Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 6), child: Hint('Open value ${money(d!['open_value'])}')),
-        FilterBar(count: _active, onOpen: _filters, onClear: _clear, trailing: [
-          secondaryBtn('${_sortOptions.firstWhere((o) => o.value == _sort).label.split(' (').first} ${_desc ? '↓' : '↑'}', () {
-            setState(() => _desc = !_desc);
-            _reload();
-          }),
-        ]),
+          Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Hint('Open value ${money(d!['open_value'])} — still awaited from vendors on released POs (balance only).')),
+        ListToolbar(
+          search: SearchField(hint: 'PO no., vendor, item, requisition...', controller: _searchCtrl, onChanged: _onSearch),
+          filter: FilterButton(active: _active, onClear: _clear, builder: _filterFields),
+        ),
       ]),
+      columns: webNarrow(context) ? null : _columns(),
+      onRowTap: (r, reload) => _open(r),
       emptyText: _active > 0
-          ? 'No purchase order matches these filters. Tap Clear to show all.'
-          : 'No purchase orders yet — they appear here once a PO is drafted from an approved requisition.',
+          ? 'No purchase order matches these filters. Use Clear filters to show all.'
+          : 'No purchase orders yet — a vendor appears here once a purchaser sends it to Accounts, and its PO once Accounts upload it.',
       itemBuilder: (ctx, r, reload) {
-        final stage = jStr(r, 'stage') ?? '';
+        final awaiting = jStr(r, 'kind') == 'awaiting_po';
         final pct = (toDouble(r['received_pct']) ?? 0).clamp(0, 100).toDouble();
-        final showProgress = !['draft', 'in_approval', 'cancelled'].contains(stage);
+        final showProgress = _showProgress(r);
         return RecordCard(
-          code: '${r['po_number']}${(jInt(r, 'amendment_no') ?? 0) > 0 ? ' · Rev ${r['amendment_no']}' : ''}',
+          code: awaiting
+              ? (jStr(r, 'rfq_number') != null ? 'RFQ ${r['rfq_number']}' : 'No PO yet')
+              : '${r['po_number']}${(jInt(r, 'amendment_no') ?? 0) > 0 ? ' · Rev ${r['amendment_no']}' : ''}',
           title: jStr(r, 'vendor_name') ?? 'No vendor',
           subtitle: [jStr(r, 'p2p_number'), jStr(r, 'purpose_label'), jStr(r, 'charged_to')].whereType<String>().join(' · '),
           trailing: Padding(
-              padding: const EdgeInsets.only(left: 8), child: Pill(jStr(r, 'stage_label') ?? stage, Color(stageHex[stage] ?? 0xFF64748B))),
+              padding: const EdgeInsets.only(left: 8),
+              child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 150), child: poStatusCell(r))),
           meta: [
-            ('PO date', fmtDate(r['po_date'])),
-            ('Delivery', r['expected_delivery'] != null ? fmtDate(r['expected_delivery']) : 'Not set'),
-            if (r['days_to_due'] != null) ('Due', _dueText(r)),
+            if (r['po_date'] != null) (awaiting ? 'Sent to Accounts' : 'PO date', fmtDate(r['po_date'])),
+            if (!awaiting) ('Delivery', r['expected_delivery'] != null ? fmtDate(r['expected_delivery']) : 'Not set'),
+            if (!awaiting && r['days_to_due'] != null) ('Due', _dueText(r)),
             if (showProgress)
               (
                 'Delivered',
@@ -421,7 +537,7 @@ class _PoTrackingListState extends State<PoTrackingList> {
             if (r['total_value'] != null) ('Value', money(r['total_value'])),
             if (r['last_activity'] != null) ('Last activity', fmtDate(r['last_activity'])),
           ],
-          onTap: () => openScreen(context, PoTrackingDetailScreen(row: r)),
+          onTap: () => _open(r),
         );
       },
     );
@@ -447,7 +563,8 @@ class PoTrackingDetailScreen extends StatefulWidget {
 }
 
 class _PoTrackingDetailScreenState extends State<PoTrackingDetailScreen> {
-  String _tab = 'items';
+  late Json _row = widget.row;
+  late String _tab = _row['handoff_id'] != null && jStr(_row, 'stage') == 'approved' ? 'accounts' : 'items';
   Json? _po;
   String? _poError;
   Json? _history;
@@ -457,14 +574,25 @@ class _PoTrackingDetailScreenState extends State<PoTrackingDetailScreen> {
   List<(String, String, String?, int)>? _events;
   String _eventsNote = '';
   Json? _doc;
+  int _rev = 0;
 
   int get _poId => jInt(widget.row, 'po_id')!;
 
   @override
   void initState() {
     super.initState();
+    _loadPo();
+    if (_row['stage'] == null) _refreshRow();
+  }
+
+  void _loadPo() {
     Api.get('/p2p/purchase-orders/$_poId').then((d) {
-      if (mounted) setState(() => _po = asJson(d));
+      if (mounted) {
+        setState(() {
+          _po = asJson(d);
+          _poError = null;
+        });
+      }
     }).catchError((e) {
       if (mounted) setState(() => _poError = ApiClient.describe(e));
     });
@@ -475,9 +603,31 @@ class _PoTrackingDetailScreenState extends State<PoTrackingDetailScreen> {
     });
   }
 
+  /// The PO's row of All POs again (its status changes after an Accounts or purchaser action).
+  Future<void> _refreshRow() async {
+    final number = jStr(_row, 'po_number') ?? jStr(_po, 'po_number');
+    if (number == null) return;
+    try {
+      final d = asJson(await Api.get('/p2p/po-reports/tracking', query: {'search': number, 'limit': 20}));
+      final hit = jList(d, 'rows').where((r) => jInt(r, 'po_id') == _poId).firstOrNull;
+      if (hit != null && mounted) setState(() => _row = hit);
+    } catch (_) {/* keep the row we have */}
+  }
+
+  void _changed() {
+    setState(() {
+      _rev++;
+      _grns = null;
+      _events = null;
+    });
+    _loadPo();
+    _refreshRow();
+    if (_tab == 'receipts' || _tab == 'timeline') _openTab(_tab);
+  }
+
   void _openTab(String t) {
     setState(() => _tab = t);
-    if (t == 'receipts' && _grns == null) _loadGrns();
+    if (t == 'receipts' && _grns == null && Perm.can('store', 'grn', 'view')) _loadGrns();
     if (t == 'timeline' && _events == null) _loadTimeline();
     if (t == 'documents' && _doc == null) {
       Api.get('/managed-documents/p2p_purchase_order/$_poId').then((d) {
@@ -499,7 +649,7 @@ class _PoTrackingDetailScreenState extends State<PoTrackingDetailScreen> {
   }
 
   Future<void> _loadTimeline() async {
-    final row = widget.row;
+    final row = _row;
     final out = <(String, String, String?, int)>[];
     final notes = <String>[];
     final po = _po;
@@ -556,42 +706,93 @@ class _PoTrackingDetailScreenState extends State<PoTrackingDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final row = widget.row;
+    final row = _row;
     final seeDoc = P2pAccess.feat('purchase_orders', 'po_document', 'view');
-    final tabs = [('items', 'Items'), ('receipts', 'Receipts'), ('approval', 'Approval'), if (seeDoc) ('documents', 'Documents'), ('timeline', 'Timeline')];
+    final handoffId = jInt(row, 'handoff_id');
+    final tabs = [
+      ('items', 'Items', null as int?),
+      ('receipts', 'Receipts', null),
+      ('approval', 'Approval', null),
+      if (handoffId != null) ('accounts', 'Accounts', null),
+      if (seeDoc) ('documents', 'Documents', null),
+      ('timeline', 'Timeline', null),
+    ];
     final stage = jStr(row, 'stage') ?? '';
+    final poNumber = jStr(row, 'po_number') ?? jStr(_po, 'po_number') ?? 'PO';
+    final canReupload = P2pAccess.can('purchase_orders', 'create') && P2pAccess.can('purchase_orders', 'edit');
+    final rfqId = jInt(_po, 'rfq_id');
+    final bar = detailActions(context, [
+      if (row['p2p_request_id'] != null)
+        secondaryBtn('Open requisition & this PO', () async {
+          await openScreen(context, PrDetailScreen(prId: jInt(row, 'p2p_request_id')!, contextKey: 'po-approval', poId: _poId));
+          _changed();
+        }),
+      if (stage == 'reupload' && canReupload)
+        primaryBtn('Upload corrected Tally PO', rfqId == null
+            ? null
+            : () async {
+                final done = await reuploadTallyPo(context,
+                    poId: _poId, rfqId: rfqId, poNumber: poNumber, currentTallyNo: jStr(_po, 'external_ref'));
+                if (!done || !context.mounted) return;
+                showSnack(context, 'The corrected Tally PO was uploaded. It now goes to the purchaser for the terms pages.');
+                _changed();
+              }),
+    ]);
     return SubPage(
-      title: '${row['po_number']}',
-      bottom: row['p2p_request_id'] != null
-          ? secondaryBtn('Open requisition & this PO', () => openScreen(context,
-              PrDetailScreen(prId: jInt(row, 'p2p_request_id')!, contextKey: 'po-approval', poId: _poId)))
-          : null,
-      body: ListView(padding: const EdgeInsets.only(top: 12, bottom: 24), children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Pill(jStr(row, 'stage_label') ?? stage, Color(stageHex[stage] ?? 0xFF64748B)),
-            const SizedBox(height: 4),
-            Hint('${jStr(row, 'vendor_name') ?? 'No vendor'} · PO date ${fmtDate(row['po_date'])} · due ${row['expected_delivery'] != null ? fmtDate(row['expected_delivery']) : 'not set'}'),
-            if (row['p2p_number'] != null || row['purpose_label'] != null)
-              Hint([if (row['p2p_number'] != null) 'Requisition ${row['p2p_number']}', jStr(row, 'purpose_label'), jStr(row, 'charged_to')].whereType<String>().join(' · ')),
-          ]),
-        ),
-        SegmentRow(items: [for (final t in tabs) (t.$1, t.$2, null)], selected: _tab, onTap: _openTab),
-        if (_poError != null) Padding(padding: const EdgeInsets.all(16), child: ErrorBanner(_poError!)),
-        ..._body(row, stage),
-      ]),
+      title: poNumber,
+      actions: bar.header,
+      bottom: bar.bottom,
+      body: RefreshIndicator(
+        onRefresh: () async => _changed(),
+        child: ListView(padding: const EdgeInsets.only(top: 12, bottom: 24), children: [
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              if (stage.isNotEmpty) poStatusCell(row),
+              const SizedBox(height: 4),
+              Hint('${jStr(row, 'vendor_name') ?? jStr(_po, 'vendor_name') ?? 'No vendor'} · PO date ${fmtDate(row['po_date'] ?? _po?['po_date'])} · '
+                  'due ${(row['expected_delivery'] ?? _po?['expected_delivery']) != null ? fmtDate(row['expected_delivery'] ?? _po?['expected_delivery']) : 'not set'}'),
+              if (row['p2p_number'] != null || row['purpose_label'] != null)
+                Hint([if (row['p2p_number'] != null) 'Requisition ${row['p2p_number']}', jStr(row, 'purpose_label'), jStr(row, 'charged_to')]
+                    .whereType<String>()
+                    .join(' · ')),
+            ]),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              PoVendorActions(key: ValueKey('pva-$_poId-$_rev-$stage'), poId: _poId, poNumber: poNumber, onChanged: _changed),
+            ]),
+          ),
+          SegmentRow(underline: true, items: tabs, selected: _tab, onTap: _openTab),
+          if (_poError != null) Padding(padding: const EdgeInsets.symmetric(vertical: 16), child: ErrorBanner(_poError!)),
+          ..._body(row, stage),
+        ]),
+      ),
     );
   }
 
   List<Widget> _body(Json row, String stage) {
     switch (_tab) {
+      case 'accounts':
+        final hid = jInt(row, 'handoff_id');
+        if (hid == null) return const [];
+        return [PoAccountsSection(key: ValueKey('acc-$_rev'), handoffId: hid, poId: _poId, onChanged: _changed)];
       case 'receipts':
+        if (!Perm.can('store', 'grn', 'view')) {
+          return const [
+            Padding(
+              padding: EdgeInsets.symmetric(vertical: 16),
+              child: Text('The goods receipts of this PO are not shown because your role has no View on Store › GRN. '
+                  'Ask an admin to add it in Organization › Role & Permissions.'),
+            ),
+          ];
+        }
         if (_grnError != null) {
-          return [Padding(padding: const EdgeInsets.all(16), child: ErrorView(_grnError!, onRetry: _loadGrns))];
+          return [Padding(padding: const EdgeInsets.symmetric(vertical: 16), child: ErrorView(_grnError!, onRetry: _loadGrns))];
         }
         if (_grns == null) return [const LoadingView()];
-        if (_grns!.isEmpty) return [const Padding(padding: EdgeInsets.all(16), child: Text('Nothing has been received against this PO yet.'))];
+        if (_grns!.isEmpty) return [const Padding(padding: EdgeInsets.symmetric(vertical: 16), child: Text('Nothing has been received against this PO yet.'))];
         return [
           for (final g in _grns!)
             RecordCard(
@@ -600,16 +801,29 @@ class _PoTrackingDetailScreenState extends State<PoTrackingDetailScreen> {
               trailing: Pill(_grnLabel[jStr(g, 'status')] ?? '${g['status']}', Color(_grnHex[jStr(g, 'status')] ?? 0xFF64748B)),
               meta: [
                 ('Received', fmtQty(jList(g, 'items').fold<double>(0, (a, i) => a + jD(i, 'received_quantity')))),
-                ('Accepted', jStr(g, 'status') == 'draft' ? '—' : fmtQty(jList(g, 'items').fold<double>(0, (a, i) => a + jD(i, 'accepted_quantity')))),
-                ('Vendor invoice', jStr(g, 'vendor_invoice_number') ?? '—'),
+                if (jStr(g, 'status') != 'draft')
+                  ('Accepted', fmtQty(jList(g, 'items').fold<double>(0, (a, i) => a + jD(i, 'accepted_quantity')))),
+                if (jStr(g, 'vendor_invoice_number') != null) ('Vendor invoice', '${g['vendor_invoice_number']}'),
               ],
             ),
         ];
       case 'approval':
-        if (stage == 'draft') {
-          return [const Padding(padding: EdgeInsets.all(16), child: Text('This PO is still a draft — it has not been sent for approval.'))];
+        final number = jStr(row, 'po_number') ?? jStr(_po, 'po_number') ?? 'this PO';
+        if (stage == 'buyer_terms' || stage == 'reupload') {
+          return [
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text(stage == 'buyer_terms'
+                  ? "Waiting for the purchaser's terms pages — saving them sends this PO for approval."
+                  : 'Returned in approval for a mistake in the Tally PO — Accounts upload a corrected one, then the purchaser checks the terms pages.'),
+            ),
+            EngineApprovalSection(key: ValueKey('ap-$_rev'), entityType: 'p2p_purchase_order', entityId: _poId, title: 'Earlier approval of $number'),
+          ];
         }
-        return [EngineApprovalSection(entityType: 'p2p_purchase_order', entityId: _poId, title: 'Approval of ${row['po_number']}')];
+        if (stage == 'draft') {
+          return [const Padding(padding: EdgeInsets.symmetric(vertical: 16), child: Text('This PO is still a draft — it has not been sent for approval.'))];
+        }
+        return [EngineApprovalSection(key: ValueKey('ap-$_rev'), entityType: 'p2p_purchase_order', entityId: _poId, title: 'Approval of $number', onChanged: _changed)];
       case 'documents':
         final doc = _doc;
         if (doc == null) return [const LoadingView()];
@@ -624,11 +838,11 @@ class _PoTrackingDetailScreenState extends State<PoTrackingDetailScreen> {
       case 'timeline':
         if (_events == null) return [const LoadingView()];
         return [
-          if (_eventsNote.isNotEmpty) Padding(padding: const EdgeInsets.all(16), child: Hint('Some steps are missing: $_eventsNote')),
-          if (_events!.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Text('Nothing has happened on this PO yet.')),
+          if (_eventsNote.isNotEmpty) Padding(padding: const EdgeInsets.symmetric(vertical: 16), child: Hint('Some steps are missing: $_eventsNote')),
+          if (_events!.isEmpty) const Padding(padding: EdgeInsets.symmetric(vertical: 16), child: Text('Nothing has happened on this PO yet.')),
           for (final e in _events!)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+              padding: const EdgeInsets.only(bottom: 10),
               child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Container(
                     width: 10, height: 10, margin: const EdgeInsets.only(top: 5, right: 10),
@@ -646,11 +860,11 @@ class _PoTrackingDetailScreenState extends State<PoTrackingDetailScreen> {
         final po = _po;
         if (po == null) return [if (_poError == null) const LoadingView()];
         final items = jList(po, 'items');
-        if (items.isEmpty) return [const Padding(padding: EdgeInsets.all(16), child: Text('This purchase order has no lines.'))];
+        if (items.isEmpty) return [const Padding(padding: EdgeInsets.symmetric(vertical: 16), child: Text('This purchase order has no lines.'))];
         final summary = {for (final l in jList(_history, 'lines')) if (l['summary'] is Map) jInt(l, 'po_item_id'): asJson(l['summary'])};
         return [
           if (_historyError != null)
-            Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Hint('Delivered / open quantities are not shown: $_historyError')),
+            Hint('Delivered / open quantities are not shown: $_historyError'),
           for (final it in items)
             Builder(builder: (_) {
               final s = summary[jInt(it, 'id')];
@@ -659,8 +873,8 @@ class _PoTrackingDetailScreenState extends State<PoTrackingDetailScreen> {
                 title: '${it['item_name']}',
                 meta: [
                   ('Ordered', '${fmtQty(it['quantity'])} ${jStr(it, 'unit') ?? ''}'),
-                  if (_history != null) ('Delivered', s == null ? '—' : fmtQty(s['delivered_qty'])),
-                  if (_history != null) ('Open', s == null ? '—' : (stage == 'short_closed' ? '${fmtQty(s['open_qty'])} written off' : fmtQty(s['open_qty']))),
+                  if (s != null) ('Delivered', fmtQty(s['delivered_qty'])),
+                  if (s != null) ('Open', stage == 'short_closed' ? '${fmtQty(s['open_qty'])} written off' : fmtQty(s['open_qty'])),
                   if (row['total_value'] != null) ('Line total', money(it['line_total'])),
                 ],
               );

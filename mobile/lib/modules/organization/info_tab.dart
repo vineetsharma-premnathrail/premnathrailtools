@@ -7,6 +7,7 @@ import '../../ui/files.dart';
 import '../../ui/format.dart';
 import '../../ui/perms.dart';
 import '../../ui/widgets.dart';
+import 'directors_panel.dart';
 import 'info_edit.dart';
 import 'org_common.dart';
 
@@ -25,7 +26,7 @@ const _tabs = [
   'Address',
   'Legal & Registration',
   'Tax Configuration',
-  'Partners',
+  'Directors',
   'Contacts',
   'Financial Year',
   'Branding',
@@ -63,7 +64,7 @@ class _OrgInfoTabState extends State<OrgInfoTab> {
 
   bool _seeTab(String t) => switch (t) {
         'Legal & Registration' || 'Tax Configuration' => _seeStatutory,
-        'Partners' => _seePartners,
+        'Directors' => _seePartners,
         'Financial Year' => _seeFy,
         'Documents' => _seeDocs,
         _ => true,
@@ -147,36 +148,31 @@ class _OrgInfoTabState extends State<OrgInfoTab> {
       children: [
         PageHeader(
           'Info',
+          eyebrow: 'Organization',
           subtitle:
               'Master information about this organization — used on letterheads, invoices, and other generated documents.',
           actions: [
             if ((d.company != null || d.notSetUp) && _canEdit && (d.notSetUp || section != null))
-              FilledButton(
-                style: FilledButton.styleFrom(minimumSize: const Size(0, 40)),
-                onPressed: () => edit(d.notSetUp ? CompanySection.basic : section!),
-                child: Text(d.notSetUp ? 'Set Up' : 'Edit'),
-              ),
+              HeaderButton(d.notSetUp ? 'Set Up Company Info' : 'Edit',
+                  onPressed: () => edit(d.notSetUp ? CompanySection.basic : section!)),
           ],
         ),
         if (d.notSetUp)
-          const DetailSection("Company info hasn't been set up yet", children: [
+          DetailSection("Company info hasn't been set up yet", children: [
             Text(
-                'Tap "Set Up" above to add your organization\'s name, address, and other master details.',
-                style: TextStyle(fontSize: 13, color: Brand.muted)),
+                '$tapWord "Set Up Company Info" above to add your organization\'s name, address, and other master details.',
+                style: const TextStyle(fontSize: 13, color: Brand.muted)),
           ])
         else ...[
           _summary(d),
-          SizedBox(
-            height: 46,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-              children: [
-                for (final t in _tabs.where(_seeTab))
-                  CountChip(t, null, selected: t == tab, onTap: () => setState(() => _tab = t)),
-              ],
-            ),
-          ),
+          Builder(builder: (context) {
+            final seen = _tabs.where(_seeTab).toList();
+            return Padding(
+              padding: const EdgeInsets.only(top: 4, bottom: 12),
+              child: UnderlineTabs.labels(seen,
+                  index: seen.indexOf(tab).clamp(0, seen.length - 1), onChanged: (i) => setState(() => _tab = seen[i])),
+            );
+          }),
           ..._tabBody(context, tab, d, reload, edit),
         ],
       ],
@@ -196,8 +192,13 @@ class _OrgInfoTabState extends State<OrgInfoTab> {
       if (str(c['country']).isNotEmpty) str(c['country']),
     ].join('  ·  ');
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-      child: Card(
+      padding: const EdgeInsets.only(top: 4, bottom: 8),
+      child: Container(
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: const Color(0xFFE2E8F0)),
+        ),
         child: Padding(
           padding: const EdgeInsets.all(14),
           child: Column(
@@ -311,7 +312,7 @@ class _OrgInfoTabState extends State<OrgInfoTab> {
             FieldRow('TCS applicable', c['tcs_applicable'] == true ? 'Yes' : 'No'),
           ]),
         ];
-      case 'Partners':
+      case 'Directors':
         return [_partners(context, d, reload)];
       case 'Contacts':
         return _list(
@@ -492,15 +493,15 @@ class _OrgInfoTabState extends State<OrgInfoTab> {
     return [
       if (canAdd)
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+          padding: const EdgeInsets.only(bottom: 10),
           child: Align(
             alignment: Alignment.centerLeft,
-            child: PillButton(addLabel.replaceFirst('+ ', ''), icon: Icons.add_rounded, onPressed: onAdd),
+            child: HeaderButton(addLabel.startsWith('+ ') ? addLabel : '+ $addLabel', onPressed: onAdd),
           ),
         ),
       if (rows.isEmpty)
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+          padding: const EdgeInsets.only(top: 8, bottom: 8),
           child: Text(empty, style: const TextStyle(fontSize: 13, color: Brand.muted)),
         )
       else
@@ -514,57 +515,9 @@ class _OrgInfoTabState extends State<OrgInfoTab> {
     if (await runAction(context, () => Api.delete(path))) reload();
   }
 
-  Widget _partners(BuildContext context, _InfoData d, VoidCallback reload) {
-    final mayEdit = _feat('partners', 'edit');
-    final partners = d.partners ?? const <Json>[];
-    return DetailSection(
-      'Partners',
-      action: mayEdit
-          ? TextButton(
-              onPressed: () async {
-                if (await editPartners(context, partners)) reload();
-              },
-              child: Text(partners.isEmpty ? '+ Add partners' : 'Manage partners'),
-            )
-          : null,
-      children: [
-        const Text(
-          "Partners are the company's top approval level: final approvers on legacy purchase orders, escalation contacts "
-          'for overdue PM milestones, and the default signatory on letters and certificates. Pick them from the users synced from Azure.',
-          style: TextStyle(fontSize: 12.5, color: Brand.muted, height: 1.4),
-        ),
-        const SizedBox(height: 10),
-        if (d.partnersError != null)
-          ErrorBanner(d.partnersError!)
-        else if (partners.isEmpty)
-          Text('No partners set yet${mayEdit ? ' — use “+ Add partners” to pick them from the user list.' : '.'}',
-              style: const TextStyle(fontSize: 13, color: Brand.muted))
-        else
-          for (final p in partners)
-            Container(
-              padding: const EdgeInsets.symmetric(vertical: 10),
-              decoration: const BoxDecoration(border: Border(top: BorderSide(color: Brand.border))),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(children: [
-                    Flexible(
-                      child: Text(str(p['name']),
-                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Brand.heading)),
-                    ),
-                    if (p['is_active'] == false) ...[
-                      const SizedBox(width: 8),
-                      const StatusBadge('Inactive', color: _red),
-                    ],
-                  ]),
-                  Text([p['designation'], p['email']].map(str).where((s) => s.isNotEmpty).join(' · '),
-                      style: const TextStyle(fontSize: 12.5, color: Brand.muted)),
-                ],
-              ),
-            ),
-      ],
-    );
-  }
+  Widget _partners(BuildContext context, _InfoData d, VoidCallback reload) =>
+      DirectorsPanel(partners: d.partners ?? const <Json>[], error: d.partnersError, reload: reload);
+
 }
 
 extension _Let on String {
@@ -585,8 +538,13 @@ class _Item extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-      child: Card(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Container(
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: const Color(0xFFE2E8F0)),
+        ),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(14, 12, 6, 6),
           child: Column(

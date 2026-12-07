@@ -267,7 +267,7 @@ class _RoleNotificationsEditorState extends State<RoleNotificationsEditor> {
                 final faded = ((personal && !own) || dflt) && cur.contains(ck);
                 return Opacity(
                   opacity: faded ? 0.55 : 1,
-                  child: FilterChip(
+                  child: TogglePill(
                     label: Text(str(c['label']), style: const TextStyle(fontSize: 12)),
                     selected: checked,
                     visualDensity: VisualDensity.compact,

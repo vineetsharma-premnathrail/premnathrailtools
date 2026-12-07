@@ -50,7 +50,7 @@ def _factory_row(name, **over):
     row = {
         "Employee ID": "E-" + name.upper().replace(" ", "-"), "Full Name": name, "Worker Category": "Factory / workshop", "Date of Joining": "01-11-2026",
         "Plant / Site": "Main Plant", "Department": "Production", "Reporting Manager / Supervisor": "MGR-01",
-        "Shift": "GEN", "Mobile Number": "9876543210", "Father's Name": "Sample Father",
+        "Mobile Number": "9876543210", "Father's Name": "Sample Father",
         "Date of Birth": "15-06-1995", "Emergency Contact Name": "Sample Spouse",
         "Emergency Contact Relationship": "Spouse", "Emergency Contact Phone": "9876500000",
         "PAN": "ABCDE1234F", "Aadhaar (last 4)": "0123",
@@ -96,7 +96,10 @@ def test_template_has_the_form_columns_and_the_masters(client, db, org):
     assert "PF Applicable" not in headers and "ESIC Applicable" not in headers
     assert "UAN / PF Number" in headers and "ESIC Number" in headers
     text = " ".join(str(c.value) for row in wb["Instructions"].iter_rows() for c in row if c.value)
-    for expected in ("Main Plant", "North Stores", "GEN", "Pantry", "Trainee / Apprentice", "DD-MM-YYYY"):
+    for gone in ("Probation Status", "Probation End Date", "Contract Start Date", "Contract End Date", "Shift",
+                 "Induction", "Induction Date", "Medical Clearance", "Clearance Date", "HR Internal Notes"):
+        assert gone not in headers and f"{gone} *" not in headers  # owner, 2026-12-07
+    for expected in ("Main Plant", "North Stores", "Pantry", "Trainee / Apprentice", "DD-MM-YYYY"):
         assert expected in text
 
 
@@ -142,7 +145,7 @@ def test_commit_saves_valid_rows_and_skips_bad_ones(client, db, org):
     saved = {p.full_name: p for p in _workers(db)}
     assert set(saved) == {"Sample Fitter", "Sample Clerk", "Sample Twin"}
     fitter = saved["Sample Fitter"]
-    assert fitter.reporting_manager_id == org["mgr"].id and fitter.shift_id == org["shift"].id
+    assert fitter.reporting_manager_id == org["mgr"].id and fitter.shift_id is None  # Shift is set on the record later
     assert fitter.branch_id == org["p1"].id and fitter.department_id == org["prod"].id
     assert fitter.safety_induction_status == "pending" and fitter.employment_type == "permanent"
     assert fitter.aadhaar_last4 == "0123" and fitter.created_by_id == org["hr"].id
@@ -161,9 +164,10 @@ def test_wrong_file_type_gives_the_reason(client, db, org):
     assert r.status_code == 422 and "Excel file (.xlsx)" in r.json()["detail"]
 
 
-def test_no_contractor_columns_and_category_only_columns_locked(client, db, org):
-    """No contractor columns / Contract labour (owner, 2026-12-04). A column that is only for some categories
-    (Induction: not Office staff) is greyed and locked in the template, and the import refuses a value there."""
+def test_no_contractor_columns_and_removed_columns_ignored(client, db, org):
+    """No contractor columns / Contract labour (owner, 2026-12-04). Shift, Induction and the other columns
+    removed on 2026-12-07 are not in the template; an older sheet that still has them gets them listed as
+    unknown columns and ignored, and a factory row without a shift still saves."""
     r = client.get(f"{BASE}/template", headers=hdr(org["hr"]))
     wb = load_workbook(io.BytesIO(r.content))
     ws = wb["Employees"]
@@ -171,15 +175,11 @@ def test_no_contractor_columns_and_category_only_columns_locked(client, db, org)
     assert not [h for h in headers if "Contractor" in str(h) or "Work Order" in str(h)]
     text = " ".join(str(c.value) for row in wb["Instructions"].iter_rows() for c in row if c.value)
     assert "Contract labour" not in text
-    col = headers.index("Induction") + 1
-    assert "Only for: " in ws.cell(row=1, column=col).comment.text
-    assert "Office staff" not in ws.cell(row=1, column=col).comment.text
-    assert len(ws.conditional_formatting) >= 1
 
-    rows = [_factory_row("Sample Clerk", **{"Worker Category": "Office staff", "Induction": "Completed"}),
+    rows = [_factory_row("Sample Fitter", **{"Shift": "GEN", "Induction": "Completed"}),
             _factory_row("Sample Labour", **{"Worker Category": "Contract labour"})]
     body = _post(client, org["hr"], "preview", rows).json()
-    clerk, labour = body["rows"]
-    e = next(x for x in clerk["errors"] if x["column"] == "Induction")
-    assert "only for" in e["message"] and "Office staff" in e["message"]
+    fitter, labour = body["rows"]
+    assert fitter["status"] == "ok", fitter
+    assert set(body["unknown_columns"]) >= {"Shift", "Induction"}
     assert labour["errors"][0]["column"] == "Worker Category"

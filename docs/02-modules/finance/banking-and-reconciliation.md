@@ -6,9 +6,9 @@ status: Draft
 version: 1.0
 owner: Vineet Sharma (Project Lead)
 audience: Finance team, treasury users, approvers, developers, administrators
-last_verified: 2026-11-28
+last_verified: 2026-12-07
 review_cycle: Monthly
-source_commit: ff742397 plus uncommitted working-tree changes
+source_commit: 3cdd5ead plus uncommitted working-tree changes
 sources: backend/app/modules/accounts/routes/bank_accounts.py, backend/app/modules/accounts/routes/bank_statements.py, backend/app/modules/accounts/routes/bank_reconciliations.py, backend/app/modules/accounts/routes/cash_position.py, backend/app/modules/accounts/routes/liquidity_forecast.py, backend/app/modules/accounts/services/bank_statements.py, backend/app/modules/accounts/services/bank_statement_formats.py, backend/app/modules/accounts/services/cash_position.py, backend/app/modules/accounts/service.py, backend/app/modules/accounts/models/bank_account.py, backend/app/modules/accounts/models/bank_statement.py, backend/app/modules/accounts/models/bank_reconciliation.py, backend/app/modules/accounts/models/cash_forecast_item.py, backend/app/modules/accounts/access.py, backend/app/core/features/accounts_b.py, backend/app/core/permission_registry.py, frontend/src/app/dashboard/finance/banking/, frontend/src/app/dashboard/finance/masters/page.tsx, frontend/src/components/finance/BankStatementPanel.tsx, frontend/src/components/finance/CashPositionTab.tsx
 ---
 
@@ -38,7 +38,7 @@ Every Finance screen shows the Finance navigation. Bank & Cash is one page at `/
 
 The Accounts tab rides on the bank book permission because it shows ledger balances (`frontend/src/app/dashboard/finance/banking/page.tsx:33`). The page reads `?tab=guarantees`, `?tab=liquidity` or `?tab=reconciliation` to open a sub-tab directly (`frontend/src/app/dashboard/finance/banking/page.tsx:40`, `frontend/src/app/dashboard/finance/banking/page.tsx:87`).
 
-Bank and cash accounts are created and edited on a different page: Finance > Masters, section "Bank & cash accounts" (button "+ New Account"), on the permission-matrix tab `bank_cash_accounts` (`frontend/src/app/dashboard/finance/masters/page.tsx:946`, `frontend/src/app/dashboard/finance/masters/page.tsx:1027`).
+Bank and cash accounts are created and edited on a different page: Finance > Masters, section "Bank & cash accounts" (button "+ New Account"), on the permission-matrix tab `bank_cash_accounts` (`frontend/src/app/dashboard/finance/masters/page.tsx:947`, `frontend/src/app/dashboard/finance/masters/page.tsx:1028`).
 
 ### Screen details
 
@@ -91,7 +91,7 @@ A bank or cash account is a row of `bank_accounts`. Its balance is never stored:
 | An account with vouchers cannot be deleted | 409 "'<name>' has vouchers, so it can't be deleted — set its status to closed instead." | `backend/app/modules/accounts/routes/bank_accounts.py:121` |
 | Cash cannot go below zero | A vendor payment, expense or contra from a cash account that would take the cash ledger below zero is refused: "'<name>' has only <available> on <date>; paying <amount> would make cash negative. Record the cash withdrawal/receipt first (a contra or receipt voucher)." Banks are not checked. The check is skipped when a voucher is created held for approval and runs again when the held voucher is posted (`backend/app/modules/accounts/services/vouchers.py:295`, `backend/app/modules/accounts/services/vouchers.py:407`). | `backend/app/modules/accounts/services/vouchers.py:57`, `backend/app/modules/accounts/services/vouchers.py:296` |
 
-The masters form refuses a missing name, account number (bank only) or ledger with "Fill in the <list>." before sending (`frontend/src/app/dashboard/finance/masters/page.tsx:992`).
+The masters form refuses a missing name, account number (bank only) or ledger with "Fill in the <list>." before sending (`frontend/src/app/dashboard/finance/masters/page.tsx:993`).
 
 ### Routes
 
@@ -463,7 +463,7 @@ The tab shows three stat cards ("Bank & Cash Today", "Projected after <n> weeks"
 
 `get_liquidity_forecast` is a simpler projection with no stored table. Current cash is the book balance of every active bank or cash account today. Posted sales invoices with amount due are inflows and posted vendor bills with amount due are outflows (due date, or invoice date plus the vendor's payment days when there is none). Each is placed in a bucket by days from today: `overdue` (negative), `due_0_30` (up to 30), `due_31_60` (up to 60), `due_61_plus`. For each bucket in that order the net and a running projected balance are returned (`backend/app/modules/accounts/service.py:1423`, `backend/app/modules/accounts/service.py:1432`, `backend/app/modules/accounts/service.py:1457`).
 
-The web client defines an API method for it, but no screen calls it. The Liquidity Forecast sub-tab uses the cash position (section 7) instead (`frontend/src/lib/api.ts:3092`, `frontend/src/components/finance/CashPositionTab.tsx:46`).
+The web client defines an API method for it, but no screen calls it. The Liquidity Forecast sub-tab uses the cash position (section 7) instead (`frontend/src/lib/api.ts:3162`, `frontend/src/components/finance/CashPositionTab.tsx:46`).
 
 ## 9. Numbering and generated documents
 
@@ -512,7 +512,7 @@ The approval engine is not used in this area. Completion of a reconciliation is 
 - **HDFC note versus template.** The HDFC template note says the Chq./Ref.No. column is "matched as both the UTR and the cheque number". The template maps that header only to `reference`; the cheque matcher then reads the line's `reference` as a cheque candidate in pass 2 (`backend/app/modules/accounts/services/bank_statement_formats.py:53`, `backend/app/modules/accounts/services/bank_statements.py:200`).
 - **Identical branches in `expand_item`.** For a non-repeating item the code returns the same list in both branches of a condition (`return [item.expected_date] if item.expected_date <= until else [item.expected_date]`) (`backend/app/modules/accounts/services/cash_position.py:87`).
 - **Planned item bank account is not used.** `bank_account_id` on a planned item is stored and validated but the cash position never reads it (`backend/app/modules/accounts/models/cash_forecast_item.py:42`, `backend/app/modules/accounts/services/cash_position.py:235`).
-- **Message names a section that has another title.** The service message for a missing ledger reads "Bank account '<name>' has no GL ledger linked — set one under Finance > Masters > Bank Accounts first." The Masters page names the section "Bank & cash accounts" (`backend/app/modules/accounts/service.py:1332`, `frontend/src/app/dashboard/finance/masters/page.tsx:1027`).
+- **Message names a section that has another title.** The service message for a missing ledger reads "Bank account '<name>' has no GL ledger linked — set one under Finance > Masters > Bank Accounts first." The Masters page names the section "Bank & cash accounts" (`backend/app/modules/accounts/service.py:1332`, `frontend/src/app/dashboard/finance/masters/page.tsx:1028`).
 - **Unused API.** `GET /accounts/liquidity-forecast` has no screen (section 8).
 - **Held vouchers cannot be matched.** Only vouchers in status `posted` appear as sides, so a voucher in `pending_approval` cannot be matched until it is approved (`backend/app/modules/accounts/service.py:1265`).
 - **Booking and approval.** A booked debit above the expense approval limit is refused; a booked credit (other receipt) has no limit (`backend/app/modules/accounts/services/bank_statements.py:324`).
@@ -532,5 +532,5 @@ The approval engine is not used in this area. Completion of a reconciliation is 
 - The live value of the setting `expense_payment_approval_limit` decides whether a debit line can be booked from a statement. The default in code is 0, which means no limit (`backend/app/modules/accounts/settings.py:26`).
 - Whether a role customisation of the features `bank_statements`, `book_statement_lines` and `completion` exists in the live database cannot be read from the code. Until a role is customised the features follow the tab actions (`backend/app/core/features/accounts_b.py:7`).
 - The account list route needs only app access, while the Accounts tab needs the bank book tab. Whether a user without the bank book tab should be able to read balances through the API is an owner decision (`backend/app/modules/accounts/routes/bank_accounts.py:51`).
-- `GET /accounts/liquidity-forecast` has no screen. Whether it is kept for other clients (for example the mobile app) cannot be seen in the web code (`frontend/src/lib/api.ts:3092`).
+- `GET /accounts/liquidity-forecast` has no screen. Whether it is kept for other clients (for example the mobile app) cannot be seen in the web code (`frontend/src/lib/api.ts:3162`).
 - The booking of a statement line posts without payment approval and relies on a different person than the uploader booking it. Whether a booked other-receipt (credit) should also be limited is not stated in the code (`backend/app/modules/accounts/services/bank_statements.py:319`).

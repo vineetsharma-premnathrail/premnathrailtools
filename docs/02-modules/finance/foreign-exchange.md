@@ -6,9 +6,9 @@ status: Draft
 version: 1.0
 owner: Vineet Sharma (Project Lead)
 audience: Finance team, approvers, sales and procurement users who price in a foreign currency, developers, administrators
-last_verified: 2026-11-28
+last_verified: 2026-12-07
 review_cycle: Monthly
-source_commit: ff742397 plus uncommitted working-tree changes
+source_commit: 3cdd5ead plus uncommitted working-tree changes
 sources: backend/app/modules/accounts/routes/fx.py, backend/app/modules/accounts/services/fx.py, backend/app/modules/accounts/models/fx.py, backend/app/modules/accounts/schemas/fx.py, backend/app/modules/accounts/service.py, backend/app/modules/accounts/services/vouchers.py, backend/app/modules/accounts/models/vendor_invoice.py, backend/app/modules/accounts/models/ar_transaction.py, backend/app/modules/accounts/models/payment_transaction.py, backend/app/modules/products/pricing.py, backend/app/modules/products/routes/price_conditions.py, backend/app/core/features/accounts_b.py, backend/app/core/permission_registry.py, frontend/src/app/dashboard/finance/currencies/page.tsx, frontend/src/components/finance/DocCurrencyFields.tsx, frontend/src/lib/financeAssetsFxApi.ts
 ---
 

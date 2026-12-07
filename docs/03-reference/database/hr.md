@@ -1,9 +1,31 @@
 # Database dictionary: hr
 
-> **GENERATED FILE. Do not edit by hand.** Source: SQLAlchemy metadata (`app.db.base.Base`). Generated on 2026-11-28 from commit ff742397 plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: SQLAlchemy metadata (`app.db.base.Base`). Generated on 2026-12-07 from commit 3cdd5ead plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
-30 tables. Type names are the SQLAlchemy types; `PK` primary key, `FK` foreign key, `NN` not null, `U` unique.
+39 tables. Type names are the SQLAlchemy types; `PK` primary key, `FK` foreign key, `NN` not null, `U` unique.
+
+## `hr_adms_requests`
+
+Model: `HrAdmsRequest`. 
+
+| Column | Type | Flags | Default | References |
+|---|---|---|---|---|
+| `id` | INTEGER | PK NN |  |  |
+| `received_at` | DATETIME | NN | db: now() |  |
+| `serial_no` | VARCHAR(40) |  |  |  |
+| `method` | VARCHAR(8) | NN |  |  |
+| `endpoint` | VARCHAR(40) | NN |  |  |
+| `table_name` | VARCHAR(30) |  |  |  |
+| `query_string` | TEXT |  |  |  |
+| `remote_ip` | VARCHAR(64) |  |  |  |
+| `content_type` | VARCHAR(100) |  |  |  |
+| `body` | TEXT |  |  |  |
+| `body_bytes` | INTEGER | NN | 0 |  |
+| `line_count` | INTEGER | NN | 0 |  |
+| `reply` | TEXT |  |  |  |
+
+Indexes: `ix_hr_adms_requests_received_at` (received_at); `ix_hr_adms_requests_serial_no` (serial_no); `ix_hr_adms_requests_table_name` (table_name)
 
 ## `hr_asset_assignments`
 
@@ -124,6 +146,34 @@ Model: `HrAttendanceRegularization`. AR-YYYY-NNNN — employee's request to corr
 
 Indexes: `ix_hr_attendance_regularizations_approver_id` (approver_id); `ix_hr_attendance_regularizations_request_no` (request_no) unique; `ix_hr_attendance_regularizations_status` (status); `ix_hr_attendance_regularizations_user_id` (user_id)
 
+## `hr_biometric_devices`
+
+Model: `HrBiometricDevice`. 
+
+| Column | Type | Flags | Default | References |
+|---|---|---|---|---|
+| `id` | INTEGER | PK NN |  |  |
+| `serial_no` | VARCHAR(40) | NN U |  |  |
+| `name` | VARCHAR(100) |  |  |  |
+| `direction` | VARCHAR(10) | NN | both |  |
+| `is_active` | BOOLEAN | NN | True |  |
+| `first_seen_at` | DATETIME |  |  |  |
+| `last_seen_at` | DATETIME |  |  |  |
+| `last_ip` | VARCHAR(64) |  |  |  |
+| `last_info` | TEXT |  |  |  |
+| `last_attlog_stamp` | VARCHAR(40) |  |  |  |
+| `approved_at` | DATETIME |  |  |  |
+| `approved_by_id` | INTEGER |  |  | users.id |
+| `test_cmd_id` | INTEGER |  |  |  |
+| `test_requested_at` | DATETIME |  |  |  |
+| `test_sent_at` | DATETIME |  |  |  |
+| `test_answered_at` | DATETIME |  |  |  |
+| `test_reply` | TEXT |  |  |  |
+| `created_at` | DATETIME | NN | db: now() |  |
+| `updated_at` | DATETIME | NN | db: now() |  |
+
+Indexes: `ix_hr_biometric_devices_serial_no` (serial_no) unique
+
 ## `hr_checklist_items`
 
 Model: `HrChecklistItem`. 
@@ -221,10 +271,17 @@ Model: `HrEmployeeProfile`. HR-owned workforce record: one per portal user, plus
 | `lock_changed_by_id` | INTEGER |  |  |  |
 | `user_id` | INTEGER | U |  | users.id |
 | `employee_code` | VARCHAR(30) | U |  |  |
+| `biometric_code` | VARCHAR(20) | U |  |  |
 | `worker_type` | VARCHAR(20) | NN | office |  |
+| `worker_type_other` | VARCHAR(100) |  |  |  |
 | `full_name` | VARCHAR(150) |  |  |  |
+| `first_name` | VARCHAR(60) |  |  |  |
+| `middle_name` | VARCHAR(60) |  |  |  |
+| `last_name` | VARCHAR(60) |  |  |  |
 | `date_of_joining` | DATE |  |  |  |
 | `reporting_manager_id` | INTEGER |  |  | users.id |
+| `reporting_profile_id` | INTEGER |  |  | hr_employee_profiles.id |
+| `work_site_id` | INTEGER |  |  | hr_work_sites.id |
 | `contractor_name` | VARCHAR(150) |  |  |  |
 | `contractor_worker_id` | VARCHAR(50) |  |  |  |
 | `contractor_contact_person` | VARCHAR(150) |  |  |  |
@@ -259,9 +316,12 @@ Model: `HrEmployeeProfile`. HR-owned workforce record: one per portal user, plus
 | `date_of_exit` | DATE |  |  |  |
 | `exit_reason` | TEXT |  |  |  |
 | `gender` | VARCHAR(20) |  |  |  |
+| `gender_other` | VARCHAR(50) |  |  |  |
 | `date_of_birth` | DATE |  |  |  |
+| `father_name` | VARCHAR(150) |  |  |  |
 | `blood_group` | VARCHAR(10) |  |  |  |
 | `marital_status` | VARCHAR(20) |  |  |  |
+| `marital_status_other` | VARCHAR(50) |  |  |  |
 | `personal_email` | VARCHAR(255) |  |  |  |
 | `personal_phone` | VARCHAR(30) |  |  |  |
 | `emergency_contact_name` | VARCHAR(150) |  |  |  |
@@ -270,9 +330,13 @@ Model: `HrEmployeeProfile`. HR-owned workforce record: one per portal user, plus
 | `current_address` | TEXT |  |  |  |
 | `permanent_address` | TEXT |  |  |  |
 | `pan_number` | VARCHAR(20) |  |  |  |
+| `aadhaar_number` | VARCHAR(12) |  |  |  |
 | `aadhaar_last4` | VARCHAR(4) |  |  |  |
 | `uan_number` | VARCHAR(20) |  |  |  |
 | `esic_number` | VARCHAR(20) |  |  |  |
+| `pf_applicable` | BOOLEAN |  |  |  |
+| `esic_applicable` | BOOLEAN |  |  |  |
+| `family_members` | JSON |  |  |  |
 | `work_location` | VARCHAR(150) |  |  |  |
 | `org_fields_locked` | BOOLEAN | NN | True |  |
 | `notes` | TEXT |  |  |  |
@@ -281,7 +345,7 @@ Model: `HrEmployeeProfile`. HR-owned workforce record: one per portal user, plus
 | `created_at` | DATETIME | NN | db: now() |  |
 | `updated_at` | DATETIME | NN | db: now() |  |
 
-Indexes: `ix_hr_employee_profiles_branch_id` (branch_id); `ix_hr_employee_profiles_cost_center_id` (cost_center_id); `ix_hr_employee_profiles_department_id` (department_id); `ix_hr_employee_profiles_designation_id` (designation_id); `ix_hr_employee_profiles_employee_code` (employee_code) unique; `ix_hr_employee_profiles_employment_status` (employment_status); `ix_hr_employee_profiles_grade_id` (grade_id); `ix_hr_employee_profiles_reporting_manager_id` (reporting_manager_id); `ix_hr_employee_profiles_shift_id` (shift_id); `ix_hr_employee_profiles_user_id` (user_id) unique; `ix_hr_employee_profiles_work_email` (work_email); `ix_hr_employee_profiles_worker_type` (worker_type)
+Indexes: `ix_hr_employee_profiles_biometric_code` (biometric_code) unique; `ix_hr_employee_profiles_branch_id` (branch_id); `ix_hr_employee_profiles_cost_center_id` (cost_center_id); `ix_hr_employee_profiles_department_id` (department_id); `ix_hr_employee_profiles_designation_id` (designation_id); `ix_hr_employee_profiles_employee_code` (employee_code) unique; `ix_hr_employee_profiles_employment_status` (employment_status); `ix_hr_employee_profiles_grade_id` (grade_id); `ix_hr_employee_profiles_reporting_manager_id` (reporting_manager_id); `ix_hr_employee_profiles_reporting_profile_id` (reporting_profile_id); `ix_hr_employee_profiles_shift_id` (shift_id); `ix_hr_employee_profiles_user_id` (user_id) unique; `ix_hr_employee_profiles_work_email` (work_email); `ix_hr_employee_profiles_work_site_id` (work_site_id); `ix_hr_employee_profiles_worker_type` (worker_type)
 
 ## `hr_expense_claim_items`
 
@@ -446,7 +510,7 @@ Indexes: `ix_hr_leave_types_code` (code) unique
 
 ## `hr_lifecycle_events`
 
-Model: `HrLifecycleEvent`. Joiner / mover / leaver event (LC-YYYY-NNNN). `user_id` is nullable
+Model: `HrLifecycleEvent`. Joiner / mover / leaver event (LC-YYYY-NNNN). The person is the HR
 
 | Column | Type | Flags | Default | References |
 |---|---|---|---|---|
@@ -454,6 +518,7 @@ Model: `HrLifecycleEvent`. Joiner / mover / leaver event (LC-YYYY-NNNN). `user_i
 | `event_no` | VARCHAR(30) | NN U |  |  |
 | `event_type` | VARCHAR(20) | NN |  |  |
 | `user_id` | INTEGER |  |  | users.id |
+| `profile_id` | INTEGER |  |  | hr_employee_profiles.id |
 | `candidate_name` | VARCHAR(150) |  |  |  |
 | `candidate_email` | VARCHAR(255) |  |  |  |
 | `status` | VARCHAR(20) | NN | in_progress |  |
@@ -483,7 +548,54 @@ Model: `HrLifecycleEvent`. Joiner / mover / leaver event (LC-YYYY-NNNN). `user_i
 | `created_at` | DATETIME | NN | db: now() |  |
 | `updated_at` | DATETIME | NN | db: now() |  |
 
-Indexes: `ix_hr_lifecycle_events_event_no` (event_no) unique; `ix_hr_lifecycle_events_event_type` (event_type); `ix_hr_lifecycle_events_status` (status); `ix_hr_lifecycle_events_user_id` (user_id)
+Indexes: `ix_hr_lifecycle_events_event_no` (event_no) unique; `ix_hr_lifecycle_events_event_type` (event_type); `ix_hr_lifecycle_events_profile_id` (profile_id); `ix_hr_lifecycle_events_status` (status); `ix_hr_lifecycle_events_user_id` (user_id)
+
+## `hr_org_changes`
+
+Model: `HrOrgChange`. Append-only business log; never updated or deleted by the app.
+
+| Column | Type | Flags | Default | References |
+|---|---|---|---|---|
+| `id` | BIGINT | PK NN |  |  |
+| `occurred_at` | DATETIME | NN | db: now() |  |
+| `change_type` | VARCHAR(30) | NN |  |  |
+| `subject_profile_id` | INTEGER |  |  | hr_employee_profiles.id |
+| `subject_user_id` | INTEGER |  |  | users.id |
+| `position_id` | INTEGER |  |  | hr_positions.id |
+| `request_id` | INTEGER |  |  | hr_reporting_changes.id |
+| `old_value` | JSON |  |  |  |
+| `new_value` | JSON |  |  |  |
+| `summary` | TEXT | NN |  |  |
+| `source` | VARCHAR(30) |  |  |  |
+| `actor_id` | INTEGER |  |  | users.id |
+
+Indexes: `ix_hr_org_changes_change_type` (change_type); `ix_hr_org_changes_occurred_at` (occurred_at); `ix_hr_org_changes_position_id` (position_id); `ix_hr_org_changes_request_id` (request_id); `ix_hr_org_changes_subject_occurred` (subject_profile_id, occurred_at); `ix_hr_org_changes_subject_profile_id` (subject_profile_id); `ix_hr_org_changes_subject_user_id` (subject_user_id)
+
+## `hr_org_snapshots`
+
+Model: `HrOrgSnapshot`. 
+
+| Column | Type | Flags | Default | References |
+|---|---|---|---|---|
+| `id` | INTEGER | PK NN |  |  |
+| `kind` | VARCHAR(10) | NN | manual |  |
+| `period` | VARCHAR(7) |  |  |  |
+| `title` | VARCHAR(150) | NN |  |  |
+| `as_of_date` | DATE | NN |  |  |
+| `taken_at` | DATETIME | NN | db: now() |  |
+| `schema_version` | INTEGER | NN | 1 |  |
+| `payload` | JSON | NN |  |  |
+| `node_count` | INTEGER | NN | 0 |  |
+| `position_count` | INTEGER | NN | 0 |  |
+| `vacant_count` | INTEGER | NN | 0 |  |
+| `department_count` | INTEGER | NN | 0 |  |
+| `level_count` | INTEGER | NN | 0 |  |
+| `notes` | TEXT |  |  |  |
+| `created_by_id` | INTEGER |  |  | users.id |
+| `created_at` | DATETIME | NN | db: now() |  |
+| `updated_at` | DATETIME | NN | db: now() |  |
+
+Indexes: `ix_hr_org_snapshots_taken_at` (taken_at); `uq_hr_org_snapshot_auto_period` (period) unique
 
 ## `hr_overtime`
 
@@ -511,6 +623,53 @@ Model: `HrOvertime`. OT-YYYY-NNNN.
 
 Indexes: `ix_hr_overtime_approver_id` (approver_id); `ix_hr_overtime_request_no` (request_no) unique; `ix_hr_overtime_status` (status); `ix_hr_overtime_user_id` (user_id); `ix_hr_overtime_work_date` (work_date)
 
+## `hr_position_assignments`
+
+Model: `HrPositionAssignment`. 
+
+| Column | Type | Flags | Default | References |
+|---|---|---|---|---|
+| `id` | INTEGER | PK NN |  |  |
+| `position_id` | INTEGER | NN |  | hr_positions.id |
+| `profile_id` | INTEGER | NN |  | hr_employee_profiles.id |
+| `valid_from` | DATE | NN |  |  |
+| `valid_to` | DATE |  |  |  |
+| `is_primary` | BOOLEAN | NN | True |  |
+| `source` | VARCHAR(20) | NN | manual |  |
+| `reason` | TEXT |  |  |  |
+| `created_by_id` | INTEGER |  |  | users.id |
+| `created_at` | DATETIME | NN | db: now() |  |
+| `updated_at` | DATETIME | NN | db: now() |  |
+
+Indexes: `ix_hr_position_assignments_position_id` (position_id); `ix_hr_position_assignments_position_valid_to` (position_id, valid_to); `ix_hr_position_assignments_profile_id` (profile_id); `uq_hr_position_assignment_open_primary` (profile_id) unique
+
+## `hr_positions`
+
+Model: `HrPosition`. 
+
+| Column | Type | Flags | Default | References |
+|---|---|---|---|---|
+| `id` | INTEGER | PK NN |  |  |
+| `code` | VARCHAR(30) | NN U |  |  |
+| `title` | VARCHAR(150) | NN |  |  |
+| `designation_id` | INTEGER |  |  | hr_designations.id |
+| `department_id` | INTEGER |  |  | departments.id |
+| `branch_id` | INTEGER |  |  | branches.id |
+| `grade_id` | INTEGER |  |  | hr_grades.id |
+| `reports_to_position_id` | INTEGER |  |  | hr_positions.id |
+| `headcount` | INTEGER | NN | 1 |  |
+| `status` | VARCHAR(20) | NN | active |  |
+| `sort_order` | INTEGER | NN | 0 |  |
+| `notes` | TEXT |  |  |  |
+| `lock_version` | INTEGER | NN | 1 |  |
+| `lock_changed_by_id` | INTEGER |  |  |  |
+| `created_by_id` | INTEGER |  |  | users.id |
+| `updated_by_id` | INTEGER |  |  | users.id |
+| `created_at` | DATETIME | NN | db: now() |  |
+| `updated_at` | DATETIME | NN | db: now() |  |
+
+Indexes: `ix_hr_positions_branch_id` (branch_id); `ix_hr_positions_code` (code) unique; `ix_hr_positions_department_id` (department_id); `ix_hr_positions_designation_id` (designation_id); `ix_hr_positions_reports_to_position_id` (reports_to_position_id); `ix_hr_positions_status` (status)
+
 ## `hr_punches`
 
 Model: `HrPunch`. 
@@ -525,10 +684,47 @@ Model: `HrPunch`.
 | `source` | VARCHAR(20) | NN | biometric |  |
 | `import_batch` | VARCHAR(40) |  |  |  |
 | `created_by_id` | INTEGER |  |  | users.id |
+| `status` | VARCHAR(20) | NN | verified |  |
+| `latitude` | NUMERIC(10, 7) |  |  |  |
+| `longitude` | NUMERIC(10, 7) |  |  |  |
+| `accuracy_m` | NUMERIC(8, 1) |  |  |  |
+| `location_id` | INTEGER |  |  | hr_work_sites.id |
+| `distance_m` | INTEGER |  |  |  |
+| `reason` | TEXT |  |  |  |
 | `created_at` | DATETIME | NN | db: now() |  |
 | `updated_at` | DATETIME | NN | db: now() |  |
 
-Indexes: `ix_hr_punches_import_batch` (import_batch); `ix_hr_punches_punched_at` (punched_at); `ix_hr_punches_user_id` (user_id)
+Indexes: `ix_hr_punches_import_batch` (import_batch); `ix_hr_punches_location_id` (location_id); `ix_hr_punches_punched_at` (punched_at); `ix_hr_punches_status` (status); `ix_hr_punches_user_id` (user_id)
+
+## `hr_reporting_changes`
+
+Model: `HrReportingChange`. 
+
+| Column | Type | Flags | Default | References |
+|---|---|---|---|---|
+| `id` | INTEGER | PK NN |  |  |
+| `change_no` | VARCHAR(30) | NN U |  |  |
+| `status` | VARCHAR(20) | NN | pending |  |
+| `subject_profile_id` | INTEGER | NN |  | hr_employee_profiles.id |
+| `subject_user_id` | INTEGER |  |  | users.id |
+| `from_manager_user_id` | INTEGER |  |  | users.id |
+| `from_supervisor_profile_id` | INTEGER |  |  | hr_employee_profiles.id |
+| `to_manager_user_id` | INTEGER |  |  | users.id |
+| `to_supervisor_profile_id` | INTEGER |  |  | hr_employee_profiles.id |
+| `move_position` | BOOLEAN | NN | True |  |
+| `from_reports_to_position_id` | INTEGER |  |  | hr_positions.id |
+| `to_reports_to_position_id` | INTEGER |  |  | hr_positions.id |
+| `reason` | TEXT | NN |  |  |
+| `source` | VARCHAR(20) |  |  |  |
+| `requested_by_id` | INTEGER | NN |  | users.id |
+| `decided_by_id` | INTEGER |  |  | users.id |
+| `decided_at` | DATETIME |  |  |  |
+| `applied_at` | DATETIME |  |  |  |
+| `failure_note` | TEXT |  |  |  |
+| `created_at` | DATETIME | NN | db: now() |  |
+| `updated_at` | DATETIME | NN | db: now() |  |
+
+Indexes: `ix_hr_reporting_changes_change_no` (change_no) unique; `ix_hr_reporting_changes_requested_by_id` (requested_by_id); `ix_hr_reporting_changes_status` (status); `ix_hr_reporting_changes_subject_profile_id` (subject_profile_id); `ix_hr_reporting_changes_subject_user_id` (subject_user_id); `uq_hr_reporting_change_one_pending` (subject_profile_id) unique
 
 ## `hr_safety_actions`
 
@@ -719,6 +915,24 @@ Model: `HrStatutoryRegister`.
 
 Indexes: `ix_hr_statutory_registers_branch_id` (branch_id); `ix_hr_statutory_registers_register_type` (register_type)
 
+## `hr_travel_attachments`
+
+Model: `HrTravelAttachment`. A file on a travel request (ticket, hotel booking, approval letter...).
+
+| Column | Type | Flags | Default | References |
+|---|---|---|---|---|
+| `id` | INTEGER | PK NN |  |  |
+| `travel_request_id` | INTEGER | NN |  | hr_travel_requests.id |
+| `doc_type` | VARCHAR(30) | NN | other |  |
+| `filename` | VARCHAR(255) | NN |  |  |
+| `file_path` | VARCHAR(1000) | NN |  |  |
+| `file_url` | VARCHAR(1000) |  |  |  |
+| `file_size` | INTEGER |  |  |  |
+| `uploaded_by_id` | INTEGER |  |  | users.id |
+| `created_at` | DATETIME |  | db: now() |  |
+
+Indexes: `ix_hr_travel_attachments_travel_request_id` (travel_request_id)
+
 ## `hr_travel_requests`
 
 Model: `HrTravelRequest`. TR-YYYY-NNNN business travel request.
@@ -733,6 +947,8 @@ Model: `HrTravelRequest`. TR-YYYY-NNNN business travel request.
 | `to_city` | VARCHAR(100) | NN |  |  |
 | `depart_date` | DATE | NN |  |  |
 | `return_date` | DATE |  |  |  |
+| `depart_time` | TIME |  |  |  |
+| `return_time` | TIME |  |  |  |
 | `travel_mode` | VARCHAR(20) | NN |  |  |
 | `accommodation_required` | BOOLEAN | NN | False |  |
 | `advance_required` | NUMERIC(12, 2) | NN | 0 |  |
@@ -779,4 +995,23 @@ Model: `HrVisitor`. Gate visitor log (VIS-YYYY-NNNN). Only the last 4 characters
 | `updated_at` | DATETIME | NN | db: now() |  |
 
 Indexes: `ix_hr_visitors_branch_id` (branch_id); `ix_hr_visitors_host_user_id` (host_user_id); `ix_hr_visitors_status` (status); `ix_hr_visitors_visit_no` (visit_no) unique
+
+## `hr_work_sites`
+
+Model: `HrWorkSite`. A work site (e.g. a customer's yard where contract labour is deployed).
+
+| Column | Type | Flags | Default | References |
+|---|---|---|---|---|
+| `id` | INTEGER | PK NN |  |  |
+| `branch_id` | INTEGER |  |  | branches.id |
+| `name` | VARCHAR(150) | NN |  |  |
+| `is_active` | BOOLEAN | NN | True |  |
+| `created_by_id` | INTEGER |  |  | users.id |
+| `latitude` | NUMERIC(10, 7) |  |  |  |
+| `longitude` | NUMERIC(10, 7) |  |  |  |
+| `radius_m` | INTEGER | NN | 200 |  |
+| `created_at` | DATETIME | NN | db: now() |  |
+| `updated_at` | DATETIME | NN | db: now() |  |
+
+Indexes: `ix_hr_work_sites_branch_id` (branch_id)
 

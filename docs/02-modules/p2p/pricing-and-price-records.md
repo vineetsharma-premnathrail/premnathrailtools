@@ -6,9 +6,9 @@ status: Draft
 version: 1.0
 owner: Vineet Sharma (Project Lead)
 audience: Purchase team, Accounts team, product owner, developers, administrators
-last_verified: 2026-11-28
+last_verified: 2026-12-07
 review_cycle: Monthly
-source_commit: ff742397 plus uncommitted working-tree changes
+source_commit: 3cdd5ead plus uncommitted working-tree changes
 sources: backend/app/modules/p2p/info_records.py, backend/app/modules/p2p/routes/info_records.py, backend/app/modules/p2p/pricing.py, backend/app/modules/p2p/item_link.py, backend/app/modules/p2p/routes/vendors.py, backend/app/modules/accounts/models/vendor_catalog_item.py, backend/app/modules/p2p/models/source_list.py, frontend/src/app/dashboard/p2p/info-records/, frontend/src/app/dashboard/p2p/vendors/
 ---
 
@@ -18,7 +18,7 @@ This document covers how rates are recorded, proposed and shown in Procurement: 
 
 ## 1. Place in the business flow
 
-Rates are used in the Store/Purchase step: the buyer reads the last paid rate and the vendors of an item while quoting, the comparison shows the last purchase order rate beside each quote, and each approved purchase order feeds its rates back into the price records. The Item Master item is the key: every price record, approved-vendor entry and purchase line is linked by the Item Master item id (`store_item_id`), never by item name or part code (`backend/app/modules/p2p/info_records.py:33`, `backend/app/modules/accounts/models/vendor_catalog_item.py:35`). See [item-master.md](../store/item-master.md) for the item master itself.
+Rates are used in the Store/Purchase step: the purchaser reads the last paid rate and the vendors of an item while quoting, the comparison shows the last purchase order rate beside each quote, and each approved purchase order feeds its rates back into the price records. The Item Master item is the key: every price record, approved-vendor entry and purchase line is linked by the Item Master item id (`store_item_id`), never by item name or part code (`backend/app/modules/p2p/info_records.py:33`, `backend/app/modules/accounts/models/vendor_catalog_item.py:35`). See [item-master.md](../store/item-master.md) for the item master itself.
 
 ## 2. Screens
 
@@ -65,7 +65,7 @@ A price record counts as valid on a date when `valid_from` is empty or not after
 
 No proposal is made when the vendor or the item is missing (`backend/app/modules/p2p/info_records.py:48`). The HTTP lookup `GET /p2p/info-records/default-price` returns the proposed price, the lead time and the minimum order quantity of the record, and limits the purchase order history to the orders the caller's data scope allows (`backend/app/modules/p2p/routes/info_records.py:183`, `backend/app/modules/p2p/routes/info_records.py:190`).
 
-When the PO draft is built from an RFQ, a line without a price takes this proposal, and the line's `price_source` is `info_record` when a price was found (`backend/app/modules/p2p/routes/rfq.py:1105`, `backend/app/modules/p2p/routes/rfq.py:1107`, `backend/app/modules/p2p/routes/rfq.py:1108`). In the Upload PO flow, every line is then given the Tally price and tax typed by the user, and `price_source` is set to `manual` (`backend/app/modules/p2p/routes/rfq.py:1291`, `backend/app/modules/p2p/routes/rfq.py:1293`). A line added by a PO amendment also gets `manual` (`backend/app/modules/p2p/po_amendments.py:273`). The PO value is always the sum of its line totals, and stays empty while any line has no price (`backend/app/modules/p2p/routes/rfq.py:974`, `backend/app/modules/p2p/routes/rfq.py:1135`).
+When the PO draft is built from an RFQ, a line without a price takes this proposal, and the line's `price_source` is `info_record` when a price was found (`backend/app/modules/p2p/routes/rfq.py:1101`, `backend/app/modules/p2p/routes/rfq.py:1103`, `backend/app/modules/p2p/routes/rfq.py:1104`). In the Upload PO flow, every line is then given the Tally price and tax typed by the user, and `price_source` is set to `manual` (`backend/app/modules/p2p/routes/rfq.py:1291`, `backend/app/modules/p2p/routes/rfq.py:1293`). A line added by a PO amendment also gets `manual` (`backend/app/modules/p2p/po_amendments.py:273`). The PO value is always the sum of its line totals, and stays empty while any line has no price (`backend/app/modules/p2p/routes/rfq.py:970`, `backend/app/modules/p2p/routes/rfq.py:1131`).
 
 ### 4.2 Quoted prices
 
@@ -73,7 +73,7 @@ A vendor's quote is entered per requisition line with unit price, discount, GST 
 
 ### 4.3 Rates coming back from purchase orders
 
-On the final approval of a purchase order, and on an approved amendment, `upsert_from_po` writes each priced line into the price record of the vendor and item. It sets the unit price and the last PO fields. It creates a price record (active, currency INR, remark "Created from PO <number>") when the vendor has no active record valid on the PO date for that item. An expired or future-dated record does not count, so a second active record for the same vendor and item can result (`backend/app/modules/p2p/info_records.py:28`, `backend/app/modules/p2p/info_records.py:65`, `backend/app/modules/p2p/info_records.py:66`). Lines without an Item Master id or without a price are skipped, and a PO without a vendor writes nothing (`backend/app/modules/p2p/info_records.py:54`, `backend/app/modules/p2p/approvals.py:266`, `backend/app/modules/p2p/approvals.py:267`, `backend/app/modules/p2p/po_amendments.py:299`).
+On the final approval of a purchase order, and on an approved amendment, `upsert_from_po` writes each priced line into the price record of the vendor and item. It sets the unit price and the last PO fields. It creates a price record (active, currency INR, remark "Created from PO <number>") when the vendor has no active record valid on the PO date for that item. An expired or future-dated record does not count, so a second active record for the same vendor and item can result (`backend/app/modules/p2p/info_records.py:28`, `backend/app/modules/p2p/info_records.py:65`, `backend/app/modules/p2p/info_records.py:66`). Lines without an Item Master id or without a price are skipped, and a PO without a vendor writes nothing (`backend/app/modules/p2p/info_records.py:54`, `backend/app/modules/p2p/approvals.py:280`, `backend/app/modules/p2p/approvals.py:281`, `backend/app/modules/p2p/po_amendments.py:299`).
 
 ### 4.4 Price history
 
@@ -104,7 +104,7 @@ Two lookups list the vendors that can supply an item, both keyed by the Item Mas
 | `GET /p2p/vendors/for-item` | Active vendors with an active catalog line linked to the item, cheapest price first, lines without a price last | `backend/app/modules/p2p/routes/vendors.py:256`, `backend/app/modules/p2p/routes/vendors.py:264`, `backend/app/modules/p2p/routes/vendors.py:267` |
 | `GET /p2p/info-records/for-item` | The price records of the item (valid-today first, then price), the approved-vendor list and the last released PO price | `backend/app/modules/p2p/routes/info_records.py:205`, `backend/app/modules/p2p/routes/info_records.py:214`, `backend/app/modules/p2p/routes/info_records.py:217` |
 
-The Raise RFQ page shows, for each picked line, vendor suggestions from the vendor lookup and marks a suggested vendor that is not active (`frontend/src/app/dashboard/p2p/rfq/new/page.tsx:354`).
+The Raise RFQ page shows, for each picked line, vendor suggestions from the vendor lookup and marks a suggested vendor that is not active (`frontend/src/app/dashboard/p2p/rfq/new/page.tsx:448`).
 
 ## 5. Price records and catalog lines
 
@@ -152,7 +152,7 @@ The API list `GET /p2p/info-records` accepts `store_item_id`, `vendor_id`, `unli
 |---|---|
 | An item with at least one source-list entry may be ordered only from a listed vendor that is not blocked and whose entry is valid on the PO date. An item with no entry is not restricted | `backend/app/modules/p2p/info_records.py:81`, `backend/app/modules/p2p/info_records.py:96` |
 | The refusal is 409 "<item> can't be ordered from <vendor>: <reason>. Approved sources: <names>. Order from an approved source, or ask Procurement to add the vendor in Procurement › Item Rates › Approved vendors." The reason is one of: blocked in its approved-vendor list; entry not valid on the date; not in the approved-vendor list | `backend/app/modules/p2p/info_records.py:102`, `backend/app/modules/p2p/info_records.py:110` |
-| The check runs when a PO draft is built from an RFQ and when a PO amendment adds lines | `backend/app/modules/p2p/routes/rfq.py:1104`, `backend/app/modules/p2p/po_amendments.py:432` |
+| The check runs when a PO draft is built from an RFQ and when a PO amendment adds lines | `backend/app/modules/p2p/routes/rfq.py:1100`, `backend/app/modules/p2p/po_amendments.py:432` |
 | One entry per item and vendor (database constraint and 409 "... is already an approved vendor for ... — edit that entry.") | `backend/app/modules/p2p/models/source_list.py:19`, `backend/app/modules/p2p/routes/info_records.py:258` |
 | At most one entry per item is "fixed": marking one clears the mark on the others of that item | `backend/app/modules/p2p/routes/info_records.py:245` |
 | The list for an item is shown with fixed entries first, then by vendor name; `valid_today` is true when the entry is not blocked and valid today | `backend/app/modules/p2p/info_records.py:157`, `backend/app/modules/p2p/info_records.py:164` |
@@ -160,7 +160,7 @@ The API list `GET /p2p/info-records` accepts `store_item_id`, `vendor_id`, `unli
 
 ### 5.4 Item Master link for purchase lines
 
-A requisition line is picked from the Item Master, and its id is copied to the PO line and used on the goods receipt (`backend/app/modules/p2p/routes/p2p_requests.py:828`, `backend/app/modules/p2p/routes/p2p_requests.py:888`, `backend/app/modules/p2p/routes/goods_receipts.py:692`). Rules:
+A requisition line is picked from the Item Master, and its id is copied to the PO line and used on the goods receipt (`backend/app/modules/p2p/routes/p2p_requests.py:832`, `backend/app/modules/p2p/routes/p2p_requests.py:892`, `backend/app/modules/p2p/routes/goods_receipts.py:720`). Rules:
 
 | Rule | Source |
 |---|---|
@@ -169,7 +169,7 @@ A requisition line is picked from the Item Master, and its id is copied to the P
 | The PO item category is `service` for item type `service`, `asset` for type `asset`, otherwise `stock` | `backend/app/modules/p2p/models/purchase_order.py:25`, `backend/app/modules/p2p/item_link.py:54` |
 | A line may instead be typed by hand when the item is not in the Item Master yet. It needs a name, a category (up to 100 characters) and a unit (up to 20 characters, kept upper case). The name and technical details together may not exceed 255 characters. A typed category that matches an active Item Master category takes that category's name and type. The line has no Item Master id until Store links it on the goods receipt | `backend/app/modules/p2p/item_link.py:66`, `backend/app/modules/p2p/item_link.py:80`, `backend/app/modules/p2p/item_link.py:87`, `backend/app/modules/p2p/item_link.py:98`, `backend/app/modules/p2p/item_link.py:104` |
 
-The functions are called when a requisition is saved, when a PO amendment adds a line, when a PO line is linked, and on goods receipt (`backend/app/modules/p2p/routes/p2p_requests.py:828`, `backend/app/modules/p2p/po_amendments.py:160`, `backend/app/modules/p2p/routes/purchase_orders.py:170`, `backend/app/modules/p2p/routes/goods_receipts.py:692`).
+The functions are called when a requisition is saved, when a PO amendment adds a line, when a PO line is linked, and on goods receipt (`backend/app/modules/p2p/routes/p2p_requests.py:832`, `backend/app/modules/p2p/po_amendments.py:160`, `backend/app/modules/p2p/routes/purchase_orders.py:204`, `backend/app/modules/p2p/routes/goods_receipts.py:720`).
 
 ## 6. Rate visibility rules
 
@@ -179,14 +179,14 @@ Rates are hidden in the API response, not in the database. The function `mask_fo
 |---|---|
 | The fields blanked are listed in `PRICE_FIELDS`, for example `unit_price`, `line_total`, `total_value`, `quoted_price`, `freight_total`, `packing_total`, `discount_pct`, `landed_total`, `landed_unit`, `default_price`, `avg_price`, `last_price`. A model field that cannot be empty is left alone, so the response stays valid | `backend/app/modules/p2p/pricing.py:19`, `backend/app/modules/p2p/pricing.py:64`, `backend/app/modules/p2p/pricing.py:73` |
 | Landed-cost fields (`po_rate`, `landed_rate`, `allocated` and others) are blanked by the landed-cost routes through the same function | `backend/app/modules/p2p/pricing.py:31`, `backend/app/modules/p2p/routes/landed_cost.py:68` |
-| Each tab has its own switch: `p2p:rfq.prices:view`, `p2p:purchase_orders.prices:view`, `p2p:vendors.prices:view` ("Prices & rates"). The requisition tab has `p2p:purchase_requisitions.prices:view` ("Prices & PO values") | `backend/app/core/features/p2p.py:71`, `backend/app/core/features/p2p.py:103`, `backend/app/core/features/p2p.py:116`, `backend/app/core/features/p2p.py:53` |
+| Each tab has its own switch: `p2p:rfq.prices:view`, `p2p:purchase_orders.prices:view`, `p2p:vendors.prices:view` ("Prices & rates"). The requisition tab has `p2p:purchase_requisitions.prices:view` ("Prices & PO values") | `backend/app/core/features/p2p.py:71`, `backend/app/core/features/p2p.py:103`, `backend/app/core/features/p2p.py:122`, `backend/app/core/features/p2p.py:53` |
 | A holder of Edit on R.F.Q, Purchase Orders or Vendors always sees that tab's rates, because they type them and a blanked rate sent back would wipe the stored one | `backend/app/modules/p2p/pricing.py:37`, `backend/app/modules/p2p/pricing.py:50`, `backend/app/modules/p2p/pricing.py:51` |
 | A user who reaches a tab's data without View on that tab (for example the Purchase desk reading the vendor master) is not governed by that tab's switch and keeps seeing rates | `backend/app/modules/p2p/pricing.py:46`, `backend/app/modules/p2p/pricing.py:47` |
 | For cross-tab lookups the strict form applies: View on the tab and its switch (or Edit on an editor tab). A caller who only reaches the lookup gets rates blanked | `backend/app/modules/p2p/pricing.py:54`, `backend/app/modules/p2p/pricing.py:59` |
 | The vendor catalog lookup, `/for-item` and every Item Rates endpoint use the strict form. Any one of the Vendors, R.F.Q or Purchase Orders switches is enough | `backend/app/modules/p2p/routes/vendors.py:248`, `backend/app/modules/p2p/routes/vendors.py:251`, `backend/app/modules/p2p/routes/info_records.py:62`, `backend/app/modules/p2p/routes/info_records.py:67` |
-| RFQ responses are masked with the R.F.Q switch (the RFQ list, detail, quotes, comparison). The split proposal is masked with the Purchase Orders switch | `backend/app/modules/p2p/routes/rfq.py:555`, `backend/app/modules/p2p/routes/mm_quotations.py:223`, `backend/app/modules/p2p/routes/mm_quotations.py:440` |
+| RFQ responses are masked with the R.F.Q switch (the RFQ list, detail, quotes, comparison). The split proposal is masked with the Purchase Orders switch | `backend/app/modules/p2p/routes/rfq.py:552`, `backend/app/modules/p2p/routes/mm_quotations.py:223`, `backend/app/modules/p2p/routes/mm_quotations.py:440` |
 | The comparison export and the catalog export are refused outright without rates | `backend/app/modules/p2p/routes/mm_quotations.py:229`, `backend/app/modules/p2p/routes/vendors.py:705` |
-| The email to Accounts has a blank rate column for a recipient who does not see rates on Purchase Orders | `backend/app/modules/p2p/rfq_handoff.py:677` |
+| The email to Accounts has a blank rate column for a recipient who does not see rates on Purchase Orders | `backend/app/modules/p2p/rfq_handoff.py:633`, `backend/app/modules/p2p/rfq_handoff.py:741` |
 | On the vendor detail page, rates in the catalog show only when the user does not reach the page through the Vendors tab, or holds Edit or the Vendors prices switch | `frontend/src/app/dashboard/p2p/vendors/[id]/page.tsx:50` |
 | In the RFQ detail page, the PO value column shows only with `p2p:purchase_orders.prices:view` or `p2p:purchase_orders:edit` | `frontend/src/app/dashboard/p2p/rfq/[id]/page.tsx:83` |
 
@@ -200,7 +200,7 @@ Rates are hidden in the API response, not in the database. The function `mask_fo
 | Remove an approved-vendor entry | `p2p:vendors.info_records:delete`, then the company delete rule for `p2p:vendors` | An entry you created, admins any | `backend/app/modules/p2p/routes/info_records.py:292`, `backend/app/modules/p2p/routes/info_records.py:293` |
 | Catalog lines | `p2p:vendors.catalog:view`, `create`, `edit`, `delete`, `import`, `export` with the matching `p2p:vendors` tab action | None | `backend/app/modules/p2p/routes/vendors.py:602`, `backend/app/modules/p2p/routes/vendors.py:610`, `backend/app/modules/p2p/routes/vendors.py:622`, `backend/app/modules/p2p/routes/vendors.py:636` |
 
-The feature `info_records` is labelled "Item Rates tab" and inherits view from the Vendors tab view, create and edit from edit, and delete from delete (`backend/app/core/features/p2p.py:113`). The feature `catalog` is labelled "Vendor catalog" and inherits create, edit and delete from edit, and import and export from import and export (`backend/app/core/features/p2p.py:110`).
+The feature `info_records` is labelled "Item Rates tab" and inherits view from the Vendors tab view, create and edit from edit, and delete from delete (`backend/app/core/features/p2p.py:119`). The feature `catalog` is labelled "Vendor catalog" and inherits create, edit and delete from edit, and import and export from import and export (`backend/app/core/features/p2p.py:116`).
 
 ## 8. Approvals
 
@@ -215,8 +215,8 @@ Price records and source-list entries have no document number. The generated out
 | Reads from / writes to | What | Source |
 |---|---|---|
 | Store, Item Master | The item id, code, name, unit, part numbers and type | `backend/app/modules/p2p/routes/info_records.py:75`, `backend/app/modules/p2p/item_link.py:42` |
-| Procurement RFQ | Quotation lines feed "last quotation"; the comparison shows the last PO price; PO drafts take the price proposal | `backend/app/modules/p2p/info_records.py:211`, `backend/app/modules/p2p/quotation_compare.py:122`, `backend/app/modules/p2p/routes/rfq.py:1107` |
-| Procurement purchase orders | Released PO lines are the price history; approval and amendments write rates back | `backend/app/modules/p2p/info_records.py:115`, `backend/app/modules/p2p/approvals.py:267` |
+| Procurement RFQ | Quotation lines feed "last quotation"; the comparison shows the last PO price; PO drafts take the price proposal | `backend/app/modules/p2p/info_records.py:211`, `backend/app/modules/p2p/quotation_compare.py:122`, `backend/app/modules/p2p/routes/rfq.py:1103` |
+| Procurement purchase orders | Released PO lines are the price history; approval and amendments write rates back | `backend/app/modules/p2p/info_records.py:115`, `backend/app/modules/p2p/approvals.py:281` |
 | Vendors | Catalog lines and source-list entries point to the vendor | `backend/app/modules/accounts/models/vendor_catalog_item.py:20`, `backend/app/modules/p2p/models/source_list.py:19` |
 | Finance | The vendor catalog table belongs to the shared vendor master of Accounts | `backend/app/modules/accounts/models/vendor_catalog_item.py:10` |
 
@@ -227,7 +227,7 @@ See [receipts.md](../store/receipts.md) for how a goods receipt posts stock at t
 | Item | What the code shows | Source |
 |---|---|---|
 | Approval of rate contracts | None | `backend/app/modules/p2p/routes/info_records.py:116` |
-| Automatic price proposal in the Upload PO flow | The proposal is computed at draft time and then replaced by the typed Tally price (`price_source` `manual`) | `backend/app/modules/p2p/routes/rfq.py:1107`, `backend/app/modules/p2p/routes/rfq.py:1291` |
+| Automatic price proposal in the Upload PO flow | The proposal is computed at draft time and then replaced by the typed Tally price (`price_source` `manual`) | `backend/app/modules/p2p/routes/rfq.py:1103`, `backend/app/modules/p2p/routes/rfq.py:1291` |
 | Linking by name or part code | Not done. Old lines typed by name are linked once by a person; a link cannot be changed | `backend/app/modules/p2p/routes/info_records.py:168` |
 | Currency conversion | The code stores a currency per catalog line and does no conversion; rates are shown with the rupee sign on the Item Rates page | `backend/app/modules/p2p/routes/vendors.py:595` |
 | Audit rows for single catalog line changes | Not written in the catalog routes | `backend/app/modules/p2p/routes/vendors.py:608` |

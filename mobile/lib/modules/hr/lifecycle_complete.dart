@@ -16,7 +16,7 @@ Future<Json?> showCompletionForm(BuildContext context, Json e, Json? meta0) asyn
   try {
     meta = meta0 ?? await lifecycleMeta();
   } catch (err) {
-    if (context.mounted) showSnack(context, ApiClient.describe(err), error: true);
+    if (context.mounted) showMessage(context, 'Form not opened', ApiClient.describe(err), danger: true);
     return null;
   }
   Json? impact;
@@ -24,7 +24,7 @@ Future<Json?> showCompletionForm(BuildContext context, Json e, Json? meta0) asyn
     try {
       impact = mapOf(await Api.get('/hr/lifecycle/events/${e['id']}/impact'));
     } catch (err) {
-      if (context.mounted) showSnack(context, ApiClient.describe(err), error: true);
+      if (context.mounted) showMessage(context, 'Form not opened', ApiClient.describe(err), danger: true);
       return null;
     }
   }

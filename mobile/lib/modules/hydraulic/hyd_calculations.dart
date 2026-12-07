@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 
 import '../../api/api.dart';
 import '../../theme.dart';
-import '../../ui/app_frame.dart';
 import '../../ui/files.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
@@ -75,65 +74,78 @@ class _HydCalculationsListState extends State<HydCalculationsList> {
           if (t['system_type'] == m && (_medium.isEmpty || _medium == m))
             t['key'] as String: '${t['label']} (${systemTypeLabels[m]})',
     };
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      floatingActionButton: CreateFab(
-          label: 'New Calculation',
-          onPressed: () async {
+    return ApiListView(
+      key: _list,
+      searchHint: 'Search calc no. or title…',
+      load: (page, search) async {
+        final p = await Api.list('/hydraulic/calculations', query: {'calc_type': _type, 'system_type': _medium, 'search': search});
+        if (mounted) setState(() => _count = p.rows.length);
+        return p;
+      },
+      header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        PageHeader('Calculations', eyebrow: 'Hydraulic & Pneumatic', actions: [
+          HeaderButton('+ New Calculation', onPressed: () async {
             await pushPage(context, const HydCalculator());
             _list.currentState?.reload();
           }),
-      body: ApiListView(
-        key: _list,
-        searchHint: 'Search calc no. or title…',
-        load: (page, search) async {
-          final p = await Api.list('/hydraulic/calculations', query: {'calc_type': _type, 'system_type': _medium, 'search': search});
-          if (mounted) setState(() => _count = p.rows.length);
-          return p;
-        },
-        header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const PageHeader('Calculations', subtitle: 'Hydraulic & Pneumatic'),
-          FilterBar(children: [
-            FilterPill(
-                label: 'Calculation',
-                value: _type,
-                allLabel: 'All calculations',
-                options: typeOpts,
-                onChanged: (v) => _refilter(() => _type = v)),
-            FilterPill(
-                label: 'Medium',
-                value: _medium,
-                allLabel: 'Hydraulic + Pneumatic',
-                options: systemTypeLabels,
-                onChanged: (v) => _refilter(() {
-                      _medium = v;
-                      if (_type.isNotEmpty && v.isNotEmpty) {
-                        final t = _types.where((x) => x['key'] == _type).firstOrNull;
-                        if (t != null && t['system_type'] != v) _type = '';
-                      }
-                    })),
-          ]),
-          if (_count != null) RowCountLine(_count!),
         ]),
-        emptyText:
-            'No saved calculations match. Size a cylinder, pump, accumulator or receiver in the calculator and save it here for the record.',
-        itemBuilder: (ctx, c, reload) => RecordCard(
-          code: txt(c['calc_number']),
-          title: txt(c['title']),
-          subtitle: txt(c['calc_type_label'] ?? c['calc_type']),
-          trailing: Padding(
-              padding: const EdgeInsets.only(left: 8), child: pill(systemTypeLabels, systemTypeHex, c['system_type'])),
-          meta: [
-            ('System', txt(c['system_number'])),
-            ('Key Result', keyResultText(c['results'] is Map ? (c['results'] as Map)['results'] : null)),
-            ('By', txt(c['created_by_name'])),
-            ('Date', fmtDate(c['created_at'])),
-          ],
-          onTap: () async {
-            await pushPage(ctx, HydCalculationDetail(id: toInt(c['id'])!));
-            reload();
-          },
-        ),
+        FilterBar(children: [
+          FilterPill(
+              label: 'Calculation',
+              value: _type,
+              allLabel: 'All calculations',
+              options: typeOpts,
+              onChanged: (v) => _refilter(() => _type = v)),
+          FilterPill(
+              label: 'Medium',
+              value: _medium,
+              allLabel: 'Hydraulic + Pneumatic',
+              options: systemTypeLabels,
+              onChanged: (v) => _refilter(() {
+                    _medium = v;
+                    if (_type.isNotEmpty && v.isNotEmpty) {
+                      final t = _types.where((x) => x['key'] == _type).firstOrNull;
+                      if (t != null && t['system_type'] != v) _type = '';
+                    }
+                  })),
+        ]),
+        if (_count != null) RowCountLine(_count!),
+      ]),
+      emptyText:
+          'No saved calculations match. Size a cylinder, pump, accumulator or receiver in the calculator and save it here for the record.',
+      columns: webNarrow(context)
+          ? null
+          : [
+              WebColumn<Json>('Calc No.', cell: (c) => txt(c['calc_number']), width: 130, link: true),
+              WebColumn<Json>('Title', cell: (c) => txt(c['title']), flex: 2, minWidth: 180),
+              WebColumn<Json>('Calculation', cell: (c) => txt(c['calc_type_label'] ?? c['calc_type']), minWidth: 150),
+              WebColumn<Json>('Type', cell: (c) => pill(systemTypeLabels, systemTypeHex, c['system_type']), width: 120),
+              WebColumn<Json>('System', cell: (c) => txt(c['system_number']), width: 120),
+              WebColumn<Json>('Key Result',
+                  cell: (c) => keyResultText(c['results'] is Map ? (c['results'] as Map)['results'] : null), minWidth: 160),
+              WebColumn<Json>('By', cell: (c) => txt(c['created_by_name']), minWidth: 120),
+              WebColumn<Json>('Date', cell: (c) => fmtDate(c['created_at']), width: 110),
+            ],
+      onRowTap: (c, reload) async {
+        await pushPage(context, HydCalculationDetail(id: toInt(c['id'])!));
+        reload();
+      },
+      itemBuilder: (ctx, c, reload) => RecordCard(
+        code: txt(c['calc_number']),
+        title: txt(c['title']),
+        subtitle: txt(c['calc_type_label'] ?? c['calc_type']),
+        trailing: Padding(
+            padding: const EdgeInsets.only(left: 8), child: pill(systemTypeLabels, systemTypeHex, c['system_type'])),
+        meta: [
+          ('System', txt(c['system_number'])),
+          ('Key Result', keyResultText(c['results'] is Map ? (c['results'] as Map)['results'] : null)),
+          ('By', txt(c['created_by_name'])),
+          ('Date', fmtDate(c['created_at'])),
+        ],
+        onTap: () async {
+          await pushPage(ctx, HydCalculationDetail(id: toInt(c['id'])!));
+          reload();
+        },
       ),
     );
   }
@@ -365,7 +377,7 @@ class _HydCalculationDetailState extends State<HydCalculationDetail> {
           ),
           if (c['system_id'] != null)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              padding: const EdgeInsets.only(bottom: 8),
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: linkBtn('${c['system_number']}${c['system_name'] != null ? ' — ${c['system_name']}' : ''} →',

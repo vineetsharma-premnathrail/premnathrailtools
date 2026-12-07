@@ -51,7 +51,7 @@ class _HandoverTabState extends State<HandoverTab> {
       widget.onJob(res);
       if (mounted) showSnack(context, success);
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) showMessage(context, 'Could not save the handover', ApiClient.describe(e), danger: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -72,7 +72,7 @@ class _HandoverTabState extends State<HandoverTab> {
             'Final inspection ${asJson(updated['summary'])['inspection_number']} raised in Quality. The Inspection & QC stage completes once Quality passes it.');
       }
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) showMessage(context, 'Could not request the QC inspection', ApiClient.describe(e), danger: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }

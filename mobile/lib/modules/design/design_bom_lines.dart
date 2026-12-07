@@ -205,10 +205,14 @@ List<Widget> bomLinesFields(BuildContext context, StateSetter setS, List<BomLine
                     if (lines.isEmpty) 'No line could be loaded — fix the rows and import again.',
                     for (final e in errors) 'Row ${e['row']}${str(e['item_code']).isEmpty ? '' : ' (${e['item_code']})'}: ${e['reason']}',
                   ].join('\n');
-                  showSnack(context, msg, error: lines.isEmpty || errors.isNotEmpty);
+                  if (lines.isEmpty || errors.isNotEmpty) {
+                    showMessage(context, 'Some rows were not imported', msg, danger: true);
+                  } else {
+                    showSnack(context, msg);
+                  }
                 }
               } catch (e) {
-                if (context.mounted) showSnack(context, ApiClient.describe(e), error: true);
+                if (context.mounted) showMessage(context, 'Import failed', ApiClient.describe(e), danger: true);
               }
             },
           ),

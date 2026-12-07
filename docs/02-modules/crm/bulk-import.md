@@ -6,9 +6,9 @@ status: Draft
 version: 1.0
 owner: Vineet Sharma (Project Lead)
 audience: CRM administrators, BD users who load history, developers
-last_verified: 2026-11-28
+last_verified: 2026-12-07
 review_cycle: Monthly
-source_commit: ff742397 plus uncommitted working-tree changes
+source_commit: 3cdd5ead plus uncommitted working-tree changes
 sources: backend/app/modules/crm/routes/bulk_import.py, backend/app/core/import_limits.py, backend/app/core/priority.py, backend/app/core/visibility.py, backend/app/modules/crm/schemas/organization.py, backend/app/modules/crm/services/org_scope.py, backend/app/modules/crm/services/user_ref.py, backend/app/modules/crm/models/inquiry.py, backend/app/modules/crm/routes/inquiries.py, frontend/src/components/crm/CrmImportDialog.tsx, frontend/src/app/dashboard/crm/bulk-import/page.tsx, frontend/src/app/dashboard/crm/organizations/page.tsx, frontend/src/app/dashboard/crm/inquiries/page.tsx, frontend/src/lib/api.ts
 ---
 
@@ -45,11 +45,11 @@ Both open the dialog `CrmImportDialog`. After a finished import the list that op
 | Error table | Columns "Row" and "Reason skipped", one line per skipped row; below it "+N more error(s) not shown." | `frontend/src/components/crm/CrmImportDialog.tsx:112`, `frontend/src/components/crm/CrmImportDialog.tsx:125` |
 | Failure of the whole call | Shown in the banner: the server's reason, or "Import failed — check the file and try again."; template failure "Could not download the template — try again." | `frontend/src/components/crm/CrmImportDialog.tsx:63`, `frontend/src/components/crm/CrmImportDialog.tsx:49` |
 
-The upload call has a timeout of 180,000 ms (`frontend/src/lib/api.ts:823`). The file picker is cleared after every attempt (`frontend/src/components/crm/CrmImportDialog.tsx:66`).
+The upload call has a timeout of 180,000 ms (`frontend/src/lib/api.ts:825`). The file picker is cleared after every attempt (`frontend/src/components/crm/CrmImportDialog.tsx:66`).
 
 ## 3. Routes
 
-Both routes are under `/api/v1/crm/bulk-import` (`backend/app/modules/crm/routes/bulk_import.py:77`, `backend/app/main.py:792`).
+Both routes are under `/api/v1/crm/bulk-import` (`backend/app/modules/crm/routes/bulk_import.py:77`, `backend/app/main.py:802`).
 
 | Method and path | Permission | Purpose | Source |
 |---|---|---|---|

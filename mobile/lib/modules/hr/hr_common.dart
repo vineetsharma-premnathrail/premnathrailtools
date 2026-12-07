@@ -1,4 +1,9 @@
+import 'dart:io' show Platform;
+
 import 'package:flutter/material.dart';
+
+import '../../ui/web_controls.dart' show FilterButton;
+import '../../ui/web_kit.dart' show AutoGrid;
 
 import '../../api/api.dart';
 import '../../theme.dart';
@@ -31,6 +36,9 @@ bool get isHrUser => Perm.hasApp('hr');
 bool hrStaffFor(String tab) => isHrUser && hrTabAllowed([tab]);
 
 int? get myUserId => Perm.userId;
+
+/// Camera choices only on the phone; Windows says "Choose file(s)".
+bool get canUseCamera => !Platform.isWindows;
 
 // ── Values ───────────────────────────────────────────────────────────────────
 
@@ -75,6 +83,12 @@ Json mapOf(Object? v) => v is Map ? Map<String, dynamic>.from(v) : <String, dyna
 
 String joinNonEmpty(List<Object?> parts, [String sep = ' · ']) =>
     parts.map(str).where((s) => s.trim().isNotEmpty).join(sep);
+
+/// "Name (Employee ID)" (portal personLabel).
+String personLabel(Object? name, Object? code, [String fallback = '—']) {
+  final n = str(name).trim().isEmpty ? fallback : str(name).trim();
+  return str(code).isEmpty ? n : '$n (${str(code)})';
+}
 
 List<Option<String>> optionsOf(Map<String, String> m) => [for (final e in m.entries) Option(e.key, e.value)];
 
@@ -221,7 +235,8 @@ class WarnBanner extends StatelessWidget {
 }
 
 /// Padding wrapper used for banners inside lists.
-Widget padded(Widget child) => Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 12), child: child);
+/// No side padding: the shell pads the page, and cards sit flush with it.
+Widget padded(Widget child) => Padding(padding: const EdgeInsets.only(bottom: 12), child: child);
 
 /// Grey hint line.
 class HintText extends StatelessWidget {
@@ -240,7 +255,7 @@ class BlockTitle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+        padding: const EdgeInsets.fromLTRB(0, 12, 0, 8),
         child: Row(
           children: [
             Expanded(
@@ -265,53 +280,48 @@ class StatTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = color ?? Brand.heading;
-    return Card(
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: selected ? c : Brand.border, width: selected ? 1.5 : 1),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Caps(label),
-              const SizedBox(height: 4),
-              Text(value, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: c)),
-              if (sub != null && sub!.isNotEmpty) ...[
-                const SizedBox(height: 2),
-                Text(sub!, style: const TextStyle(fontSize: 11.5, color: Brand.muted)),
-              ],
-            ],
+    // Portal StatCard: white, radius 14, hairline border, 22 / 700 number.
+    return WebTap(
+      onTap: onTap,
+      radius: 14,
+      builder: (context, st) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: selected ? c.withValues(alpha: 0.08) : Colors.white,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: selected ? c : (st.hovered && onTap != null ? Web.primaryBorder : const Color(0xFFE2E8F0)),
           ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Caps(label),
+            const SizedBox(height: 4),
+            Text(value, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: c)),
+            if (sub != null && sub!.isNotEmpty) ...[
+              const SizedBox(height: 2),
+              Text(sub!, style: const TextStyle(fontSize: 11.5, color: Brand.muted)),
+            ],
+          ],
         ),
       ),
     );
   }
 }
 
-/// Two tiles per row.
+/// Tiles that flow like the portal stat strip.
 class TileGrid extends StatelessWidget {
   const TileGrid(this.tiles, {super.key});
   final List<Widget> tiles;
 
+  // Portal stat strip: equal columns at least 180 wide (grid auto-fill,
+  // gap 12), so 2 on a phone and 5-7 on a wide window; never stretched tiles.
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-        child: LayoutBuilder(
-          builder: (ctx, c) {
-            final w = (c.maxWidth - 8) / 2;
-            return Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [for (final t in tiles) SizedBox(width: w, child: t)],
-            );
-          },
-        ),
+        padding: const EdgeInsets.only(bottom: 12),
+        child: AutoGrid(minWidth: (_) => 180, children: tiles),
       );
 }
 
@@ -325,7 +335,7 @@ class ChipRow extends StatelessWidget {
         height: 46,
         child: ListView(
           scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
+          padding: const EdgeInsets.fromLTRB(0, 4, 8, 4),
           children: children,
         ),
       );
@@ -338,29 +348,33 @@ class SubTabs extends StatelessWidget {
   final int index;
   final ValueChanged<int> onChanged;
 
+  // Page-level switch = portal chipBtnStyle pills (wraps, never scrolls).
   @override
-  Widget build(BuildContext context) => ChipRow([
-        for (var i = 0; i < labels.length; i++)
-          CountChip(labels[i], null, selected: i == index, onTap: () => onChanged(i)),
-      ]);
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: SegmentPills(labels: labels, index: index, onChanged: onChanged),
+      );
+}
+
+/// In-record tabs (portal underline tabs: employee detail, Org Info).
+class RecordTabs extends StatelessWidget {
+  const RecordTabs({super.key, required this.labels, required this.index, required this.onChanged});
+  final List<String> labels;
+  final int index;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: UnderlineTabs.labels(labels, index: index, onChanged: onChanged),
+      );
 }
 
 /// Primary / secondary button in a page header or card.
-Widget headerButton(String label, VoidCallback? onPressed, {bool primary = true, IconData? icon}) {
-  if (primary) {
-    return FilledButton.icon(
-      style: FilledButton.styleFrom(minimumSize: const Size(0, 40), padding: const EdgeInsets.symmetric(horizontal: 14)),
-      onPressed: onPressed,
-      icon: Icon(icon ?? Icons.add_rounded, size: 18),
-      label: Text(label, style: const TextStyle(fontSize: 14)),
-    );
-  }
-  return OutlinedButton(
-    style: OutlinedButton.styleFrom(minimumSize: const Size(0, 40), padding: const EdgeInsets.symmetric(horizontal: 14)),
-    onPressed: onPressed,
-    child: Text(label),
-  );
-}
+/// Primary (portal gradient) or secondary pill, 34 high. Start a create
+/// label with "+ " ("+ Add Asset") to draw the portal's plus glyph.
+Widget headerButton(String label, VoidCallback? onPressed, {bool primary = true, IconData? icon}) =>
+    HeaderButton(label, onPressed: onPressed, primary: primary, icon: icon);
 
 /// Small text action under a record (portal link buttons).
 class LinkAction extends StatelessWidget {
@@ -382,9 +396,64 @@ class LinkAction extends StatelessWidget {
       );
 }
 
+/// Row actions for a tapped record. Wide window: a small portal-style
+/// popup (title + action buttons + X, closes only via X or an action).
+/// Phone: the bottom sheet. The actions call `Navigator.pop(ctx)` first.
+Future<void> showRowActions(BuildContext context, List<Widget> Function(BuildContext ctx) acts, {String title = 'Actions'}) {
+  if (MediaQuery.sizeOf(context).width <= Web.narrow) {
+    return showModalBottomSheet<void>(
+        context: context, builder: (ctx) => SafeArea(child: Padding(padding: const EdgeInsets.all(16), child: actionRow(acts(ctx)))));
+  }
+  return showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    barrierColor: const Color.fromRGBO(20, 14, 8, .35),
+    builder: (ctx) => Dialog(
+      backgroundColor: Colors.white,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 12, 8, 16),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Expanded(child: Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Brand.heading))),
+              IconButton(tooltip: 'Close', icon: const Icon(Icons.close_rounded, size: 20), onPressed: () => Navigator.pop(ctx)),
+            ]),
+            const SizedBox(height: 4),
+            Padding(padding: const EdgeInsets.only(right: 12), child: actionRow(acts(ctx))),
+          ]),
+        ),
+      ),
+    ),
+  );
+}
+
 /// Wrap of [LinkAction]s.
 Widget actionRow(List<Widget> actions) =>
     actions.isEmpty ? const SizedBox.shrink() : Wrap(spacing: 4, runSpacing: 0, children: actions);
+
+/// One funnel button that opens the list's filters in a sheet (portal
+/// FilterMenu - never a row of dropdowns). [apply] is the page's setState:
+/// the fields call `set(() => ...)`, which updates the page and the panel.
+class HrFilterButton extends StatelessWidget {
+  const HrFilterButton({super.key, required this.active, required this.apply, required this.fields, required this.onClear});
+  final int active;
+  final void Function(VoidCallback fn) apply;
+  final List<Widget> Function(void Function(VoidCallback fn) set) fields;
+  final VoidCallback onClear;
+
+  // Shared portal Filter pill: popover on wide windows, sheet on a phone.
+  @override
+  Widget build(BuildContext context) => FilterButton(
+        active: active,
+        onClear: () => apply(onClear),
+        builder: (ctx, setS) => fields((fn) {
+          apply(fn);
+          setS(() {});
+        }),
+      );
+}
 
 /// Previous / next month bar (portal MonthPicker).
 class MonthBar extends StatelessWidget {
@@ -424,26 +493,50 @@ class TimeField extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final v = value ?? '';
-    return InkWell(
-      borderRadius: BorderRadius.circular(10),
-      onTap: () async {
-        final parts = v.split(':');
-        final initial = parts.length >= 2
-            ? TimeOfDay(hour: int.tryParse(parts[0]) ?? 9, minute: int.tryParse(parts[1]) ?? 0)
-            : const TimeOfDay(hour: 9, minute: 0);
-        final t = await showTimePicker(context: context, initialTime: initial);
-        if (t != null) {
-          onChanged('${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}');
-        }
-      },
-      child: InputDecorator(
-        isEmpty: v.isEmpty,
-        decoration: fieldDecoration(label,
-            required: required,
-            suffix: v.isNotEmpty && !required
-                ? IconButton(icon: const Icon(Icons.clear_rounded), onPressed: () => onChanged(null))
-                : const Icon(Icons.schedule_rounded, size: 20)),
-        child: Text(v.length >= 5 ? v.substring(0, 5) : v, style: const TextStyle(fontSize: 15)),
+    final clearable = v.isNotEmpty && !required;
+    Future<void> pick() async {
+      final parts = v.split(':');
+      final initial = parts.length >= 2
+          ? TimeOfDay(hour: int.tryParse(parts[0]) ?? 9, minute: int.tryParse(parts[1]) ?? 0)
+          : const TimeOfDay(hour: 9, minute: 0);
+      final t = await showTimePicker(context: context, initialTime: initial);
+      if (t != null) {
+        onChanged('${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}');
+      }
+    }
+
+    // Label above a 34 px box, like the form.dart fields.
+    return LabeledField(
+      label: label,
+      required: required,
+      child: WebTap(
+        onTap: pick,
+        radius: 10,
+        builder: (context, st) => Container(
+          height: 34,
+          padding: const EdgeInsets.only(left: 12, right: 6),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: st.hovered ? Web.primaryBorder : const Color(0xFFE2E8F0)),
+          ),
+          child: Row(children: [
+            Expanded(
+              child: Text(v.isEmpty ? 'hh:mm' : (v.length >= 5 ? v.substring(0, 5) : v),
+                  style: TextStyle(fontSize: 13, color: v.isEmpty ? const Color(0xFF78716C) : const Color(0xFF1F1108))),
+            ),
+            if (clearable)
+              IconButton(
+                tooltip: 'Clear',
+                visualDensity: VisualDensity.compact,
+                iconSize: 16,
+                icon: const Icon(Icons.clear_rounded),
+                onPressed: () => onChanged(null),
+              )
+            else
+              const Icon(Icons.schedule_rounded, size: 16, color: Brand.muted),
+          ]),
+        ),
       ),
     );
   }
@@ -475,7 +568,7 @@ class PortalOnlyCard extends StatelessWidget {
         const SizedBox(height: 10),
         Align(
           alignment: Alignment.centerLeft,
-          child: headerButton('Open in portal', () => openPortal(context, path), primary: false),
+          child: headerButton('Open in browser', () => openPortal(context, path), primary: false),
         ),
       ]);
 }
@@ -683,17 +776,9 @@ class _EngineApprovalPanelState extends State<EngineApprovalPanel> {
             spacing: 8,
             runSpacing: 8,
             children: [
-              FilledButton(
-                style: FilledButton.styleFrom(minimumSize: const Size(0, 40)),
-                onPressed: _busy ? null : () => _decide(req, 'approve'),
-                child: const Text('Approve'),
-              ),
-              OutlinedButton(onPressed: _busy ? null : () => _decide(req, 'return'), child: const Text('Return for changes')),
-              OutlinedButton(
-                style: OutlinedButton.styleFrom(foregroundColor: Brand.danger),
-                onPressed: _busy ? null : () => _decide(req, 'reject'),
-                child: const Text('Reject'),
-              ),
+              WebButton('Approve', kind: WebButtonKind.primary, onPressed: _busy ? null : () => _decide(req, 'approve')),
+              WebButton('Return for changes', onPressed: _busy ? null : () => _decide(req, 'return')),
+              WebButton('Reject', kind: WebButtonKind.danger, onPressed: _busy ? null : () => _decide(req, 'reject')),
             ],
           ),
         ],
@@ -765,7 +850,12 @@ class AttendanceCalendar extends StatelessWidget {
     }
     final today = todayIso();
     const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-    return Card(
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
       child: Padding(
         padding: const EdgeInsets.all(8),
         child: Column(
@@ -820,10 +910,15 @@ class AttendanceCalendar extends StatelessWidget {
                 children: [
                   Row(children: [
                     Text('$dayNum', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Brand.heading)),
-                    const Spacer(),
+                    const SizedBox(width: 2),
                     if (late > 0)
-                      Text('+${numTxt(late)}',
-                          style: const TextStyle(fontSize: 8.5, fontWeight: FontWeight.w700, color: Brand.danger)),
+                      Expanded(
+                        child: Text('+${numTxt(late)}',
+                            textAlign: TextAlign.right,
+                            maxLines: 1,
+                            overflow: TextOverflow.clip,
+                            style: const TextStyle(fontSize: 8.5, fontWeight: FontWeight.w700, color: Brand.danger)),
+                      ),
                   ]),
                   if (status.isNotEmpty)
                     // Absent, but a leave request for the day still waits for approval.
@@ -838,6 +933,66 @@ class AttendanceCalendar extends StatelessWidget {
                 ],
               ),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Portal chip button (chipBtnStyle): 30 high pill, idle white with stone
+/// text, picked dark orange with white text. Drop-in for Material
+/// FilterChip / ChoiceChip - the Material styling parameters are accepted
+/// and ignored.
+class TogglePill extends StatelessWidget {
+  const TogglePill({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.onSelected,
+    this.visualDensity,
+    this.materialTapTargetSize,
+    this.selectedColor,
+    this.checkmarkColor,
+    this.side,
+    this.showCheckmark,
+    this.labelStyle,
+  });
+  final Widget label;
+  final bool selected;
+  final ValueChanged<bool>? onSelected;
+  final VisualDensity? visualDensity;
+  final MaterialTapTargetSize? materialTapTargetSize;
+  final Color? selectedColor;
+  final Color? checkmarkColor;
+  final BorderSide? side;
+  final bool? showCheckmark;
+  final TextStyle? labelStyle;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onSelected != null;
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(999),
+        onTap: enabled ? () => onSelected!(!selected) : null,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+          decoration: BoxDecoration(
+            color: selected ? const Color(0xFFC2410C) : Colors.white,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: selected ? const Color(0xFFC2410C) : const Color.fromRGBO(0, 0, 0, .10)),
+          ),
+          child: DefaultTextStyle.merge(
+            style: TextStyle(
+              fontSize: 12.5,
+              height: 1.3,
+              fontWeight: FontWeight.w600,
+              color: selected ? Colors.white : (enabled ? const Color(0xFF57534E) : const Color(0xFFA8A29E)),
+            ),
+            child: label,
           ),
         ),
       ),

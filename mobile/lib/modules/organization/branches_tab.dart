@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../../api/api.dart';
-import '../../ui/app_frame.dart';
 import '../../ui/format.dart';
 import '../../ui/widgets.dart';
 import 'branch_detail.dart';
@@ -76,62 +75,54 @@ class _OrgBranchesTabState extends State<OrgBranchesTab> {
     }
   }
 
+  Widget _actionsCell(Json p) {
+    final actions = <PopupMenuEntry<String>>[
+      if (_canEdit) PopupMenuItem(value: 'toggle', child: Text(p['status'] == 'active' ? 'Deactivate' : 'Activate')),
+      if (_canDelete)
+        const PopupMenuItem(value: 'delete', child: Text('Delete', style: TextStyle(color: Color(0xFFB91C1C)))),
+    ];
+    if (actions.isEmpty) return const SizedBox.shrink();
+    return PopupMenuButton<String>(
+      tooltip: 'Actions',
+      padding: EdgeInsets.zero,
+      icon: const Icon(Icons.more_vert_rounded, size: 20),
+      itemBuilder: (_) => actions,
+      onSelected: (v) => v == 'toggle' ? _toggleActive(p) : _delete(p),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      floatingActionButton:
-          orgCan('branches', 'create') ? CreateFab(label: 'Add Branch', onPressed: _create) : null,
-      body: ApiListView(
-        key: _list,
-        load: _load,
-        searchHint: 'Search Branch…',
-        emptyText: 'No branches found.',
-        header: PageHeader('All Branches', subtitle: _count == null ? 'Organization' : 'Organization · $_count branches'),
-        itemBuilder: (ctx, p, reload) {
-          final actions = <PopupMenuEntry<String>>[
-            if (_canEdit)
-              PopupMenuItem(value: 'toggle', child: Text(p['status'] == 'active' ? 'Deactivate' : 'Activate')),
-            if (_canDelete)
-              const PopupMenuItem(
-                  value: 'delete', child: Text('Delete', style: TextStyle(color: Color(0xFFB91C1C)))),
-          ];
-          return RecordCard(
-            code: str(p['code']),
-            title: str(p['name']),
-            subtitle: p['company_name'] as String?,
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const SizedBox(width: 8),
-                StatusBadge(branchStatusLabel(p['status']), color: branchStatusColor(p['status'])),
-                if (actions.isNotEmpty)
-                  PopupMenuButton<String>(
-                    tooltip: 'Actions',
-                    padding: EdgeInsets.zero,
-                    icon: const Icon(Icons.more_vert_rounded, size: 20),
-                    itemBuilder: (_) => actions,
-                    onSelected: (v) => v == 'toggle' ? _toggleActive(p) : _delete(p),
-                  ),
-              ],
-            ),
-            meta: [
-              ('Branch Type', txt(p['plant_type'])),
-              ('Branch Manager', txt(p['manager_user_name'])),
-              ('Industry / Function', txt(p['industry_function'])),
-              ('Created Date', fmtDate(p['created_at'])),
-              ('Last Updated', fmtDate(p['updated_at'])),
-            ],
-            onTap: () async {
-              final id = asInt(p['id']);
-              if (id == null) return;
-              await Navigator.of(context).push(MaterialPageRoute(
-                  builder: (_) => BranchDetailScreen(branchId: id, name: str(p['name']))));
-              _reload();
-            },
-          );
-        },
-      ),
+    return ApiListView(
+      key: _list,
+      load: _load,
+      searchHint: 'Search Branch…',
+      emptyText: 'No branches found.',
+      header: PageHeader('All Branches',
+          eyebrow: 'Organization',
+          subtitle: _count == null ? null : '$_count branches',
+          actions: [
+            if (orgCan('branches', 'create')) HeaderButton('+ Add Branch', onPressed: _create),
+          ]),
+      columns: [
+        WebColumn<Json>('Branch Code', cell: (p) => p['code'], link: true, width: 120),
+        WebColumn<Json>('Branch Name', cell: (p) => p['name'], minWidth: 180),
+        WebColumn<Json>('Company', cell: (p) => p['company_name']),
+        WebColumn<Json>('Branch Type', cell: (p) => p['plant_type']),
+        WebColumn<Json>('Branch Manager', cell: (p) => p['manager_user_name']),
+        WebColumn<Json>('Industry / Function', cell: (p) => p['industry_function']),
+        WebColumn<Json>('Status', width: 110,
+            cell: (p) => StatusBadge(branchStatusLabel(p['status']), color: branchStatusColor(p['status']))),
+        WebColumn<Json>('Created Date', width: 120, cell: (p) => str(p['created_at']).isEmpty ? null : fmtDate(p['created_at'])),
+        WebColumn<Json>('Last Updated', width: 120, cell: (p) => str(p['updated_at']).isEmpty ? null : fmtDate(p['updated_at'])),
+        if (_canEdit || _canDelete) WebColumn<Json>('', width: 56, cell: _actionsCell),
+      ],
+      onRowTap: (p, reload) async {
+        final id = asInt(p['id']);
+        if (id == null) return;
+        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => BranchDetailScreen(branchId: id, name: str(p['name']))));
+        _reload();
+      },
     );
   }
 }

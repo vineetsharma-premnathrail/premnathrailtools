@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:flutter/material.dart';
 
 import '../../api/api.dart';
@@ -7,6 +9,7 @@ import '../../ui/files.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/perms.dart';
+import '../../ui/web_kit.dart' show AutoGrid;
 import '../../ui/widgets.dart';
 import 'approval_panel.dart';
 import 'history_tabs.dart';
@@ -93,18 +96,15 @@ class _MachineScreenState extends State<MachineScreen> {
     return SubPage(
         title: m == null ? (widget.title ?? 'Machine') : txt(m['serial_number']),
         actions: [
+          if (m != null) _stagePill(m),
           if (m != null && PmPerm.erp('project_edit'))
-            IconButton(
-              tooltip: 'Edit Machine',
-              icon: const Icon(Icons.edit_outlined),
-              onPressed: () async {
-                if (await openEditMachineForm(context, m)) {
-                  _load();
-                }
-              },
-            ),
+            HeaderButton('Edit Machine', primary: false, onPressed: () async {
+              if (await openEditMachineForm(context, m)) {
+                _load();
+              }
+            }),
           if (m != null && PmPerm.canDeleteOwn('projects', 'all_projects', m['created_by_id']))
-            IconButton(tooltip: 'Delete', icon: const Icon(Icons.delete_outline_rounded), onPressed: () => _delete(m)),
+            HeaderButton('Delete', primary: false, danger: true, onPressed: () => _delete(m)),
         ],
         body: m == null
             ? (_error == null ? const LoadingView() : ErrorView(_error!, onRetry: _load))
@@ -123,27 +123,21 @@ class _MachineScreenState extends State<MachineScreen> {
     if (done && mounted) Navigator.of(context).pop(true);
   }
 
+  /// Delivered / Closed machines show the Operational Status; every earlier stage (and Cancelled) shows the stage.
+  Widget _stagePill(Json m) => const {'delivered', 'closed'}.contains(s(m['lifecycle_stage']))
+      ? Pill(humanize(m['status']), hx(_machineStatusHex[s(m['status'])] ?? '#78716c'))
+      : Pill(s(m['lifecycle_stage_label']) ?? lifecycleLabels[s(m['lifecycle_stage']) ?? 'planned'] ?? humanize(m['lifecycle_stage']),
+          hx(lifecycleHex[s(m['lifecycle_stage']) ?? 'planned'] ?? '#64748b'));
+
   Widget _body(Json m) {
     final tabs = _tabs;
     if (_tab >= tabs.length) _tab = 0;
     final warranty = _warranty(m);
     return ListView(padding: const EdgeInsets.only(bottom: 32), children: [
       Padding(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+        padding: const EdgeInsets.only(bottom: 8),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Caps('Machine'),
-          const SizedBox(height: 4),
-          Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            Text(txt(m['serial_number']),
-                style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: Brand.heading)),
-            // Delivered / Closed machines show the Operational Status; every earlier stage (and Cancelled) shows the stage.
-            if (const {'delivered', 'closed'}.contains(s(m['lifecycle_stage'])))
-              Pill(humanize(m['status']), hx(_machineStatusHex[s(m['status'])] ?? '#78716c'))
-            else
-              Pill(s(m['lifecycle_stage_label']) ?? lifecycleLabels[s(m['lifecycle_stage']) ?? 'planned'] ?? humanize(m['lifecycle_stage']),
-                  hx(lifecycleHex[s(m['lifecycle_stage']) ?? 'planned'] ?? '#64748b')),
-          ]),
-          const SizedBox(height: 2),
+          // Serial number and stage are in the page header (SubPage); the model and customer line stays here.
           Text([s(m['model_name']) ?? 'Model not provided', s(m['client_company'])].whereType<String>().join(' · '),
               style: const TextStyle(fontSize: 13, color: Brand.muted)),
           const SizedBox(height: 8),
@@ -154,7 +148,7 @@ class _MachineScreenState extends State<MachineScreen> {
       ),
       if (s(m['approval_status']) == 'pending')
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
+          padding: EdgeInsets.zero,
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             const Notice("Pending approval — service requests can't be raised on this machine until it is approved.", tone: 'warn'),
             if (_legacyApproval == true)
@@ -180,25 +174,22 @@ class _MachineScreenState extends State<MachineScreen> {
         ),
       if (s(m['approval_status']) == 'rejected')
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
+          padding: EdgeInsets.zero,
           child: Notice(
               'Rejected: ${s(m['approval_remarks']) ?? 'No reason given.'} Edit the machine to correct it — saving sends it back for approval.',
               tone: 'bad'),
         ),
       ApprovalPanel(title: 'Machine approval', entityType: 'erp_machine', entityId: i(m['id'])!, onChanged: _load),
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        child: Row(children: [
-          Expanded(
-            child: StatTile(
-              label: _activeTickets == 0 ? 'Active Tickets · no open repair requests' : 'Active Tickets · $_activeTickets open repair request(s)',
-              value: _activeTickets,
-            ),
+      // Side-by-side cards: AutoGrid (340 px) instead of a fixed two-column row.
+      AutoGrid(
+        minWidth: (_) => 340,
+        children: [
+          StatTile(
+            label: _activeTickets == 0 ? 'Active Tickets · no open repair requests' : 'Active Tickets · $_activeTickets open repair request(s)',
+            value: _activeTickets,
           ),
-          if (_feat('warranty')) ...[
-            const SizedBox(width: 10),
-            Expanded(
-              child: Card(
+          if (_feat('warranty'))
+              Card(
                 child: Padding(
                   padding: const EdgeInsets.all(14),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -209,9 +200,7 @@ class _MachineScreenState extends State<MachineScreen> {
                   ]),
                 ),
               ),
-            ),
-          ],
-        ]),
+        ],
       ),
       const SizedBox(height: 8),
       PmTabChips(labels: tabs, index: _tab, onChanged: (k) => setState(() => _tab = k)),
@@ -400,10 +389,17 @@ class _MachineStageState extends State<_MachineStage> {
     final stage = s(m['lifecycle_stage']) ?? 'planned';
     if (next == stage) return;
     String? reason;
-    if (lifecycleOrder.indexOf(next) < lifecycleOrder.indexOf(stage)) {
+    if (next == 'cancelled') {
+      reason = await promptDialog(context,
+          title: 'Mark ${m['serial_number']} Cancelled?',
+          message: "Say why the machine is cancelled. The reason is written in the machine's history.",
+          label: 'Why is it cancelled?',
+          confirmLabel: 'Mark Cancelled');
+      if (reason == null) return;
+    } else if (lifecycleOrder.indexOf(next) < lifecycleOrder.indexOf(stage)) {
       reason = await promptDialog(context,
           title: 'Move ${m['serial_number']} back to ${lifecycleLabels[next] ?? next}?',
-          message: "Only an admin or a Partner can move a machine back. The reason is written in the machine's history.",
+          message: "Only an admin or a Director can move a machine back. The reason is written in the machine's history.",
           label: 'Why is it going back?',
           confirmLabel: 'Move back');
       if (reason == null) return;
@@ -415,7 +411,7 @@ class _MachineStageState extends State<_MachineStage> {
           data: {'stage': next, 'reason': ?reason}));
       if (d != null) widget.onChanged(d);
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) showMessage(context, 'Stage not changed', ApiClient.describe(e), danger: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -439,19 +435,14 @@ class _MachineStageState extends State<_MachineStage> {
           },
         )
       else
-        Row(children: [
-          const Text('Stage  ', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Brand.muted)),
+        Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          const Text('Stage', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Brand.muted)),
           Pill(s(m['lifecycle_stage_label']) ?? lifecycleLabels[stage] ?? stage, hx(lifecycleHex[stage] ?? '#64748b')),
         ]),
       if (linked)
         const Padding(
           padding: EdgeInsets.only(top: 4),
           child: Text('Follows its project — change the stage on the project.', style: TextStyle(fontSize: 12, color: Brand.muted)),
-        ),
-      if (m['serviceable'] == false)
-        const Padding(
-          padding: EdgeInsets.only(top: 4),
-          child: Text('Service requests open once the stage reaches Dispatched.', style: TextStyle(fontSize: 12, color: Color(0xFFB45309))),
         ),
     ]);
   }
@@ -509,13 +500,13 @@ class _MachineDocumentsState extends State<_MachineDocuments> {
     final canPrint = Perm.can('projects', 'all_projects', 'print') && Perm.canFeature('projects', 'all_projects', 'letters', 'print');
     final canCreateLetter = _canEdit && Perm.canFeature('projects', 'all_projects', 'letters', 'create');
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
+      padding: EdgeInsets.zero,
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
+        ChipWrap(children: [
           if (_seeUploaded)
-            CountChip('Uploaded', '(${_files?.length ?? 0})', selected: _view == 'uploaded', onTap: () => setState(() => _view = 'uploaded')),
+            CountChip('Uploaded', _files?.length ?? 0, rightGap: 0, selected: _view == 'uploaded', onTap: () => setState(() => _view = 'uploaded')),
           if (_seeLetters)
-            CountChip('Created', '(${_letters?.length ?? 0})', selected: _view == 'created', onTap: () => setState(() => _view = 'created')),
+            CountChip('Created', _letters?.length ?? 0, rightGap: 0, selected: _view == 'created', onTap: () => setState(() => _view = 'created')),
         ]),
         const SizedBox(height: 10),
         if (_error != null) ...[ErrorBanner(_error!), const SizedBox(height: 8)],
@@ -524,8 +515,11 @@ class _MachineDocumentsState extends State<_MachineDocuments> {
             Padding(
               padding: const EdgeInsets.only(bottom: 10),
               child: Wrap(spacing: 8, runSpacing: 8, children: [
-                SmallBtn(_busy ? 'Uploading…' : 'Upload files', icon: Icons.upload_file_rounded, onPressed: _busy ? null : () => _upload(false)),
-                SmallBtn('Take photo', icon: Icons.photo_camera_outlined, onPressed: _busy ? null : () => _upload(true)),
+                SmallBtn(_busy ? 'Uploading…' : (Platform.isWindows ? 'Choose files' : 'Upload files'),
+                    icon: Icons.upload_file_rounded, onPressed: _busy ? null : () => _upload(false)),
+                // No camera on Windows: "Choose files" covers it.
+                if (!Platform.isWindows)
+                  SmallBtn('Take photo', icon: Icons.photo_camera_outlined, onPressed: _busy ? null : () => _upload(true)),
               ]),
             ),
           if (_files == null)

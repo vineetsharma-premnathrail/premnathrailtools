@@ -9,6 +9,7 @@ import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/perms.dart';
 import '../../ui/widgets.dart';
+import '../rnd/rnd_common.dart' show FilterFunnel, FilterSummaryRow;
 import 'design_boms.dart';
 import 'design_changes.dart';
 import 'design_common.dart';
@@ -98,86 +99,95 @@ class _DesignDocumentsTabState extends State<DesignDocumentsTab> {
   @override
   Widget build(BuildContext context) {
     final canCreate = _me.isNotEmpty && DesignMe.role(_me) != 'viewer';
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      floatingActionButton: canCreate ? CreateFab(label: 'New Document', onPressed: _new) : null,
-      body: ApiListView(
-        key: _list,
-        searchHint: 'Search by number, legacy number, title or description…',
-        emptyText: _status.isNotEmpty ? 'No documents match these filters. Try the “All” tab.' : 'No documents match these filters. Use + New Document to create one.',
-        header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const PageHeader('Document Register', subtitle: 'Design Module'),
-          ChipRow(children: [
-            for (final t in _statusTabs)
-              CountChip(t.$2, null, selected: _status == t.$1, onTap: () {
-                setState(() => _status = t.$1);
-                _list.currentState?.reload();
-              }),
-          ]),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-            child: Row(children: [
-              Expanded(
-                child: AppSelect<String>(
-                  label: 'All types',
-                  value: _type,
-                  options: optionsOf(docTypeLabels),
-                  onChanged: (o) {
-                    setState(() => _type = o?.value);
-                    _list.currentState?.reload();
-                  },
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: AppSelect<String>(
-                  label: 'All disciplines',
-                  value: _discipline,
-                  options: optionsOf(disciplineLabels),
-                  onChanged: (o) {
-                    setState(() => _discipline = o?.value);
-                    _list.currentState?.reload();
-                  },
-                ),
-              ),
-            ]),
-          ),
+    return ApiListView(
+      key: _list,
+      searchHint: 'Search by number, legacy number, title or description…',
+      emptyText: _status.isNotEmpty ? 'No documents match these filters. Try the “All” tab.' : 'No documents match these filters. Use + New Document to create one.',
+      header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        PageHeader('Document Register', eyebrow: 'Design Module', actions: [
+          if (canCreate) HeaderButton('+ New Document', onPressed: _new),
         ]),
-        load: (page, search) => Api.list('/design/documents', query: {
-          'status': _status,
-          'document_type': _type,
-          'discipline': _discipline,
-          'search': search,
-        }),
-        itemBuilder: (ctx, d, reload) => RecordCard(
-          code: str(d['doc_number']) + (str(d['legacy_number']).isEmpty ? '' : '  (old: ${d['legacy_number']})'),
-          title: str(d['title']),
-          subtitle: nullIfEmpty(str(d['pm_project_label'] ?? d['erp_project_label'])),
-          trailing: Padding(padding: const EdgeInsets.only(left: 8), child: docStatusBadge(d['display_status'])),
-          meta: [
-            ('Type', labelOf(docTypeLabels, d['document_type'])),
-            ('Discipline', labelOf(disciplineLabels, d['discipline'])),
-            if (str(d['customer_name']).isNotEmpty)
-              ('Customer', '${d['customer_name']}${d['customer_approval_required'] == true ? ' · approval required' : ''}'),
-            (
-              'Controlled Rev',
-              str(d['released_revision_label']).isEmpty
-                  ? 'Not released'
-                  : '${d['released_revision_label']} · ${fmtDate(d['released_at'])}'
-            ),
-            if (str(d['open_revision_label']).isNotEmpty)
-              (
-                'Work in Progress',
-                '${d['open_revision_label']} ${_openRevLabels[str(d['open_revision_status'])] ?? ''}'
-                    '${str(d['pending_with_name']).isEmpty ? '' : ' · with ${d['pending_with_name']}'}'
-              ),
-            ('Owner', txt(d['owner_name'])),
+        ChipRow(children: [
+          for (final t in _statusTabs)
+            CountChip(t.$2, null, selected: _status == t.$1, onTap: () {
+              setState(() => _status = t.$1);
+              _list.currentState?.reload();
+            }),
+        ]),
+        // Filters behind one funnel button (portal FilterMenu).
+        FilterSummaryRow(
+          summary: [
+            if (_type != null) labelOf(docTypeLabels, _type),
+            if (_discipline != null) labelOf(disciplineLabels, _discipline),
           ],
-          onTap: () async {
-            await Navigator.of(ctx).push(MaterialPageRoute(builder: (_) => DesignDocumentDetail(id: asInt(d['id'])!)));
-            reload();
-          },
+          funnel: FilterFunnel(
+            active: [_type, _discipline].where((v) => v != null).length,
+            onClear: () {
+              setState(() {
+                _type = null;
+                _discipline = null;
+              });
+              _list.currentState?.reload();
+            },
+            builder: (ctx, setS) => [
+              AppSelect<String>(
+                label: 'Type',
+                value: _type,
+                options: optionsOf(docTypeLabels),
+                onChanged: (o) {
+                  setS(() {});
+                  setState(() => _type = o?.value);
+                  _list.currentState?.reload();
+                },
+              ),
+              AppSelect<String>(
+                label: 'Discipline',
+                value: _discipline,
+                options: optionsOf(disciplineLabels),
+                onChanged: (o) {
+                  setS(() {});
+                  setState(() => _discipline = o?.value);
+                  _list.currentState?.reload();
+                },
+              ),
+            ],
+          ),
         ),
+      ]),
+      load: (page, search) => Api.list('/design/documents', query: {
+        'status': _status,
+        'document_type': _type,
+        'discipline': _discipline,
+        'search': search,
+      }),
+      itemBuilder: (ctx, d, reload) => RecordCard(
+        code: str(d['doc_number']) + (str(d['legacy_number']).isEmpty ? '' : '  (old: ${d['legacy_number']})'),
+        title: str(d['title']),
+        subtitle: nullIfEmpty(str(d['pm_project_label'] ?? d['erp_project_label'])),
+        trailing: Padding(padding: const EdgeInsets.only(left: 8), child: docStatusBadge(d['display_status'])),
+        meta: [
+          ('Type', labelOf(docTypeLabels, d['document_type'])),
+          ('Discipline', labelOf(disciplineLabels, d['discipline'])),
+          if (str(d['customer_name']).isNotEmpty)
+            ('Customer', '${d['customer_name']}${d['customer_approval_required'] == true ? ' · approval required' : ''}'),
+          (
+            'Controlled Rev',
+            str(d['released_revision_label']).isEmpty
+                ? 'Not released'
+                : '${d['released_revision_label']} · ${fmtDate(d['released_at'])}'
+          ),
+          if (str(d['open_revision_label']).isNotEmpty)
+            (
+              'Work in Progress',
+              '${d['open_revision_label']} ${_openRevLabels[str(d['open_revision_status'])] ?? ''}'
+                  '${str(d['pending_with_name']).isEmpty ? '' : ' · with ${d['pending_with_name']}'}'
+            ),
+          ('Owner', txt(d['owner_name'])),
+        ],
+        onTap: () async {
+          await Navigator.of(ctx).push(MaterialPageRoute(builder: (_) => DesignDocumentDetail(id: asInt(d['id'])!)));
+          reload();
+        },
       ),
     );
   }
@@ -410,7 +420,7 @@ Future<int?> showNewDocumentForm(BuildContext context, {int? requestId, String? 
           }
         }
         if (problems.isNotEmpty && context.mounted) {
-          showSnack(context, 'The document was created, but: ${problems.join(' ')}', error: true);
+          showMessage(context, 'The document was created, with problems', problems.join(' '), danger: true);
         }
       }
     },
@@ -1018,7 +1028,7 @@ class _DesignDocumentDetailState extends State<DesignDocumentDetail> {
     final d = _doc;
     return SubPage(
       title: d == null ? 'Document' : str(d['doc_number']),
-      bottom: d == null ? null : actionBar(context, _actions(d), busy: _busy),
+      actions: d == null ? const [] : headerActions(context, _actions(d), busy: _busy),
       body: d == null
           ? (_error != null ? ErrorView(_error!, onRetry: _load) : const LoadingView())
           : RefreshIndicator(onRefresh: _load, child: _body(d)),
@@ -1041,7 +1051,7 @@ class _DesignDocumentDetailState extends State<DesignDocumentDetail> {
     return ListView(padding: const EdgeInsets.only(top: 12, bottom: 24), children: [
       if (str(d['status']) == 'obsolete')
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+          padding: const EdgeInsets.only(top: 0, bottom: 12),
           child: ErrorBanner('Obsolete — not for use. Marked obsolete by ${txt(d['obsoleted_by_name'])} on ${fmtDate(d['obsoleted_at'])}: ${txt(d['obsolete_reason'])}'),
         ),
       DetailSection(str(d['title']), children: [
@@ -1099,13 +1109,13 @@ class _DesignDocumentDetailState extends State<DesignDocumentDetail> {
             onChanged: _load),
       if (viewerOnly)
         const Padding(
-          padding: EdgeInsets.fromLTRB(16, 0, 16, 12),
+          padding: EdgeInsets.only(top: 0, bottom: 12),
           child: InfoNote(
               "You're viewing released revisions only. Drafts and revisions in check or approval are visible to the Design team. To ask for a change, raise an ECR."),
         ),
       if (openRev != null && str(openRev['status']) == 'approved')
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+          padding: const EdgeInsets.only(top: 0, bottom: 12),
           child: InfoNote(
               '${openRev['revision_label']} is approved internally and waiting on ${str(d['customer_name']).isEmpty ? 'the customer' : d['customer_name']}. '
               'Send it on a customer submission (Reviews & Approvals); it can be released once the customer approves it.',
@@ -1214,8 +1224,7 @@ class _DesignDocumentDetailState extends State<DesignDocumentDetail> {
                 'Not sent to ${str(d['customer_name']).isEmpty ? 'the customer' : d['customer_name']} yet. Once a revision is approved internally, add it to a customer submission under Reviews & Approvals.',
                 style: const TextStyle(fontSize: 13, color: Brand.muted)),
           for (final sb in submissions)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
+            LinkRow(
               onTap: () => openScreen(context, DesignSubmissionDetail(id: asInt(sb['submission_id'])!)),
               title: Text('${sb['submission_number']} · ${txt(sb['revision_label'])}',
                   style: const TextStyle(fontWeight: FontWeight.w700, color: Brand.primaryActive, fontSize: 14)),
@@ -1235,8 +1244,7 @@ class _DesignDocumentDetailState extends State<DesignDocumentDetail> {
           if (whereUsed.isEmpty)
             const Text("This drawing isn't referenced on any BOM line yet.", style: TextStyle(fontSize: 13, color: Brand.muted)),
           for (final w in whereUsed)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
+            LinkRow(
               onTap: () => openScreen(context, DesignBomDetail(id: asInt(w['bom_id'])!)),
               title: Text('${w['bom_number']} · ${w['revision_label']}', style: const TextStyle(fontWeight: FontWeight.w700, color: Brand.primaryActive, fontSize: 14)),
               subtitle: Text(
@@ -1265,9 +1273,8 @@ class _DesignDocumentDetailState extends State<DesignDocumentDetail> {
         padding: const EdgeInsets.symmetric(vertical: 8),
         decoration: const BoxDecoration(border: Border(top: BorderSide(color: Color(0x140F172A)))),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
+          Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
             Text(str(r['revision_label']), style: const TextStyle(fontWeight: FontWeight.w700, color: Brand.heading)),
-            const SizedBox(width: 8),
             docStatusBadge(r['status']),
           ]),
           if (str(r['change_summary']).isNotEmpty || str(r['ecn_number']).isNotEmpty)

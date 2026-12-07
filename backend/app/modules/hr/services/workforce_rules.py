@@ -351,13 +351,14 @@ def applies(cond: list[dict] | None, ctx: dict) -> bool:
     return cond is None or (bool(cond) and matches(cond, ctx))
 
 
-def missing(profile, has_login: bool, level: str, user=None) -> list[str]:
+def missing(profile, has_login: bool, level: str, user=None, skip: frozenset[str] = frozenset()) -> list[str]:
     """Labels of fields that are visible, required at `level` ('required' or
-    'complete') and empty."""
+    'complete') and empty. `skip` = field keys not checked (the Excel import's
+    columns HR fills on the record later)."""
     ctx = context(profile, has_login)
     return [
         f["label"] for f in FIELDS
-        if matches(f["visible"], ctx) and applies(f[level], ctx) and _blank(_value(profile, f["key"], user))
+        if f["key"] not in skip and matches(f["visible"], ctx) and applies(f[level], ctx) and _blank(_value(profile, f["key"], user))
     ]
 
 

@@ -7,6 +7,8 @@ import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/perms.dart';
 import '../../ui/widgets.dart';
+import '../crm/crm_record_tabs.dart' show CrmKind;
+import '../crm/crm_inquiry_detail.dart' show CrmRecordScreen;
 import 'rnd_common.dart';
 import 'rnd_req_docs.dart';
 import 'rnd_req_offers.dart';
@@ -45,7 +47,7 @@ int _dayNo(String iso) => DateTime.parse(isoDay(iso)).millisecondsSinceEpoch ~/ 
 int _todayNo() => DateTime.parse(todayIso()).millisecondsSinceEpoch ~/ 86400000;
 
 /// R&D Response in a few words, coloured by how it stands.
-(String, Color) shortResponse(Json q) {
+(String, Color) shortResponse(Json q, {bool waitingBd = false}) {
   const red = Color(0xFFB91C1C), orange = Color(0xFFC2410C), green = Color(0xFF15803D);
   const blue = Color(0xFF1D4ED8), purple = Color(0xFF6D28D9), grey = Color(0xFF78716C);
   final s = q['status'];
@@ -57,7 +59,8 @@ int _todayNo() => DateTime.parse(todayIso()).millisecondsSinceEpoch ~/ 86400000;
     final late = (q['responded_at'] != null && due != null) ? _dayNo(str(q, 'responded_at')!) - _dayNo(due) : 0;
     return late > 0 ? ('Done · ${late}d late', orange) : ('Done on time', green);
   }
-  if (jsonList(q['queries']).isNotEmpty) return ('Query raised', purple);
+  // R&D asked BD for details: the clock is paused, never overdue while BD owes the answer.
+  if (waitingBd || q['waiting_on'] == 'bd') return ('Waiting for BD', purple);
   if (due == null) return ('Open', blue);
   final left = _dayNo(due) - _todayNo();
   if (left < 0) return ('${-left}d late', red);
@@ -74,15 +77,129 @@ int _todayNo() => DateTime.parse(todayIso()).millisecondsSinceEpoch ~/ 86400000;
   if (s == 'responded') {
     return boolOf(r['is_late']) ? ('Responded late', const Color(0xFFD97706)) : ('Responded on time', const Color(0xFF16A34A));
   }
-  if (jsonList(r['queries']).isNotEmpty) return ('R&D asked for details', const Color(0xFF7C3AED));
+  // R&D's question is with BD: R&D's clock is paused, so it is never "Overdue" meanwhile.
+  if (r['waiting_on'] == 'bd') return ('Waiting for BD', const Color(0xFF7C3AED));
   return boolOf(r['is_late']) ? ('Overdue', const Color(0xFFDC2626)) : ('Awaiting R&D', const Color(0xFF2563EB));
 }
 
+const queryChannelLabel = {'portal': 'Portal', 'phone': 'Phone', 'email': 'Email', 'meeting': 'Meeting'};
+
+/// The open (unanswered) question of a request, if any.
+Json? openQuery(Json r) {
+  if (r['waiting_on'] != 'bd') return null;
+  for (final q in jsonList(r['queries']).reversed) {
+    if (q['answered_at'] == null && q['answer'] == null) return q;
+  }
+  return null;
+}
+
+/// Whole days from an ISO date / time to today (>= 0).
+int daysSince(Object? iso) {
+  if (iso == null || isoDay(iso).length < 10) return 0;
+  return (_todayNo() - _dayNo(isoDay(iso))).clamp(0, 1 << 30);
+}
+
+/// R&D's questions to BD and the answers (portal: RndRequestBlock thread) -
+/// used on the R&D requirement and on the CRM record.
+class RequestThread extends StatelessWidget {
+  const RequestThread({super.key, required this.request, required this.onOpenDoc});
+  final Json request;
+  final void Function(Json doc) onOpenDoc;
+
+  @override
+  Widget build(BuildContext context) {
+    final open = request['status'] == 'open';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final q in jsonList(request['queries'])) ...[
+          const SizedBox(height: 8),
+          _bubble(
+            const Color(0xFF7C3AED),
+            'R&D asked for more details — ${q['asked_by'] ?? 'R&D'} · ${fmtDateTime(q['asked_at'])}',
+            [
+              Text(str(q, 'remarks') ?? '', style: const TextStyle(fontSize: 13, color: Brand.body)),
+              if (q['answer'] == null && q['answered_at'] == null && open)
+                const Padding(
+                  padding: EdgeInsets.only(top: 4),
+                  child: Text("Waiting for BD's reply", style: TextStyle(fontSize: 11.5, color: Color(0xFF6D28D9))),
+                ),
+            ],
+          ),
+          if (q['answer'] != null || q['answered_at'] != null)
+            Padding(
+              padding: const EdgeInsets.only(left: 16, top: 6),
+              child: _bubble(
+                const Color(0xFF16A34A),
+                [
+                  '${q['answered_side'] == 'rnd' ? 'What BD told R&D' : 'BD replied'} — '
+                      '${q['answered_by'] ?? (q['answered_side'] == 'rnd' ? 'R&D' : 'BD')} · ${fmtDateTime(q['answered_at'])}',
+                  if (q['answer_channel'] != null) 'by ${queryChannelLabel[q['answer_channel']] ?? q['answer_channel']}',
+                  if (q['answered_side'] == 'rnd') 'noted by R&D',
+                ].join(' · '),
+                [
+                  if (q['answer'] != null) Text(str(q, 'answer') ?? '', style: const TextStyle(fontSize: 13, color: Brand.body)),
+                  if (q['due_date_after'] != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        'R&D due date: ${q['due_date_before'] != null ? '${fmtDate(q['due_date_before'])} → ' : ''}${fmtDate(q['due_date_after'])}',
+                        style: const TextStyle(fontSize: 11.5, color: Brand.muted),
+                      ),
+                    ),
+                  for (final d in jsonList(q['answer_documents']))
+                    InkWell(
+                      onTap: () => onOpenDoc(d),
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.description_outlined, size: 16, color: Color(0xFF15803D)),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                str(d, 'name') ?? 'Document',
+                                style: const TextStyle(fontSize: 13, color: Color(0xFF15803D), fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+        ],
+      ],
+    );
+  }
+
+  Widget _bubble(Color c, String label, List<Widget> children) => Container(
+    padding: const EdgeInsets.all(10),
+    decoration: BoxDecoration(
+      color: c.withValues(alpha: 0.06),
+      borderRadius: BorderRadius.circular(8),
+      border: Border.all(color: c.withValues(alpha: 0.2)),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Brand.muted)),
+        const SizedBox(height: 4),
+        ...children,
+      ],
+    ),
+  );
+}
+
 class RequirementsList extends StatefulWidget {
-  const RequirementsList({super.key, this.initialStatus});
+  const RequirementsList({super.key, this.initialStatus, this.showTitle = true});
 
   /// Opened from a dashboard chip (e.g. "Awaiting review" = submitted).
   final String? initialStatus;
+
+  /// False when pushed inside a SubPage that already shows the title.
+  final bool showTitle;
 
   @override
   State<RequirementsList> createState() => _RequirementsListState();
@@ -96,6 +213,25 @@ class _RequirementsListState extends State<RequirementsList> {
   int _toReview = 0;
   int _awaitingMe = 0;
   int _edited = 0;
+
+  /// List tabs: open work stays on Pending; a responded requirement moves to
+  /// Completed, one closed without a response (or replaced by a newer send)
+  /// to Closed / Cancelled.
+  late String _tab = widget.initialStatus != null ? 'all' : 'pending';
+  Map<String, int> _tabCounts = const {};
+
+  static const _listTabs = [
+    ('pending', 'Pending'),
+    ('completed', 'Completed'),
+    ('closed', 'Closed / Cancelled'),
+    ('all', 'All'),
+  ];
+
+  static String _tabOf(Json r) => r['status'] == 'responded'
+      ? 'completed'
+      : (r['status'] == 'closed' || r['status'] == 'superseded')
+      ? 'closed'
+      : 'pending';
 
   Future<ApiPage> _load(int page, String search) async {
     final rows = jsonList(
@@ -127,7 +263,15 @@ class _RequirementsListState extends State<RequirementsList> {
         _edited = rows.where((r) => boolOf(r['edited_after_send'])).length;
       });
     }
-    return ApiPage(rows);
+    if (mounted) {
+      setState(() {
+        _tabCounts = {
+          'all': rows.length,
+          for (final (k, _) in _listTabs.take(3)) k: rows.where((r) => _tabOf(r) == k).length,
+        };
+      });
+    }
+    return ApiPage(_tab == 'all' ? rows : rows.where((r) => _tabOf(r) == _tab).toList());
   }
 
   void _set(VoidCallback f) {
@@ -135,90 +279,166 @@ class _RequirementsListState extends State<RequirementsList> {
     _list.currentState?.reload();
   }
 
+  /// "R&D Response" text and colour of a row (portal: coloured short text,
+  /// "assignee · due").
+  (String, Color) _response(Json r) {
+    final me = Perm.userId;
+    final q = r['rnd_request'] is Map ? jsonMap(r['rnd_request']) : null;
+    if (q == null) return ('Not assigned', Brand.muted);
+    final who = q['assigned_to_id'] == null
+        ? 'Team'
+        : intOf(q['assigned_to_id']) == me
+        ? 'You'
+        : (str(q, 'assigned_to') ?? '').split(' ').first;
+    final paused = boolOf(r['waiting_on_bd']) || q['waiting_on'] == 'bd';
+    final short = shortResponse(q, waitingBd: boolOf(r['waiting_on_bd']));
+    return ('${short.$1} · $who · ${paused ? 'due paused' : fmtDate(q['due_date'])}', short.$2);
+  }
+
+  String _rev(Json r) {
+    final rev = str(r, 'revision_code');
+    return rev == null ? '' : 'R${rev.split('-R').last}';
+  }
+
+  List<String> _badges(Json r) => [
+    if (boolOf(r['needs_my_review'])) 'Review',
+    if (boolOf(r['new_revision'])) 'New revision',
+    if (boolOf(r['waiting_on_bd'])) 'With BD',
+  ];
+
+  void _open(Json r, VoidCallback reload) => openThen(
+    context,
+    RequirementDetailScreen(source: str(r, 'source') ?? 'inquiry', recordId: intOf(r['record_id']) ?? 0),
+    reload,
+  );
+
   @override
   Widget build(BuildContext context) {
-    final me = Perm.userId;
-    return ApiListView(
-      key: _list,
-      load: _load,
-      searchHint: 'Search by R&D ID, inquiry/tender ID, product or customer…',
-      emptyText: _source.isNotEmpty || _mine.isNotEmpty || _status != null
-          ? 'No requirements match your filters.'
-          : 'No requirements yet — they arrive here when the business team sends a Technical Offer Request from CRM.',
-      header: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const PageHeader(
-            'Requirements',
-            subtitle: 'Customer requirements sent from CRM, each with an R&D ID and revisions — open one and accept it.',
+    final wide = !webNarrow(context);
+    // Portal subtitle carries the inline counts (requirements/page.tsx).
+    final counts = [
+      if (_toReview > 0) '$_toReview waiting for your review',
+      if (_awaitingMe > 0) '$_awaitingMe awaiting your response',
+      if (_edited > 0) '$_edited edited in CRM since last sent',
+    ];
+    const subtitle = 'Customer requirements sent from CRM, each with an R&D ID and revisions — open one and accept it.';
+    final header = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (widget.showTitle) PageHeader('Requirements', subtitle: counts.isEmpty ? subtitle : '$subtitle ${counts.join(', ')}.'),
+        if (!widget.showTitle && counts.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Text('${counts.join(', ')}.', style: const TextStyle(fontSize: 13, color: Brand.secondary)),
           ),
-          if (_edited > 0) NoteBox('$_edited edited in CRM since last sent.', color: const Color(0xFFEA580C)),
-          ChipRow(
+        // Toolbar: Source radio pills, the "Assigned" funnel, the dashboard status chip.
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              CountChip(
-                'Inquiries only',
-                null,
-                selected: _source == 'inquiry',
-                onTap: () => _set(() => _source = _source == 'inquiry' ? '' : 'inquiry'),
+              SegmentPills(
+                labels: const ['All', 'Inquiry', 'Tender'],
+                index: const ['', 'inquiry', 'tender'].indexOf(_source),
+                onChanged: (i) => _set(() => _source = const ['', 'inquiry', 'tender'][i]),
               ),
-              CountChip(
-                'Tenders only',
-                null,
-                selected: _source == 'tender',
-                onTap: () => _set(() => _source = _source == 'tender' ? '' : 'tender'),
-              ),
-            ],
-          ),
-          ChipRow(
-            children: [
-              CountChip(
-                "Everyone's",
-                null,
-                selected: _mine.isEmpty && _status == null,
-                onTap: () => _set(() {
+              FilterFunnel(
+                active: (_mine.isEmpty ? 0 : 1) + (_status == null ? 0 : 1),
+                onClear: () => _set(() {
                   _mine = '';
                   _status = null;
                 }),
-              ),
-              CountChip(
-                'Waiting for my review',
-                _toReview,
-                selected: _mine == 'review',
-                onTap: () => _set(() => _mine = _mine == 'review' ? '' : 'review'),
-              ),
-              CountChip(
-                'Awaiting my response',
-                _awaitingMe,
-                selected: _mine == 'respond',
-                onTap: () => _set(() => _mine = _mine == 'respond' ? '' : 'respond'),
+                builder: (ctx, setS) => [
+                  AppSelect<String>(
+                    label: 'Assigned',
+                    value: _mine,
+                    clearable: false,
+                    options: [
+                      const Option('', "Everyone's"),
+                      Option('review', 'Waiting for my review ($_toReview)'),
+                      Option('respond', 'Awaiting my response ($_awaitingMe)'),
+                    ],
+                    onChanged: (o) {
+                      _set(() => _mine = o?.value ?? '');
+                      setS(() {});
+                    },
+                  ),
+                ],
               ),
               if (_status != null)
                 CountChip(
                   revisionStatusLabel[_status] ?? humanize(_status),
                   null,
+                  rightGap: 0,
                   selected: true,
                   onTap: () => _set(() => _status = null),
                 ),
             ],
           ),
-        ],
-      ),
+        ),
+        // List tabs: Pending (n) / Completed (n) / Closed / Cancelled (n) / All (n).
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: SegmentPills(
+            labels: [for (final (_, l) in _listTabs) l],
+            counts: [for (final (k, _) in _listTabs) _tabCounts[k]],
+            index: _listTabs.indexWhere((t) => t.$1 == _tab),
+            onChanged: (i) {
+              if (_tab != _listTabs[i].$1) _set(() => _tab = _listTabs[i].$1);
+            },
+          ),
+        ),
+      ],
+    );
+    return ApiListView(
+      key: _list,
+      load: _load,
+      searchHint: 'Search by R&D ID, inquiry/tender ID, product or customer…',
+      emptyText: (_tabCounts['all'] ?? 0) > 0
+          ? 'Nothing under ${_listTabs.firstWhere((t) => t.$1 == _tab).$2} — pick another tab above.'
+          : _source.isNotEmpty || _mine.isNotEmpty || _status != null
+          ? 'No requirements match your filters.'
+          : 'No requirements yet — they arrive here when the business team sends a Technical Offer Request from CRM.',
+      header: header,
+      // Wide windows: the portal table; urgent rows get a red left edge.
+      columns: wide
+          ? [
+              WebColumn<Json>('R&D ID', cell: (r) {
+                final b = _badges(r);
+                return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                  Text(str(r, 'rd_number') ?? 'Not numbered',
+                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Web.orangeInk)),
+                  if (b.isNotEmpty)
+                    Text(b.join(' · '), style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFFEA580C))),
+                ]);
+              }, width: 140),
+              WebColumn<Json>('Rev', cell: _rev, width: 60),
+              WebColumn<Json>('Status', cell: (r) {
+                final st = str(r, 'status');
+                return st == null ? null : (_shortStatus[st] ?? revisionStatusLabel[st] ?? st);
+              }, width: 120),
+              WebColumn<Json>('Source', cell: (r) => '${r['source'] == 'inquiry' ? 'Inquiry' : 'Tender'} ${r['universal_id'] ?? ''}', width: 150),
+              WebColumn<Json>('Customer', cell: (r) => r['org_name'], minWidth: 160),
+              WebColumn<Json>('Product / Tender',
+                  cell: (r) => [str(r, 'product'), str(r, 'category')].whereType<String>().join(' · '), flex: 2, minWidth: 180),
+              WebColumn<Json>('R&D Response', cell: (r) {
+                final (t, c) = _response(r);
+                return Text(t, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c));
+              }, minWidth: 200),
+              WebColumn<Json>('BD Owner', cell: (r) => r['bd_owner'], minWidth: 130),
+              WebColumn<Json>('Last Received', cell: (r) => fmtDateTime(r['last_received_at'] ?? r['last_sent_at']), width: 150),
+            ]
+          : null,
+      rowEdge: (r) => isUrgent(r['priority']) ? const Color(0xFFDC2626) : null,
+      onRowTap: (r, reload) => _open(r, reload),
       itemBuilder: (ctx, r, reload) {
-        final q = r['rnd_request'] is Map ? jsonMap(r['rnd_request']) : null;
         final st = str(r, 'status');
-        final rev = str(r, 'revision_code');
-        String response = 'Not assigned';
-        if (q != null) {
-          final who = q['assigned_to_id'] == null
-              ? 'Team'
-              : intOf(q['assigned_to_id']) == me
-              ? 'You'
-              : (str(q, 'assigned_to') ?? '').split(' ').first;
-          response = '${shortResponse(q).$1} · $who · ${fmtDate(q['due_date'])}';
-        }
+        final rev = _rev(r);
         return RecordCard(
-          code: '${str(r, 'rd_number') ?? '—'}${boolOf(r['needs_my_review']) ? '  ·  Review' : ''}',
-          title: [str(r, 'org_name'), str(r, 'product')].whereType<String>().join(' · ').ifEmpty('—'),
+          code: [str(r, 'rd_number') ?? 'Not numbered', ..._badges(r)].join('  ·  '),
+          title: [str(r, 'org_name'), str(r, 'product')].whereType<String>().join(' · ').ifEmpty('Requirement'),
           subtitle:
               '${r['source'] == 'inquiry' ? 'Inquiry' : 'Tender'} ${r['universal_id'] ?? ''}'
               '${str(r, 'category') != null ? ' · ${r['category']}' : ''}',
@@ -227,25 +447,18 @@ class _RequirementsListState extends State<RequirementsList> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                Pill(
-                  st == null ? '—' : (_shortStatus[st] ?? revisionStatusLabel[st] ?? st),
-                  hexColor(revisionStatusHex[st] ?? '#78716c'),
-                ),
+                if (st != null) Pill(_shortStatus[st] ?? revisionStatusLabel[st] ?? st, hexColor(revisionStatusHex[st] ?? '#78716c')),
                 if (isUrgent(r['priority'])) ...[const SizedBox(height: 4), Pill('Urgent', priorityColor('urgent'))],
               ],
             ),
           ),
           meta: [
-            ('Rev', rev == null ? '—' : 'R${rev.split('-R').last}'),
-            ('R&D Response', response),
-            ('BD Owner', txt(r['bd_owner'])),
+            if (rev.isNotEmpty) ('Rev', rev),
+            ('R&D Response', _response(r).$1),
+            if (str(r, 'bd_owner') != null) ('BD Owner', str(r, 'bd_owner')!),
             ('Last Received', fmtDateTime(r['last_received_at'] ?? r['last_sent_at'])),
           ],
-          onTap: () => openThen(
-            ctx,
-            RequirementDetailScreen(source: str(r, 'source') ?? 'inquiry', recordId: intOf(r['record_id']) ?? 0),
-            reload,
-          ),
+          onTap: () => _open(r, reload),
         );
       },
     );
@@ -327,21 +540,29 @@ class _RequirementDetailScreenState extends State<RequirementDetailScreen> {
     final remarks = TextEditingController();
     final delay = TextEditingController();
     var asking = false;
-    final late = todayIso().compareTo(isoDay(req['due_date'])) > 0;
+    String? channel;
+    final told = TextEditingController();
+    // A question is with BD: R&D's due date is paused, so a final response is never late meanwhile.
+    final waitingBd = req['waiting_on'] == 'bd';
+    final late = !waitingBd && todayIso().compareTo(isoDay(req['due_date'])) > 0;
     final ok = await showFormSheet(
       context,
       title: 'Respond to CRM',
       saveLabel: 'Submit',
       builder: (ctx, setS) => [
         Hint('Requested by ${req['requested_by'] ?? 'CRM'} · due ${fmtDate(req['due_date'])}'),
-        Segmented<bool>(
-          options: const [Option(false, 'Final response'), Option(true, 'Ask BD for more details')],
-          value: asking,
-          onChanged: (v) => setS(() => asking = v),
-        ),
+        if (!waitingBd)
+          Segmented<bool>(
+            options: const [Option(false, 'Final response'), Option(true, 'Ask BD for more details')],
+            value: asking,
+            onChanged: (v) => setS(() => asking = v),
+          ),
         Hint(
           asking
-              ? 'The requirement stays open with its due date. BD is told and answers by updating the requirement and sending it again.'
+              ? "The request stays open and R&D's due date is paused. BD replies here with the details and a new due date — no new revision."
+              : waitingBd
+              ? 'A question to BD is open. Submitting closes this request and the open question: BD told you the details outside '
+                    'the portal, so note how below. No delay reason is needed while R&D was waiting for BD.'
               : 'Closes this request: BD gets your answer and can prepare the quotation.',
         ),
         AppTextField(
@@ -361,6 +582,23 @@ class _RequirementDetailScreenState extends State<RequirementDetailScreen> {
             maxLines: 3,
             hint: "Why this couldn't be answered by the due date",
           ),
+        if (!asking && waitingBd) ...[
+          const FormHeading('What BD told R&D'),
+          AppSelect<String>(
+            label: 'How did BD give the details',
+            required: true,
+            value: channel,
+            options: [for (final e in queryChannelLabel.entries) Option(e.key, e.value)],
+            onChanged: (o) => setS(() => channel = o?.value),
+          ),
+          AppTextField(
+            label: 'What BD told',
+            controller: told,
+            required: true,
+            maxLines: 3,
+            hint: 'e.g. Axle load 22.5 t and gauge 1676 mm, confirmed by the BD owner on the phone',
+          ),
+        ],
         if (!asking) const Hint('The BD owner is notified of your response.'),
       ],
       onSave: () async {
@@ -373,12 +611,20 @@ class _RequirementDetailScreenState extends State<RequirementDetailScreen> {
         if (t.length < 10) {
           throw 'Write your response to BD (at least 10 characters), e.g. feasibility, deviations or the answer itself.';
         }
+        if (waitingBd && channel == null) {
+          throw 'Pick how BD gave you the details (Portal, Phone, Email or Meeting) so the record shows where the answer came from.';
+        }
+        if (waitingBd && told.text.trim().length < 10) {
+          throw 'Write what BD told you (at least 10 characters), e.g. "Axle load 22.5 t, gauge 1676 mm — confirmed on phone".';
+        }
         if (late && delay.text.trim().isEmpty) {
           throw 'This response is late — it was due on ${fmtDate(req['due_date'])}. Enter the reason for the delay.';
         }
         await postForm('/rnd/requirements/requests/${req['id']}/respond', {
           'remarks': t,
           'delay_reason': late ? delay.text.trim() : null,
+          if (waitingBd) 'bd_told_channel': channel,
+          if (waitingBd) 'bd_told_note': told.text.trim(),
         });
       },
     );
@@ -464,13 +710,15 @@ class _RequirementDetailScreenState extends State<RequirementDetailScreen> {
     final recordId = intOf(d['record_id']) ?? widget.recordId;
 
     return SubPage(
-      title: str(intake, 'rd_number') ?? str(d, 'offer_number') ?? 'Requirement',
-      bottom: actions.isEmpty ? null : ActionBar(actions: actions),
+      title: str(d, 'title') ?? str(intake, 'rd_number') ?? str(d, 'offer_number') ?? 'Requirement',
+      // Accept / Respond / Close top-right in the header row (portal), never a bottom bar.
+      actions: headerActions(actions),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          // Above the tabs on every tab (portal): IDs, customer, review and response status, due date.
+          _header(d, intake, req),
           SubTabs(tabs: tabs, current: tab, onTap: (t) => setState(() => _tab = t)),
-          const Divider(height: 1),
           Expanded(
             child: KeyedSubtree(
               key: ValueKey('$tab-$_reloadKey'),
@@ -521,83 +769,183 @@ class _RequirementDetailScreenState extends State<RequirementDetailScreen> {
     final org = jsonMap(d['organization']);
     final contact = d['contact'] is Map ? jsonMap(d['contact']) : null;
     return [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              [
-                str(intake, 'rd_number') ?? str(d, 'offer_number'),
-                '${d['source'] == 'inquiry' ? 'Inquiry' : 'Tender'} ${d['universal_id'] ?? ''}',
-              ].whereType<String>().join('  ·  '),
-              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Brand.primary),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              str(d, 'title') ?? '',
-              style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: Brand.heading),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              '${org['name'] ?? 'Unknown customer'} · last sent ${fmtDateTime(d['last_sent_at'])}',
-              style: const TextStyle(fontSize: 12.5, color: Brand.muted),
-            ),
-          ],
+      if (intake != null)
+        _reviewCard(
+          intake,
+          revisions,
+          canReview,
+          jsonList(d['movements']).isEmpty ? const [] : jsonList(jsonList(d['movements']).last['changes']),
         ),
-      ),
-      if (intake != null) _reviewCard(intake, revisions, canReview),
       if (req != null) _requestCard(req, acceptFirst, mine, team),
       if (boolOf(d['edited_after_send']))
-        NoteBox(
+        RndNote(
           'CRM has edited this requirement since it was last sent to R&D. The Requirement tab shows the current CRM values. '
           'Ask the BD owner${d['bd_owner'] != null ? ' (${d['bd_owner']})' : ''} to re-send if the changes affect the offer.',
           color: const Color(0xFFEA580C),
         ),
-      if (_see('product_requirement'))
+      // Portal: ONE white card with divided groups.
+      if (_see('product_requirement') || _see('customer') || _see('crm_info'))
         DetailSection(
-          d['source'] == 'inquiry' ? 'Product Requirement' : 'Tender Details',
+          '',
           children: [
-            if (jsonList(d['requirement']).isEmpty) const FieldRow('Details', null),
-            for (final f in jsonList(d['requirement'])) FieldRow(str(f, 'label') ?? '', f['value']),
-          ],
-        ),
-      if (_see('customer')) ...[
-        DetailSection(
-          'Customer',
-          children: [
-            FieldRow('Organization', org['name']),
-            FieldRow('Type', org['type']),
-            FieldRow('City / State', [str(org, 'city'), str(org, 'state')].whereType<String>().join(', ')),
-          ],
-        ),
-        if (contact != null)
-          DetailSection(
-            'Contact Person',
-            children: [
-              FieldRow('Name', contact['name']),
-              FieldRow('Designation', contact['designation']),
-              FieldRow('Department', contact['department']),
-              FieldRow('Mobile', contact['mobile']),
-              FieldRow('Email', contact['email']),
+            if (_see('product_requirement')) ...[
+              detailGroup(d['source'] == 'inquiry' ? 'Product Requirement' : 'Tender Details', first: true),
+              if (jsonList(d['requirement']).isEmpty) const FieldRow('Details', 'Not added yet'),
+              for (final f in jsonList(d['requirement'])) FieldRow(str(f, 'label') ?? '', f['value']),
             ],
-          ),
-      ],
-      if (_see('crm_info'))
-        DetailSection(
-          'From CRM',
-          children: [
-            FieldRow('BD Owner', d['bd_owner']),
-            FieldRow('CRM Status', d['crm_status']),
-            FieldRow('Priority', d['priority'] == null ? null : priorityLabel(d['priority'])),
-            FieldRow('Last sent to R&D', d['last_sent_at'] == null ? null : fmtDateTime(d['last_sent_at'])),
+            if (_see('customer')) ...[
+              detailGroup('Customer', first: !_see('product_requirement')),
+              FieldRow('Organization', org['name']),
+              FieldRow('Type', org['type']),
+              FieldRow('City / State', [str(org, 'city'), str(org, 'state')].whereType<String>().join(', ')),
+              if (contact != null) ...[
+                detailGroup('Contact Person'),
+                FieldRow('Name', contact['name']),
+                FieldRow('Designation', contact['designation']),
+                FieldRow('Department', contact['department']),
+                FieldRow('Mobile', contact['mobile']),
+                FieldRow('Email', contact['email']),
+              ],
+            ],
+            if (_see('crm_info')) ...[
+              detailGroup('From CRM', first: !_see('product_requirement') && !_see('customer')),
+              FieldRow('BD Owner', d['bd_owner']),
+              FieldRow('CRM Status', d['crm_status']),
+              FieldRow('Priority', d['priority'] == null ? null : priorityLabel(d['priority'])),
+              FieldRow('Last sent to R&D', d['last_sent_at'] == null ? null : fmtDateTime(d['last_sent_at'])),
+            ],
           ],
         ),
       if (revisions.isNotEmpty) _RevisionList(source: widget.source, recordId: widget.recordId, revisions: revisions),
     ];
   }
 
-  Widget _reviewCard(Json intake, List<Json> revisions, bool canReview) {
+  /// Compact header shown above the tabs: R&D ID, the inquiry / tender link
+  /// (opens CRM for people who may see it), customer · last sent, and the
+  /// review / response status with the due date.
+  Widget _header(Json d, Json? intake, Json? req) {
+    final crmLink = Perm.can('crm', 'inquiries_tenders', 'view') && intOf(d['record_id']) != null;
+    final org = jsonMap(d['organization']);
+    final status = str(intake, 'status');
+    final open = req != null && req['status'] == 'open';
+    final waitingBd = open && req['waiting_on'] == 'bd';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Wrap(
+        spacing: 10,
+        runSpacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          if ((str(intake, 'rd_number') ?? str(d, 'offer_number')) != null)
+            Text(
+              (str(intake, 'rd_number') ?? str(d, 'offer_number'))!,
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Web.orangeInk),
+            ),
+          InkWell(
+            onTap: crmLink
+                ? () => openThen(
+                    context,
+                    CrmRecordScreen(
+                      kind: (str(d, 'source') ?? widget.source) == 'tender' ? CrmKind.tender : CrmKind.inquiry,
+                      id: intOf(d['record_id'])!,
+                    ),
+                    _load,
+                  )
+                : null,
+            child: Text(
+              '${d['source'] == 'inquiry' ? 'Inquiry' : 'Tender'} ${d['universal_id'] ?? ''}',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: crmLink ? const Color(0xFF2563EB) : Brand.muted),
+            ),
+          ),
+          Text(
+            '${org['name'] ?? 'Customer not set'} · last sent ${fmtDateTime(d['last_sent_at'])}',
+            style: const TextStyle(fontSize: 12.5, color: Brand.muted),
+          ),
+          if (status != null) Pill(revisionStatusLabel[status] ?? status, hexColor(revisionStatusHex[status] ?? '#78716c')),
+          if (req != null) Pill(requestBadge(req).$1, requestBadge(req).$2),
+          if (open && !waitingBd && req['due_date'] != null)
+            Text('Due ${fmtDate(req['due_date'])}', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Brand.body)),
+        ],
+      ),
+    );
+  }
+
+  static const _changeReasonLabel = {
+    'customer_changed': 'Customer changed requirement',
+    'bd_correction': "Correction of BD's mistake",
+    'other': 'Other',
+  };
+
+  /// R1+ still awaiting review = BD changed a requirement R&D already knew.
+  Widget _newRevision(Json latest, List<Json> changes) {
+    final fields = (latest['changed_fields'] is List) ? (latest['changed_fields'] as List).map((e) => '$e').toList() : <String>[];
+    Widget side(String tag, Object? v, Color fg, Color bg) => Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(top: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(6)),
+      child: Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(
+              text: '$tag  ',
+              style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Brand.muted),
+            ),
+            TextSpan(text: txt(v)),
+          ],
+        ),
+        style: TextStyle(fontSize: 12.5, color: fg),
+      ),
+    );
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: const Color(0xFF2563EB).withValues(alpha: 0.06),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFF2563EB).withValues(alpha: 0.2)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'BD sent ${latest['revision_code'] ?? ''}'
+            '${latest['submitted_at'] != null ? ' on ${fmtDateTime(latest['submitted_at'])}' : ''}'
+            '${latest['change_reason'] != null ? ' · Reason: ${_changeReasonLabel[latest['change_reason']] ?? latest['change_reason']}' : ''}',
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF1D4ED8)),
+          ),
+          if (latest['change_note'] != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(str(latest, 'change_note') ?? '', style: const TextStyle(fontSize: 12.5, color: Brand.body)),
+            ),
+          if (fields.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text('Changed: ${fields.join(', ')}', style: const TextStyle(fontSize: 12.5, color: Brand.muted)),
+            ),
+          for (final c in changes)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    str(c, 'label') ?? str(c, 'field') ?? '',
+                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Brand.body),
+                  ),
+                  side('BEFORE', c['old'], const Color(0xFF991B1B), const Color(0x0FDC2626)),
+                  side('NOW', c['new'], const Color(0xFF166534), const Color(0x1216A34A)),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _reviewCard(Json intake, List<Json> revisions, bool canReview, List<Json> changes) {
     Json? latest;
     for (final r in revisions) {
       if (intOf(r['revision_no']) == intOf(intake['current_revision'])) latest = r;
@@ -665,11 +1013,20 @@ class _RequirementDetailScreenState extends State<RequirementDetailScreen> {
               ],
             ),
           ),
+        if (status == 'submitted' && latest != null && (intOf(latest['revision_no']) ?? 0) > 0) _newRevision(latest, changes),
+        if (status == 'submitted' && latest?['corrected_at'] != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              'BD fixed a typo on ${fmtDateTime(latest!['corrected_at'])} before acceptance.',
+              style: const TextStyle(fontSize: 12, color: Brand.muted),
+            ),
+          ),
         if (status == 'submitted' && canReview)
           const Padding(
             padding: EdgeInsets.only(top: 8),
             child: Text(
-              'Use Accept below to take this requirement into R&D.',
+              'Use Accept (top right) to take this requirement into R&D.',
               style: TextStyle(fontSize: 12.5, color: Brand.body),
             ),
           ),
@@ -682,10 +1039,19 @@ class _RequirementDetailScreenState extends State<RequirementDetailScreen> {
     final open = req['status'] == 'open';
     final closed = req['status'] == 'closed';
     final daysLeft = _dayNo(str(req, 'due_date') ?? todayIso()) - _todayNo();
+    // R&D asked BD for details: R&D's clock is paused until BD replies.
+    final waitingBd = open && req['waiting_on'] == 'bd';
+    final pending = waitingBd ? openQuery(req) : null;
+    final waitDays = daysSince(pending?['asked_at']);
+    final allQ = jsonList(req['queries']);
+    final lastQ = allQ.isEmpty ? null : allQ.last;
+    final bdReplied = open && !waitingBd && lastQ?['answered_side'] == 'bd' ? lastQ : null;
     final title = closed
         ? 'Closed by R&D — no response needed'
         : !open
         ? 'Response sent to CRM'
+        : waitingBd
+        ? 'Waiting for BD to send the details'
         : acceptFirst != null
         ? 'Waiting for R&D to accept this requirement'
         : mine
@@ -693,18 +1059,18 @@ class _RequirementDetailScreenState extends State<RequirementDetailScreen> {
         : team
         ? 'Waiting for the R&D head to respond'
         : 'Waiting for ${req['assigned_to'] ?? 'the assigned engineer'} to respond';
-    final dueNote = !open
+    final dueNote = !open || waitingBd
         ? null
         : daysLeft < 0
         ? '${-daysLeft} day${daysLeft == -1 ? '' : 's'} overdue'
         : daysLeft == 0
         ? 'due today'
         : '$daysLeft day${daysLeft == 1 ? '' : 's'} left';
-    final queries = jsonList(req['queries']);
     return _BarCard(
       color: color,
       children: [
         Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
               child: Text(
@@ -712,24 +1078,53 @@ class _RequirementDetailScreenState extends State<RequirementDetailScreen> {
                 style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Brand.heading),
               ),
             ),
+            const SizedBox(width: 8),
             Pill(badge, color),
           ],
         ),
+        if (waitingBd) ...[
+          const SizedBox(height: 4),
+          Text(
+            'R&D asked on ${fmtDate(pending?['asked_at'])} · waiting $waitDays day${waitDays == 1 ? '' : 's'}'
+            '${pending?['remarks'] != null ? ' · “${str(pending, 'remarks')}”' : ''}',
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 12.5, color: Brand.muted),
+          ),
+        ],
         const SizedBox(height: 4),
         Text(
-          '${req['requested_by'] != null ? 'Requested by ${req['requested_by']} · ' : ''}Due ${fmtDate(req['due_date'])}'
+          '${req['requested_by'] != null ? 'Requested by ${req['requested_by']} · ' : ''}'
+          '${waitingBd ? 'Due date paused until BD replies (was ${fmtDate(req['due_date'])})' : 'Due ${fmtDate(req['due_date'])}'}'
           '${dueNote != null ? ' ($dueNote)' : ''}',
-          style: TextStyle(fontSize: 12.5, color: open && daysLeft < 0 ? const Color(0xFFDC2626) : Brand.muted),
+          style: TextStyle(
+            fontSize: 12.5,
+            color: waitingBd
+                ? const Color(0xFF6D28D9)
+                : open && daysLeft < 0
+                ? const Color(0xFFDC2626)
+                : Brand.muted,
+          ),
         ),
+        if (bdReplied != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Text(
+              'BD replied on ${fmtDate(bdReplied['answered_at'])}'
+              '${bdReplied['answer_channel'] != null ? ' by ${queryChannelLabel[bdReplied['answer_channel']] ?? bdReplied['answer_channel']}' : ''}'
+              '${bdReplied['due_date_after'] != null ? ' · new due ${fmtDate(bdReplied['due_date_after'])}' : ''}',
+              style: const TextStyle(fontSize: 12.5, color: Color(0xFF15803D)),
+            ),
+          ),
         if (req['crm_remarks'] != null) ...[
           const SizedBox(height: 8),
           Caps('CRM remark${req['requested_by'] != null ? ' — ${req['requested_by']}' : ''}'),
           Text(str(req, 'crm_remarks') ?? '', style: const TextStyle(fontSize: 13, color: Brand.body)),
         ],
-        for (final q in queries) ...[
+        if (allQ.isNotEmpty) ...[
           const SizedBox(height: 8),
-          Caps('R&D asked for more details — ${q['asked_by'] ?? 'R&D'} · ${fmtDateTime(q['asked_at'])}'),
-          Text(str(q, 'remarks') ?? '', style: const TextStyle(fontSize: 13, color: Brand.body)),
+          const Text('Questions to BD', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Brand.heading)),
+          RequestThread(request: req, onOpenDoc: (doc) => openWorkDocument(context, doc)),
         ],
         if (req['response_remarks'] != null) ...[
           const SizedBox(height: 8),
@@ -757,7 +1152,8 @@ class _BarCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-    margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+    width: double.infinity,
+    margin: const EdgeInsets.only(bottom: 12),
     padding: const EdgeInsets.all(12),
     decoration: BoxDecoration(
       color: Colors.white,

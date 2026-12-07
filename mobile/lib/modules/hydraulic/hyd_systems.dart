@@ -1,8 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../../api/api.dart';
-import '../../theme.dart';
-import '../../ui/app_frame.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/widgets.dart';
@@ -43,68 +41,79 @@ class _HydSystemsListState extends State<HydSystemsList> {
   @override
   Widget build(BuildContext context) {
     final statusOpts = Map.of(systemStatusLabels)..remove('under_maintenance');
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      floatingActionButton: hydCan('systems', 'create')
-          ? CreateFab(
-              label: 'New ${_type.isEmpty ? '' : '${systemTypeLabels[_type]} '}System',
-              onPressed: () async {
-                await openSystemForm(context, defaultType: _type.isEmpty ? 'hydraulic' : _type);
-                _list.currentState?.reload();
-              },
-            )
-          : null,
-      body: ApiListView(
-        key: _list,
-        searchHint: 'Search number, name, application or loco / machine serial…',
-        load: (page, search) async {
-          final p = await Api.list('/hydraulic/systems', query: {'system_type': _type, 'status': _status, 'search': search});
-          if (mounted) setState(() => _count = p.rows.length);
-          return p;
-        },
-        header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const PageHeader('Systems', subtitle: 'Hydraulic & Pneumatic'),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
-            child: Row(children: [
-              for (final e in {'': 'All', ...systemTypeLabels}.entries)
-                CountChip(e.value, null,
-                    selected: _type == e.key,
-                    color: e.key.isEmpty ? Brand.primary : hx(systemTypeHex[e.key]),
-                    onTap: () => _refilter(() => _type = e.key)),
-            ]),
-          ),
-          FilterBar(children: [
+    final typeKeys = ['', ...systemTypeLabels.keys];
+    Future<void> open(Json s, VoidCallback reload) async {
+      await pushPage(context, HydSystemDetail(id: toInt(s['id'])!));
+      reload();
+    }
+
+    return ApiListView(
+      key: _list,
+      searchHint: 'Search number, name, application or loco / machine serial…',
+      load: (page, search) async {
+        final p = await Api.list('/hydraulic/systems', query: {'system_type': _type, 'status': _status, 'search': search});
+        if (mounted) setState(() => _count = p.rows.length);
+        return p;
+      },
+      header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        PageHeader('Systems', eyebrow: 'Hydraulic & Pneumatic', actions: [
+          if (hydCan('systems', 'create'))
+            HeaderButton('+ New ${_type.isEmpty ? '' : '${systemTypeLabels[_type]} '}System', onPressed: () async {
+              await openSystemForm(context, defaultType: _type.isEmpty ? 'hydraulic' : _type);
+              _list.currentState?.reload();
+            }),
+        ]),
+        FilterBar(
+          leading: [
+            SegmentPills(
+              labels: [for (final k in typeKeys) k.isEmpty ? 'All' : systemTypeLabels[k]!],
+              index: typeKeys.indexOf(_type),
+              onChanged: (i) => _refilter(() => _type = typeKeys[i]),
+            ),
+          ],
+          children: [
             FilterPill(
                 label: 'Status',
                 value: _status,
                 allLabel: 'All statuses',
                 options: statusOpts,
                 onChanged: (v) => _refilter(() => _status = v)),
-          ]),
-          if (_count != null) RowCountLine(_count!),
-        ]),
-        emptyText:
-            'No systems match. Add a system (a power pack, brake unit or actuation circuit) to hang its circuits, BOMs and tests on.',
-        itemBuilder: (ctx, s, reload) => RecordCard(
-          code: txt(s['system_number']),
-          title: txt(s['name']),
-          trailing: Padding(
-              padding: const EdgeInsets.only(left: 8),
-              child: pill(systemStatusLabels, systemStatusHex, s['status'])),
-          meta: [
-            if (_vis.showColumn('systems', 'type')) ('Type', lbl(systemTypeLabels, s['system_type'])),
-            if (_vis.showColumn('systems', 'application')) ('Application', txt(s['application'])),
-            if (_vis.showColumn('systems', 'project')) ('Project', txt(s['project_label'])),
-            if (_vis.showColumn('systems', 'working_pressure'))
-              ('Working Pressure', withUnit(s['working_pressure_bar'], 'bar')),
           ],
-          onTap: () async {
-            await pushPage(ctx, HydSystemDetail(id: toInt(s['id'])!));
-            reload();
-          },
         ),
+        if (_count != null) RowCountLine(_count!),
+      ]),
+      emptyText:
+          'No systems match. Add a system (a power pack, brake unit or actuation circuit) to hang its circuits, BOMs and tests on.',
+      columns: webNarrow(context)
+          ? null
+          : [
+              WebColumn<Json>('System No.', cell: (s) => txt(s['system_number']), width: 130, link: true),
+              WebColumn<Json>('Name', cell: (s) => txt(s['name']), flex: 2, minWidth: 180),
+              if (_vis.showColumn('systems', 'type'))
+                WebColumn<Json>('Type', cell: (s) => lbl(systemTypeLabels, s['system_type']), width: 120),
+              if (_vis.showColumn('systems', 'application'))
+                WebColumn<Json>('Application', cell: (s) => txt(s['application']), minWidth: 150),
+              if (_vis.showColumn('systems', 'project'))
+                WebColumn<Json>('Project', cell: (s) => txt(s['project_label']), minWidth: 150),
+              if (_vis.showColumn('systems', 'working_pressure'))
+                WebColumn<Json>('Working Pressure', cell: (s) => withUnit(s['working_pressure_bar'], 'bar'), width: 150, numeric: true),
+              WebColumn<Json>('Status', cell: (s) => pill(systemStatusLabels, systemStatusHex, s['status']), width: 150),
+            ],
+      onRowTap: open,
+      itemBuilder: (ctx, s, reload) => RecordCard(
+        code: txt(s['system_number']),
+        title: txt(s['name']),
+        trailing: Padding(
+            padding: const EdgeInsets.only(left: 8),
+            child: pill(systemStatusLabels, systemStatusHex, s['status'])),
+        meta: [
+          if (_vis.showColumn('systems', 'type')) ('Type', lbl(systemTypeLabels, s['system_type'])),
+          if (_vis.showColumn('systems', 'application')) ('Application', txt(s['application'])),
+          if (_vis.showColumn('systems', 'project')) ('Project', txt(s['project_label'])),
+          if (_vis.showColumn('systems', 'working_pressure'))
+            ('Working Pressure', withUnit(s['working_pressure_bar'], 'bar')),
+        ],
+        onTap: () => open(s, reload),
       ),
     );
   }
@@ -597,7 +606,7 @@ class _OpenServicesState extends State<_OpenServices> {
   Widget build(BuildContext context) {
     if (_rows.isEmpty) return const SizedBox.shrink();
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      padding: const EdgeInsets.only(bottom: 12),
       child: Container(
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(

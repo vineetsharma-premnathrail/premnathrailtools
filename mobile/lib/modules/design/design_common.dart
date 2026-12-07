@@ -1,6 +1,8 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 
+import '../../ui/web_kit.dart' show AutoGrid;
+
 import '../../api/api.dart';
 import '../../theme.dart';
 import '../../ui/files.dart';
@@ -312,7 +314,7 @@ Future<void> openApiFile(BuildContext context, String path, String fileName, {Ma
 /// Multipart helper.
 FormData formData(Map<String, dynamic> fields) => FormData.fromMap(fields);
 
-// ── Action bar (bottom of detail screens) ────────────────────────────────────
+// ── Record actions (SubPage header) ─────────────────────────────────────────
 
 class DAction {
   const DAction(this.label, this.onTap, {this.primary = false, this.danger = false});
@@ -322,60 +324,49 @@ class DAction {
   final bool danger;
 }
 
-/// Sticky bottom bar of a detail screen: the first primary action(s) as
-/// buttons, the rest under "More". Returns null when there is nothing to do.
-Widget? actionBar(BuildContext context, List<DAction> actions, {bool busy = false}) {
-  if (actions.isEmpty) return null;
+/// A detail screen's actions as portal header buttons (SubPage.actions):
+/// the primary action(s) first, then up to two more; anything beyond that
+/// goes under "More". Empty when there is nothing to do.
+List<Widget> headerActions(BuildContext context, List<DAction> actions, {bool busy = false}) {
+  if (actions.isEmpty) return const [];
   final primary = actions.where((a) => a.primary).take(2).toList();
   final main = primary.isNotEmpty ? primary : [actions.first];
-  final rest = actions.where((a) => !main.contains(a)).toList();
-  Widget button(DAction a) {
-    if (a.primary) {
-      return FilledButton(
-        style: FilledButton.styleFrom(minimumSize: const Size(0, 44), padding: const EdgeInsets.symmetric(horizontal: 12)),
-        onPressed: busy ? null : a.onTap,
-        child: Text(a.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14)),
-      );
-    }
-    return OutlinedButton(
-      style: OutlinedButton.styleFrom(
-        minimumSize: const Size(0, 44),
-        foregroundColor: a.danger ? Brand.danger : Brand.body,
-        side: BorderSide(color: a.danger ? Brand.danger.withValues(alpha: 0.4) : Brand.border),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      ),
-      onPressed: busy ? null : a.onTap,
-      child: Text(a.label, maxLines: 1, overflow: TextOverflow.ellipsis),
-    );
+  var rest = actions.where((a) => !main.contains(a)).toList();
+  if (rest.length <= 2) {
+    main.addAll(rest);
+    rest = const [];
   }
-
-  return Row(
-    children: [
-      for (final a in main) ...[Expanded(child: button(a)), const SizedBox(width: 8)],
-      if (rest.isNotEmpty)
-        PopupMenuButton<int>(
-          enabled: !busy,
-          tooltip: 'More actions',
-          onSelected: (i) => rest[i].onTap(),
-          itemBuilder: (_) => [
-            for (var i = 0; i < rest.length; i++)
-              PopupMenuItem<int>(
-                value: i,
-                child: Text(rest[i].label, style: TextStyle(color: rest[i].danger ? Brand.danger : Brand.body)),
-              ),
-          ],
-          child: Container(
-            height: 44,
-            padding: const EdgeInsets.symmetric(horizontal: 14),
-            decoration: BoxDecoration(border: Border.all(color: Brand.border), borderRadius: BorderRadius.circular(12)),
-            child: const Row(mainAxisSize: MainAxisSize.min, children: [
-              Text('More', style: TextStyle(fontWeight: FontWeight.w600, color: Brand.body)),
-              Icon(Icons.expand_more_rounded, size: 18),
-            ]),
+  return [
+    for (final a in main)
+      HeaderButton(a.label, primary: a.primary, danger: a.danger && !a.primary, onPressed: busy ? null : a.onTap),
+    if (rest.isNotEmpty)
+      PopupMenuButton<int>(
+        enabled: !busy,
+        tooltip: 'More actions',
+        onSelected: (i) => rest[i].onTap(),
+        itemBuilder: (_) => [
+          for (var i = 0; i < rest.length; i++)
+            PopupMenuItem<int>(
+              value: i,
+              child: Text(rest[i].label, style: TextStyle(color: rest[i].danger ? Brand.danger : Brand.body)),
+            ),
+        ],
+        child: Container(
+          height: Control.height,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            border: Border.all(color: Brand.border),
+            borderRadius: BorderRadius.circular(10),
           ),
+          child: const Row(mainAxisSize: MainAxisSize.min, children: [
+            Text('More', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Brand.body)),
+            SizedBox(width: 4),
+            Icon(Icons.expand_more_rounded, size: 16, color: Brand.muted),
+          ]),
         ),
-    ],
-  );
+      ),
+  ];
 }
 
 // ── Shared sections ──────────────────────────────────────────────────────────
@@ -473,12 +464,42 @@ class ChipRow extends StatelessWidget {
   final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-        height: 48,
-        child: ListView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
-          children: children,
+  Widget build(BuildContext context) => Padding(
+        // Portal: the chips wrap onto more lines, flush with the header.
+        padding: const EdgeInsets.only(top: 2, bottom: 10),
+        child: Wrap(spacing: 0, runSpacing: 8, children: children),
+      );
+}
+
+/// One row inside a detail card (portal card row): title, a line under it,
+/// an optional badge on the right, a hairline between rows; clickable when
+/// [onTap] is set.
+class LinkRow extends StatelessWidget {
+  const LinkRow({super.key, required this.title, this.subtitle, this.trailing, this.onTap});
+  final Widget title;
+  final Widget? subtitle;
+  final Widget? trailing;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) => InkWell(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          decoration: const BoxDecoration(border: Border(top: BorderSide(color: Color(0x14000000)))),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(
+              child: DefaultTextStyle.merge(
+                style: const TextStyle(fontSize: 13, color: Brand.heading),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  title,
+                  if (subtitle != null)
+                    DefaultTextStyle.merge(style: const TextStyle(fontSize: 12.5, color: Brand.muted), child: subtitle!),
+                ]),
+              ),
+            ),
+            if (trailing != null) ...[const SizedBox(width: 8), trailing!],
+          ]),
         ),
       );
 }
@@ -517,25 +538,18 @@ class StatTile extends StatelessWidget {
   }
 }
 
-/// Two-column grid of [StatTile]s.
+/// Grid of [StatTile]s (portal stat strip).
 class StatGrid extends StatelessWidget {
   const StatGrid(this.tiles, {super.key});
   final List<Widget> tiles;
 
+  // Portal stat strip: equal columns at least 180 wide (grid auto-fill,
+  // gap 12), so 2 on a phone and 5-7 on a wide window; never stretched tiles.
   @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-      child: LayoutBuilder(builder: (ctx, c) {
-        final w = (c.maxWidth - 10) / 2;
-        return Wrap(
-          spacing: 10,
-          runSpacing: 10,
-          children: [for (final t in tiles) SizedBox(width: w, child: t)],
-        );
-      }),
-    );
-  }
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: AutoGrid(minWidth: (_) => 180, children: tiles),
+      );
 }
 
 /// Info / hint strip (portal's grey help boxes).
@@ -684,15 +698,9 @@ class _DesignApprovalPanelState extends State<DesignApprovalPanel> {
           Text('You are deciding on behalf of ${req['acting_for']}.', style: const TextStyle(fontSize: 12, color: Brand.muted)),
         const SizedBox(height: 8),
         Wrap(spacing: 8, runSpacing: 8, children: [
-          FilledButton(
-              style: FilledButton.styleFrom(minimumSize: const Size(0, 40)),
-              onPressed: _busy ? null : () => _decide(id, 'approve'),
-              child: const Text('Approve')),
-          OutlinedButton(onPressed: _busy ? null : () => _decide(id, 'return'), child: const Text('Return for changes')),
-          OutlinedButton(
-              style: OutlinedButton.styleFrom(foregroundColor: Brand.danger),
-              onPressed: _busy ? null : () => _decide(id, 'reject'),
-              child: const Text('Reject')),
+          WebButton('Approve', kind: WebButtonKind.primary, onPressed: _busy ? null : () => _decide(id, 'approve')),
+          WebButton('Return for changes', onPressed: _busy ? null : () => _decide(id, 'return')),
+          WebButton('Reject', kind: WebButtonKind.danger, onPressed: _busy ? null : () => _decide(id, 'reject')),
         ]),
       ],
       if (pending && req['can_cancel'] == true)

@@ -126,32 +126,46 @@ class _RatesState extends State<_Rates> {
               'A rate is INR for 1 unit of the currency, in force from its date until the next one. Bills, invoices and vouchers in a foreign currency use the '
               'bank rate on their date unless a rate is typed on the document; use the customs rate (CBIC notification) for imports / exports where needed.'),
           SectionTitle('Currencies (${currencies.length})',
-              action: canCreate ? TextButton(onPressed: _addCurrency, child: const Text('+ Add currency')) : null),
-          if (currencies.isEmpty) padded(const Text('No foreign currency yet — use + Add currency.', style: TextStyle(color: Brand.muted))),
-          for (final c in sortByCode(currencies, 'code'))
-            RecordCard(
-              code: '${c['code']} ${c['symbol'] ?? ''}',
-              title: '${c['name']}${c['is_active'] == false ? ' (inactive)' : ''}',
-              meta: [('Latest bank rate', '${c['latest_rate'] ?? '—'}'), ('From', fmtDate(c['latest_rate_date']))],
-              trailing: canEdit
-                  ? TextButton(
-                      onPressed: () async {
-                        if (await runAction(context, () => Api.patch('$_fx/currencies/${c['id']}', data: {'is_active': c['is_active'] == false}))) {
-                          setState(() => _tick++);
-                        }
-                      },
-                      child: Text(c['is_active'] == false ? 'Activate' : 'Deactivate'))
-                  : null,
-            ),
+              action: canCreate ? WebButton('+ Add currency', small: true, onPressed: _addCurrency) : null),
+          WebTable<Json>(
+            rows: sortByCode(currencies, 'code'),
+            emptyText: 'No foreign currency yet — use + Add currency.',
+            columns: [
+              WebColumn<Json>('Code', cell: (c) => '${c['code']}', width: 90),
+              WebColumn<Json>('Name', cell: (c) => '${c['name']}', minWidth: 160, flex: 2),
+              WebColumn<Json>('Symbol', cell: (c) => c['symbol'], width: 80),
+              WebColumn<Json>('Latest bank rate (₹)', cell: (c) => c['latest_rate'] == null ? '—' : '${c['latest_rate']}', numeric: true, width: 150),
+              WebColumn<Json>('From', cell: (c) => dmy(c['latest_rate_date']), width: 110),
+              WebColumn<Json>('Status',
+                  cell: (c) => StatusBadge(c['is_active'] == false ? 'Inactive' : 'Active',
+                      color: c['is_active'] == false ? const Color(0xFF64748B) : _green),
+                  width: 100),
+              if (canEdit)
+                WebColumn<Json>('',
+                    cell: (c) => WebButton(c['is_active'] == false ? 'Activate' : 'Deactivate',
+                        small: true,
+                        kind: WebButtonKind.ghost,
+                        onPressed: () async {
+                          if (await runAction(context, () => Api.patch('$_fx/currencies/${c['id']}', data: {'is_active': c['is_active'] == false}))) {
+                            setState(() => _tick++);
+                          }
+                        }),
+                    width: 120),
+            ],
+          ),
           SectionTitle('Rates (${rates.length})',
-              action: canAddRate ? TextButton(onPressed: () => _addRate(currencies), child: const Text('+ Add rate')) : null),
-          if (rates.isEmpty) padded(const Text('No rates entered yet.', style: TextStyle(color: Brand.muted))),
-          for (final r in rates)
-            RecordCard(
-              title: '${r['currency']} · ₹${r['rate']}',
-              subtitle: '${r['source'] ?? '—'}',
-              meta: [('Date', fmtDate(r['rate_date'])), ('Type', '${r['rate_type']}')],
-            ),
+              action: canAddRate ? WebButton('+ Add rate', small: true, onPressed: () => _addRate(currencies)) : null),
+          WebTable<Json>(
+            rows: rates,
+            emptyText: 'No rates entered yet.',
+            columns: [
+              WebColumn<Json>('Date', cell: (r) => dmy(r['rate_date']), width: 110),
+              WebColumn<Json>('Currency', cell: (r) => '${r['currency']}', width: 100),
+              WebColumn<Json>('Rate (₹)', cell: (r) => '${r['rate']}', numeric: true, width: 120),
+              WebColumn<Json>('Type', cell: (r) => humanize(r['rate_type']), width: 100),
+              WebColumn<Json>('Source', cell: (r) => r['source'], minWidth: 160, flex: 2),
+            ],
+          ),
         ]);
       },
     );
@@ -172,8 +186,8 @@ class _RevaluationState extends State<_Revaluation> {
   }();
   int _tick = 0;
 
-  bool get _canRun => isFinanceManager && finCanFeature('currencies', 'revaluation', 'approve');
-  bool get _canCancel => isFinanceManager && finCanFeature('currencies', 'revaluation', 'cancel');
+  bool get _canRun => finCanFeature('currencies', 'revaluation', 'approve');
+  bool get _canCancel => finCanFeature('currencies', 'revaluation', 'cancel');
 
   Future<void> _run(Json preview) async {
     final rates = asJson(preview['rates']);
@@ -226,21 +240,22 @@ class _RevaluationState extends State<_Revaluation> {
                 StatCard('Unrealised loss', inr(p['total_loss']), tone: _red),
               ]),
               if (_canRun) padded(actionBtn('Post revaluation…', items.isEmpty ? null : () => _run(p), primary: true)),
-              if (items.isEmpty) const EmptyView('No open foreign-currency document at that month end.'),
-              for (final i in items)
-                RecordCard(
-                  code: '${i['doc_type'] == 'vendor_invoice' ? 'Bill' : 'Invoice'} ${i['number']}',
-                  title: '${i['party']}',
-                  meta: [
-                    ('Currency', '${i['currency']}'),
-                    ('Open (FC)', fmtNumber(i['open_fc'])),
-                    ('Booking rate', '${i['booking_rate']}'),
-                    ('Book value', inr(i['book_inr'])),
-                    ('Closing rate', '${i['closing_rate']}'),
-                    ('Revalued', inr(i['revalued_inr'])),
-                    ('Gain / (loss)', inr(i['gain_loss'])),
-                  ],
-                ),
+              WebTable<Json>(
+                rows: items,
+                emptyText: 'No open foreign-currency document at that month end.',
+                columns: [
+                  WebColumn<Json>('Document',
+                      cell: (i) => '${i['doc_type'] == 'vendor_invoice' ? 'Bill' : 'Invoice'} ${i['number']}', width: 160),
+                  WebColumn<Json>('Party', cell: (i) => i['party'], minWidth: 160, flex: 2),
+                  WebColumn<Json>('Currency', cell: (i) => '${i['currency']}', width: 90),
+                  WebColumn<Json>('Open (FC)', cell: (i) => fmtNumber(i['open_fc']), numeric: true, width: 110),
+                  WebColumn<Json>('Booking rate', cell: (i) => '${i['booking_rate']}', numeric: true, width: 110),
+                  WebColumn<Json>('Book value (₹)', cell: (i) => amt(i['book_inr']), numeric: true, width: 130),
+                  WebColumn<Json>('Closing rate', cell: (i) => '${i['closing_rate']}', numeric: true, width: 110),
+                  WebColumn<Json>('Revalued (₹)', cell: (i) => amt(i['revalued_inr']), numeric: true, width: 130),
+                  WebColumn<Json>('Gain / (loss) (₹)', cell: (i) => amt(i['gain_loss']), numeric: true, width: 140),
+                ],
+              ),
             ]);
           },
         ),
@@ -248,28 +263,32 @@ class _RevaluationState extends State<_Revaluation> {
         ApiLoader<List<Json>>(
           key: ValueKey('runs$_tick'),
           load: () async => asRows(await Api.get('$_fx/revaluations')),
-          builder: (ctx, runs, _) => Column(children: [
-            if (runs.isEmpty) const EmptyView('No revaluation posted yet.'),
-            for (final r in runs)
-              RecordCard(
-                code: '${r['journal_entry_number'] ?? ''}',
-                title: periodLabel('${r['accounting_period']}'),
-                subtitle: r['reversal_reason'] as String?,
-                trailing: FinStatusPill(r['status'], labels: const {'posted': 'Posted', 'reversed': 'Cancelled'}, colors: const {'posted': _green, 'reversed': Color(0xFF78716C)}),
-                meta: [('Gain', inr(r['total_gain'])), ('Loss', inr(r['total_loss']))],
-                onTap: _canCancel && r['status'] == 'posted'
-                    ? () async {
-                        final reason = await promptDialog(context,
-                            title: 'Cancel FX revaluation ${r['accounting_period']}', label: 'Reason', confirmLabel: 'Cancel revaluation');
-                        if (reason != null && context.mounted &&
-                            await runAction(context, () => Api.post('$_fx/revaluations/${r['id']}/cancel', data: {'reason': reason}),
-                                success: 'Revaluation cancelled.')) {
-                          setState(() => _tick++);
-                        }
-                      }
-                    : null,
-              ),
-          ]),
+          builder: (ctx, runs, _) => WebTable<Json>(
+            rows: runs,
+            emptyText: 'No revaluation posted yet.',
+            onRowTap: (r) async {
+              if (!(_canCancel && r['status'] == 'posted')) return;
+              final reason = await promptDialog(context,
+                  title: 'Cancel FX revaluation ${r['accounting_period']}', label: 'Reason', confirmLabel: 'Cancel revaluation');
+              if (reason != null && context.mounted &&
+                  await runAction(context, () => Api.post('$_fx/revaluations/${r['id']}/cancel', data: {'reason': reason}),
+                      success: 'Revaluation cancelled.')) {
+                setState(() => _tick++);
+              }
+            },
+            columns: [
+              WebColumn<Json>('Month', cell: (r) => periodLabel('${r['accounting_period']}'), width: 110),
+              WebColumn<Json>('Voucher', cell: (r) => r['journal_entry_number'], width: 150),
+              WebColumn<Json>('Gain (₹)', cell: (r) => amt(r['total_gain']), numeric: true, width: 120),
+              WebColumn<Json>('Loss (₹)', cell: (r) => amt(r['total_loss']), numeric: true, width: 120),
+              WebColumn<Json>('Status',
+                  cell: (r) => FinStatusPill(r['status'],
+                      labels: const {'posted': 'Posted', 'reversed': 'Cancelled'},
+                      colors: const {'posted': _green, 'reversed': Color(0xFF78716C)}),
+                  width: 120),
+              WebColumn<Json>('Reason', cell: (r) => r['reversal_reason'], minWidth: 160, flex: 2),
+            ],
+          ),
         ),
       ]);
 }

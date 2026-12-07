@@ -2,12 +2,13 @@ import 'package:flutter/material.dart';
 
 import '../../api/api.dart';
 import '../../theme.dart';
+import '../../ui/files.dart';
 import '../../ui/format.dart';
 import '../../ui/widgets.dart';
-import 'claims.dart';
 import 'hr_common.dart';
 import 'leave.dart';
 import 'lifecycle.dart';
+import 'travel.dart';
 
 // Portal: app/dashboard/hr/approvals/page.tsx + components/hr/approvals/*.tsx
 // + components/hr/lifecycle/MyChecklistTasks.tsx
@@ -21,7 +22,7 @@ class HrApprovalsPage extends StatefulWidget {
 }
 
 class _HrApprovalsPageState extends State<HrApprovalsPage> {
-  List<Json>? _leave, _regs, _travel, _claims, _ot, _tasks;
+  List<Json>? _leave, _regs, _geo, _travel, _ot, _tasks;
   final _errors = <String>[];
   String? _notice;
   final _otMinutes = <int, String>{};
@@ -47,7 +48,7 @@ class _HrApprovalsPageState extends State<HrApprovalsPage> {
       _get('/hr/leave/requests/pending-for-me', 'leave approvals'),
       _get('/hr/attendance/regularizations/pending-for-me', 'attendance corrections'),
       _get('/hr/travel/approvals', 'travel approvals'),
-      _get('/hr/expenses/approvals', 'expense claim approvals'),
+      _get('/hr/punches/geo/pending-for-me', 'punches waiting for approval'),
       _get('/hr/time-evaluation/overtime/pending-for-me', 'overtime claims'),
       _get('/hr/lifecycle/my-tasks', 'your checklist tasks', {'status': 'pending'}),
     ]);
@@ -56,7 +57,7 @@ class _HrApprovalsPageState extends State<HrApprovalsPage> {
       _leave = r[0];
       _regs = r[1];
       _travel = r[2];
-      _claims = r[3];
+      _geo = r[3];
       _ot = r[4];
       _tasks = r[5];
     });
@@ -70,6 +71,7 @@ class _HrApprovalsPageState extends State<HrApprovalsPage> {
     required String path,
     Map<String, dynamic> extra = const {},
     String? approveHint,
+    String? done,
   }) async {
     final approve = kind == 'approve';
     final remarks = await promptDialog(context,
@@ -81,7 +83,7 @@ class _HrApprovalsPageState extends State<HrApprovalsPage> {
     if (remarks == null || !mounted) return;
     final ok = await runAction(context, () => Api.post('$path/$kind', data: {'remarks': textOrNull(remarks), ...extra}));
     if (ok && mounted) {
-      setState(() => _notice = '$no ${approve ? 'approved' : 'rejected'}. $who has been notified.');
+      setState(() => _notice = done ?? '$no ${approve ? 'approved' : 'rejected'}. $who has been notified.');
       _load();
     }
   }
@@ -103,12 +105,12 @@ class _HrApprovalsPageState extends State<HrApprovalsPage> {
   @override
   Widget build(BuildContext context) {
     final loaded = _leave != null;
-    final empty = loaded && [_leave, _regs, _travel, _claims, _ot, _tasks].every((l) => l == null || l.isEmpty);
+    final empty = loaded && [_leave, _regs, _geo, _travel, _ot, _tasks].every((l) => l == null || l.isEmpty);
     return RefreshIndicator(
       onRefresh: _load,
-      child: ListView(padding: const EdgeInsets.only(bottom: 88), children: [
+      child: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
         const PageHeader('Approvals',
-            subtitle: 'Leave, attendance corrections, travel and expense claims waiting for your decision, plus lifecycle checklist tasks assigned to you. Sections with nothing pending are hidden.'),
+            subtitle: 'Leave, attendance corrections and travel requests waiting for your decision, plus lifecycle checklist tasks assigned to you. Sections with nothing pending are hidden.'),
         padded(const HintText(
             "Who approves is set in Organization › Approval Workflows (default: the employee's reporting manager, plus HR approvers). Delegations and the approval trail of every module are in My Approvals.")),
         for (final e in _errors) padded(ErrorBanner(e)),
@@ -161,7 +163,8 @@ class _HrApprovalsPageState extends State<HrApprovalsPage> {
               title: '${t['user_name']} · ${t['from_city']} → ${t['to_city']}',
               subtitle: str(t['purpose']),
               meta: [
-                ('Dates', '${fmtDate(t['depart_date'])}${str(t['return_date']).isEmpty ? '' : ' – ${fmtDate(t['return_date'])}'}'),
+                ('Dates', travelDates(t)),
+                if (rowsOf(t['attachments']).isNotEmpty) ('Files', '${rowsOf(t['attachments']).length} attached — ${tapWord.toLowerCase()} to view'),
                 ('Mode', '${labelOf(travelModeLabels, t['travel_mode'])}${t['accommodation_required'] == true ? ' · stay needed' : ''}'),
                 ('Est.', '${fmtMoney(t['estimated_cost'])}${toNum(t['advance_required']) > 0 ? ' · advance ${fmtMoney(t['advance_required'])}' : ''}'),
                 if (str(t['project_reference']).isNotEmpty) ('Reference', str(t['project_reference'])),
@@ -170,32 +173,33 @@ class _HrApprovalsPageState extends State<HrApprovalsPage> {
                     kind: k, no: str(t['request_no']), who: str(t['user_name']), path: '/hr/travel/${t['id']}',
                     message: '${t['user_name']}: ${t['from_city']} → ${t['to_city']}.',
                   )),
-            )),
-        ..._section('Expense claims', _claims, (c) => RecordCard(
-              code: str(c['claim_no']),
-              title: '${c['user_name']} · ${c['title']}',
-              subtitle: joinNonEmpty([
-                c['user_department'],
-                'submitted ${fmtDateTime(c['submitted_at'])}',
-                if (c['approver_id'] == null) 'No manager set — any HR user can decide',
-              ]),
-              meta: [
-                ('Amount', fmtMoney(c['total_amount'])),
-                ('Lines', numTxt(c['item_count'])),
-                ('Claim date', fmtDate(c['claim_date'])),
-                if (str(c['travel_request_no']).isNotEmpty) ('Trip', '${c['travel_request_no']} (${c['travel_route']})'),
-                if (rowsOf(c['items']).any((i) => i['receipt_required'] == true && i['has_receipt'] != true))
-                  ('Receipts', '${rowsOf(c['items']).where((i) => i['receipt_required'] == true && i['has_receipt'] != true).length} line(s) have no receipt'),
-              ],
-              trailing: _decideButtons((k) => _decide(
-                    kind: k, no: str(c['claim_no']), who: str(c['user_name']), path: '/hr/expenses/${c['id']}',
-                    message: '${c['user_name']} · ${fmtMoney(c['total_amount'])}.',
-                  )),
               onTap: () async {
-                await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ClaimDetailScreen(claimId: asInt(c['id']) ?? 0)));
+                await openScreen(context, TravelDetailScreen(request: t));
                 _load();
               },
-            ), footer: 'Tap a claim to see its lines and receipts. Approving does not pay the employee — HR records the payment after it is made.'),
+            )),
+        ..._section('Punches outside punch locations', _geo, (p) {
+          final what = "${str(p['user_name']).isEmpty ? 'Employee' : p['user_name']}'s ${p['direction'] == 'out' ? 'check-out' : 'check-in'} at ${p['time']} on ${fmtDate(p['date'])}";
+          return RecordCard(
+            title: str(p['user_name']),
+            subtitle: joinNonEmpty([p['employee_code'], '${p['direction'] == 'out' ? 'Check-out' : 'Check-in'} · ${p['time']} · ${fmtDate(p['date'])}']),
+            meta: [
+              ('Where', str(p['location_name']).isEmpty ? 'No punch locations set up' : '${p['distance_m'] ?? '?'} m from ${p['location_name']}'),
+              if (p['accuracy_m'] != null) ('Phone accuracy', '±${toNum(p['accuracy_m']).round()} m'),
+              ('Reason', str(p['reason']).isEmpty ? '—' : str(p['reason'])),
+            ],
+            trailing: Column(mainAxisSize: MainAxisSize.min, children: [
+              if (p['can_decide'] == true)
+                _decideButtons((k) => _decide(
+                      kind: k, no: 'this punch', who: str(p['user_name']), path: '/hr/punches/geo/${p['id']}',
+                      message: '$what.${k == 'approve' ? ' It will count in their attendance.' : ' It will not count.'}',
+                      done: '$what ${k == 'approve' ? 'approved — it now counts in attendance' : 'rejected'}.',
+                    )),
+              if (str(p['map_url']).isNotEmpty)
+                LinkAction('Open map', () => runAction(context, () => Files.openUrl(str(p['map_url'])))),
+            ]),
+          );
+        }),
         ..._section('Overtime', _ot, (o) {
           final id = asInt(o['id']) ?? 0;
           return RecordCard(

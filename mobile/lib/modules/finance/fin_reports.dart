@@ -99,38 +99,40 @@ class _RangeBoxState extends State<_RangeBox> {
   @override
   Widget build(BuildContext context) {
     final r = widget.range;
+    const quick = [('this_month', 'This month'), ('last_month', 'Last month'), ('this_fy', 'This FY'), ('last_fy', 'Last FY')];
+    final narrow = webNarrow(context);
+    Widget box(Widget w) => narrow ? Expanded(child: w) : SizedBox(width: 200, child: w);
+    final from = DateField(
+        label: 'From', required: true, value: r.from, onChanged: (d) => setState(() {
+              if (d != null) r.from = d;
+              _tick++;
+            }));
+    final to = DateField(
+        label: widget.asAtLabel, required: true, value: r.to, onChanged: (d) => setState(() {
+              if (d != null) r.to = d;
+              _tick++;
+            }));
     return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
       Padding(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+        padding: const EdgeInsets.only(top: 4, bottom: 8),
         child: Row(children: [
-          if (!widget.asAt) ...[
-            Expanded(
-                child: DateField(
-                    label: 'From', required: true, value: r.from, onChanged: (d) => setState(() {
-                          if (d != null) r.from = d;
-                          _tick++;
-                        }))),
-            const SizedBox(width: 8),
-          ],
-          Expanded(
-              child: DateField(
-                  label: widget.asAtLabel, required: true, value: r.to, onChanged: (d) => setState(() {
-                        if (d != null) r.to = d;
-                        _tick++;
-                      }))),
+          if (!widget.asAt) ...[box(from), const SizedBox(width: 8)],
+          box(to),
         ]),
       ),
-      ChipRow([
-        for (final (k, l) in const [('this_month', 'This month'), ('last_month', 'Last month'), ('this_fy', 'This FY'), ('last_fy', 'Last FY')])
-          CountChip(l, null,
-              selected: _same(_quick(k).$1, r.from) && _same(_quick(k).$2, r.to),
-              onTap: () => setState(() {
-                    final q = _quick(k);
-                    r.from = q.$1;
-                    r.to = q.$2;
-                    _tick++;
-                  })),
-      ]),
+      Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: SegmentPills(
+          labels: [for (final q in quick) q.$2],
+          index: quick.indexWhere((q) => _same(_quick(q.$1).$1, r.from) && _same(_quick(q.$1).$2, r.to)),
+          onChanged: (i) => setState(() {
+            final q = _quick(quick[i].$1);
+            r.from = q.$1;
+            r.to = q.$2;
+            _tick++;
+          }),
+        ),
+      ),
       if (widget.note != null) padded(Text(widget.note!, style: const TextStyle(fontSize: 12, color: Brand.muted))),
       KeyedSubtree(key: ValueKey(_tick), child: widget.child()),
     ]);
@@ -155,7 +157,7 @@ class _ReportTitle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+        padding: const EdgeInsets.only(top: 8, bottom: 8),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -202,7 +204,12 @@ class _Stmt extends StatelessWidget {
                 style: TextStyle(fontSize: muted ? 12 : 13, fontWeight: w, color: muted ? Brand.muted : Brand.body)),
           ),
           const SizedBox(width: 8),
-          Text(amount == null ? '' : inr(amount), style: TextStyle(fontSize: muted ? 12 : 13, fontWeight: w, color: color)),
+          Text(amount == null ? '' : amt(amount),
+              style: TextStyle(
+                  fontSize: muted ? 12 : 13,
+                  fontWeight: w,
+                  color: color,
+                  fontFeatures: const [FontFeature.tabularFigures()])),
         ]),
       ),
     );
@@ -214,11 +221,31 @@ class _Card extends StatelessWidget {
   final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-        child: Card(clipBehavior: Clip.antiAlias, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children)),
+  Widget build(BuildContext context) => Container(
+        margin: const EdgeInsets.only(bottom: 12),
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: Web.borderLight),
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          // Portal statement table header: Particulars | Amount (₹).
+          Container(
+            color: Web.tableHead,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            child: const Row(children: [
+              Expanded(child: Text('PARTICULARS', style: _thStyle)),
+              Text('AMOUNT (₹)', style: _thStyle),
+            ]),
+          ),
+          ...children,
+        ]),
       );
 }
+
+const _thStyle = TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Brand.muted, letterSpacing: .4);
+const _bold = TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: Brand.heading, fontFeatures: [FontFeature.tabularFigures()]);
 
 /// A Schedule III head with its ledgers folded underneath.
 class _Head extends StatefulWidget {
@@ -263,33 +290,46 @@ class _TrialBalance extends StatelessWidget {
             groups.putIfAbsent('${x['primary_group'] ?? 'Ungrouped ledgers'}', () => []).add(x);
           }
           final totals = asJson(tb['totals']);
+          // Portal table: Code, Ledger, Group, Opening Dr/Cr, Debit, Credit,
+          // Closing Dr/Cr - grouped under primary-group rows, total row last.
+          final table = <Json>[
+            for (final g in groups.entries) ...[
+              {'_k': 'group', 'name': g.key},
+              for (final x in g.value) {...x, '_k': 'row'},
+            ],
+            if (totals.isNotEmpty) {...totals, '_k': 'total'},
+          ];
+          Object? n(Json x, String k) =>
+              x['_k'] == 'group' ? '' : (x['_k'] == 'total' ? Text(amt(x[k] ?? 0), style: _bold) : amt(x[k], blankZero: true));
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             _ReportTitle('Trial Balance',
-                sub: '${fmtDate(tb['from_date'])} to ${fmtDate(tb['to_date'])} · tap a ledger to see its statement',
+                sub: '${dmy(tb['from_date'])} to ${dmy(tb['to_date'])} · ${tapWord.toLowerCase()} a ledger to see its statement',
                 right: _Balanced(tb['is_balanced'] == true)),
-            if (rows.isEmpty) const EmptyView('No postings in this range.'),
-            for (final g in groups.entries) ...[
-              SectionTitle(g.key),
-              for (final x in g.value)
-                RecordCard(
-                  code: '${x['code']}',
-                  title: '${x['name']}',
-                  subtitle: x['group_name'] as String?,
-                  meta: [
-                    ('Opening', drcr(toD(x['opening_debit']) - toD(x['opening_credit']))),
-                    ('Debit', inr(x['debit'])),
-                    ('Credit', inr(x['credit'])),
-                    ('Closing', drcr(toD(x['closing_debit']) - toD(x['closing_credit']))),
-                  ],
-                  onTap: () => openScreen(ctx, _LedgerDrill(row: x, r: r)),
-                ),
-            ],
-            if (totals.isNotEmpty)
-              DetailSection('Total', children: [
-                AmountRow('Opening Dr / Cr', '${inr(totals['opening_debit'])} / ${inr(totals['opening_credit'])}'),
-                AmountRow('Debit / Credit', '${inr(totals['debit'])} / ${inr(totals['credit'])}', bold: true),
-                AmountRow('Closing Dr / Cr', '${inr(totals['closing_debit'])} / ${inr(totals['closing_credit'])}', bold: true),
-              ]),
+            WebTable<Json>(
+              rows: table,
+              emptyText: 'No postings in this range.',
+              onRowTap: (x) {
+                if (x['_k'] == 'row') openScreen(ctx, _LedgerDrill(row: x, r: r));
+              },
+              columns: [
+                WebColumn<Json>('Code',
+                    cell: (x) => switch (x['_k']) {
+                          'group' => Text('${x['name']}'.toUpperCase(), style: _thStyle),
+                          'total' => const Text('Total', style: _bold),
+                          _ => '${x['code']}',
+                        },
+                    width: 120),
+                WebColumn<Json>('Ledger', cell: (x) => x['_k'] == 'row' ? '${x['name']}' : '', minWidth: 180, flex: 2),
+                WebColumn<Json>('Group', cell: (x) => x['_k'] == 'row' ? x['group_name'] : ''),
+                WebColumn<Json>('Opening Dr', cell: (x) => n(x, 'opening_debit'), numeric: true, width: 120),
+                WebColumn<Json>('Opening Cr', cell: (x) => n(x, 'opening_credit'), numeric: true, width: 120),
+                WebColumn<Json>('Debit', cell: (x) => n(x, 'debit'), numeric: true, width: 120),
+                WebColumn<Json>('Credit', cell: (x) => n(x, 'credit'), numeric: true, width: 120),
+                WebColumn<Json>('Closing Dr', cell: (x) => n(x, 'closing_debit'), numeric: true, width: 120),
+                WebColumn<Json>('Closing Cr', cell: (x) => n(x, 'closing_credit'), numeric: true, width: 120),
+              ],
+            ),
+            const SizedBox(height: 12),
             const InfoBanner(
                 "Every double entry has equal debits and credits, so the Debit and Credit columns — and the closing Dr and Cr columns — must "
                 "total the same. If they don't, something was posted outside the ledger engine and should be investigated before reports are relied on."),
@@ -309,9 +349,9 @@ class _LedgerDrill extends StatelessWidget {
         body: ApiLoader<Json>(
           load: () async => asJson(await Api.get('/accounts/reports/gl-ledger',
               query: {'gl_account_id': row['gl_account_id'], 'from_date': apiDate(r.from), 'to_date': apiDate(r.to)})),
-          builder: (ctx, d, _) => ListView(padding: const EdgeInsets.only(top: 12, bottom: 24), children: [
+          builder: (ctx, d, _) => ListView(padding: const EdgeInsets.only(bottom: 24), children: [
             padded(Text(
-                'Ledger statement · ${fmtDate(r.from)} to ${fmtDate(r.to)}${row['group_name'] != null ? ' · ${row['group_name']}' : ''}',
+                'Ledger statement · ${dmy(r.from)} to ${dmy(r.to)}${row['group_name'] != null ? ' · ${row['group_name']}' : ''}',
                 style: const TextStyle(color: Brand.muted))),
             FinLedgerStatementView(data: d),
           ]),
@@ -348,7 +388,7 @@ class _ProfitLoss extends StatelessWidget {
               StatCard(profit >= 0 ? 'Profit for the period' : 'Loss for the period', inr(profit), tone: profit >= 0 ? _green : _red),
             ]),
             _ReportTitle('Statement of Profit and Loss',
-                sub: 'For the period ${fmtDate(pl['from_date'])} to ${fmtDate(pl['to_date'])} · Schedule III, Division I · tap a head to see its ledgers'),
+                sub: 'For the period ${dmy(pl['from_date'])} to ${dmy(pl['to_date'])} · Schedule III, Division I · ${tapWord.toLowerCase()} a head to see its ledgers'),
             _Card([
               if (rev != null) _Head(rev, label: 'I. ${rev['label']}'),
               if (other != null) _Head(other, label: 'II. ${other['label']}'),
@@ -386,7 +426,7 @@ class _BalanceSheet extends StatelessWidget {
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             _ReportTitle('Balance Sheet',
                 sub:
-                    'As at ${fmtDate(bs['as_of'])} · Schedule III, Division I · tap a head to see its ledgers${ok ? '' : ' · Difference ${inr(bs['difference'])}'}',
+                    'As at ${dmy(bs['as_of'])} · Schedule III, Division I · ${tapWord.toLowerCase()} a head to see its ledgers${ok ? '' : ' · Difference ${inr(bs['difference'])}'}',
                 right: _Balanced(ok)),
             _Card([
               for (var si = 0; si < sections.length; si++) ...[
@@ -439,7 +479,7 @@ class _CashFlow extends StatelessWidget {
               ];
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             _ReportTitle('Cash Flow Statement (indirect method, AS-3)',
-                sub: 'For the period ${fmtDate(cf['from_date'])} to ${fmtDate(cf['to_date'])}',
+                sub: 'For the period ${dmy(cf['from_date'])} to ${dmy(cf['to_date'])}',
                 right: _Balanced(ok, okText: 'Reconciles to cash', badText: "Doesn't reconcile — difference ${inr(cf['difference'])}")),
             _Card([
               ...block('A. Cash flow from operating activities', 'operating', 'net_operating', 'Net cash from operating activities (A)'),
@@ -483,10 +523,14 @@ class _AgingState extends State<_Aging> {
   Widget build(BuildContext context) {
     final word = _ar ? 'Customer' : 'Vendor';
     return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
-      ChipRow([
-        CountChip('Receivables (AR)', null, selected: _ar, onTap: () => setState(() => _ar = true)),
-        CountChip('Payables (AP)', null, selected: !_ar, onTap: () => setState(() => _ar = false)),
-      ]),
+      Padding(
+        padding: const EdgeInsets.only(top: 4, bottom: 12),
+        child: SegmentPills(
+          labels: const ['Receivables (AR)', 'Payables (AP)'],
+          index: _ar ? 0 : 1,
+          onChanged: (i) => setState(() => _ar = i == 0),
+        ),
+      ),
       InfoBanner(
           'Aging is a point-in-time view as of today: each unpaid posted invoice is placed in a bucket by days past its due date. '
           'Advances (unallocated payments and ${_ar ? 'credit' : 'debit'} notes) are shown separately — allocate them against bills in '
@@ -498,44 +542,50 @@ class _AgingState extends State<_Aging> {
           final parties = listOf(rep['parties']);
           final rows = listOf(rep['rows']);
           final totals = asJson(rep['totals']);
+          final partyRows = [
+            for (final p in parties) {...p, '_k': 'row'},
+            if (parties.isNotEmpty) {...totals, '_k': 'total'},
+          ];
+          Object? money(Json x, String k) => x['_k'] == 'total' ? Text(amt(x[k] ?? 0), style: _bold) : amt(x[k], blankZero: true);
+          final billRows = [
+            for (final x in rows) {...x, '_k': 'row'},
+            if (rows.isNotEmpty) {'_k': 'total', 'amount_due': rep['total_due']},
+          ];
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            _ReportTitle('${_ar ? 'Accounts receivable' : 'Accounts payable'} — party-wise aging', sub: 'Amount (₹) as of ${fmtDate(DateTime.now())}'),
-            if (parties.isEmpty) padded(Text('No ${word.toLowerCase()} has anything outstanding.', style: const TextStyle(color: Brand.muted))),
-            for (final p in parties)
-              RecordCard(
-                title: '${p['party_name']}',
-                subtitle: '${p['open_bills']} bill(s)',
-                meta: [
-                  for (final (k, l) in kAgingBuckets)
-                    if (toD(p[k]) != 0) (l, inr(p[k])),
-                  ('Outstanding', inr(p['outstanding'])),
-                  if (toD(p['advances']) != 0) ('Advances', inr(p['advances'])),
-                  ('Net', inr(p['net'])),
-                ],
-              ),
-            if (parties.isNotEmpty)
-              DetailSection('Total', children: [
-                for (final (k, l) in kAgingBuckets) AmountRow(l, inr(totals[k] ?? 0)),
-                AmountRow('Outstanding', inr(totals['outstanding'] ?? 0), bold: true),
-                AmountRow('Advances', inr(totals['advances'] ?? 0)),
-                AmountRow('Net', inr(totals['net'] ?? 0), bold: true),
-              ]),
+            _ReportTitle('${_ar ? 'Accounts receivable' : 'Accounts payable'} — party-wise aging', sub: 'Amount (₹) as of ${dmy(DateTime.now())}'),
+            WebTable<Json>(
+              rows: partyRows,
+              emptyText: 'No ${word.toLowerCase()} has anything outstanding.',
+              columns: [
+                WebColumn<Json>(word,
+                    cell: (x) => x['_k'] == 'total' ? const Text('Total', style: _bold) : '${x['party_name']}', minWidth: 180, flex: 2),
+                WebColumn<Json>('Bills', cell: (x) => x['_k'] == 'total' ? '' : '${x['open_bills']}', numeric: true, width: 70),
+                for (final (k, l) in kAgingBuckets) WebColumn<Json>(l, cell: (x) => money(x, k), numeric: true, width: 110),
+                WebColumn<Json>('Outstanding', cell: (x) => money(x, 'outstanding'), numeric: true, width: 120),
+                WebColumn<Json>('Advances', cell: (x) => money(x, 'advances'), numeric: true, width: 110),
+                WebColumn<Json>('Net', cell: (x) => money(x, 'net'), numeric: true, width: 120),
+              ],
+            ),
+            const SizedBox(height: 12),
             const _ReportTitle('Bill-wise detail', sub: 'Oldest due first'),
-            if (rows.isEmpty) padded(const Text('No open bills.', style: TextStyle(color: Brand.muted))),
-            for (final x in rows)
-              RecordCard(
-                code: '${x['invoice_number']}',
-                title: '${x['party_name']}',
-                trailing: Padding(
-                    padding: const EdgeInsets.only(left: 8),
-                    child: FinStatusPill(x['bucket'], labels: kBucketLabels, colors: kBucketHex)),
-                meta: [
-                  ('Due date', fmtDate(x['due_date'])),
-                  if ((toInt(x['days_overdue']) ?? 0) > 0) ('Days overdue', '${x['days_overdue']}'),
-                  ('Amount due', inr(x['amount_due'])),
-                ],
-              ),
-            if (rows.isNotEmpty) DetailSection('Total due', children: [AmountRow('Total due', inr(rep['total_due']), bold: true)]),
+            WebTable<Json>(
+              rows: billRows,
+              emptyText: 'No open bills.',
+              columns: [
+                WebColumn<Json>('Bill no.',
+                    cell: (x) => x['_k'] == 'total' ? const Text('Total due', style: _bold) : '${x['invoice_number']}', width: 150),
+                WebColumn<Json>(word, cell: (x) => x['_k'] == 'total' ? '' : '${x['party_name']}', minWidth: 180, flex: 2),
+                WebColumn<Json>('Due date', cell: (x) => x['_k'] == 'total' ? '' : dmy(x['due_date']), width: 110),
+                WebColumn<Json>('Days overdue',
+                    cell: (x) => x['_k'] == 'total' || (toInt(x['days_overdue']) ?? 0) <= 0 ? '' : '${x['days_overdue']}',
+                    numeric: true,
+                    width: 110),
+                WebColumn<Json>('Amount due (₹)', cell: (x) => money(x, 'amount_due'), numeric: true, width: 140),
+                WebColumn<Json>('Bucket',
+                    cell: (x) => x['_k'] == 'total' ? '' : FinStatusPill(x['bucket'], labels: kBucketLabels, colors: kBucketHex),
+                    width: 130),
+              ],
+            ),
           ]);
         },
       ),
@@ -555,28 +605,38 @@ class _Variance extends StatelessWidget {
         builder: (ctx, v, _) {
           final rows = listOf(v['rows']);
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            const InfoBanner(
+            InfoBanner(
                 "Budget vs actual for the selected range. A cost centre's annual budget is pro-rated to the number of months "
                 "in the range (3 months = 3/12 of the budget; the full FY = the full budget). An internal order's budget covers its whole "
-                "life, so it's compared life to date. Positive variance = spent more than budgeted (red). Tap an internal order to see its line items and open POs."),
-            _ReportTitle('Budget variance', sub: '${fmtDate(v['from_date'])} to ${fmtDate(v['to_date'])}'),
-            if (rows.isEmpty) padded(Text('${v['note'] ?? 'Nothing to compare.'}', style: const TextStyle(color: Brand.muted))),
-            for (final x in rows)
-              RecordCard(
-                code: '${x['code']}',
-                title: '${x['name']}',
-                subtitle: x['type'] == 'cost_center' ? 'Cost centre' : 'Internal order',
-                meta: [
-                  ('Budget', inr(x['budgeted_amount'])),
-                  ('Actual', inr(x['actual_amount'])),
-                  ('Variance', inr(x['variance'])),
-                  ('Variance %', x['variance_pct'] != null ? '${toD(x['variance_pct']).toStringAsFixed(1)}%' : '—'),
-                ],
-                trailing: StatusBadge(toD(x['variance']) > 0.005 ? 'Over' : 'Within', color: toD(x['variance']) > 0.005 ? _red : _green),
-                onTap: x['type'] == 'internal_order' && x['id'] != null
-                    ? () => openScreen(ctx, _IoScreen(id: toInt(x['id'])!, to: r.to))
-                    : null,
-              ),
+                "life, so it's compared life to date. Positive variance = spent more than budgeted (red). $tapWord an internal order to see its line items and open POs."),
+            _ReportTitle('Budget variance', sub: '${dmy(v['from_date'])} to ${dmy(v['to_date'])}'),
+            WebTable<Json>(
+              rows: rows,
+              emptyText: '${v['note'] ?? 'Nothing to compare.'}',
+              onRowTap: (x) {
+                if (x['type'] == 'internal_order' && x['id'] != null) openScreen(ctx, _IoScreen(id: toInt(x['id'])!, to: r.to));
+              },
+              columns: [
+                WebColumn<Json>('Type', cell: (x) => x['type'] == 'cost_center' ? 'Cost centre' : 'Internal order', width: 130),
+                WebColumn<Json>('Code', cell: (x) => '${x['code']}', width: 120, link: true),
+                WebColumn<Json>('Name', cell: (x) => '${x['name']}', minWidth: 180, flex: 2),
+                WebColumn<Json>('Budget (₹)', cell: (x) => amt(x['budgeted_amount']), numeric: true, width: 130),
+                WebColumn<Json>('Actual (₹)', cell: (x) => amt(x['actual_amount']), numeric: true, width: 130),
+                WebColumn<Json>('Variance (₹)',
+                    cell: (x) => Text(amt(x['variance']),
+                        style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: toD(x['variance']) > 0.005 ? _red : _green,
+                            fontFeatures: const [FontFeature.tabularFigures()])),
+                    numeric: true,
+                    width: 130),
+                WebColumn<Json>('Variance %',
+                    cell: (x) => x['variance_pct'] != null ? '${toD(x['variance_pct']).toStringAsFixed(1)}%' : '—',
+                    numeric: true,
+                    width: 110),
+              ],
+            ),
           ]);
         },
       );
@@ -609,7 +669,7 @@ class _CostCentresState extends State<_CostCentres> {
               'from_date': apiDate(widget.r.from),
               'to_date': apiDate(widget.r.to),
             })),
-            builder: (ctx, d, _) => ListView(padding: const EdgeInsets.only(top: 12, bottom: 24), children: [
+            builder: (ctx, d, _) => ListView(padding: const EdgeInsets.only(bottom: 24), children: [
               padded(Text(label, style: const TextStyle(fontWeight: FontWeight.w700))),
               FinLineItems(data: d),
             ]),
@@ -620,8 +680,8 @@ class _CostCentresState extends State<_CostCentres> {
   @override
   Widget build(BuildContext context) {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      const InfoBanner(
-          'Actual costs and revenues (debit minus credit) on P&L ledgers, per cost centre, for the selected range. Tap an amount to see '
+      InfoBanner(
+          'Actual costs and revenues (debit minus credit) on P&L ledgers, per cost centre, for the selected range. $tapWord an amount to see '
           'its line items and open the voucher. "Unassigned" = P&L postings with no cost centre — set "Cost object required" or a '
           'default cost centre on the ledger (Finance › Masters › Ledgers) to stop them.'),
       padded(AppSelect<int>(
@@ -642,15 +702,12 @@ class _CostCentresState extends State<_CostCentres> {
         }),
       )),
       if (_cc != null)
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          child: Row(children: [
-            Expanded(child: CheckField(label: 'Include sub-centres', value: _subs, onChanged: (v) => setState(() => _subs = v))),
-            TextButton(
-                onPressed: () => _drill(_cc!, _subs, null, '${_ccLabel ?? ''}${_subs ? ' (with sub-centres)' : ''}'),
-                child: const Text('All line items')),
-          ]),
-        ),
+        padded(Wrap(spacing: 16, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          CheckField(label: 'Include sub-centres', value: _subs, onChanged: (v) => setState(() => _subs = v)),
+          WebButton('All line items',
+              small: true,
+              onPressed: () => _drill(_cc!, _subs, null, '${_ccLabel ?? ''}${_subs ? ' (with sub-centres)' : ''}')),
+        ])),
       ApiLoader<Json>(
         key: ValueKey('$_cc$_subs'),
         load: () async => asJson(await Api.get('/accounts/reports/cost-center-actuals', query: {
@@ -663,36 +720,52 @@ class _CostCentresState extends State<_CostCentres> {
           final cols = listOf(a['cost_centers']);
           final rows = listOf(a['rows']);
           final ct = asJson(a['column_totals']);
-          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            if (rows.isEmpty) const EmptyView('No P&L postings in this range.'),
-            for (final r in rows)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-                child: Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                      Text('${r['gl_account_code']} — ${r['gl_account_name']}${r['account_type'] == 'revenue' ? ' (income)' : ''}',
-                          style: const TextStyle(fontWeight: FontWeight.w700)),
-                      for (final c in cols)
-                        if (toD(asJson(r['amounts'])['${c['id']}']) != 0)
-                          InkWell(
-                            onTap: () => _drill(toInt(c['id'])!, false, toInt(r['gl_account_id']),
-                                '${c['code']} — ${c['name']} · ${r['gl_account_code']} ${r['gl_account_name']}'),
-                            child: AmountRow('${c['code']}', inr(asJson(r['amounts'])['${c['id']}']), color: Brand.primaryActive),
-                          ),
-                      if (_cc == null && toD(r['unassigned']) != 0) AmountRow('Unassigned', inr(r['unassigned']), color: _red),
-                      AmountRow('Total', inr(r['total']), bold: true),
-                    ]),
-                  ),
-                ),
-              ),
-            if (rows.isNotEmpty)
-              DetailSection('Column totals', children: [
-                for (final c in cols) AmountRow('${c['code']} — ${c['name']}', inr(ct['${c['id']}'] ?? 0)),
-                if (_cc == null && toD(a['unassigned_total']) != 0) AmountRow('Unassigned', inr(a['unassigned_total']), color: _red),
-              ]),
-          ]);
+          // Portal matrix: one row per P&L ledger, one amount column per cost
+          // centre (click an amount for its line items), unassigned, total.
+          final table = [
+            for (final r in rows) {...r, '_k': 'row'},
+            if (rows.isNotEmpty) {'_k': 'total'},
+          ];
+          final showUnassigned = _cc == null;
+          return WebTable<Json>(
+            rows: table,
+            emptyText: 'No P&L postings in this range.',
+            columns: [
+              WebColumn<Json>('Ledger',
+                  cell: (r) => r['_k'] == 'total'
+                      ? const Text('Column totals', style: _bold)
+                      : '${r['gl_account_code']} — ${r['gl_account_name']}${r['account_type'] == 'revenue' ? ' (income)' : ''}',
+                  minWidth: 220,
+                  flex: 2),
+              for (final c in cols)
+                WebColumn<Json>('${c['code']}',
+                    cell: (r) {
+                      if (r['_k'] == 'total') return Text(amt(ct['${c['id']}'] ?? 0), style: _bold);
+                      final v = asJson(r['amounts'])['${c['id']}'];
+                      if (toD(v) == 0) return '';
+                      return InkWell(
+                        onTap: () => _drill(toInt(c['id'])!, false, toInt(r['gl_account_id']),
+                            '${c['code']} — ${c['name']} · ${r['gl_account_code']} ${r['gl_account_name']}'),
+                        child: Text(amt(v),
+                            style: const TextStyle(
+                                fontSize: 13,
+                                color: Brand.primaryActive,
+                                fontWeight: FontWeight.w600,
+                                fontFeatures: [FontFeature.tabularFigures()])),
+                      );
+                    },
+                    numeric: true,
+                    width: 120),
+              if (showUnassigned)
+                WebColumn<Json>('Unassigned',
+                    cell: (r) => r['_k'] == 'total'
+                        ? Text(amt(a['unassigned_total'], blankZero: true), style: _bold.copyWith(color: _red))
+                        : Text(amt(r['unassigned'], blankZero: true), style: const TextStyle(fontSize: 13, color: _red)),
+                    numeric: true,
+                    width: 120),
+              WebColumn<Json>('Total', cell: (r) => r['_k'] == 'total' ? '' : Text(amt(r['total']), style: _bold), numeric: true, width: 130),
+            ],
+          );
         },
       ),
     ]);
@@ -707,25 +780,27 @@ class FinLineItems extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final rows = listOf(data['rows']);
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      if (rows.isEmpty) const EmptyView('No line items.'),
-      for (final r in rows)
-        RecordCard(
-          code: '${r['entry_number']}',
-          title: '${r['gl_account_code']} — ${r['gl_account_name']}',
-          subtitle: (r['description'] ?? '').toString().isEmpty ? null : '${r['description']}',
-          meta: [
-            ('Date', fmtDate(r['posting_date'])),
-            if (r['cost_center_code'] != null) ('Cost centre', '${r['cost_center_code']}'),
-            if (r['internal_order_code'] != null) ('Order', '${r['internal_order_code']}'),
-            if (r['party_name'] != null) ('Party', '${r['party_name']}'),
-            if (toD(r['debit_amount']) != 0) ('Debit', inr(r['debit_amount'])),
-            if (toD(r['credit_amount']) != 0) ('Credit', inr(r['credit_amount'])),
-            if (r['running_balance'] != null) ('Running', inr(r['running_balance'])),
-          ],
-          onTap: r['journal_entry_id'] == null ? null : () => openScreen(context, FinVoucherScreen(entryId: toInt(r['journal_entry_id'])!)),
-        ),
-    ]);
+    final running = rows.any((r) => r['running_balance'] != null);
+    return WebTable<Json>(
+      rows: rows,
+      emptyText: 'No line items.',
+      onRowTap: (r) {
+        final id = toInt(r['journal_entry_id']);
+        if (id != null) openScreen(context, FinVoucherScreen(entryId: id));
+      },
+      columns: [
+        WebColumn<Json>('Date', cell: (r) => dmy(r['posting_date']), width: 104),
+        WebColumn<Json>('Voucher', cell: (r) => '${r['entry_number']}', width: 150, link: true),
+        WebColumn<Json>('Ledger', cell: (r) => '${r['gl_account_code']} — ${r['gl_account_name']}', minWidth: 180, flex: 2),
+        WebColumn<Json>('Cost centre', cell: (r) => r['cost_center_code']),
+        WebColumn<Json>('Order', cell: (r) => r['internal_order_code']),
+        WebColumn<Json>('Party', cell: (r) => r['party_name']),
+        WebColumn<Json>('Narration', cell: (r) => r['description'], minWidth: 160),
+        WebColumn<Json>('Debit (₹)', cell: (r) => amt(r['debit_amount'], blankZero: true), numeric: true, width: 120),
+        WebColumn<Json>('Credit (₹)', cell: (r) => amt(r['credit_amount'], blankZero: true), numeric: true, width: 120),
+        if (running) WebColumn<Json>('Running (₹)', cell: (r) => amt(r['running_balance']), numeric: true, width: 130),
+      ],
+    );
   }
 }
 
@@ -761,24 +836,25 @@ class _InternalOrdersState extends State<_InternalOrders> {
               asJson(await Api.get('/accounts/reports/internal-orders', query: {'to_date': apiDate(widget.r.to), 'status': _status})),
           builder: (ctx, d, _) {
             final rows = listOf(d['rows']);
-            return Column(children: [
-              if (rows.isEmpty) const EmptyView('No internal orders.'),
-              for (final x in rows)
-                RecordCard(
-                  code: '${x['code']}',
-                  title: '${x['name']}',
-                  subtitle: x['cost_center_name'] as String?,
-                  status: kIoStatusLabels['${x['status']}'] ?? x['status'],
-                  meta: [
-                    ('Budget', inr(x['budgeted_amount'])),
-                    ('Actual', inr(x['actual_amount'])),
-                    ('Commitment', inr(x['commitment_amount'])),
-                    ('Available', inr(x['available_amount'])),
-                    ('Used %', x['consumed_pct'] != null ? '${toD(x['consumed_pct']).toStringAsFixed(1)}%' : '—'),
-                  ],
-                  onTap: () => openScreen(ctx, _IoScreen(id: toInt(x['id'])!, to: widget.r.to)),
-                ),
-            ]);
+            return WebTable<Json>(
+              rows: rows,
+              emptyText: 'No internal orders.',
+              onRowTap: (x) => openScreen(ctx, _IoScreen(id: toInt(x['id'])!, to: widget.r.to)),
+              columns: [
+                WebColumn<Json>('Code', cell: (x) => '${x['code']}', width: 120, link: true),
+                WebColumn<Json>('Name', cell: (x) => '${x['name']}', minWidth: 180, flex: 2),
+                WebColumn<Json>('Cost centre', cell: (x) => x['cost_center_name']),
+                WebColumn<Json>('Status', cell: (x) => StatusBadge(kIoStatusLabels['${x['status']}'] ?? x['status']), width: 130),
+                WebColumn<Json>('Budget (₹)', cell: (x) => amt(x['budgeted_amount']), numeric: true, width: 120),
+                WebColumn<Json>('Actual (₹)', cell: (x) => amt(x['actual_amount']), numeric: true, width: 120),
+                WebColumn<Json>('Commitment (₹)', cell: (x) => amt(x['commitment_amount']), numeric: true, width: 130),
+                WebColumn<Json>('Available (₹)', cell: (x) => amt(x['available_amount']), numeric: true, width: 130),
+                WebColumn<Json>('Used %',
+                    cell: (x) => x['consumed_pct'] != null ? '${toD(x['consumed_pct']).toStringAsFixed(1)}%' : '—',
+                    numeric: true,
+                    width: 90),
+              ],
+            );
           },
         ),
       ]);
@@ -797,8 +873,8 @@ class _IoScreen extends StatelessWidget {
           builder: (ctx, rep, _) {
             final s = asJson(rep['summary']);
             final avail = toNum(s['available_amount']);
-            return ListView(padding: const EdgeInsets.only(top: 12, bottom: 24), children: [
-              _ReportTitle('${s['code']} — ${s['name']}', sub: '${fmtDate(s['start_date'])} to ${fmtDate(s['end_date'])}'),
+            return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
+              _ReportTitle('${s['code']} — ${s['name']}', sub: '${dmy(s['start_date'])} to ${dmy(s['end_date'])}'),
               StatGrid([
                 StatCard('Budget', inr(s['budgeted_amount'])),
                 StatCard('Actual (life to date)', inr(s['actual_amount'])),
@@ -807,18 +883,19 @@ class _IoScreen extends StatelessWidget {
               ]),
               if (listOf(rep['commitments']).isNotEmpty) ...[
                 const SectionTitle('Purchase orders'),
-                for (final c in listOf(rep['commitments']))
-                  RecordCard(
-                    code: '${c['po_number']}',
-                    title: txt(c['vendor_name']),
-                    status: c['status'],
-                    meta: [
-                      ('Date', fmtDate(c['po_date'])),
-                      ('PO value', inr(c['po_value'] ?? c['amount'])),
-                      ('Invoiced', inr(c['invoiced_amount'] ?? c['invoiced'])),
-                      ('Open', inr(c['open_amount'] ?? c['open'])),
-                    ],
-                  ),
+                WebTable<Json>(
+                  rows: listOf(rep['commitments']),
+                  columns: [
+                    WebColumn<Json>('PO No.', cell: (c) => '${c['po_number']}', width: 150),
+                    WebColumn<Json>('Vendor', cell: (c) => c['vendor_name'], minWidth: 180, flex: 2),
+                    WebColumn<Json>('Date', cell: (c) => dmy(c['po_date']), width: 104),
+                    WebColumn<Json>('Status', cell: (c) => StatusBadge(c['status']), width: 130),
+                    WebColumn<Json>('PO value (₹)', cell: (c) => amt(c['po_value'] ?? c['amount']), numeric: true, width: 130),
+                    WebColumn<Json>('Invoiced (₹)', cell: (c) => amt(c['invoiced_amount'] ?? c['invoiced']), numeric: true, width: 130),
+                    WebColumn<Json>('Open (₹)', cell: (c) => amt(c['open_amount'] ?? c['open']), numeric: true, width: 130),
+                  ],
+                ),
+                const SizedBox(height: 12),
               ],
               if (listOf(rep['by_ledger']).isNotEmpty)
                 DetailSection('By ledger', children: [
@@ -884,7 +961,7 @@ class _MonthlyPackState extends State<_MonthlyPack> {
                 AmountRow('Profit before tax', inr(pl['profit_before_tax'])),
                 AmountRow('Profit for the period', inr(profit), bold: true, color: profit >= 0 ? _green : _red),
               ]),
-              DetailSection('Balance sheet as at ${fmtDate(bs['as_of'])}', action: _Balanced(bs['is_balanced'] == true), children: [
+              DetailSection('Balance sheet as at ${dmy(bs['as_of'])}', action: _Balanced(bs['is_balanced'] == true), children: [
                 AmountRow('Total assets', inr(bs['total_assets'])),
                 AmountRow('Total equity & liabilities', inr(bs['total_equity_and_liabilities'])),
                 AmountRow('P&L surplus not yet closed', inr(bs['profit_and_loss_surplus'])),
@@ -929,7 +1006,7 @@ class _YearEndState extends State<_YearEnd> {
   bool _busy = false;
 
   Future<void> _close(String fy) async {
-    final direct = isFinanceManager;
+    final direct = finCan('year_end_close', 'approve');
     final ok = await confirmDialog(context,
         title: 'Close financial year $fy?',
         message:
@@ -943,10 +1020,10 @@ class _YearEndState extends State<_YearEnd> {
       await _message(
           res['approval_status'] == 'pending' ? 'Close of $fy submitted for approval' : 'Financial year $fy closed',
           res['approval_status'] == 'pending'
-              ? '${res['message'] ?? 'A Finance Manager must approve it.'}'
+              ? '${res['message'] ?? 'Its approver must approve it.'}'
               : 'Closing voucher ${res['entry_number']} posted. Income and expense ledgers are now zero for $fy; the result sits in Retained Earnings.');
     } catch (e) {
-      if (mounted) showSnack(context, "Couldn't close financial year $fy. ${ApiClient.describe(e)}", error: true);
+      if (mounted) showMessage(context, "Couldn't close financial year $fy", ApiClient.describe(e), danger: true);
     } finally {
       if (mounted) {
         setState(() {
@@ -971,7 +1048,7 @@ class _YearEndState extends State<_YearEnd> {
       await _message('Financial year $fy reopened',
           'The closing voucher was reversed by ${res['entry_number']}. Postings into $fy are allowed again — close the year again once the corrections are done.');
     } catch (e) {
-      if (mounted) showSnack(context, "Couldn't reopen financial year $fy. ${ApiClient.describe(e)}", error: true);
+      if (mounted) showMessage(context, "Couldn't reopen financial year $fy", ApiClient.describe(e), danger: true);
     } finally {
       if (mounted) {
         setState(() {
@@ -982,11 +1059,7 @@ class _YearEndState extends State<_YearEnd> {
     }
   }
 
-  Future<void> _message(String title, String text) => showDialog<void>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-            title: Text(title), content: Text(text), actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK'))]),
-      );
+  Future<void> _message(String title, String text) => showMessage(context, title, text, success: true);
 
   @override
   Widget build(BuildContext context) {
@@ -1016,7 +1089,7 @@ class _YearEndState extends State<_YearEnd> {
           )),
           if (fy != null)
             padded(Text(
-                '${fmtDate(fy['start_date'])} to ${fmtDate(fy['end_date'])}${fy['lock_date'] != null ? ' · locked up to ${fmtDate(fy['lock_date'])}' : ''}',
+                '${dmy(fy['start_date'])} to ${dmy(fy['end_date'])}${fy['lock_date'] != null ? ' · locked up to ${dmy(fy['lock_date'])}' : ''}',
                 style: const TextStyle(fontSize: 12, color: Brand.muted))),
           if (_fy == null)
             const EmptyView('No financial years are set up — add one in Company Info > Financial Years.')
@@ -1030,7 +1103,7 @@ class _YearEndState extends State<_YearEnd> {
                 final code = '${pv['fy_code']}';
                 return Column(children: [
                   _ReportTitle('Year-end close — $code',
-                      sub: 'Closing date ${fmtDate(pv['end_date'])}', right: FinStatusPill(pv['status'], colors: _fyHex)),
+                      sub: 'Closing date ${dmy(pv['end_date'])}', right: FinStatusPill(pv['status'], colors: _fyHex)),
                   StatGrid([
                     StatCard(np >= 0 ? 'Net profit for the year' : 'Net loss for the year', inr(np), tone: np >= 0 ? _green : _red),
                     StatCard('Closing voucher', '${pv['closing_entry'] ?? 'Not closed'}'),
@@ -1038,13 +1111,13 @@ class _YearEndState extends State<_YearEnd> {
                   padded(Text(
                       closed
                           ? 'This year was closed by ${pv['closing_entry']}. Its income and expense ledgers are zero and the result is in Retained Earnings. To correct something in $code, an admin must reopen it — the closing voucher is reversed, not deleted.'
-                          : 'Closing will transfer the ${np >= 0 ? 'profit' : 'loss'} of ${inr(np.abs())} to Retained Earnings on ${fmtDate(pv['end_date'])}. The $code Statement of Profit & Loss stays readable afterwards (the closing voucher is excluded from it).',
+                          : 'Closing will transfer the ${np >= 0 ? 'profit' : 'loss'} of ${inr(np.abs())} to Retained Earnings on ${dmy(pv['end_date'])}. The $code Statement of Profit & Loss stays readable afterwards (the closing voucher is excluded from it).',
                       style: const TextStyle(fontSize: 12.5, color: Brand.body, height: 1.5))),
                   padded(Align(
                     alignment: Alignment.centerLeft,
                     child: !closed
                         ? (finCan('year_end_close', 'approve')
-                            ? actionBtn(isFinanceManager ? 'Close financial year' : 'Request year-end close', _busy ? null : () => _close(code),
+                            ? actionBtn(finCan('year_end_close', 'approve') ? 'Close financial year' : 'Request year-end close', _busy ? null : () => _close(code),
                                 primary: true)
                             : const Text('You need the Approve permission on Year-end Close to close a financial year.',
                                 style: TextStyle(fontSize: 12, color: Brand.muted)))

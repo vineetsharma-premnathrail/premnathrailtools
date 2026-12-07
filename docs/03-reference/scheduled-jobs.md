@@ -1,9 +1,9 @@
 # Scheduled jobs
 
-> **GENERATED FILE. Do not edit by hand.** Source: `add_job(...)` calls in `app/main.py` and `app/core/jobs.py`, plus `JOB_INFO`. Generated on 2026-11-28 from commit ff742397 plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: `add_job(...)` calls in `app/main.py` and `app/core/jobs.py`, plus `JOB_INFO`. Generated on 2026-12-07 from commit 3cdd5ead plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
-Jobs run in APScheduler inside the API process, guarded by a database lock so only one run happens at a time. A repeated failure notifies the admins. Jobs listed in `JOB_INFO` appear in Monitor and can be run now; the others are scheduled only. **22 scheduled jobs found**, 16 in the Monitor list.
+Jobs run in APScheduler inside the API process, guarded by a database lock so only one run happens at a time. A repeated failure notifies the admins. Jobs listed in `JOB_INFO` appear in Monitor and can be run now; the others are scheduled only. **23 scheduled jobs found**, 17 in the Monitor list.
 
 | Job id | Function | Schedule (trigger) | In Monitor list | Safe to re-run |
 |---|---|---|---|---|
@@ -18,6 +18,7 @@ Jobs run in APScheduler inside the API process, guarded by a database lock so on
 | `erp_contract_scheduler` | `run_erp_contract_scheduler` | `CronTrigger(hour=6, minute=20)` | no | - |
 | `erp_sla_reminders` | `run_erp_sla_reminders` | `CronTrigger(minute=20)` | no | - |
 | `gauge_calibration_reminders` | `send_gauge_reminders` | `CronTrigger(hour=9, minute=40)` | no | - |
+| `hr_attendance_close_days` | `close_attendance_days` | `CronTrigger(minute=20)` | yes: Attendance: judge finished days | yes |
 | `hr_lifecycle_apply` | `run_hr_lifecycle_apply` | `CronTrigger(hour=0, minute=30)` | no | - |
 | `hr_reminders` | `send_hr_reminders` | `CronTrigger(hour=9, minute=0)` | yes: HR reminders | yes |
 | `maintenance_amc_reminders` | `send_maintenance_amc_reminders` | `CronTrigger(hour=6, minute=15)` | yes: AMC / warranty reminders | yes |

@@ -74,6 +74,8 @@ class SettingSpec:
     # required: may never be saved blank. default_resolver: computes the shown default
     # (e.g. a standard buyer's current user id) when nothing is stored; not sent to the browser.
     required: bool = False
+    # int only: "minutes" = a duration stored as minutes, shown and typed as hours + minutes.
+    unit: str | None = None
     default_resolver: Callable[[Session], Any] | None = field(default=None, compare=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -81,6 +83,8 @@ class SettingSpec:
             raise ValueError(f"Setting '{self.key}' has unknown type '{self.type}' — use one of {', '.join(SETTING_TYPES)}.")
         if self.type in ("select", "multi_select") and not self.options:
             raise ValueError(f"Setting '{self.key}' is a {self.type} but has no options.")
+        if self.unit is not None and (self.unit != "minutes" or self.type != "int"):
+            raise ValueError(f"Setting '{self.key}': unit '{self.unit}' is only allowed as 'minutes' on an int setting.")
 
 
 @dataclass
@@ -131,8 +135,19 @@ def _fmt_num(n: Any) -> str:
     return f"{n:g}" if isinstance(n, float) else str(n)
 
 
+def _fmt_minutes(n: Any) -> str:
+    h, m = divmod(int(n), 60)
+    return f"{h} h {m} min" if h and m else f"{h} h" if h else f"{m} min"
+
+
 def _range_error(spec: SettingSpec, kind: str) -> ValueError:
     lo, hi = spec.min, spec.max
+    if spec.unit == "minutes":
+        if lo is not None and hi is not None:
+            return ValueError(f"{spec.label} must be between {_fmt_minutes(lo)} and {_fmt_minutes(hi)} — enter a time in that range.")
+        if lo is not None:
+            return ValueError(f"{spec.label} must be at least {_fmt_minutes(lo)}.")
+        return ValueError(f"{spec.label} must be at most {_fmt_minutes(hi)}.")
     if lo is not None and hi is not None:
         return ValueError(f"{spec.label} must be {kind} between {_fmt_num(lo)} and {_fmt_num(hi)} — enter a number in that range.")
     if lo is not None:

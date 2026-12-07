@@ -1,36 +1,90 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 
 import '../../api/api.dart';
 import '../../theme.dart';
 import '../../ui/app_frame.dart';
+import '../../ui/files.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/perms.dart';
 import '../../ui/widgets.dart';
-import 'claims.dart';
 import 'hr_common.dart';
 
 // Portal: app/dashboard/hr/me/travel/page.tsx, app/dashboard/hr/travel/page.tsx,
-// components/hr/admin/TravelDialogs.tsx
+// components/hr/admin/TravelDialogs.tsx (form with times + documents,
+// TravelDetailDialog, TravelFiles). Expense claims left HR (old claims are
+// under Finance), so travel has no "Claim expenses" step any more.
 
-/// New / edit travel request. Returns the saved request or null.
-Future<Json?> showTravelForm(BuildContext context, {Json? request}) async {
+const travelDocTypeLabels = {
+  'ticket': 'Ticket',
+  'booking': 'Hotel / cab booking',
+  'approval_letter': 'Approval letter',
+  'itinerary': 'Itinerary',
+  'visa': 'Visa / permit',
+  'other': 'Other',
+};
+const _maxFileMb = 10;
+
+/// 'HH:MM:SS' or 'HH:MM' -> 'HH:MM' ('' when empty).
+String _hm(Object? t) {
+  final s = str(t);
+  return s.length >= 5 ? s.substring(0, 5) : s;
+}
+
+/// '05-12-2026, 09:30' - the date plus the time when one was given.
+String travelWhen(Object? date, Object? time) {
+  if (str(date).isEmpty) return '—';
+  return _hm(time).isEmpty ? fmtDate(date) : '${fmtDate(date)}, ${_hm(time)}';
+}
+
+/// Departure – return, with times.
+String travelDates(Json t) =>
+    '${travelWhen(t['depart_date'], t['depart_time'])}${str(t['return_date']).isEmpty ? '' : ' – ${travelWhen(t['return_date'], t['return_time'])}'}';
+
+String _size(Object? bytes) {
+  final b = toNum(bytes);
+  if (b <= 0) return '';
+  if (b < 1024 * 1024) return '${(b / 1024).toStringAsFixed(0)} KB';
+  return '${(b / 1024 / 1024).toStringAsFixed(1)} MB';
+}
+
+/// Files over the size limit, as plain messages (checked before upload).
+List<String> _oversize(List<MultipartFile> files) => [
+      for (final f in files)
+        if (f.length > _maxFileMb * 1024 * 1024)
+          '${f.filename} is ${(f.length / 1024 / 1024).toStringAsFixed(1)} MB; each file can be at most $_maxFileMb MB. '
+              'Compress it or scan it at a lower resolution.',
+    ];
+
+Future<Json> _upload(int id, List<MultipartFile> files, String docType) async => mapOf(await Api.post(
+      '/hr/travel/$id/attachments',
+      data: FormData.fromMap({'files': [for (final f in files) f.clone()], 'doc_type': docType}),
+    ));
+
+/// New / edit travel request. Returns the saved request or null. [onNote]
+/// gets a message when the request was saved but its files were not attached.
+Future<Json?> showTravelForm(BuildContext context, {Json? request, void Function(String note)? onNote}) async {
   final r = request;
   final purpose = TextEditingController(text: str(r?['purpose']));
   final fromCity = TextEditingController(text: str(r?['from_city']));
   final toCity = TextEditingController(text: str(r?['to_city']));
   DateTime? depart = dateOf(r?['depart_date']);
   DateTime? ret = dateOf(r?['return_date']);
+  String? departTime = textOrNull(_hm(r?['depart_time']));
+  String? returnTime = textOrNull(_hm(r?['return_time']));
   var mode = str(r?['travel_mode']).isEmpty ? 'train' : str(r?['travel_mode']);
   var stay = r?['accommodation_required'] == true;
   final cost = TextEditingController(text: r?['estimated_cost'] == null ? '' : numTxt(r?['estimated_cost']));
   final advance = TextEditingController(text: toNum(r?['advance_required']) > 0 ? numTxt(r?['advance_required']) : '');
   final project = TextEditingController(text: str(r?['project_reference']));
+  var docType = 'ticket';
+  final files = <MultipartFile>[];
   Json? saved;
   final ok = await showFormSheet(
     context,
     title: r != null ? 'Edit ${r['request_no']}' : 'New travel request',
-    saveLabel: r != null ? 'Save changes' : 'Submit request',
+    saveLabel: r != null ? 'Save changes' : 'Submit',
     builder: (ctx, setS) => [
       HintText(r != null
           ? '${r['from_city']} → ${r['to_city']} — changes go to the approver.'
@@ -38,14 +92,42 @@ Future<Json?> showTravelForm(BuildContext context, {Json? request}) async {
       AppTextField(label: 'Purpose', controller: purpose, required: true, maxLines: 2, hint: 'Customer site visit, vendor audit, training…'),
       AppTextField(label: 'From', controller: fromCity, required: true),
       AppTextField(label: 'To', controller: toCity, required: true),
-      DateField(label: 'Depart', required: true, value: depart, onChanged: (d) => setS(() => depart = d)),
-      DateField(label: 'Return', value: ret, onChanged: (d) => setS(() => ret = d)),
+      DateField(label: 'Departure date', required: true, value: depart, onChanged: (d) => setS(() => depart = d)),
+      TimeField(label: 'Departure time', value: departTime, onChanged: (v) => setS(() => departTime = v)),
+      DateField(label: 'Return date', value: ret, onChanged: (d) => setS(() => ret = d)),
+      TimeField(label: 'Return time', value: returnTime, onChanged: (v) => setS(() => returnTime = v)),
       AppSelect<String>(
           label: 'Mode', value: mode, clearable: false, options: optionsOf(travelModeLabels), onChanged: (o) => setS(() => mode = o?.value ?? mode)),
       CheckField(label: 'Accommodation required', value: stay, onChanged: (v) => setS(() => stay = v)),
       AppTextField(label: 'Estimated cost (₹)', controller: cost, keyboardType: AppTextField.number),
       AppTextField(label: 'Advance needed (₹)', controller: advance, keyboardType: AppTextField.number, hint: '0'),
       AppTextField(label: 'Project / reference', controller: project),
+      if (r == null) ...[
+        const Text('Documents (optional)', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Brand.heading)),
+        const HintText('Tickets, bookings or an approval letter. You can also add files later from the request.'),
+        AppSelect<String>(
+            label: 'Document type', value: docType, clearable: false, options: optionsOf(travelDocTypeLabels),
+            onChanged: (o) => setS(() => docType = o?.value ?? docType)),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: headerButton('Choose files (up to $_maxFileMb MB each)', () async {
+            final picked = await Files.pickFiles();
+            if (picked.isNotEmpty) setS(() => files.addAll(picked));
+          }, primary: false),
+        ),
+        for (var i = 0; i < files.length; i++)
+          Row(children: [
+            Expanded(
+              child: Text('${files[i].filename} · ${_size(files[i].length)}',
+                  maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
+            ),
+            IconButton(
+              tooltip: 'Remove ${files[i].filename}',
+              icon: const Icon(Icons.close_rounded, size: 20, color: Brand.danger),
+              onPressed: () => setS(() => files.removeAt(i)),
+            ),
+          ]),
+      ],
     ],
     onSave: () async {
       final p = <String>[];
@@ -54,25 +136,174 @@ Future<Json?> showTravelForm(BuildContext context, {Json? request}) async {
       if (toCity.text.trim().isEmpty) p.add('Enter the destination city.');
       if (depart == null) p.add('Pick the departure date.');
       if (depart != null && ret != null && ret!.isBefore(depart!)) p.add('Return date cannot be before the departure date.');
+      if ((returnTime ?? '').isNotEmpty && ret == null) p.add('Pick the return date for the return time, or clear the return time.');
+      if (depart != null && ret != null && apiDate(depart!) == apiDate(ret!) && (departTime ?? '').isNotEmpty &&
+          (returnTime ?? '').isNotEmpty && returnTime!.compareTo(departTime!) <= 0) {
+        p.add('On a same-day trip the return time must be after the departure time.');
+      }
+      p.addAll(_oversize(files));
       if (p.isNotEmpty) throw p.join(' ');
       final payload = {
         'purpose': purpose.text.trim(), 'from_city': fromCity.text.trim(), 'to_city': toCity.text.trim(),
-        'depart_date': apiDate(depart!), 'return_date': isoOrNull(ret), 'travel_mode': mode, 'accommodation_required': stay,
+        'depart_date': apiDate(depart!), 'depart_time': departTime, 'return_date': isoOrNull(ret), 'return_time': returnTime,
+        'travel_mode': mode, 'accommodation_required': stay,
         'advance_required': advance.text.trim().isEmpty ? '0' : advance.text.trim(),
         'estimated_cost': textOrNull(cost.text), 'project_reference': textOrNull(project.text),
       };
       saved = mapOf(r != null ? await Api.patch('/hr/travel/${r['id']}', data: payload) : await Api.post('/hr/travel', data: payload));
+      if (r == null && files.isNotEmpty) {
+        // The request is already submitted; a failed upload must not undo it.
+        try {
+          saved = await _upload(asInt(saved!['id']) ?? 0, files, docType);
+        } catch (e) {
+          onNote?.call('${saved!['request_no']} was submitted, but the files were not attached: ${ApiClient.describe(e)} '
+              'Open the request and add them again.');
+        }
+      }
     },
   );
   return ok ? saved : null;
 }
 
-String travelDates(Json t) => '${fmtDate(t['depart_date'])}${str(t['return_date']).isEmpty ? '' : ' – ${fmtDate(t['return_date'])}'}';
+/// One travel request with its files (portal TravelDetailDialog). [actions]
+/// builds the bottom buttons (Edit / Cancel, or Approve / Reject).
+class TravelDetailScreen extends StatefulWidget {
+  const TravelDetailScreen({super.key, required this.request, this.actions});
+  final Json request;
+  final List<Widget> Function(BuildContext context, Json request)? actions;
+
+  @override
+  State<TravelDetailScreen> createState() => _TravelDetailScreenState();
+}
+
+class _TravelDetailScreenState extends State<TravelDetailScreen> {
+  late Json _t = widget.request;
+  var _docType = 'ticket';
+  bool _busy = false;
+  String? _error;
+  String? _notice;
+
+  Future<void> _add() async {
+    final picked = await Files.pickFiles();
+    if (picked.isEmpty || !mounted) return;
+    final tooBig = _oversize(picked);
+    if (tooBig.isNotEmpty) {
+      setState(() => _error = tooBig.join(' '));
+      return;
+    }
+    setState(() { _busy = true; _error = null; _notice = null; });
+    try {
+      final t = await _upload(asInt(_t['id']) ?? 0, picked, _docType);
+      if (mounted) setState(() { _t = t; _notice = '${picked.length} file${picked.length == 1 ? '' : 's'} attached.'; });
+    } catch (e) {
+      if (mounted) setState(() => _error = ApiClient.describe(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _remove(Json a) async {
+    final yes = await confirmDialog(context,
+        title: 'Remove ${a['filename']}?', message: 'The file is taken off this travel request.', confirmLabel: 'Remove', danger: true);
+    if (!yes || !mounted) return;
+    setState(() { _busy = true; _error = null; _notice = null; });
+    try {
+      final t = mapOf(await Api.delete('/hr/travel/${_t['id']}/attachments/${a['id']}'));
+      if (mounted) setState(() { _t = t; _notice = '${a['filename']} removed.'; });
+    } catch (e) {
+      if (mounted) setState(() => _error = ApiClient.describe(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = _t;
+    final files = rowsOf(t['attachments']);
+    final acts = widget.actions?.call(context, t) ?? const <Widget>[];
+    return SubPage(
+      title: str(t['request_no']),
+      bottom: acts.isEmpty ? null : Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.end, children: acts),
+      body: ListView(padding: const EdgeInsets.only(top: 12, bottom: 24), children: [
+        padded(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('${t['from_city']} → ${t['to_city']}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: Brand.heading)),
+          if (str(t['user_name']).isNotEmpty)
+            HintText(joinNonEmpty([t['user_name'], t['employee_code'], t['user_department']])),
+          const SizedBox(height: 6),
+          Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            statusPill(t['status'], travelStatusLabels, travelStatusHex),
+            Text(str(t['purpose']), style: const TextStyle(fontSize: 13.5)),
+          ]),
+        ])),
+        if (_error != null) padded(ErrorBanner(_error!)),
+        if (_notice != null) padded(NoticeBanner(_notice!)),
+        DetailSection('Schedule', children: [
+          FieldRow('Departure', travelWhen(t['depart_date'], t['depart_time'])),
+          FieldRow('Return', str(t['return_date']).isEmpty ? '—' : travelWhen(t['return_date'], t['return_time'])),
+          FieldRow('Mode', '${labelOf(travelModeLabels, t['travel_mode'])}${t['accommodation_required'] == true ? ' · accommodation needed' : ''}'),
+        ]),
+        DetailSection('Cost', children: [
+          FieldRow('Estimated cost', t['estimated_cost'] == null ? '—' : fmtMoney(t['estimated_cost'])),
+          FieldRow('Advance', toNum(t['advance_required']) > 0 ? fmtMoney(t['advance_required']) : '—'),
+          FieldRow('Project / reference', str(t['project_reference']).isEmpty ? '—' : str(t['project_reference'])),
+        ]),
+        DetailSection('Approval', children: [
+          FieldRow('Approver', str(t['decided_by_name']).isNotEmpty
+              ? str(t['decided_by_name'])
+              : str(t['approver_name']).isNotEmpty ? str(t['approver_name']) : (t['status'] == 'pending' ? 'HR (no manager set)' : '—')),
+          if (str(t['decision_remarks']).isNotEmpty) FieldRow('Remarks', str(t['decision_remarks'])),
+        ]),
+        DetailSection('Documents (${files.length})', children: [
+          if (files.isEmpty) const HintText('No files attached yet.'),
+          for (final a in files)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Expanded(
+                  child: InkWell(
+                    onTap: () => openApiFile(context, '/hr/travel/${t['id']}/attachments/${a['id']}', str(a['filename'])),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      HrPill(labelOf(travelDocTypeLabels, a['doc_type']), '#2563EB'),
+                      const SizedBox(height: 4),
+                      Text(str(a['filename']),
+                          style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: Brand.primaryActive)),
+                      HintText(joinNonEmpty([_size(a['file_size']), a['uploaded_by_name'], str(a['created_at']).isEmpty ? null : fmtDateTime(a['created_at'])])),
+                    ]),
+                  ),
+                ),
+                if (a['can_delete'] == true)
+                  IconButton(
+                    tooltip: 'Remove',
+                    icon: const Icon(Icons.delete_outline_rounded, color: Brand.danger),
+                    onPressed: _busy ? null : () => _remove(a),
+                  ),
+              ]),
+            ),
+          if (t['can_attach'] == true) ...[
+            const SizedBox(height: 4),
+            AppSelect<String>(
+                label: 'Document type', value: _docType, clearable: false, options: optionsOf(travelDocTypeLabels),
+                onChanged: (o) => setState(() => _docType = o?.value ?? _docType)),
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: headerButton(_busy ? 'Working…' : 'Add files', _busy ? null : _add, icon: Icons.attach_file_rounded),
+            ),
+            const SizedBox(height: 4),
+            const HintText('Up to $_maxFileMb MB each.'),
+          ],
+        ]),
+      ]),
+    );
+  }
+}
 
 /// My HR › Travel.
 class MyTravelPage extends StatefulWidget {
-  const MyTravelPage({super.key, required this.openClaims});
-  final VoidCallback openClaims;
+  // [openClaims] is no longer used (claims left HR); kept so older callers compile.
+  const MyTravelPage({super.key, this.openClaims});
+  final VoidCallback? openClaims;
 
   @override
   State<MyTravelPage> createState() => _MyTravelPageState();
@@ -82,18 +313,23 @@ class _MyTravelPageState extends State<MyTravelPage> {
   final _list = GlobalKey<ApiListViewState>();
   String _status = '';
   String? _notice;
+  String? _uploadNote;
 
   Future<void> _form([Json? t]) async {
-    final saved = await showTravelForm(context, request: t);
+    String? note;
+    final saved = await showTravelForm(context, request: t, onNote: (n) => note = n);
     if (saved != null && mounted) {
-      setState(() => _notice = t != null
-          ? '${saved['request_no']} updated.'
-          : '${saved['request_no']} submitted${str(saved['approver_name']).isNotEmpty ? ' to ${saved['approver_name']}' : ' to HR'} for approval.');
+      setState(() {
+        _notice = t != null
+            ? '${saved['request_no']} updated.'
+            : '${saved['request_no']} submitted${str(saved['approver_name']).isNotEmpty ? ' to ${saved['approver_name']}' : ' to HR'} for approval.';
+        _uploadNote = note;
+      });
       _list.currentState?.reload();
     }
   }
 
-  Future<void> _cancel(Json t) async {
+  Future<bool> _cancel(Json t) async {
     final remarks = await promptDialog(context,
         title: 'Cancel ${t['request_no']}?',
         message: t['status'] == 'approved'
@@ -102,12 +338,42 @@ class _MyTravelPageState extends State<MyTravelPage> {
         label: 'Reason (optional)',
         required: false,
         confirmLabel: 'Cancel request');
-    if (remarks == null || !mounted) return;
+    if (remarks == null || !mounted) return false;
     final ok = await runAction(context, () => Api.post('/hr/travel/${t['id']}/cancel', data: {'remarks': textOrNull(remarks)}));
     if (ok && mounted) {
       setState(() => _notice = '${t['request_no']} cancelled.');
       _list.currentState?.reload();
     }
+    return ok;
+  }
+
+  Future<void> _open(Json t) async {
+    await openScreen(
+      context,
+      TravelDetailScreen(
+        request: t,
+        actions: (ctx, r) => [
+          if (r['can_cancel'] == true)
+            OutlinedButton(
+              style: OutlinedButton.styleFrom(foregroundColor: Brand.danger, minimumSize: const Size(0, 40)),
+              onPressed: () async {
+                if (await _cancel(r) && ctx.mounted) Navigator.pop(ctx);
+              },
+              child: const Text('Cancel request'),
+            ),
+          if (r['can_edit'] == true)
+            FilledButton(
+              style: FilledButton.styleFrom(minimumSize: const Size(0, 40)),
+              onPressed: () {
+                Navigator.pop(ctx);
+                _form(r);
+              },
+              child: const Text('Edit'),
+            ),
+        ],
+      ),
+    );
+    _list.currentState?.reload();
   }
 
   @override
@@ -119,8 +385,10 @@ class _MyTravelPageState extends State<MyTravelPage> {
       emptyText: _status.isNotEmpty ? 'No travel requests with this status.' : 'You have not raised any travel requests yet.',
       header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         PageHeader('My Travel',
-            subtitle: 'Request approval for business trips. After the trip, claim your expenses under Expense Claims and link them to the trip.',
-            actions: [if (canCreate) headerButton('New Travel Request', () => _form())]),
+            subtitle: 'Request approval for business trips and keep the tickets, bookings and approval letters with the request.'),
+        if (canCreate)
+          padded(Align(alignment: Alignment.centerLeft, child: headerButton('+ New Travel Request', () => _form()))),
+        if (_uploadNote != null) padded(ErrorBanner(_uploadNote!)),
         if (_notice != null) padded(NoticeBanner(_notice!)),
         ChipRow([
           CountChip('All statuses', null, selected: _status.isEmpty, onTap: () { setState(() => _status = ''); _list.currentState?.reload(); }),
@@ -131,35 +399,29 @@ class _MyTravelPageState extends State<MyTravelPage> {
             }),
         ]),
       ]),
-      itemBuilder: (ctx, t, reload) => RecordCard(
-        code: str(t['request_no']),
-        title: '${t['from_city']} → ${t['to_city']}',
-        subtitle: str(t['purpose']),
-        trailing: statusPill(t['status'], travelStatusLabels, travelStatusHex),
-        meta: [
-          ('Dates', travelDates(t)),
-          ('Mode', labelOf(travelModeLabels, t['travel_mode'])),
-          ('Est. cost', '${fmtMoney(t['estimated_cost'])}${toNum(t['advance_required']) > 0 ? ' · Advance ${fmtMoney(t['advance_required'])}' : ''}'),
-          ('Approver', '${str(t['decided_by_name']).isNotEmpty ? t['decided_by_name'] : str(t['approver_name']).isNotEmpty ? t['approver_name'] : (t['status'] == 'pending' ? 'HR' : '—')}'
-              '${str(t['decision_remarks']).isEmpty ? '' : ' “${t['decision_remarks']}”'}'),
-        ],
-        onTap: () {
-          final acts = <Widget>[
-            if (t['can_edit'] == true) LinkAction('Edit', () { Navigator.pop(context); _form(t); }),
-            if (t['status'] == 'approved' || t['status'] == 'completed')
-              LinkAction('Claim expenses', () { Navigator.pop(context); widget.openClaims(); }),
-            if (t['can_cancel'] == true) LinkAction('Cancel', () { Navigator.pop(context); _cancel(t); }, color: Brand.danger),
-          ];
-          if (acts.isEmpty) return;
-          showModalBottomSheet<void>(
-              context: context, builder: (_) => SafeArea(child: Padding(padding: const EdgeInsets.all(16), child: actionRow(acts))));
-        },
-      ),
+      itemBuilder: (ctx, t, reload) {
+        final n = rowsOf(t['attachments']).length;
+        return RecordCard(
+          code: str(t['request_no']),
+          title: '${t['from_city']} → ${t['to_city']}',
+          subtitle: str(t['purpose']),
+          trailing: statusPill(t['status'], travelStatusLabels, travelStatusHex),
+          meta: [
+            ('Dates', travelDates(t)),
+            ('Mode', labelOf(travelModeLabels, t['travel_mode'])),
+            ('Est. cost', '${fmtMoney(t['estimated_cost'])}${toNum(t['advance_required']) > 0 ? ' · Advance ${fmtMoney(t['advance_required'])}' : ''}'),
+            ('Approver', '${str(t['decided_by_name']).isNotEmpty ? t['decided_by_name'] : str(t['approver_name']).isNotEmpty ? t['approver_name'] : (t['status'] == 'pending' ? 'HR' : '—')}'
+                '${str(t['decision_remarks']).isEmpty ? '' : ' “${t['decision_remarks']}”'}'),
+            if (n > 0) ('Files', '$n file${n == 1 ? '' : 's'}'),
+          ],
+          onTap: () => _open(t),
+        );
+      },
     );
   }
 }
 
-/// HR › Travel & Claims (every employee's trips and claims).
+/// HR › Travel (every employee's trips).
 class HrTravelPage extends StatefulWidget {
   const HrTravelPage({super.key});
 
@@ -168,30 +430,26 @@ class HrTravelPage extends StatefulWidget {
 }
 
 class _HrTravelPageState extends State<HrTravelPage> {
-  int _tab = 0;
-  final _list = GlobalKey<ApiListViewState>();
   String _travelStatus = '';
-  String _claimStatus = '';
   DateTime? _from;
   DateTime? _to;
   String? _notice;
   int _rev = 0;
-  List<Json> _allClaims = [];
 
   Map<String, dynamic> get _common => {'date_from': isoOrNull(_from), 'date_to': isoOrNull(_to)};
 
-  Future<void> _act(String kind, Json t) async {
+  Future<bool> _act(String kind, Json t) async {
     final remarks = await promptDialog(context,
         title: '${kind == 'approve' ? 'Approve' : kind == 'reject' ? 'Reject' : 'Mark completed —'} ${t['request_no']}?',
         message: kind == 'reject'
             ? "${t['user_name']}'s trip ${t['from_city']} → ${t['to_city']}. Say why (required) so they can re-plan."
             : kind == 'approve'
                 ? "${t['user_name']}'s trip ${t['from_city']} → ${t['to_city']} on ${fmtDate(t['depart_date'])}."
-                : 'Closes the trip. The employee can still link it to an expense claim.',
+                : 'Closes the trip.',
         label: kind == 'reject' ? 'Reason for rejection' : 'Remarks (optional)',
         required: kind == 'reject',
         confirmLabel: kind == 'approve' ? 'Approve' : kind == 'reject' ? 'Reject' : 'Mark completed');
-    if (remarks == null || !mounted) return;
+    if (remarks == null || !mounted) return false;
     final ok = await runAction(context, () => Api.post('/hr/travel/${t['id']}/$kind', data: {'remarks': textOrNull(remarks)}));
     if (ok && mounted) {
       setState(() {
@@ -199,41 +457,76 @@ class _HrTravelPageState extends State<HrTravelPage> {
         _rev++;
       });
     }
+    return ok;
   }
 
-  Widget _filters() => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-        child: Row(children: [
-          Expanded(child: DateField(label: 'From', value: _from, onChanged: (d) { setState(() => _from = d); _list.currentState?.reload(); })),
-          const SizedBox(width: 8),
-          Expanded(child: DateField(label: 'To', value: _to, onChanged: (d) { setState(() => _to = d); _list.currentState?.reload(); })),
-        ]),
-      );
+  Future<void> _open(Json t) async {
+    Widget btn(BuildContext ctx, String label, String kind, {bool primary = false, Color? color}) {
+      Future<void> go() async {
+        if (await _act(kind, t) && ctx.mounted) Navigator.pop(ctx);
+      }
+
+      return primary
+          ? FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(0, 40)), onPressed: go, child: Text(label))
+          : OutlinedButton(
+              style: OutlinedButton.styleFrom(foregroundColor: color, minimumSize: const Size(0, 40)), onPressed: go, child: Text(label));
+    }
+
+    await openScreen(
+      context,
+      TravelDetailScreen(
+        request: t,
+        actions: (ctx, r) => [
+          if (r['can_decide'] == true) btn(ctx, 'Reject', 'reject', color: Brand.danger),
+          if (r['can_decide'] == true) btn(ctx, 'Approve', 'approve', primary: true),
+          if (r['status'] == 'approved' && Perm.canFeature('hr', 'travel', 'complete_trip', 'edit'))
+            btn(ctx, 'Mark completed', 'complete', primary: true),
+        ],
+      ),
+    );
+    if (mounted) setState(() => _rev++);
+  }
 
   @override
   Widget build(BuildContext context) {
-    final header = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      const PageHeader('Travel & Claims',
-          subtitle: "Every employee's travel requests and expense claims. Approvals for your own reports also appear under Approvals."),
-      if (_notice != null) padded(NoticeBanner(_notice!)),
-      SubTabs(labels: const ['Travel requests', 'Expense claims'], index: _tab, onChanged: (i) => setState(() => _tab = i)),
-      _filters(),
-    ]);
-    if (_tab == 0) {
-      return ApiListView(
-        key: ValueKey('travel_${_travelStatus}_${_from}_${_to}_$_rev'),
-        searchHint: 'Search no., employee, city, purpose…',
-        load: (_, q) => Api.list('/hr/travel', query: {..._common, 'search': q, 'status': _travelStatus}),
-        emptyText: 'No travel requests match these filters.',
-        header: Column(children: [
-          header,
-          ChipRow([
-            CountChip('All statuses', null, selected: _travelStatus.isEmpty, onTap: () => setState(() => _travelStatus = '')),
-            for (final e in travelStatusLabels.entries)
-              CountChip(e.value, null, selected: _travelStatus == e.key, onTap: () => setState(() => _travelStatus = _travelStatus == e.key ? '' : e.key)),
+    final dates = (_from != null ? 1 : 0) + (_to != null ? 1 : 0);
+    return ApiListView(
+      key: ValueKey('travel_${_travelStatus}_${_from}_${_to}_$_rev'),
+      searchHint: 'Search no., employee, city, purpose…',
+      load: (_, q) => Api.list('/hr/travel', query: {..._common, 'search': q, 'status': _travelStatus}),
+      emptyText: 'No travel requests match these filters.',
+      header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const PageHeader('Travel', subtitle: "Every employee's travel requests. Approvals for your own reports also appear under Approvals."),
+        if (_notice != null) padded(NoticeBanner(_notice!)),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 4),
+          child: Row(children: [
+            Expanded(
+              child: Text(
+                dates == 0 ? 'Any travel date' : 'Travel ${_from != null ? 'from ${fmtDate(apiDate(_from!))} ' : ''}${_to != null ? 'to ${fmtDate(apiDate(_to!))}' : ''}',
+                style: const TextStyle(fontSize: 13, color: Brand.muted),
+              ),
+            ),
+            HrFilterButton(
+              active: dates,
+              apply: setState,
+              onClear: () { _from = null; _to = null; },
+              fields: (set) => [
+                DateField(label: 'From', value: _from, onChanged: (d) => set(() => _from = d)),
+                DateField(label: 'To', value: _to, onChanged: (d) => set(() => _to = d)),
+              ],
+            ),
           ]),
+        ),
+        ChipRow([
+          CountChip('All statuses', null, selected: _travelStatus.isEmpty, onTap: () => setState(() => _travelStatus = '')),
+          for (final e in travelStatusLabels.entries)
+            CountChip(e.value, null, selected: _travelStatus == e.key, onTap: () => setState(() => _travelStatus = _travelStatus == e.key ? '' : e.key)),
         ]),
-        itemBuilder: (ctx, t, reload) => RecordCard(
+      ]),
+      itemBuilder: (ctx, t, reload) {
+        final n = rowsOf(t['attachments']).length;
+        return RecordCard(
           code: str(t['request_no']),
           title: '${t['user_name']} · ${t['from_city']} → ${t['to_city']}',
           subtitle: str(t['purpose']),
@@ -243,73 +536,11 @@ class _HrTravelPageState extends State<HrTravelPage> {
             ('Mode', labelOf(travelModeLabels, t['travel_mode'])),
             ('Est. / Advance', '${fmtMoney(t['estimated_cost'])} / ${fmtMoney(t['advance_required'])}'),
             ('Approver', str(t['decided_by_name']).isNotEmpty ? str(t['decided_by_name']) : (str(t['approver_name']).isEmpty ? 'HR' : str(t['approver_name']))),
+            if (n > 0) ('Files', '$n file${n == 1 ? '' : 's'}'),
           ],
-          onTap: () {
-            final acts = <Widget>[
-              if (t['can_decide'] == true) LinkAction('Approve', () { Navigator.pop(context); _act('approve', t); }),
-              if (t['can_decide'] == true) LinkAction('Reject', () { Navigator.pop(context); _act('reject', t); }, color: Brand.danger),
-              if (t['status'] == 'approved' && Perm.canFeature('hr', 'travel', 'complete_trip', 'edit'))
-                LinkAction('Mark completed', () { Navigator.pop(context); _act('complete', t); }),
-            ];
-            if (acts.isEmpty) return;
-            showModalBottomSheet<void>(
-                context: context, builder: (_) => SafeArea(child: Padding(padding: const EdgeInsets.all(16), child: actionRow(acts))));
-          },
-        ),
-      );
-    }
-    double sum(String s) => _allClaims.where((c) => c['status'] == s).fold(0.0, (a, c) => a + toNum(c['total_amount']));
-    return ApiListView(
-      key: _list,
-      searchHint: 'Search no., employee, title, payment ref…',
-      load: (_, q) async {
-        final page = await Api.list('/hr/expenses', query: {..._common, 'search': q});
-        _allClaims = page.rows;
-        if (mounted) setState(() {});
-        return ApiPage(_claimStatus.isEmpty ? page.rows : page.rows.where((c) => c['status'] == _claimStatus).toList());
+          onTap: () => _open(t),
+        );
       },
-      emptyText: 'No expense claims match these filters.',
-      header: Column(children: [
-        header,
-        TileGrid([
-          StatTile(label: 'Awaiting approval', value: fmtMoney(sum('submitted')), color: hexColor('#F59E0B'),
-              selected: _claimStatus == 'submitted', onTap: () { setState(() => _claimStatus = _claimStatus == 'submitted' ? '' : 'submitted'); _list.currentState?.reload(); }),
-          StatTile(label: 'Approved — to pay', value: fmtMoney(sum('approved')), color: hexColor('#16A34A'),
-              selected: _claimStatus == 'approved', onTap: () { setState(() => _claimStatus = _claimStatus == 'approved' ? '' : 'approved'); _list.currentState?.reload(); }),
-          StatTile(label: 'Paid', value: fmtMoney(sum('paid')), color: hexColor('#2563EB'),
-              selected: _claimStatus == 'paid', onTap: () { setState(() => _claimStatus = _claimStatus == 'paid' ? '' : 'paid'); _list.currentState?.reload(); }),
-        ]),
-      ]),
-      itemBuilder: (ctx, c, reload) => claimCard(context, c, showEmployee: true, onChanged: reload),
     );
   }
-}
-
-/// Card used by My Expense Claims and HR › Travel & Claims.
-Widget claimCard(BuildContext context, Json c, {bool showEmployee = false, VoidCallback? onChanged}) => RecordCard(
-      code: str(c['claim_no']),
-      title: showEmployee ? '${c['user_name']} · ${c['title']}' : str(c['title']),
-      subtitle: c['status'] == 'rejected' && str(c['decision_remarks']).isNotEmpty ? '“${c['decision_remarks']}”' : null,
-      trailing: statusPill(c['status'], claimStatusLabels, claimStatusHex),
-      meta: [
-        ('Date', fmtDate(c['claim_date'])),
-        ('Trip', str(c['travel_request_no']).isEmpty ? '—' : '${c['travel_request_no']} ${str(c['travel_route'])}'),
-        ('Lines', numTxt(c['item_count'])),
-        ('Amount', fmtMoney(c['total_amount'])),
-        if (c['status'] == 'paid' && str(c['paid_on']).isNotEmpty) ('Paid on', fmtDate(c['paid_on'])),
-      ],
-      onTap: () async {
-        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ClaimDetailScreen(claimId: asInt(c['id']) ?? 0)));
-        onChanged?.call();
-      },
-    );
-
-/// Wrapper so My HR can open the claim list from Travel.
-class SubPageLauncher extends StatelessWidget {
-  const SubPageLauncher({super.key, required this.title, required this.child});
-  final String title;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => SubPage(title: title, body: child);
 }

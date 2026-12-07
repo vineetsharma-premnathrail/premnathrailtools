@@ -167,6 +167,8 @@ class P2PGoodsReceiptResponse(BaseModel):
 
     # Denormalized display fields, filled in by the route.
     po_number: str | None = None
+    # The PO's number in Tally (PurchaseOrder.external_ref), shown beside the portal PO number (owner, 2026-12-07).
+    tally_po_number: str | None = None
     po_date: date | None = None
     p2p_request_id: int | None = None
     p2p_number: str | None = None

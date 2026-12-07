@@ -7,6 +7,7 @@ import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/perms.dart';
 import '../../ui/widgets.dart';
+import '../../ui/web_controls.dart' show FilterButton;
 import 'fin_common.dart';
 
 /// Finance › Journals (portal finance/ledger/page.tsx + ledger/voucher).
@@ -57,6 +58,42 @@ class _JournalVouchersState extends State<_JournalVouchers> {
 
   void _reload() => _list.currentState?.reload();
 
+  Future<void> _openFilters() async {
+    var status = _status, vType = _voucherType, pType = _postingType;
+    var from = _from, to = _to;
+    final ok = await showFinFilters(context, builder: (ctx, setS) => [
+          AppSelect<String>(
+            label: 'Status',
+            value: status,
+            options: [for (final e in kVoucherStatusLabels.entries) Option(e.key, e.value)],
+            onChanged: (o) => setS(() => status = o?.value),
+          ),
+          AppSelect<String>(
+            label: 'Voucher Type',
+            value: vType,
+            options: [for (final e in kVoucherLabels.entries) Option(e.key, e.value)],
+            onChanged: (o) => setS(() => vType = o?.value),
+          ),
+          AppSelect<String>(
+            label: 'Posting Type',
+            value: pType,
+            options: [for (final e in kPostingLabels.entries) Option(e.key, e.value)],
+            onChanged: (o) => setS(() => pType = o?.value),
+          ),
+          DateField(label: 'From', value: from, onChanged: (d) => setS(() => from = d)),
+          DateField(label: 'To', value: to, onChanged: (d) => setS(() => to = d)),
+        ]);
+    if (!ok || !mounted) return;
+    setState(() {
+      _status = status;
+      _voucherType = vType;
+      _postingType = pType;
+      _from = from;
+      _to = to;
+    });
+    _reload();
+  }
+
   Future<void> _openByNumber() async {
     final no = _lookup.text.trim();
     if (no.isEmpty) return;
@@ -65,7 +102,10 @@ class _JournalVouchersState extends State<_JournalVouchers> {
       final je = asJson(await Api.get('/accounts/journal-entries/by-number', query: {'entry_number': no}));
       if (mounted) openScreen(context, FinVoucherScreen(entryId: toInt(je['id'])!));
     } catch (e) {
-      if (mounted) showSnack(context, 'Could not open voucher $no. ${ApiClient.describe(e)}', error: true);
+      if (mounted) {
+        showMessage(context, 'Could not open voucher $no', '${ApiClient.describe(e)} Check the voucher number and try again.',
+            danger: true);
+      }
     } finally {
       if (mounted) setState(() => _lookingUp = false);
     }
@@ -79,132 +119,101 @@ class _JournalVouchersState extends State<_JournalVouchers> {
   @override
   Widget build(BuildContext context) {
     final filtered = [_status, _voucherType, _postingType, _from, _to].any((x) => x != null);
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      floatingActionButton:
-          finCan('journal_vouchers', 'create') ? CreateFab(label: 'New Journal', onPressed: _new) : null,
-      body: ApiListView(
-        key: _list,
-        load: (page, search) async {
-          final rows = asRows(await Api.get('/accounts/journal-entries', query: {
-            'status': _status,
-            'voucher_type': _voucherType,
-            'posting_type': _postingType,
-            'from_date': dateOrNull(_from),
-            'to_date': dateOrNull(_to),
-          }));
-          return ApiPage(rows);
-        },
-        emptyText: 'No journal entries match these filters.',
-        header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const InfoBanner(
-              'Manual journals are drafted by one user and posted by another (maker-checker) — the second pair of eyes is the '
-              'control against errors and fraud. A posted entry\'s amounts and ledgers are never edited or deleted; it is reversed '
-              'with a reason and, if needed, re-entered correctly. Only its narration and line remarks can be changed (Open voucher → Change), and '
-              'each change is logged.'),
-          padded(Row(children: [
-            Expanded(
-              child: TextField(
+    Widget sub(String t) => Text(t, style: const TextStyle(fontSize: 11, color: Brand.muted));
+    return ApiListView(
+      key: _list,
+      load: (page, search) async {
+        final rows = asRows(await Api.get('/accounts/journal-entries', query: {
+          'status': _status,
+          'voucher_type': _voucherType,
+          'posting_type': _postingType,
+          'from_date': dateOrNull(_from),
+          'to_date': dateOrNull(_to),
+        }));
+        return ApiPage(rows);
+      },
+      emptyText: 'No journal entries match these filters.',
+      header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const InfoBanner(
+            'Manual journals are drafted by one user and posted by another (maker-checker) — the second pair of eyes is the '
+            'control against errors and fraud. A posted entry\'s amounts and ledgers are never edited or deleted; it is reversed '
+            'with a reason and, if needed, re-entered correctly. Only its narration and line remarks can be changed (Open voucher → Change), and '
+            'each change is logged.'),
+        FinListBar(
+          leading: [
+            SizedBox(
+              width: 260,
+              child: AppTextField(
+                label: 'Open voucher no.',
                 controller: _lookup,
+                hint: 'e.g. JV/2026-27/0001',
                 textInputAction: TextInputAction.go,
                 onSubmitted: (_) => _openByNumber(),
-                decoration: fieldDecoration('Open voucher no.', hint: 'e.g. JV/2026-27/0001'),
               ),
             ),
-            const SizedBox(width: 8),
             actionBtn(_lookingUp ? 'Opening…' : 'Open', _lookingUp ? null : _openByNumber),
-          ])),
-          padded(Row(children: [
-            Expanded(
-              child: AppSelect<String>(
-                label: 'Status',
-                value: _status,
-                options: [for (final e in kVoucherStatusLabels.entries) Option(e.key, e.value)],
-                onChanged: (o) => setState(() {
-                  _status = o?.value;
-                  _reload();
-                }),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: AppSelect<String>(
-                label: 'Voucher Type',
-                value: _voucherType,
-                options: [for (final e in kVoucherLabels.entries) Option(e.key, e.value)],
-                onChanged: (o) => setState(() {
-                  _voucherType = o?.value;
-                  _reload();
-                }),
-              ),
-            ),
-          ])),
-          padded(AppSelect<String>(
-            label: 'Posting Type',
-            value: _postingType,
-            options: [for (final e in kPostingLabels.entries) Option(e.key, e.value)],
-            onChanged: (o) => setState(() {
-              _postingType = o?.value;
-              _reload();
-            }),
-          )),
-          DateRangeRow(
-              from: _from,
-              to: _to,
-              onChanged: (f, t) => setState(() {
-                    _from = f;
-                    _to = t;
-                    _reload();
-                  })),
-          if (filtered)
-            Align(
-              alignment: Alignment.centerRight,
-              child: Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: TextButton(
-                    onPressed: () => setState(() {
-                          _status = _voucherType = _postingType = null;
-                          _from = _to = null;
-                          _reload();
-                        }),
-                    child: const Text('Clear')),
-              ),
-            ),
-        ]),
-        itemBuilder: (ctx, e, reload) {
-          final draft = e['status'] == 'draft';
-          return RecordCard(
-            code: draft ? 'Draft' : '${e['entry_number']}',
-            title: (e['description'] ?? '').toString().isEmpty ? '—' : '${e['description']}',
-            subtitle: e['reversal_reason'] != null ? 'Reversed ${fmtDate(e['reversal_date'])}: ${e['reversal_reason']}' : null,
-            trailing: Padding(
-              padding: const EdgeInsets.only(left: 8),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                FinStatusPill(e['status'], labels: kVoucherStatusLabels, colors: kVoucherStatusHex),
-                if (draft) ...[
-                  const SizedBox(height: 4),
-                  ApprovalBadge(status: e['approval_status'] as String?, stage: e['approval_stage'] as String?),
-                ],
-              ]),
-            ),
-            meta: [
-              ('Date', fmtDate(e['posting_date'])),
-              ('Voucher', kVoucherLabels['${e['voucher_type']}'] ?? '${e['voucher_type']}'),
-              (
-                'Posting Type',
-                '${kPostingLabels['${e['posting_type']}'] ?? e['posting_type']}${e['auto_reverse_on'] != null ? ' · auto-reverses ${fmtDate(e['auto_reverse_on'])}' : ''}'
-              ),
-              ('Amount', inr(e['total_debit'])),
-              ('Created By', txt(e['created_by_name'])),
-              if (e['posted_by_name'] != null) ('Posted', '${e['posted_by_name']}'),
-            ],
-            onTap: () async {
-              await Navigator.of(ctx).push(MaterialPageRoute(builder: (_) => FinVoucherScreen(entryId: toInt(e['id'])!)));
-              reload();
-            },
-          );
-        },
-      ),
+          ],
+          actions: [
+            if (finCan('journal_vouchers', 'create')) HeaderButton('+ New Journal', onPressed: _new),
+          ],
+        ),
+        FinFilterButton(
+          count: [_status, _voucherType, _postingType].where((x) => x != null).length + (_from != null || _to != null ? 1 : 0),
+          onOpen: _openFilters,
+          caption: filtered && (_from != null || _to != null)
+              ? '${_from == null ? 'Any date' : dmy(dateOrNull(_from))} – ${_to == null ? 'today' : dmy(dateOrNull(_to))}'
+              : null,
+          onClear: () {
+            setState(() {
+              _status = _voucherType = _postingType = null;
+              _from = _to = null;
+            });
+            _reload();
+          },
+        ),
+      ]),
+      columns: [
+        WebColumn<Json>('Entry No.',
+            cell: (e) => e['status'] == 'draft' ? 'Draft' : '${e['entry_number']}', width: 150, link: true, sortKey: 'entry_number'),
+        WebColumn<Json>('Date', cell: (e) => dmy(e['posting_date']), width: 104, sortKey: 'posting_date'),
+        WebColumn<Json>('Voucher', cell: (e) => kVoucherLabels['${e['voucher_type']}'] ?? '${e['voucher_type']}', width: 110),
+        WebColumn<Json>('Posting Type',
+            cell: (e) => Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                  Text('${kPostingLabels['${e['posting_type']}'] ?? e['posting_type']}', style: const TextStyle(fontSize: 13)),
+                  if (e['auto_reverse_on'] != null) sub('auto-reverses ${dmy(e['auto_reverse_on'])}'),
+                ]),
+            width: 140),
+        WebColumn<Json>('Description',
+            cell: (e) => Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                  Text((e['description'] ?? '').toString().isEmpty ? '—' : '${e['description']}',
+                      maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
+                  if (e['reversal_reason'] != null)
+                    Text('Reversed ${dmy(e['reversal_date'])}: ${e['reversal_reason']}',
+                        maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, color: Color(0xFFB45309))),
+                ]),
+            minWidth: 200,
+            flex: 2),
+        WebColumn<Json>('Amount (₹)', cell: (e) => amt(e['total_debit']), numeric: true, width: 130),
+        WebColumn<Json>('Status',
+            cell: (e) => Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                  FinStatusPill(e['status'], labels: kVoucherStatusLabels, colors: kVoucherStatusHex),
+                  if (e['status'] == 'draft') ...[
+                    const SizedBox(height: 4),
+                    ApprovalBadge(status: e['approval_status'] as String?, stage: e['approval_stage'] as String?),
+                  ],
+                ]),
+            width: 170),
+        WebColumn<Json>('Created / Posted By',
+            cell: (e) => Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                  Text(txt(e['created_by_name']), style: const TextStyle(fontSize: 12)),
+                  if (e['posted_by_name'] != null) sub('posted: ${e['posted_by_name']}'),
+                ]),
+            width: 160),
+      ],
+      onRowTap: (e, reload) async {
+        await openScreen(context, FinVoucherScreen(entryId: toInt(e['id'])!));
+        reload();
+      },
     );
   }
 }
@@ -221,7 +230,7 @@ String? _reverseBlockedReason(Json e, bool canReverse) {
   if (e['posting_type'] == 'closing_stock') return 'Closing-stock entry — cancel the valuation under Finance > Inventory.';
   if (e['posting_type'] == 'asset_disposal') return 'Asset disposal — correct it on the asset under Finance > Assets.';
   if (!canReverse) {
-    return "Only a Finance Manager (or admin) whose role includes Journal Vouchers › Reverse posted journals can reverse a journal. Ask an admin to tick 'Finance Manager' on your user and grant that feature in your role.";
+    return "Reversing a journal needs 'Cancel' on Finance & Accounting › Journal Vouchers › Reverse posted journals. Ask an admin to tick it on your role in Organization › Role & Permissions.";
   }
   return null;
 }
@@ -247,10 +256,52 @@ class _FinVoucherScreenState extends State<FinVoucherScreen> {
 
   bool get _seeHistory => finCanFeature('journal_vouchers', 'change_history', 'view');
 
+  /// Party names by line id ("Vendor: name") - the voucher carries ids only.
+  final _partyNames = <String, String>{};
+
   Future<(Json, List<Json>)> _load() async {
     final e = asJson(await Api.get('/accounts/journal-entries/${widget.entryId}'));
     final h = _seeHistory ? asRows(await Api.get('/accounts/journal-entries/${widget.entryId}/history')) : <Json>[];
+    await _resolveParties(listOf(e['lines']));
     return (e, h);
+  }
+
+  // Same as the portal: names come from the vendor / customer lists. A party
+  // that cannot be found shows as plain "Vendor" / "Customer", never its id.
+  Future<void> _resolveParties(List<Json> lines) async {
+    final vIds = {for (final l in lines) if (l['vendor_id'] != null) toInt(l['vendor_id'])};
+    final cIds = {for (final l in lines) if (l['customer_id'] != null) toInt(l['customer_id'])};
+    if (vIds.isNotEmpty) {
+      try {
+        for (final v in asRows(await Api.get('/accounts/vendors'))) {
+          final id = toInt(v['id']);
+          if (vIds.contains(id)) _partyNames['v:$id'] = '${v['name'] ?? v['legal_name'] ?? ''}';
+        }
+      } catch (_) {
+        // Names are a convenience; the line still says "Vendor".
+      }
+    }
+    if (cIds.isNotEmpty) {
+      try {
+        for (final o in await customerOptions('')) {
+          if (cIds.contains(o.value)) _partyNames['c:${o.value}'] = o.label;
+        }
+      } catch (_) {
+        // Same: falls back to "Customer".
+      }
+    }
+  }
+
+  String _party(Json l) {
+    if (l['vendor_id'] != null) {
+      final n = _partyNames['v:${toInt(l['vendor_id'])}'] ?? '';
+      return n.isEmpty ? 'Vendor' : 'Vendor: $n';
+    }
+    if (l['customer_id'] != null) {
+      final n = _partyNames['c:${toInt(l['customer_id'])}'] ?? '';
+      return n.isEmpty ? 'Customer' : 'Customer: $n';
+    }
+    return '—';
   }
 
   Future<void> _post(Json e) async {
@@ -286,12 +337,14 @@ class _FinVoucherScreenState extends State<FinVoucherScreen> {
   Future<void> _reverse(Json e) async {
     final reason = TextEditingController();
     DateTime? date;
+    Json? draft;
     final saved = await showFormSheet(
       context,
       title: 'Reverse ${e['entry_number']}?',
-      saveLabel: 'Reverse Entry',
+      saveLabel: 'Request Reversal',
       builder: (ctx, setS) => [
-        const Text('A new journal with every Dr and Cr swapped is posted; the original stays in the books marked Reversed.',
+        const Text(
+            'A draft journal with every Dr and Cr swapped is created and sent for approval. The original stays posted until that reversal is approved.',
             style: TextStyle(color: Brand.muted)),
         AppTextField(label: 'Reason', required: true, controller: reason, maxLines: 3, hint: 'Why is this entry being reversed?'),
         DateField(label: 'Reversal date', value: date, onChanged: (d) => setS(() => date = d)),
@@ -301,11 +354,23 @@ class _FinVoucherScreenState extends State<FinVoucherScreen> {
       ],
       onSave: () async {
         requireField(reason.text, 'Reason');
-        await Api.post('/accounts/journal-entries/${e['id']}/reverse',
+        final r = await Api.post('/accounts/journal-entries/${e['id']}/reverse',
             data: {'reason': reason.text.trim(), 'reversal_date': dateOrNull(date)});
+        if (r is Map) draft = Map<String, dynamic>.from(r);
       },
     );
-    if (saved) _reload();
+    if (!saved) return;
+    if (mounted) {
+      final d = draft;
+      final stage = d != null && d['approval_status'] == 'pending' && d['approval_stage'] != null ? ' (waiting at ${d['approval_stage']})' : '';
+      showSnack(
+          context,
+          d == null
+              ? 'Reversal of ${e['entry_number']} sent for approval.'
+              : 'A reversal of ${e['entry_number']} was drafted as ${d['entry_number']} and sent for approval. '
+                  '${e['entry_number']} stays posted until the reversal is approved$stage.');
+    }
+    _reload();
   }
 
   Future<void> _change(Json e) async {
@@ -374,7 +439,7 @@ class _FinVoucherScreenState extends State<FinVoucherScreen> {
       if (finCan('journal_vouchers', 'delete')) out.add(actionBtn('Discard', () => _discard(e), danger: true));
     }
     if (status == 'posted') {
-      final canReverse = isFinanceManager && finCanFeature('journal_vouchers', 'reversal', 'cancel');
+      final canReverse = finCanFeature('journal_vouchers', 'reversal', 'cancel');
       if (_reverseBlockedReason(e, canReverse) == null) out.add(actionBtn('Reverse', () => _reverse(e), danger: true));
     }
     if ((status == 'posted' || status == 'reversed') && finCan('journal_vouchers', 'edit')) {
@@ -395,19 +460,19 @@ class _FinVoucherScreenState extends State<FinVoucherScreen> {
         final src = ref == null ? null : kSourceDocuments['$ref'];
         final srcText = ref == null ? 'Manual journal' : (src == null ? '${'$ref'.replaceAll('_', ' ')} (the document that posted it)' : '${src.$1} (${src.$2})');
         final isMaker = Perm.userId != null && toInt(e['created_by_id']) == Perm.userId;
-        final canReverse = isFinanceManager && finCanFeature('journal_vouchers', 'reversal', 'cancel');
+        final canReverse = finCanFeature('journal_vouchers', 'reversal', 'cancel');
         final blocked = e['status'] == 'posted' ? _reverseBlockedReason(e, canReverse) : null;
         final actions = _actions(e);
         return SubPage(
           title: e['status'] == 'draft' ? 'Draft journal' : '${e['entry_number']}',
-          bottom: actions.isEmpty ? null : ActionBar(actions),
+          actions: actions,
           body: ListView(
-            padding: const EdgeInsets.only(top: 12, bottom: 24),
+            padding: const EdgeInsets.only(bottom: 24),
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                padding: const EdgeInsets.only(bottom: 12),
                 child: Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                  Text('₹ ${inr(e['total_debit']).replaceAll('₹', '')}',
+                  Text('₹ ${amt(e['total_debit'])}',
                       style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Brand.heading)),
                   FinStatusPill(e['status'], labels: kVoucherStatusLabels, colors: kVoucherStatusHex),
                   if (e['status'] == 'draft')
@@ -421,7 +486,7 @@ class _FinVoucherScreenState extends State<FinVoucherScreen> {
               DetailSection('Posting', children: [
                 FieldRow('Voucher type', kVoucherLabels['${e['voucher_type']}'] ?? humanize(e['voucher_type'])),
                 FieldRow('Posting type', kPostingLabels['${e['posting_type']}'] ?? humanize(e['posting_type'])),
-                FieldRow('Posting date', fmtDate(e['posting_date'])),
+                FieldRow('Posting date', dmy(e['posting_date'])),
                 FieldRow('Period / financial year',
                     '${e['accounting_period'] ?? ''}${e['financial_year'] != null ? ' · FY ${e['financial_year']}' : ''}'),
                 FieldRow('Amount (Dr = Cr)', inr(e['total_debit'])),
@@ -430,7 +495,7 @@ class _FinVoucherScreenState extends State<FinVoucherScreen> {
               ]),
               if (e['auto_reverse_on'] != null || e['reverses_journal_entry_id'] != null || e['status'] == 'reversed')
                 DetailSection('Reversal', children: [
-                  if (e['auto_reverse_on'] != null) FieldRow('Auto-reverses on', fmtDate(e['auto_reverse_on'])),
+                  if (e['auto_reverse_on'] != null) FieldRow('Auto-reverses on', dmy(e['auto_reverse_on'])),
                   if (e['reverses_journal_entry_id'] != null)
                     FieldRow(
                         'Reverses',
@@ -444,41 +509,33 @@ class _FinVoucherScreenState extends State<FinVoucherScreen> {
                             : _VoucherLink(
                                 id: toInt(e['reversal_journal_entry_id'])!, label: '${e['reversal_entry_number'] ?? 'reversal'}')),
                     FieldRow('Reversed on',
-                        '${fmtDate(e['reversal_date'])}${e['reversed_by_name'] != null ? ' by ${e['reversed_by_name']}' : ''}'),
+                        '${dmy(e['reversal_date'])}${e['reversed_by_name'] != null ? ' by ${e['reversed_by_name']}' : ''}'),
                     FieldRow('Reason', e['reversal_reason']),
                   ],
                 ]),
               DetailSection('People', children: [
                 FieldRow('Drafted by',
-                    e['created_by_name'] == null ? null : '${e['created_by_name']}${e['created_at'] != null ? ' · ${fmtDate(e['created_at'])}' : ''}'),
+                    e['created_by_name'] == null ? null : '${e['created_by_name']}${e['created_at'] != null ? ' · ${dmy(e['created_at'])}' : ''}'),
                 FieldRow('Posted by', e['posted_by_name']),
               ]),
               if (e['status'] == 'draft')
                 ApprovalPanel(entityType: 'accounts_journal_entry', entityId: toInt(e['id'])!, onChanged: reload),
               DetailSection('Lines (${lines.length})', children: [
-                for (final l in lines)
-                  Container(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0x140F172A)))),
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Row(children: [
-                        Expanded(
-                          child: Text('#${l['line_number'] ?? ''} ${l['gl_account_code']} — ${l['gl_account_name']}',
-                              style: const TextStyle(fontWeight: FontWeight.w600)),
-                        ),
-                        Text(
-                          toD(l['debit_amount']) != 0 ? 'Dr ${inr(l['debit_amount'])}' : 'Cr ${inr(l['credit_amount'])}',
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                      ]),
-                      if (l['cost_center_name'] != null) Text('Cost Centre: ${l['cost_center_name']}', style: _small),
-                      if (l['internal_order_name'] != null) Text('Internal Order: ${l['internal_order_name']}', style: _small),
-                      if (l['vendor_id'] != null) Text('Party: Vendor #${l['vendor_id']}', style: _small),
-                      if (l['customer_id'] != null) Text('Party: Customer #${l['customer_id']}', style: _small),
-                      if ((l['remarks'] ?? '').toString().isNotEmpty) Text('${l['remarks']}', style: _small),
-                    ]),
-                  ),
-                const SizedBox(height: 6),
+                // Portal lines table: Ledger, Cost Centre, Internal Order, Party, Remarks, Dr, Cr.
+                WebTable<Json>(
+                  rows: lines,
+                  emptyText: 'No lines on this voucher.',
+                  columns: [
+                    WebColumn<Json>('Ledger', cell: (l) => '${l['gl_account_code']} — ${l['gl_account_name']}', minWidth: 200, flex: 2),
+                    WebColumn<Json>('Cost Centre', cell: (l) => l['cost_center_name']),
+                    WebColumn<Json>('Internal Order', cell: (l) => l['internal_order_name']),
+                    WebColumn<Json>('Party', cell: _party, minWidth: 140),
+                    WebColumn<Json>('Remarks', cell: (l) => l['remarks']),
+                    WebColumn<Json>('Dr (₹)', cell: (l) => amt(l['debit_amount'], blankZero: true), numeric: true, width: 120),
+                    WebColumn<Json>('Cr (₹)', cell: (l) => amt(l['credit_amount'], blankZero: true), numeric: true, width: 120),
+                  ],
+                ),
+                const SizedBox(height: 10),
                 AmountRow('Total Dr', inr(e['total_debit']), bold: true),
                 AmountRow('Total Cr', inr(e['total_credit']), bold: true),
               ]),
@@ -611,9 +668,8 @@ Future<bool> showJournalForm(BuildContext context) async {
               'automatically posted on the auto-reverse date (normally the 1st of next month), so the real bill isn\'t counted twice.',
               style: TextStyle(fontSize: 12, color: Brand.muted)),
         ],
-        Row(children: [
+        Wrap(spacing: 12, runSpacing: 2, crossAxisAlignment: WrapCrossAlignment.center, children: [
           Caps('Lines (${lines.length})'),
-          const Spacer(),
           const Text('Debit or credit on each line — never both', style: TextStyle(fontSize: 11.5, color: Brand.muted)),
         ]),
         for (var i = 0; i < lines.length; i++)
@@ -627,10 +683,7 @@ Future<bool> showJournalForm(BuildContext context) async {
           ),
         Align(
           alignment: Alignment.centerLeft,
-          child: OutlinedButton.icon(
-              onPressed: () => setS(() => lines.add(_JLine())),
-              icon: const Icon(Icons.add_rounded, size: 18),
-              label: const Text('Add line')),
+          child: WebButton('+ Add line', small: true, onPressed: () => setS(() => lines.add(_JLine()))),
         ),
         ProofPicker(
           entityType: 'journal',
@@ -719,7 +772,11 @@ Future<bool> showJournalForm(BuildContext context) async {
     },
   );
   if (saved && context.mounted) {
-    showSnack(context, (warning ?? '').isEmpty ? 'Draft journal saved.' : warning!, error: (warning ?? '').isNotEmpty);
+    if ((warning ?? '').isEmpty) {
+      showSnack(context, 'Draft journal saved.');
+    } else {
+      showMessage(context, 'Journal saved as a draft', warning!, danger: true);
+    }
   }
   return saved;
 }
@@ -745,7 +802,10 @@ class _JournalLineCard extends StatelessWidget {
           Text('Line ${index + 1}', style: const TextStyle(fontWeight: FontWeight.w700)),
           const Spacer(),
           if (onRemove != null)
-            IconButton(icon: const Icon(Icons.close_rounded, size: 18, color: Brand.danger), onPressed: onRemove),
+            IconButton(
+                tooltip: 'Remove line',
+                icon: const Icon(Icons.close_rounded, size: 18, color: Brand.danger),
+                onPressed: onRemove),
         ]),
         AppSelect<int>(
           label: 'Ledger',
@@ -860,16 +920,22 @@ class _DayBookState extends State<_DayBook> {
               _from = f;
               _to = t;
             })),
-        padded(Row(children: [
-          Expanded(
-            child: AppSelect<String>(
-              label: 'Voucher Type',
-              value: _type,
-              options: [for (final e in kVoucherLabels.entries) Option(e.key, e.value)],
-              onChanged: (o) => setState(() => _type = o?.value),
-            ),
+        padded(Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          FilterButton(
+            active: _type == null ? 0 : 1,
+            onClear: () => setState(() => _type = null),
+            builder: (ctx, setS) => [
+              AppSelect<String>(
+                label: 'Voucher Type',
+                value: _type,
+                options: [for (final e in kVoucherLabels.entries) Option(e.key, e.value)],
+                onChanged: (o) {
+                  setState(() => _type = o?.value);
+                  setS(() {});
+                },
+              ),
+            ],
           ),
-          const SizedBox(width: 8),
           actionBtn('Show', () => setState(() => _tick++), primary: true),
         ])),
         ApiLoader<Json>(
@@ -878,35 +944,77 @@ class _DayBookState extends State<_DayBook> {
               query: {'from_date': dateOrNull(_from), 'to_date': dateOrNull(_to), 'voucher_type': _type})),
           builder: (ctx, d, _) {
             final entries = listOf(d['entries']);
-            if (entries.isEmpty) return const EmptyView('No vouchers posted in this range.');
             double dr = 0, cr = 0;
+            // Portal Day Book table: a voucher row, then its Dr / Cr lines, then the total.
+            final rows = <Json>[];
             for (final e in entries) {
+              rows.add({...e, '_k': 'head'});
               for (final l in listOf(e['lines'])) {
                 dr += toD(l['debit_amount']);
                 cr += toD(l['credit_amount']);
+                rows.add({...l, '_k': 'line', 'journal_entry_id': e['journal_entry_id']});
               }
             }
-            return Column(children: [
-              for (final e in entries)
-                RecordCard(
-                  code: '${e['entry_number']}',
-                  title: '${fmtDate(e['posting_date'])} · ${kVoucherLabels['${e['voucher_type']}'] ?? e['voucher_type']}',
-                  subtitle: (e['description'] ?? '').toString().isEmpty ? null : '${e['description']}',
-                  status: e['status'] == 'reversed' ? 'Reversed' : null,
-                  meta: [
-                    for (final l in listOf(e['lines']))
-                      (
-                        '${toD(l['credit_amount']) > 0 ? 'To ' : ''}${l['gl_account_code']} — ${l['gl_account_name']}',
-                        toD(l['debit_amount']) > 0 ? 'Dr ${inr(l['debit_amount'])}' : 'Cr ${inr(l['credit_amount'])}'
-                      ),
-                  ],
-                  onTap: () => openScreen(ctx, FinVoucherScreen(entryId: toInt(e['journal_entry_id'])!)),
-                ),
-              DetailSection('Total — ${entries.length} voucher(s), value ${inr(d['total'])}', children: [
-                AmountRow('Dr', inr(dr), bold: true),
-                AmountRow('Cr', inr(cr), bold: true),
-              ]),
-            ]);
+            if (entries.isNotEmpty) rows.add({'_k': 'total'});
+            const bold = TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: Brand.heading);
+            return WebTable<Json>(
+              rows: rows,
+              emptyText: 'No vouchers posted in this range.',
+              onRowTap: (r) {
+                final id = toInt(r['journal_entry_id']);
+                if (id != null) openScreen(ctx, FinVoucherScreen(entryId: id));
+              },
+              columns: [
+                WebColumn<Json>('Date',
+                    cell: (r) => r['_k'] == 'head'
+                        ? dmy(r['posting_date'])
+                        : r['_k'] == 'total'
+                            ? Text('Total — ${entries.length} voucher(s), value ${inr(d['total'])}', style: bold)
+                            : '',
+                    width: 110),
+                WebColumn<Json>('Voucher No.', cell: (r) => r['_k'] == 'head' ? '${r['entry_number']}' : '', width: 150, link: true),
+                WebColumn<Json>('Type',
+                    cell: (r) => r['_k'] != 'head'
+                        ? ''
+                        : Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                            Text(kVoucherLabels['${r['voucher_type']}'] ?? '${r['voucher_type']}', style: const TextStyle(fontSize: 13)),
+                            if (r['status'] == 'reversed')
+                              FinStatusPill('reversed', labels: kVoucherStatusLabels, colors: kVoucherStatusHex),
+                          ]),
+                    width: 150),
+                WebColumn<Json>('Particulars',
+                    cell: (r) => switch (r['_k']) {
+                          'head' => Text('${r['description'] ?? ''}',
+                              style: const TextStyle(fontSize: 13, fontStyle: FontStyle.italic, color: Brand.secondary)),
+                          'line' => Padding(
+                              padding: EdgeInsets.only(left: toD(r['credit_amount']) > 0 ? 24 : 0),
+                              child: Text(
+                                  '${toD(r['credit_amount']) > 0 ? 'To ' : ''}${r['gl_account_code']} — ${r['gl_account_name']}'
+                                  '${(r['remarks'] ?? '').toString().isNotEmpty ? ' · ${r['remarks']}' : ''}',
+                                  style: const TextStyle(fontSize: 13)),
+                            ),
+                          _ => '',
+                        },
+                    minWidth: 260,
+                    flex: 3),
+                WebColumn<Json>('Dr (₹)',
+                    cell: (r) => r['_k'] == 'line'
+                        ? amt(r['debit_amount'], blankZero: true)
+                        : r['_k'] == 'total'
+                            ? Text(amt(dr), style: bold)
+                            : '',
+                    numeric: true,
+                    width: 130),
+                WebColumn<Json>('Cr (₹)',
+                    cell: (r) => r['_k'] == 'line'
+                        ? amt(r['credit_amount'], blankZero: true)
+                        : r['_k'] == 'total'
+                            ? Text(amt(cr), style: bold)
+                            : '',
+                    numeric: true,
+                    width: 130),
+              ],
+            );
           },
         ),
       ],
@@ -961,7 +1069,7 @@ class _LedgerStatementState extends State<_LedgerStatement> {
               _to = t;
             })),
         padded(Align(
-            alignment: Alignment.centerRight,
+            alignment: Alignment.centerLeft,
             child: actionBtn('Show', _ledger == null ? null : () => setState(() => _tick++), primary: true))),
         if (_ledger == null)
           const EmptyView('Pick a ledger to see its statement.')
@@ -977,8 +1085,17 @@ class _LedgerStatementState extends State<_LedgerStatement> {
   }
 }
 
+/// "1,234.00 Dr" / "Cr" for a table cell under a "(₹)" header (portal drcr).
+String drcrAmt(Object? v) {
+  final n = toNum(v);
+  if (n == null) return '—';
+  if (n.abs() < 0.005) return '0.00';
+  return '${amt(n.abs())} ${n > 0 ? 'Dr' : 'Cr'}';
+}
+
 /// Opening, postings with running balance and closing of one ledger
-/// (GLLedger shape) - also used by other Finance screens.
+/// (GLLedger shape) - also used by other Finance screens. Portal LedgerTable:
+/// Date, Voucher No., Type, Particulars, Dr, Cr, Balance.
 class FinLedgerStatementView extends StatelessWidget {
   const FinLedgerStatementView({super.key, required this.data, this.emptyText = 'No postings in the range.'});
   final Json data;
@@ -987,38 +1104,80 @@ class FinLedgerStatementView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final rows = listOf(data['rows']);
+    const bold = TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: Brand.heading);
+    final table = <Json>[
+      {'_k': 'open'},
+      if (rows.isEmpty) {'_k': 'empty'},
+      for (final r in rows) {...r, '_k': 'row'},
+      {'_k': 'close'},
+    ];
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       StatGrid([
-        StatCard('Opening', '₹ ${drcr(data['opening_balance'])}'),
+        StatCard('Opening', drcr(data['opening_balance'])),
         StatCard('Total Dr', inr(data['total_debit'])),
         StatCard('Total Cr', inr(data['total_credit'])),
-        StatCard('Closing', '₹ ${drcr(data['closing_balance'])}'),
+        StatCard('Closing', drcr(data['closing_balance'])),
       ]),
-      RecordCard(
-        title: 'Opening balance',
-        subtitle: fmtDate(data['from_date']),
-        trailing: Text(drcr(data['opening_balance']), style: const TextStyle(fontWeight: FontWeight.w700)),
+      WebTable<Json>(
+        rows: table,
+        onRowTap: (r) {
+          final id = toInt(r['journal_entry_id']);
+          if (r['_k'] == 'row' && id != null) openScreen(context, FinVoucherScreen(entryId: id));
+        },
+        columns: [
+          WebColumn<Json>('Date',
+              cell: (r) => switch (r['_k']) {
+                    'open' => dmy(data['from_date']),
+                    'row' => dmy(r['posting_date']),
+                    'close' => Text('Totals / closing on ${dmy(data['to_date'])}', style: bold),
+                    _ => '',
+                  },
+              width: 120),
+          WebColumn<Json>('Voucher No.',
+              cell: (r) => r['_k'] == 'open'
+                  ? const Text('Opening balance', style: bold)
+                  : r['_k'] == 'row'
+                      ? '${r['entry_number']}'
+                      : '',
+              width: 150,
+              link: true),
+          WebColumn<Json>('Type',
+              cell: (r) => r['_k'] == 'row' ? (kVoucherLabels['${r['voucher_type']}'] ?? '${r['voucher_type']}') : '', width: 110),
+          WebColumn<Json>('Particulars',
+              cell: (r) => switch (r['_k']) {
+                    'row' => txt(r['description']),
+                    'empty' => Text(emptyText, style: const TextStyle(fontSize: 13, color: Brand.muted)),
+                    _ => '',
+                  },
+              minWidth: 200,
+              flex: 2),
+          WebColumn<Json>('Dr (₹)',
+              cell: (r) => r['_k'] == 'row'
+                  ? amt(r['debit_amount'], blankZero: true)
+                  : r['_k'] == 'close'
+                      ? Text(amt(data['total_debit']), style: bold)
+                      : '',
+              numeric: true,
+              width: 130),
+          WebColumn<Json>('Cr (₹)',
+              cell: (r) => r['_k'] == 'row'
+                  ? amt(r['credit_amount'], blankZero: true)
+                  : r['_k'] == 'close'
+                      ? Text(amt(data['total_credit']), style: bold)
+                      : '',
+              numeric: true,
+              width: 130),
+          WebColumn<Json>('Balance',
+              cell: (r) => switch (r['_k']) {
+                    'open' => Text(drcrAmt(data['opening_balance']), style: bold),
+                    'row' => drcrAmt(r['running_balance']),
+                    'close' => Text(drcrAmt(data['closing_balance']), style: bold),
+                    _ => '',
+                  },
+              numeric: true,
+              width: 150),
+        ],
       ),
-      if (rows.isEmpty) Padding(padding: const EdgeInsets.all(16), child: Text(emptyText, style: const TextStyle(color: Brand.muted))),
-      for (final r in rows)
-        RecordCard(
-          code: '${r['entry_number']}',
-          title: (r['description'] ?? '').toString().isEmpty ? '—' : '${r['description']}',
-          subtitle: '${fmtDate(r['posting_date'])} · ${kVoucherLabels['${r['voucher_type']}'] ?? r['voucher_type']}',
-          meta: [
-            if (toD(r['debit_amount']) != 0) ('Dr', inr(r['debit_amount'])),
-            if (toD(r['credit_amount']) != 0) ('Cr', inr(r['credit_amount'])),
-            ('Balance', drcr(r['running_balance'])),
-          ],
-          onTap: r['journal_entry_id'] == null
-              ? null
-              : () => openScreen(context, FinVoucherScreen(entryId: toInt(r['journal_entry_id'])!)),
-        ),
-      DetailSection('Totals / closing balance on ${fmtDate(data['to_date'])}', children: [
-        AmountRow('Dr', inr(data['total_debit']), bold: true),
-        AmountRow('Cr', inr(data['total_credit']), bold: true),
-        AmountRow('Closing', drcr(data['closing_balance']), bold: true),
-      ]),
     ]);
   }
 }
@@ -1052,8 +1211,9 @@ class _PeriodCloseState extends State<_PeriodClose> {
   bool _busy = false;
 
   bool get _canClose => finCan('period_close', 'approve');
-  bool get _closesDirectly => isFinanceManager;
-  bool get _isAdmin => Perm.user['role'] == 'admin';
+  // The role matrix alone decides (portal, 2026-11-17): Approve on Period Close closes at once and reopens.
+  bool get _closesDirectly => _canClose;
+  bool get _canReopen => _canClose;
 
   Future<void> _close() async {
     final notes = await promptDialog(context,
@@ -1068,7 +1228,7 @@ class _PeriodCloseState extends State<_PeriodClose> {
       final out = asJson(await Api.post('/accounts/period-close/$_period/close', data: {'notes': notes.isEmpty ? null : notes}));
       if (mounted && out['approval_status'] == 'pending' && out['message'] != null) showSnack(context, '${out['message']}');
     } catch (e) {
-      if (mounted) showSnack(context, 'Could not close ${periodLabel(_period)}. ${ApiClient.describe(e)}', error: true);
+      if (mounted) showMessage(context, 'Could not close ${periodLabel(_period)}', ApiClient.describe(e), danger: true);
     } finally {
       if (mounted) {
         setState(() {
@@ -1116,21 +1276,22 @@ class _PeriodCloseState extends State<_PeriodClose> {
             const InfoBanner(
                 'Closing a month locks it: nothing more can be posted with a date in it, so reports for that month stop changing. To close, every '
                 'document dated in the month (invoices, notes, payment vouchers, journals) must be posted — drafts left behind block the close. '
-                'Closing goes through the approval workflow (Organization › Approval Workflows › Accounting period close): a Finance '
-                'Manager\'s click closes it at once; anyone else\'s request waits for a Finance Manager. Only an admin can reopen, with a reason.'),
+                'Closing goes through the approval workflow (Organization › Approval Workflows › Accounting period close): by default a click by '
+                'someone with Approve on Period Close closes it at once; otherwise the request waits for the approver. Reopening (with a reason) needs '
+                'the same Approve permission.'),
             DetailSection('Accounting Period', children: [
-              AppSelect<String>(
+              padded(AppSelect<String>(
                 label: 'Accounting Period',
                 value: _period,
                 clearable: false,
                 options: [for (final p in _recentPeriods()) Option(p, periodLabel(p))],
                 onChanged: (o) => setState(() => _period = o?.value ?? _period),
-              ),
+              ), padding: EdgeInsets.zero),
               const SizedBox(height: 10),
               Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
                 FinStatusPill(isClosed ? 'closed' : 'open', labels: _openClosed, colors: _openClosedHex),
                 if (isClosed && row?['closed_by_name'] != null)
-                  Text('by ${row!['closed_by_name']} on ${fmtDate(row['closed_at'])}', style: _small),
+                  Text('by ${row!['closed_by_name']} on ${dmy(row['closed_at'])}', style: _small),
                 if (!isClosed) ApprovalBadge(status: row?['approval_status'] as String?, stage: row?['approval_stage'] as String?),
               ]),
               const SizedBox(height: 10),
@@ -1146,9 +1307,10 @@ class _PeriodCloseState extends State<_PeriodClose> {
                         primary: true)
                     : const Text('You need the Approve permission on Period Close to close a period.', style: _small),
               if (isClosed)
-                _isAdmin
+                _canReopen
                     ? actionBtn('Reopen', _busy ? null : _reopen, danger: true)
-                    : const Text('Only an admin can reopen a closed period.', style: _small),
+                    : const Text("Reopening needs 'Approve' on Finance & Accounting › Period Close — ask an admin to tick it on your role.",
+                        style: _small),
             ]),
             ApprovalPanel(
               key: ValueKey('ap$_period$_tick'),
@@ -1158,30 +1320,30 @@ class _PeriodCloseState extends State<_PeriodClose> {
               onChanged: () => setState(() => _tick++),
             ),
             SectionTitle('Periods (${periods.length})'),
-            if (periods.isEmpty) const EmptyView('No period has been closed yet.'),
-            for (final p in periods)
-              RecordCard(
-                title: periodLabel('${p['accounting_period']}'),
-                trailing: Padding(
-                  padding: const EdgeInsets.only(left: 8),
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                    FinStatusPill(p['status'], labels: _openClosed, colors: _openClosedHex),
-                    if (p['status'] != 'closed')
-                      ApprovalBadge(status: p['approval_status'] as String?, stage: p['approval_stage'] as String?),
-                  ]),
-                ),
-                meta: [
-                  ('Closed By', p['closed_by_name'] != null ? '${p['closed_by_name']} · ${fmtDate(p['closed_at'])}' : '—'),
-                  ('Notes', txt(p['close_notes'])),
-                  (
-                    'Reopened',
-                    p['reopened_by_name'] != null
-                        ? '${p['reopened_by_name']} · ${fmtDate(p['reopened_at'])} — ${p['reopen_reason'] ?? ''}'
-                        : '—'
-                  ),
-                ],
-                onTap: () => setState(() => _period = '${p['accounting_period']}'),
-              ),
+            WebTable<Json>(
+              rows: periods,
+              emptyText: 'No period has been closed yet.',
+              onRowTap: (p) => setState(() => _period = '${p['accounting_period']}'),
+              isSelected: (p) => p['accounting_period'] == _period,
+              columns: [
+                WebColumn<Json>('Period', cell: (p) => periodLabel('${p['accounting_period']}'), width: 120, link: true),
+                WebColumn<Json>('Status',
+                    cell: (p) => Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                          FinStatusPill(p['status'], labels: _openClosed, colors: _openClosedHex),
+                          if (p['status'] != 'closed')
+                            ApprovalBadge(status: p['approval_status'] as String?, stage: p['approval_stage'] as String?),
+                        ]),
+                    width: 170),
+                WebColumn<Json>('Closed By',
+                    cell: (p) => p['closed_by_name'] != null ? '${p['closed_by_name']} · ${dmy(p['closed_at'])}' : '—', minWidth: 160),
+                WebColumn<Json>('Notes', cell: (p) => p['close_notes'], minWidth: 160),
+                WebColumn<Json>('Reopened',
+                    cell: (p) => p['reopened_by_name'] != null
+                        ? '${p['reopened_by_name']} · ${dmy(p['reopened_at'])} — ${p['reopen_reason'] ?? ''}'
+                        : '—',
+                    minWidth: 200),
+              ],
+            ),
           ],
         );
       },

@@ -6,9 +6,9 @@ status: Draft
 version: 1.0
 owner: Vineet Sharma (Project Lead)
 audience: Administrators, developers, security reviewers, support staff
-last_verified: 2026-11-30
+last_verified: 2026-12-07
 review_cycle: Monthly
-source_commit: ff742397 plus uncommitted working-tree changes
+source_commit: 3cdd5ead plus uncommitted working-tree changes
 sources: backend/app/main.py, backend/app/middleware/owasp.py, backend/app/middleware/rate_store.py, backend/app/middleware/csrf.py, backend/app/middleware/idempotency.py, backend/app/middleware/file_safety.py, backend/app/middleware/log_redaction.py, backend/app/middleware/record_refs.py, backend/app/middleware/error_handler.py, backend/app/core/safe_errors.py, backend/app/core/db_errors.py, backend/app/core/optimistic_lock.py, backend/app/core/import_limits.py, backend/app/core/file_headers.py, backend/app/core/config.py, frontend/src/lib/api.ts, frontend/src/lib/idempotency.ts
 ---
 
@@ -30,70 +30,70 @@ Starlette runs the middleware added last first. The order below is from the oute
 
 | Position | Middleware | Registered at | Purpose |
 |---|---|---|---|
-| 1 (outermost) | `GZipMiddleware`, minimum size 2048 bytes | `backend/app/main.py:601`, `backend/app/main.py:602` | Compresses large replies. Added last so every other layer sees the plain body |
-| 2 | `OWASPMiddleware` | `backend/app/main.py:596` | Request filter, rate limit, ban, security headers (section 3 to 8) |
-| 3 | `AuditContextMiddleware` | `backend/app/main.py:592` | Request-scoped IP, user agent and user for the audit trail ([audit-trail.md](audit-trail.md)) |
-| 4 | `LoggingMiddleware` | `backend/app/main.py:588` | Logs method and path at the start and the status at the end of each request, with `request.client.host` as `ip` (`backend/app/middleware/error_handler.py:144`, `backend/app/middleware/error_handler.py:145`, `backend/app/middleware/error_handler.py:152`) |
-| 5 | `TrustedHostMiddleware` | `backend/app/main.py:582` | Accepts only hosts listed in `ALLOWED_HOSTS` (`backend/app/main.py:584`) |
-| 6 | `CORSMiddleware` | `backend/app/main.py:572` | Cross-origin policy (section 9) |
-| 7 | `CSRFOriginMiddleware` | `backend/app/main.py:568`, `backend/app/main.py:569` | Origin check for cookie-authenticated writes (section 10) |
-| 8 | `IdempotencyMiddleware` | `backend/app/main.py:564`, `backend/app/main.py:565` | Replays a retried save (section 11) |
-| 9 | `OptimisticLockMiddleware` | `backend/app/main.py:559`, `backend/app/main.py:560` | Carries the `X-Lock-Version` target to the save (section 12) |
-| 10 (innermost) | `RecordRefMiddleware` | `backend/app/main.py:555`, `backend/app/main.py:556` | Adds signed record references to JSON replies (section 13) |
+| 1 (outermost) | `GZipMiddleware`, minimum size 2048 bytes | `backend/app/main.py:611` | Compresses large replies. Added last so every other layer sees the plain body |
+| 2 | `OWASPMiddleware` | `backend/app/main.py:605` | Request filter, rate limit, ban, security headers (section 3 to 8) |
+| 3 | `AuditContextMiddleware` | `backend/app/main.py:601` | Request-scoped IP, user agent and user for the audit trail ([audit-trail.md](audit-trail.md)) |
+| 4 | `LoggingMiddleware` | `backend/app/main.py:597` | Logs method and path at the start and the status at the end of each request, with `request.client.host` as `ip` (`backend/app/middleware/error_handler.py:144`, `backend/app/middleware/error_handler.py:145`, `backend/app/middleware/error_handler.py:152`) |
+| 5 | `TrustedHostMiddleware` | `backend/app/main.py:591` | Accepts only hosts listed in `ALLOWED_HOSTS` (`backend/app/main.py:593`) |
+| 6 | `CORSMiddleware` | `backend/app/main.py:581` | Cross-origin policy (section 9) |
+| 7 | `CSRFOriginMiddleware` | `backend/app/main.py:578` | Origin check for cookie-authenticated writes (section 10) |
+| 8 | `IdempotencyMiddleware` | `backend/app/main.py:574` | Replays a retried save (section 11) |
+| 9 | `OptimisticLockMiddleware` | `backend/app/main.py:569` | Carries the `X-Lock-Version` target to the save (section 12) |
+| 10 (innermost) | `RecordRefMiddleware` | `backend/app/main.py:565` | Adds signed record references to JSON replies (section 13) |
 
-After the stack are the exception handlers (`setup_error_handlers`, `setup_lock_handlers`) at `backend/app/main.py:605` and `backend/app/main.py:606`, and the static mount at `backend/app/main.py:611`.
+After the stack are the exception handlers (`setup_error_handlers`, `setup_lock_handlers`) at `backend/app/main.py:614`, and the static mount at `backend/app/main.py:620`.
 
-The interactive API documentation (`/docs`, `/redoc`, `/openapi.json`) is switched off when the `environment` setting equals `production`, and served otherwise (`backend/app/main.py:546`, `backend/app/main.py:547`, `backend/app/main.py:548`). The default of `environment` in code is `development` (`backend/app/core/config.py:32`).
+The interactive API documentation (`/docs`, `/redoc`, `/openapi.json`) is switched off when the `environment` setting equals `production`, and served otherwise (`backend/app/main.py:554`, `backend/app/main.py:555`, `backend/app/main.py:556`). The default of `environment` in code is `development` (`backend/app/core/config.py:32`).
 
 ## 3. The OWASP request filter
 
-`OWASPMiddleware` answers some requests itself and lets the others through. The checks run in the sequence below. The first check that fires ends the request. Every response of this middleware, including the ones it answers itself, receives the security headers of section 6 (`backend/app/middleware/owasp.py:428`, `backend/app/middleware/owasp.py:431`, `backend/app/middleware/owasp.py:433`).
+`OWASPMiddleware` answers some requests itself and lets the others through. The checks run in the sequence below. The first check that fires ends the request. Every response of this middleware, including the ones it answers itself, receives the security headers of section 6 (`backend/app/middleware/owasp.py:437`, `backend/app/middleware/owasp.py:440`, `backend/app/middleware/owasp.py:442`).
 
 ### 3.1 Check sequence
 
 | Step | Check | Applies to | Result | Source |
 |---|---|---|---|---|
-| 0 | CORS preflight bypass: `OPTIONS` requests go straight on | All `OPTIONS` | Passed to the next layer, and no security headers are added to the reply | `backend/app/middleware/owasp.py:446`, `backend/app/middleware/owasp.py:447`, `backend/app/middleware/owasp.py:431` |
-| 1 | IP ban | Not a company user, path not a sign-in path, IP banned | 429 | `backend/app/middleware/owasp.py:455` |
-| 2 | Account pause (record-ID guessing) | `/api/` paths of a signed-in account that is paused | 429 | `backend/app/middleware/owasp.py:468`, `backend/app/middleware/owasp.py:469` |
-| 3 | Authentication pre-check | `/api/` paths that are not public | 401 when neither a Bearer header nor a `session_token` cookie is present | `backend/app/middleware/owasp.py:484`, `backend/app/middleware/owasp.py:494`, `backend/app/middleware/owasp.py:505` |
-| 4 | HTTP method allowlist | All | 405 | `backend/app/middleware/owasp.py:508`, `backend/app/middleware/owasp.py:511` |
-| 5 | Bulk delete block | `DELETE` | 400 or 405 | `backend/app/middleware/owasp.py:514` to `backend/app/middleware/owasp.py:532` |
-| 6 | Injection patterns in URL and query | All | 400 | `backend/app/middleware/owasp.py:537` to `backend/app/middleware/owasp.py:546` |
-| 7 | Injection patterns in four headers | All | 400 | `backend/app/middleware/owasp.py:549` to `backend/app/middleware/owasp.py:554` |
-| 8 | NaN or Infinity in a JSON body | `POST`, `PUT`, `PATCH` on `/api/` that are not form posts | 422 | `backend/app/middleware/owasp.py:563` to `backend/app/middleware/owasp.py:582` |
-| 9 | SQL patterns in a JSON body | `POST`, `PATCH`, `DELETE` on `/api/` with `application/json` | 400 | `backend/app/middleware/owasp.py:585` to `backend/app/middleware/owasp.py:602` |
-| 10 | SSRF patterns in query values and two headers | All | 400 | `backend/app/middleware/owasp.py:605` to `backend/app/middleware/owasp.py:616` |
-| 11 | Body size | Any request with `Content-Length` | 413, or 400 when `Content-Length` is not a number | `backend/app/middleware/owasp.py:619` to `backend/app/middleware/owasp.py:629` |
-| 12 | Content-Type allowlist | `POST`, `PATCH`, `PUT` with a non-zero `Content-Length` | 415 | `backend/app/middleware/owasp.py:632` to `backend/app/middleware/owasp.py:639` |
-| 13 | Rate limit | Not a company user | 429 | `backend/app/middleware/owasp.py:642` to `backend/app/middleware/owasp.py:658` |
-| 14 | Route runs; after the reply the filter counts record denials, path scans, logs errors and slow requests, and sets `X-Request-ID` | All | Reply unchanged | `backend/app/middleware/owasp.py:661` to `backend/app/middleware/owasp.py:700` |
+| 0 | CORS preflight bypass: `OPTIONS` requests go straight on | All `OPTIONS` | Passed to the next layer, and no security headers are added to the reply | `backend/app/middleware/owasp.py:455`, `backend/app/middleware/owasp.py:456`, `backend/app/middleware/owasp.py:440` |
+| 1 | IP ban | Not a company user, path not a sign-in path, IP banned | 429 | `backend/app/middleware/owasp.py:464` |
+| 2 | Account pause (record-ID guessing) | `/api/` paths of a signed-in account that is paused | 429 | `backend/app/middleware/owasp.py:477`, `backend/app/middleware/owasp.py:478` |
+| 3 | Authentication pre-check | `/api/` paths that are not public | 401 when neither a Bearer header nor a `session_token` cookie is present | `backend/app/middleware/owasp.py:493`, `backend/app/middleware/owasp.py:503`, `backend/app/middleware/owasp.py:514` |
+| 4 | HTTP method allowlist | All | 405 | `backend/app/middleware/owasp.py:517`, `backend/app/middleware/owasp.py:520` |
+| 5 | Bulk delete block | `DELETE` | 400 or 405 | `backend/app/middleware/owasp.py:523` to `backend/app/middleware/owasp.py:541` |
+| 6 | Injection patterns in URL and query | All | 400 | `backend/app/middleware/owasp.py:546` to `backend/app/middleware/owasp.py:555` |
+| 7 | Injection patterns in four headers | All | 400 | `backend/app/middleware/owasp.py:558` to `backend/app/middleware/owasp.py:563` |
+| 8 | NaN or Infinity in a JSON body | `POST`, `PUT`, `PATCH` on `/api/` that are not form posts | 422 | `backend/app/middleware/owasp.py:572` to `backend/app/middleware/owasp.py:591` |
+| 9 | SQL patterns in a JSON body | `POST`, `PATCH`, `DELETE` on `/api/` with `application/json` | 400 | `backend/app/middleware/owasp.py:594` to `backend/app/middleware/owasp.py:611` |
+| 10 | SSRF patterns in query values and two headers | All | 400 | `backend/app/middleware/owasp.py:614` to `backend/app/middleware/owasp.py:625` |
+| 11 | Body size | Any request with `Content-Length`. The limit is 2 MB for a path under `/iclock/` (biometric machines), otherwise 10 GB for a multipart body and 512 KB for anything else | 413, or 400 when `Content-Length` is not a number | `backend/app/middleware/owasp.py:628` to `backend/app/middleware/owasp.py:641` |
+| 12 | Content-Type allowlist | `POST`, `PATCH`, `PUT` with a non-zero `Content-Length`, except under `/iclock/` | 415 | `backend/app/middleware/owasp.py:644` to `backend/app/middleware/owasp.py:655` |
+| 13 | Rate limit | Not a company user | 429 | `backend/app/middleware/owasp.py:658` to `backend/app/middleware/owasp.py:674` |
+| 14 | Route runs; after the reply the filter counts record denials, path scans, logs errors and slow requests, and sets `X-Request-ID` | All | Reply unchanged | `backend/app/middleware/owasp.py:677` to `backend/app/middleware/owasp.py:716` |
 
-Steps 6, 7, 9 and 10 return the same body, `{"detail": "Bad request."}`, so a caller is not told which pattern matched. Each also records a violation (section 4.4) and writes a warning to the server log without the signed-link token (`backend/app/middleware/owasp.py:544`, `backend/app/middleware/owasp.py:546`).
+Steps 6, 7, 9 and 10 return the same body, `{"detail": "Bad request."}`, so a caller is not told which pattern matched. Each also records a violation (section 4.4) and writes a warning to the server log without the signed-link token (`backend/app/middleware/owasp.py:553`, `backend/app/middleware/owasp.py:555`).
 
 ### 3.2 Messages and status codes
 
 | Situation | Status | Exact body or header | Source |
 |---|---|---|---|
-| Banned IP | 429, header `Retry-After: 600` | "Requests from your network are paused for up to 10 minutes after repeated blocked requests. Signing in again with Microsoft works right away and lifts this for you; if it keeps happening, ask the portal admin to check the security log." (the number is `BAN_DURATION_SECONDS // 60`) | `backend/app/middleware/owasp.py:457` to `backend/app/middleware/owasp.py:464` |
-| Account paused | 429, header `Retry-After: 600` | "Your access is paused for 10 minutes: this account opened 25 different records it has no access to (or that don't exist) within 5 minutes, which looks like record IDs being guessed. If you were following broken or old links, wait and try again; if it keeps happening, ask an admin to check your role's access in Organization › Role & Permissions." (numbers come from the constants of section 4.3) | `backend/app/middleware/owasp.py:471` to `backend/app/middleware/owasp.py:480` |
-| No token on a protected API path | 401 | "Not authenticated. Missing or invalid token." | `backend/app/middleware/owasp.py:505` |
-| Method not in the allowlist | 405 | "Method not allowed." | `backend/app/middleware/owasp.py:511` |
-| `DELETE` query looks like an ID list | 400 | "Bulk delete is not allowed. Delete one record at a time." | `backend/app/middleware/owasp.py:524` |
-| `DELETE` on a collection path | 405 | "Bulk delete is not allowed." | `backend/app/middleware/owasp.py:532` |
-| Injection, SQL or SSRF pattern | 400 | "Bad request." | `backend/app/middleware/owasp.py:546`, `backend/app/middleware/owasp.py:554`, `backend/app/middleware/owasp.py:600`, `backend/app/middleware/owasp.py:609`, `backend/app/middleware/owasp.py:616` |
-| NaN or Infinity in a JSON body | 422 | "A number in this request is NaN or Infinity, which is not a valid quantity or amount. Send a normal finite number (for example 12.5)." | `backend/app/middleware/owasp.py:578` to `backend/app/middleware/owasp.py:580` |
-| `Content-Length` not a number | 400 | "Bad request." | `backend/app/middleware/owasp.py:624` |
-| Body over the limit | 413 | "Request body too large." | `backend/app/middleware/owasp.py:629` |
-| No Content-Type on a write with a body | 415 | "Content-Type header required." | `backend/app/middleware/owasp.py:636` |
-| Content-Type not allowed | 415 | "Content-Type '<type>' not allowed." | `backend/app/middleware/owasp.py:639` |
-| Rate limit | 429, header `Retry-After` equal to the bucket window | "Too many requests from your network without a sign-in (limit N per W seconds). Wait W seconds and try again, or sign in with Microsoft first." | `backend/app/middleware/owasp.py:650` to `backend/app/middleware/owasp.py:657` |
+| Banned IP | 429, header `Retry-After: 600` | "Requests from your network are paused for up to 10 minutes after repeated blocked requests. Signing in again with Microsoft works right away and lifts this for you; if it keeps happening, ask the portal admin to check the security log." (the number is `BAN_DURATION_SECONDS // 60`) | `backend/app/middleware/owasp.py:466` to `backend/app/middleware/owasp.py:473` |
+| Account paused | 429, header `Retry-After: 600` | "Your access is paused for 10 minutes: this account opened 25 different records it has no access to (or that don't exist) within 5 minutes, which looks like record IDs being guessed. If you were following broken or old links, wait and try again; if it keeps happening, ask an admin to check your role's access in Organization › Role & Permissions." (numbers come from the constants of section 4.3) | `backend/app/middleware/owasp.py:480` to `backend/app/middleware/owasp.py:489` |
+| No token on a protected API path | 401 | "Not authenticated. Missing or invalid token." | `backend/app/middleware/owasp.py:514` |
+| Method not in the allowlist | 405 | "Method not allowed." | `backend/app/middleware/owasp.py:520` |
+| `DELETE` query looks like an ID list | 400 | "Bulk delete is not allowed. Delete one record at a time." | `backend/app/middleware/owasp.py:533` |
+| `DELETE` on a collection path | 405 | "Bulk delete is not allowed." | `backend/app/middleware/owasp.py:541` |
+| Injection, SQL or SSRF pattern | 400 | "Bad request." | `backend/app/middleware/owasp.py:555`, `backend/app/middleware/owasp.py:563`, `backend/app/middleware/owasp.py:609`, `backend/app/middleware/owasp.py:618`, `backend/app/middleware/owasp.py:625` |
+| NaN or Infinity in a JSON body | 422 | "A number in this request is NaN or Infinity, which is not a valid quantity or amount. Send a normal finite number (for example 12.5)." | `backend/app/middleware/owasp.py:587` to `backend/app/middleware/owasp.py:589` |
+| `Content-Length` not a number | 400 | "Bad request." | `backend/app/middleware/owasp.py:633` |
+| Body over the limit | 413 | "Request body too large." | `backend/app/middleware/owasp.py:641` |
+| No Content-Type on a write with a body | 415 | "Content-Type header required." | `backend/app/middleware/owasp.py:652` |
+| Content-Type not allowed | 415 | "Content-Type '<type>' not allowed." | `backend/app/middleware/owasp.py:655` |
+| Rate limit | 429, header `Retry-After` equal to the bucket window | "Too many requests from your network without a sign-in (limit N per W seconds). Wait W seconds and try again, or sign in with Microsoft first." | `backend/app/middleware/owasp.py:666` to `backend/app/middleware/owasp.py:673` |
 
 ### 3.3 Public paths and the authentication pre-check
 
-The pre-check at step 3 only tests that a Bearer header or a `session_token` cookie is present. It does not validate the token; the route's own dependency does that and answers 401 (`backend/app/middleware/owasp.py:491` to `backend/app/middleware/owasp.py:494`). Its purpose is to reject anonymous calls early and cheaply.
+The pre-check at step 3 only tests that a Bearer header or a `session_token` cookie is present. It does not validate the token; the route's own dependency does that and answers 401 (`backend/app/middleware/owasp.py:500` to `backend/app/middleware/owasp.py:503`). Its purpose is to reject anonymous calls early and cheaply.
 
-These `/api/` paths skip the pre-check (`backend/app/middleware/owasp.py:163` to `backend/app/middleware/owasp.py:189`):
+These `/api/` paths skip the pre-check (`backend/app/middleware/owasp.py:170` to `backend/app/middleware/owasp.py:196`):
 
 | Path | Reason in the code |
 |---|---|
@@ -108,75 +108,78 @@ These `/api/` paths skip the pre-check (`backend/app/middleware/owasp.py:163` to
 
 These are signature filters, not a complete defence. Parameterised queries and output encoding in the application remain the primary protection.
 
-- URL and query pattern list. The full URL is percent-decoded before matching. The list covers path traversal (`../` and encoded forms), `<script`, `javascript:`, `vbscript:`, `data:text/html`, inline event-handler attributes, SQL phrases such as `union select`, `drop table`, `insert into`, `delete from`, `update ... set`, `information_schema`, `pg_sleep`, shell separators followed by `rm`, `curl`, `bash` and similar, template markers (`{{ }}`, `${ }`, `<%= %>`), NoSQL operator names (`$where`, `$gt` and others), time-delay functions, hexadecimal literals of four or more digits, `char(`, `load_file(`, `into outfile` and `into dumpfile` (`backend/app/middleware/owasp.py:114` to `backend/app/middleware/owasp.py:132`).
-- For the approval-email path the `t=` token value is removed from the scanned text first, because a random base64 token can match a pattern such as a hexadecimal literal (`backend/app/middleware/owasp.py:538` to `backend/app/middleware/owasp.py:541`).
-- Four request headers are scanned with the same pattern list: `User-Agent`, `Referer`, `X-Forwarded-Host`, `X-Original-URL` (`backend/app/middleware/owasp.py:549`).
-- JSON body SQL list: `union select`, `drop table/database/schema`, `insert into`, `delete from`, `truncate table`, `alter table`, `create table/user/database`, `exec(`, `xp_cmdshell`, `sp_executesql`, `information_schema`, `pg_sleep`, `pg_tables`, `sys.tables`, `load_file(`, `into outfile/dumpfile` and time-delay functions (`backend/app/middleware/owasp.py:135` to `backend/app/middleware/owasp.py:144`). The body is read only when `Content-Length` is greater than 0 and not more than 64 KB (`backend/app/middleware/owasp.py:593`). The match is on the whole body text, so a legitimate text that contains one of these phrases (for example a remark that includes "delete from x") is refused with "Bad request.".
-- SSRF check: a query-parameter value that starts with `http://` or `https://` and whose host is in a private range is refused. The ranges are the private, loopback, link-local and shared-address ranges listed in `PRIVATE_RANGES`; the host names refused are the local host name, the cloud metadata host name, and names ending `.local` or `.internal` (`backend/app/middleware/owasp.py:149` to `backend/app/middleware/owasp.py:158`, `backend/app/middleware/owasp.py:348` to `backend/app/middleware/owasp.py:368`). The same test is applied to the `X-Forwarded-For` and `X-Real-IP` headers (`backend/app/middleware/owasp.py:611`).
+- URL and query pattern list. The full URL is percent-decoded before matching. The list covers path traversal (`../` and encoded forms), `<script`, `javascript:`, `vbscript:`, `data:text/html`, inline event-handler attributes, SQL phrases such as `union select`, `drop table`, `insert into`, `delete from`, `update ... set`, `information_schema`, `pg_sleep`, shell separators followed by `rm`, `curl`, `bash` and similar, template markers (`{{ }}`, `${ }`, `<%= %>`), NoSQL operator names (`$where`, `$gt` and others), time-delay functions, hexadecimal literals of four or more digits, `char(`, `load_file(`, `into outfile` and `into dumpfile` (`backend/app/middleware/owasp.py:121` to `backend/app/middleware/owasp.py:139`).
+- For the approval-email path the `t=` token value is removed from the scanned text first, because a random base64 token can match a pattern such as a hexadecimal literal (`backend/app/middleware/owasp.py:547` to `backend/app/middleware/owasp.py:550`).
+- Four request headers are scanned with the same pattern list: `User-Agent`, `Referer`, `X-Forwarded-Host`, `X-Original-URL` (`backend/app/middleware/owasp.py:558`).
+- JSON body SQL list: `union select`, `drop table/database/schema`, `insert into`, `delete from`, `truncate table`, `alter table`, `create table/user/database`, `exec(`, `xp_cmdshell`, `sp_executesql`, `information_schema`, `pg_sleep`, `pg_tables`, `sys.tables`, `load_file(`, `into outfile/dumpfile` and time-delay functions (`backend/app/middleware/owasp.py:142` to `backend/app/middleware/owasp.py:151`). The body is read only when `Content-Length` is greater than 0 and not more than 64 KB (`backend/app/middleware/owasp.py:602`). The match is on the whole body text, so a legitimate text that contains one of these phrases (for example a remark that includes "delete from x") is refused with "Bad request.".
+- SSRF check: a query-parameter value that starts with `http://` or `https://` and whose host is in a private range is refused. The ranges are the private, loopback, link-local and shared-address ranges listed in `PRIVATE_RANGES`; the host names refused are the local host name, the cloud metadata host name, and names ending `.local` or `.internal` (`backend/app/middleware/owasp.py:156` to `backend/app/middleware/owasp.py:165`, `backend/app/middleware/owasp.py:357` to `backend/app/middleware/owasp.py:377`). The same test is applied to the `X-Forwarded-For` and `X-Real-IP` headers (`backend/app/middleware/owasp.py:620`).
 
 ### 3.5 Bulk delete protection
 
-A `DELETE` whose query string contains `ids=`, `id_list=`, `delete_ids=` or a bracketed list of two numbers is refused (`backend/app/middleware/owasp.py:66`, `backend/app/middleware/owasp.py:516`). A `DELETE` whose path ends with one of `projects`, `service-requests`, `organizations`, `inquiries`, `tenders`, `users`, `activities` is refused, because without an identifier it would address the whole collection (`backend/app/middleware/owasp.py:201` to `backend/app/middleware/owasp.py:204`, `backend/app/middleware/owasp.py:526`). Both refusals record a violation.
+A `DELETE` whose query string contains `ids=`, `id_list=`, `delete_ids=` or a bracketed list of two numbers is refused (`backend/app/middleware/owasp.py:70`, `backend/app/middleware/owasp.py:525`). A `DELETE` whose path ends with one of `projects`, `service-requests`, `organizations`, `inquiries`, `tenders`, `users`, `activities` is refused, because without an identifier it would address the whole collection (`backend/app/middleware/owasp.py:208` to `backend/app/middleware/owasp.py:211`, `backend/app/middleware/owasp.py:535`). Both refusals record a violation.
 
 ### 3.6 Non-finite numbers
 
-Python's JSON parser accepts `NaN` and `Infinity`, and a comparison such as `NaN <= 0` is false, so such a quantity would pass every "must be greater than zero" rule. The filter therefore parses every non-form `POST`, `PUT` or `PATCH` body of up to 512 KB when the raw text contains `NaN`, `Infinity` or an exponent of three or more digits, and refuses real non-finite tokens. A word `NaN` inside a string is accepted. Invalid JSON is left to the route's own parser (`backend/app/middleware/owasp.py:87` to `backend/app/middleware/owasp.py:103`, `backend/app/middleware/owasp.py:563` to `backend/app/middleware/owasp.py:582`).
+Python's JSON parser accepts `NaN` and `Infinity`, and a comparison such as `NaN <= 0` is false, so such a quantity would pass every "must be greater than zero" rule. The filter therefore parses every non-form `POST`, `PUT` or `PATCH` body of up to 512 KB when the raw text contains `NaN`, `Infinity` or an exponent of three or more digits, and refuses real non-finite tokens. A word `NaN` inside a string is accepted. Invalid JSON is left to the route's own parser (`backend/app/middleware/owasp.py:94` to `backend/app/middleware/owasp.py:110`, `backend/app/middleware/owasp.py:572` to `backend/app/middleware/owasp.py:591`).
 
 ### 3.7 Body size and Content-Type
 
 | Rule | Value | Source |
 |---|---|---|
-| Maximum JSON (non-multipart) body | 512 KB (`MAX_JSON_BYTES`) | `backend/app/middleware/owasp.py:84` |
-| Maximum multipart body | 10 GB (`MAX_BODY_BYTES`) | `backend/app/middleware/owasp.py:83`, `backend/app/middleware/owasp.py:626` |
-| Allowed Content-Type for `POST`, `PATCH`, `PUT` with a body | `application/json`, `multipart/form-data`, `application/x-www-form-urlencoded`, `text/plain` | `backend/app/middleware/owasp.py:192` to `backend/app/middleware/owasp.py:197` |
-| Allowed HTTP methods | `GET`, `POST`, `PATCH`, `DELETE`, `PUT`, `OPTIONS`, `HEAD` | `backend/app/middleware/owasp.py:106` |
-| Slow request threshold, logged only | 5000 ms | `backend/app/middleware/owasp.py:109`, `backend/app/middleware/owasp.py:694` |
+| Maximum JSON (non-multipart) body | 512 KB (`MAX_JSON_BYTES`) | `backend/app/middleware/owasp.py:88` |
+| Maximum body under `/iclock/` (biometric machine requests; a first upload can hold every punch stored in the machine) | 2 MB (`MAX_DEVICE_BYTES`), the same cap the route applies to one batch | `backend/app/middleware/owasp.py:91`, `:635` |
+| Maximum multipart body | 10 GB (`MAX_BODY_BYTES`) | `backend/app/middleware/owasp.py:87`, `backend/app/middleware/owasp.py:638` |
+| Allowed Content-Type for `POST`, `PATCH`, `PUT` with a body | `application/json`, `multipart/form-data`, `application/x-www-form-urlencoded`, `text/plain` | `backend/app/middleware/owasp.py:199` to `backend/app/middleware/owasp.py:204` |
+| Content-Type check under `/iclock/` | Skipped, so a machine's command reply (`application/octet-stream`) is not refused with 415 | `backend/app/middleware/owasp.py:645` to `:648` |
+| Allowed HTTP methods | `GET`, `POST`, `PATCH`, `DELETE`, `PUT`, `OPTIONS`, `HEAD` | `backend/app/middleware/owasp.py:113` |
+| Slow request threshold, logged only | 5000 ms | `backend/app/middleware/owasp.py:116`, `backend/app/middleware/owasp.py:710` |
 
-The size and Content-Type checks read the `Content-Length` header. A request that has no `Content-Length` (a chunked body) is not measured by steps 11 and 12 (`backend/app/middleware/owasp.py:619`, `backend/app/middleware/owasp.py:632`). Specific upload routes add their own limits (section 15).
+The size and Content-Type checks read the `Content-Length` header. A request that has no `Content-Length` (a chunked body) is not measured by steps 11 and 12 (`backend/app/middleware/owasp.py:628`, `backend/app/middleware/owasp.py:644`). Specific upload routes add their own limits (section 15).
 
 ## 4. Rate limiting, bans and exemptions
 
 ### 4.1 Buckets
 
-Counters are kept per bucket and per client IP, in a sliding window of 60 seconds (`backend/app/middleware/owasp.py:53` to `backend/app/middleware/owasp.py:63`, `backend/app/middleware/owasp.py:323`).
+Counters are kept per bucket and per client IP, in a sliding window of 60 seconds (`backend/app/middleware/owasp.py:53` to `backend/app/middleware/owasp.py:67`, `backend/app/middleware/owasp.py:332`).
 
 | Bucket | Limit per 60 s | Which requests | Source |
 |---|---|---|---|
-| `sso` | 600 | The sign-in, refresh and session-check paths listed in `SSO_PATHS`, which also holds the `/auth/me` status check | `backend/app/middleware/owasp.py:237` to `backend/app/middleware/owasp.py:246`, `backend/app/middleware/owasp.py:308` |
-| `auth` | 5 | Any other path that contains the text `/auth`, except `/api/v1/auth/me`, `/api/v1/auth/logout`, `/api/v1/auth/callback` | `backend/app/middleware/owasp.py:307`, `backend/app/middleware/owasp.py:310` |
-| `delete` | 10 | `DELETE` | `backend/app/middleware/owasp.py:312` |
-| `write` | 40 | `POST`, `PATCH`, `PUT` | `backend/app/middleware/owasp.py:314` |
-| `default` | 200 | Everything else | `backend/app/middleware/owasp.py:316` |
+| `sso` | 600 | The sign-in, refresh and session-check paths listed in `SSO_PATHS`, which also holds the `/auth/me` status check | `backend/app/middleware/owasp.py:244` to `backend/app/middleware/owasp.py:253`, `backend/app/middleware/owasp.py:315` |
+| `auth` | 5 | Any other path that contains the text `/auth`, except `/api/v1/auth/me`, `/api/v1/auth/logout`, `/api/v1/auth/callback` | `backend/app/middleware/owasp.py:314`, `backend/app/middleware/owasp.py:319` |
+| `delete` | 10 | `DELETE` | `backend/app/middleware/owasp.py:321` |
+| `write` | 40 | `POST`, `PATCH`, `PUT` | `backend/app/middleware/owasp.py:323` |
+| `device` | 600 | Any path under `/iclock/` (biometric machines: two to five machines share the office address, and after a network outage each re-sends its stored punches every few seconds, which the `write` limit would cut off) | `backend/app/middleware/owasp.py:65`, `:317` |
+| `default` | 200 | Everything else | `backend/app/middleware/owasp.py:325` |
 
 ### 4.2 Who is exempt
 
 | Exemption | Effect | Source |
 |---|---|---|
-| Company user: the request carries a portal token signed by this server, with a session id (`sid`), no purpose claim, that expired not more than 3600 seconds ago, and whose email ends with the company domain | No rate limit, no violation count, no IP ban check, no 404 scan count | `backend/app/middleware/owasp.py:256` to `backend/app/middleware/owasp.py:293` |
-| Sign-in paths (`SSO_PATHS`) | Never blocked by an IP ban; only the flood guard of 600 per 60 seconds applies | `backend/app/middleware/owasp.py:455`, `backend/app/middleware/owasp.py:235` to `backend/app/middleware/owasp.py:246` |
-| Local development: `TRUSTED_LOCAL_DEV` true and the client address is a loopback address (`_LOCAL_DEV_EXEMPT_IPS`) | No rate limit, no violation, no ban, no scan count | `backend/app/middleware/owasp.py:341` to `backend/app/middleware/owasp.py:345` |
+| Company user: the request carries a portal token signed by this server, with a session id (`sid`), no purpose claim, that expired not more than 3600 seconds ago, and whose email ends with the company domain | No rate limit, no violation count, no IP ban check, no 404 scan count | `backend/app/middleware/owasp.py:263` to `backend/app/middleware/owasp.py:300` |
+| Sign-in paths (`SSO_PATHS`) | Never blocked by an IP ban; only the flood guard of 600 per 60 seconds applies | `backend/app/middleware/owasp.py:464`, `backend/app/middleware/owasp.py:242` to `backend/app/middleware/owasp.py:253` |
+| Local development: `TRUSTED_LOCAL_DEV` true and the client address is a loopback address (`_LOCAL_DEV_EXEMPT_IPS`) | No rate limit, no violation, no ban, no scan count | `backend/app/middleware/owasp.py:350` to `backend/app/middleware/owasp.py:354` |
 
-The company domain is read from `DOMAIN_EMAIL`; when that variable is empty the filter uses the company domain default written in `_company_domain` (`backend/app/middleware/owasp.py:249` to `backend/app/middleware/owasp.py:250`). The whole office shares one public address, which is why a per-IP limit is not applied to recognised staff (`backend/app/middleware/owasp.py:283` to `backend/app/middleware/owasp.py:288`). The exemption identifies the sender from a token whose signature is checked with the server's key, not from a claimed header (`backend/app/middleware/owasp.py:259` to `backend/app/middleware/owasp.py:269`). `TRUSTED_LOCAL_DEV` is false by default and the code comment says it must never be set in production (`backend/app/core/config.py:50` to `backend/app/core/config.py:57`).
+The company domain is read from `DOMAIN_EMAIL`; when that variable is empty the filter uses the company domain default written in `_company_domain` (`backend/app/middleware/owasp.py:256` to `backend/app/middleware/owasp.py:257`). The whole office shares one public address, which is why a per-IP limit is not applied to recognised staff (`backend/app/middleware/owasp.py:290` to `backend/app/middleware/owasp.py:295`). The exemption identifies the sender from a token whose signature is checked with the server's key, not from a claimed header (`backend/app/middleware/owasp.py:266` to `backend/app/middleware/owasp.py:276`). `TRUSTED_LOCAL_DEV` is false by default and the code comment says it must never be set in production (`backend/app/core/config.py:50` to `backend/app/core/config.py:57`).
 
 ### 4.3 Client address and trusted proxies
 
-The client IP is the direct peer address, unless that peer is listed in `TRUSTED_PROXIES`. For a listed peer the filter reads `X-Forwarded-For` from the right, skips entries that are themselves trusted proxies, and uses the first remaining entry. An entry that is not a valid IP ends the walk and the direct address is used. `TRUSTED_PROXIES` is empty by default, so `X-Forwarded-For` is ignored unless it is configured (`backend/app/middleware/owasp.py:211` to `backend/app/middleware/owasp.py:232`, `backend/app/core/config.py:44` to `backend/app/core/config.py:48`, `backend/app/core/config.py:111` to `backend/app/core/config.py:112`).
+The client IP is the direct peer address, unless that peer is listed in `TRUSTED_PROXIES`. For a listed peer the filter reads `X-Forwarded-For` from the right, skips entries that are themselves trusted proxies, and uses the first remaining entry. An entry that is not a valid IP ends the walk and the direct address is used. `TRUSTED_PROXIES` is empty by default, so `X-Forwarded-For` is ignored unless it is configured (`backend/app/middleware/owasp.py:218` to `backend/app/middleware/owasp.py:239`, `backend/app/core/config.py:44` to `backend/app/core/config.py:48`, `backend/app/core/config.py:111` to `backend/app/core/config.py:112`).
 
 ### 4.4 Violations, bans and detection constants
 
 | Constant | Value | Meaning | Source |
 |---|---|---|---|
-| `BAN_THRESHOLD` | 10 | Violations inside the ban window that cause a ban | `backend/app/middleware/owasp.py:69` |
-| `BAN_DURATION_SECONDS` | 600 | Ban length and also the window in which violations are counted | `backend/app/middleware/owasp.py:70`, `backend/app/middleware/rate_store.py:47` |
-| `OBJECT_DENIAL_LIMIT` | 25 | Different records answered 403 or 404 within the window that pause one account | `backend/app/middleware/owasp.py:77` |
-| `OBJECT_DENIAL_WINDOW` | 300 s | Window for that count | `backend/app/middleware/owasp.py:78` |
-| `OBJECT_PAUSE_SECONDS` | 600 | Length of the account pause | `backend/app/middleware/owasp.py:79` |
-| Path scan limit | 30 | Answers of 404 within 60 s on `/api/` for the same IP; from the 30th on, each further 404 records one violation | `backend/app/middleware/owasp.py:375`, `backend/app/middleware/owasp.py:681` to `backend/app/middleware/owasp.py:684` |
-| `EXEMPT_TOKEN_MAX_AGE_SECONDS` | 3600 | How long a lapsed portal token still identifies a company user | `backend/app/middleware/owasp.py:256` |
+| `BAN_THRESHOLD` | 10 | Violations inside the ban window that cause a ban | `backend/app/middleware/owasp.py:73` |
+| `BAN_DURATION_SECONDS` | 600 | Ban length and also the window in which violations are counted | `backend/app/middleware/owasp.py:74`, `backend/app/middleware/rate_store.py:47` |
+| `OBJECT_DENIAL_LIMIT` | 25 | Different records answered 403 or 404 within the window that pause one account | `backend/app/middleware/owasp.py:81` |
+| `OBJECT_DENIAL_WINDOW` | 300 s | Window for that count | `backend/app/middleware/owasp.py:82` |
+| `OBJECT_PAUSE_SECONDS` | 600 | Length of the account pause | `backend/app/middleware/owasp.py:83` |
+| Path scan limit | 30 | Answers of 404 within 60 s on `/api/` for the same IP; from the 30th on, each further 404 records one violation | `backend/app/middleware/owasp.py:384`, `backend/app/middleware/owasp.py:697` to `backend/app/middleware/owasp.py:700` |
+| `EXEMPT_TOKEN_MAX_AGE_SECONDS` | 3600 | How long a lapsed portal token still identifies a company user | `backend/app/middleware/owasp.py:263` |
 
-What counts as a violation: a disallowed method, a blocked bulk delete, an injection, SQL or SSRF match, and a path-scan detection each record one. A rate-limit hit records one, except that hits in the `sso` and `default` buckets are recorded as trusted, which means not counted, because plain reads over the limit and signed-out tabs must not get the shared IP banned (`backend/app/middleware/owasp.py:326` to `backend/app/middleware/owasp.py:332`, `backend/app/middleware/owasp.py:645` to `backend/app/middleware/owasp.py:648`). A missing token (401 from the pre-check) is deliberately not counted (`backend/app/middleware/owasp.py:499` to `backend/app/middleware/owasp.py:505`).
+What counts as a violation: a disallowed method, a blocked bulk delete, an injection, SQL or SSRF match, and a path-scan detection each record one. A rate-limit hit records one, except that hits in the `sso`, `default` and `device` buckets are recorded as trusted, which means not counted, because plain reads over the limit and signed-out tabs must not get the shared IP banned (`backend/app/middleware/owasp.py:335` to `backend/app/middleware/owasp.py:341`, `backend/app/middleware/owasp.py:661` to `backend/app/middleware/owasp.py:664`). A missing token (401 from the pre-check) is deliberately not counted (`backend/app/middleware/owasp.py:508` to `backend/app/middleware/owasp.py:514`).
 
-Record-ID guessing. After the route has answered, a 403 or 404 on a path that contains a numeric segment (`/<digits>` followed by `/` or the end) is counted against the signed-in account, once per distinct record path. At 25 distinct records within 300 seconds the account is paused for 600 seconds (`backend/app/middleware/owasp.py:80`, `backend/app/middleware/owasp.py:666` to `backend/app/middleware/owasp.py:678`). The pause key is built from the `sub` or `email` claim of a recent portal token, never from the shared IP (`backend/app/middleware/owasp.py:296` to `backend/app/middleware/owasp.py:303`). Signed record links (see [data-scope-visibility-and-record-links.md](data-scope-visibility-and-record-links.md)) make page URLs carry references rather than numeric ids, but the API paths that the check watches still contain numeric ids.
+Record-ID guessing. After the route has answered, a 403 or 404 on a path that contains a numeric segment (`/<digits>` followed by `/` or the end) is counted against the signed-in account, once per distinct record path. At 25 distinct records within 300 seconds the account is paused for 600 seconds (`backend/app/middleware/owasp.py:84`, `backend/app/middleware/owasp.py:682` to `backend/app/middleware/owasp.py:694`). The pause key is built from the `sub` or `email` claim of a recent portal token, never from the shared IP (`backend/app/middleware/owasp.py:303` to `backend/app/middleware/owasp.py:310`). Signed record links (see [data-scope-visibility-and-record-links.md](data-scope-visibility-and-record-links.md)) make page URLs carry references rather than numeric ids, but the API paths that the check watches still contain numeric ids.
 
 ### 4.5 The rate store
 
@@ -189,40 +192,40 @@ Record-ID guessing. After the route has answered, a 403 or 404 on a path that co
 
 ## 5. Request identifier and logging
 
-Each request handled past the OPTIONS bypass gets an eight-character identifier (`backend/app/middleware/owasp.py:449`), which is written into the filter's log lines. It is returned as the `X-Request-ID` response header only when the request reaches the route and the reply comes back through the filter (`backend/app/middleware/owasp.py:698`); the filter's own early answers (401, 400, 405, 413, 415, 422 and 429) carry no `X-Request-ID`. Responses with status 400 or above are logged as warnings, and 500 or above as critical (`backend/app/middleware/owasp.py:687` to `backend/app/middleware/owasp.py:692`). Ban events log at critical level (`backend/app/middleware/owasp.py:331`).
+Each request handled past the OPTIONS bypass gets an eight-character identifier (`backend/app/middleware/owasp.py:458`), which is written into the filter's log lines. It is returned as the `X-Request-ID` response header only when the request reaches the route and the reply comes back through the filter (`backend/app/middleware/owasp.py:714`); the filter's own early answers (401, 400, 405, 413, 415, 422 and 429) carry no `X-Request-ID`. Responses with status 400 or above are logged as warnings, and 500 or above as critical (`backend/app/middleware/owasp.py:703` to `backend/app/middleware/owasp.py:708`). Ban events log at critical level (`backend/app/middleware/owasp.py:340`).
 
 ## 6. Response security headers
 
-`_apply_security_headers` sets these headers on every response of the filter except replies to `OPTIONS` (`backend/app/middleware/owasp.py:385` to `backend/app/middleware/owasp.py:425`, `backend/app/middleware/owasp.py:431`).
+`_apply_security_headers` sets these headers on every response of the filter except replies to `OPTIONS` (`backend/app/middleware/owasp.py:394` to `backend/app/middleware/owasp.py:434`, `backend/app/middleware/owasp.py:440`).
 
 | Header | Value | Source |
 |---|---|---|
-| `X-Content-Type-Options` | `nosniff` | `backend/app/middleware/owasp.py:393` |
-| `X-XSS-Protection` | `1; mode=block` | `backend/app/middleware/owasp.py:394` |
-| `Strict-Transport-Security` | `max-age=31536000; includeSubDomains; preload`, sent whatever scheme the backend sees | `backend/app/middleware/owasp.py:382`, `backend/app/middleware/owasp.py:395` |
-| `Referrer-Policy` | `strict-origin-when-cross-origin` | `backend/app/middleware/owasp.py:396` |
-| `Permissions-Policy` | `camera=(), microphone=(), geolocation=(), payment=(), usb=(), bluetooth=(), accelerometer=(), gyroscope=()` | `backend/app/middleware/owasp.py:397` to `backend/app/middleware/owasp.py:400` |
-| `Cross-Origin-Opener-Policy` | `same-origin` | `backend/app/middleware/owasp.py:419` |
-| `Cross-Origin-Resource-Policy` | `cross-origin` | `backend/app/middleware/owasp.py:420` |
-| `Content-Security-Policy` | Depends on the path, see below | `backend/app/middleware/owasp.py:402` to `backend/app/middleware/owasp.py:417` |
-| `Cache-Control`, `Pragma` | `no-store, no-cache, must-revalidate, private` and `no-cache`, on `/api/` replies and on the approval-email page | `backend/app/middleware/owasp.py:404`, `backend/app/middleware/owasp.py:405`, `backend/app/middleware/owasp.py:414`, `backend/app/middleware/owasp.py:415` |
-| Removed | `server`, `x-powered-by`, `x-aspnet-version`, `x-aspnetmvc-version` | `backend/app/middleware/owasp.py:423` to `backend/app/middleware/owasp.py:425` |
+| `X-Content-Type-Options` | `nosniff` | `backend/app/middleware/owasp.py:402` |
+| `X-XSS-Protection` | `1; mode=block` | `backend/app/middleware/owasp.py:403` |
+| `Strict-Transport-Security` | `max-age=31536000; includeSubDomains; preload`, sent whatever scheme the backend sees | `backend/app/middleware/owasp.py:391`, `backend/app/middleware/owasp.py:404` |
+| `Referrer-Policy` | `strict-origin-when-cross-origin` | `backend/app/middleware/owasp.py:405` |
+| `Permissions-Policy` | `camera=(), microphone=(), geolocation=(), payment=(), usb=(), bluetooth=(), accelerometer=(), gyroscope=()` | `backend/app/middleware/owasp.py:406` to `backend/app/middleware/owasp.py:409` |
+| `Cross-Origin-Opener-Policy` | `same-origin` | `backend/app/middleware/owasp.py:428` |
+| `Cross-Origin-Resource-Policy` | `cross-origin` | `backend/app/middleware/owasp.py:429` |
+| `Content-Security-Policy` | Depends on the path, see below | `backend/app/middleware/owasp.py:411` to `backend/app/middleware/owasp.py:426` |
+| `Cache-Control`, `Pragma` | `no-store, no-cache, must-revalidate, private` and `no-cache`, on `/api/` replies and on the approval-email page | `backend/app/middleware/owasp.py:413`, `backend/app/middleware/owasp.py:414`, `backend/app/middleware/owasp.py:423`, `backend/app/middleware/owasp.py:424` |
+| Removed | `server`, `x-powered-by`, `x-aspnet-version`, `x-aspnetmvc-version` | `backend/app/middleware/owasp.py:432` to `backend/app/middleware/owasp.py:434` |
 
 Content-Security-Policy by path:
 
 | Path | Policy | Source |
 |---|---|---|
-| `/api/v1/approvals/email` when the route already set its own policy | The route's policy is kept (inline styles, own form only), with no-store cache headers added | `backend/app/middleware/owasp.py:402` to `backend/app/middleware/owasp.py:405` |
-| Any other `/api/` path, JSON reply | `default-src 'none'` | `backend/app/middleware/owasp.py:413` |
-| Any other `/api/` path, file reply that is not a PDF | `default-src 'none'; sandbox` | `backend/app/middleware/owasp.py:412`, `backend/app/middleware/owasp.py:413` |
-| Any other `/api/` path, PDF reply | `default-src 'none'` (no `sandbox`, because the browser's PDF viewer refuses to run sandboxed) | `backend/app/middleware/owasp.py:411`, `backend/app/middleware/owasp.py:412` |
-| All other paths (documentation, static, root) | `default-src 'self'; frame-ancestors 'none'; object-src 'none'` | `backend/app/middleware/owasp.py:417` |
+| `/api/v1/approvals/email` when the route already set its own policy | The route's policy is kept (inline styles, own form only), with no-store cache headers added | `backend/app/middleware/owasp.py:411` to `backend/app/middleware/owasp.py:414` |
+| Any other `/api/` path, JSON reply | `default-src 'none'` | `backend/app/middleware/owasp.py:422` |
+| Any other `/api/` path, file reply that is not a PDF | `default-src 'none'; sandbox` | `backend/app/middleware/owasp.py:421`, `backend/app/middleware/owasp.py:422` |
+| Any other `/api/` path, PDF reply | `default-src 'none'` (no `sandbox`, because the browser's PDF viewer refuses to run sandboxed) | `backend/app/middleware/owasp.py:420`, `backend/app/middleware/owasp.py:421` |
+| All other paths (documentation, static, root) | `default-src 'self'; frame-ancestors 'none'; object-src 'none'` | `backend/app/middleware/owasp.py:426` |
 
 The headers on the browser-facing pages of the Next.js frontend are set by that application, not by this middleware, and are outside this document.
 
 ## 7. File-response hardening
 
-An uploaded file comes back through download routes. The uploader chooses the file name and the declared type, so neither is trusted. `harden_file_response` runs only in the `/api/` branch of the header step, so not for non-API paths, not for replies to `OPTIONS`, and not for the approval-email page when the route sets its own policy (`backend/app/middleware/owasp.py:402` to `backend/app/middleware/owasp.py:409`). It fixes the type from the file extension (`backend/app/middleware/file_safety.py:1` to `backend/app/middleware/file_safety.py:18`, `backend/app/middleware/file_safety.py:97` to `backend/app/middleware/file_safety.py:129`).
+An uploaded file comes back through download routes. The uploader chooses the file name and the declared type, so neither is trusted. `harden_file_response` runs only in the `/api/` branch of the header step, so not for non-API paths, not for replies to `OPTIONS`, and not for the approval-email page when the route sets its own policy (`backend/app/middleware/owasp.py:411` to `backend/app/middleware/owasp.py:418`). It fixes the type from the file extension (`backend/app/middleware/file_safety.py:1` to `backend/app/middleware/file_safety.py:18`, `backend/app/middleware/file_safety.py:97` to `backend/app/middleware/file_safety.py:129`).
 
 | Case | Treatment | Source |
 |---|---|---|
@@ -242,20 +245,20 @@ Routes that build their own response use `file_headers` from `backend/app/core/f
 
 Signed links carry their proof in the query string: `token` (share links), `t` (approval email links) and `code` (the Microsoft one-time sign-in code). The access log and the filter's own warnings print URLs, so a reader of the logs could otherwise open a live link. `redact_urls` replaces the value of `access_token`, `id_token`, `token`, `code` and `t` in a query string with `REDACTED`. `RedactSecretsFilter` applies it to the message and to every string argument of a log record and is attached to the `uvicorn.access` logger once (`backend/app/middleware/log_redaction.py:1` to `backend/app/middleware/log_redaction.py:48`). It is installed when `owasp.py` is imported, and again, harmlessly, by the approval-mail route (`backend/app/middleware/owasp.py:39`, `backend/app/middleware/log_redaction.py:10` to `backend/app/middleware/log_redaction.py:13`).
 
-The filter is attached only to `uvicorn.access` (`backend/app/middleware/log_redaction.py:23`). The application's own loggers apply `redact_urls` explicitly where they print a URL, for example in the filter's injection warning (`backend/app/middleware/owasp.py:544`).
+The filter is attached only to `uvicorn.access` (`backend/app/middleware/log_redaction.py:23`). The application's own loggers apply `redact_urls` explicitly where they print a URL, for example in the filter's injection warning (`backend/app/middleware/owasp.py:553`).
 
 ## 9. Cross-origin policy (CORS) and host check
 
 | Setting | Value | Source |
 |---|---|---|
-| Allowed origins | The comma list in `ALLOWED_ORIGINS`. The default in code is a list of local development origins (`ALLOWED_ORIGINS` in `config.py`). The code comment says production must override it | `backend/app/core/config.py:38` to `backend/app/core/config.py:41`, `backend/app/main.py:574` |
-| Credentials | Allowed (`allow_credentials=True`) | `backend/app/main.py:575` |
-| Methods | GET, POST, PUT, PATCH, DELETE, OPTIONS | `backend/app/main.py:576` |
-| Request headers | Authorization, Content-Type, X-Requested-With, X-Record-Refs, X-Lock-Version, X-User-Active, Idempotency-Key | `backend/app/main.py:577` |
-| Exposed response headers | X-Reports-Skipped, Content-Disposition | `backend/app/main.py:578` |
-| Allowed hosts | The comma list in `ALLOWED_HOSTS`. The default in code is a list of local and test host names (`ALLOWED_HOSTS` in `config.py`) | `backend/app/core/config.py:42`, `backend/app/main.py:582` to `backend/app/main.py:585` |
+| Allowed origins | The comma list in `ALLOWED_ORIGINS`. The default in code is a list of local development origins (`ALLOWED_ORIGINS` in `config.py`). The code comment says production must override it | `backend/app/core/config.py:38` to `backend/app/core/config.py:41`, `backend/app/main.py:582` |
+| Credentials | Allowed (`allow_credentials=True`) | `backend/app/main.py:583` |
+| Methods | GET, POST, PUT, PATCH, DELETE, OPTIONS | `backend/app/main.py:584` |
+| Request headers | Authorization, Content-Type, X-Requested-With, X-Record-Refs, X-Lock-Version, X-User-Active, Idempotency-Key | `backend/app/main.py:585` |
+| Exposed response headers | X-Reports-Skipped, Content-Disposition | `backend/app/main.py:586` |
+| Allowed hosts | The comma list in `ALLOWED_HOSTS`. The default in code is a list of local and test host names (`ALLOWED_HOSTS` in `config.py`) | `backend/app/core/config.py:42`, `backend/app/main.py:590` to `backend/app/main.py:593` |
 
-A new custom request header that a browser client sends must be added to the list at `backend/app/main.py:577`, otherwise a cross-origin preflight refuses it. The `HEAD` method is accepted by the filter (`backend/app/middleware/owasp.py:106`) but is not in the CORS method list.
+A new custom request header that a browser client sends must be added to the list at `backend/app/main.py:585`, otherwise a cross-origin preflight refuses it. The `HEAD` method is accepted by the filter (`backend/app/middleware/owasp.py:113`) but is not in the CORS method list.
 
 ## 10. Cross-site request check (CSRF origin check)
 
@@ -323,7 +326,7 @@ Two users who open the same document and save in turn must not silently overwrit
 | Vendor invoice | `/accounts/vendor-invoices/` | `vendor_invoices` | `backend/app/core/optimistic_lock.py:31` |
 | Employee profile (identified by user id in the URL) | `/hr/employees/` | `hr_employee_profiles` | `backend/app/core/optimistic_lock.py:32` |
 
-The models are registered in `register_locked_models` (`backend/app/core/optimistic_lock.py:124` to `backend/app/core/optimistic_lock.py:135`), called at `backend/app/main.py:561`.
+The models are registered in `register_locked_models` (`backend/app/core/optimistic_lock.py:124` to `backend/app/core/optimistic_lock.py:135`), called at `backend/app/main.py:569`.
 
 How it works:
 
@@ -416,13 +419,13 @@ These limits are set in the routes themselves and are listed for completeness. E
 | Store stock entry attachments | 15 MB each, 10 files | `backend/app/modules/store/routes/stock_entries.py:32`, `backend/app/modules/store/routes/stock_entries.py:33` |
 | Store batch test certificate | 15 MB | `backend/app/modules/store/routes/batches.py:28` |
 | Quality complaint and inspection photos | 8 MB | `backend/app/modules/quality/routes/complaints.py:42`, `backend/app/modules/quality/routes/inspection_lots.py:416` |
-| HR punches import, HR safety attachments | 15 MB | `backend/app/modules/hr/routes/punches.py:35`, `backend/app/modules/hr/routes/safety.py:65` |
+| HR punches import, HR safety attachments | 15 MB | `backend/app/modules/hr/routes/punches.py:39`, `backend/app/modules/hr/routes/safety.py:65` |
 | R&D technical offer | 25 MB | `backend/app/modules/rnd/services/technical_offers.py:50` |
 | R&D requirement work and project task files | 10 files per action | `backend/app/modules/rnd/routes/requirement_work.py:77`, `backend/app/modules/rnd/routes/project_tasks.py:93` |
 | Desktop app installer upload | 500 MB (see [security-settings-and-device-apps.md](security-settings-and-device-apps.md)) | `backend/app/modules/organization/services/desktop_app.py:39` |
 | Mobile app package upload request | 260 MB (see [security-settings-and-device-apps.md](security-settings-and-device-apps.md)) | `backend/app/modules/organization/services/mobile_app.py:49` |
 
-The process-wide cap for any multipart request is 10 GB at the filter (`backend/app/middleware/owasp.py:83`). Large document uploads to SharePoint have their own limits in `backend/app/utils/sharepoint.py:57` and `backend/app/utils/sharepoint.py:433`.
+The process-wide cap for any multipart request is 10 GB at the filter (`backend/app/middleware/owasp.py:87`). Large document uploads to SharePoint have their own limits in `backend/app/utils/sharepoint.py:57` and `backend/app/utils/sharepoint.py:433`.
 
 ## 16. Configuration names
 
@@ -435,7 +438,7 @@ Only names are listed; values are set in the server environment and are not reco
 | `TRUSTED_PROXIES` | Client IP derivation | Empty | `backend/app/core/config.py:48` |
 | `TRUSTED_LOCAL_DEV` | Exemption of loopback from abuse checks | False | `backend/app/core/config.py:57` |
 | `REDIS_URL` | Rate store selection | Unset (in-memory store) | `backend/app/middleware/rate_store.py:143` |
-| `DOMAIN_EMAIL` | Company-user exemption domain | Empty; the filter then uses the company domain default | `backend/app/core/config.py:129`, `backend/app/middleware/owasp.py:250` |
+| `DOMAIN_EMAIL` | Company-user exemption domain | Empty; the filter then uses the company domain default | `backend/app/core/config.py:129`, `backend/app/middleware/owasp.py:257` |
 | `SECURE_COOKIES` | Cookie flags. On a production or public deployment it is forced on and a warning is logged if it was explicitly false | False | `backend/app/core/config.py:138`, `backend/app/core/config.py:206` to `backend/app/core/config.py:229` |
 | `ENVIRONMENT` (setting `environment`) | Documentation switched off when `production` | `development` | `backend/app/core/config.py:32` |
 
@@ -457,7 +460,7 @@ A user can meet the following messages from this layer. The full text is in the 
 ## 18. Not built or not covered
 
 - There is no antivirus or content scan of uploaded files. The guard decides how a file is served, not what it contains (`backend/app/middleware/file_safety.py:17`).
-- There is no per-user rate limit for recognised staff. Staff are exempt from IP limits and are limited only by the record-guessing pause (`backend/app/middleware/owasp.py:289` to `backend/app/middleware/owasp.py:293`).
+- There is no per-user rate limit for recognised staff. Staff are exempt from IP limits and are limited only by the record-guessing pause (`backend/app/middleware/owasp.py:296` to `backend/app/middleware/owasp.py:300`).
 - No CSRF token is used. Protection relies on the origin check, on Bearer authentication that browsers do not attach automatically, and on cookie flags.
 - Response headers of the Next.js pages are not set by the backend.
 
@@ -465,15 +468,15 @@ A user can meet the following messages from this layer. The full text is in the 
 
 1. The validation handler's comment says it returns only location, type and message to avoid leaking submitted input, and it builds a reduced list in `problems` for the log, but the response body returns `jsonable_encoder(exc.errors())`, the full list (`backend/app/middleware/error_handler.py:117` to `backend/app/middleware/error_handler.py:123`, `backend/app/middleware/error_handler.py:133`). The full list can contain the submitted value (`input`) and context. The reduced list is used only for logging.
 2. The Redis store logs the full connection address at start (`backend/app/middleware/rate_store.py:94`). If the configured address contains credentials, they reach the log.
-3. The Redis store methods have no error handling around the Redis calls, and the filter does not catch store errors (`backend/app/middleware/rate_store.py:96` to `backend/app/middleware/rate_store.py:136`, `backend/app/middleware/owasp.py:319` to `backend/app/middleware/owasp.py:336`). A Redis failure after start-up would surface as an unhandled error on each request. Fallback to memory happens only at start-up.
-4. The SSRF test on `X-Forwarded-For` and `X-Real-IP` only fires when the header value itself starts with `http://` or `https://` (`backend/app/middleware/owasp.py:362`). A header that holds a plain address is not tested, so that part of the check is effective only against a URL placed in the header.
-5. The `auth` bucket matches any path containing the text `/auth` (`backend/app/middleware/owasp.py:310`), not only paths under `/api/v1/auth/`. A path elsewhere that contains that text would fall in the five-per-minute bucket.
-6. The 404 scan counter increments on every 404 and records a violation for each 404 at or above the limit of 30 per minute, not once per scan (`backend/app/middleware/owasp.py:371` to `backend/app/middleware/owasp.py:375`, `backend/app/middleware/owasp.py:681` to `backend/app/middleware/owasp.py:684`; `backend/app/middleware/rate_store.py:63` to `backend/app/middleware/rate_store.py:67`). Company users are not counted.
-7. The multipart limit of 10 GB is very large compared with the other limits and applies to the request header value only; a request without `Content-Length` is not measured (`backend/app/middleware/owasp.py:83`, `backend/app/middleware/owasp.py:619`).
-8. The SQL body filter refuses ordinary text that contains a listed phrase, for example a free-text remark with the words "delete from" followed by a word. The refusal is generic ("Bad request."), which gives a user no way to see why (`backend/app/middleware/owasp.py:135` to `backend/app/middleware/owasp.py:144`, `backend/app/middleware/owasp.py:600`).
-9. `HEAD` is allowed by the filter but is not in the CORS method list (`backend/app/middleware/owasp.py:106`, `backend/app/main.py:576`). A cross-origin `HEAD` request would fail its preflight.
+3. The Redis store methods have no error handling around the Redis calls, and the filter does not catch store errors (`backend/app/middleware/rate_store.py:96` to `backend/app/middleware/rate_store.py:136`, `backend/app/middleware/owasp.py:328` to `backend/app/middleware/owasp.py:345`). A Redis failure after start-up would surface as an unhandled error on each request. Fallback to memory happens only at start-up.
+4. The SSRF test on `X-Forwarded-For` and `X-Real-IP` only fires when the header value itself starts with `http://` or `https://` (`backend/app/middleware/owasp.py:371`). A header that holds a plain address is not tested, so that part of the check is effective only against a URL placed in the header.
+5. The `auth` bucket matches any path containing the text `/auth` (`backend/app/middleware/owasp.py:319`), not only paths under `/api/v1/auth/`. A path elsewhere that contains that text would fall in the five-per-minute bucket.
+6. The 404 scan counter increments on every 404 and records a violation for each 404 at or above the limit of 30 per minute, not once per scan (`backend/app/middleware/owasp.py:380` to `backend/app/middleware/owasp.py:384`, `backend/app/middleware/owasp.py:697` to `backend/app/middleware/owasp.py:700`; `backend/app/middleware/rate_store.py:63` to `backend/app/middleware/rate_store.py:67`). Company users are not counted.
+7. The multipart limit of 10 GB is very large compared with the other limits and applies to the request header value only; a request without `Content-Length` is not measured (`backend/app/middleware/owasp.py:87`, `backend/app/middleware/owasp.py:628`).
+8. The SQL body filter refuses ordinary text that contains a listed phrase, for example a free-text remark with the words "delete from" followed by a word. The refusal is generic ("Bad request."), which gives a user no way to see why (`backend/app/middleware/owasp.py:142` to `backend/app/middleware/owasp.py:151`, `backend/app/middleware/owasp.py:609`).
+9. `HEAD` is allowed by the filter but is not in the CORS method list (`backend/app/middleware/owasp.py:113`, `backend/app/main.py:584`). A cross-origin `HEAD` request would fail its preflight.
 10. `SecurityErrorHandler` in `error_handler.py` defines three static methods that return fixed 401, 403 and 404 bodies, but no code in `setup_error_handlers` registers or calls them (`backend/app/middleware/error_handler.py:161` to `backend/app/middleware/error_handler.py:210`, `backend/app/middleware/error_handler.py:213` to `backend/app/middleware/error_handler.py:250`). Search under `backend/app` before relying on them.
-11. `LoggingMiddleware` logs `request.client.host`, which is the direct peer, not the forwarded client address that the OWASP filter derives (`backend/app/middleware/error_handler.py:147`, `backend/app/middleware/owasp.py:211`).
+11. `LoggingMiddleware` logs `request.client.host`, which is the direct peer, not the forwarded client address that the OWASP filter derives (`backend/app/middleware/error_handler.py:147`, `backend/app/middleware/owasp.py:218`).
 12. `internal_error` stores its reference only in the application log; the 500 handler stores it in the System errors table. A support person searching the System errors screen for a reference from `internal_error` will not find it (`backend/app/core/safe_errors.py:19` to `backend/app/core/safe_errors.py:21`, `backend/app/middleware/error_handler.py:91` to `backend/app/middleware/error_handler.py:95`).
 
 ## 20. Open questions

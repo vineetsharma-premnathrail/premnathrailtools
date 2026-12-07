@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 /// Build-time settings, passed with `--dart-define-from-file=env/dev.json`
 /// (copy env/dev.example.json). Nothing environment-specific lives in source.
 class AppConfig {
@@ -27,9 +29,16 @@ class AppConfig {
   /// under Authentication → Android.
   static const androidRedirectUri = String.fromEnvironment('ANDROID_REDIRECT_URI');
 
+  /// Azure tenant for the Windows app's browser sign-in (AZURE_TENANT_ID in
+  /// backend/.env). Default "organizations" = any work account; the backend
+  /// still accepts only our own tenant.
+  static const azureTenantId = String.fromEnvironment('AZURE_TENANT_ID', defaultValue: 'organizations');
+
   static List<String> get missingSettings => [
         if (azureClientId.isEmpty) 'AZURE_CLIENT_ID',
         if (apiScope.isEmpty) 'API_SCOPE',
-        if (androidRedirectUri.isEmpty) 'ANDROID_REDIRECT_URI',
+        // Only the phone's Microsoft login (MSAL) needs this; Windows signs in
+        // through the browser (lib/auth/windows_auth.dart).
+        if (Platform.isAndroid && androidRedirectUri.isEmpty) 'ANDROID_REDIRECT_URI',
       ];
 }

@@ -6,9 +6,9 @@ status: Draft
 version: 1.0
 owner: Vineet Sharma (Project Lead)
 audience: Finance users, approvers, administrators, developers
-last_verified: 2026-11-28
+last_verified: 2026-12-07
 review_cycle: Monthly
-source_commit: ff742397 plus uncommitted working-tree changes
+source_commit: 3cdd5ead plus uncommitted working-tree changes
 sources: backend/app/modules/accounts/routes/ar_transactions.py, backend/app/modules/accounts/routes/sales_billing.py, backend/app/modules/accounts/services/billing.py, backend/app/modules/accounts/service.py, backend/app/modules/accounts/models/ar_transaction.py, backend/app/modules/accounts/models/tax_line.py, backend/app/modules/accounts/schemas/ar_transaction.py, backend/app/modules/accounts/services/gst.py, backend/app/modules/accounts/services/fiscal.py, backend/app/modules/accounts/access.py, backend/app/core/features/accounts.py, backend/app/core/permission_registry.py, frontend/src/app/dashboard/finance/sales/page.tsx, frontend/src/components/finance/SalesBillingDue.tsx, frontend/src/components/finance/FinanceNav.tsx
 ---
 
@@ -285,7 +285,7 @@ When a milestone falls due:
 | `inspection` | A third-party inspection call result is recorded with an accepted quantity above zero, that is `accepted` or `partially_accepted`; `rejected` does not trigger (Quality hook `record_result`, which needs the certificate number). It marks the milestone due through the project's order when linked, and through the machine's orders for old calls | `backend/app/modules/accounts/services/billing.py:299`, `backend/app/modules/accounts/services/billing.py:313` |
 | `drawing_approval`, `other` | Marked due by Sales ("Mark due"); the earlier trigger is kept | `backend/app/modules/accounts/services/billing.py:221`, `backend/app/modules/accounts/services/billing.py:286` |
 
-When a milestone newly becomes due, the broadcast notification "Billing due: <order>" with the text "<customer> — <percent>% <milestone> can be invoiced (Finance › Sales › Billing due)." is sent to everyone with Finance access (type `sales_billing_due`). A failure of the notification never stops billing (`backend/app/modules/accounts/services/billing.py:263`, `backend/app/modules/accounts/services/billing.py:274`, `backend/app/modules/accounts/services/billing.py:279`, `backend/app/modules/accounts/services/billing.py:282`, `backend/app/core/events/direct_supply_finance.py:188`).
+When a milestone newly becomes due, the broadcast notification "Billing due: <order>" with the text "<customer> — <percent>% <milestone> can be invoiced (Finance › Sales › Billing due)." is sent to everyone with Finance access (type `sales_billing_due`). A failure of the notification never stops billing (`backend/app/modules/accounts/services/billing.py:263`, `backend/app/modules/accounts/services/billing.py:274`, `backend/app/modules/accounts/services/billing.py:279`, `backend/app/modules/accounts/services/billing.py:282`, `backend/app/core/events/direct_supply_finance.py:219`).
 
 ### 9.4 Milestone status
 
@@ -342,7 +342,7 @@ The sheet "Invoice <percent>% <milestone>" asks for the invoice date (required),
 
 ## 10. Routes
 
-All routes are under `/api/v1` (`backend/app/main.py:694`, `backend/app/main.py:813`). The complete generated list is in [Finance API](../../03-reference/api/accounts.md). The invoice routes are:
+All routes are under `/api/v1` (`backend/app/main.py:704`, `backend/app/main.py:823`). The complete generated list is in [Finance API](../../03-reference/api/accounts.md). The invoice routes are:
 
 | Method and path | Permission | Purpose | Source |
 |---|---|---|---|

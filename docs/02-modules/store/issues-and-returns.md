@@ -6,9 +6,9 @@ status: Draft
 version: 1.0
 owner: Vineet Sharma (Project Lead)
 audience: Store team, department heads, Quality team, developers, administrators
-last_verified: 2026-11-28
+last_verified: 2026-12-07
 review_cycle: Monthly
-source_commit: ff742397 plus uncommitted working-tree changes
+source_commit: 3cdd5ead plus uncommitted working-tree changes
 sources: backend/app/modules/store/routes/material_issues.py, backend/app/modules/store/issue_forms.py, backend/app/modules/store/routes/doc_types.py, backend/app/modules/store/routes/material_returns.py, backend/app/modules/store/services/approvals.py, frontend/src/app/dashboard/store/issues/, frontend/src/app/dashboard/store/returns/
 ---
 
@@ -22,7 +22,7 @@ This document covers material leaving a store (issues), the fixed list of issue 
 |---|---|---|---|
 | Issues list | `/dashboard/store/issues` | Material issues; Print Register, Gate Outward Register, New Issue | `frontend/src/app/dashboard/store/issues/page.tsx:68` |
 | New Material Issue | `/dashboard/store/issues/new` | Issue form built from the issue type standard | `frontend/src/app/dashboard/store/issues/new/page.tsx:5` |
-| Issue detail | `/dashboard/store/issues/[id]` | Read-only issue; Print Slip; job work challan document | `frontend/src/app/dashboard/store/issues/[id]/page.tsx:85` |
+| Issue detail | `/dashboard/store/issues/[id]` | Read-only issue; Print Slip (builds the F/STR/04 slip as a PDF and opens the browser print dialog); job work challan document | `frontend/src/app/dashboard/store/issues/[id]/page.tsx:85` |
 | Returns list | `/dashboard/store/returns` | Material returns with status and a "your action" marker | `frontend/src/app/dashboard/store/returns/page.tsx:19` |
 | New Material Return | `/dashboard/store/returns/new` | Return form | `frontend/src/app/dashboard/store/returns/new/page.tsx:153` |
 | Return detail | `/dashboard/store/returns/[id]` | Lines, approval steps, Approve and Reject | `frontend/src/app/dashboard/store/returns/[id]/page.tsx:115` |
@@ -212,7 +212,7 @@ Material held for a project is a reservation with a project link. Types that may
 |---|---|---|
 | Material issue | `MI-[YEAR]-[NNNN]` | `backend/app/modules/store/service.py:22` |
 | Material return | `MR-[YEAR]-[NNNN]` | `backend/app/modules/store/service.py:92` |
-| Store Requisition Slip (F/STR/04) | Excel in the owner's layout, one issue; also available as a PDF | `backend/app/modules/store/services/iso_registers.py:12`, `backend/app/modules/store/services/iso_registers.py:310` |
+| Store Requisition Slip (F/STR/04) | Excel in the owner's layout, one issue, or a PDF with `format=pdf` (the Print Slip button asks for the PDF and prints it from a hidden frame; when the browser cannot print from the frame, the PDF opens in a new tab). The Excel download is still served by the route but the issue page no longer offers it | `backend/app/modules/store/services/iso_registers.py:12`, `backend/app/modules/store/services/iso_registers.py:310`, `backend/app/modules/store/routes/material_issues.py:367`, `frontend/src/app/dashboard/store/issues/[id]/page.tsx:42`, `frontend/src/lib/storePrintApi.ts:33` |
 | Material Issue Register (F/STR/05) | Excel, issues in a date range of at most 366 days | `backend/app/modules/store/services/iso_registers.py:13`, `backend/app/modules/store/services/iso_registers.py:46` |
 | Gate Outward Register (F/STR/03) | Excel: challan issues, returns to vendor, transfers to another plant | `backend/app/modules/store/services/iso_registers.py:16` |
 | Job work delivery challan | Managed Word document `store_job_work_challan`, shown on the issue page of a job work issue | `backend/app/modules/store/reports/job_work_challan.py:1`, `frontend/src/app/dashboard/store/issues/[id]/page.tsx:182` |

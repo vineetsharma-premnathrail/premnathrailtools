@@ -237,7 +237,7 @@ class _OrgAccessReviewsTabState extends State<OrgAccessReviewsTab> {
           const PageHeader('Access Reviews',
               subtitle:
                   'Periodic recertification: each manager confirms the access their team still needs. A revoke removes the role at once.'),
-          if (_error.isNotEmpty) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 12), child: ErrorBanner(_error)),
+          if (_error.isNotEmpty) Padding(padding: const EdgeInsets.only(bottom: 12), child: ErrorBanner(_error)),
           _card('Waiting for my decision (${pending.length})', [
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,

@@ -7,6 +7,7 @@ import '../../theme.dart';
 import '../../ui/files.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
+import '../../ui/web_controls.dart' show FilterButton;
 import '../../ui/widgets.dart';
 import 'mt_assets.dart';
 import 'mt_common.dart';
@@ -103,52 +104,59 @@ class _ReportsTabState extends State<ReportsTab> {
         children: [
           MtHeader('Maintenance Reports',
               subtitle: 'Downtime, MTTR, MTBF, availability, PM compliance and cost for the selected period.',
-              actions: [if (Mt.can('reports', 'export')) smallBtn('Export Excel', d == null ? null : _export)]),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-            child: Column(children: [
-              Row(children: [
-                Expanded(
-                  child: DateField(label: 'From', required: true, value: _from, onChanged: (v) {
-                    if (v != null) _set(() => _from = v);
+              actions: [
+                FilterButton(
+                  active: countSet([_branch, _category, _asset]),
+                  onClear: () => _set(() {
+                    _branch = null;
+                    _category = null;
+                    _asset = null;
+                    _assetLabel = null;
                   }),
+                  builder: (ctx, setS) => [
+                    if (branches.length > 1)
+                      filterSelect<int>('Plant', 'All plants', _branch, branches, (v) => setS(() => _set(() {
+                            _branch = v;
+                            _asset = null;
+                            _assetLabel = null;
+                          }))),
+                    filterSelect<String>('Category', 'All categories', _category, optionsOf(assetCategoryLabels),
+                        (v) => setS(() => _set(() => _category = v))),
+                    AppSelect<int>(
+                      label: 'Asset',
+                      value: _asset,
+                      valueLabel: _assetLabel,
+                      hint: 'All assets',
+                      loadOptions: (q) => loadAssetOptions(q, branchId: _branch),
+                      onChanged: (o) => setS(() => _set(() {
+                            _asset = o?.value;
+                            _assetLabel = o?.label;
+                          })),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: DateField(label: 'To', required: true, value: _to, onChanged: (v) {
-                    if (v != null) _set(() => _to = v);
-                  }),
-                ),
+                if (Mt.can('reports', 'export')) HeaderButton('Export Excel', primary: false, onPressed: d == null ? null : _export),
               ]),
-              const SizedBox(height: 8),
-              AppSelect<int>(
-                label: 'Asset',
-                value: _asset,
-                valueLabel: _assetLabel,
-                loadOptions: (q) => loadAssetOptions(q, branchId: _branch),
-                onChanged: (o) => _set(() {
-                  _asset = o?.value;
-                  _assetLabel = o?.label;
+          // Period: two date fields side by side, never full width.
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Wrap(spacing: 12, runSpacing: 8, children: [
+              SizedBox(
+                width: 180,
+                child: DateField(label: 'From', required: true, value: _from, onChanged: (v) {
+                  if (v != null) _set(() => _from = v);
+                }),
+              ),
+              SizedBox(
+                width: 180,
+                child: DateField(label: 'To', required: true, value: _to, onChanged: (v) {
+                  if (v != null) _set(() => _to = v);
                 }),
               ),
             ]),
           ),
-          filterRow([
-            if (branches.length > 1)
-              FilterSelect<int>(
-                  allLabel: 'All plants',
-                  value: _branch,
-                  options: branches,
-                  onChanged: (v) => _set(() {
-                        _branch = v;
-                        _asset = null;
-                        _assetLabel = null;
-                      })),
-            FilterSelect<String>(
-                allLabel: 'All categories', value: _category, options: optionsOf(assetCategoryLabels), onChanged: (v) => _set(() => _category = v)),
-          ]),
           if (_loading) const LinearProgressIndicator(minHeight: 2),
-          if (_error != null) Padding(padding: const EdgeInsets.all(16), child: ErrorBanner(_error!)),
+          if (_error != null) Padding(padding: const EdgeInsets.only(bottom: 12), child: ErrorBanner(_error!)),
           if (d != null) ..._report(d),
         ],
       ),
@@ -188,7 +196,7 @@ class _ReportsTabState extends State<ReportsTab> {
         if (showCosts) KpiTile(label: 'Maintenance Cost', value: formatInr(k['maintenance_cost']), sub: str(def['cost'])),
       ]),
       Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        padding: const EdgeInsets.only(bottom: 12),
         child: smallText('Available-hours basis: ${str(asMap(d['availability_basis'])?['description'])}'),
       ),
       DetailSection('Breakdown downtime by month', children: [

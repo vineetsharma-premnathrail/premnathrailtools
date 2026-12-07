@@ -51,21 +51,21 @@ final _templates = <_Template>[
   _Template('dept', 'Department head',
       'One check by the requester’s department head; escalates to their manager after 48 h.',
       (_) => [_stage('Department head', 'department_head', _esc(48, 'approver_manager'))]),
-  _Template('dept_partner', 'Department head, then a Partner above an amount',
-      'Every document: department head. Above the amount: also any one Partner.',
+  _Template('dept_partner', 'Department head, then a Director above an amount',
+      'Every document: department head. Above the amount: also any one Director.',
       (a) => [
             _stage('Department head', 'department_head', _esc(48, 'approver_manager')),
-            _stage('Partner (final approval)', 'partner', {'conditions': _overAmount(a)}),
+            _stage('Director (final approval)', 'partner', {'conditions': _overAmount(a)}),
           ],
       needsAmount: true),
-  _Template('purchase_partner', 'Purchase head, then a Partner above an amount',
-      'Every document: anyone flagged Purchase head. Above the amount: also any one Partner. Purchase head escalates to the Partners after 48 h.',
+  _Template('purchase_partner', 'Purchase head, then a Director above an amount',
+      'Every document: anyone flagged Purchase head. Above the amount: also any one Director. Purchase head escalates to the Directors after 48 h.',
       (a) => [
             _stage('Purchase head', 'user_flag', {
               'rule_config': {'flag': 'is_purchase_head'},
               ..._esc(48, 'partner'),
             }),
-            _stage('Partner (final approval)', 'partner', {'conditions': _overAmount(a)}),
+            _stage('Director (final approval)', 'partner', {'conditions': _overAmount(a)}),
           ],
       needsAmount: true),
   _Template('manager_dept', 'Reporting manager, then department head',
@@ -74,8 +74,8 @@ final _templates = <_Template>[
             _stage('Reporting manager', 'reporting_manager', _esc(48, 'department_head')),
             _stage('Department head', 'department_head', _esc(48, 'partner')),
           ]),
-  _Template('partner', 'Any one Partner', 'A single final approval by any Partner.',
-      (_) => [_stage('Partner (final approval)', 'partner')]),
+  _Template('partner', 'Any one Director', 'A single final approval by any Director.',
+      (_) => [_stage('Director (final approval)', 'partner')]),
 ];
 
 const _levels = {
@@ -291,9 +291,9 @@ class _WorkflowEditorScreenState extends State<WorkflowEditorScreen> {
       case 'plant_head':
         return ('the plant head', true);
       case 'partner':
-        return ('the Partners', false);
-      case 'director':
         return ('the Directors', false);
+      case 'director':
+        return ('the Senior managers', false);
       case 'user_flag':
         final f = str(_flags[str(cfg['flag'])]);
         return ('everyone flagged “${f.isEmpty ? 'an approval flag' : f}”', false);
@@ -329,8 +329,8 @@ class _WorkflowEditorScreenState extends State<WorkflowEditorScreen> {
       to = const {
             'approver_manager': 'the late approver’s reporting manager',
             'department_head': 'the requester’s department head',
-            'partner': 'any Partner',
-            'director': 'any Director',
+            'partner': 'any Director',
+            'director': 'any Senior manager',
           }[rule] ??
           'the escalation contact';
     }
@@ -388,19 +388,8 @@ class _WorkflowEditorScreenState extends State<WorkflowEditorScreen> {
 
   // ── actions ────────────────────────────────────────────────────────────
 
-  Future<void> _message(String title, String message, {bool error = false}) => showDialog<void>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(title, style: TextStyle(color: error ? Brand.danger : null)),
-          content: SingleChildScrollView(child: Text(message)),
-          actions: [
-            FilledButton(
-                style: FilledButton.styleFrom(minimumSize: const Size(88, 40)),
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('OK')),
-          ],
-        ),
-      );
+  Future<void> _message(String title, String message, {bool error = false}) =>
+      showMessage(context, title, message, danger: error);
 
   Future<void> _doSave() async {
     setState(() => _saving = true);
@@ -537,7 +526,7 @@ class _WorkflowEditorScreenState extends State<WorkflowEditorScreen> {
     final amount = num.tryParse(_tplAmount) ?? 0;
     if (t.needsAmount && !(amount > 0)) {
       await _message('Approval workflow',
-          'Enter the amount (₹) above which the Partner stage applies, e.g. 1000000 for ₹10 lakh.',
+          'Enter the amount (₹) above which the Director stage applies, e.g. 1000000 for ₹10 lakh.',
           error: true);
       return;
     }
@@ -715,7 +704,7 @@ class _WorkflowEditorScreenState extends State<WorkflowEditorScreen> {
         }),
       ),
       if (str(cfg['plus_permission']).isEmpty) _hint('Nobody else'),
-      SwitchListTile(
+      OrgSwitchTile(
         contentPadding: EdgeInsets.zero,
         value: cfg['same_plant'] == true,
         title: const Text("Same plant only — keep approvers whose plant is the document's plant",
@@ -745,7 +734,7 @@ class _WorkflowEditorScreenState extends State<WorkflowEditorScreen> {
           ),
         ),
       const Caps('If nobody matches · if nobody acts'),
-      SwitchListTile(
+      OrgSwitchTile(
         contentPadding: EdgeInsets.zero,
         value: s['skip_if_no_approver'] == true,
         title: const Text('Skip this stage if nobody matches', style: TextStyle(fontSize: 13.5)),
@@ -817,7 +806,7 @@ class _WorkflowEditorScreenState extends State<WorkflowEditorScreen> {
             .toList();
         valueField = Wrap(spacing: 6, runSpacing: 6, children: [
           for (final ch in choices)
-            FilterChip(
+            TogglePill(
               label: Text(cl(ch), style: const TextStyle(fontSize: 12.5)),
               selected: picked.contains(ch),
               onSelected: (on) => setS(() => c['value'] = on ? [...picked, ch] : picked.where((v) => v != ch).toList()),
@@ -882,7 +871,7 @@ class _WorkflowEditorScreenState extends State<WorkflowEditorScreen> {
   // ── build ──────────────────────────────────────────────────────────────
 
   Widget _card(List<Widget> children, {Color? color, Color? border}) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        padding: const EdgeInsets.only(bottom: 12),
         child: Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
@@ -895,7 +884,7 @@ class _WorkflowEditorScreenState extends State<WorkflowEditorScreen> {
       );
 
   Widget _step(int n, String title, String help) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+        padding: const EdgeInsets.only(top: 12, bottom: 8),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('$n. $title', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Brand.heading)),
           const SizedBox(height: 2),
@@ -926,7 +915,7 @@ class _WorkflowEditorScreenState extends State<WorkflowEditorScreen> {
 
   Widget _switchRow(String k, String label, String help) {
     final wf = _wf!;
-    return SwitchListTile(
+    return OrgSwitchTile(
       contentPadding: EdgeInsets.zero,
       value: wf[k] == true,
       title: Text(label, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Brand.heading)),
@@ -941,7 +930,7 @@ class _WorkflowEditorScreenState extends State<WorkflowEditorScreen> {
     final hours = asInt(s['escalate_after_hours']);
     final esc = jsonMap(_meta?['escalation_rules']);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      padding: const EdgeInsets.only(bottom: 12),
       child: Container(
         decoration: BoxDecoration(
           color: Colors.white,
@@ -1281,7 +1270,7 @@ class _WorkflowEditorScreenState extends State<WorkflowEditorScreen> {
             if (tpl?.needsAmount == true) ...[
               const SizedBox(height: 10),
               AppTextField(
-                label: 'Partner above (₹)',
+                label: 'Director above (₹)',
                 initialValue: _tplAmount,
                 keyboardType: TextInputType.number,
                 onChanged: (v) => _tplAmount = v,
@@ -1298,7 +1287,7 @@ class _WorkflowEditorScreenState extends State<WorkflowEditorScreen> {
         for (var i = 0; i < stages.length; i++) _stageCard(i, stages[i]),
         if (!_readOnly)
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+            padding: const EdgeInsets.only(bottom: 6),
             child: Align(
               alignment: Alignment.centerLeft,
               child: PillButton('Add stage', icon: Icons.add_rounded, onPressed: () => _editStage(null)),
@@ -1306,7 +1295,7 @@ class _WorkflowEditorScreenState extends State<WorkflowEditorScreen> {
           ),
         if (!_readOnly && stages.isEmpty)
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            padding: const EdgeInsets.only(bottom: 8),
             child: Text('No stages — switch “Approval required” off if this document should not need approval.',
                 style: TextStyle(fontSize: 11.5, color: Brand.danger.withValues(alpha: 0.9))),
           ),

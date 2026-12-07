@@ -26,20 +26,16 @@ class IssuesTab extends StatefulWidget {
 class _IssuesTabState extends State<IssuesTab> {
   final _list = GlobalKey<ApiListViewState>();
 
+  Future<void> _new() async {
+    final i = await openIssueForm(context);
+    if (i != null && mounted) {
+      _list.currentState?.reload();
+      openScreen(context, IssueDetailScreen(issueId: toInt(i['id'])!));
+    }
+  }
+
   @override
-  Widget build(BuildContext context) => Scaffold(
-        floatingActionButton: can('issues', 'create')
-            ? CreateFab(
-                label: 'New Issue',
-                onPressed: () async {
-                  final i = await openIssueForm(context);
-                  if (i != null && context.mounted) {
-                    _list.currentState?.reload();
-                    openScreen(context, IssueDetailScreen(issueId: toInt(i['id'])!));
-                  }
-                })
-            : null,
-        body: ApiListView(
+  Widget build(BuildContext context) => ApiListView(
           key: _list,
           searchHint: 'Search issue no., store, type, vendor, department…',
           load: (page, q) async {
@@ -62,8 +58,27 @@ class _IssuesTabState extends State<IssuesTab> {
                 .toList());
           },
           emptyText: 'No material issues yet${can('issues', 'create') ? ' — use + New Issue to hand material out of a store.' : '.'}',
-          header: const StorePageHeader('Material Issues',
-              subtitle: 'Material handed out of a store — to production, a project, a vendor for job work, a site or as samples.'),
+          header: StorePageHeader('Material Issues',
+              subtitle: 'Material handed out of a store — to production, a project, a vendor for job work, a site or as samples.',
+              actions: [if (can('issues', 'create')) HeaderButton('+ New Issue', onPressed: _new)]),
+          // Portal Issues table (12 columns).
+          columns: webNarrow(context)
+              ? null
+              : [
+                  WebColumn<Json>('Issue #', cell: (i) => txt(i['issue_number']), width: 130, link: true, sortKey: 'issue_number'),
+                  WebColumn<Json>('Purchase Requisition', cell: (i) => i['p2p_number'] ?? '', width: 160),
+                  WebColumn<Json>('Store', cell: (i) => i['location_name'] ?? '', width: 140),
+                  WebColumn<Json>('Issue Type', cell: (i) => i['issue_type_label'] ?? '', width: 150),
+                  WebColumn<Json>('Challan No.', cell: (i) => i['challan_number'] ?? '', width: 120),
+                  WebColumn<Json>('Vendor', cell: (i) => i['vendor_name'] ?? '', width: 160),
+                  WebColumn<Json>('Department', cell: (i) => i['department_name'] ?? '', width: 140),
+                  WebColumn<Json>('Project / WO', cell: (i) => i['project_or_work_order'] ?? '', width: 150),
+                  WebColumn<Json>('Requested By', cell: (i) => i['requested_by_name'] ?? '', width: 140),
+                  WebColumn<Json>('Issued By', cell: (i) => i['issued_by_name'] ?? '', width: 140),
+                  WebColumn<Json>('Date', cell: (i) => fmtDate(i['issue_date']), width: 110),
+                  WebColumn<Json>('Items', cell: (i) => '${jsonList(i['items']).length}', width: 80, numeric: true),
+                ],
+          onRowTap: (i, reload) => openThen(context, IssueDetailScreen(issueId: toInt(i['id'])!), reload),
           itemBuilder: (ctx, i, reload) => RecordCard(
             code: txt(i['issue_number']),
             title: txt(i['issue_type_label'] ?? 'Material issue'),
@@ -74,14 +89,13 @@ class _IssuesTabState extends State<IssuesTab> {
               if (i['vendor_name'] != null) ('Vendor', txt(i['vendor_name'])),
               if (i['department_name'] != null) ('Department', txt(i['department_name'])),
               if (i['project_or_work_order'] != null) ('Project / WO', txt(i['project_or_work_order'])),
-              ('Requested By', txt(i['requested_by_name'])),
-              ('Issued By', txt(i['issued_by_name'])),
+              if (i['requested_by_name'] != null) ('Requested By', txt(i['requested_by_name'])),
+              if (i['issued_by_name'] != null) ('Issued By', txt(i['issued_by_name'])),
               ('Date', fmtDate(i['issue_date'])),
               ('Items', '${jsonList(i['items']).length}'),
             ],
             onTap: () => openThen(ctx, IssueDetailScreen(issueId: toInt(i['id'])!), reload),
           ),
-        ),
       );
 }
 
@@ -124,7 +138,8 @@ class IssueDetailScreen extends StatelessWidget {
                 if (i['op_number'] != null)
                   FieldRow('Project',
                       '${i['op_number']}${i['element_no'] != null ? ' · ${i['element_no']}' : ''}${i['element_label'] != null ? ' — ${i['element_label']}' : ''}'),
-                if (i['p2p_number'] != null) FieldRow('Purchase Requisition', i['p2p_number']),
+                if (i['p2p_number'] != null)
+                  FieldRow('Purchase Requisition', RecLink(txt(i['p2p_number']), recPath('/dashboard/p2p', i['p2p_request_id']))),
               ]),
               if (dispatch)
                 DetailSection('Dispatch & Return', children: [
@@ -148,10 +163,13 @@ class IssueDetailScreen extends StatelessWidget {
                 if (items.isEmpty) const Hint('No item lines on this issue.'),
                 for (final l in items)
                   LineTile(
+                    onTap: itemPath(l['item_id']) == null ? null : () => openRecordLink(ctx, itemPath(l['item_id'])!),
                     title: '${txt(l['item_code'])} — ${txt(l['item_name'])}',
+                    // Name printed on the delivery challan (as on the vendor's bill).
+                    subtitle: l['dc_name'] != null ? 'On DC: ${l['dc_name']}' : null,
                     trailing: fmtQ(l['quantity'], l['uom']),
                     facts: [
-                      MiniFact('Batch', txt(l['batch_number'])),
+                      if (l['batch_number'] != null) MiniFact('Batch', txt(l['batch_number'])),
                       if (l['bin_code'] != null) MiniFact('Bin', txt(l['bin_code'])),
                       if (l['serial_numbers'] is List && (l['serial_numbers'] as List).isNotEmpty)
                         MiniFact('Serial no.', (l['serial_numbers'] as List).join(', ')),
@@ -201,6 +219,11 @@ bool _isRequired(String rule) => rule == 'required' || rule.startsWith('if:') ||
 
 class _IssueLine {
   int? itemId;
+
+  /// The item's name as on the vendor's bill, printed on the delivery challan;
+  /// [dcAuto] = filled from the item's remembered bill names (replaced when the item changes).
+  final dcName = TextEditingController();
+  bool dcAuto = false;
   final qty = TextEditingController();
   String batch = '';
   final batchText = TextEditingController();
@@ -230,13 +253,37 @@ Future<Json?> openIssueForm(BuildContext context, {bool challan = false}) async 
     standard = jsonMap(r[1]);
     projects = r[2] as List<Json>;
   } catch (e) {
-    if (context.mounted) showSnack(context, "Couldn't load the issue form: ${ApiClient.describe(e)}", error: true);
+    if (context.mounted) await showMessage(context, "Couldn't load the issue form", ApiClient.describe(e), danger: true);
     return null;
   }
   if (!context.mounted) return null;
-  final storeManager = Perm.isAdmin || Perm.user['is_store_manager'] == true;
+  // Production: every project — Project Management projects ("pm:<id>") and past machines
+  // without one ("erp:<id>") — in one list sorted by number; no work order no. / unit.
+  var allProjects = <Option<String>>[];
+  try {
+    final pm = (await Api.list('/projects/units/lookup', query: {'include_projects': true, 'any_status': true}))
+        .rows
+        .where((r) => r['element_id'] == null && toInt(r['project_id']) != null)
+        .toList();
+    final viaPm = {for (final r in pm) if (toInt(r['machine_id']) != null) toInt(r['machine_id'])};
+    allProjects = [
+      for (final r in pm) Option('pm:${r['project_id']}', txt(r['project_code'] ?? r['display'])),
+      for (final m in projects)
+        if (!viaPm.contains(toInt(m['id'])) && m['label'] != null) Option('erp:${m['id']}', txt(m['label'])),
+    ]..sort((a, b) => a.label.compareTo(b.label));
+  } catch (_) {}
+  if (!context.mounted) return null;
   String? issueType = challan ? 'job_work' : null;
   int? loc;
+  Json? pickedStore;
+  // Project-stock override: an admin, a user with the Store Manager flag, or the picked store's own
+  // manager — the people the server lets through; the field only shows to them.
+  bool storeManager() =>
+      Perm.isAdmin ||
+      Perm.user['is_store_manager'] == true ||
+      (pickedStore?['manager_user_id'] != null && pickedStore?['manager_user_id'] == Perm.userId);
+  // Names on vendor bills per item (latest first), learnt from goods receipts.
+  final billNames = <int, List<String>>{};
   final vals = <String, Object?>{};
   final textCtl = <String, TextEditingController>{};
   final lookups = <String, List<Json>>{};
@@ -251,6 +298,27 @@ Future<Json?> openIssueForm(BuildContext context, {bool challan = false}) async 
   final typeChoices = types.where((t) => t['value'] != 'job_work' && t['allowed'] != false).toList();
 
   Json? spec() => issueType == null ? null : (standard[issueType] is Map ? jsonMap(standard[issueType]) : null);
+  bool onDc() => jsonList(spec()?['fields']).any((f) => f['key'] == 'challan_number');
+  bool isProduction() => issueType == 'production';
+
+  void fillDc(_IssueLine l, List<String> names) {
+    if (l.dcName.text.isNotEmpty && !l.dcAuto) return;
+    l.dcName.text = names.isEmpty ? '' : names.first;
+    l.dcAuto = names.isNotEmpty;
+  }
+
+  void loadBillNames(_IssueLine l, StateSetter setS) {
+    final id = l.itemId!;
+    if (billNames.containsKey(id)) return setS(() => fillDc(l, billNames[id]!));
+    Api.get('/store/material-issues/bill-names', query: {'item_ids': '$id'}).then((r) {
+      final m = jsonMap(r);
+      final names = m['$id'] is List ? (m['$id'] as List).map((e) => '$e').toList() : <String>[];
+      setS(() {
+        billNames[id] = names;
+        if (l.itemId == id) fillDc(l, names);
+      });
+    }, onError: (Object _) {/* no remembered name: the field stays empty to type */});
+  }
   List<Json> shownFields() =>
       jsonList(spec()?['fields']).where((f) => !'${f['rule']}'.startsWith('if:') || _condHolds('${f['rule']}'.substring(3), vals)).toList();
 
@@ -292,8 +360,17 @@ Future<Json?> openIssueForm(BuildContext context, {bool challan = false}) async 
     final key = '${f['key']}';
     final rule = '${f['rule']}';
     final req = _isRequired(rule);
-    final label = '${f['label']}${rule.startsWith('one_of:') ? ' (or the other)' : ''}';
+    final label =
+        '${isProduction() && f['kind'] == 'erp_project' ? 'Project' : f['label']}${rule.startsWith('one_of:') ? ' (or the other)' : ''}';
     final v = vals[key];
+    if (isProduction() && f['kind'] == 'erp_project') {
+      return AppSelect<String>(
+          label: label,
+          required: req,
+          value: v?.toString(),
+          options: allProjects,
+          onChanged: (o) => setS(() => vals[key] = o?.value));
+    }
     switch (f['kind']) {
       case 'bool':
         return AppSelect<bool>(
@@ -363,12 +440,43 @@ Future<Json?> openIssueForm(BuildContext context, {bool challan = false}) async 
       children: [
         ItemSelect(
             value: l.itemId,
-            onChanged: (x) => setS(() {
-                  l.itemId = toInt(x?['id']);
-                  l.batch = '';
-                  l.binId = null;
-                  l.serials = [];
-                })),
+            onChanged: (x) {
+              setS(() {
+                l.itemId = toInt(x?['id']);
+                l.batch = '';
+                l.binId = null;
+                l.serials = [];
+                if (l.dcAuto || l.dcName.text.isEmpty) {
+                  l.dcName.clear();
+                  l.dcAuto = false;
+                }
+              });
+              if (l.itemId != null && onDc()) loadBillNames(l, setS);
+            }),
+        if (it != null)
+          AppTextField(
+              key: ValueKey('tech-${l.itemId}'),
+              label: 'Technical details',
+              initialValue: '${it['specification'] ?? it['description'] ?? '—'}',
+              enabled: false),
+        // Material that leaves on a delivery challan: the name on the vendor's bill is printed on it.
+        if (onDc()) ...[
+          AppTextField(
+              label: 'Name on DC',
+              controller: l.dcName,
+              hint: l.itemId == null ? 'Shows after the item is picked' : "Name as on the vendor's bill",
+              onChanged: (_) => l.dcAuto = false),
+          if ((billNames[l.itemId] ?? const []).length > 1)
+            ChoicePills<String>(
+              label: 'Names on earlier bills',
+              options: [for (final n in billNames[l.itemId]!) Option(n, n)],
+              value: l.dcName.text,
+              onChanged: (n) => setS(() {
+                l.dcName.text = n;
+                l.dcAuto = false;
+              }),
+            ),
+        ],
         AppTextField(
             label: 'Quantity${it?['uom'] != null ? ' (${it!['uom']})' : ''}',
             required: true,
@@ -433,6 +541,7 @@ Future<Json?> openIssueForm(BuildContext context, {bool challan = false}) async 
             onChanged: (l) {
               setS(() {
                 loc = toInt(l?['id']);
+                pickedStore = l;
                 stock = null;
                 for (final x in lines) {
                   x.binId = null;
@@ -474,14 +583,16 @@ Future<Json?> openIssueForm(BuildContext context, {bool challan = false}) async 
             required: sp?['remarks_label'] != null,
             controller: remarks,
             maxLines: 3),
-        if (storeManager)
+        if (storeManager())
           AppTextField(
               label: 'Reason for using project stock (Store Manager)',
               controller: override,
               hint: 'Only if stock held for another vehicle must be issued here'),
         if (sp?['leaves_factory'] == true) const Hint('This material leaves the factory, so it travels on a delivery challan.'),
         if (sp?['manager_only'] == true)
-          const Hint('A write-off — only a Store Manager or admin can post it.', color: Color(0xFFB45309)),
+          const Hint(
+              'A write-off — the stock leaves the books for good. Who may use this issue type is set per role (Store › Issues › Visibility › Issue Type).',
+              color: Color(0xFFB45309)),
         if (issueType == 'dispatch')
           Hint(
               'Dispatch checks (Quality rule 8): each finished-goods line needs its batch / serial and an accepted final inspection'
@@ -633,13 +744,18 @@ Future<Json?> openIssueForm(BuildContext context, {bool challan = false}) async 
         'location_id': loc,
         'issue_type': issueType,
         for (final f in shown)
-          if (filled('${f['key']}'))
+          if (filled('${f['key']}') && !(isProduction() && f['kind'] == 'erp_project'))
             '${f['key']}': vals['${f['key']}'] is bool
                 ? vals['${f['key']}']
                 : (_lookupOf.containsKey(f['kind']) || f['kind'] == 'erp_project' || f['kind'] == 'item')
                     ? toInt(vals['${f['key']}'])
                     : '${vals['${f['key']}']}'.trim(),
         'remarks': blankToNull(remarks.text),
+        // Production's one project list: a Project Management project or a past machine.
+        if (isProduction() && '${vals['erp_project_id'] ?? ''}'.startsWith('pm:'))
+          'order_project_id': int.tryParse('${vals['erp_project_id']}'.substring(3)),
+        if (isProduction() && '${vals['erp_project_id'] ?? ''}'.startsWith('erp:'))
+          'erp_project_id': int.tryParse('${vals['erp_project_id']}'.substring(4)),
         if (validBack.isNotEmpty)
           'output_items': [for (final l in validBack) {'item_id': l.itemId, 'quantity': parseNum(l.qty.text)}],
         if (sp?['order_project'] == true && unit != null) ...{
@@ -656,6 +772,7 @@ Future<Json?> openIssueForm(BuildContext context, {bool challan = false}) async 
                   ? blankToNull(l.batch)
                   : blankToNull(l.batchText.text),
               'remarks': blankToNull(l.remarks.text),
+              if (onDc()) 'dc_name': blankToNull(l.dcName.text),
               'bin_id': l.binId,
               if (l.serials.isNotEmpty) 'serials': l.serials,
             },
@@ -707,20 +824,16 @@ class _TransfersTabState extends State<TransfersTab> {
   List<Json> _all = const [];
   String? _status;
 
+  Future<void> _new() async {
+    final t = await openTransferForm(context);
+    if (t != null && mounted) {
+      _list.currentState?.reload();
+      openScreen(context, TransferDetailScreen(transferId: toInt(t['id'])!));
+    }
+  }
+
   @override
-  Widget build(BuildContext context) => Scaffold(
-        floatingActionButton: can('transfers', 'create')
-            ? CreateFab(
-                label: 'New Transfer',
-                onPressed: () async {
-                  final t = await openTransferForm(context);
-                  if (t != null && context.mounted) {
-                    _list.currentState?.reload();
-                    openScreen(context, TransferDetailScreen(transferId: toInt(t['id'])!));
-                  }
-                })
-            : null,
-        body: ApiListView(
+  Widget build(BuildContext context) => ApiListView(
           key: _list,
           load: (page, s) async {
             final p = await Api.list('/store/stock-transfers');
@@ -732,20 +845,34 @@ class _TransfersTabState extends State<TransfersTab> {
               ? 'No transfers in this status — pick another status above.'
               : 'No stock transfers yet${can('transfers', 'create') ? ' — use + New Transfer to move stock between stores.' : '.'}',
           header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            const StorePageHeader('Stock Transfers',
-                subtitle: 'Move stock between stores: approve, dispatch, then the receiving store confirms receipt.'),
-            ChipRow([
-              CountChip('All', _all.length, selected: _status == null, onTap: () {
-                setState(() => _status = null);
-                _list.currentState?.reload();
-              }),
-              for (final (v, l) in _trFilters)
-                CountChip(l, _all.where((t) => t['status'] == v).length, color: _trColor[v], selected: _status == v, onTap: () {
-                  setState(() => _status = _status == v ? null : v);
+            StorePageHeader('Stock Transfers',
+                subtitle: 'Move stock between stores: approve, dispatch, then the receiving store confirms receipt.',
+                actions: [if (can('transfers', 'create')) HeaderButton('+ New Transfer', onPressed: _new)]),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: SegmentPills(
+                labels: ['All', for (final f in _trFilters) f.$2],
+                counts: [_all.length, for (final f in _trFilters) _all.where((t) => t['status'] == f.$1).length],
+                index: _status == null ? 0 : 1 + _trFilters.indexWhere((f) => f.$1 == _status),
+                onChanged: (i) {
+                  setState(() => _status = i == 0 ? null : _trFilters[i - 1].$1);
                   _list.currentState?.reload();
-                }),
-            ]),
+                },
+              ),
+            ),
           ]),
+          columns: webNarrow(context)
+              ? null
+              : [
+                  WebColumn<Json>('Transfer #', cell: (t) => txt(t['transfer_number']), width: 140, link: true, sortKey: 'transfer_number'),
+                  WebColumn<Json>('From', cell: (t) => txt(t['from_location_name']), flex: 1, minWidth: 160),
+                  WebColumn<Json>('To', cell: (t) => txt(t['to_location_name']), flex: 1, minWidth: 160),
+                  WebColumn<Json>('Date', cell: (t) => fmtDate(t['transfer_date']), width: 110),
+                  WebColumn<Json>('Items', cell: (t) => '${jsonList(t['items']).length}', width: 80, numeric: true),
+                  WebColumn<Json>('Status',
+                      cell: (t) => pill(txt(t['status_label'] ?? humanize(t['status'])), _trColor[t['status']] ?? cGrey), width: 160),
+                ],
+          onRowTap: (t, reload) => openThen(context, TransferDetailScreen(transferId: toInt(t['id'])!), reload),
           itemBuilder: (ctx, t, reload) => RecordCard(
             code: txt(t['transfer_number']),
             title: '${txt(t['from_location_name'])} → ${txt(t['to_location_name'])}',
@@ -753,7 +880,6 @@ class _TransfersTabState extends State<TransfersTab> {
             meta: [('Date', fmtDate(t['transfer_date'])), ('Items', '${jsonList(t['items']).length}')],
             onTap: () => openThen(ctx, TransferDetailScreen(transferId: toInt(t['id'])!), reload),
           ),
-        ),
       );
 }
 
@@ -890,9 +1016,7 @@ class _TransferDetailScreenState extends State<TransferDetailScreen> {
           final noteReady = ['approved', 'in_transit', 'received'].contains(status);
           final items = jsonList(t['items']);
           String inr(Object? n) => fmtMoney(n ?? 0);
-          return SubPage(
-            title: txt(t['transfer_number']),
-            bottom: actionBar([
+          final acts = <Widget>[
               if (t['can_cancel'] == true)
                 secondaryAction('Cancel Transfer', () async {
                   final ok = await confirmDialog(ctx,
@@ -907,10 +1031,14 @@ class _TransferDetailScreenState extends State<TransferDetailScreen> {
                 }, color: cRed),
               if (t['can_dispatch'] == true) primaryAction('Dispatch', () => _dispatch(t)),
               if (t['can_receive'] == true) primaryAction('Confirm Receipt', () => _receive(t), color: cGreen),
-            ]),
+          ];
+          return SubPage(
+            title: txt(t['transfer_number']),
+            actions: detailActions(ctx, acts),
+            bottom: phoneActionBar(ctx, acts),
             body: detailList([
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                padding: const EdgeInsets.only(bottom: 12),
                 child: Row(children: [
                   for (var i = 0; i < _trSteps.length; i++) ...[
                     if (i > 0) const SizedBox(width: 4),
@@ -941,7 +1069,7 @@ class _TransferDetailScreenState extends State<TransferDetailScreen> {
                 ]),
               ),
               if (closed && t['rejected_reason'] != null)
-                Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 12), child: InfoNote('Rejected: ${t['rejected_reason']}', color: cRed)),
+                Padding(padding: const EdgeInsets.only(bottom: 12), child: InfoNote('Rejected: ${t['rejected_reason']}', color: cRed)),
               SummaryCard(
                 title: txt(t['transfer_number']),
                 text:
@@ -958,7 +1086,7 @@ class _TransferDetailScreenState extends State<TransferDetailScreen> {
               ]),
               if (t['dispatched_at'] != null || status == 'in_transit' || status == 'received')
                 DetailSection('Dispatch', children: [
-                  FieldRow('Dispatched', t['dispatched_at'] == null ? null : '${t['dispatched_by_name'] ?? '—'}, ${fmtDateTime(t['dispatched_at'])}'),
+                  FieldRow('Dispatched', t['dispatched_at'] == null ? null : [t['dispatched_by_name'], fmtDateTime(t['dispatched_at'])].where((x) => x != null).join(', ')),
                   FieldRow('Vehicle / Transporter', [t['vehicle_number'], t['transporter_name']].where((x) => x != null).join(' · ')),
                   FieldRow('Driver / E-way Bill',
                       [t['driver_name'], t['driver_phone'], if (t['eway_bill_number'] != null) 'EWB ${t['eway_bill_number']}'].where((x) => x != null).join(' · ')),
@@ -978,7 +1106,7 @@ class _TransferDetailScreenState extends State<TransferDetailScreen> {
                 ]),
               if (t['received_at'] != null)
                 DetailSection('Receipt', children: [
-                  FieldRow('Received', '${t['received_by_name'] ?? '—'}, ${fmtDateTime(t['received_at'])}'),
+                  FieldRow('Received', [t['received_by_name'], fmtDateTime(t['received_at'])].where((x) => x != null).join(', ')),
                   FieldRow('Receipt Remarks', t['receipt_remarks']),
                 ]),
               DetailSection('Remarks', children: [FieldRow('Remarks', t['remarks'])]),
@@ -987,10 +1115,13 @@ class _TransferDetailScreenState extends State<TransferDetailScreen> {
               DetailSection('Items (${items.length})', children: [
                 for (final l in items)
                   LineTile(
+                    onTap: itemPath(l['item_id']) == null ? null : () => openRecordLink(ctx, itemPath(l['item_id'])!),
                     title: '${txt(l['item_code'])} — ${txt(l['item_name'])}',
+                    // Name printed on the delivery challan (as on the vendor's bill).
+                    subtitle: l['dc_name'] != null ? 'On DC: ${l['dc_name']}' : null,
                     trailing: fmtQ(l['quantity'], l['uom']),
                     facts: [
-                      MiniFact('Batch', txt(l['batch_number'])),
+                      if (l['batch_number'] != null) MiniFact('Batch', txt(l['batch_number'])),
                       if (l['from_bin_code'] != null) MiniFact('From bin', txt(l['from_bin_code'])),
                       if (l['to_bin_code'] != null) MiniFact('To bin', txt(l['to_bin_code'])),
                       if (l['serial_numbers'] is List && (l['serial_numbers'] as List).isNotEmpty)
@@ -1056,17 +1187,23 @@ class _ReservationsTabState extends State<ReservationsTab> {
     if (done) _list.currentState?.reload();
   }
 
+  String _projectText(Json r) => r['op_number'] != null
+      ? '${r['op_number']}${r['element_no'] != null ? ' · ${r['element_no']}' : ''}${r['source_reference'] != null ? ' (held from ${r['source_reference']})' : ''}'
+      : [r['project'], r['production_order']].where((x) => x != null && '$x'.isNotEmpty).join(' / ');
+
+  bool _canAct(Json r) => r['status'] == 'active' && can('reservations', 'edit');
+
+  /// Phone: a tap on an active reservation asks Fulfill or Cancel.
+  Future<void> _choose(Json r) async {
+    final pick = await choiceDialog(context,
+        title: txt(r['reservation_number']),
+        message: '${txt(r['item_code'])} — ${txt(r['item_name'])} · ${fmtQ(r['quantity'], r['uom'])}',
+        choices: const [('cancel', 'Cancel reservation'), ('fulfill', 'Fulfill')]);
+    if (pick != null) await _act(r, pick);
+  }
+
   @override
-  Widget build(BuildContext context) => Scaffold(
-        floatingActionButton: can('reservations', 'create')
-            ? CreateFab(
-                label: 'New Reservation',
-                onPressed: () async {
-                  final ok = await openReservationForm(context);
-                  if (ok) _list.currentState?.reload();
-                })
-            : null,
-        body: ApiListView(
+  Widget build(BuildContext context) => ApiListView(
           key: _list,
           load: (page, s) => Api.list('/store/stock-reservations', query: {
             if (_filter != null) 'order_project_id': _filter!.projectId,
@@ -1077,21 +1214,36 @@ class _ReservationsTabState extends State<ReservationsTab> {
               ? 'No project stock reservations match this filter.'
               : 'No stock reservations yet — use + New Reservation to earmark stock for a project or production order.',
           header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            const StorePageHeader('Stock Reservations'),
-            ChipRow([
-              for (final (k, l) in [('all', 'All reservations'), ('project', 'Project stock')])
-                CountChip(l, null, selected: _view == k, onTap: () {
+            StorePageHeader('Stock Reservations', actions: [
+              if (can('reservations', 'create'))
+                HeaderButton('+ New Reservation', onPressed: () async {
+                  final ok = await openReservationForm(context);
+                  if (ok) _list.currentState?.reload();
+                }),
+            ]),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: SegmentPills(
+                labels: const ['All reservations', 'Project stock'],
+                index: _view == 'project' ? 1 : 0,
+                onChanged: (i) {
+                  final k = i == 1 ? 'project' : 'all';
                   setState(() {
                     _view = k;
                     if (k == 'all') _filter = null;
                   });
                   _list.currentState?.reload();
-                }),
-            ]),
+                },
+              ),
+            ),
             if (_view == 'project')
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: ProjectUnitSelect(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 420),
+                    child: ProjectUnitSelect(
                   label: 'Every project — or pick one / a unit',
                   requireElement: false,
                   value: _filter,
@@ -1100,8 +1252,30 @@ class _ReservationsTabState extends State<ReservationsTab> {
                     _list.currentState?.reload();
                   },
                 ),
+                  ),
+                ),
               ),
           ]),
+          columns: webNarrow(context)
+              ? null
+              : [
+                  WebColumn<Json>('Reservation #', cell: (r) => txt(r['reservation_number']), width: 140, sortKey: 'reservation_number'),
+                  WebColumn<Json>('Item', cell: (r) => '${txt(r['item_code'])} — ${txt(r['item_name'])}', flex: 2, minWidth: 200),
+                  WebColumn<Json>('Store', cell: (r) => r['location_name'] ?? '', width: 140),
+                  WebColumn<Json>('Quantity', cell: (r) => fmtQ(r['quantity'], r['uom']), width: 110, numeric: true),
+                  WebColumn<Json>('Project / PO', cell: _projectText, flex: 1, minWidth: 170),
+                  WebColumn<Json>('Required Date', cell: (r) => r['required_date'] == null ? '' : fmtDate(r['required_date']), width: 130),
+                  WebColumn<Json>('Status',
+                      cell: (r) => pill(_resLabel[r['status']] ?? humanize(r['status']), _resColor[r['status']] ?? cGrey), width: 120),
+                  WebColumn<Json>('',
+                      cell: (r) => _canAct(r)
+                          ? Wrap(spacing: 6, runSpacing: 4, children: [
+                              WebButton('Fulfill', small: true, onPressed: () => _act(r, 'fulfill')),
+                              WebButton('Cancel', small: true, kind: WebButtonKind.danger, onPressed: () => _act(r, 'cancel')),
+                            ])
+                          : '',
+                      width: 170),
+                ],
           itemBuilder: (ctx, r, reload) => RecordCard(
             code: txt(r['reservation_number']),
             title: '${txt(r['item_code'])} — ${txt(r['item_name'])}',
@@ -1109,43 +1283,11 @@ class _ReservationsTabState extends State<ReservationsTab> {
             trailing: pill(_resLabel[r['status']] ?? humanize(r['status']), _resColor[r['status']] ?? cGrey),
             meta: [
               ('Quantity', fmtQ(r['quantity'], r['uom'])),
-              (
-                'Project / PO',
-                r['op_number'] != null
-                    ? '${r['op_number']}${r['element_no'] != null ? ' · ${r['element_no']}' : ''}${r['source_reference'] != null ? ' (held from ${r['source_reference']})' : ''}'
-                    : ([r['project'], r['production_order']].where((x) => x != null && '$x'.isNotEmpty).join(' / ').isEmpty
-                        ? '—'
-                        : [r['project'], r['production_order']].where((x) => x != null && '$x'.isNotEmpty).join(' / '))
-              ),
-              ('Required Date', fmtDate(r['required_date'])),
+              if (_projectText(r).isNotEmpty) ('Project / PO', _projectText(r)),
+              if (r['required_date'] != null) ('Required Date', fmtDate(r['required_date'])),
             ],
-            onTap: r['status'] == 'active' && can('reservations', 'edit')
-                ? () => showModalBottomSheet<void>(
-                      context: ctx,
-                      builder: (sheet) => SafeArea(
-                        child: Column(mainAxisSize: MainAxisSize.min, children: [
-                          ListTile(
-                            leading: const Icon(Icons.check_circle_outline_rounded, color: cGreen),
-                            title: const Text('Fulfill'),
-                            onTap: () {
-                              Navigator.pop(sheet);
-                              _act(r, 'fulfill');
-                            },
-                          ),
-                          ListTile(
-                            leading: const Icon(Icons.cancel_outlined, color: cRed),
-                            title: const Text('Cancel'),
-                            onTap: () {
-                              Navigator.pop(sheet);
-                              _act(r, 'cancel');
-                            },
-                          ),
-                        ]),
-                      ),
-                    )
-                : null,
+            onTap: _canAct(r) ? () => _choose(r) : null,
           ),
-        ),
       );
 }
 
@@ -1170,7 +1312,7 @@ Future<bool> openReservationForm(BuildContext context) async {
     StockSnapshot.load(loc!).then((s) => setS(() {
           stock = s;
           stockError = null;
-        }), onError: (Object e) => setS(() => stockError = "Could not load the store's stock. Tap Refresh stock to try again."));
+        }), onError: (Object e) => setS(() => stockError = "Could not load the store's stock. $tapWord Refresh stock to try again."));
   }
 
   Map<int, double> demand() {

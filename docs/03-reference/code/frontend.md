@@ -1,9 +1,9 @@
 # Frontend reference
 
-> **GENERATED FILE. Do not edit by hand.** Source: `frontend/src` (file walk). Generated on 2026-11-28 from commit ff742397 plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: `frontend/src` (file walk). Generated on 2026-12-07 from commit 3cdd5ead plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
-**359 pages** (Next.js App Router). `[id]` segments are signed record references, never raw ids.
+**358 pages** (Next.js App Router). `[id]` segments are signed record references, never raw ids.
 
 ## app (1)
 
@@ -119,7 +119,7 @@
 | `/dashboard/erp/service-requests` | `src/app/dashboard/erp/service-requests/page.tsx` |
 | `/dashboard/erp/settings` | `src/app/dashboard/erp/settings/page.tsx` |
 
-## finance (24)
+## finance (25)
 
 | Route | File |
 |---|---|
@@ -141,6 +141,7 @@
 | `/dashboard/finance/outstanding` | `src/app/dashboard/finance/outstanding/page.tsx` |
 | `/dashboard/finance` | `src/app/dashboard/finance/page.tsx` |
 | `/dashboard/finance/payments/advances` | `src/app/dashboard/finance/payments/advances/page.tsx` |
+| `/dashboard/finance/payments/old-hr-claims` | `src/app/dashboard/finance/payments/old-hr-claims/page.tsx` |
 | `/dashboard/finance/payments` | `src/app/dashboard/finance/payments/page.tsx` |
 | `/dashboard/finance/payments/runs` | `src/app/dashboard/finance/payments/runs/page.tsx` |
 | `/dashboard/finance/purchase` | `src/app/dashboard/finance/purchase/page.tsx` |
@@ -148,7 +149,7 @@
 | `/dashboard/finance/sales` | `src/app/dashboard/finance/sales/page.tsx` |
 | `/dashboard/finance/settings` | `src/app/dashboard/finance/settings/page.tsx` |
 
-## hr (34)
+## hr (31)
 
 | Route | File |
 |---|---|
@@ -171,8 +172,6 @@
 | `/dashboard/hr/masters` | `src/app/dashboard/hr/masters/page.tsx` |
 | `/dashboard/hr/me/assets` | `src/app/dashboard/hr/me/assets/page.tsx` |
 | `/dashboard/hr/me/attendance` | `src/app/dashboard/hr/me/attendance/page.tsx` |
-| `/dashboard/hr/me/claims/[id]` | `src/app/dashboard/hr/me/claims/[id]/page.tsx` |
-| `/dashboard/hr/me/claims` | `src/app/dashboard/hr/me/claims/page.tsx` |
 | `/dashboard/hr/me/leave` | `src/app/dashboard/hr/me/leave/page.tsx` |
 | `/dashboard/hr/me` | `src/app/dashboard/hr/me/page.tsx` |
 | `/dashboard/hr/me/travel` | `src/app/dashboard/hr/me/travel/page.tsx` |
@@ -183,7 +182,6 @@
 | `/dashboard/hr/safety/new` | `src/app/dashboard/hr/safety/new/page.tsx` |
 | `/dashboard/hr/safety` | `src/app/dashboard/hr/safety/page.tsx` |
 | `/dashboard/hr/settings` | `src/app/dashboard/hr/settings/page.tsx` |
-| `/dashboard/hr/travel/claims/[id]` | `src/app/dashboard/hr/travel/claims/[id]/page.tsx` |
 | `/dashboard/hr/travel` | `src/app/dashboard/hr/travel/page.tsx` |
 | `/dashboard/hr/visitors` | `src/app/dashboard/hr/visitors/page.tsx` |
 
@@ -284,7 +282,7 @@
 | `/dashboard/organization/workflows/[key]` | `src/app/dashboard/organization/workflows/[key]/page.tsx` |
 | `/dashboard/organization/workflows` | `src/app/dashboard/organization/workflows/page.tsx` |
 
-## p2p (22)
+## p2p (23)
 
 | Route | File |
 |---|---|
@@ -301,6 +299,7 @@
 | `/dashboard/p2p/purchase-orders/[id]` | `src/app/dashboard/p2p/purchase-orders/[id]/page.tsx` |
 | `/dashboard/p2p/purchase-orders/amendments/[id]` | `src/app/dashboard/p2p/purchase-orders/amendments/[id]/page.tsx` |
 | `/dashboard/p2p/purchase-orders/new` | `src/app/dashboard/p2p/purchase-orders/new/page.tsx` |
+| `/dashboard/p2p/purchase-orders/open/[id]` | `src/app/dashboard/p2p/purchase-orders/open/[id]/page.tsx` |
 | `/dashboard/p2p/purchase-orders` | `src/app/dashboard/p2p/purchase-orders/page.tsx` |
 | `/dashboard/p2p/purchase-orders/sent/[id]` | `src/app/dashboard/p2p/purchase-orders/sent/[id]/page.tsx` |
 | `/dashboard/p2p/rfq/[id]/comparison` | `src/app/dashboard/p2p/rfq/[id]/comparison/page.tsx` |
@@ -572,7 +571,7 @@
 | `src/components/erp/ConfirmDialog.tsx` | ConfirmDialog |
 | `src/components/erp/ContractChip.tsx` | ContractChip |
 | `src/components/erp/DateField.tsx` | DateField |
-| `src/components/erp/desktopNotifications.ts` | DESKTOP_ICON, DesktopState, desktopBridge, desktopSupported, desktopState, setDesktopPref, lastShownId, setLastShownId,… |
+| `src/components/erp/desktopNotifications.ts` | DESKTOP_ICON, DesktopState, desktopBridge, inWindowsApp, windowsAppCheckInBlocked, desktopSupported, desktopState, setD… |
 | `src/components/erp/ErpNav.tsx` | ERP_TABS, seesErpDashboard, erpHomeHref, useErpTabAccess, ErpNav |
 | `src/components/erp/ErrorRecoveryDialog.tsx` | ErrorRecoveryDialog |
 | `src/components/erp/ExportDialog.tsx` | ExportItem, ExportDialog |
@@ -609,6 +608,7 @@
 | `src/components/finance/financeSheet.tsx` | SField, SRow, sw, sg, SheetBody, SheetFooter |
 | `src/components/finance/financeUi.tsx` | inputStyle, labelStyle, sectionStyle, primaryBtnStyle, secondaryBtnStyle, linkBtnStyle, dangerLinkStyle, thStyle, tdSty… |
 | `src/components/finance/GuaranteesTab.tsx` | GuaranteesTab |
+| `src/components/finance/OldHrClaimSheet.tsx` | OldHrClaim, OldHrClaimSheet |
 | `src/components/finance/OutstandingSubNav.tsx` | OutstandingSubNav |
 | `src/components/finance/ProductCostingTabs.tsx` | CostEstimatesTab, OrderVarianceTab |
 | `src/components/finance/ProfitabilityTabs.tsx` | ProfitCentresTab, ProfitCentrePLTab, ProfitabilityTab |
@@ -618,16 +618,16 @@
 | `src/components/finance/voucherLabels.ts` | STATUS_LABELS, STATUS_HEX, VOUCHER_LABELS, POSTING_LABELS, SOURCE_DOCUMENTS, VOUCHER_PATH |
 | `src/components/hr/admin/adminUi.tsx` | fmtINR, fmtDate, fmtDateTime, fmtTime, todayIso, titleCase, Pill, ErrorBanner, SuccessBanner, PageHeader, primaryAction… |
 | `src/components/hr/admin/AssetDialogs.tsx` | ASSET_CATEGORY_LABELS, ASSET_CONDITION_LABELS, AssetFormDialog, IssueAssetDialog, ReturnAssetDialog |
-| `src/components/hr/admin/ClaimDetail.tsx` | CLAIM_STATUS_LABELS, CLAIM_STATUS_HEX, EXPENSE_CATEGORY_LABELS, ClaimHeaderDialog, ClaimDetail |
-| `src/components/hr/admin/ClaimFinancePanel.tsx` | ClaimFinancePanel |
-| `src/components/hr/admin/TravelDialogs.tsx` | TRAVEL_MODE_LABELS, TRAVEL_STATUS_LABELS, TRAVEL_STATUS_HEX, TravelFormDialog, TravelSummary |
+| `src/components/hr/admin/TravelDialogs.tsx` | TRAVEL_MODE_LABELS, TRAVEL_STATUS_LABELS, TRAVEL_STATUS_HEX, TRAVEL_DOC_TYPE_LABELS, hhmm, travelWhen, travelDates, Tra… |
 | `src/components/hr/admin/VisitorDialogs.tsx` | ID_PROOF_TYPES, toIstIso, RegisterVisitorDialog, EditVisitorDialog, CheckInDialog |
-| `src/components/hr/approvals/ExpenseApprovals.tsx` | ExpenseApprovals |
+| `src/components/hr/approvals/GeoPunchApprovals.tsx` | GeoPunchApprovals |
 | `src/components/hr/approvals/LeaveApprovals.tsx` | LeaveApprovals |
 | `src/components/hr/approvals/OvertimeApprovals.tsx` | OvertimeApprovals |
 | `src/components/hr/approvals/RegularizationApprovals.tsx` | RegularizationApprovals |
 | `src/components/hr/approvals/TravelApprovals.tsx` | TravelApprovals |
 | `src/components/hr/attendance/AttendanceCalendar.tsx` | MONTH_NAMES, AttendanceLegend, AttendanceCalendar, MonthPicker |
+| `src/components/hr/attendance/BiometricMachinesPanel.tsx` | BiometricMachinesPanel |
+| `src/components/hr/attendance/MachinePunchesList.tsx` | MachinePunchesList |
 | `src/components/hr/attendance/PeriodsPanel.tsx` | PeriodsPanel |
 | `src/components/hr/attendance/PunchImportPanel.tsx` | PunchImportPanel |
 | `src/components/hr/attendance/RosterPanel.tsx` | RosterPanel |
@@ -635,10 +635,15 @@
 | `src/components/hr/employee/EmployeeAssignmentTab.tsx` | EmployeeAssignmentTab |
 | `src/components/hr/employee/EmployeeAttendanceTab.tsx` | EmployeeAttendanceTab |
 | `src/components/hr/employee/EmployeeDocumentsTab.tsx` | EmployeeDocumentsTab |
+| `src/components/hr/employee/EmployeeHistorySection.tsx` | EmployeeHistorySection |
+| `src/components/hr/employee/EmployeeImportDialog.tsx` | EmployeeImportDialog |
 | `src/components/hr/employee/EmployeeLeaveTab.tsx` | EmployeeLeaveTab |
 | `src/components/hr/employee/EmployeeLifecycleTab.tsx` | EmployeeLifecycleTab |
+| `src/components/hr/employee/EmployeePhotoSlot.tsx` | EmployeePhotoSlot, EmployeeHeaderPhoto |
 | `src/components/hr/employee/EmployeeProfileForm.tsx` | EmployeeProfileForm |
 | `src/components/hr/employee/EmployeeProfileView.tsx` | employeeTenure, EmployeeHeaderSummary, EmployeeProfileView |
+| `src/components/hr/employee/FamilyMembers.tsx` | FAMILY_RELATIONS, FAMILY_RELATION_LABELS, MAX_FAMILY_MEMBERS, FamilyRow, emptyFamilyRow, toFamilyRows, toFamilyPayload,… |
+| `src/components/hr/employee/InductionCertificateActions.tsx` | InductionCertificateActions |
 | `src/components/hr/employee/JoiningDocumentsChecklist.tsx` | DocumentOwner, StagedDocument, uploadChecklistFile, UploadFailedNotice, JoiningDocumentsChecklist |
 | `src/components/hr/hcmUi.tsx` | inputStyle, labelStyle, sectionStyle, tableWrap, th, td, h3, hint, dmy, localIso, addDays, downloadBlob, Banner, Pill, … |
 | `src/components/hr/HrNav.tsx` | HrNav |
@@ -654,10 +659,25 @@
 | `src/components/hr/masters/GradesMaster.tsx` | GradesMaster |
 | `src/components/hr/masters/LeaveTypesMaster.tsx` | LeaveTypesMaster |
 | `src/components/hr/masters/masterUi.tsx` | sectionStyle, tableWrapStyle, thStyle, tdStyle, labelStyle, hintStyle, linkActionStyle, dangerActionStyle, mutedActionS… |
+| `src/components/hr/masters/PunchLocationsMaster.tsx` | PunchLocationsMaster |
 | `src/components/hr/masters/ShiftsMaster.tsx` | ShiftsMaster |
 | `src/components/hr/MyHrTabs.tsx` | MyHrTabs |
+| `src/components/hr/orgchart/canvasTypes.ts` | ExportMeta, Highlight, CanvasApi, EMPTY_HIGHLIGHT |
+| `src/components/hr/orgchart/exportChart.ts` | exportChart |
+| `src/components/hr/orgchart/exportPhotos.ts` | preparePhotos |
+| `src/components/hr/orgchart/layout.ts` | CARD_W, CARD_H, PersonNodeData, LabelNodeData, HierarchyLayout, edgeId, layoutHierarchy |
+| `src/components/hr/orgchart/OrgChartApp.tsx` | OrgChartApp |
+| `src/components/hr/orgchart/OrgChartCanvas.tsx` | OrgChartCanvas |
+| `src/components/hr/orgchart/OrgChartContext.ts` | OrgChartCtx, OrgChartContext, useOrgChart |
+| `src/components/hr/orgchart/OrgChartHeader.tsx` | HeaderChip, OrgChartHeader |
+| `src/components/hr/orgchart/OrgChartToolbar.tsx` | ToolbarProps, OrgChartToolbar |
+| `src/components/hr/orgchart/PersonNode.tsx` | PersonAvatar, cardBase, TeamToggle |
+| `src/components/hr/orgchart/ProfilePanel.tsx` | ProfilePanel |
+| `src/components/hr/orgchart/tree.ts` | OrgTree, buildTree, descendantsOf, ancestorsOf, searchMatches, isContractLabour, filtersActive, nodePasses, computeKeep… |
+| `src/components/hr/orgchart/types.ts` | OrgNodeKind, OrgNodeHr, OrgNode, OrgEdge, OrgDept, OrgCan, OrgCounts, OrgGraph, OrgFilters, EMPTY_FILTERS |
 | `src/components/hr/safety/PersonFields.tsx` | PersonForm, EMPTY_PERSON, personToPayload, PersonFields |
 | `src/components/hr/safety/types.ts` | Option, SafetyMeta, SafetyIncidentRow, SafetyPerson, SafetyAction, SafetyAttachment, SafetyIncident, SafetyStats, TimeD… |
+| `src/components/hr/SandwichScenarioTester.tsx` | SandwichScenarioTester |
 | `src/components/hr/time/MyTimeEvaluation.tsx` | MyTimeEvaluation |
 | `src/components/hr/time/TimeDaysTable.tsx` | TimeDaysTable |
 | `src/components/hydraulic/CalcResults.tsx` | formatCalcValue, keyResultText, CalcResults |
@@ -693,6 +713,7 @@
 | `src/components/organization/AssigneeRuleDialog.tsx` | AssigneeRule, AssigneeOption, describeRule, AssigneeRuleDialog |
 | `src/components/organization/CompanyPartnersPanel.tsx` | CompanyPartnersPanel |
 | `src/components/organization/DelegationForm.tsx` | DelegationForm |
+| `src/components/organization/HrRecordLinkPanel.tsx` | HrRecordLinkPanel |
 | `src/components/organization/OrganizationNav.tsx` | OrganizationNav |
 | `src/components/organization/OrgListItem.tsx` | orgEmptyStyle, OrgListItem |
 | `src/components/organization/PermissionMatrixEditor.tsx` | expandGrants, isTabCustomised, PermissionMatrixEditor |
@@ -703,32 +724,43 @@
 | `src/components/organization/useSodGuard.tsx` | useSodGuard |
 | `src/components/organization/VisibilityPreview.tsx` | hasVisibilityPreview, VisibilityPreview |
 | `src/components/organization/VisibilityRuleDialog.tsx` | VisibilityRuleDialog |
+| `src/components/p2p/AdminRevertAwardsDialog.tsx` | AdminRevertAwardsDialog |
 | `src/components/p2p/BackToQuotesDialog.tsx` | BackToQuotesDialog |
 | `src/components/p2p/BeforePOPendingList.tsx` | BeforePOPendingList |
 | `src/components/p2p/BuyerResponsibilityCard.tsx` | BuyerResponsibilityBuyer, BuyerResponsibilityCategory, BuyerResponsibilityPayload, BuyerResponsibilityCard |
+| `src/components/p2p/ChangeDeliveryDialog.tsx` | ChangeDeliveryPo, ChangeDeliveryDialog |
 | `src/components/p2p/ClosePoDialog.tsx` | ClosePoDialog |
 | `src/components/p2p/DiscardPoDraftDialog.tsx` | DiscardPoDraftTarget, DiscardPoDraftDialog |
 | `src/components/p2p/NotifyPeopleField.tsx` | MAX_NOTIFY_PEOPLE, NotifyPeopleField, NotifyPeopleSheet |
 | `src/components/p2p/P2PNav.tsx` | P2PNav |
 | `src/components/p2p/P2PRequestList.tsx` | P2PListStats, P2PRequestList |
-| `src/components/p2p/poAccounts.ts` | AccountsPo, EPS, fmtQty, isApproved, waitingText, poActionState, isRejectedPo |
+| `src/components/p2p/P2PRequestSidePanel.tsx` | P2PRequestSidePanel |
+| `src/components/p2p/poAccounts.ts` | AccountsPo, EPS, fmtQty, isApproved, waitingText, mayMoveToGrn, poActionState, isRejectedPo |
 | `src/components/p2p/PoAccountsSection.tsx` | PoAccountsSection |
 | `src/components/p2p/POAmendmentPanel.tsx` | POAmendmentPanel |
+| `src/components/p2p/PoApprovalSection.tsx` | PoApprovalSection |
 | `src/components/p2p/PoDeliveryCostsPanel.tsx` | PoDeliveryCostsPanel |
 | `src/components/p2p/PoDeskUploadDialog.tsx` | PoDeskUploadDialog |
 | `src/components/p2p/POOpenItems.tsx` | POOpenItems |
+| `src/components/p2p/PoTermsDialog.tsx` | PoTermsDialog |
 | `src/components/p2p/POTrackingDetail.tsx` | POTrackingDetail |
 | `src/components/p2p/POTrackingList.tsx` | POTrackingList |
 | `src/components/p2p/POTrackingShared.tsx` | clip, clip2, PO_CREATE_BTN, PO_TH, PO_TD, PO_CARD, FiltersButton, FiltersSheet, TrackRow, DEAD_PO_STAGES, isDeadPoStage… |
+| `src/components/p2p/PoVendorActions.tsx` | PoVendorActions |
 | `src/components/p2p/PRApprovalQueue.tsx` | PRApprovalQueue |
+| `src/components/p2p/ProjectHeadPicker.tsx` | PROJECT_HEAD_PURPOSES, ProjectHeadPicker |
 | `src/components/p2p/PrTracker.tsx` | PrTracker |
 | `src/components/p2p/PurchaseTrackingExportDialog.tsx` | PurchaseTrackingExportDialog |
 | `src/components/p2p/PurposeRulesCard.tsx` | PurposeRulesCard |
 | `src/components/p2p/ReassignLineDialog.tsx` | ReassignLine, ReassignLineDialog |
 | `src/components/p2p/RecordLink.tsx` | safePath, RECORD_BASE, recordLinkStyle, RecordLink |
+| `src/components/p2p/RecordQuickView.tsx` | QuickKind, RecordQuickView |
 | `src/components/p2p/ReopenRequestDialog.tsx` | ReopenVendor, ReopenRequestDialog |
+| `src/components/p2p/ReuploadTallyPoDialog.tsx` | ReuploadTallyPoDialog |
 | `src/components/p2p/RfqHandoffPanel.tsx` | HANDOFF_STATE_HEX, RfqHandoffPanel |
+| `src/components/p2p/RfqMailBox.tsx` | RfqMailBox |
 | `src/components/p2p/SendToAccountsDialog.tsx` | VENDOR_DOC_TYPE_OPTIONS, SendToAccountsDialog |
+| `src/components/p2p/SendToVendorDialog.tsx` | SendToVendorDialog |
 | `src/components/p2p/ServiceEntriesPanel.tsx` | ServiceEntriesPanel |
 | `src/components/p2p/ShortCloseLineDialog.tsx` | ShortCloseLine, ShortCloseLineDialog |
 | `src/components/p2p/UploadPODialog.tsx` | UploadPODialog |
@@ -843,6 +875,7 @@
 | `src/components/shared/ApprovalStages.tsx` | StageStep, ApprovalStages |
 | `src/components/shared/AttachmentPreview.tsx` | PreviewFile, fileExt, isNativeImage, formatFileSize, AttachmentThumb, AttachmentPreviewDialog |
 | `src/components/shared/charts.tsx` | BarChart, PieChart |
+| `src/components/shared/ColumnResize.tsx` | ColumnResize |
 | `src/components/shared/DesktopAppDownload.tsx` | openDesktopAppUpload, WINDOWS_APP_PAGE, DesktopAppDownload, DesktopAppUploadHost |
 | `src/components/shared/DesktopRefreshButton.tsx` | inDesktopApp, DesktopRefreshButton |
 | `src/components/shared/DraftBanner.tsx` | DraftBanner |
@@ -852,14 +885,17 @@
 | `src/components/shared/FormSheet.tsx` | SHEET, sheetInput, sheetLabel, sheetHint, srOnly, Req, SheetField, sheetBtn, SheetIconName, SheetIcon, SheetSection, Op… |
 | `src/components/shared/GlobalActivity.tsx` | GlobalActivity |
 | `src/components/shared/ImportDialog.tsx` | ImportOutcome, saveBlob, ImportDialog |
+| `src/components/shared/LocationMapPicker.tsx` | LocationMapPicker |
 | `src/components/shared/ManagedDocumentPanel.tsx` | ManagedDocumentPanel, openRecordInWord |
 | `src/components/shared/ModuleSettingsPage.tsx` | ModuleSettingsPage |
 | `src/components/shared/MoreValuesButtons.tsx` | MAX_EXTRA, squareBtn, canAddMore, AddMoreButton, RemoveValueButton, ValueRow |
 | `src/components/shared/navScroll.ts` | navScrollRef |
 | `src/components/shared/NavSettingsGear.tsx` | NavSettingsGear |
 | `src/components/shared/NotificationRulesPanel.tsx` | NotificationEvent, triggerText, NotificationRulesPanel |
+| `src/components/shared/OpenListButton.tsx` | OpenListItem, OpenListButton |
 | `src/components/shared/ReasonSheet.tsx` | ReasonSheetProps, ReasonSheet |
 | `src/components/shared/ReassignApproverForm.tsx` | ReassignApproverForm |
+| `src/components/shared/RememberedInput.tsx` | rememberedValues, rememberValues, RememberedInput |
 | `src/components/shared/ScopeNote.tsx` | ScopeNote |
 | `src/components/shared/Select.tsx` | SelectProps, Select |
 | `src/components/shared/TableFit.tsx` | TableFit |
@@ -933,9 +969,11 @@
 | `src/lib/format.ts` | formatDate, formatDateTime |
 | `src/lib/formDraft.ts` | FormDraft, useFormDraft, clearAllFormDrafts |
 | `src/lib/homeApi.ts` | HomeCard, HomeSummary, homeApi |
+| `src/lib/hrOrgChartApi.ts` | orgChartApi |
 | `src/lib/hrPreviewSamples.ts` | sampleEmployees, sampleEmployee, sampleLeaveTypes, sampleLeavePreview, sampleLeaveRequests, sampleLeaveBalances |
 | `src/lib/hydraulicPreviewSamples.ts` | sampleSystems, sampleHydTests, sampleHydTest |
 | `src/lib/idempotency.ts` | IDEMPOTENT_METHODS, keyFor, settle, clearPendingKeys |
+| `src/lib/indiaPlaces.ts` | INDIA_CITIES_BY_STATE, GST_STATE_BY_CODE, PAN_RE |
 | `src/lib/itemOptions.ts` | itemOptionDetail |
 | `src/lib/largeUpload.ts` | DIRECT_UPLOAD_THRESHOLD, UploadSession, DriveItem, uploadToSession |
 | `src/lib/lockVersion.ts` | rememberLockVersion, lockHeaderFor, forgetLockVersion |
@@ -945,6 +983,7 @@
 | `src/lib/mobileAppApi.ts` | MobileAppLatest, MobileAppRelease, MobileAppPublishInput, MobileAppReleaseUpdate, mobileAppApi, formatFileSize, formatR… |
 | `src/lib/mrpApi.ts` | MrpRun, MrpListRow, PlannedOrder, MrpException, StockRequirementsRow, StockRequirements, PrConversionResult, mrpApi |
 | `src/lib/p2pPreviewSamples.ts` | sampleRows, sampleRequisition, sampleHistory |
+| `src/lib/p2pPurpose.ts` | PURPOSE_LABELS, purposeLabel |
 | `src/lib/p2pRoles.ts` | P2PProjectType, PR_APPROVAL_ROLE_SETS, PO_APPROVAL_ROLE_SETS, P2P_ROLE_FLAGS, P2P_ROLE_LABELS, p2pRoleLabel, PO_PICKED_… |
 | `src/lib/permissions.ts` | PermissionAction, can, canFeature, canDelete, useCan, SCOPE_LABELS, viewScope, editScope, canChangeRecord |
 | `src/lib/permissionWords.ts` | moduleWords, permissionWords, usePermissionWords |

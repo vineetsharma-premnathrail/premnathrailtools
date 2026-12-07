@@ -1,6 +1,6 @@
 # Code reference (backend): accounts
 
-> **GENERATED FILE. Do not edit by hand.** Source: Python source parsed with `ast` (no code is executed). Generated on 2026-11-28 from commit ff742397 plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: Python source parsed with `ast` (no code is executed). Generated on 2026-12-07 from commit 3cdd5ead plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
 Public classes and functions with the first line of their docstring. Private names (leading `_`) are counted, not listed.
@@ -199,7 +199,7 @@ Foreign currency: currency master, exchange rates by date, and the
 ### `app/modules/accounts/models/vendor.py`
 
 - class `Vendor(Base, TimestampMixin)`: Vendor master, owned by Accounts. Not an extension of an existing
-- _4 private name(s) not listed_
+- _5 private name(s) not listed_
 
 ### `app/modules/accounts/models/vendor_catalog_item.py`
 
@@ -1463,6 +1463,16 @@ Parallel tax depreciation (Income-tax Act 1961, Sec 32 + Rule 5) and the
 - `book_value_as_of(db: Session, a: FixedAsset, as_of: date)`: Schedule II net book value of one asset on a date, from the posted
 - `deferred_tax(db: Session, *, fy_code: str, tax_rate_pct: float \| None=None)`: Timing difference per block at FY end: book WDV (Schedule II) minus
 - _6 private name(s) not listed_
+
+### `app/modules/accounts/services/vendor_contacts.py`
+
+A vendor's contact people (owner, 2026-12-01): several people, each with several phones and emails.
+
+- `clean_contacts(raw)`: Trimmed contacts with blank rows dropped; 422 with the contact, the reason and the fix on bad input.
+- `apply_contacts(data: dict)`: Payload with "contacts": clean them and copy the main (first) contact into the single-value columns.
+- `contacts_of(v)`: The vendor's contacts; a vendor saved before the field shows its single contact as one entry.
+- `main_contact_changed_alone(v)`: contact_* were edited where only the single values are shown (Finance › Vendors, import): put them …
+- _2 private name(s) not listed_
 
 ### `app/modules/accounts/services/vendor_referral.py`
 

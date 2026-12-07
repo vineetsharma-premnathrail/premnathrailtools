@@ -26,53 +26,41 @@ class _OrgRolesTabState extends State<OrgRolesTab> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      floatingActionButton: orgCan('roles', 'create')
-          ? FloatingActionButton.extended(
-              backgroundColor: Brand.primary,
-              foregroundColor: Colors.white,
-              onPressed: () => _open(null),
-              icon: const Icon(Icons.add_rounded),
-              label: const Text('New Role'),
-            )
-          : null,
-      body: ApiListView(
-        key: _list,
-        searchHint: 'Search roles…',
-        emptyText: 'No roles yet — tap “+ New Role”.',
-        header: const PageHeader('Role & Permissions',
-            subtitle: "A role is a job's access — which modules, tabs and actions (view, create, edit, delete, approve…) it "
-                'allows. Give users one or more roles; their access is everything their roles allow. Users can delete only '
-                'records they created themselves (admins can delete anything).'),
-        load: (page, search) async {
-          final rows = (await Api.list('/roles')).rows;
-          final q = search.toLowerCase();
-          return ApiPage(rows
-              .where((r) =>
-                  q.isEmpty || str(r['name']).toLowerCase().contains(q) || str(r['description']).toLowerCase().contains(q))
-              .toList());
-        },
-        itemBuilder: (ctx, r, reload) {
+    return ApiListView(
+      key: _list,
+      searchHint: 'Search roles…',
+      emptyText: 'No roles yet — use + New Role to add the first one.',
+      header: PageHeader('Role & Permissions',
+          eyebrow: 'Organization',
+          subtitle: "A role is a job's access — which modules, tabs and actions (view, create, edit, delete, approve…) it "
+              'allows. Give users one or more roles; their access is everything their roles allow. Each role sets, per '
+              "module, whether Edit and Delete apply to all records or only the user's own.",
+          actions: [
+            if (orgCan('roles', 'create')) HeaderButton('+ New Role', onPressed: () => _open(null)),
+          ]),
+      load: (page, search) async {
+        final rows = (await Api.list('/roles')).rows;
+        final q = search.toLowerCase();
+        return ApiPage(rows
+            .where((r) =>
+                q.isEmpty || str(r['name']).toLowerCase().contains(q) || str(r['description']).toLowerCase().contains(q))
+            .toList());
+      },
+      columns: [
+        WebColumn<Json>('Role', cell: (r) => r['name'], link: true, minWidth: 180),
+        WebColumn<Json>('Description', cell: (r) => r['description'], flex: 2, minWidth: 240),
+        WebColumn<Json>('Type', width: 150, cell: (r) {
           final isDefault = r['is_default'] == true;
           final active = r['is_active'] == true;
-          return Opacity(
-            opacity: active ? 1 : 0.55,
-            child: RecordCard(
-              title: str(r['name']),
-              subtitle: str(r['description']).isEmpty ? '—' : str(r['description']),
-              trailing: Wrap(spacing: 6, children: [
-                if (isDefault) const StatusBadge('Everyone', color: Color(0xFF047857)),
-                if (!active) const StatusBadge('Inactive', color: Brand.muted),
-              ]),
-              meta: [
-                ('Users', isDefault ? 'All' : str(r['user_count'])),
-              ],
-              onTap: () => _open(asInt(r['id'])),
-            ),
-          );
-        },
-      ),
+          if (!isDefault && active) return null;
+          return Wrap(spacing: 6, runSpacing: 4, children: [
+            if (isDefault) const StatusBadge('Everyone', color: Color(0xFF047857)),
+            if (!active) const StatusBadge('Inactive', color: Brand.muted),
+          ]);
+        }),
+        WebColumn<Json>('Users', width: 90, numeric: true, cell: (r) => r['is_default'] == true ? 'All' : str(r['user_count'])),
+      ],
+      onRowTap: (r, reload) => _open(asInt(r['id'])),
     );
   }
 }

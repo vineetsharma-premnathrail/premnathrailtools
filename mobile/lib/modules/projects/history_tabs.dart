@@ -96,7 +96,7 @@ class PurchasesHistory extends StatelessWidget {
         return Column(children: [
           for (final pr in rows)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+              padding: const EdgeInsets.only(bottom: 10),
               child: Card(
                 child: Padding(
                   padding: const EdgeInsets.all(14),

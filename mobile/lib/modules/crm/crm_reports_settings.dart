@@ -7,6 +7,7 @@ import '../../theme.dart';
 import '../../ui/app_frame.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
+import '../../ui/web_kit.dart' show AutoGrid, GlassBox;
 import '../../ui/widgets.dart';
 import 'crm_common.dart';
 
@@ -31,11 +32,10 @@ class CrmReportsTab extends StatelessWidget {
           for (final s in sections.entries)
             DetailSection(s.key, children: [
               for (final r in s.value)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(str(r['label']), style: const TextStyle(fontWeight: FontWeight.w600)),
-                  subtitle: str(r['description']).isEmpty ? null : Text(str(r['description'])),
-                  trailing: const Icon(Icons.chevron_right_rounded),
+                ListRow(
+                  title: str(r['label']),
+                  sub: str(r['description']),
+                  trailing: const Icon(Icons.chevron_right_rounded, size: 18, color: Brand.muted),
                   onTap: () => openScreen(ctx, ReportScreen(catalogue: cat, report: r)),
                 ),
             ]),
@@ -99,7 +99,7 @@ class _ReportScreenState extends State<ReportScreen> {
   }
 
   String _fmt(Object? v, String type) {
-    if (v == null) return '—';
+    if (v == null) return 'Not available';
     return switch (type) {
       'money' => money(v),
       'percent' => '${fmtNumber(v)}%',
@@ -120,14 +120,27 @@ class _ReportScreenState extends State<ReportScreen> {
     final period = r?['period'] is Map ? str((r!['period'] as Map)['label']) : '';
     return SubPage(
       title: str(widget.report['label']),
+      // Portal: "Export to Excel" top-right in the header.
+      actions: [
+        if (canExport)
+          HeaderButton(
+              'Export Excel',
+              primary: false,
+              onPressed: () => openApiFile(context, '/reports/crm/${widget.report['key']}/export',
+                  '${str(widget.report['label']).replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_')}.xlsx',
+                  query: {..._params(level: 'detail'), 'sheets': 'detail'})),
+      ],
       body: RefreshIndicator(
         onRefresh: _run,
-        child: ListView(padding: const EdgeInsets.only(top: 12, bottom: 24), children: [
+        child: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-            child: Column(children: [
+            padding: const EdgeInsets.only(bottom: 12),
+            // Period / Group by side by side, each at most 260 wide.
+            child: Wrap(spacing: 12, runSpacing: 10, children: [
               if (presets.isNotEmpty)
-                AppSelect<String>(
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 260),
+                  child: AppSelect<String>(
                   label: 'Period',
                   value: _preset.isEmpty ? null : _preset,
                   options: [for (final p in presets) Option(str(p['key']), str(p['label']))],
@@ -136,9 +149,11 @@ class _ReportScreenState extends State<ReportScreen> {
                     _run();
                   },
                 ),
-              if (groupBys.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                AppSelect<String>(
+                ),
+              if (groupBys.isNotEmpty)
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 260),
+                  child: AppSelect<String>(
                   label: 'Group by',
                   value: _groupBy,
                   options: [for (final g in groupBys) Option(str(g['key']), str(g['label']))],
@@ -147,23 +162,24 @@ class _ReportScreenState extends State<ReportScreen> {
                     _run();
                   },
                 ),
-              ],
+                ),
             ]),
           ),
           if (_error != null) ErrorView(crmError(_error!), onRetry: _run),
           if (r == null && _error == null) const LoadingView(),
           if (r != null) ...[
-            if (period.isNotEmpty) Note(period, padding: const EdgeInsets.fromLTRB(16, 0, 16, 8)),
+            if (period.isNotEmpty) Note(period, padding: const EdgeInsets.only(bottom: 8)),
             if (jsonList(r['kpis']).isNotEmpty)
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                child: Wrap(spacing: 10, runSpacing: 10, children: [
+                padding: const EdgeInsets.only(bottom: 16),
+                // Portal KPI grid: auto-fit minmax(180px, 1fr) glass cards.
+                child: AutoGrid(minWidth: (_) => 180, gap: 14, children: [
                   for (final k in jsonList(r['kpis']))
-                    SizedBox(
-                      width: (MediaQuery.of(context).size.width - 42) / 2,
-                      child: Card(
+                    GlassBox(
+                      radius: 14,
+                      color: const Color.fromRGBO(255, 255, 255, .72),
                         child: Padding(
-                          padding: const EdgeInsets.all(12),
+                          padding: const EdgeInsets.all(14),
                           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                             Caps(str(k['label'])),
                             const SizedBox(height: 4),
@@ -172,7 +188,6 @@ class _ReportScreenState extends State<ReportScreen> {
                             if (k['delta_pct'] != null) Note('${(asNum(k['delta_pct']) ?? 0) >= 0 ? '▲' : '▼'} ${fmtNumber(k['delta_pct'])}%'),
                           ]),
                         ),
-                      ),
                     ),
                 ]),
               ),
@@ -194,19 +209,10 @@ class _ReportScreenState extends State<ReportScreen> {
                           .map((m) => '${str(m['label'])}: ${_fmt(((r['totals'] as Map)['values'] as Map?)?[m['key']], str(m['type']))}')
                           .join('\n')),
               ]),
-            for (final n in strList(r['notes'])) Note(n, padding: const EdgeInsets.fromLTRB(16, 0, 16, 6)),
+            for (final n in strList(r['notes'])) Note(n, padding: const EdgeInsets.only(bottom: 6)),
           ],
         ]),
       ),
-      bottom: canExport
-          ? actionBar([
-              secondaryBtn(
-                  'Export Excel',
-                  () => openApiFile(context, '/reports/crm/${widget.report['key']}/export',
-                      '${str(widget.report['label']).replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_')}.xlsx',
-                      query: {..._params(level: 'detail'), 'sheets': 'detail'})),
-            ])
-          : null,
     );
   }
 
@@ -338,12 +344,22 @@ class _ListManagerState extends State<_ListManager> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Brand.background,
-      floatingActionButton: _canEdit ? CreateFab(label: 'Add', onPressed: () => _form()) : null,
-      body: ApiListView(
+    final noun = widget.noun;
+    return ApiListView(
         key: _list,
-        header: Note(widget.intro, padding: const EdgeInsets.fromLTRB(16, 8, 16, 10)),
+        header: Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Wrap(
+            spacing: 12,
+            runSpacing: 10,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              ConstrainedBox(constraints: const BoxConstraints(maxWidth: 640), child: Note(widget.intro)),
+              if (_canEdit) HeaderButton('+ Add $noun', onPressed: () => _form()),
+            ],
+          ),
+        ),
         emptyText: 'No ${widget.noun}s yet.',
         load: (p, s) async {
           final rows = (await Api.list(widget.path)).rows..sort((a, b) => str(a['label']).toLowerCase().compareTo(str(b['label']).toLowerCase()));
@@ -357,12 +373,11 @@ class _ListManagerState extends State<_ListManager> {
               : null,
           onTap: _canEdit ? () => _form(row) : null,
         ),
-      ),
     );
   }
 }
 
-/// Generic module settings (GET/PUT /crm/settings): one row per setting, tap to change.
+/// Generic module settings (GET/PUT /crm/settings): one row per setting, click / tap to change.
 class _SettingsFramework extends StatefulWidget {
   const _SettingsFramework();
 
@@ -398,13 +413,13 @@ class _SettingsFrameworkState extends State<_SettingsFramework> {
     }
   }
 
-  String _userName(Object? id) => str(_users.where((u) => u['id'] == id).firstOrNull?['name'] ?? (id == null ? '' : '#$id'));
+  String _userName(Object? id) => str(_users.where((u) => u['id'] == id).firstOrNull?['name'] ?? (id == null ? '' : 'A user no longer in the directory'));
 
   String _display(Json spec, Object? v) {
     final type = str(spec['type']);
     final options = jsonList(spec['options']);
     String opt(Object? x) => str(options.where((o) => o['value'] == x).firstOrNull?['label'] ?? x);
-    if (v == null || (v is String && v.isEmpty) || (v is List && v.isEmpty)) return spec['required'] == true ? 'Required' : '—';
+    if (v == null || (v is String && v.isEmpty) || (v is List && v.isEmpty)) return spec['required'] == true ? 'Required' : 'Not set';
     return switch (type) {
       'bool' => v == true ? 'Yes' : 'No',
       'select' => opt(v),
@@ -447,10 +462,10 @@ class _SettingsFrameworkState extends State<_SettingsFramework> {
               onChanged: (o) => setS(() => value = o?.value)),
           'multi_select' || 'users' => Wrap(spacing: 6, runSpacing: 6, children: [
               for (final o in type == 'users' ? userOptions : options)
-                FilterChip(
-                  label: Text(o.label),
+                TogglePill(
+                  o.label,
                   selected: listValue().contains(o.value),
-                  onSelected: (sel) => setS(() {
+                  onChanged: (sel) => setS(() {
                     final l = listValue();
                     sel ? l.add(o.value) : l.remove(o.value);
                     value = l;
@@ -516,22 +531,21 @@ class _SettingsFrameworkState extends State<_SettingsFramework> {
     final meta = d['meta'] is Map ? d['meta'] as Map : const {};
     return RefreshIndicator(
       onRefresh: _load,
-      child: ListView(padding: const EdgeInsets.only(top: 8, bottom: 24), children: [
-        if (!canEdit && str(d['editors_note']).isNotEmpty) Note(str(d['editors_note']), padding: const EdgeInsets.fromLTRB(16, 0, 16, 10)),
+      child: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
+        if (!canEdit && str(d['editors_note']).isNotEmpty) Note(str(d['editors_note']), padding: const EdgeInsets.only(bottom: 10)),
         for (final g in jsonList(d['groups']))
           if (specs.any((s) => s['group'] == g['key']))
             DetailSection(str(g['label']), children: [
               for (final s in specs.where((s) => s['group'] == g['key']))
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(str(s['label']), style: const TextStyle(fontWeight: FontWeight.w600)),
-                  subtitle: Text([
+                ListRow(
+                  title: str(s['label']),
+                  sub: [
                     _display(s, values[s['key']]),
                     if (isDefault[s['key']] == false && meta[s['key']] is Map)
                       'Changed by ${txt((meta[s['key']] as Map)['updated_by_name'])} ${fmtDateTime((meta[s['key']] as Map)['updated_at'])}',
-                  ].join('\n')),
+                  ].join(' · '),
                   trailing: canEdit && s['locked'] != true && isDefault[s['key']] == false
-                      ? IconButton(tooltip: 'Reset to default', icon: const Icon(Icons.restart_alt_rounded), onPressed: () => _reset(s))
+                      ? IconButton(tooltip: 'Reset to default', icon: const Icon(Icons.restart_alt_rounded, size: 18), onPressed: () => _reset(s))
                       : null,
                   onTap: canEdit && s['locked'] != true ? () => _edit(s) : null,
                 ),

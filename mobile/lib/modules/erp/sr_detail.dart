@@ -5,7 +5,7 @@ import '../../theme.dart';
 import '../../ui/app_frame.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
-import '../../ui/perms.dart';
+import '../../ui/web_kit.dart';
 import '../../ui/widgets.dart';
 import 'erp_common.dart';
 import 'sr_attachments.dart';
@@ -120,15 +120,14 @@ class _SrDetailScreenState extends State<SrDetailScreen> {
   }
 
   Json get sr => _sr!;
-  int? get _me => Perm.userId;
-  bool get _isEngineer => sr['assigned_service_person_id'] != null && sr['assigned_service_person_id'] == _me;
-  bool get _isCreatorEditor => sr['created_by_id'] == _me && ErpPerm.hasErp('sr_edit');
+  /// Backend _can_edit: the SR is inside the role's Service Edit scope (Role › Data access › Edit;
+  /// default = SRs you raised or are the assigned engineer of). Each tab still checks its own tick.
+  bool get _canEdit => ErpPerm.canChangeRecord(
+      ownerIds: [sr['created_by_id']], assignedIds: [sr['assigned_service_person_id']]);
 
-  /// Backend _can_edit: admins, the assigned engineer, or the creator with sr_edit.
-  bool get _canEdit => ErpPerm.isRoleAdmin || _isEngineer || _isCreatorEditor;
-
-  /// The edit form itself is for admins and the creator with sr_edit.
-  bool get _canOpenEdit => ErpPerm.isRoleAdmin || _isCreatorEditor;
+  /// The SR's own fields, status and the edit form also need Service Requests › Edit (sr_edit).
+  bool get _canEditFields => _canEdit && ErpPerm.hasErp('sr_edit');
+  bool get _canOpenEdit => _canEditFields;
   bool get _locked => sr['is_locked'] == true;
 
   /// Saves a partial update; throws with the server's reason.
@@ -220,51 +219,24 @@ class _SrDetailScreenState extends State<SrDetailScreen> {
     final status = (sr['status'] ?? '').toString();
 
     return SubPage(
-      title: txt(sr['request_number']),
-      bottom: (_canOpenEdit || canDelete)
-          ? Row(children: [
-              if (_canOpenEdit)
-                Expanded(
-                  child: OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(46)),
-                    onPressed: _edit,
-                    icon: const Icon(Icons.edit_outlined, size: 18),
-                    label: const Text('Edit'),
-                  ),
-                ),
-              if (_canOpenEdit && canDelete) const SizedBox(width: 10),
-              if (canDelete)
-                Expanded(
-                  child: OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                        foregroundColor: Brand.danger,
-                        side: BorderSide(color: Brand.danger.withValues(alpha: 0.4)),
-                        minimumSize: const Size.fromHeight(46)),
-                    onPressed: _delete,
-                    icon: const Icon(Icons.delete_outline_rounded, size: 18),
-                    label: const Text('Delete'),
-                  ),
-                ),
-            ])
-          : null,
+      title: txt(sr['issue_title']),
+      actions: [
+        if (_canOpenEdit) HeaderButton('Edit', primary: false, onPressed: _edit),
+        if (canDelete) HeaderButton('Delete', primary: false, danger: true, onPressed: _delete),
+      ],
       body: RefreshIndicator(
         onRefresh: _load,
         child: ListView(
           padding: const EdgeInsets.only(bottom: 32),
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(txt(sr['request_number']),
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Brand.primary)),
-                const SizedBox(height: 2),
-                Text(txt(sr['issue_title']),
-                    style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w700, color: Brand.heading)),
-              ]),
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text(txt(sr['request_number']),
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Brand.primaryActive)),
             ),
             if (status == 'review' && _closeApproval)
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                padding: const EdgeInsets.only(bottom: 12),
                 child: Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
@@ -300,34 +272,16 @@ class _SrDetailScreenState extends State<SrDetailScreen> {
                 onChanged: _load),
             if (sr['sla_resolution_due_at'] != null && sr['resolution_at'] == null)
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                padding: const EdgeInsets.only(bottom: 10),
                 child: Text('Resolve by ${fmtDateTime(sr['sla_resolution_due_at'])}',
                     style: const TextStyle(fontSize: 12, color: Brand.muted)),
               ),
-            _WorkflowSteps(status: status, canModify: _canEdit && !_locked, onTap: _requestStatus),
-            SizedBox(
-              height: 50,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                itemCount: visibleTabs.length,
-                separatorBuilder: (_, _) => const SizedBox(width: 6),
-                itemBuilder: (_, i) {
-                  final t = visibleTabs[i];
-                  final sel = t == _tab;
-                  return ChoiceChip(
-                    label: Text(t),
-                    selected: sel,
-                    showCheckmark: false,
-                    selectedColor: Brand.primarySoft,
-                    labelStyle: TextStyle(
-                        fontWeight: FontWeight.w600, color: sel ? Brand.primaryActive : Brand.muted, fontSize: 13),
-                    onSelected: (_) => setState(() => _tab = t),
-                  );
-                },
-              ),
+            _WorkflowSteps(status: status, canModify: _canEditFields && !_locked, onTap: _requestStatus),
+            Padding(
+              padding: const EdgeInsets.only(top: 4, bottom: 14),
+              child: UnderlineTabs.labels(visibleTabs,
+                  index: visibleTabs.indexOf(_tab), onChanged: (i) => setState(() => _tab = visibleTabs[i])),
             ),
-            const SizedBox(height: 6),
             ..._tabBody(),
           ],
         ),
@@ -345,6 +299,7 @@ class _SrDetailScreenState extends State<SrDetailScreen> {
               srId: widget.srId,
               srStatus: (sr['status'] ?? '').toString(),
               assignedId: sr['assigned_service_person_id'] as int?,
+              srChangeable: _canEdit,
               onChanged: _load),
         ];
       case 'Diagnostics & RCA':
@@ -374,7 +329,7 @@ class _SrDetailScreenState extends State<SrDetailScreen> {
       case 'Audit Trail':
         return [_AuditTab(srId: widget.srId)];
       default:
-        return _overview(canModify);
+        return _overview(_canEditFields && !_locked);
     }
   }
 
@@ -384,7 +339,91 @@ class _SrDetailScreenState extends State<SrDetailScreen> {
     final p = _project;
     final category = (sr['issue_category'] ?? '').toString();
     return [
-      DetailSection(category.isNotEmpty ? '$category issue' : 'Reported issue', children: [
+      AutoGrid(
+        minWidth: (_) => 300,
+        children: [
+        DetailSection('Status, Type & Priority', children: [
+          AppSelect<String>(
+            label: 'Status',
+            value: sr['status'] as String?,
+            clearable: false,
+            enabled: canModify,
+            options: [
+              for (final (k, l) in workflowSteps) Option(k, l),
+              const Option('cancelled', 'Cancelled'),
+            ],
+            onChanged: (o) {
+              if (o != null) _requestStatus(o.value);
+            },
+          ),
+          const SizedBox(height: 12),
+          AppSelect<String>(
+            label: 'Service Type',
+            value: sr['service_type'] as String?,
+            valueLabel: sr['service_type'] == null ? null : serviceTypeLabel(sr['service_type']),
+            clearable: false,
+            enabled: canModify,
+            options: [for (final (k, l) in serviceTypes) Option(k, l)],
+            onChanged: (o) {
+              if (o != null && o.value != sr['service_type']) {
+                runAction(context, () => _patch({'service_type': o.value}), success: 'Service type saved.');
+              }
+            },
+          ),
+          const SizedBox(height: 12),
+          AppSelect<String>(
+            label: 'Priority',
+            value: sr['priority'] as String?,
+            clearable: false,
+            enabled: canModify,
+            options: priorityOptions,
+            onChanged: (o) {
+              if (o != null && o.value != sr['priority']) {
+                runAction(context, () => _patch({'priority': o.value}), success: 'Priority saved.');
+              }
+            },
+          ),
+        ]),
+        DetailSection('Execution', children: [
+          FieldRow('Actual Attended',
+              sr['actual_date_attended'] == null ? 'Not recorded' : fmtDate(sr['actual_date_attended'])),
+          FieldRow('Actual Completed',
+              sr['actual_completion_date'] == null ? 'Not recorded' : fmtDate(sr['actual_completion_date'])),
+          const Padding(
+            padding: EdgeInsets.only(top: 6),
+            child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
+              Text('Service charges, tax & invoice  ', style: TextStyle(fontSize: 12.5, color: Brand.muted)),
+              UpcomingPill(),
+            ]),
+          ),
+          if (!canModify && _locked)
+            const Padding(
+              padding: EdgeInsets.only(top: 6),
+              child: Text('This service request is locked — ask an admin to unlock it to change billing.',
+                  style: TextStyle(fontSize: 12, color: Brand.muted)),
+            ),
+          if (canModify) ...[
+            const SizedBox(height: 10),
+            SmallButton('Edit execution dates', icon: Icons.edit_outlined, onPressed: _editExecution),
+          ],
+        ]),
+        if (ErpPerm.feat('invoice'))
+          DetailSection('Warranty', children: [
+            FieldRow('Machine cover (reported date)',
+                warrantyLabels[sr['warranty_status']] ?? (sr['warranty_status'] ?? 'Not checked')),
+            const Padding(
+              padding: EdgeInsets.only(top: 6),
+              child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
+                Text('Service billing & invoice  ', style: TextStyle(fontSize: 12.5, color: Brand.muted)),
+                UpcomingPill(),
+              ]),
+            ),
+          ]),
+        ],
+      ),
+      DetailSection('Description',
+          action: category.isEmpty ? null : HexPill(category, Brand.primaryActive),
+          children: [
         Text(
             (sr['issue_description'] ?? '').toString().isEmpty
                 ? 'No description was given when this request was raised.'
@@ -429,83 +468,6 @@ class _SrDetailScreenState extends State<SrDetailScreen> {
         FieldRow('Closed', fmtDate(sr['closed_at'])),
       ]),
       DetailSection('Service notes', children: [FieldRow("Engineer's report", sr['service_report_notes'])]),
-      DetailSection('Status, Type & Priority', children: [
-        AppSelect<String>(
-          label: 'Status',
-          value: sr['status'] as String?,
-          clearable: false,
-          enabled: canModify,
-          options: [
-            for (final (k, l) in workflowSteps) Option(k, l),
-            const Option('cancelled', 'Cancelled'),
-          ],
-          onChanged: (o) {
-            if (o != null) _requestStatus(o.value);
-          },
-        ),
-        const SizedBox(height: 12),
-        AppSelect<String>(
-          label: 'Service Type',
-          value: sr['service_type'] as String?,
-          valueLabel: sr['service_type'] == null ? null : serviceTypeLabel(sr['service_type']),
-          clearable: false,
-          enabled: canModify,
-          options: [for (final (k, l) in serviceTypes) Option(k, l)],
-          onChanged: (o) {
-            if (o != null && o.value != sr['service_type']) {
-              runAction(context, () => _patch({'service_type': o.value}), success: 'Service type saved.');
-            }
-          },
-        ),
-        const SizedBox(height: 12),
-        AppSelect<String>(
-          label: 'Priority',
-          value: sr['priority'] as String?,
-          clearable: false,
-          enabled: canModify,
-          options: priorityOptions,
-          onChanged: (o) {
-            if (o != null && o.value != sr['priority']) {
-              runAction(context, () => _patch({'priority': o.value}), success: 'Priority saved.');
-            }
-          },
-        ),
-      ]),
-      DetailSection('Execution', children: [
-        FieldRow('Actual Attended',
-            sr['actual_date_attended'] == null ? 'Not recorded' : fmtDate(sr['actual_date_attended'])),
-        FieldRow('Actual Completed',
-            sr['actual_completion_date'] == null ? 'Not recorded' : fmtDate(sr['actual_completion_date'])),
-        const Padding(
-          padding: EdgeInsets.only(top: 6),
-          child: Row(children: [
-            Text('Service charges, tax & invoice  ', style: TextStyle(fontSize: 12.5, color: Brand.muted)),
-            UpcomingPill(),
-          ]),
-        ),
-        if (!canModify && _locked)
-          const Padding(
-            padding: EdgeInsets.only(top: 6),
-            child: Text('This service request is locked — ask an admin to unlock it to change billing.',
-                style: TextStyle(fontSize: 12, color: Brand.muted)),
-          ),
-        if (canModify) ...[
-          const SizedBox(height: 10),
-          SmallButton('Edit execution dates', icon: Icons.edit_outlined, onPressed: _editExecution),
-        ],
-      ]),
-      if (ErpPerm.feat('invoice'))
-        DetailSection('Warranty', children: [
-          FieldRow('Machine cover (reported date)',
-              warrantyLabels[sr['warranty_status']] ?? (sr['warranty_status'] ?? 'Not checked')),
-          const Padding(
-            padding: EdgeInsets.only(top: 6),
-            child: Row(children: [
-              Text('Service billing & invoice  ', style: TextStyle(fontSize: 12.5, color: Brand.muted)),
-              UpcomingPill(),
-            ]),
-          ),
-        ]),
     ];
   }
 
@@ -593,7 +555,7 @@ class _WorkflowSteps extends StatelessWidget {
   Widget build(BuildContext context) {
     if (status == 'cancelled') {
       return Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        padding: const EdgeInsets.only(bottom: 12),
         child: Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
@@ -611,26 +573,43 @@ class _WorkflowSteps extends StatelessWidget {
       );
     }
     final active = workflowSteps.indexWhere((s) => s.$1 == status);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
-      child: Card(
-        child: SingleChildScrollView(
+    Widget line(int i) => Container(
+          height: 2,
+          margin: const EdgeInsets.only(bottom: 18),
+          color: i < active ? const Color(0xFF4ADE80) : Brand.border,
+        );
+    return Container(
+      margin: const EdgeInsets.only(bottom: 4),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(Control.cardRadius),
+        border: Border.all(color: Web.line),
+      ),
+      child: LayoutBuilder(builder: (context, box) {
+        // Wide enough: connectors stretch to fill the card (portal). Else scroll sideways.
+        const stepW = 96.0;
+        if (box.maxWidth >= stepW * workflowSteps.length + 24) {
+          return Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+            child: Row(children: [
+              for (var i = 0; i < workflowSteps.length; i++) ...[
+                _step(i, active),
+                if (i < workflowSteps.length - 1) Expanded(child: line(i)),
+              ],
+            ]),
+          );
+        }
+        return SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
           child: Row(children: [
             for (var i = 0; i < workflowSteps.length; i++) ...[
               _step(i, active),
-              if (i < workflowSteps.length - 1)
-                Container(
-                  width: 22,
-                  height: 2,
-                  margin: const EdgeInsets.only(bottom: 18),
-                  color: i < active ? const Color(0xFF4ADE80) : Brand.border,
-                ),
+              if (i < workflowSteps.length - 1) SizedBox(width: 22, child: line(i)),
             ],
           ]),
-        ),
-      ),
+        );
+      }),
     );
   }
 
@@ -641,10 +620,11 @@ class _WorkflowSteps extends StatelessWidget {
     final clickable = canModify && !isActive;
     final circle = done ? const Color(0xFF22C55E) : (isActive ? Brand.primary : Colors.white);
     final labelColor = isActive ? Brand.primary : (done ? const Color(0xFF16A34A) : const Color(0xFFA8A29E));
-    return InkWell(
+    return WebTap(
       onTap: clickable ? () => onTap(key) : null,
-      borderRadius: BorderRadius.circular(8),
-      child: Padding(
+      radius: 8,
+      tooltip: clickable ? 'Move to $label' : null,
+      builder: (context, st) => Padding(
         padding: const EdgeInsets.all(2),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           Container(
@@ -664,7 +644,8 @@ class _WorkflowSteps extends StatelessWidget {
                     color: done || isActive ? Colors.white : const Color(0xFFA8A29E))),
           ),
           const SizedBox(height: 4),
-          Text(label.toUpperCase(), style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: labelColor)),
+          Text(label.toUpperCase(),
+              style: TextStyle(fontSize: 11, letterSpacing: .22, fontWeight: FontWeight.w600, color: labelColor)),
         ]),
       ),
     );
@@ -689,31 +670,23 @@ class _AuditTabState extends State<_AuditTab> {
       future: _future,
       builder: (ctx, s) {
         if (s.connectionState != ConnectionState.done) return const LoadingView();
-        if (s.hasError) return Padding(padding: const EdgeInsets.all(16), child: ErrorBanner(ApiClient.describe(s.error!)));
+        if (s.hasError) return ErrorBanner(ApiClient.describe(s.error!));
         final rows = s.data!.rows;
         if (rows.isEmpty) return const EmptyView('No audit history yet.');
-        return Column(children: [
-          for (final e in rows)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-              child: Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Row(children: [
-                      Expanded(
-                        child: Text(txt(e['performed_by']),
-                            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Brand.heading)),
-                      ),
-                      Text(e['performed_at'] == null ? '' : fmtDateTime(e['performed_at']),
-                          style: const TextStyle(fontSize: 11.5, color: Brand.muted)),
-                    ]),
-                    const SizedBox(height: 4),
-                    Text(txt(e['summary'] ?? e['action']), style: const TextStyle(fontSize: 13, color: Brand.body)),
-                  ]),
-                ),
+        return DetailSection('Audit trail', children: [
+          for (var i = 0; i < rows.length; i++) ...[
+            if (i > 0) const Divider(height: 20),
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Expanded(
+                child: Text(txt(rows[i]['performed_by']),
+                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Brand.heading)),
               ),
-            ),
+              Text(rows[i]['performed_at'] == null ? '' : fmtDateTime(rows[i]['performed_at']),
+                  style: const TextStyle(fontSize: 11.5, color: Brand.muted)),
+            ]),
+            const SizedBox(height: 4),
+            Text(txt(rows[i]['summary'] ?? rows[i]['action']), style: const TextStyle(fontSize: 13, color: Brand.body)),
+          ],
         ]);
       },
     );

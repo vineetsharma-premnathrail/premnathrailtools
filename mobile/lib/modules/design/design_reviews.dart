@@ -112,8 +112,10 @@ class _DesignReviewsTabState extends State<DesignReviewsTab> {
     ];
     final awaiting = _awaiting ?? const <Json>[];
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      const PageHeader('Reviews & Approvals',
-          subtitle: 'Internal checks waiting on you, drawings waiting on the customer, and the customer submission register.'),
+      PageHeader('Reviews & Approvals',
+          eyebrow: 'Design',
+          subtitle: 'Internal checks waiting on you, drawings waiting on the customer, and the customer submission register.',
+          actions: [if (_canCreate) HeaderButton('+ New submission', onPressed: _new)]),
       DetailSection('Internal reviews — waiting on you (${queueRows.length})', children: [
         if (_tasks == null) const Text('Loading…', style: TextStyle(color: Brand.muted)),
         if (_tasks != null && queueRows.isEmpty)
@@ -144,16 +146,22 @@ class _DesignReviewsTabState extends State<DesignReviewsTab> {
           if (awaiting.isEmpty)
             const Text('No approved drawings are waiting to be sent to a customer.', style: TextStyle(fontSize: 13, color: Brand.muted)),
           for (final a in awaiting)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              dense: true,
+            InkWell(
               onTap: asInt(a['extra']) == null ? null : () => openScreen(context, DesignDocumentDetail(id: asInt(a['extra'])!)),
-              title: Text(str(a['code']).isEmpty ? str(a['label']) : str(a['code']), style: const TextStyle(fontWeight: FontWeight.w600)),
-              subtitle: Text(str(a['label']), maxLines: 1, overflow: TextOverflow.ellipsis),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(str(a['code']).isEmpty ? str(a['label']) : str(a['code']),
+                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Brand.heading)),
+                  if (str(a['code']).isNotEmpty)
+                    Text(str(a['label']),
+                        maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, color: Brand.muted)),
+                ]),
+              ),
             ),
         ]),
       if (_showSubs) ...[
-        const Padding(padding: EdgeInsets.fromLTRB(16, 4, 16, 4), child: Caps('Customer submissions')),
+        const Padding(padding: EdgeInsets.only(top: 4, bottom: 4), child: Caps('Customer submissions')),
         ChipRow(children: [
           for (final t in _subTabs)
             CountChip(t.$2, null, selected: _status == t.$1, onTap: () {
@@ -174,35 +182,31 @@ class _DesignReviewsTabState extends State<DesignReviewsTab> {
     if (!_showSubs) {
       return RefreshIndicator(onRefresh: _loadTop, child: ListView(children: [_top()]));
     }
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      floatingActionButton: _canCreate ? CreateFab(label: 'New submission', onPressed: _new) : null,
-      body: ApiListView(
-        key: _list,
-        header: _top(),
-        searchHint: 'Search by submission number or customer…',
-        emptyText: 'No customer submissions here — use + New submission to send approved drawings to a customer.',
-        load: (p, s) => Api.list('/design/submissions', query: {'status': _status, 'overdue': _overdue ? true : null, 'search': s}),
-        itemBuilder: (ctx, s, reload) => RecordCard(
-          code: str(s['submission_number']),
-          title: str(s['customer_name']),
-          subtitle: nullIfEmpty(str(s['pm_project_label'] ?? s['erp_project_label'])),
-          trailing: Padding(padding: const EdgeInsets.only(left: 8), child: subStatusBadge(s['status'])),
-          meta: [
-            ('Drawings', '${jsonList(s['lines']).length}'),
-            ('Sent', fmtDate(s['sent_date'])),
-            ('Due', '${fmtDate(s['response_due_date'])}${s['is_overdue'] == true ? ' · overdue' : ''}'),
-            if (str(s['status']) == 'sent') ('Waiting', '${s['days_waiting']} days'),
-            ('Response', fmtDate(s['response_date'])),
-            if (s['turnaround_days'] != null) ('Turnaround', '${s['turnaround_days']} days'),
-            ('Open comments', '${s['open_comments'] ?? 0}'),
-          ],
-          onTap: () async {
-            await Navigator.of(ctx).push(MaterialPageRoute(builder: (_) => DesignSubmissionDetail(id: asInt(s['id'])!)));
-            reload();
-            _loadTop();
-          },
-        ),
+    return ApiListView(
+      key: _list,
+      header: _top(),
+      searchHint: 'Search by submission number or customer…',
+      emptyText: 'No customer submissions here — use + New submission to send approved drawings to a customer.',
+      load: (p, s) => Api.list('/design/submissions', query: {'status': _status, 'overdue': _overdue ? true : null, 'search': s}),
+      itemBuilder: (ctx, s, reload) => RecordCard(
+        code: str(s['submission_number']),
+        title: str(s['customer_name']),
+        subtitle: nullIfEmpty(str(s['pm_project_label'] ?? s['erp_project_label'])),
+        trailing: Padding(padding: const EdgeInsets.only(left: 8), child: subStatusBadge(s['status'])),
+        meta: [
+          ('Drawings', '${jsonList(s['lines']).length}'),
+          ('Sent', fmtDate(s['sent_date'])),
+          ('Due', '${fmtDate(s['response_due_date'])}${s['is_overdue'] == true ? ' · overdue' : ''}'),
+          if (str(s['status']) == 'sent') ('Waiting', '${s['days_waiting']} days'),
+          ('Response', fmtDate(s['response_date'])),
+          if (s['turnaround_days'] != null) ('Turnaround', '${s['turnaround_days']} days'),
+          ('Open comments', '${s['open_comments'] ?? 0}'),
+        ],
+        onTap: () async {
+          await Navigator.of(ctx).push(MaterialPageRoute(builder: (_) => DesignSubmissionDetail(id: asInt(s['id'])!)));
+          reload();
+          _loadTop();
+        },
       ),
     );
   }
@@ -496,7 +500,8 @@ class _DesignSubmissionDetailState extends State<DesignSubmissionDetail> {
         confirmLabel: 'Close Comment');
     if (v == null || !mounted) return;
     if (v.length < 2) {
-      showSnack(context, 'Say how the customer comment was resolved — e.g. "Revised in R2, gusset thickened".', error: true);
+      showMessage(context, 'Resolution needed', 'Say how the customer comment was resolved — e.g. "Revised in R2, gusset thickened".',
+          danger: true);
       return;
     }
     await _act(() => Api.post('/design/submissions/comments/${c['id']}/close', data: {'resolution': v}), 'Customer comment closed.');
@@ -510,7 +515,7 @@ class _DesignSubmissionDetailState extends State<DesignSubmissionDetail> {
         confirmLabel: 'Cancel Submission');
     if (v == null || !mounted) return;
     if (v.length < 3) {
-      showSnack(context, 'Give a reason for cancelling the submission (at least 3 characters).', error: true);
+      showMessage(context, 'Reason needed', 'Give a reason for cancelling the submission (at least 3 characters).', danger: true);
       return;
     }
     await _act(() => Api.post('/design/submissions/${s['id']}/cancel', data: {'reason': v}), '${s['submission_number']} cancelled.');
@@ -561,7 +566,7 @@ class _DesignSubmissionDetailState extends State<DesignSubmissionDetail> {
     final s = _sub;
     return SubPage(
       title: s == null ? 'Submission' : str(s['submission_number']),
-      bottom: s == null ? null : actionBar(context, _actions(s), busy: _busy),
+      actions: s == null ? const [] : headerActions(context, _actions(s), busy: _busy),
       body: s == null ? (_error != null ? ErrorView(_error!, onRetry: _load) : const LoadingView()) : RefreshIndicator(onRefresh: _load, child: _body(s)),
     );
   }

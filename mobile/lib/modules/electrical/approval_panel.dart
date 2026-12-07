@@ -35,7 +35,7 @@ Future<void> openApprovalScreen(BuildContext context,
         padding: const EdgeInsets.only(top: 12, bottom: 24),
         children: [
           if (subtitle != null && subtitle.isNotEmpty)
-            Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 12), child: Muted(subtitle, size: 13)),
+            Padding(padding: const EdgeInsets.only(bottom: 12), child: Muted(subtitle, size: 13)),
           ApprovalPanel(entityType: entityType, entityId: entityId, showEmpty: true),
         ],
       ),

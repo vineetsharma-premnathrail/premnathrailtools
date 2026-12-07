@@ -6,6 +6,7 @@ import '../../ui/app_frame.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/widgets.dart';
+import '../rnd/rnd_common.dart' show FilterFunnel, FilterSummaryRow;
 import 'design_boms.dart';
 import 'design_common.dart';
 import 'design_documents.dart';
@@ -87,89 +88,94 @@ class _DesignChangesTabState extends State<DesignChangesTab> {
   @override
   Widget build(BuildContext context) {
     final ecr = _section == 'ecr';
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      floatingActionButton: CreateFab(label: 'Raise ECR', onPressed: _raise),
-      body: ApiListView(
-        key: _list,
-        searchHint: ecr ? 'Search by ECR number or title…' : 'Search by ECN number, title or description…',
-        emptyText: ecr
-            ? 'No change requests here — use + Raise ECR to ask for a change to a released drawing or BOM.'
-            : 'No change notices here — they are created from an approved change request (“Create ECN”).',
-        header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const PageHeader('Changes',
-              subtitle:
-                  'Anyone raises a change request (ECR) against a released drawing or BOM → Design checks the impact → the change board votes → an approved ECR becomes a change notice (ECN).'),
+    return ApiListView(
+      key: _list,
+      searchHint: ecr ? 'Search by ECR number or title…' : 'Search by ECN number, title or description…',
+      emptyText: ecr
+          ? 'No change requests here — use + Raise ECR to ask for a change to a released drawing or BOM.'
+          : 'No change notices here — they are created from an approved change request (“Create ECN”).',
+      header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        PageHeader('Changes',
+            eyebrow: 'Design',
+            subtitle:
+                'Anyone raises a change request (ECR) against a released drawing or BOM → Design checks the impact → the change board votes → an approved ECR becomes a change notice (ECN).',
+            actions: [HeaderButton('+ Raise ECR', onPressed: _raise)]),
+        SegmentPills(
+          labels: const ['Change requests (ECR)', 'Change notices (ECN)'],
+          index: _section == 'ecr' ? 0 : 1,
+          onChanged: (i) {
+            setState(() => _section = i == 0 ? 'ecr' : 'ecn');
+            _reload();
+          },
+        ),
+        if (!ecr && DesignMe.isHead(_me))
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: SegmentedButton<String>(
-              segments: const [
-                ButtonSegment(value: 'ecr', label: Text('Change requests (ECR)')),
-                ButtonSegment(value: 'ecn', label: Text('Change notices (ECN)')),
-              ],
-              selected: {_section},
-              showSelectedIcon: false,
-              onSelectionChanged: (s) {
-                setState(() => _section = s.first);
+            padding: const EdgeInsets.only(top: 10),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const InfoNote(
+                  'ECNs normally come from an approved change request — open the ECR and use “Create ECN”. Raise one directly only for a change that skips the change board.'),
+              const SizedBox(height: 6),
+              WebButton(
+                '+ New ECN',
+                onPressed: () async {
+                  final id = await showEcnForm(context);
+                  if (id != null && context.mounted) {
+                    _reload();
+                    openScreen(context, DesignChangeNoticeDetail(id: id));
+                  }
+                },
+              ),
+            ]),
+          ),
+        ChipRow(children: [
+          for (final t in ecr ? _ecrTabs : _ecnTabs)
+            CountChip(t.$2, null, selected: (ecr ? _ecrTab : _ecnTab) == t.$1, onTap: () {
+              setState(() => ecr ? _ecrTab = t.$1 : _ecnTab = t.$1);
+              _reload();
+            }),
+        ]),
+        if (ecr)
+          // Filters behind one funnel button (portal FilterMenu).
+          FilterSummaryRow(
+            summary: [
+              if (_source != null) labelOf(ecrSourceLabels, _source),
+              if (_mine) 'Raised by me',
+            ],
+            funnel: FilterFunnel(
+              active: (_source != null ? 1 : 0) + (_mine ? 1 : 0),
+              onClear: () {
+                setState(() {
+                  _source = null;
+                  _mine = false;
+                });
                 _reload();
               },
+              builder: (ctx, setS) => [
+                AppSelect<String>(
+                    label: 'Source',
+                    value: _source,
+                    options: optionsOf(ecrSourceLabels),
+                    onChanged: (o) {
+                      setState(() => _source = o?.value);
+                      setS(() {});
+                      _reload();
+                    }),
+                CheckField(
+                    label: 'Raised by me',
+                    value: _mine,
+                    onChanged: (v) {
+                      setState(() => _mine = v);
+                      setS(() {});
+                      _reload();
+                    }),
+              ],
             ),
           ),
-          if (!ecr && DesignMe.isHead(_me))
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                const InfoNote(
-                    'ECNs normally come from an approved change request — open the ECR and use “Create ECN”. Raise one directly only for a change that skips the change board.'),
-                const SizedBox(height: 6),
-                OutlinedButton(
-                  onPressed: () async {
-                    final id = await showEcnForm(context);
-                    if (id != null && context.mounted) {
-                      _reload();
-                      openScreen(context, DesignChangeNoticeDetail(id: id));
-                    }
-                  },
-                  child: const Text('+ New ECN'),
-                ),
-              ]),
-            ),
-          ChipRow(children: [
-            for (final t in ecr ? _ecrTabs : _ecnTabs)
-              CountChip(t.$2, null, selected: (ecr ? _ecrTab : _ecnTab) == t.$1, onTap: () {
-                setState(() => ecr ? _ecrTab = t.$1 : _ecnTab = t.$1);
-                _reload();
-              }),
-          ]),
-          if (ecr) ...[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-              child: AppSelect<String>(
-                  label: 'All sources',
-                  value: _source,
-                  options: optionsOf(ecrSourceLabels),
-                  onChanged: (o) {
-                    setState(() => _source = o?.value);
-                    _reload();
-                  }),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              child: CheckField(
-                  label: 'Raised by me',
-                  value: _mine,
-                  onChanged: (v) {
-                    setState(() => _mine = v);
-                    _reload();
-                  }),
-            ),
-          ],
-        ]),
-        load: (p, s) => ecr
-            ? Api.list('/design/change-requests', query: {'status': _ecrTab, 'source': _source, 'mine': _mine ? true : null, 'search': s})
-            : Api.list('/design/change-notices', query: {'status': _ecnTab, 'search': s}),
-        itemBuilder: (ctx, r, reload) => ecr ? _ecrCard(ctx, r, reload) : _ecnCard(ctx, r, reload),
-      ),
+      ]),
+      load: (p, s) => ecr
+          ? Api.list('/design/change-requests', query: {'status': _ecrTab, 'source': _source, 'mine': _mine ? true : null, 'search': s})
+          : Api.list('/design/change-notices', query: {'status': _ecnTab, 'search': s}),
+      itemBuilder: (ctx, r, reload) => ecr ? _ecrCard(ctx, r, reload) : _ecnCard(ctx, r, reload),
     );
   }
 
@@ -621,7 +627,7 @@ class _DesignChangeRequestDetailState extends State<DesignChangeRequestDetail> {
     final r = _ecr;
     return SubPage(
       title: r == null ? 'Change request' : str(r['ecr_number']),
-      bottom: r == null ? null : actionBar(context, _actions(r), busy: _busy),
+      actions: r == null ? const [] : headerActions(context, _actions(r), busy: _busy),
       body: r == null ? (_error != null ? ErrorView(_error!, onRetry: _load) : const LoadingView()) : RefreshIndicator(onRefresh: _load, child: _body(r)),
     );
   }

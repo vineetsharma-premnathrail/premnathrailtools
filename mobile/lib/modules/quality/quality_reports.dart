@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../api/api.dart';
@@ -7,18 +9,11 @@ import '../../ui/format.dart';
 import '../../ui/widgets.dart';
 import 'quality_common.dart';
 
-const _ncrSources = <String, String>{
-  'incoming': 'Incoming inspection',
-  'job_work': 'Job work',
-  'in_process': 'In-process',
-  'final': 'Final',
-  'customer_inspection': 'Customer / third-party',
-  'complaint': 'Customer complaint',
-  'audit': 'Audit',
-  'internal': 'Internal',
-};
+/// Inspection types that exist while Quality is live for incoming inspection only.
+const _liveLotTypes = ['incoming', 'stock_reinspection', 'sales_return'];
 
-/// Quality Reports — defect Pareto (portal reports/page.tsx).
+/// Quality Reports — defect Pareto (portal reports/page.tsx). Only the live
+/// basis is offered: failed characteristics on lots (NCRs are not live yet).
 class ReportsTab extends StatefulWidget {
   const ReportsTab({super.key});
 
@@ -27,12 +22,13 @@ class ReportsTab extends StatefulWidget {
 }
 
 class _ReportsTabState extends State<ReportsTab> {
-  String _basis = 'ncr';
+  static const _basis = 'lot_results';
   DateTime? _from = DateTime(DateTime.now().year, 1, 1);
   DateTime? _to;
   int? _itemId;
   String? _itemLabel;
   final _vendor = TextEditingController();
+  Timer? _debounce;
   String _source = '';
   List<Json> _rows = [];
   num _total = 0;
@@ -48,6 +44,7 @@ class _ReportsTabState extends State<ReportsTab> {
 
   @override
   void dispose() {
+    _debounce?.cancel();
     _vendor.dispose();
     super.dispose();
   }
@@ -82,9 +79,11 @@ class _ReportsTabState extends State<ReportsTab> {
     }
   }
 
+  /// Portal: each filter in one wrapped row, with its own width.
+  Widget _box(double width, Widget child) => SizedBox(width: width, child: child);
+
   @override
   Widget build(BuildContext context) {
-    final sources = _basis == 'ncr' ? _ncrSources : inspectionTypeLabels;
     var max = 1;
     for (final r in _rows) {
       final c = asInt(r['count']) ?? 0;
@@ -95,26 +94,23 @@ class _ReportsTabState extends State<ReportsTab> {
       child: ListView(
         padding: const EdgeInsets.only(bottom: 32),
         children: [
-          const PageHeader('Quality Reports', subtitle: 'Quality Module'),
-          if (_error.isNotEmpty) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: ErrorBanner(_error)),
+          const PageHeader('Quality Reports', eyebrow: 'Quality Module'),
+          if (_error.isNotEmpty) Padding(padding: const EdgeInsets.only(bottom: 8), child: ErrorBanner(_error)),
           DetailSection('Defect Pareto', children: [
-            AppSelect<String>(
-              label: 'Count',
-              value: _basis,
-              clearable: false,
-              options: const [Option('ncr', 'NCRs'), Option('lot_results', 'Failed characteristics on lots')],
-              onChanged: (o) {
-                setState(() {
-                  _basis = o?.value ?? _basis;
-                  _source = '';
-                });
-                _load();
-              },
-            ),
-            const SizedBox(height: 10),
-            Row(children: [
-              Expanded(
-                child: DateField(
+            Wrap(spacing: 12, runSpacing: 10, children: [
+              _box(
+                220,
+                const AppSelect<String>(
+                  label: 'Count',
+                  value: _basis,
+                  clearable: false,
+                  options: [Option('lot_results', 'Failed characteristics on lots')],
+                  onChanged: _noop,
+                ),
+              ),
+              _box(
+                160,
+                DateField(
                     label: 'From',
                     value: _from,
                     onChanged: (d) {
@@ -122,9 +118,9 @@ class _ReportsTabState extends State<ReportsTab> {
                       _load();
                     }),
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: DateField(
+              _box(
+                160,
+                DateField(
                     label: 'To',
                     value: _to,
                     onChanged: (d) {
@@ -132,100 +128,89 @@ class _ReportsTabState extends State<ReportsTab> {
                       _load();
                     }),
               ),
+              _box(
+                300,
+                AppSelect<int>(
+                  label: 'Item',
+                  hint: 'All items',
+                  value: _itemId,
+                  valueLabel: _itemLabel,
+                  loadOptions: loadQualityItems,
+                  onChanged: (o) {
+                    setState(() {
+                      _itemId = o?.value;
+                      _itemLabel = o?.label;
+                    });
+                    _load();
+                  },
+                ),
+              ),
+              _box(
+                240,
+                AppTextField(
+                  label: 'Vendor',
+                  controller: _vendor,
+                  // Filters as you type (portal), after a short pause.
+                  onChanged: (_) {
+                    _debounce?.cancel();
+                    _debounce = Timer(const Duration(milliseconds: 350), _load);
+                  },
+                ),
+              ),
+              _box(
+                220,
+                AppSelect<String>(
+                  label: 'Inspection type',
+                  value: _source,
+                  clearable: false,
+                  options: [const Option('', 'All'), for (final t in _liveLotTypes) Option(t, lbl(inspectionTypeLabels, t))],
+                  onChanged: (o) {
+                    setState(() => _source = o?.value ?? '');
+                    _load();
+                  },
+                ),
+              ),
             ]),
-            const SizedBox(height: 10),
-            AppSelect<int>(
-              label: 'Item',
-              value: _itemId,
-              valueLabel: _itemLabel,
-              loadOptions: loadQualityItems,
-              onChanged: (o) {
-                setState(() {
-                  _itemId = o?.value;
-                  _itemLabel = o?.label;
-                });
-                _load();
-              },
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: _vendor,
-              textInputAction: TextInputAction.search,
-              onSubmitted: (_) => _load(),
-              decoration: fieldDecoration('Vendor',
-                  suffix: IconButton(icon: const Icon(Icons.search_rounded), onPressed: _load)),
-            ),
-            const SizedBox(height: 10),
-            AppSelect<String>(
-              label: _basis == 'ncr' ? 'NCR source' : 'Inspection type',
-              value: _source,
-              clearable: false,
-              options: [const Option('', 'All'), for (final e in sources.entries) Option(e.key, e.value)],
-              onChanged: (o) {
-                setState(() => _source = o?.value ?? '');
-                _load();
-              },
-            ),
             const SizedBox(height: 10),
             Text(
                 '${fmtNumber(_total)} occurrence(s). Highlighted rows are the "vital few" — the defect codes that make up '
                 'the first 80% — where a CAPA pays off most.',
                 style: const TextStyle(fontSize: 12.5, color: Brand.muted)),
+            const SizedBox(height: 10),
+            WebTable<Json>(
+              rows: _loading ? const [] : _rows,
+              loading: _loading,
+              emptyText: _error.isNotEmpty ? 'The defect Pareto could not be built — see the message above.' : 'No defects in this selection.',
+              rowEdge: (r) => r['vital_few'] == true ? qAccent : null,
+              columns: [
+                WebColumn<Json>('Defect code', minWidth: 200, flex: 2, cell: (r) => '${txt(r['code'])} — ${txt(r['name'])}', link: true),
+                WebColumn<Json>('Category', cell: (r) => str(r['category']).isEmpty ? null : humanize(r['category'])),
+                WebColumn<Json>('Count', width: 80, numeric: true, cell: (r) => '${asInt(r['count']) ?? 0}'),
+                WebColumn<Json>('', width: 220, cell: (r) => _bar(r, max)),
+                WebColumn<Json>('%', width: 80, numeric: true, cell: (r) => '${txt(r['percent'])}%'),
+                WebColumn<Json>('Cumulative %', width: 120, numeric: true, cell: (r) => '${txt(r['cumulative_percent'])}%'),
+                WebColumn<Json>('Quantity', width: 100, numeric: true, cell: (r) => r['quantity']),
+              ],
+            ),
           ]),
-          if (_loading)
-            const LoadingView()
-          else if (_rows.isEmpty)
-            const EmptyView('No defects in this selection.')
-          else
-            for (final r in _rows) _row(r, max),
         ],
       ),
     );
   }
 
-  Widget _row(Json r, int max) {
+  static void _noop(Option<String>? _) {}
+
+  Widget _bar(Json r, int max) {
     final vital = r['vital_few'] == true;
     final count = asInt(r['count']) ?? 0;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-      child: Card(
-        color: vital ? const Color(0xFFFFF6F1) : Colors.white,
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              Expanded(
-                child: Text('${txt(r['code'])} — ${txt(r['name'])}',
-                    style: const TextStyle(fontWeight: FontWeight.w700, color: Brand.heading)),
-              ),
-              Text('$count', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
-            ]),
-            const SizedBox(height: 6),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(6),
-              child: LinearProgressIndicator(
-                value: count / max,
-                minHeight: 10,
-                backgroundColor: const Color(0x0F0F172A),
-                color: vital ? qAccent : const Color(0xFFA8A29E),
-              ),
-            ),
-            const SizedBox(height: 6),
-            Wrap(spacing: 16, runSpacing: 4, children: [
-              _kv('Category', txt(r['category'])),
-              _kv('%', '${txt(r['percent'])}%'),
-              _kv('Cumulative %', '${txt(r['cumulative_percent'])}%'),
-              _kv('Quantity', txt(r['quantity'])),
-              if (_basis == 'ncr') _kv('Cost', r['cost'] == null ? '—' : '₹${fmtNumber(r['cost'])}'),
-            ]),
-          ]),
-        ),
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(6),
+      child: LinearProgressIndicator(
+        value: count / max,
+        minHeight: 10,
+        backgroundColor: const Color(0x0F0F172A),
+        color: vital ? qAccent : const Color(0xFFA8A29E),
       ),
     );
   }
-
-  Widget _kv(String l, String v) => Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-        Text(l, style: const TextStyle(fontSize: 11, color: Brand.muted)),
-        Text(v, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
-      ]);
 }

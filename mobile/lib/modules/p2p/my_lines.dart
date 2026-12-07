@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../api/api.dart';
 import '../../theme.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
+import '../../ui/web_controls.dart' show FilterButton;
 import '../../ui/widgets.dart';
 import 'p2p_common.dart';
 import 'pr_actions.dart';
@@ -47,6 +50,56 @@ class _MyLinesTabState extends State<MyLinesTab> {
   final _open = <String>{};
   int _total = 0;
   String _notice = '';
+  String _search = '';
+  final _searchCtrl = TextEditingController();
+  Timer? _debounce;
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  void _onSearch(String v) {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 350), () {
+      if (!mounted) return;
+      _search = v.trim();
+      _reload();
+    });
+  }
+
+  /// Filter popover: Stage, and Purchaser for the Purchase head (portal FilterMenu).
+  List<Widget> _filterFields(BuildContext ctx, StateSetter setS) {
+    void apply(VoidCallback change) {
+      setState(change);
+      setS(() {});
+      _reload();
+    }
+
+    return [
+      AppSelect<String>(
+        label: 'Stage',
+        value: _state.isEmpty ? null : _state,
+        options: [
+          for (final s in _stateOrder.where((s) => (_counts[s] ?? 0) > 0 || _state == s))
+            Option(s, '${_stateLabel[s] ?? s} (${_counts[s] ?? 0})'),
+        ],
+        onChanged: (o) => apply(() => _state = o?.value ?? ''),
+      ),
+      if (_isHead)
+        AppSelect<String>(
+          label: 'Purchaser',
+          value: _buyer.isEmpty ? null : _buyer,
+          options: [
+            const Option('0', 'Unassigned (no purchaser yet)'),
+            ...(_buyerNames.entries.toList()..sort((a, b) => a.value.compareTo(b.value))).map((e) => Option(e.key, e.value)),
+          ],
+          onChanged: (o) => apply(() => _buyer = o?.value ?? ''),
+        ),
+    ];
+  }
 
   bool get _isHead => P2pAccess.feat('purchase_requisitions', 'all_lines', 'view');
   bool get _canWorkAll => P2pAccess.isAdmin || P2pAccess.feat('purchase_requisitions', 'all_lines', 'edit');
@@ -78,7 +131,7 @@ class _MyLinesTabState extends State<MyLinesTab> {
       }
     }
     if (_state.isNotEmpty) q['state'] = _state;
-    if (search.isNotEmpty) q['search'] = search;
+    if (_search.isNotEmpty) q['search'] = _search;
     if (_urgent) q['urgent'] = true;
     if (_overdue) q['overdue'] = true;
     final d = asJson(await Api.get('/p2p/my-lines', query: q));
@@ -129,74 +182,54 @@ class _MyLinesTabState extends State<MyLinesTab> {
       load: _load,
       paged: true,
       pageSize: _page,
-      searchHint: 'PR no., item code or name, project...',
       header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         PageHeader('My Lines',
             subtitle: _isHead
-                ? 'Requisition lines of every buyer, and lines that have no buyer yet. One row per requisition, item category and buyer; open a row to see its lines. Lines of one requisition go on one RFQ; lines of different requisitions cannot share an RFQ.'
+                ? 'Requisition lines of every purchaser, and lines that have no purchaser yet. One row per requisition, item category and purchaser; open a row to see its lines. Lines of one requisition go on one RFQ; lines of different requisitions cannot share an RFQ.'
                 : 'Requisition lines you buy: what is still to quote, to order, or waiting for goods. One row per requisition and item category; open a row to see its lines. Lines of different requisitions cannot share an RFQ.'),
-        if (_notice.isNotEmpty) Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: NoteBox(_notice, tone: NoteTone.ok)),
+        if (_notice.isNotEmpty) NoteBox(_notice, tone: NoteTone.ok),
         ChipStrip([
           CountChip('All', countTotal, selected: _state.isEmpty, onTap: () {
             setState(() => _state = '');
             _reload();
           }),
-          for (final s in _stateOrder.where((s) => (_counts[s] ?? 0) > 0 || _state == s))
-            CountChip(_stateLabel[s] ?? s, _counts[s] ?? 0, selected: _state == s, color: Color(_stateHex[s] ?? 0xFF64748B), onTap: () {
-              setState(() => _state = _state == s ? '' : s);
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: WebButton('Urgent only', small: true, active: _urgent, onPressed: () {
+              setState(() => _urgent = !_urgent);
               _reload();
             }),
+          ),
+          WebButton('Overdue', small: true, active: _overdue, onPressed: () {
+            setState(() => _overdue = !_overdue);
+            _reload();
+          }),
         ]),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
-          child: Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            FilterChip(label: const Text('Urgent only'), selected: _urgent, onSelected: (v) {
-              setState(() => _urgent = v);
+        ListToolbar(
+          search: SearchField(hint: 'PR no., item code or name, project...', controller: _searchCtrl, onChanged: _onSearch),
+          filter: FilterButton(
+            active: (_state.isNotEmpty ? 1 : 0) + (_buyer.isNotEmpty ? 1 : 0),
+            onClear: () {
+              setState(() {
+                _state = '';
+                _buyer = '';
+              });
               _reload();
-            }),
-            FilterChip(label: const Text('Overdue'), selected: _overdue, onSelected: (v) {
-              setState(() => _overdue = v);
-              _reload();
-            }),
-            if (_isHead)
-              SizedBox(
-                width: 220,
-                child: AppSelect<String>(
-                  label: 'Purchaser',
-                  value: _buyer.isEmpty ? null : _buyer,
-                  options: [
-                    const Option('0', 'Unassigned (no buyer yet)'),
-                    ...(_buyerNames.entries.toList()..sort((a, b) => a.value.compareTo(b.value))).map((e) => Option(e.key, e.value)),
-                  ],
-                  onChanged: (o) {
-                    setState(() => _buyer = o?.value ?? '');
-                    _reload();
-                  },
-                ),
-              ),
-            if (filtered)
-              secondaryBtn('Clear', () {
-                setState(() {
-                  _state = '';
-                  _urgent = false;
-                  _overdue = false;
-                  _buyer = '';
-                });
-                _reload();
-              }),
-          ]),
+            },
+            builder: _filterFields,
+          ),
         ),
         if (_urgent || _overdue)
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
-            child: Hint('Stage counts above are for ${[if (_urgent) 'urgent', if (_overdue) 'overdue'].join(' and ')} lines only.'),
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Hint('Counts are for ${[if (_urgent) 'urgent', if (_overdue) 'overdue'].join(' and ')} lines only.'),
           ),
-        if (_total > 0) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 6), child: Hint('$_total lines')),
+        if (_total > 0) Padding(padding: const EdgeInsets.only(bottom: 6), child: Hint('$_total lines')),
       ]),
       emptyText: filtered
-          ? 'No line matches these filters. Tap Clear to show all.'
+          ? 'No line matches these filters. Turn off Urgent only / Overdue or use Clear filters to show all.'
           : _isHead
-              ? 'No requisition line is waiting for a buyer. Lines appear here once a requisition is approved and sent to procurement.'
+              ? 'No requisition line is waiting for a purchaser. Lines appear here once a requisition is approved and sent to procurement.'
               : 'No line is assigned to you. Lines appear here when an approved requisition has an item you buy; if you expected one, ask the Purchase head.',
       itemBuilder: (ctx, g, reload) {
         final r = asJson(g['pr']);
@@ -205,7 +238,9 @@ class _MyLinesTabState extends State<MyLinesTab> {
         final open = _open.contains(key);
         final units = lines.map((l) => (jStr(l, 'unit') ?? '').trim().toLowerCase()).toSet();
         final same = units.length == 1;
-        String sum(String f) => same ? fmtQty(lines.fold<double>(0, (a, l) => a + jD(l, f))) : 'mixed';
+        String sum(String f) => same
+            ? fmtQty(lines.fold<double>(0, (a, l) => a + jD(l, f)))
+            : '${lines.length} item${lines.length == 1 ? '' : 's'}';
         final states = _stateOrder.where((s) => lines.any((l) => jStr(l, 'state') == s)).toList();
         final hasOpen = lines.any((l) => jD(l, 'open_to_order') > 1e-6);
         final req = parseDate(r['required_date']);
@@ -216,9 +251,13 @@ class _MyLinesTabState extends State<MyLinesTab> {
         final rfqs = {for (final l in lines) for (final q in jList(l, 'rfqs')) jInt(q, 'id'): q}.values.toList();
         final pos = {for (final l in lines) for (final p in jList(l, 'pos')) jInt(p, 'id'): p}.values.toList();
         return Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-          child: Card(
-            color: late ? const Color(0xFFFFF5F5) : null,
+          padding: const EdgeInsets.only(bottom: 10),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: late ? const Color(0xFFFFF5F5) : Colors.white,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: late ? const Color(0x33DC2626) : Brand.border),
+            ),
             child: Padding(
               padding: const EdgeInsets.all(14),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -236,7 +275,7 @@ class _MyLinesTabState extends State<MyLinesTab> {
                   child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 4),
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text('${open ? '▾' : '▸'} ${jStr(r, 'category') ?? 'No category'} · ${lines.length} item${lines.length == 1 ? '' : 's'}',
+                      Text('${open ? '▾' : '▸'} ${lines.length} item${lines.length == 1 ? '' : 's'}',
                           style: const TextStyle(fontWeight: FontWeight.w600, color: Brand.heading)),
                       Hint('${lines.take(3).map((l) => l['item_name']).join(', ')}${lines.length > 3 ? ' +${lines.length - 3} more' : ''}'
                           '${jStr(r, 'charged_to') != null ? ' · ${r['charged_to']}' : ''}'),
@@ -249,34 +288,30 @@ class _MyLinesTabState extends State<MyLinesTab> {
                 ]),
                 const SizedBox(height: 8),
                 MiniGrid([
-                  MiniField('To buy', same ? '${sum('buy_qty')} ${jStr(lines.first, 'unit') ?? ''}' : 'mixed'),
-                  MiniField('Not yet ordered', sum('open_to_order')),
-                  MiniField('Ordered', sum('ordered_qty')),
-                  MiniField('Received', sum('accepted_qty')),
-                  MiniField('Pending', sum('pending_receipt')),
-                  MiniField('Required by', req == null ? '—' : '${fmtDate(req)}${late ? ' · late' : ''}'),
+                  MiniField('To buy', same ? '${sum('buy_qty')} ${jStr(lines.first, 'unit') ?? ''}' : sum('buy_qty')),
+                  MiniField('Left to order', sum('open_to_order')),
+                  MiniField('Awaiting delivery', sum('pending_receipt')),
+                  if (req != null) MiniField('Required by', '${fmtDate(req)}${late ? ' · late' : ''}'),
                   MiniField('Priority', priorityLabel(r['priority'])),
-                  MiniField('Requester', jStr(r, 'requester_name')),
+                  if (jStr(r, 'requester_name') != null) MiniField('Requester', jStr(r, 'requester_name')),
                   if (_isHead) MiniField('Purchaser', jStr(r, 'buyer_name') ?? 'Unassigned'),
-                  MiniField(
+                  if (rfqs.isNotEmpty)
+                    MiniField(
                       'RFQ',
-                      rfqs.isEmpty
-                          ? '—'
-                          : Wrap(spacing: 6, children: [
+                      Wrap(spacing: 6, children: [
                               for (final q in rfqs)
                                 groupMine || _canWorkAll
                                     ? linkBtn('${q['rfq_number']}', () => openScreen(context, RfqDetailScreen(rfqId: jInt(q, 'id')!)))
                                     : Text('${q['rfq_number']}'),
                             ])),
-                  MiniField(
+                  if (pos.isNotEmpty)
+                    MiniField(
                       'PO',
-                      pos.isEmpty
-                          ? '—'
-                          : Wrap(spacing: 6, children: [
-                              for (final p in pos)
-                                linkBtn('${p['po_number']}',
-                                    () => openScreen(context, PrDetailScreen(prId: jInt(r, 'p2p_request_id')!, contextKey: 'po-approval', poId: jInt(p, 'id')))),
-                            ])),
+                      Wrap(spacing: 6, children: [
+                        for (final p in pos)
+                          linkBtn('${p['po_number']}',
+                              () => openScreen(context, PrDetailScreen(prId: jInt(r, 'p2p_request_id')!, contextKey: 'po-approval', poId: jInt(p, 'id')))),
+                      ])),
                 ]),
                 if (canRaise)
                   Padding(
@@ -319,18 +354,19 @@ class _MyLinesTabState extends State<MyLinesTab> {
         const SizedBox(height: 6),
         MiniGrid([
           MiniField('To buy', '${fmtQty(l['buy_qty'])} ${jStr(l, 'unit') ?? ''}'),
-          MiniField('Not yet ordered', fmtQty(l['open_to_order'])),
+          MiniField('Left to order', fmtQty(l['open_to_order'])),
           MiniField('Ordered', fmtQty(l['ordered_qty'])),
           MiniField('Received', fmtQty(l['accepted_qty'])),
-          MiniField('Pending', fmtQty(l['pending_receipt'])),
-          MiniField('RFQ / PO', '${jList(l, 'rfqs').map((q) => q['rfq_number']).join(', ')} ${jList(l, 'pos').map((p) => p['po_number']).join(', ')}'.trim()),
+          MiniField('Awaiting delivery', fmtQty(l['pending_receipt'])),
+          if (jList(l, 'rfqs').isNotEmpty || jList(l, 'pos').isNotEmpty)
+            MiniField('RFQ / PO', '${jList(l, 'rfqs').map((q) => q['rfq_number']).join(', ')} ${jList(l, 'pos').map((p) => p['po_number']).join(', ')}'.trim()),
         ]),
         if (canMove || canClose)
           Wrap(spacing: 8, children: [
             if (canMove)
               secondaryBtn('Reassign', () async {
                 if (await reassignLine(context, prId, _ref(l)) && mounted) {
-                  setState(() => _notice = '${l['item_name']} moved to its new buyer. The old buyer, the new buyer and the requester have been told.');
+                  setState(() => _notice = '${l['item_name']} moved to its new purchaser. The old purchaser, the new purchaser and the requester have been told.');
                   _reload();
                 }
               }),

@@ -6,9 +6,9 @@ status: Draft
 version: 1.0
 owner: Vineet Sharma (Project Lead)
 audience: BD and sales users, CRM administrators, Finance users, developers
-last_verified: 2026-11-28
+last_verified: 2026-12-07
 review_cycle: Monthly
-source_commit: ff742397 plus uncommitted working-tree changes
+source_commit: 3cdd5ead plus uncommitted working-tree changes
 sources: backend/app/modules/crm/routes/organizations.py, backend/app/modules/crm/routes/exports.py, backend/app/modules/crm/schemas/organization.py, backend/app/modules/crm/models/organization.py, backend/app/modules/crm/services/customer_master.py, backend/app/modules/crm/services/org_code.py, backend/app/modules/crm/services/org_scope.py, backend/app/modules/crm/services/user_ref.py, backend/app/modules/crm/services/cascade.py, backend/app/modules/crm/access.py, backend/app/modules/crm/settings.py, backend/app/core/features/crm.py, backend/app/core/data_scope.py, backend/app/core/permissions.py, backend/app/core/notify_rules.py, backend/app/modules/accounts/service.py, backend/app/modules/accounts/services/credit.py, frontend/src/app/dashboard/crm/organizations/, frontend/src/components/crm/OrganizationForm.tsx, frontend/src/components/crm/OrganizationDetailPanel.tsx, frontend/src/components/crm/RecordLink.tsx, frontend/src/components/crm/constants.ts, frontend/src/components/crm/changeRights.ts
 ---
 
@@ -163,7 +163,7 @@ Type `ship_to`, `consignee`, `bill_to` or `payer`; name, address, city, state, s
 
 ## 4. Backend behaviour
 
-All routes are under `/api/v1/crm/organizations` (`backend/app/modules/crm/routes/organizations.py:32`, `backend/app/main.py:781`). The full route list with schemas is in the generated [CRM API reference](../../03-reference/api/crm.md); the table below states the permission each one checks.
+All routes are under `/api/v1/crm/organizations` (`backend/app/modules/crm/routes/organizations.py:32`, `backend/app/main.py:791`). The full route list with schemas is in the generated [CRM API reference](../../03-reference/api/crm.md); the table below states the permission each one checks.
 
 | Method and path | Permission | Purpose | Source |
 |---|---|---|---|
@@ -337,7 +337,7 @@ The fields `credit_limit`, `credit_days` and `gl_reconciliation_account_id` are 
 
 A value that equals the stored one, or an empty value when nothing is stored, is ignored, so a form that sends the unchanged field back does not fail. Otherwise the request is refused with 403 "<labels> can only be changed by Finance (<grants>). Leave these fields out of this save, or ask someone from Finance to set them." (`backend/app/modules/crm/routes/organizations.py:57`, `backend/app/modules/crm/routes/organizations.py:60`, `backend/app/modules/crm/routes/organizations.py:66`). The check runs on create and on update (`backend/app/modules/crm/routes/organizations.py:292`, `backend/app/modules/crm/routes/organizations.py:384`). The values are bounded: `credit_limit` at least 0, `credit_days` at least 0, `discount_percentage` between 0 and 100 (`backend/app/modules/crm/schemas/organization.py:149`).
 
-No portal screen sets these fields. The CRM form does not send them (`frontend/src/components/crm/OrganizationForm.tsx:470`), the Finance screens only read them (`frontend/src/app/dashboard/finance/sales/page.tsx:591`, `frontend/src/app/dashboard/finance/outstanding/credit/page.tsx:86`), and the `credit_limit` inputs of the Finance masters page and of the mobile Finance masters belong to the vendor forms (`frontend/src/app/dashboard/finance/masters/page.tsx:1466`, `mobile/lib/modules/finance/fin_masters.dart:949`). They can be written only through POST or PATCH `/crm/organizations` by a holder of the Accounts grants above (see Code observations).
+No portal screen sets these fields. The CRM form does not send them (`frontend/src/components/crm/OrganizationForm.tsx:470`), the Finance screens only read them (`frontend/src/app/dashboard/finance/sales/page.tsx:591`, `frontend/src/app/dashboard/finance/outstanding/credit/page.tsx:86`), and the `credit_limit` inputs of the Finance masters page and of the mobile Finance masters belong to the vendor forms (`frontend/src/app/dashboard/finance/masters/page.tsx:1472`, `mobile/lib/modules/finance/fin_masters.dart:967`). They can be written only through POST or PATCH `/crm/organizations` by a holder of the Accounts grants above (see Code observations).
 
 ### 5.3 Link to Sales
 

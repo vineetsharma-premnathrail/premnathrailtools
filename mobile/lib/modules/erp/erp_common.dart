@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 
@@ -7,6 +9,7 @@ import '../../ui/files.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/perms.dart';
+import '../../ui/ph_icons.dart';
 import '../../ui/widgets.dart';
 
 /// Shared bits of the Service Module (portal: components/erp/*, the SR pages).
@@ -41,6 +44,23 @@ class ErpPerm {
   /// Service Requests feature (`erp:service_requests.<key>:<action>`).
   static bool feat(String key, [String action = 'view']) =>
       Perm.canFeature('erp', 'service_requests', key, action);
+
+  static const _scopeRank = ['own', 'assigned', 'department', 'plant', 'multi_plant', 'organization'];
+
+  /// Portal canChangeRecord(user, 'erp', ...): the record is inside the role's
+  /// Service Edit scope (Role › Data access › Edit; unset = SRs you raised or
+  /// are the assigned engineer of). Department / plant scopes can't be worked
+  /// out here, so they pass and the server decides with a clear message.
+  static bool canChangeRecord({List<Object?> ownerIds = const [], List<Object?> assignedIds = const []}) {
+    final me = Perm.userId;
+    if (me == null) return false;
+    if (isRoleAdmin) return true;
+    final ds = _u['data_scopes'];
+    final level = (ds is Map ? ds['erp:edit'] as String? : null) ?? 'assigned';
+    if (_scopeRank.indexOf(level) >= _scopeRank.indexOf('department')) return true;
+    if (ownerIds.contains(me)) return true;
+    return level == 'assigned' && assignedIds.contains(me);
+  }
 
   /// Portal canDelete: Delete on the tab AND you created it (admins: any).
   static bool canDeleteOwn(String tab, Object? ownerId) {
@@ -215,7 +235,9 @@ class UpcomingPill extends StatelessWidget {
   Widget build(BuildContext context) => const HexPill('Upcoming', Brand.primary);
 }
 
-/// Small outlined button used inside cards.
+/// Button used inside cards and toolbars - the portal button (34 high,
+/// radius 10): secondary by default, [primary] = orange gradient, [danger] =
+/// soft red (Delete).
 class SmallButton extends StatelessWidget {
   const SmallButton(this.label, {super.key, this.onPressed, this.icon, this.danger = false, this.primary = false});
   final String label;
@@ -225,40 +247,18 @@ class SmallButton extends StatelessWidget {
   final bool primary;
 
   @override
-  Widget build(BuildContext context) {
-    final fg = danger ? Brand.danger : (primary ? Colors.white : Brand.body);
-    final style = primary
-        ? FilledButton.styleFrom(
-            minimumSize: const Size(0, 36),
-            padding: const EdgeInsets.symmetric(horizontal: 14),
-            textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600))
-        : null;
-    if (primary) {
-      return FilledButton.icon(
-        style: style,
+  Widget build(BuildContext context) => WebButton(
+        label,
+        icon: icon,
         onPressed: onPressed,
-        icon: Icon(icon ?? Icons.check_rounded, size: 16),
-        label: Text(label),
+        kind: primary ? WebButtonKind.primary : (danger ? WebButtonKind.danger : WebButtonKind.secondary),
       );
-    }
-    return OutlinedButton.icon(
-      style: OutlinedButton.styleFrom(
-        foregroundColor: fg,
-        minimumSize: const Size(0, 36),
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        side: BorderSide(color: danger ? Brand.danger.withValues(alpha: 0.4) : Brand.border),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-      ),
-      onPressed: onPressed,
-      icon: icon == null ? const SizedBox.shrink() : Icon(icon, size: 16),
-      label: Text(label),
-    );
-  }
 }
 
 /// Horizontal bar list - phone version of the portal's BarChart / PieChart.
-/// Tapping a row filters (toggle), like the portal charts.
+/// Tapping a row filters (toggle), like the portal charts. The label column
+/// takes 40 % of the row so long names are not cut at a fixed 112 px;
+/// a name that still does not fit shows in full in a tooltip.
 class BarList extends StatelessWidget {
   const BarList({super.key, required this.rows, this.onTap, this.isActive, this.colorFor, this.labelFor});
   final List<(String, num)> rows;
@@ -270,92 +270,148 @@ class BarList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final max = rows.fold<num>(0, (m, r) => r.$2 > m ? r.$2 : m);
+    // No LayoutBuilder: the list sits inside AutoGrid's IntrinsicHeight rows.
     return Column(
       children: [
         for (final (key, value) in rows)
-          InkWell(
-            borderRadius: BorderRadius.circular(8),
-            onTap: onTap == null ? null : () => onTap!(key),
-            child: Container(
-              padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 4),
-              decoration: BoxDecoration(
-                color: (isActive?.call(key) ?? false) ? Brand.primarySoft : null,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Row(
-                children: [
-                  SizedBox(
-                    width: 112,
-                    child: Text(labelFor?.call(key) ?? humanize(key),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 12.5, color: Brand.body)),
-                  ),
-                  Expanded(
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(4),
-                      child: LinearProgressIndicator(
-                        value: max == 0 ? 0 : value / max,
-                        minHeight: 12,
-                        backgroundColor: Brand.background,
-                        color: colorFor?.call(key) ?? Brand.primary,
+          Builder(builder: (context) {
+            final label = labelFor?.call(key) ?? humanize(key);
+            final active = isActive?.call(key) ?? false;
+            return WebTap(
+              radius: 8,
+              scaleOnPress: false,
+              tooltip: label,
+              onTap: onTap == null ? null : () => onTap!(key),
+              builder: (context, st) => Container(
+                padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 4),
+                decoration: BoxDecoration(
+                  color: active ? Brand.primarySoft : (st.hovered ? Web.rowHover : null),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: st.focused ? Web.orangeInk : Colors.transparent, width: 2),
+                ),
+                child: Row(
+                  children: [
+                    // 40 % of the row for the name (min 112 px on a phone-width card).
+                    Expanded(
+                      flex: 2,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minWidth: 112),
+                        child: Text(label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12.5, color: Brand.body)),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  SizedBox(
-                    width: 40,
-                    child: Text(fmtNumber(value),
-                        textAlign: TextAlign.right,
-                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Brand.heading)),
-                  ),
-                ],
+                    const SizedBox(width: 8),
+                    Expanded(
+                      flex: 3,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(4),
+                        child: LinearProgressIndicator(
+                          value: max == 0 ? 0 : value / max,
+                          minHeight: 12,
+                          backgroundColor: Brand.background,
+                          color: colorFor?.call(key) ?? Brand.primary,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(minWidth: 40),
+                      child: Text(fmtNumber(value),
+                          textAlign: TextAlign.right,
+                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Brand.heading)),
+                    ),
+                  ],
+                ),
               ),
-            ),
-          ),
+            );
+          }),
       ],
     );
   }
 }
 
-/// Date + time field (the portal's datetime-local input).
+/// Date + time field (the portal's datetime-local input): label above, a
+/// 34 px field box, date picker then time picker.
 class DateTimeField extends StatelessWidget {
   const DateTimeField({super.key, required this.label, required this.value, required this.onChanged});
   final String label;
   final DateTime? value;
   final ValueChanged<DateTime?> onChanged;
 
+  Future<void> _pick(BuildContext context) async {
+    final now = DateTime.now();
+    final d = await showDatePicker(
+      context: context,
+      initialDate: value ?? now,
+      firstDate: DateTime(now.year - 5),
+      lastDate: DateTime(now.year + 5),
+    );
+    if (d == null || !context.mounted) return;
+    final t = await showTimePicker(context: context, initialTime: TimeOfDay.fromDateTime(value ?? now));
+    if (t == null) return;
+    onChanged(DateTime(d.year, d.month, d.day, t.hour, t.minute));
+  }
+
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(10),
-      onTap: () async {
-        final now = DateTime.now();
-        final d = await showDatePicker(
-          context: context,
-          initialDate: value ?? now,
-          firstDate: DateTime(now.year - 5),
-          lastDate: DateTime(now.year + 5),
-        );
-        if (d == null || !context.mounted) return;
-        final t = await showTimePicker(
-            context: context, initialTime: TimeOfDay.fromDateTime(value ?? now));
-        if (t == null) return;
-        onChanged(DateTime(d.year, d.month, d.day, t.hour, t.minute));
-      },
-      child: InputDecorator(
-        isEmpty: value == null,
-        decoration: fieldDecoration(label,
-            suffix: value != null
-                ? IconButton(icon: const Icon(Icons.clear_rounded), onPressed: () => onChanged(null))
-                : const Icon(Icons.schedule_rounded, size: 20)),
-        child: Text(value == null ? '' : fmtDateTime(value), style: const TextStyle(fontSize: 15)),
+    final empty = value == null;
+    return LabeledField(
+      label: label,
+      child: Semantics(
+        button: true,
+        label: label,
+        value: empty ? '' : fmtDateTime(value),
+        child: WebTap(
+          scaleOnPress: false,
+          onTap: () => _pick(context),
+          builder: (context, st) => Container(
+            height: Control.height,
+            padding: const EdgeInsets.fromLTRB(12, 0, 6, 0),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(Control.radius),
+              border: Border.all(
+                  color: st.focused ? Brand.primary : (st.hovered ? Web.primaryBorder : Web.borderNormal)),
+              boxShadow: st.focused
+                  ? const [BoxShadow(color: Color.fromRGBO(255, 122, 69, .18), spreadRadius: 3, blurRadius: 0)]
+                  : null,
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(empty ? 'dd/mm/yyyy, --:--' : fmtDateTime(value),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 13, height: 16 / 13, color: empty ? Web.stone500 : Web.ink)),
+                ),
+                if (!empty)
+                  SizedBox(
+                    width: 24,
+                    height: 24,
+                    child: IconButton(
+                      tooltip: 'Clear',
+                      padding: EdgeInsets.zero,
+                      iconSize: 16,
+                      color: Web.stone500,
+                      icon: const Icon(Ph.x),
+                      onPressed: () => onChanged(null),
+                    ),
+                  )
+                else
+                  const SizedBox(width: 24, height: 24, child: Icon(Ph.calendarBlank, size: 16, color: Web.stone500)),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
 }
 
-/// Two-choice segmented picker (the SR form's priority cards).
+/// Two-choice segmented picker (the SR form's priority cards) - the shared
+/// portal [ChoicePills] (34 px pills, chosen pill filled).
 class ChoiceRow<T> extends StatelessWidget {
   const ChoiceRow({super.key, required this.label, required this.options, required this.value, required this.onChanged,
       this.required = false, this.colors = const {}});
@@ -367,45 +423,14 @@ class ChoiceRow<T> extends StatelessWidget {
   final Map<T, Color> colors;
 
   @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(required ? '$label *' : label, style: const TextStyle(fontSize: 12.5, color: Brand.muted)),
-        const SizedBox(height: 6),
-        Row(
-          children: [
-            for (final o in options)
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: Material(
-                    color: o.value == value ? (colors[o.value] ?? Brand.primary).withValues(alpha: 0.1) : Colors.white,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                      side: BorderSide(color: o.value == value ? (colors[o.value] ?? Brand.primary) : Brand.border),
-                    ),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(10),
-                      onTap: () => onChanged(o.value),
-                      child: SizedBox(
-                        height: 44,
-                        child: Center(
-                          child: Text(o.label,
-                              style: TextStyle(
-                                  fontWeight: FontWeight.w600,
-                                  color: o.value == value ? (colors[o.value] ?? Brand.primary) : Brand.body)),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ],
-    );
-  }
+  Widget build(BuildContext context) => ChoicePills<T>(
+        label: label,
+        options: options,
+        value: value,
+        onChanged: onChanged,
+        required: required,
+        colors: colors,
+      );
 }
 
 /// Picked files waiting to be uploaded, with remove buttons.
@@ -422,16 +447,47 @@ class StagedFiles extends StatelessWidget {
       runSpacing: 6,
       children: [
         for (var i = 0; i < files.length; i++)
-          InputChip(
-            label: Text(files[i].filename ?? 'file', overflow: TextOverflow.ellipsis),
-            onDeleted: () => onRemove(i),
+          Container(
+            constraints: const BoxConstraints(maxWidth: 320, minHeight: Control.heightSm),
+            padding: const EdgeInsets.only(left: 10, right: 2),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: Web.borderLight),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Ph.paperclip, size: 13, color: Web.stone500),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(files[i].filename ?? 'file',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Web.stone600)),
+                ),
+                SizedBox(
+                  width: 26,
+                  height: 26,
+                  child: IconButton(
+                    tooltip: 'Remove',
+                    padding: EdgeInsets.zero,
+                    iconSize: 14,
+                    color: Web.stone500,
+                    icon: const Icon(Ph.x),
+                    onPressed: () => onRemove(i),
+                  ),
+                ),
+              ],
+            ),
           ),
       ],
     );
   }
 }
 
-/// Camera / gallery / file buttons that add to a staged list.
+/// Camera / gallery / file buttons that add to a staged list. On Windows
+/// there is no camera: one "Choose file(s)" (or "Choose photo") button.
 class PickButtons extends StatelessWidget {
   const PickButtons({super.key, required this.onPicked, this.photosOnly = false, this.enabled = true});
   final ValueChanged<List<MultipartFile>> onPicked;
@@ -443,12 +499,29 @@ class PickButtons extends StatelessWidget {
       final f = await pick();
       if (f.isNotEmpty) onPicked(f);
     } catch (e) {
-      if (context.mounted) showSnack(context, 'Could not read the file: ${ApiClient.describe(e)}', error: true);
+      if (context.mounted) {
+        showMessage(context, 'Could not read the file',
+            '${ApiClient.describe(e)}\nCheck that the file is not open in another program, then choose it again.',
+            danger: true);
+      }
     }
+  }
+
+  Future<List<MultipartFile>> _photo() async {
+    final f = await Files.pickPhoto();
+    return f == null ? <MultipartFile>[] : [f];
   }
 
   @override
   Widget build(BuildContext context) {
+    if (Platform.isWindows) {
+      return Wrap(spacing: 8, runSpacing: 8, children: [
+        photosOnly
+            ? SmallButton('Choose photo', icon: Ph.paperclip, onPressed: !enabled ? null : () => _run(context, _photo))
+            : SmallButton('Choose file(s)',
+                icon: Ph.paperclip, onPressed: !enabled ? null : () => _run(context, Files.pickFiles)),
+      ]);
+    }
     return Wrap(
       spacing: 8,
       runSpacing: 8,
@@ -461,16 +534,9 @@ class PickButtons extends StatelessWidget {
                       final f = await Files.takePhoto();
                       return f == null ? <MultipartFile>[] : [f];
                     })),
-        SmallButton('Gallery',
-            icon: Icons.photo_library_outlined,
-            onPressed: !enabled
-                ? null
-                : () => _run(context, () async {
-                      final f = await Files.pickPhoto();
-                      return f == null ? <MultipartFile>[] : [f];
-                    })),
+        SmallButton('Gallery', icon: Icons.photo_library_outlined, onPressed: !enabled ? null : () => _run(context, _photo)),
         if (!photosOnly)
-          SmallButton('Files', icon: Icons.attach_file_rounded, onPressed: !enabled ? null : () => _run(context, Files.pickFiles)),
+          SmallButton('Files', icon: Ph.paperclip, onPressed: !enabled ? null : () => _run(context, Files.pickFiles)),
       ],
     );
   }
@@ -499,7 +565,10 @@ Future<void> openApiFile(BuildContext context, String path, String name) async {
   try {
     await Files.downloadAndOpen(path, name);
   } catch (e) {
-    if (context.mounted) showSnack(context, ApiClient.describe(e), error: true);
+    if (context.mounted) {
+      showMessage(context, 'Could not open $name',
+          '${ApiClient.describe(e)}\nCheck your connection and try again.', danger: true);
+    }
   }
 }
 
@@ -685,11 +754,11 @@ class _ApprovalPanelState extends State<ApprovalPanel> {
           const Text('You are not an approver of this stage — as an admin you can stand in; a comment is required.',
               style: TextStyle(fontSize: 12.5, color: Brand.muted)),
         const SizedBox(height: 6),
-        TextField(
+        AppTextField(
+          label: 'Comment',
           controller: _comment,
           maxLines: 3,
-          minLines: 2,
-          decoration: fieldDecoration('Comment', hint: 'Comment (required to reject or return)'),
+          hint: 'Comment (required to reject or return)',
         ),
         const SizedBox(height: 8),
         Wrap(spacing: 8, runSpacing: 8, children: [

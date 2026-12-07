@@ -96,8 +96,38 @@ class RndTaskApi {
       jsonMap(await postForm('${_task(id)}/extend', {'reason': reason, 'new_due_date': date}));
   Future<Json> complete(int id, String remarks, String? delay, List<MultipartFile> files) async =>
       jsonMap(await postForm('${_task(id)}/complete', {'remarks': remarks, 'delay_reason': delay}, files: files));
-  Future<Json> update(int id, String remarks, List<MultipartFile> files) async =>
-      jsonMap(await postForm('${_task(id)}/update', {'remarks': remarks}, files: files));
+  /// Note and / or files on an open task. [documentIds]: files already in the
+  /// portal (main task, requirement / project documents) - copied by the server.
+  Future<Json> update(int id, String remarks, List<MultipartFile> files, {List<int> documentIds = const []}) async =>
+      jsonMap(await postForm('${_task(id)}/update', {
+        'remarks': remarks,
+        'document_ids': documentIds.isEmpty ? null : documentIds.join(','),
+      }, files: files));
+
+  /// The requirement's / project's documents a sub-task can be given without
+  /// uploading again (none on Project Management / machine tasks).
+  Future<List<Json>> docSources() async {
+    switch (owner) {
+      case TaskOwner.requirement:
+        return jsonList(await Api.get('/rnd/requirement-work/$source/$recordId/all-documents'))
+            .where((d) => d['group'] != 'task')
+            .toList();
+      case TaskOwner.project:
+        return [
+          for (final d in jsonList(await Api.get('/rnd/documents', query: {'project_id': projectId})))
+            {
+              'id': d['id'],
+              'name': str(d, 'file_name') ?? str(d, 'title') ?? 'document',
+              'file_size': d['file_size'],
+              'uploaded_by': d['uploaded_by_name'],
+            },
+        ];
+      default:
+        return const [];
+    }
+  }
+
+  bool get hasDocSources => owner == TaskOwner.requirement || owner == TaskOwner.project;
   Future<Json> requestApproval(int id, String request, List<MultipartFile> files) async =>
       jsonMap(await postForm('${_task(id)}/approvals', {'request': request}, files: files));
   Future<Json> decide(int approvalId, String decision, String? remarks) async =>
@@ -106,6 +136,9 @@ class RndTaskApi {
   Future<Json> reopen(int id, String remarks, String? date) async =>
       jsonMap(await Api.post('${_task(id)}/reopen', data: {'remarks': remarks, 'new_due_date': date}));
   Future<Json> cancel(int id, String remarks) async => jsonMap(await Api.post('${_task(id)}/cancel', data: {'remarks': remarks}));
+
+  /// Deletes a cancelled task for good (with its cancelled sub-tasks).
+  Future<void> remove(int id) async => Api.delete(_task(id));
 
   Future<void> openDoc(BuildContext context, Json doc) =>
       _req ? openWorkDocument(context, doc) : openProjectDocument(context, {...doc, 'file_name': doc['name']});
@@ -330,7 +363,7 @@ class _TasksBoardState extends State<TasksBoard> {
       child: ListView(
         padding: const EdgeInsets.only(top: 12, bottom: 32),
         children: [
-          if (widget.createDisabledHint != null) NoteBox(widget.createDisabledHint!, color: const Color(0xFFD97706)),
+          if (widget.createDisabledHint != null) RndNote(widget.createDisabledHint!, color: const Color(0xFFD97706)),
           if (_error != null)
             Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 12), child: ErrorBanner(ApiClient.describe(_error!))),
           Padding(
@@ -347,7 +380,7 @@ class _TasksBoardState extends State<TasksBoard> {
                 ),
                 if (widget.canCreate)
                   FilledButton.icon(
-                    style: FilledButton.styleFrom(minimumSize: const Size(0, 38)),
+                    style: FilledButton.styleFrom(minimumSize: const Size(0, Control.heightSm)),
                     onPressed: _canCreate ? _create : null,
                     icon: const Icon(Icons.add_rounded, size: 18),
                     label: const Text('Add Task'),
@@ -362,7 +395,7 @@ class _TasksBoardState extends State<TasksBoard> {
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
               child: SearchField(hint: 'Search task, person, status or date…', onChanged: (v) => setState(() => _query = v)),
             ),
-            ChipRow(
+            ChipBar(
               children: [
                 for (final (k, label) in chipDefs)
                   if (k == 'all' || _filter == k || list.any((t) => _inFilter(t, k)))
@@ -497,8 +530,75 @@ class TaskRowCard extends StatelessWidget {
 
 // ── Task form (create / sub-task / edit) ─────────────────────────────────────
 
-/// One form for a new task, a new sub-task and editing a task (no files when
-/// editing) - the PM "Create Task" layout. Returns the saved task, or null.
+/// Files already in the portal a task can be given (title, files).
+typedef PickGroup = (String, List<Json>);
+
+/// Pick files that are already in the portal (main task's files, requirement /
+/// project documents) - the server copies them onto the task, nothing is
+/// uploaded again (portal: ExistingFilePicker).
+class ExistingFilePicker extends StatelessWidget {
+  const ExistingFilePicker({super.key, required this.groups, required this.picked, required this.onChanged});
+  final List<PickGroup> groups;
+  final List<int> picked;
+  final ValueChanged<List<int>> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final shown = groups.where((g) => g.$2.isNotEmpty).toList();
+    if (shown.isEmpty) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Or pick files already given${picked.isNotEmpty ? ' (${picked.length} picked)' : ''}',
+          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Brand.body),
+        ),
+        const SizedBox(height: 6),
+        Container(
+          constraints: const BoxConstraints(maxHeight: 260),
+          decoration: BoxDecoration(border: Border.all(color: Brand.border), borderRadius: BorderRadius.circular(10)),
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            children: [
+              for (final (title, docs) in shown) ...[
+                Padding(padding: const EdgeInsets.fromLTRB(12, 8, 12, 2), child: Caps(title)),
+                for (final d in docs)
+                  if (intOf(d['id']) != null)
+                    CheckboxListTile(
+                      dense: true,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                      value: picked.contains(intOf(d['id'])),
+                      onChanged: (v) {
+                        final id = intOf(d['id'])!;
+                        onChanged(v == true ? [...picked, id] : (picked.where((x) => x != id).toList()));
+                      },
+                      title: Text(
+                        str(d, 'name') ?? 'Document',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                      subtitle: d['uploaded_by'] != null
+                          ? Text(txt(d['uploaded_by']), style: const TextStyle(fontSize: 11.5))
+                          : null,
+                    ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 4),
+        const Hint('A copy goes on the task with the same file name and format; the original stays where it is.'),
+      ],
+    );
+  }
+}
+
+/// One form for a new task, a new sub-task and editing a task - the PM
+/// "Create Task" layout. Returns the saved task, or null. Picked portal files
+/// go to [onSubmit] as `document_ids` (comma-separated, server copies them).
+/// [filesOnEdit]: editing also offers Attachments (shared on the task).
 Future<Json?> showTaskForm(
   BuildContext context, {
   required String mode,
@@ -507,6 +607,8 @@ Future<Json?> showTaskForm(
   Json? initial,
   String? maxDue,
   String? parentTitle,
+  List<PickGroup> pickGroups = const [],
+  bool filesOnEdit = false,
 }) async {
   final title = TextEditingController(text: str(initial, 'title') ?? '');
   final remarks = TextEditingController(text: str(initial, 'remarks') ?? '');
@@ -519,8 +621,17 @@ Future<Json?> showTaskForm(
     for (final c in jsonList(initial?['checklist'])) <String, dynamic>{'id': c['id'], 'text': c['text'], 'done': c['done']},
   ];
   var files = <MultipartFile>[];
+  var picked = <int>[];
   Json? saved;
   final isSub = mode == 'subtask' || initial?['parent_task_id'] != null;
+  // Editing: the current assignee is always an option, even when the picker
+  // list leaves them out - otherwise the field would show empty.
+  final assigneeOptions = personOptions(people);
+  final currentId = intOf(initial?['assigned_to_id']);
+  if (currentId != null && !assigneeOptions.any((o) => o.value == currentId)) {
+    assigneeOptions.insert(0, Option(currentId, '${str(initial, 'assigned_to') ?? 'User #$currentId'} (current)'));
+  }
+  final withFiles = mode != 'edit' || filesOnEdit;
   final noun = isSub ? 'Sub-task' : 'Task';
   final ok = await showFormSheet(
     context,
@@ -548,7 +659,7 @@ Future<Json?> showTaskForm(
         required: true,
         value: assignee,
         valueLabel: str(initial, 'assigned_to'),
-        options: personOptions(people),
+        options: assigneeOptions,
         onChanged: (o) => setS(() => assignee = o?.value),
       ),
       const Hint('The assignee is notified, posts updates and completes it; you review it and decide their approval requests.'),
@@ -571,7 +682,11 @@ Future<Json?> showTaskForm(
         onChanged: (o) => setS(() => work = o?.value ?? 'not_started'),
       ),
       ChecklistEditor(steps: steps, onChanged: (s) => setS(() => steps = s)),
-      if (mode != 'edit') FilesField(label: 'Attachments', files: files, onChanged: (f) => setS(() => files = f)),
+      if (withFiles) ...[
+        FilesField(label: 'Attachments (optional)', files: files, onChanged: (f) => setS(() => files = f)),
+        ExistingFilePicker(groups: pickGroups, picked: picked, onChanged: (p) => setS(() => picked = p)),
+        if (mode == 'edit') const Hint("New files are added to the task's Files when you save; files already on it stay."),
+      ],
     ],
     onSave: () async {
       if (title.text.trim().isEmpty) throw 'Give the task a title — what should be done.';
@@ -601,6 +716,7 @@ Future<Json?> showTaskForm(
         'start_date': start == null ? null : apiDate(start!),
         'work_status': work,
         'checklist': checklist,
+        if (picked.isNotEmpty) 'document_ids': picked.join(','),
       }, files);
     },
   );

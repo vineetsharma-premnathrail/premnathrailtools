@@ -50,6 +50,13 @@ GENDER_LABELS = {g: g.capitalize() for g in GENDERS}
 MARITAL_LABELS = {m: m.capitalize() for m in MARITAL_STATUSES}
 
 _SKIP_SECTIONS = ("documents", "exit")
+# Form fields the Excel file does not carry (owner, 2026-12-07): HR sets them on the record after import.
+# A new row gets the form defaults (probation Not applicable, induction / medical Pending), and the
+# Shift requirement for shop-floor staff is not checked on import.
+NOT_IMPORTED = frozenset({
+    "probation_status", "probation_end_date", "contract_start_date", "contract_end_date", "shift_id",
+    "safety_induction_status", "safety_induction_date", "medical_clearance_status", "medical_fitness_date", "notes",
+})
 _DATE_KEYS = {
     "date_of_joining", "probation_end_date", "confirmation_date", "contract_start_date", "contract_end_date",
     "date_of_birth", "safety_induction_date", "medical_fitness_date",
@@ -89,7 +96,8 @@ COLUMN_HINTS = {
 
 def import_fields() -> list[dict]:
     """The form fields the file carries, in form order."""
-    return [f for f in rules.FIELDS if f["visible"] != rules.NEVER and not f.get("form_only") and f["section"] not in _SKIP_SECTIONS]
+    return [f for f in rules.FIELDS if f["visible"] != rules.NEVER and not f.get("form_only")
+            and f["section"] not in _SKIP_SECTIONS and f["key"] not in NOT_IMPORTED]
 
 
 def always_required(field: dict) -> bool:
@@ -130,7 +138,8 @@ def header_map() -> dict[str, str]:
                 "worker_category": "worker_type",
                 # Older sheets: "Aadhaar (last 4)" still imports into the last-4 field; "Aadhaar" = the full number.
                 "aadhaar_last_4": "aadhaar_last4", "aadhaar_last4": "aadhaar_last4", "aadhaar": "aadhaar_number"})
-    return out
+    # An older sheet that still has e.g. a Shift column: listed as an unknown column and ignored.
+    return {h: k for h, k in out.items() if k not in NOT_IMPORTED}
 
 
 def required_by_category() -> dict[str, list[str]]:
@@ -142,7 +151,7 @@ def required_by_category() -> dict[str, list[str]]:
                "safety_induction_status": rules.DEFAULTS.get(wt, {}).get("safety_induction_status"),
                "medical_clearance_status": rules.DEFAULTS.get(wt, {}).get("medical_clearance_status")}
         out[wt] = [f["label"] for f in import_fields()
-                   if rules.matches(f["visible"], ctx) and rules.applies(f["required"], ctx)]
+                   if rules.matches(f["visible"], ctx) and rules.applies(f["required"], ctx)]  # NOT_IMPORTED never listed
     return out
 
 
@@ -460,7 +469,7 @@ def run_import(db: Session, filename: str | None, raw: bytes, actor: User, commi
             try:
                 _drop_ungranted(actor, payload, creating=True)
                 _check_visibility(actor, payload, None)
-                profile = svc.upsert_worker(db, None, payload, actor)
+                profile = svc.upsert_worker(db, None, payload, actor, skip_required=NOT_IMPORTED)
                 ensure_worker_in_scope(db, actor, profile)
                 if commit:
                     sp.commit()
@@ -593,10 +602,7 @@ def build_template(db: Session) -> bytes:
     values("Worker categories", [(v, "") for v in WORKER_TYPES.values()])
     values("Employment types", [(v, "") for v in rules.FORM_EMPLOYMENT_TYPES.values()])
     values("Employment statuses", [(STATUS_LABELS[s], "") for s in IMPORT_STATUSES])
-    values("Probation statuses", [(v, "") for v in PROBATION_STATUSES.values()])
     values("Attendance policies", [(v, "") for v in ATTENDANCE_POLICIES.values()])
-    values("Safety induction", [(v, "") for v in CLEARANCE_STATUSES["safety_induction_status"].values()])
-    values("Medical clearance", [(v, "") for v in CLEARANCE_STATUSES["medical_clearance_status"].values()])
     values("Gender", [(v, "") for v in GENDER_LABELS.values()])
     values("Blood groups", [(v, "") for v in BLOOD_GROUPS])
     values("Marital status", [(v, "") for v in MARITAL_LABELS.values()])
@@ -616,11 +622,6 @@ def build_template(db: Session) -> bytes:
     for g in m.grades:
         if getattr(g, "is_active", True):
             ins.append([g.code, g.name])
-    head("Shifts (write the code)")
-    ins.append(["Code", "Name"])
-    for s in m.shifts:
-        if getattr(s, "is_active", True):
-            ins.append([s.code, s.name])
 
     buf = io.BytesIO()
     wb.save(buf)

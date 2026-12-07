@@ -74,7 +74,7 @@ class _CablesTabState extends State<CablesTab> {
       if (mounted) showSnack(context, success);
       return true;
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) showMessage(context, 'Could not update the cables', ApiClient.describe(e), danger: true);
       return false;
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -228,7 +228,7 @@ class _CablesTabState extends State<CablesTab> {
     final filtered = _q.trim().isNotEmpty || _status.isNotEmpty || _harness.isNotEmpty;
 
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
+      padding: EdgeInsets.zero,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
