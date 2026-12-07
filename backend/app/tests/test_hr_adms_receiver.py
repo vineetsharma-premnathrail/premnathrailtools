@@ -2,9 +2,13 @@
 
 eSSL MB20 machines push to /iclock/*. They cannot sign in; any machine that
 has the portal's address is accepted from any network (no office-IP list), and
-a new machine waits for HR's one-time approval before its punches count. Every
-upload is stored as received and committed before the machine is told OK.
+a new machine waits for HR's one-time approval. Until then nothing it sends is
+stored and its punch uploads get no OK, so the machine keeps them and sends them
+again after approval (security review 2026-12-07). Every upload of an approved
+machine is stored as received and committed before the machine is told OK.
 """
+from datetime import datetime, timezone
+
 import pytest
 
 from app.auth.jwt_handler import create_access_token
@@ -18,6 +22,15 @@ ATTLOG = "1001\t2026-12-04 09:15:00\t0\t15\t0\t0\n1002\t2026-12-04 09:16:05\t0\t
 @pytest.fixture
 def office_ip():
     """Kept as a no-op name: machines are accepted from any network now."""
+
+
+@pytest.fixture
+def approved(db):
+    """The test machine, already approved by HR."""
+    d = HrBiometricDevice(serial_no=SN, approved_at=datetime.now(timezone.utc))
+    db.add(d)
+    db.commit()
+    return d
 
 
 def _user(db, email, role="user"):
@@ -35,27 +48,48 @@ def _auth(u):
 def test_any_network_accepted_new_machine_waits_for_approval(client, db):
     from app.modules.hr.models.punch import HrPunch
 
-    r = client.post(f"/iclock/cdata?SN={SN}&table=ATTLOG", content=ATTLOG, headers={"Content-Type": "text/plain"})
-    assert r.status_code == 200 and r.text == "OK: 2"  # stored + acknowledged, no IP list
+    r = client.post(f"/iclock/cdata?SN={SN}&table=ATTLOG&Stamp=9999", content=ATTLOG, headers={"Content-Type": "text/plain"})
+    assert r.status_code == 403 and "waits for HR approval" in r.text  # no OK: the machine keeps the punches
     dev = db.query(HrBiometricDevice).filter_by(serial_no=SN).one()
-    assert dev.approved_at is None
-    assert db.query(HrAdmsRequest).count() == 1
-    assert db.query(HrPunch).count() == 0  # not in attendance until HR approves
+    assert dev.approved_at is None and dev.last_seen_at is not None  # HR sees it trying
+    assert dev.last_attlog_stamp is None  # next handshake still asks for every punch
+    assert db.query(HrAdmsRequest).count() == 0  # nothing an unapproved machine sends is stored
+    assert db.query(HrPunch).count() == 0
 
 
-def test_handshake_registers_machine_and_sends_options(client, db, office_ip):
+def test_unapproved_machine_requests_are_not_logged(client, db):
+    client.get(f"/iclock/cdata?SN={SN}&options=all")
+    client.get(f"/iclock/getrequest?SN={SN}&INFO=Ver%208.0,12,3,40,192.168.1.201")
+    client.post(f"/iclock/cdata?SN={SN}&table=OPERLOG", content="USER PIN=1\tName=X\n",
+                headers={"Content-Type": "text/plain"})
+    assert db.query(HrAdmsRequest).count() == 0
+    assert db.query(HrBiometricDevice).one().last_info.startswith("Ver 8.0")  # shown to HR on the machine row
+
+
+def test_new_machines_capped_while_waiting_for_approval(client, db):
+    from app.modules.hr.routes.adms import MAX_PENDING_MACHINES
+
+    for i in range(MAX_PENDING_MACHINES):
+        db.add(HrBiometricDevice(serial_no=f"FAKE{i:03d}"))
+    db.commit()
+    r = client.get(f"/iclock/cdata?SN={SN}&options=all")
+    assert r.status_code == 429 and "wait for HR approval" in r.text
+    assert db.query(HrBiometricDevice).filter_by(serial_no=SN).count() == 0
+
+
+def test_handshake_registers_machine_and_sends_options(client, db, approved):
     r = client.get(f"/iclock/cdata?SN={SN}&options=all&pushver=2.4.1")
     assert r.status_code == 200
     assert r.text.startswith(f"GET OPTION FROM: {SN}\n")
     assert "ATTLOGStamp=None" in r.text  # first contact: send every stored punch
     assert "Realtime=1" in r.text
     dev = db.query(HrBiometricDevice).filter_by(serial_no=SN).one()
-    assert dev.first_seen_at is not None and dev.last_ip == "testclient"
+    assert dev.last_seen_at is not None and dev.last_ip == "testclient"
     log = db.query(HrAdmsRequest).one()
     assert (log.method, log.endpoint) == ("GET", "cdata") and "pushver=2.4.1" in log.query_string
 
 
-def test_attlog_batch_stored_raw_and_acknowledged(client, db, office_ip):
+def test_attlog_batch_stored_raw_and_acknowledged(client, db, approved):
     r = client.post(f"/iclock/cdata?SN={SN}&table=ATTLOG&Stamp=9999",
                     content=ATTLOG, headers={"Content-Type": "text/plain"})
     assert r.status_code == 200 and r.text == "OK: 2"
@@ -66,7 +100,7 @@ def test_attlog_batch_stored_raw_and_acknowledged(client, db, office_ip):
     assert "ATTLOGStamp=9999" in r2.text
 
 
-def test_aspx_paths_and_heartbeat(client, db, office_ip):
+def test_aspx_paths_and_heartbeat(client, db, approved):
     assert client.get(f"/iclock/getrequest.aspx?SN={SN}").text == "OK"
     assert db.query(HrAdmsRequest).count() == 0  # plain heartbeat: last-seen only
     client.get(f"/iclock/getrequest?SN={SN}&INFO=Ver%208.0,12,3,40,192.168.1.201")
@@ -88,7 +122,7 @@ def test_switched_off_machine_refused(client, db, office_ip):
     assert r.status_code == 403 and "switched off" in r.text
 
 
-def test_hr_log_view_permission(client, db, office_ip):
+def test_hr_log_view_permission(client, db, approved):
     client.post(f"/iclock/cdata?SN={SN}&table=ATTLOG", content=ATTLOG, headers={"Content-Type": "text/plain"})
     admin = _user(db, "hradmin@example.com", role="admin")
     r = client.get("/api/v1/hr/biometric/adms-log", headers=_auth(admin))
@@ -129,7 +163,7 @@ def test_biometric_code_unique_names_the_owner(db):
     assert e.value.status_code == 409 and "Ramesh Kumar (PEW001)" in e.value.detail
 
 
-def test_codes_view_links_machine_ids_to_employees(client, db, office_ip):
+def test_codes_view_links_machine_ids_to_employees(client, db, approved):
     from app.modules.hr.models.employee_profile import HrEmployeeProfile
 
     db.add(HrEmployeeProfile(full_name="Ramesh Kumar", employee_code="1001"))  # Employee ID = machine User ID
@@ -204,7 +238,7 @@ def test_connection_check_round_trip(client, db, office_ip):
     assert devs[0]["test"]["result"] == "passed"
 
 
-def test_day_punch_list_shows_linked_and_unlinked(client, db, office_ip):
+def test_day_punch_list_shows_linked_and_unlinked(client, db, approved):
     """HR › Attendance › Biometric punches › All machine punches: every punch of one day."""
     _employee(db, "1001", "ramesh@example.com")
     other_day = "1001\t2026-12-03 18:00:00\t1\t1\t0\t0\n"
@@ -225,7 +259,7 @@ def test_day_punch_list_shows_linked_and_unlinked(client, db, office_ip):
     assert client.get("/api/v1/hr/biometric/punches?date=2026-12-04", headers=_auth(plain)).status_code == 403
 
 
-def test_large_first_upload_passes_request_filter(client, db, office_ip):
+def test_large_first_upload_passes_request_filter(client, db, approved):
     """A first upload holds every punch in the machine: above the 512 KB JSON cap,
     within the 2 MB batch limit. Refusing it would make the machine resend it forever."""
     line = "1001\t2026-12-04 09:15:00\t0\t15\t0\t0\n"
@@ -238,16 +272,19 @@ def test_large_first_upload_passes_request_filter(client, db, office_ip):
     assert r.status_code == 413  # no OK: the machine keeps the batch, nothing is lost
 
 
-def test_approval_moves_earlier_punches_into_attendance(client, db):
+def test_punches_refused_before_approval_arrive_after_it(client, db):
     from app.modules.hr.models.punch import HrPunch
 
     u = _employee(db, "1001", "early@example.com")
-    client.post(f"/iclock/cdata?SN={SN}&table=ATTLOG", content=ATTLOG, headers={"Content-Type": "text/plain"})
-    assert db.query(HrPunch).count() == 0
+    r = client.post(f"/iclock/cdata?SN={SN}&table=ATTLOG", content=ATTLOG, headers={"Content-Type": "text/plain"})
+    assert r.status_code == 403 and db.query(HrPunch).count() == 0
     admin = _user(db, "hradmin6@example.com", role="admin")
     dev_id = client.get("/api/v1/hr/biometric/devices", headers=_auth(admin)).json()[0]["id"]
     r = client.post(f"/api/v1/hr/biometric/devices/{dev_id}/approve", headers=_auth(admin))
-    assert r.status_code == 200 and r.json()["reprocess"]["added"] == 1
+    assert r.status_code == 200 and r.json()["reprocess"]["added"] == 0  # nothing was stored before
+    # the machine retries the same batch: now it is stored and counted
+    r = client.post(f"/iclock/cdata?SN={SN}&table=ATTLOG", content=ATTLOG, headers={"Content-Type": "text/plain"})
+    assert r.text == "OK: 2"
     assert db.query(HrPunch).filter_by(user_id=u.id).count() == 1
 
 

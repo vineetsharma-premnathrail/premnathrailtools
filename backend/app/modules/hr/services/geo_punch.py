@@ -20,11 +20,12 @@ is accepted; anything else needs the manager.
 from __future__ import annotations
 
 import math
+import re
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from sqlalchemy.orm import Session
 
 from app.modules.hr.models.attendance import HrAttendance
@@ -59,6 +60,49 @@ def punch_locations(db: Session) -> list[HrWorkSite]:
     return (db.query(HrWorkSite)
             .filter(HrWorkSite.is_active.is_(True), HrWorkSite.latitude.isnot(None), HrWorkSite.longitude.isnot(None))
             .order_by(HrWorkSite.name).all())
+
+
+# Which program sent the punch (security review 2026-12-07; owner 2026-12-05: phone or
+# biometric machine only). The app sends X-Client; a browser is told apart by its
+# User-Agent. Both can be faked by someone determined - the check stops ordinary
+# laptop / desktop check-ins, and the client is stored on every punch (device_id)
+# so HR sees where each punch came from.
+_PHONE_UA = re.compile(r"Android|iPhone|iPad|Mobile", re.IGNORECASE)
+_COMPUTER_UA = re.compile(r"Windows NT|Macintosh|X11|CrOS", re.IGNORECASE)
+COMPUTER_CLIENTS = ("Windows app", "Computer browser")
+
+
+def punch_client(request: Request | None) -> str:
+    if request is None:
+        return "Phone"
+    sent = (request.headers.get("x-client") or "").strip().lower()
+    if sent == "android-app":
+        return "Android app"
+    if sent == "windows-app":
+        return "Windows app"
+    ua = request.headers.get("user-agent") or ""
+    if _PHONE_UA.search(ua):
+        return "Phone browser"
+    if _COMPUTER_UA.search(ua):
+        return "Computer browser"
+    return "Browser"
+
+
+def ensure_phone(client: str, is_mocked: bool | None) -> None:
+    """Refuse a punch from a computer, or from a phone whose fake-location app is on."""
+    if client in COMPUTER_CLIENTS:
+        raise HTTPException(
+            status_code=422,
+            detail="Check in and check out only from your phone (the Premnath app, or the portal in your phone's "
+                   "browser) or at the biometric machine. A computer cannot give a reliable location, so it is not "
+                   "accepted for attendance.",
+        )
+    if is_mocked:
+        raise HTTPException(
+            status_code=422,
+            detail="Your phone says its location comes from a fake-location (mock location) app. Turn that app off, "
+                   "and turn off Settings › Developer options › Select mock location app, then try again.",
+        )
 
 
 def validate_fix(latitude: float | None, longitude: float | None, accuracy_m: float | None) -> None:
@@ -119,9 +163,11 @@ def day_of(p: HrPunch) -> date:
 
 
 def record_punch(db: Session, user: User, direction: str, now: datetime, *, latitude: float | None, longitude: float | None,
-                 accuracy_m: float | None, reason: str | None) -> tuple[HrPunch, dict]:
+                 accuracy_m: float | None, reason: str | None, client: str = "Phone",
+                 is_mocked: bool | None = None) -> tuple[HrPunch, dict]:
     """Store the punch (verified or pending) and, when pending, send it for
     approval. Returns (punch, position check)."""
+    ensure_phone(client, is_mocked)
     validate_fix(latitude, longitude, accuracy_m)
     chk = check_position(db, latitude, longitude)
     reason = (reason or "").strip() or None
@@ -133,7 +179,7 @@ def record_punch(db: Session, user: User, direction: str, now: datetime, *, lati
         latitude=_as_dec(latitude, "0.0000001"), longitude=_as_dec(longitude, "0.0000001"),
         accuracy_m=_as_dec(accuracy_m, "0.1"), location_id=chk["location_id"], distance_m=chk["distance_m"],
         reason=reason[:1000] if reason else None,
-        device_id="Phone",
+        device_id=client[:50],
     )
     db.add(p)
     db.flush()

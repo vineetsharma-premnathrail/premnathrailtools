@@ -34,6 +34,8 @@ class HrAttendanceCheckPayload(BaseModel):
     latitude: float | None = None
     longitude: float | None = None
     accuracy_m: float | None = None
+    # The app reports when Android says the position came from a fake-location app.
+    is_mocked: bool | None = None
     # Required when the phone is outside every punch location.
     reason: str | None = Field(None, max_length=500)
 

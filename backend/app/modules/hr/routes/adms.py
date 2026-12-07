@@ -2,8 +2,15 @@
 
 Machine-facing (no sign-in possible). Any machine that has the portal's address
 reaches it, from any network (owner, 2026-12-04: no office-IP list). A new serial
-number waits for HR's one-time Approve: its uploads are stored and acknowledged,
-but punches enter attendance only after approval (approval re-reads them).
+number waits for HR's one-time Approve (security review 2026-12-07):
+- nothing it sends is stored: its punch uploads are refused without "OK", so the
+  machine keeps them and sends them again after approval (the machine only drops
+  punches it was told OK for); only the machine row (serial, last seen, address)
+  is kept so HR can see and approve it;
+- at most MAX_PENDING_MACHINES unapproved machines are listed at once, so a
+  stranger inventing serial numbers cannot fill the list or the database.
+The ADMS protocol has no password or token a machine could send, so the serial
+number plus HR's approval is the check; a switched-off machine is refused.
 - GET  /iclock/cdata?SN=..&options=all   handshake -> "GET OPTION FROM: <SN>" settings text
 - POST /iclock/cdata?SN=..&table=ATTLOG   punch batch (one punch per line) -> "OK: <lines>"
 - GET  /iclock/getrequest?SN=..           heartbeat / command poll -> "OK" (no commands yet)
@@ -22,7 +29,7 @@ HR-facing (signed in, Attendance › Biometric punches › import permission):
 - GET   /api/v1/hr/biometric/punches?date=        every machine punch of one day, linked or not
 - GET   /api/v1/hr/biometric/adms-log             raw requests, newest first
 
-Every request is saved and committed BEFORE the machine is told OK: the machine
+Every request of an approved machine is saved and committed BEFORE the machine is told OK: the machine
 only moves its upload pointer on OK, so a failed save makes it send the batch
 again instead of losing it. Raw rows are never changed or deleted.
 
@@ -57,12 +64,24 @@ require_punch_import = require_feature_action("hr", "attendance", "punches", "im
 
 ENDPOINTS = {"cdata", "getrequest", "devicecmd", "registry"}
 MAX_BODY = 2 * 1024 * 1024  # a punch batch is a few KB; anything this large is not a machine batch
+MAX_PENDING_MACHINES = 20  # unapproved machines listed at once (see the module note)
 SERIAL_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
 _CMD_ID = re.compile(r"(?:^|[&\s])ID=(\d{1,9})")
 
 
 def _text(body: str, status: int = 200) -> PlainTextResponse:
     return PlainTextResponse(body, status_code=status)
+
+
+async def _read_capped(request: Request) -> bytes:
+    """The body, read only up to one byte past MAX_BODY: a sender that leaves out
+    Content-Length (chunked upload) cannot make the server hold an unlimited body."""
+    buf = bytearray()
+    async for chunk in request.stream():
+        buf += chunk
+        if len(buf) > MAX_BODY:
+            break
+    return bytes(buf)
 
 
 def handshake_options(serial_no: str, stamp: str | None) -> str:
@@ -103,15 +122,22 @@ async def adms_receiver(endpoint: str, request: Request, db: Session = Depends(g
         return _text("The machine did not send a valid serial number (SN=...). "
                      "Check the machine's ADMS settings and firmware.", 400)
 
-    raw = await request.body() if request.method == "POST" else b""
+    raw = await _read_capped(request) if request.method == "POST" else b""
     if len(raw) > MAX_BODY:
         # No OK: the machine keeps the data and retries; nothing is lost.
-        logger.warning("[ADMS] body too large | sn=%s bytes=%d", serial_no, len(raw))
-        return _text(f"Upload of {len(raw)} bytes is larger than the {MAX_BODY} byte limit for one batch.", 413)
+        logger.warning("[ADMS] body too large | sn=%s bytes>%d", serial_no, MAX_BODY)
+        return _text(f"This upload is larger than the {MAX_BODY} byte limit for one batch. Lower the machine's "
+                     "upload batch size, or ask the eSSL engineer to send its punches in parts.", 413)
 
     now = datetime.now(timezone.utc)
     device = db.query(HrBiometricDevice).filter(HrBiometricDevice.serial_no == serial_no).first()
     if device is None:
+        pending = db.query(HrBiometricDevice).filter(HrBiometricDevice.approved_at.is_(None)).count()
+        if pending >= MAX_PENDING_MACHINES:
+            logger.warning("[ADMS] new machine sn=%s ip=%s refused: %d machines already wait for approval",
+                           serial_no, ip, pending)
+            return _text(f"{pending} new machines already wait for HR approval in the portal (HR › Masters › "
+                         "Biometric Machines). HR must approve or remove them before another machine can register.", 429)
         device = HrBiometricDevice(serial_no=serial_no, first_seen_at=now)
         db.add(device)
         logger.info("[ADMS] new machine sn=%s ip=%s - waiting for HR approval", serial_no, ip)
@@ -122,6 +148,13 @@ async def adms_receiver(endpoint: str, request: Request, db: Session = Depends(g
     device.last_ip = ip
 
     table = (request.query_params.get("table") or "").strip()[:30] or None
+    approved = device.approved_at is not None
+    if name == "cdata" and request.method == "POST" and not approved:
+        # Not stored and no OK: the machine keeps these punches and sends them again
+        # every ErrorDelay seconds, so they arrive once HR approves the machine.
+        db.commit()  # last-seen only, so HR sees the machine is trying
+        return _text(f"Machine {serial_no} waits for HR approval in the portal (HR › Masters › Biometric Machines). "
+                     "Its punches stay in the machine and are sent again once it is approved.", 403)
     body = raw.decode("utf-8", errors="replace")
     lines = [ln for ln in body.splitlines() if ln.strip()]
     log_it = True
@@ -154,7 +187,7 @@ async def adms_receiver(endpoint: str, request: Request, db: Session = Depends(g
     else:
         reply = "OK"
 
-    if log_it:
+    if log_it and approved:  # an unapproved machine's requests are not stored (module note)
         db.add(HrAdmsRequest(
             serial_no=serial_no, method=request.method, endpoint=name, table_name=table,
             query_string=str(request.url.query)[:4000] or None, remote_ip=ip,
@@ -164,7 +197,7 @@ async def adms_receiver(endpoint: str, request: Request, db: Session = Depends(g
     db.commit()  # saved before the machine hears OK
 
     if (name == "cdata" and request.method == "POST" and (table or "").upper() == "ATTLOG" and lines
-            and device.approved_at is not None):
+            and approved):
         # Raw batch is safe; now turn it into punches + attendance. A failure here never
         # loses data: "Re-read machine punches" runs the same step over the raw log.
         try:
@@ -240,7 +273,8 @@ def test_connection(device_id: int, db: Session = Depends(get_db), user: User = 
 
 @router.post("/devices/{device_id}/approve")
 def approve_device(device_id: int, db: Session = Depends(get_db), user: User = Depends(require_punch_import)):
-    """Accept a new machine once; the punches it already sent go into attendance now."""
+    """Accept a new machine once. Its punches were refused until now (kept in the machine), so it
+    sends them on its next upload; anything stored before this rule existed is re-read here."""
     d = _get_device(db, device_id)
     if d.approved_at is not None:
         raise HTTPException(status_code=409, detail=f"Machine {d.name or d.serial_no} is already approved.")

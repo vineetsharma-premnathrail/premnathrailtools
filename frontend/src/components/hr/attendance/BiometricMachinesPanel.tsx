@@ -95,7 +95,7 @@ export default function BiometricMachinesPanel({ mode }: { mode: 'connection' | 
     setBusy(true); setOk('')
     try {
       const r = await hrBiometricApi.approveDevice(d.id)
-      setOk(`Machine ${d.serial_no} approved. ${r.reprocess.added} punch(es) it had already sent are now in attendance.`)
+      setOk(`Machine ${d.serial_no} approved. It sends its stored punches again within a minute; they then show in attendance.${r.reprocess.added ? ` ${r.reprocess.added} punch(es) received earlier are now in attendance.` : ''}`)
       setError([]); await load()
     } catch (err) { setError(extractErrorMessages(err, `Couldn't approve machine ${d.serial_no}.`)) }
     finally { setBusy(false) }
@@ -169,7 +169,7 @@ export default function BiometricMachinesPanel({ mode }: { mode: 'connection' | 
               </div>
               {!d.approved && (
                 <div style={{ fontSize: 12.5, marginTop: 6, color: '#92400E' }}>
-                  A new machine contacted the portal{d.last_ip ? ` from network ${d.last_ip}` : ''}. Approve it only if serial no. {d.serial_no} is on one of our machines (label on the back / Menu › System Info). Its punches are kept and go into attendance when you approve.
+                  A new machine contacted the portal{d.last_ip ? ` from network ${d.last_ip}` : ''}. Approve it only if serial no. {d.serial_no} is on one of our machines (label on the back / Menu › System Info). Until then nothing it sends is saved: its punches stay in the machine and are sent again once you approve.
                 </div>
               )}
               {d.test && <div style={{ fontSize: 12.5, marginTop: 6 }}><TestLine d={d} /></div>}

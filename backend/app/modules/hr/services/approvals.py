@@ -27,7 +27,7 @@ from fastapi import HTTPException
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from app.core.data_scope import ensure_in_scope, register_scoped
+from app.core.data_scope import SCOPE_LABELS, ensure_in_scope, register_scoped, scope_filter, user_scope
 from app.modules.hr.models.asset import HrAsset
 from app.modules.hr.models.attendance import HrAttendance, HrAttendanceRegularization
 from app.modules.hr.models.employee_profile import HrEmployeeProfile
@@ -35,6 +35,7 @@ from app.modules.hr.models.expense import HrExpenseClaim
 from app.modules.hr.models.leave import HrLeaveRequest
 from app.modules.hr.models.lifecycle import HrChecklistItem, HrLifecycleEvent
 from app.modules.hr.models.overtime import HrOvertime
+from app.modules.hr.models.punch import HrPunch
 from app.modules.hr.models.safety import HrSafetyAction, HrSafetyIncident, HrSafetyIncidentPerson
 from app.modules.hr.models.travel import HrTravelRequest
 from app.modules.hr.models.visitor import HrVisitor
@@ -87,6 +88,7 @@ register_scoped(HrAsset, MODULE_KEY, owner=("current_holder_id", "created_by_id"
 register_scoped(HrVisitor, MODULE_KEY, owner=("host_user_id", "created_by_id"), branch="branch_id", label="visitor")
 register_scoped(HrOvertime, MODULE_KEY, entity_type=OVERTIME_ENTITY, owner=("user_id",),
                 assigned=("approver_id",), label="overtime request")
+register_scoped(HrPunch, MODULE_KEY, entity_type=GEO_PUNCH_ENTITY, owner=("user_id",), label="punch")
 
 
 def _safety_party(user):
@@ -209,12 +211,54 @@ def default_stages(subtab_key: str | None = None) -> list[engine.StageDef]:
     return [engine.StageDef("Reporting manager", "reporting_manager", {"plus_permission": perms})]
 
 
+# Record table behind each HR approval (for the data-access check below).
+_ENTITY_MODELS = {
+    LEAVE_ENTITY: HrLeaveRequest, REGULARIZATION_ENTITY: HrAttendanceRegularization, TRAVEL_ENTITY: HrTravelRequest,
+    EXPENSE_ENTITY: HrExpenseClaim, OVERTIME_ENTITY: HrOvertime, GEO_PUNCH_ENTITY: HrPunch,
+}
+
+
+def _requester_name(db: Session, req: ApprovalRequest) -> str:
+    u = db.get(User, req.requester_id) if req.requester_id else None
+    return u.name if u else "This employee"
+
+
+def check_decider_scope(db: Session, req: ApprovalRequest, step: ApprovalRequestStep, user: User, decision: str) -> None:
+    """Engine validate_decision for every HR type (security review 2026-12-07).
+
+    The reporting manager (the named approver), their delegate and an escalation
+    target decide on the hierarchy alone. An HR co-approver - someone who may act
+    only because they hold hr:approvals:approve ("authority") - decides only
+    employees inside their HR data access (own / department / plant / ...),
+    so an HR person of one plant cannot approve another plant's leave or punches.
+    Checked here, in the engine, so My Approvals, approval e-mail links and the
+    HR screens all apply it. The engine's own "may act on this approval"
+    fallback of in_scope is deliberately not used (it would always pass)."""
+    if engine._via(db, user, step, req) != "authority":  # noqa: SLF001 - same rule the engine used to pick the step
+        return
+    model = _ENTITY_MODELS.get(req.entity_type)
+    record = db.get(model, req.entity_id) if model is not None else None
+    if record is None or user.id == getattr(record, "approver_id", None):
+        return
+    expr = scope_filter(db, user, model)
+    if expr is None or db.query(model.id).filter(model.id == record.id, expr).first() is not None:
+        return
+    level = user_scope(user, MODULE_KEY)
+    raise HTTPException(
+        status_code=403,
+        detail=f"{_requester_name(db, req)} is outside your HR data access (your scope is '{SCOPE_LABELS[level]}'), "
+               "so you cannot decide this request. Their reporting manager can decide it, or ask an admin to widen "
+               "your HR data access in Organization › Role & Permissions (Data access column of your role).",
+    )
+
+
 def register_hr_type(key: str, subtab_key: str, label: str, entity_type: str, url: str,
                      on_decided: Callable, description: str = "", context_fields: dict | None = None) -> None:
     engine.register_transaction(engine.TransactionType(
         key=key, module_key=MODULE_KEY, subtab_key=subtab_key, label=label, entity_type=entity_type, url=url,
         description=description, context_fields=context_fields or {}, default_stages=default_stages(subtab_key),
         on_decided=on_decided, require_permission=False, allow_self_approval=False, distinct_approvers=False,
+        validate_decision=check_decider_scope,
     ))
 
 

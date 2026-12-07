@@ -21,8 +21,12 @@ class ApiClient {
       connectTimeout: const Duration(seconds: 15),
       receiveTimeout: const Duration(seconds: 30),
       contentType: Headers.jsonContentType,
-      // Signed record refs beside every id, same as the web client.
-      headers: {'X-Record-Refs': '1'},
+      // Signed record refs beside every id, same as the web client. X-Client tells the
+      // server which app sent a request (attendance punches are accepted from the phone only).
+      headers: {
+        'X-Record-Refs': '1',
+        'X-Client': defaultTargetPlatform == TargetPlatform.windows ? 'windows-app' : 'android-app',
+      },
     ));
     dio.interceptors.add(QueuedInterceptorsWrapper(
       onRequest: (options, handler) {

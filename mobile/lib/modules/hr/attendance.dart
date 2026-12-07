@@ -26,9 +26,11 @@ const _otHex = {'pending': '#F59E0B', 'approved': '#16A34A', 'rejected': '#DC262
 // (backend services/geo_punch.py): inside one → counts at once; outside →
 // a reason is required and the reporting manager approves it.
 const _maxAccuracyM = 50;
-typedef _Fix = ({double latitude, double longitude, double accuracyM});
+typedef _Fix = ({double latitude, double longitude, double accuracyM, bool isMocked});
 
-Json _fixJson(_Fix f) => {'latitude': f.latitude, 'longitude': f.longitude, 'accuracy_m': f.accuracyM};
+// is_mocked: Android says a fake-location app gave the position; the server refuses those punches.
+Json _fixJson(_Fix f) =>
+    {'latitude': f.latitude, 'longitude': f.longitude, 'accuracy_m': f.accuracyM, 'is_mocked': f.isMocked};
 
 /// Day status label; an absent day covered by a leave request still waiting
 /// for approval reads "Absent (leave pending)".
@@ -339,7 +341,11 @@ class _MyAttendancePageState extends State<MyAttendancePage> {
       throw 'Windows could not find the location of this PC. Turn on Wi-Fi and Location in Windows Settings › Privacy & '
           'security › Location and press $button again - or check in from your phone.';
     }
-    return (latitude: pos.latitude, longitude: pos.longitude, accuracyM: (pos.accuracy * 10).round() / 10);
+    return (
+        latitude: pos.latitude,
+        longitude: pos.longitude,
+        accuracyM: (pos.accuracy * 10).round() / 10,
+        isMocked: pos.isMocked);
   }
 
   /// Reads the phone's position once (fresh GPS fix, high accuracy, 20 s).
@@ -405,7 +411,11 @@ class _MyAttendancePageState extends State<MyAttendancePage> {
             '(it helps find the location even when not connected), and allow precise location for this app; then press $button again.';
       }
     }
-    return (latitude: pos.latitude, longitude: pos.longitude, accuracyM: (pos.accuracy * 10).round() / 10);
+    return (
+        latitude: pos.latitude,
+        longitude: pos.longitude,
+        accuracyM: (pos.accuracy * 10).round() / 10,
+        isMocked: pos.isMocked);
   }
 
   /// One position reading: GPS (high accuracy, 20 s) or network location (15 s).

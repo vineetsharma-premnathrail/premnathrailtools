@@ -176,3 +176,80 @@ def test_hr_manages_punch_locations(client, db, org):
     assert r.status_code == 200 and r.json()["radius_m"] == 350 and r.json()["is_active"] is False
     names = [x["name"] for x in client.get(f"{HR}/masters/punch-locations", headers=hdr(hr)).json()]
     assert names == ["Customer yard", "Plant gate"]
+
+
+# ---- Security review 2026-12-07: phone only, no fake location, client recorded ----
+
+PC_BROWSER = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36"}
+PHONE_BROWSER = {"User-Agent": "Mozilla/5.0 (Linux; Android 14; SM-A156E) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36"}
+
+
+def test_computer_punch_refused(client, db, org):
+    emp = org["emp"]
+    for extra in (PC_BROWSER, {"X-Client": "windows-app"}):
+        r = client.post(f"{A}/me/check-in", json=INSIDE, headers={**hdr(emp), **extra})
+        assert r.status_code == 422 and "only from your phone" in r.json()["detail"]
+        r = client.post(f"{A}/me/geo-check", json=INSIDE, headers={**hdr(emp), **extra})
+        assert r.status_code == 422
+    assert db.query(HrPunch).count() == 0
+
+
+def test_mock_location_refused(client, db, org):
+    r = client.post(f"{A}/me/check-in", json={**INSIDE, "is_mocked": True},
+                    headers={**hdr(org["emp"]), "X-Client": "android-app"})
+    assert r.status_code == 422 and "fake-location" in r.json()["detail"]
+    assert db.query(HrPunch).count() == 0
+
+
+@pytest.mark.parametrize("extra, recorded", [
+    ({"X-Client": "android-app"}, "Android app"),
+    (PHONE_BROWSER, "Phone browser"),
+])
+def test_phone_punch_records_the_client(client, db, org, extra, recorded):
+    r = client.post(f"{A}/me/check-in", json={**INSIDE, "is_mocked": False}, headers={**hdr(org["emp"]), **extra})
+    assert r.status_code == 200, r.text
+    assert r.json()["punch"]["device_id"] == recorded
+    assert db.query(HrPunch).one().device_id == recorded
+
+
+# ---- Security review 2026-12-07: HR co-approvers decide only inside their HR data access ----
+
+def _hr_approver(db, email, branch_id, scope):
+    return make_user(db, email, branch_id=branch_id, granular_permissions=["hr:approvals:approve"],
+                     data_access_scopes={"hr": scope})
+
+
+def test_hr_approver_outside_data_access_cannot_decide(client, db, org):
+    emp = org["emp"]
+    other_plant = make_branch(db, "P2", "Mon-Sat")
+    far_hr = _hr_approver(db, "geo.farhr@premnathrail.com", other_plant.id, "plant")
+    r = client.post(f"{A}/me/check-in", json={**OUTSIDE, "reason": "Customer site visit"}, headers=hdr(emp))
+    pid = r.json()["punch"]["id"]
+
+    r = client.post(f"{P}/geo/{pid}/approve", json={}, headers=hdr(far_hr))
+    assert r.status_code == 403 and "outside your HR data access" in r.json()["detail"]
+    # the central My Approvals path applies the same rule
+    areq = engine.latest_request(db, hr_approvals.GEO_PUNCH_ENTITY, pid)
+    r = client.post(f"/api/v1/approvals/requests/{areq.id}/decide", json={"decision": "approve"}, headers=hdr(far_hr))
+    assert r.status_code == 403 and "outside your HR data access" in r.json()["detail"]
+    db.expire_all()
+    assert db.get(HrPunch, pid).status == "pending"
+
+
+def test_hr_approver_inside_data_access_and_manager_can_decide(client, db, org):
+    emp = org["emp"]
+    near_hr = _hr_approver(db, "geo.nearhr@premnathrail.com", org["plant"].id, "plant")
+    r = client.post(f"{A}/me/check-in", json={**OUTSIDE, "reason": "Customer site visit"}, headers=hdr(emp))
+    pid = r.json()["punch"]["id"]
+    r = client.post(f"{P}/geo/{pid}/approve", json={"remarks": "Checked"}, headers=hdr(near_hr))
+    assert r.status_code == 200, r.text and r.json()["status"] == "verified"
+
+
+def test_org_wide_hr_approver_can_decide(client, db, org):
+    emp = org["emp"]
+    other_plant = make_branch(db, "P3", "Mon-Sat")
+    head_hr = _hr_approver(db, "geo.headhr@premnathrail.com", other_plant.id, "organization")
+    r = client.post(f"{A}/me/check-in", json={**OUTSIDE, "reason": "Customer site visit"}, headers=hdr(emp))
+    pid = r.json()["punch"]["id"]
+    r = client.post(f"{P}/geo/{pid}/reject", json={"remarks": "Not on duty"}, headers=hdr(head_hr))
+    assert r.status_code == 200, r.text

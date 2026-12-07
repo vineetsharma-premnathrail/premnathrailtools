@@ -73,7 +73,8 @@ def test_open_items_export_carries_only_the_buyers_own_pos(client, db, two_buyer
     r = client.get(f"{REPORTS}/open-items/export", headers=_hdr(two_buyers_pos["a"]))
     assert r.status_code == 200, r.text
     sheet = load_workbook(BytesIO(r.content))["PO lines"]
-    assert [row[0].value for row in sheet.iter_rows(min_row=2)] == ["PO-SEC-A"]
+    # Column A = Tally PO no. (empty before the Tally upload), column B = portal PO no.
+    assert [row[1].value for row in sheet.iter_rows(min_row=2)] == ["PO-SEC-A"]
     assert "Vendor PO-SEC-B" not in {c.value for sh in load_workbook(BytesIO(r.content)).worksheets for row in sh.iter_rows() for c in row}
 
 

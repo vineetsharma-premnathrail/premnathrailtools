@@ -8,7 +8,7 @@ import csv
 import io
 from datetime import date, datetime, timedelta, timezone
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response
 from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
@@ -199,7 +199,8 @@ def _today_punches(db: Session, user: User, today: date) -> list:
     return [p for p in geo_punch.day_punches(db, user.id, today) if (p.status or "verified") != "rejected"]
 
 
-def _geo_punch(db: Session, user: User, direction: str, payload: HrAttendanceCheckPayload | None) -> dict:
+def _geo_punch(db: Session, user: User, direction: str, payload: HrAttendanceCheckPayload | None,
+               request: Request | None = None) -> dict:
     """Check-in / check-out from My HR › Attendance: always a phone (GPS)
     punch in hr_punches (services/geo_punch.py) — inside a punch location it
     counts at once, outside it waits for the reporting manager."""
@@ -207,7 +208,7 @@ def _geo_punch(db: Session, user: User, direction: str, payload: HrAttendanceChe
     now = now_ist()
     punch, chk = geo_punch.record_punch(
         db, user, direction, now, latitude=p.latitude, longitude=p.longitude, accuracy_m=p.accuracy_m,
-        reason=p.reason or p.remarks,
+        reason=p.reason or p.remarks, client=geo_punch.punch_client(request), is_mocked=p.is_mocked,
     )
     if punch.status == "verified":
         geo_punch.apply_verified(db, punch, user)
@@ -219,16 +220,19 @@ def _geo_punch(db: Session, user: User, direction: str, payload: HrAttendanceChe
 
 
 @router.post("/me/geo-check")
-async def my_geo_check(payload: HrAttendanceCheckPayload, db: Session = Depends(get_db), user: User = Depends(require_me_view)):
+async def my_geo_check(payload: HrAttendanceCheckPayload, request: Request, db: Session = Depends(get_db),
+                       user: User = Depends(require_me_view)):
     """Before a check-in / check-out: is this phone position inside a punch
     location? (The punch itself checks again.) Nothing is stored."""
+    geo_punch.ensure_phone(geo_punch.punch_client(request), payload.is_mocked)
     geo_punch.validate_fix(payload.latitude, payload.longitude, payload.accuracy_m)
     chk = geo_punch.check_position(db, payload.latitude, payload.longitude)
     return {**chk, "message": None if chk["inside"] else geo_punch.outside_message(chk)}
 
 
 @router.post("/me/check-in")
-async def my_check_in(payload: HrAttendanceCheckPayload | None = None, db: Session = Depends(get_db), user: User = Depends(require_me_create)):
+async def my_check_in(request: Request, payload: HrAttendanceCheckPayload | None = None, db: Session = Depends(get_db),
+                      user: User = Depends(require_me_create)):
     today = today_ist()
     row = db.query(HrAttendance).filter(HrAttendance.user_id == user.id, HrAttendance.attendance_date == today).first()
     if row and row.check_in:
@@ -250,11 +254,12 @@ async def my_check_in(payload: HrAttendanceCheckPayload | None = None, db: Sessi
                     + (" — it is waiting for your manager's approval" if e.status == "pending" else "")
                     + ". Only one check-in per day is allowed — use Check out when you leave."),
         )
-    return _geo_punch(db, user, "in", payload)
+    return _geo_punch(db, user, "in", payload, request)
 
 
 @router.post("/me/check-out")
-async def my_check_out(payload: HrAttendanceCheckPayload | None = None, db: Session = Depends(get_db), user: User = Depends(require_me_edit)):
+async def my_check_out(request: Request, payload: HrAttendanceCheckPayload | None = None, db: Session = Depends(get_db),
+                       user: User = Depends(require_me_edit)):
     today = today_ist()
     row = db.query(HrAttendance).filter(HrAttendance.user_id == user.id, HrAttendance.attendance_date == today).first()
     punches = _today_punches(db, user, today)
@@ -264,7 +269,7 @@ async def my_check_out(payload: HrAttendanceCheckPayload | None = None, db: Sess
     if (row and row.check_out) or outs:
         when = fmt_time(row.check_out) if row and row.check_out else fmt_time(outs[-1].punched_at)
         raise HTTPException(status_code=400, detail=f"You already checked out today at {when}. If that time is wrong, raise a regularization request.")
-    return _geo_punch(db, user, "out", payload)
+    return _geo_punch(db, user, "out", payload, request)
 
 
 @router.get("/me/day")
