@@ -221,6 +221,7 @@ async def po_tracking_list(
     date_to: str | None = Query(None, description="PO date to (YYYY-MM-DD)"),
     order_project_id: int | None = Query(None),
     order_project_element_id: int | None = Query(None),
+    bill_status: str | None = Query(None, description="Billing state, quantities only: not_billed (nothing delivered or invoiced), received_not_billed (goods delivered, nothing invoiced), part_billed or billed. POs without final approval and vendors awaiting a PO have none."),
     sort: str = Query("code", description="code, urgency, due, date, vendor, stage, value or progress"),
     desc: bool = Query(False),
     skip: int = Query(0, ge=0),
@@ -236,13 +237,15 @@ async def po_tracking_list(
 
     if stage and stage not in po_tracking.STAGES:
         raise HTTPException(status_code=422, detail=f"'{stage}' is not a PO stage — use one of: {', '.join(po_tracking.STAGES)}.")
+    if bill_status and bill_status not in po_tracking.BILL_STATUSES:
+        raise HTTPException(status_code=422, detail=f"'{bill_status}' is not a billing status — use one of: {', '.join(po_tracking.BILL_STATUSES)}.")
     if sort not in po_tracking.SORTS:
         raise HTTPException(status_code=422, detail=f"Cannot sort by '{sort}' — use one of: {', '.join(po_tracking.SORTS)}.")
     query = apply_scope(db.query(P2PPurchaseOrder), user, P2PPurchaseOrder)
     data = po_tracking.tracking(
         db, query, stage=stage, search=search, vendor_id=vendor_id, buyer_id=buyer_id, overdue_only=overdue_only,
         due_soon_only=due_soon_only, date_from=_parse(date_from, "date_from"), date_to=_parse(date_to, "date_to"),
-        order_project_id=order_project_id, order_project_element_id=order_project_element_id, sort=sort, desc=desc,
+        order_project_id=order_project_id, order_project_element_id=order_project_element_id, bill_status=bill_status, sort=sort, desc=desc,
         skip=skip, limit=limit, pr_scope=pr_scope_expr(db, user))
     return mask_for(user, "purchase_orders", data)
 

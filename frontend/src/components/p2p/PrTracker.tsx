@@ -271,6 +271,41 @@ function WrittenOff({ line }: { line: TrackerLine }) {
   return n > EPS ? <span title={line.short_closed_reason || undefined}>{qty(n)}</span> : <span style={muted}>—</span>
 }
 
+/** Expected delivery of a line: the server's own date, else the latest date over its live POs. */
+function lineDelivery(l: TrackerLine): string | null {
+  if (l.expected_delivery) return l.expected_delivery
+  const dates = l.pos.filter(isLive).map((p) => p.expected_delivery).filter((d): d is string => !!d).sort()
+  return dates.length ? dates[dates.length - 1] : null
+}
+/** Whole days between today and an ISO date (positive = already past). */
+function daysPast(iso: string): number {
+  const d = new Date(`${iso.slice(0, 10)}T00:00:00`)
+  if (isNaN(d.getTime())) return 0
+  const t = new Date(); t.setHours(0, 0, 0, 0)
+  return Math.round((t.getTime() - d.getTime()) / 86400000)
+}
+/** What the Received so far column counts: received including goods still in quality check (falls back to accepted on an older server). */
+const receivedSoFar = (l: TrackerLine) => nonNeg(l.received_qty ?? l.accepted_qty)
+
+/** "07-12-2026" with a red "Late by N days" hint once the date has passed and quantity is still pending. */
+function DeliveryCell({ line }: { line: TrackerLine }) {
+  const iso = lineDelivery(line)
+  if (!iso) return <span style={muted}>—</span>
+  const late = nonNeg(line.pending_qty) > EPS ? daysPast(iso) : 0
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 2, alignItems: 'flex-start' }}>
+      <span>{formatDate(iso)}</span>
+      {late > 0 && <span style={{ fontSize: 11.5, fontWeight: 600, color: '#dc2626' }}>Late by {late} day{late === 1 ? '' : 's'}</span>}
+    </div>
+  )
+}
+
+/** "12 of 20 Nos": received so far out of what is ordered (or requested while nothing is ordered). */
+function ReceivedSoFar({ line }: { line: TrackerLine }) {
+  const of = line.ordered_qty > EPS ? nonNeg(line.ordered_qty) : toBuy(line)
+  return <>{qty(receivedSoFar(line))} <span style={{ fontSize: 11, color: TEXT.muted }}>of {qty(of)} {line.unit || ''}</span></>
+}
+
 /** Quantity not yet on any PO: what a Reassign or Short-close can still act on (never below 0). */
 const openToOrder = (l: TrackerLine) => nonNeg(l.quantity - (l.issued_qty || 0) - (l.short_closed_qty || 0) - (l.ordered_qty || 0))
 
@@ -373,7 +408,9 @@ export default function PrTracker({ prId, refreshKey, rfqLinkable, meId, canReas
                     <div style={{ gridColumn: '1 / -1' }}><p style={eyebrow}>PO approval</p><ApprovalCell line={l} /></div>
                     <div><p style={eyebrow}>Requested</p>{qty(l.quantity)} {l.unit || ''}</div>
                     <div><p style={eyebrow}>Ordered</p>{qty(nonNeg(l.ordered_qty))}</div>
-                    <div><p style={eyebrow}>Received</p>{qty(nonNeg(l.accepted_qty))}</div>
+                    <div><p style={eyebrow}>Expected delivery</p><DeliveryCell line={l} /></div>
+                    <div><p style={eyebrow}>Received so far</p><ReceivedSoFar line={l} /></div>
+                    <div><p style={eyebrow}>Accepted</p>{qty(nonNeg(l.accepted_qty))}</div>
                     <div><p style={eyebrow}>Pending</p>{qty(nonNeg(l.pending_qty))}</div>
                     {nonNeg(l.short_closed_qty) > EPS && <div><p style={eyebrow}>Written off</p><WrittenOff line={l} /></div>}
                   </div>
@@ -402,9 +439,11 @@ export default function PrTracker({ prId, refreshKey, rfqLinkable, meId, canReas
                     <th style={thStyle}>PO</th>
                     <th style={thStyle}>PO approval</th>
                     <th style={thStyle}>GRN</th>
+                    <th style={thStyle}>Expected delivery</th>
                     <th style={numThStyle}>Requested</th>
                     <th style={numThStyle}>Ordered</th>
-                    <th style={numThStyle}>Received</th>
+                    <th style={numThStyle}>Received so far</th>
+                    <th style={numThStyle} title="Goods received and passed quality check">Accepted</th>
                     <th style={numThStyle}>Pending</th>
                     <th style={numThStyle}>Written off</th>
                     {hasActions && <th style={thStyle}>Actions</th>}
@@ -432,11 +471,13 @@ export default function PrTracker({ prId, refreshKey, rfqLinkable, meId, canReas
                           <td style={tdStyle}><PoCell line={l} /></td>
                           <td style={{ ...tdStyle, minWidth: 190 }}><ApprovalCell line={l} /></td>
                           <td style={tdStyle}><GrnCell line={l} /></td>
+                          <td style={tdStyle}><DeliveryCell line={l} /></td>
                           <td style={numTdStyle}>
                             {qty(l.quantity)} {l.unit || ''}
                             {(l.issued_qty || 0) > EPS && <div style={{ fontSize: 11, color: TEXT.muted }}>{qty(l.issued_qty)} from stock</div>}
                           </td>
                           <td style={numTdStyle}>{qty(nonNeg(l.ordered_qty))}</td>
+                          <td style={numTdStyle}><ReceivedSoFar line={l} /></td>
                           <td style={numTdStyle}>{qty(nonNeg(l.accepted_qty))}</td>
                           <td style={numTdStyle}>{qty(nonNeg(l.pending_qty))}</td>
                           <td style={numTdStyle}><WrittenOff line={l} /></td>
@@ -444,7 +485,7 @@ export default function PrTracker({ prId, refreshKey, rfqLinkable, meId, canReas
                         </tr>
                         {expanded && (
                           <tr>
-                            <td colSpan={hasActions ? 15 : 14} style={{ ...tdStyle, background: 'rgba(148,163,184,0.06)', padding: '10px 14px 12px 46px' }}>
+                            <td colSpan={hasActions ? 17 : 16} style={{ ...tdStyle, background: 'rgba(148,163,184,0.06)', padding: '10px 14px 12px 46px' }}>
                               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                                 {l.pos.length === 0 && <p style={{ fontSize: 12.5, color: TEXT.secondary, margin: 0 }}>No PO on this line yet.</p>}
                                 {l.pos.map((p) => <PoDetail key={p.po_id} po={p} prId={prId} onChanged={doneDialog} />)}

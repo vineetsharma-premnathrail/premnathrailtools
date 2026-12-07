@@ -69,3 +69,26 @@ def test_history_lists_saves(client, db):
     r = client.get(f"{WF}/{PR_KEY}/history", headers=auth_header(admin))
     assert r.status_code == 200
     assert r.json() and "changed the approval workflow" in r.json()[0]["summary"]
+
+
+# ── PR four-eyes by default (owner 2026-12-07) ────────────────────────────
+
+def test_pr_default_is_four_eyes_and_reset_to_default_keeps_it_off(client, db):
+    assert engine.get_type(PR_KEY).allow_self_approval is False
+    admin = _admin(db)
+    wf = engine.ensure_workflow(db, PR_KEY)
+    assert wf.allow_self_approval is False
+    # An admin may switch self-approval on for a while...
+    engine.save_workflow(db, PR_KEY, {"stages": [_stage()], "is_active": True, "allow_self_approval": True}, admin)
+    db.commit()
+    assert engine.ensure_workflow(db, PR_KEY).allow_self_approval is True
+    # ...but "Reset to default" never leaves it on.
+    r = client.post(f"{WF}/{PR_KEY}/reset", headers=auth_header(admin))
+    assert r.status_code == 200, r.text
+    assert r.json()["workflow"]["allow_self_approval"] is False
+
+
+def test_reset_to_default_is_refused_for_a_user_without_the_reset_permission(client, db):
+    plain = _requester(db, "noreset@premnathrail.com", department="Nowhere")
+    r = client.post(f"{WF}/{PR_KEY}/reset", headers=auth_header(plain))
+    assert r.status_code == 403, r.text

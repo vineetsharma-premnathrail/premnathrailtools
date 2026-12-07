@@ -22,7 +22,7 @@ import POTrackingDetail from '@/components/p2p/POTrackingDetail'
 import { safePath } from '@/components/p2p/RecordLink'
 import PoNo, { poLabel } from '@/components/p2p/PoNo'
 import { useRecordId } from '@/lib/recordRef'
-import { DueChip, PO_CARD, PO_TD, PO_TH, STAGE_HEX, STAGE_LABEL, STAGE_ORDER, StatusCell, TrackRow, clip, clip2, money } from '@/components/p2p/POTrackingShared'
+import { BILL_HEX, BILL_HINT, BILL_LABEL, BillStatus, DueChip, PO_CARD, PO_TD, PO_TH, STAGE_HEX, STAGE_LABEL, STAGE_ORDER, StatusCell, TrackRow, clip, clip2, money } from '@/components/p2p/POTrackingShared'
 
 type Data = {
   rows: TrackRow[]; total: number; skip: number; limit: number; counts: Record<string, number>; all: number
@@ -38,7 +38,7 @@ const SORT_OPTIONS: { value: SortKey; label: string }[] = [
 ]
 const COLUMNS: { label: string; sort?: SortKey; compactHide?: boolean; cut?: boolean }[] = [
   { label: 'PO', sort: 'code' }, { label: 'PO date', sort: 'date' }, { label: 'Status', sort: 'stage' }, { label: 'Vendor', sort: 'vendor', cut: true }, { label: 'Requisition' },
-  { label: 'Charged to', compactHide: true, cut: true }, { label: 'Purchaser', compactHide: true, cut: true }, { label: 'Delivery', sort: 'due' }, { label: 'Delivered', sort: 'progress' },
+  { label: 'Charged to', compactHide: true, cut: true }, { label: 'Purchaser', compactHide: true, cut: true }, { label: 'Delivery', sort: 'due' }, { label: 'Delivered', sort: 'progress' }, { label: 'Billed' },
   { label: 'Value', sort: 'value', compactHide: true }, { label: 'Last activity', compactHide: true },
 ]
 
@@ -96,6 +96,7 @@ export default function POTrackingList({ lead }: { lead?: React.ReactNode }) {
   const [query, setQuery] = useState('')
   const [vendorId, setVendorId] = useState('')
   const [buyerId, setBuyerId] = useState('')
+  const [billStatus, setBillStatus] = useState('')
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
   const [opFilter, setOpFilter] = useState<OrderProjectValue | null>(null)
@@ -138,7 +139,7 @@ export default function POTrackingList({ lead }: { lead?: React.ReactNode }) {
     const id = ++reqId.current
     setLoading(true)
     poReportsApi.tracking({
-      stage: stage || undefined, search: query || undefined, vendor_id: vendorId || undefined, buyer_id: buyerId || undefined,
+      stage: stage || undefined, search: query || undefined, vendor_id: vendorId || undefined, buyer_id: buyerId || undefined, bill_status: billStatus || undefined,
       overdue_only: overdueOnly || undefined, due_soon_only: dueSoonOnly || undefined, date_from: dateFrom || undefined, date_to: dateTo || undefined,
       ...(opFilter ? (opFilter.elementId ? { order_project_element_id: opFilter.elementId } : { order_project_id: opFilter.projectId }) : {}),
       sort, desc, skip, limit: PAGE,
@@ -151,14 +152,14 @@ export default function POTrackingList({ lead }: { lead?: React.ReactNode }) {
       })
       .catch((err) => { if (id === reqId.current) setError(extractErrorMessages(err, 'Could not load the purchase orders.').join(' ')) })
       .finally(() => { if (id === reqId.current) setLoading(false) })
-  }, [stage, query, vendorId, buyerId, overdueOnly, dueSoonOnly, dateFrom, dateTo, opFilter, sort, desc, skip])
+  }, [stage, query, vendorId, buyerId, billStatus, overdueOnly, dueSoonOnly, dateFrom, dateTo, opFilter, sort, desc, skip])
 
   useEffect(() => { Promise.resolve().then(load) }, [load])
 
-  const filtered = !!(stage || query || vendorId || buyerId || overdueOnly || dueSoonOnly || dateFrom || dateTo || opFilter)
-  const activeFilterCount = [stage, vendorId, buyerId, overdueOnly || dueSoonOnly, dateFrom, dateTo, opFilter].filter(Boolean).length
+  const filtered = !!(stage || query || vendorId || buyerId || billStatus || overdueOnly || dueSoonOnly || dateFrom || dateTo || opFilter)
+  const activeFilterCount = [stage, vendorId, buyerId, billStatus, overdueOnly || dueSoonOnly, dateFrom, dateTo, opFilter].filter(Boolean).length
   const reset = () => {
-    setStage(''); setSearch(''); setQuery(''); setVendorId(''); setBuyerId(''); setOverdueOnly(false); setDueSoonOnly(false)
+    setStage(''); setSearch(''); setQuery(''); setVendorId(''); setBuyerId(''); setBillStatus(''); setOverdueOnly(false); setDueSoonOnly(false)
     setDateFrom(''); setDateTo(''); setOpFilter(null); setSort('code'); setDesc(false); setSkip(0)
   }
   // Count chips = quick filters on the same states the Filters popup sets (Status, Delivery); clicking the active one clears it.
@@ -231,6 +232,7 @@ export default function POTrackingList({ lead }: { lead?: React.ReactNode }) {
               { key: 'delivery', label: 'Delivery', value: overdueOnly ? 'overdue' : dueSoonOnly ? 'due_soon' : '', allLabel: 'Any delivery date', options: [{ value: 'overdue', label: 'Overdue' }, { value: 'due_soon', label: `Due in ${data?.due_soon_days ?? 7} days` }] },
               { key: 'vendor', label: 'Vendor', value: vendorId, allLabel: 'All vendors', options: vendors.map((v) => ({ value: String(v.id), label: v.name })) },
               { key: 'buyer', label: 'Purchaser', value: buyerId, allLabel: 'All purchasers', options: buyers.map((b) => ({ value: String(b.id), label: b.name })) },
+              { key: 'bill', label: 'Bill status', value: billStatus, allLabel: 'Any bill status', options: (Object.keys(BILL_LABEL) as BillStatus[]).map((s) => ({ value: s, label: BILL_LABEL[s] })) },
               { key: 'sort', label: 'Sort by', value: sort, defaultValue: 'code', allLabel: SORT_OPTIONS[0].label, options: SORT_OPTIONS.slice(1).map((o) => ({ value: o.value, label: o.label })) },
             ]}
             onChange={(key, v) => {
@@ -238,6 +240,7 @@ export default function POTrackingList({ lead }: { lead?: React.ReactNode }) {
               else if (key === 'delivery') { setOverdueOnly(v === 'overdue'); setDueSoonOnly(v === 'due_soon') }
               else if (key === 'vendor') setVendorId(v)
               else if (key === 'buyer') setBuyerId(v)
+              else if (key === 'bill') setBillStatus(v)
               else { setSort(v as SortKey); setDesc(false) }
               setSkip(0)
             }}
@@ -327,6 +330,11 @@ export default function POTrackingList({ lead }: { lead?: React.ReactNode }) {
                         {awaiting ? '—' : <>{r.expected_delivery ? formatDate(r.expected_delivery) : 'Not set'} <DueChip row={r} /></>}
                       </td>
                       <td style={{ ...td, whiteSpace: 'nowrap' }}><Progress row={r} /></td>
+                      <td style={{ ...td, whiteSpace: 'nowrap' }}>
+                        {!awaiting && r.bill_status && BILL_LABEL[r.bill_status]
+                          ? <Pill label={BILL_LABEL[r.bill_status]} hex={BILL_HEX[r.bill_status]} title={BILL_HINT[r.bill_status]} />
+                          : <span style={{ color: TEXT.muted }}>—</span>}
+                      </td>
                       {!split && (
                         <td style={{ ...td, whiteSpace: 'nowrap', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}
                           title={(r.open_value ?? 0) > 0 ? `${money(r.open_value)} still open` : undefined}>

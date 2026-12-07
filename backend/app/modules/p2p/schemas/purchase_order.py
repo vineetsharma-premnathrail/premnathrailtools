@@ -48,6 +48,10 @@ class P2PPurchaseOrderItemResponse(BaseModel):
     min_quantity: float | None = None
     # Quantity written off when the PO was closed short (Close PO at the PO desk); 0 otherwise.
     closed_short_qty: float = 0
+    # Quantity on vendor invoices (not cancelled) and what is delivered but still to invoice - quantities only, filled by
+    # routes/purchase_orders.py on the detail and list responses; null where not computed.
+    invoiced_qty: float | None = None
+    to_invoice_qty: float | None = None
 
     @model_validator(mode="wrap")
     @classmethod

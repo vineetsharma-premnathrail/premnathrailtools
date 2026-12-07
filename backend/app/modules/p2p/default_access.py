@@ -249,6 +249,7 @@ PO_DESK_ROLE_NAME = "Accounts - Purchase Orders"
 PO_DESK_ROLE_OLD_NAME = "PO Desk (Accounts)"  # the name it was first seeded under (a database that already has it keeps it)
 PO_DESK_ROLE_DESCRIPTION = ("Accounts staff who receive awarded vendors from Purchase, upload the Tally PO, "
                             "move approved POs to the store and close POs short (Procurement > Purchase Orders).")
+PO_DESK_DATA_SCOPE = "organization"  # Accounts sees ALL purchase orders (owner, 2026-12-07)
 PO_DESK = [
     # create = papers check + Upload PO, edit = Move to GRN + Close PO
     *_tab("purchase_orders", "view", "create", "edit", "submit"),
@@ -256,6 +257,9 @@ PO_DESK = [
     *_feat("purchase_orders", "po_document", "view", "create"),
     *_feat("purchase_orders", "prices", "view"),
     *_feat("purchase_orders", "history", "view"),
+    # Owner, 2026-12-07: the Accounts role is who Send to Accounts goes to (rfq_handoff.ACCOUNTS_DESK_GRANT); without
+    # this tick nobody receives the work and Send to Accounts fails with 409.
+    *_feat("purchase_orders", "accounts_desk", "view", "edit"),
     "store:grn:view",  # the PO page's Receipts tab lists the goods receipts of the PO (routes/goods_receipts.py)
     *_tab("rfq", "view"),
     *_feat("rfq", "comparison", "view"),
@@ -282,7 +286,7 @@ def apply_po_desk_defaults(conn) -> dict:
     if role_id is None:
         conn.execute(sa.insert(_roles).values(
             name=PO_DESK_ROLE_NAME, description=PO_DESK_ROLE_DESCRIPTION, permissions=list(PO_DESK),
-            data_scopes={P: "assigned"}, is_system=False, is_default=False, is_active=True))
+            data_scopes={P: PO_DESK_DATA_SCOPE}, is_system=False, is_default=False, is_active=True))
         created["role"] = True
 
     wf_id = conn.execute(sa.select(_wf.c.id).where(_wf.c.key == RFQ_REOPEN_KEY)).scalar()

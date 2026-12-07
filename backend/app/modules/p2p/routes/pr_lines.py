@@ -72,6 +72,8 @@ router = APIRouter(prefix="/p2p/requests", tags=["P2P"])
 _EPS = 1e-6
 MIN_REASON = 5
 _DONE_STATES = ("received", "issued_from_stock", "short_closed")
+# PO stages whose expected delivery the requester is waiting on (not a draft/returned PO, not a finished or dead one).
+_LIVE_DELIVERY_STAGES = ("in_approval", "approved", "with_vendor", "partly_received")
 
 STATUS_LABELS = {
     "draft": "Draft", "submitted": "Waiting for approval", "returned": "Returned for changes", "rejected": "Rejected",
@@ -556,7 +558,8 @@ def get_tracker(
 ):
     """What is happening to this requisition, for the person who raised it and the people who work it: the PR's
     approval trail, then per line the buyer, RFQ, PO(s) with their approval (who, when), GRNs and the ordered /
-    accepted / pending quantities. No prices or values; the vendor name only for people who may see PO commercials."""
+    accepted / pending quantities. No prices or values, and no approver comments unless the viewer may see PO commercials;
+    the vendor name is shown to everyone who may open the requisition (owner decision 2026-12-07)."""
     pr = _get_pr_or_404(db, pr_id, user=user, read_only=True)  # data scope (Notify list may read)
     _check_view_access(pr, user)  # a draft stays private; the rest is for people on the requisition
     can_see_commercials = _can_see_po_commercials(pr, user) and _sees_pr_feature(user, "purchase_order", "view")
@@ -664,24 +667,35 @@ def get_tracker(
                            buyer_name=names.get(rfq.buyer_id or rfq.created_by_id), quote_count=quote_counts.get((rfq.id, lid), 0))
                 for lid, rfq in rfq_rows if lid == it.id]
         po_out: list[TrackerPo] = []
+        line_deliveries: list[date] = []   # expected delivery of this line's live POs that still owe goods
+        line_received = 0.0                # GRN received qty, quality-check stock included (reversed GRNs count 0)
         for po, po_items in po_lines_by_line.get(it.id, []):
             info = infos.get(po.id)
             stage = info.stage if info is not None else "draft"
             ids = {x.id for x in po_items}
             grns: list[TrackerGrn] = []
+            po_delivered = 0.0  # what no longer counts as pending from the vendor: accepted once inspected, received while in inspection
             for g in grns_by_po.get(po.id, []):
                 mine = [gi for gi in g.items if gi.po_item_id in ids]
                 if not mine:
                     continue
                 reversed_ = g.status == "reversed"
+                if not reversed_:
+                    po_delivered += sum(max((gi.accepted_quantity or 0) - (gi.returned_quantity or 0), 0.0)
+                                        if gi.quality_status in ("passed", "failed", "partial") else (gi.received_quantity or 0.0) for gi in mine)
                 accepted = 0.0 if reversed_ else sum(max((gi.accepted_quantity or 0) - (gi.returned_quantity or 0), 0.0)
                                                     for gi in mine if gi.quality_status in ("passed", "failed", "partial"))
                 grns.append(TrackerGrn(
                     grn_id=g.id, grn_number=g.grn_number, received_date=g.received_date, status=g.status,
                     received_qty=0.0 if reversed_ else sum(gi.received_quantity or 0.0 for gi in mine),
                     accepted_qty=accepted, rejected_qty=0.0 if reversed_ else sum(gi.rejected_quantity or 0.0 for gi in mine)))
+            po_qty = sum(x.quantity or 0.0 for x in po_items)
+            po_received = sum(gr.received_qty for gr in grns)
+            if stage in _LIVE_DELIVERY_STAGES and po.expected_delivery and po_qty - po_delivered > _EPS:
+                line_deliveries.append(po.expected_delivery)
+            line_received += po_received
             po_out.append(TrackerPo(
-                po_id=po.id, po_number=po.po_number, tally_po_number=tally_no(po), vendor_name=po.vendor_name if sees_po(po) else None,
+                po_id=po.id, po_number=po.po_number, tally_po_number=tally_no(po), vendor_name=po.vendor_name,
                 quantity=sum(x.quantity or 0.0 for x in po_items), stage=stage, stage_label=STAGES.get(stage, stage),
                 expected_delivery=po.expected_delivery, late_days=_late_days(po, stage), can_change_delivery=_may_redate(user, po, stage, rfq_buyer),
                 can_work_terms=can_view_po_tab and po_terms.may_work(user, po, _po_buyer(po, rfq_buyer)), has_document=po_terms.has_document(po),
@@ -698,6 +712,7 @@ def get_tracker(
             buyer_id=buyer_id, buyer_name=names.get(buyer_id), fulfillment_status=it.fulfillment_status or "pending",
             ordered_qty=lp.ordered_qty, accepted_qty=lp.accepted_qty, rejected_qty=lp.rejected_qty, pending_qty=lp.pending_receipt,
             state=lp.state, state_label=lp.state_label, over_ordered=lp.over_ordered, po_rejected=lp.po_rejected,
+            expected_delivery=min(line_deliveries) if line_deliveries else None, received_qty=line_received,
             rfqs=rfqs, pos=po_out))
         buy_total += lp.buy_qty
         ordered_cap += min(lp.ordered_qty, lp.buy_qty)

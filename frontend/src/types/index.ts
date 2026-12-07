@@ -2113,6 +2113,9 @@ export interface TrackerLine {
   ordered_qty: number; accepted_qty: number; rejected_qty: number; pending_qty: number; state: string; state_label: string; over_ordered: boolean
   /** The award waits for a PO again because its PO was rejected in approval. */
   po_rejected?: boolean
+  /** Latest expected delivery over the line's live POs, and the quantity received so far including goods in quality check (2026-12-07). */
+  expected_delivery?: string | null
+  received_qty?: number | null
   rfqs: TrackerRfq[]; pos: TrackerPo[]
 }
 export interface PrTracker {
@@ -2173,6 +2176,9 @@ export interface P2PPurchaseOrderItem extends P2POrderProjectLineLink {
   category?: 'stock' | 'service' | 'asset'
   /** Quantity written off when the PO desk closed the PO (not received, will not come). */
   closed_short_qty?: number
+  /** Quantity billed so far / still to bill (vendor invoices, 2026-12-07); absent on an older server. */
+  invoiced_qty?: number | null
+  to_invoice_qty?: number | null
 }
 
 export interface P2PPurchaseOrderItemInput {

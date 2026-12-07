@@ -108,6 +108,10 @@ class TrackerLine(BaseModel):
     accepted_qty: float = 0
     rejected_qty: float = 0
     pending_qty: float = 0
+    # Goods received so far on this line, quality-check stock included (not only what was accepted).
+    received_qty: float = 0
+    # Earliest expected delivery among the line's live POs that still owe goods; null when there is none.
+    expected_delivery: date | None = None
     state: str
     state_label: str
     over_ordered: bool = False

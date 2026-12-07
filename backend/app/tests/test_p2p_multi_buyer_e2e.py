@@ -150,9 +150,10 @@ def _tracker(client, s, user=None):
 
 
 def _requester_sees_no_commercials(t):
-    for word in (*VENDOR_WORDS, *MONEY_KEYS):
+    # Owner 2026-12-07: the requester sees the vendor name, never prices or amounts.
+    for word in MONEY_KEYS:
         assert word not in t["text"], f"the requester's tracker leaks '{word}'"
-    assert all(p["vendor_name"] is None for ln in t["lines"] for p in ln["pos"])
+    assert all(p["vendor_name"] in VENDOR_WORDS for ln in t["lines"] for p in ln["pos"])
 
 
 def _po_row(line, po):

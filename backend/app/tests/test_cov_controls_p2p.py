@@ -141,10 +141,7 @@ def test_c02_admin_override_never_applies_to_own_pr(client, db):
     assert r.status_code == 403
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "OPEN: C-02 a requester who is one of the PR approvers can sign their own requisition — "
-    "app/modules/p2p/approvals.py registers p2p.purchase_requisition with allow_self_approval=True "
-    "(today's Settings-scheme behaviour, kept as the default; switch it off in Organization › Approval Workflows)"))
+# Fixed 2026-12-07: p2p.purchase_requisition registers allow_self_approval=False (four-eyes), so nobody approves their own PR.
 def test_c02_requester_cannot_self_approve_a_slot_they_hold(client, db):
     requester = _user(db, "c02.req4@premnathrail.com")
     other = _user(db, "c02.other4@premnathrail.com")

@@ -5,7 +5,7 @@ one PO of a requisition that has several waiting.
 Users are built WITHOUT assigned_apps, so they get the real roles + deny-by-default behaviour. RFQs, POs and
 GRNs are written straight to the test database (what Upload PO and Goods Receipt would have made), so these tests
 do not depend on those routes."""
-from datetime import date
+from datetime import date, timedelta
 from itertools import count
 
 import pytest
@@ -232,19 +232,76 @@ def test_requester_sees_the_tracker_with_approval_buyer_rfq_po_grn_and_quantitie
     assert t["progress"]["lines"] == 2 and t["progress"]["ordered_pct"] == pytest.approx(62.5)
 
 
-def test_tracker_has_no_money_and_hides_the_vendor_from_the_requester(client, db):
+def test_tracker_has_no_money_but_shows_the_vendor_to_the_requester(client, db):
     w = _world(client, db)
     l1 = _line(db, w, w.mat)
     _po(db, w, w.a, {l1.id: 10}, "PO-PRL-2", vendor="Secret Steels Pvt Ltd")
 
     text = _tracker(client, w, w.req).text
-    assert "Secret Steels" not in text and "unit_price" not in text and "total_value" not in text and "line_total" not in text
-    assert _tracker(client, w, w.req).json()["lines"][0]["pos"][0]["vendor_name"] is None
+    # Owner 2026-12-07: the requester sees WHO the vendor is, never what it costs.
+    assert "unit_price" not in text and "total_value" not in text and "line_total" not in text
+    assert _tracker(client, w, w.req).json()["lines"][0]["pos"][0]["vendor_name"] == "Secret Steels Pvt Ltd"
     # People who buy / approve it see the vendor (still no prices).
     for who in (w.a, w.head):
         t = _tracker(client, w, who).json()
         assert t["lines"][0]["pos"][0]["vendor_name"] == "Secret Steels Pvt Ltd"
         assert "unit_price" not in str(t)
+
+
+def _in_check_grn(db, po, received, number):
+    """A GRN whose quality check is not done yet (the goods are in the store's inspection area)."""
+    g = P2PGoodsReceipt(grn_number=number, purchase_order_id=po.id, status="completed", received_date=date.today())
+    db.add(g)
+    db.flush()
+    pi = po.items[0]
+    db.add(P2PGoodsReceiptItem(goods_receipt_id=g.id, po_item_id=pi.id, store_item_id=pi.store_item_id, item_name=pi.item_name,
+                               unit=pi.unit, ordered_quantity=pi.quantity, received_quantity=received, accepted_quantity=0,
+                               rejected_quantity=0, quality_status="pending"))
+    db.commit()
+    return g
+
+
+def _line_of(client, w, user, line_id):
+    r = _tracker(client, w, user)
+    assert r.status_code == 200, r.text
+    return next(x for x in r.json()["lines"] if x["pr_item_id"] == line_id)
+
+
+def test_tracker_line_carries_expected_delivery_and_received_qty_including_goods_in_quality_check(client, db):
+    w = _world(client, db)
+    l1 = _line(db, w, w.mat)
+    soon, later = date.today() + timedelta(days=5), date.today() + timedelta(days=20)
+    po1 = _po(db, w, w.a, {l1.id: 6}, "PO-PRL-ED1", vendor="Vendor One")
+    po2 = _po(db, w, w.a, {l1.id: 4}, "PO-PRL-ED2", vendor="Vendor Two")
+    for po, d in ((po1, soon), (po2, later)):
+        po.expected_delivery = d
+    db.commit()
+    _release(db, w, po1)
+    _release(db, w, po2)
+    row = _line_of(client, w, w.req, l1.id)
+    assert row["expected_delivery"] == soon.isoformat() and row["received_qty"] == 0   # earliest of the live POs
+    # 6 arrive and are still in quality check: they count as received, and PO 1 no longer owes anything.
+    _in_check_grn(db, po1, received=6, number="GRN-PRL-ED1")
+    row = _line_of(client, w, w.req, l1.id)
+    assert row["received_qty"] == 6 and row["expected_delivery"] == later.isoformat()
+    # The requester sees the vendors but no money.
+    text = _tracker(client, w, w.req).text
+    assert "Vendor One" in text and "Vendor Two" in text and "unit_price" not in text
+    # A cancelled PO is not awaited; nothing pending -> null.
+    po2.status = "cancelled"
+    db.commit()
+    row = _line_of(client, w, w.req, l1.id)
+    assert row["expected_delivery"] is None and row["received_qty"] == 6
+
+
+def test_tracker_expected_delivery_ignores_a_po_not_yet_approved(client, db):
+    w = _world(client, db)
+    l1 = _line(db, w, w.mat)
+    po = _po(db, w, w.a, {l1.id: 10}, "PO-PRL-ED3", submit=False)  # still a draft
+    po.expected_delivery = date.today() + timedelta(days=3)
+    db.commit()
+    row = _line_of(client, w, w.req, l1.id)
+    assert row["expected_delivery"] is None and row["received_qty"] == 0
 
 
 def test_a_line_buyer_sees_the_whole_tracker(client, db):

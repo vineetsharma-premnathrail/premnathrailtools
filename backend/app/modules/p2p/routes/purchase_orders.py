@@ -26,6 +26,24 @@ from app.modules.p2p.po_split import po_is_released
 router = APIRouter(prefix="/p2p/purchase-orders", tags=["P2P Purchase Orders"])
 
 
+def _fill_invoice_qty(db: Session, pos: list[P2PPurchaseOrder], responses: list[P2PPurchaseOrderResponse]) -> None:
+    """Put invoiced_qty / to_invoice_qty on every item line of `responses` (same order as `pos`): one batched pass over all the
+    lines (po_reports.item_lines - vendor invoices that are not cancelled; to invoice = delivered less invoiced), not a query per PO."""
+    from datetime import date
+
+    from app.modules.p2p.routes.po_reports import item_lines
+
+    pairs = [(it, po) for po in pos for it in po.items]
+    if not pairs:
+        return
+    by_item = {r["po_item_id"]: r for r in item_lines(db, pairs, date.today())}
+    for resp in responses:
+        for line in resp.items:
+            r = by_item.get(line.id)
+            if r is not None:
+                line.invoiced_qty, line.to_invoice_qty = r["invoiced_qty"], r["to_invoice_qty"]
+
+
 def _to_response(db: Session, po: P2PPurchaseOrder) -> P2PPurchaseOrderResponse:
     resp = P2PPurchaseOrderResponse.model_validate(po)
     if po.p2p_request_id:
@@ -53,7 +71,7 @@ async def list_purchase_orders(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    query = apply_scope(db.query(P2PPurchaseOrder).options(selectinload(P2PPurchaseOrder.items)), user, P2PPurchaseOrder)
+    query = apply_scope(db.query(P2PPurchaseOrder).options(selectinload(P2PPurchaseOrder.items).selectinload(P2PPurchaseOrderItem.store_item)), user, P2PPurchaseOrder)
     if status:
         query = query.filter(P2PPurchaseOrder.status == status)
     if search:
@@ -68,7 +86,9 @@ async def list_purchase_orders(
     elif order_project_id:
         query = query.filter(P2PPurchaseOrder.items.any(P2PPurchaseOrderItem.order_project_id == order_project_id))
     pos = query.order_by(P2PPurchaseOrder.created_at.desc()).offset(skip).limit(limit).all()
-    return mask_for(user, "purchase_orders", [_to_response(db, po) for po in pos])
+    responses = [_to_response(db, po) for po in pos]
+    _fill_invoice_qty(db, pos, responses)
+    return mask_for(user, "purchase_orders", responses)
 
 
 @router.get("/to-send-to-vendor")
@@ -111,11 +131,13 @@ async def get_purchase_order(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    po = db.query(P2PPurchaseOrder).options(selectinload(P2PPurchaseOrder.items)).filter(P2PPurchaseOrder.id == po_id).first()
+    po = db.query(P2PPurchaseOrder).options(selectinload(P2PPurchaseOrder.items).selectinload(P2PPurchaseOrderItem.store_item)).filter(P2PPurchaseOrder.id == po_id).first()
     if not po:
         raise HTTPException(status_code=404, detail="Purchase order not found")
     ensure_in_scope(db, user, po)
-    return mask_for(user, "purchase_orders", _to_response(db, po))
+    resp = _to_response(db, po)
+    _fill_invoice_qty(db, [po], [resp])
+    return mask_for(user, "purchase_orders", resp)
 
 
 @router.patch("/{po_id}", response_model=P2PPurchaseOrderResponse, dependencies=[Depends(require_tab_action("p2p", "purchase_orders", "edit"))])

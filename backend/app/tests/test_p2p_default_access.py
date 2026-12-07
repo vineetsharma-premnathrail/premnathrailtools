@@ -95,3 +95,55 @@ def test_apply_overwrites_procurement_ticks_adds_users_from_data_and_sets_workfl
     # Running it again adds nobody twice.
     again = apply_default_procurement_access(db.connection())
     assert again["added"] == {"approver": 0, "purchase_head": 0, "purchaser": 0}
+
+
+# ── Accounts role: "Accounts: make the PO" tick + organization scope (owner, 2026-12-07) ─────────────────
+
+def _accounts_migration():
+    import importlib.util
+    from pathlib import Path
+    path = Path(__file__).resolve().parents[2] / "alembic" / "versions" / "d7a3e5b9c1f4_accounts_role_accounts_desk_tick.py"
+    spec = importlib.util.spec_from_file_location("accounts_role_migration", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_fresh_install_accounts_role_has_the_desk_ticks_and_organization_scope(db):
+    from app.modules.p2p.default_access import PO_DESK, PO_DESK_ROLE_NAME, apply_po_desk_defaults
+    for tick in ("p2p:purchase_orders.accounts_desk:view", "p2p:purchase_orders.accounts_desk:edit"):
+        assert is_valid_grant(tick), tick
+        assert tick in PO_DESK
+    assert apply_po_desk_defaults(db.connection())["role"] is True
+    role = db.query(Role).filter_by(name=PO_DESK_ROLE_NAME).one()
+    assert "p2p:purchase_orders.accounts_desk:edit" in role.permissions
+    assert "p2p:purchase_orders.accounts_desk:view" in role.permissions
+    assert role.data_scopes["p2p"] == "organization"
+
+
+def test_migration_adds_ticks_and_widens_scope_only_on_the_accounts_roles_and_is_idempotent(db):
+    mig = _accounts_migration()
+    old = Role(name="PO Desk (Accounts)", permissions=["p2p:purchase_orders:view", "crm:leads:view"],
+               data_scopes={"p2p": "assigned", "crm": "own"}, is_system=False, is_default=False, is_active=True)
+    new = Role(name="Accounts - Purchase Orders", permissions=["p2p:purchase_orders:view"],
+               data_scopes={}, is_system=False, is_default=False, is_active=True)
+    wide = Role(name="Accounts - Purchase Orders ".strip().upper(), permissions=[], data_scopes={"p2p": "organization", "crm": "plant"},
+                is_system=False, is_default=False, is_active=True)
+    other = Role(name="Purchaser", permissions=["p2p:rfq:view"], data_scopes={"p2p": "own"}, is_system=False, is_default=False, is_active=True)
+    db.add_all([old, new, wide, other])
+    db.commit()
+
+    assert mig.apply_accounts_role_access(db.connection()) == 3
+    db.commit()
+    for r in (old, new, wide, other):
+        db.refresh(r)
+    for r in (old, new, wide):
+        assert "p2p:purchase_orders.accounts_desk:view" in r.permissions
+        assert "p2p:purchase_orders.accounts_desk:edit" in r.permissions
+        assert r.data_scopes["p2p"] == "organization"
+    assert "p2p:purchase_orders:view" in old.permissions and "crm:leads:view" in old.permissions  # nothing removed
+    assert old.data_scopes["crm"] == "own" and wide.data_scopes["crm"] == "plant"                # other modules untouched
+    assert other.permissions == ["p2p:rfq:view"] and other.data_scopes == {"p2p": "own"}         # other roles untouched
+
+    assert mig.apply_accounts_role_access(db.connection()) == 0  # second run changes nothing
+    assert len(old.permissions) == 4

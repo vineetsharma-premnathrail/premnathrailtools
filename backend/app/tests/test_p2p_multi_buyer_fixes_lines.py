@@ -114,7 +114,7 @@ def test_short_close_needs_the_close_grant_and_the_line(client, db):
 
 # ═══ Sec L2: tracker visibility ══════════════════════════════════════════════
 
-def test_tracker_hides_vendor_and_po_comments_from_other_buyers_and_the_requester(client, db):
+def test_tracker_hides_po_comments_from_other_buyers_and_the_requester_but_shows_the_vendor(client, db):
     w = _world(client, db)
     l1 = _line(db, w, w.mat)
     rfq = _rfq(db, w, w.a, {l1.id: 10}, "RFQ-FIX-1")
@@ -132,13 +132,14 @@ def test_tracker_hides_vendor_and_po_comments_from_other_buyers_and_the_requeste
         row, _ = po_row(who)
         assert row["vendor_name"] == "Hidden Steels Pvt Ltd", who.id
         assert row["approval"]["steps"][0]["comment"] == "Rates are fine", who.id
-    # Another buyer on the same requisition and the requester see the PO's number and stage only.
+    # Another buyer on the same requisition and the requester see the PO's number, stage and vendor (owner 2026-12-07) - not the
+    # approvers' comments.
     for who in (w.b, w.c, w.req):
         row, text = po_row(who)
-        assert row["po_number"] == "PO-FIX-1" and row["vendor_name"] is None, who.id
+        assert row["po_number"] == "PO-FIX-1" and row["vendor_name"] == "Hidden Steels Pvt Ltd", who.id
         assert row["approval"]["steps"][0]["comment"] is None, who.id
         assert row["approval"]["steps"][0]["decided_by_name"] == w.po_appr.name  # who/when stays visible
-        assert "Hidden Steels" not in text and "Rates are fine" not in text, who.id
+        assert "Rates are fine" not in text and "unit_price" not in text, who.id
 
 
 def test_the_rfq_buyer_sees_the_vendor_even_if_another_user_uploaded_the_po(client, db):
@@ -149,7 +150,7 @@ def test_the_rfq_buyer_sees_the_vendor_even_if_another_user_uploaded_the_po(clie
     line = next(x for x in _tracker(client, w, w.a).json()["lines"] if x["pr_item_id"] == l1.id)
     assert line["pos"][0]["vendor_name"] == "Shared Vendor"
     line = next(x for x in _tracker(client, w, w.b).json()["lines"] if x["pr_item_id"] == l1.id)
-    assert line["pos"][0]["vendor_name"] is None
+    assert line["pos"][0]["vendor_name"] == "Shared Vendor"
 
 
 # ═══ Sec L4: close checks run under the lock ═════════════════════════════════

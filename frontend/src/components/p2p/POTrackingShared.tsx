@@ -74,6 +74,18 @@ export type TrackRow = {
   lines: number; lines_complete: number; ordered_qty: number | null; delivered_qty: number | null; unit: string | null
   received_pct: number; total_value: number | null; open_value: number | null
   last_receipt_date: string | null; last_activity: string | null
+  /** Billing against vendor invoices (2026-12-07); absent on an older server, null for a row with no PO. */
+  bill_status?: BillStatus | null; invoiced_qty?: number | null; to_invoice_qty?: number | null
+}
+export type BillStatus = 'not_billed' | 'part_billed' | 'billed' | 'received_not_billed'
+/** What the Billed column says, in plain words, and its colour. */
+export const BILL_LABEL: Record<BillStatus, string> = { not_billed: 'Not billed', part_billed: 'Part billed', billed: 'Billed', received_not_billed: 'Received, not billed' }
+export const BILL_HEX: Record<BillStatus, string> = { not_billed: '#94a3b8', part_billed: '#d97706', billed: '#16a34a', received_not_billed: '#dc2626' }
+export const BILL_HINT: Record<BillStatus, string> = {
+  not_billed: 'No vendor invoice has been booked against this PO yet.',
+  part_billed: 'Some of the ordered quantity has been billed; the rest is still to be invoiced.',
+  billed: 'Everything ordered has been billed.',
+  received_not_billed: 'Goods have been received but no vendor invoice has been booked yet.',
 }
 
 // What each stage means, in the buyer's words (tooltip + tour).

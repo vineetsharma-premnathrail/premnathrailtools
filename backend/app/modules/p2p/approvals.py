@@ -444,9 +444,9 @@ register_transaction(TransactionType(
     # Only what "Reset to default" gives once the old Settings list is gone —
     # the live workflow is seeded from Settings (seed_workflows).
     default_stages=[StageDef("PR approvers", "permission", {"permission": "p2p:purchase_requisitions:approve"})],
-    # Named approvers approve with 'View' only (RBAC 2026-10-08), and a Settings
-    # PR approver could sign their own requisition — kept as the default.
-    require_permission=False, allow_self_approval=True, distinct_approvers=False,
+    # Named approvers approve with 'View' only (RBAC 2026-10-08). Four-eyes by default (owner 2026-12-07):
+    # nobody approves their own requisition, so "Reset to default" never turns self-approval back on.
+    require_permission=False, allow_self_approval=False, distinct_approvers=False,
     # Approver's comment is mandatory (2026-09-30) — it goes on the approval trail.
     comment_required_on_approve=True,
     on_decided=_pr_decided,

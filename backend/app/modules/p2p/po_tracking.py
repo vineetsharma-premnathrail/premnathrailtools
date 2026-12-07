@@ -203,7 +203,9 @@ def _progress(db: Session, pos: list[P2PPurchaseOrder], today: date) -> dict[int
     out: dict[int, dict] = {}
     for r in lines:
         p = out.setdefault(r["po_id"], {"lines": 0, "lines_complete": 0, "units": set(), "ordered_qty": 0.0, "delivered_qty": 0.0,
-                                        "open_qty": 0.0, "open_value": 0.0, "value": 0.0, "share": 0.0, "weight": 0.0})
+                                        "open_qty": 0.0, "open_value": 0.0, "value": 0.0, "share": 0.0, "weight": 0.0,
+                                        "invoiced_qty": 0.0, "to_invoice_qty": 0.0, "all_ordered_billed": True,
+                                        "all_delivered_billed": True})
         p["lines"] += 1
         p["units"].add((r["unit"] or "").strip())
         ordered, delivered = r["ordered_qty"] or 0.0, r["delivered_qty"]
@@ -213,6 +215,10 @@ def _progress(db: Session, pos: list[P2PPurchaseOrder], today: date) -> dict[int
         p["delivered_qty"] += min(delivered, ordered)
         p["open_qty"] += r["open_qty"]
         p["open_value"] += r["open_value"]
+        p["invoiced_qty"] += r["invoiced_qty"]
+        p["to_invoice_qty"] += r["to_invoice_qty"]
+        p["all_ordered_billed"] = p["all_ordered_billed"] and r["invoiced_qty"] >= ordered - _EPS
+        p["all_delivered_billed"] = p["all_delivered_billed"] and r["invoiced_qty"] >= delivered - _EPS
         line_value = ordered * (r["unit_price"] or 0.0)
         p["value"] += line_value
         # Share delivered, weighted by line value (equal weight when nothing is priced).
@@ -226,6 +232,8 @@ def _progress(db: Session, pos: list[P2PPurchaseOrder], today: date) -> dict[int
         for k in ("share", "weight"):
             p.pop(k)
         p["open_value"] = round(p["open_value"], 2)
+        p["invoiced_qty"] = round(p["invoiced_qty"], 6)
+        p["to_invoice_qty"] = round(p["to_invoice_qty"], 6)
         p["last_receipt_date"] = last_receipt.get(pid)
     return out
 
@@ -260,6 +268,32 @@ def _purpose_label(code: str | None) -> str | None:
 
 
 SORTS = ("code", "urgency", "due", "date", "vendor", "stage", "value", "progress")
+BILL_STATUSES = ("not_billed", "part_billed", "billed", "received_not_billed")
+# Stages where a vendor bill can sensibly exist: the PO has its final approval. Any other PO has bill_status null.
+_BILLABLE_STAGES = ("approved",) + RELEASED_STAGES
+
+
+def bill_status_of(stage: str, p: dict | None) -> str | None:
+    """Where Accounts stands on billing a PO, in quantities only (never amounts). `p` is the PO's `_progress` entry.
+
+    Quantities per line (po_reports.item_lines): delivered = accepted minus returned once inspected, or received while
+    still in inspection, plus accepted service entries; invoiced = on vendor invoices that are not cancelled;
+    to invoice = delivered minus invoiced, never below 0.
+
+      null                 the PO has no final approval yet (draft, in approval, returned, rejected, cancelled, ...) or no lines.
+      not_billed           nothing invoiced and nothing delivered yet - there is nothing to bill.
+      received_not_billed  goods delivered but NOTHING invoiced against the PO yet (invoiced 0, to invoice above 0).
+      part_billed          something is invoiced but the PO is not fully billed: some delivered goods still to invoice, or
+                           ordered goods not yet delivered / invoiced.
+      billed               every line is invoiced for its full ordered quantity; for a short-closed or closed PO, for what
+                           was actually delivered (the written-off balance is never billed).
+    """
+    if p is None or stage not in _BILLABLE_STAGES:
+        return None
+    if p["invoiced_qty"] <= _EPS:
+        return "received_not_billed" if p["to_invoice_qty"] > _EPS else "not_billed"
+    full = p["all_delivered_billed"] if stage in ("short_closed", "closed") else p["all_ordered_billed"]
+    return "billed" if full else "part_billed"
 
 
 def _join_buyer(q):
@@ -393,6 +427,7 @@ def _awaiting_rows(db: Session, pr_scope, *, vendor_id: int | None, buyer_id: in
             "expected_delivery": None, "days_to_due": None, "is_overdue": False, "is_due_soon": False,
             "lines": len(lines), "lines_complete": 0, "ordered_qty": None, "delivered_qty": None, "unit": None, "received_pct": 0.0,
             "total_value": round(value, 2), "open_value": 0.0, "last_receipt_date": None, "last_activity": sent,
+            "bill_status": None, "invoiced_qty": None, "to_invoice_qty": None,
         })
     return out
 
@@ -400,13 +435,16 @@ def _awaiting_rows(db: Session, pr_scope, *, vendor_id: int | None, buyer_id: in
 def tracking(db: Session, query, *, stage: str | None = None, search: str | None = None, vendor_id: int | None = None,
              buyer_id: int | None = None, overdue_only: bool = False, due_soon_only: bool = False,
              date_from: date | None = None, date_to: date | None = None, order_project_id: int | None = None,
-             order_project_element_id: int | None = None, sort: str = "code", desc: bool = False,
+             order_project_element_id: int | None = None, bill_status: str | None = None, sort: str = "code", desc: bool = False,
              skip: int = 0, limit: int = 50, today: date | None = None, pr_scope: Any = _SKIP) -> dict:
     """The PO tracking list ("All POs"). `query` is a P2PPurchaseOrder query already limited to the viewer's data scope.
     `pr_scope` (p2p/access.py pr_scope_expr; None = no restriction) switches on the extra "awaiting PO" rows: one per vendor sent to
     Accounts that still has awarded quantity with no PO, limited to the same viewer through the requisition. Left out, there are none.
     Filters, sorting and paging are applied here on the full matching set, so totals are real; the stage
-    counts ignore the stage / overdue / due-soon choice (they are what the filter chips show)."""
+    counts ignore the stage / overdue / due-soon choice (they are what the filter chips show).
+    `bill_status` (one of BILL_STATUSES, see `bill_status_of`) keeps only the POs in that billing state; the vendors still waiting
+    for a PO have no billing state, so they are left out while it is set. Each PO row carries bill_status, invoiced_qty and
+    to_invoice_qty (quantities only, null for the "awaiting PO" rows)."""
     today = today or date.today()
     q = query.outerjoin(P2PRequest, P2PRequest.id == P2PPurchaseOrder.p2p_request_id)
     if vendor_id is not None:
@@ -443,7 +481,7 @@ def tracking(db: Session, query, *, stage: str | None = None, search: str | None
         counts[info.stage] += 1
     counts["awaiting_po"] = len(awaiting)
     open_ids = [po.id for po in pos if infos[po.id].stage in OPEN_STAGES]
-    need = {po.id: po for po in pos} if sort == "progress" else {i: infos[i].po for i in open_ids}
+    need = {po.id: po for po in pos} if (sort == "progress" or bill_status) else {i: infos[i].po for i in open_ids}
     progress = _progress(db, list(need.values()), today)
 
     def days_to_due(po: P2PPurchaseOrder) -> int | None:
@@ -461,8 +499,10 @@ def tracking(db: Session, query, *, stage: str | None = None, search: str | None
         chosen = [po for po in chosen if (d := days_to_due(po)) is not None and d < 0]
     if due_soon_only:
         chosen = [po for po in chosen if (d := days_to_due(po)) is not None and 0 <= d <= DUE_SOON_DAYS]
-    # A vendor with no PO yet has no delivery date, so it is never overdue / due soon; with a stage chosen only that stage shows.
-    chosen_awaiting = [] if (overdue_only or due_soon_only or (stage and stage != "awaiting_po")) else awaiting
+    if bill_status:
+        chosen = [po for po in chosen if bill_status_of(infos[po.id].stage, progress.get(po.id)) == bill_status]
+    # A vendor with no PO yet has no delivery date, so it is never overdue / due soon (nor billed); with a stage chosen only that stage shows.
+    chosen_awaiting = [] if (overdue_only or due_soon_only or bill_status or (stage and stage != "awaiting_po")) else awaiting
 
     def key(entry):
         kind, x = entry
@@ -543,6 +583,8 @@ def tracking(db: Session, query, *, stage: str | None = None, search: str | None
             "total_value": po.total_value, "open_value": p["open_value"] if p and info.stage in OPEN_STAGES else 0.0,
             "last_receipt_date": p.get("last_receipt_date") if p else None,
             "last_activity": max(activity) if activity else None,
+            "bill_status": bill_status_of(info.stage, p), "invoiced_qty": p["invoiced_qty"] if p else None,
+            "to_invoice_qty": p["to_invoice_qty"] if p else None,
         })
     return {"rows": rows, "total": total, "skip": skip, "limit": limit, "counts": counts, "all": len(pos) + len(awaiting),
             "overdue": overdue_total, "due_soon": due_soon_total, "open_value": open_value, "due_soon_days": DUE_SOON_DAYS}

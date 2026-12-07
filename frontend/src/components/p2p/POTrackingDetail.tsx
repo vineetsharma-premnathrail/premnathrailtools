@@ -36,7 +36,7 @@ const note: React.CSSProperties = { fontSize: 12.5, color: TEXT.muted, margin: 0
 const errBox: React.CSSProperties = { padding: '10px 14px', marginBottom: 12, borderRadius: 10, background: 'rgba(220,38,38,0.08)', border: '1px solid rgba(220,38,38,0.2)', color: '#b91c1c', fontSize: 13 }
 const GRN_HEX: Record<string, string> = { draft: '#f59e0b', completed: '#16a34a', reversed: '#94a3b8' }
 const GRN_LABEL: Record<string, string> = { draft: 'In inspection', completed: 'Completed', reversed: 'Reversed' }
-const NUM_COLS = new Set(['Ordered', 'Delivered', 'Open', 'Line total', 'Received', 'Accepted'])
+const NUM_COLS = new Set(['Ordered', 'Delivered', 'Open', 'Invoiced', 'To invoice', 'Line total', 'Received', 'Accepted'])
 const thFor = (h: string): React.CSSProperties => (NUM_COLS.has(h) ? { ...th, textAlign: 'right' } : th)
 const num: React.CSSProperties = { ...td, textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }
 const EVENT_HEX: Record<string, string> = { grn: '#2563eb', rtv: '#dc2626', invoice: '#16a34a', service_entry: '#7c3aed' }
@@ -203,8 +203,8 @@ export default function POTrackingDetail({ row, narrow, onClose, onChanged }: {
             {po && po.items.length === 0 && <p style={note}>This purchase order has no lines.</p>}
             {po && po.items.length > 0 && (
               <div style={{ overflow: 'auto' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 420 }}>
-                  <thead><tr>{['Item', 'Ordered', ...(history ? ['Delivered', 'Open'] : []), ...(showPrices ? ['Line total'] : [])].map((h, i) => <th key={h} style={thFor(h)}>{h}{i === 0 && <RowCount count={po.items.length} />}</th>)}</tr></thead>
+                <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 560 }}>
+                  <thead><tr>{['Item', 'Ordered', ...(history ? ['Delivered', 'Open'] : []), 'Invoiced', 'To invoice', ...(showPrices ? ['Line total'] : [])].map((h, i) => <th key={h} style={thFor(h)}>{h}{i === 0 && <RowCount count={po.items.length} />}</th>)}</tr></thead>
                   <tbody>
                     {po.items.map((it) => {
                       const s = summaryByItem.get(it.id)
@@ -214,6 +214,8 @@ export default function POTrackingDetail({ row, narrow, onClose, onChanged }: {
                           <td style={num}>{it.quantity.toLocaleString('en-IN')} {it.unit || ''}</td>
                           {history && <td style={num}>{s ? s.delivered_qty.toLocaleString('en-IN') : '—'}</td>}
                           {history && <td style={{ ...num, fontWeight: 700, color: s && s.open_qty > 0 && row.stage !== 'short_closed' ? '#d97706' : '#16a34a' }}>{s ? (row.stage === 'short_closed' ? `${s.open_qty} written off` : s.open_qty) : '—'}</td>}
+                          <td style={num}>{it.invoiced_qty != null ? it.invoiced_qty.toLocaleString('en-IN', { maximumFractionDigits: 3 }) : '—'}</td>
+                          <td style={{ ...num, fontWeight: 700, color: it.to_invoice_qty != null && it.to_invoice_qty > 0 ? '#d97706' : TEXT.secondary }}>{it.to_invoice_qty != null ? it.to_invoice_qty.toLocaleString('en-IN', { maximumFractionDigits: 3 }) : '—'}</td>
                           {showPrices && <td style={num}>{it.line_total != null ? money(it.line_total) : '—'}</td>}
                         </tr>
                       )
