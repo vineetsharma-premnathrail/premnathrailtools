@@ -30,6 +30,7 @@ from app.modules.accounts.models.settlement_adjustment import SettlementAdjustme
 from app.modules.accounts.services import fiscal
 from app.modules.accounts.services.balances import account_balance
 from app.modules.accounts.services.ledgers import ledger_id_for
+from app.modules.p2p.po_ref import po_phrase
 
 _VOUCHER_FOR_TYPE = {"vendor": "payment", "expense": "payment", "employee": "payment",
                      "customer": "receipt", "other_receipt": "receipt", "contra": "contra"}
@@ -197,9 +198,9 @@ def _resolve_advance_link(db: Session, side: str, party, *, sales_order_id: int 
             if not po:
                 raise ValueError("The purchase order picked for this advance was not found — pick it again.")
             if po.vendor_id and po.vendor_id != party.id:
-                raise ValueError(f"PO {po.po_number} is with another vendor — pick one of {party.name}'s purchase orders.")
+                raise ValueError(f"{po_phrase(po)} is with another vendor — pick one of {party.name}'s purchase orders.")
             if po.status in ("cancelled", "rejected", "draft"):
-                raise ValueError(f"PO {po.po_number} is {po.status} — an advance can only be paid against an approved PO.")
+                raise ValueError(f"{po_phrase(po)} is {po.status} — an advance can only be paid against an approved PO.")
     if not (sales_order_id or purchase_order_id) and not (advance_reason or "").strip():
         raise ValueError(f"Link the advance to the {'sales order' if side == 'customer' else 'purchase order'} it is for, "
                          f"or give the reason it is 'on account' (e.g. 'tender EMD', 'against verbal order').")

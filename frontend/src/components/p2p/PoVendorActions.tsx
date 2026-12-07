@@ -16,12 +16,13 @@ import { downloadBlob } from '@/lib/reports/download'
 import { TEXT } from '@/lib/theme'
 import { smallPrimaryBtnStyle, smallSecondaryBtnStyle } from '@/components/shared/ui'
 import PoTermsDialog from '@/components/p2p/PoTermsDialog'
+import { poDisplay, poLabel } from '@/components/p2p/PoNo'
 import SendToVendorDialog from '@/components/p2p/SendToVendorDialog'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
 import AttachmentPreviewDialog from '@/components/shared/AttachmentPreview'
 
-export default function PoVendorActions({ poId, poNumber, refreshKey, onSent, onChanged, justify = 'flex-start' }: {
-  poId: number; poNumber: string; refreshKey?: unknown; onSent?: () => void
+export default function PoVendorActions({ poId, poNumber, tallyPoNumber, refreshKey, onSent, onChanged, justify = 'flex-start' }: {
+  poId: number; poNumber: string; tallyPoNumber?: string | null; refreshKey?: unknown; onSent?: () => void
   /** After the buyer saved the terms or sent the PO for approval (the PO's stage changed). */
   onChanged?: () => void; justify?: 'flex-start' | 'flex-end'
 }) {
@@ -33,6 +34,9 @@ export default function PoVendorActions({ poId, poNumber, refreshKey, onSent, on
   const [termsOpen, setTermsOpen] = useState(false)
   const [mailOpen, setMailOpen] = useState(false)
   const [pdfBusy, setPdfBusy] = useState(false)
+  const tallyNo = tallyPoNumber ?? state?.tally_po_number
+  const poText = poLabel(poNumber, tallyNo)
+  const fileBase = poDisplay(poNumber, tallyNo).replace(/\//g, '-')
   const [pdfError, setPdfError] = useState('')
   // Remove the saved terms pages (owner, 2026-12-03), only while they can still be changed.
   const [confirmRemove, setConfirmRemove] = useState(false)
@@ -59,7 +63,7 @@ export default function PoVendorActions({ poId, poNumber, refreshKey, onSent, on
 
   const downloadPdf = async () => {
     setPdfBusy(true); setPdfError('')
-    try { downloadBlob(await poTermsApi.pdf(poId), `${poNumber.replace(/\//g, '-')} with terms.pdf`) }
+    try { downloadBlob(await poTermsApi.pdf(poId), `${fileBase} with terms.pdf`) }
     catch (err) { setPdfError(extractErrorMessages(err, 'Could not prepare the PDF.').join(' ')) }
     finally { setPdfBusy(false) }
   }
@@ -99,10 +103,10 @@ export default function PoVendorActions({ poId, poNumber, refreshKey, onSent, on
       {!noDoc && state.approved && state.signature?.note && <span style={{ fontSize: 12, color: '#b45309' }}>{state.signature.note}</span>}
       {pdfError && <span role="alert" style={{ fontSize: 12, color: '#b91c1c' }}>{pdfError}</span>}
       {removeError && <span role="alert" style={{ fontSize: 12, color: '#b91c1c' }}>{removeError}</span>}
-      <AttachmentPreviewDialog files={[{ id: poId, filename: `${poNumber.replace(/\//g, '-')} with terms.pdf`, content_type: 'application/pdf' }]}
+      <AttachmentPreviewDialog files={[{ id: poId, filename: `${fileBase} with terms.pdf`, content_type: 'application/pdf' }]}
         startIndex={viewOpen ? 0 : null} onClose={() => setViewOpen(false)}
         getBlob={() => poTermsApi.pdf(poId)} getPreviewUrl={() => Promise.reject(new Error('PDF is shown in the viewer'))} />
-      <ConfirmDialog open={confirmRemove} title={`Remove the terms pages of ${poNumber}?`} confirmLabel="Remove"
+      <ConfirmDialog open={confirmRemove} title={`Remove the terms pages of ${poText}?`} confirmLabel="Remove"
         message="The saved terms pages are removed and the PO shows the standard terms text again. Add the terms pages again before it goes for approval."
         onCancel={() => setConfirmRemove(false)}
         onConfirm={async () => {
@@ -111,7 +115,7 @@ export default function PoVendorActions({ poId, poNumber, refreshKey, onSent, on
           catch (err) { setRemoveError(extractErrorMessages(err, 'Could not remove the terms pages.').join(' ')) }
         }} />
       {termsOpen && <PoTermsDialog poId={poId} onClose={() => { setTermsOpen(false); load() }} onSaved={() => { load(); onChanged?.() }} />}
-      {mailOpen && <SendToVendorDialog poId={poId} poNumber={poNumber}
+      {mailOpen && <SendToVendorDialog poId={poId} poNumber={poText}
         onClose={() => setMailOpen(false)} onSent={() => { setMailOpen(false); load(); onSent?.() }} />}
     </div>
   )

@@ -60,6 +60,8 @@ export interface PrePoReceipt {
   p2p_number?: string | null
   purchase_order_id?: number | null
   po_number?: string | null
+  /** The PO's number in Tally once Accounts uploaded it (shown first). */
+  tally_po_number?: string | null
   po_status?: string | null
   created_by_id?: number | null
   created_by_name?: string | null

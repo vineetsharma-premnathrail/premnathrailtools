@@ -25,6 +25,7 @@ from fastapi import HTTPException
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
+from app.modules.p2p.po_ref import po_label
 from app.modules.p2p.models.p2p_request import P2PRequest
 from app.modules.p2p.models.p2p_request_item import P2PRequestItem
 from app.modules.p2p.models.purchase_order import P2PPurchaseOrder, P2PPurchaseOrderItem
@@ -311,7 +312,7 @@ def rollup_pr_status(db: Session, pr: P2PRequest, actor_id: int | None = None, *
         db.add(AuditLog(
             entity_type="p2p_request", entity_id=pr.id, action="po_rollup", performed_by_id=actor_id,
             summary=f"{pr.p2p_number} is now {new.replace('_', ' ')} — rolled up from its {len(pos)} PO(s) "
-                    f"({', '.join(f'{p.po_number}: {s}' for p, s in zip(pos, states))}).",
+                    f"({', '.join(f'{po_label(p)}: {s}' for p, s in zip(pos, states))}).",
             old_value=old, new_value=new,
         ))
     return pr.status

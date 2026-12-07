@@ -9,6 +9,7 @@ import '../../ui/web_kit.dart' show AutoGrid;
 import '../../ui/widgets.dart';
 import 'fin_common.dart';
 import 'fin_old_hr_claims.dart';
+import '../../ui/po_no.dart';
 
 /// Finance › Payments (portal finance/payments + payments/advances +
 /// payments/runs). The portal's header links (Payment runs, Advances &
@@ -678,7 +679,7 @@ Future<bool> showPaymentVoucherForm(BuildContext context,
                       for (final o in rows)
                         if ((o['vendor_id'] == null || toInt(o['vendor_id']) == partyId) &&
                             !const ['cancelled', 'rejected', 'draft'].contains(o['status']))
-                          Option(toInt(o['id'])!, '${o['po_number']} (${o['status']})'),
+                          Option(toInt(o['id'])!, '${poLabel(o['po_number'], o['tally_po_number'])} (${o['status']})'),
                     ];
                   } catch (_) {
                     setS(() => orderNote = 'Purchase orders could not be loaded (you may not have Purchase access) — give the reason instead.');

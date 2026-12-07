@@ -13,6 +13,7 @@ import '../../ui/widgets.dart';
 import 'fin_common.dart';
 import 'fin_notes.dart';
 import 'fin_payments.dart';
+import '../../ui/po_no.dart';
 
 /// Finance › Purchase (portal finance/purchase/page.tsx).
 class FinPurchasePage extends StatelessWidget {
@@ -277,7 +278,9 @@ class _InvoiceScreenState extends State<_InvoiceScreen> {
             AutoGrid(minWidth: (_) => 420, children: [
             DetailSection('Bill', children: [
               FieldRow('Vendor', inv['vendor_name']),
-              if (inv['po_number'] != null) FieldRow('Purchase order', inv['po_number']),
+              if (inv['po_number'] != null)
+                FieldRow('Purchase order',
+                    PoNo(po: inv['po_number'], tally: inv['tally_po_number'], style: const TextStyle(fontSize: 13.5, color: Brand.heading))),
               FieldRow('Type', _typeLabels['${inv['invoice_type']}'] ?? inv['invoice_type']),
               FieldRow('Bill date', dmy(inv['invoice_date'])),
               FieldRow('Due date', dmy(inv['due_date'])),
@@ -479,7 +482,7 @@ Future<bool> showPurchaseInvoiceForm(BuildContext context) async {
             label: 'Purchase order',
             required: true,
             value: poId,
-            options: [for (final x in pos) Option(toInt(x['id'])!, '${x['po_number']}${x['vendor_name'] != null ? ' — ${x['vendor_name']}' : ''}')],
+            options: [for (final x in pos) Option(toInt(x['id'])!, '${poLabel(x['po_number'], x['tally_po_number'])}${x['vendor_name'] != null ? ' — ${x['vendor_name']}' : ''}')],
             onChanged: (o) async {
               setS(() {
                 poId = o?.value;

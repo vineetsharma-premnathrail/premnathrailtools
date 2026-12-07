@@ -14,6 +14,7 @@ from app.core.notification_events import notify_event
 from app.modules.main.models.user import User
 from app.modules.p2p.models.p2p_request import P2PRequest
 from app.modules.p2p.models.purchase_order import P2PPurchaseOrder
+from app.modules.p2p.po_ref import po_phrase
 
 PR_ENTITY = "p2p_request"
 PO_ENTITY = "p2p_purchase_order"
@@ -146,8 +147,8 @@ def po_submitted(db: Session, background_tasks, pr: P2PRequest, po: P2PPurchaseO
         return
     notify_event(
         db, background_tasks, "p2p", "po_submitted",
-        title=f"Purchase order {po.po_number} waiting for approval",
-        message=f"{_who(actor)} sent PO {po.po_number} to {po.vendor_name or 'the vendor'} ({_pr_label(pr)}) for approval. "
+        title=f"{po_phrase(po)} waiting for approval",
+        message=f"{_who(actor)} sent {po_phrase(po)} to {po.vendor_name or 'the vendor'} ({_pr_label(pr)}) for approval. "
                 "It is with its approvers now (Procurement › PO Approval).",
         entity_type=PO_ENTITY, entity_id=po.id, actor=actor, can_open=po_opener(db, po),
         skip_user_ids=_pending_ids(req),
@@ -161,8 +162,8 @@ def po_decided(db: Session, background_tasks, pr: P2PRequest, po: P2PPurchaseOrd
     note = f" Comment: {comment}" if comment else ""
     notify_event(
         db, background_tasks, "p2p", "po_decided",
-        title=f"Purchase order {po.po_number} {outcome}",
-        message=f"PO {po.po_number} to {po.vendor_name or 'the vendor'} ({_pr_label(pr)}) {verb} ({_who(actor)}).{note}",
+        title=f"{po_phrase(po)} {outcome}",
+        message=f"{po_phrase(po)} to {po.vendor_name or 'the vendor'} ({_pr_label(pr)}) {verb} ({_who(actor)}).{note}",
         entity_type=PO_ENTITY, entity_id=po.id, actor=actor, can_open=po_opener(db, po),
         skip_user_ids={submitter_id, pr.requested_by_id} - {None},
     )
@@ -173,8 +174,8 @@ def po_amendment_submitted(db: Session, background_tasks, po: P2PPurchaseOrder, 
         return
     notify_event(
         db, background_tasks, "p2p", "po_amendment_submitted",
-        title=f"PO {po.po_number}: amendment {am.amendment_no} waiting for approval",
-        message=f"{_who(actor)} amended PO {po.po_number} ({po.vendor_name or 'vendor'}). "
+        title=f"{po_phrase(po)}: amendment {am.amendment_no} waiting for approval",
+        message=f"{_who(actor)} amended {po_phrase(po)} ({po.vendor_name or 'vendor'}). "
                 + (f"Reason: {am.reason}. " if getattr(am, "reason", None) else "") + "It is with the PO approvers now.",
         entity_type=PO_ENTITY, entity_id=po.id, actor=actor, can_open=po_opener(db, po),
         skip_user_ids=_pending_ids(req),
@@ -185,7 +186,7 @@ def service_entry_waiting(db: Session, background_tasks, po: P2PPurchaseOrder, e
     notify_event(
         db, background_tasks, "p2p", "service_entry_waiting",
         title=f"Service entry {entry.ses_number} waiting for acceptance",
-        message=f"{_who(actor)} recorded service entry {entry.ses_number} on PO {po.po_number} ({po.vendor_name or 'vendor'}). "
+        message=f"{_who(actor)} recorded service entry {entry.ses_number} on {po_phrase(po)} ({po.vendor_name or 'vendor'}). "
                 "Accept it once the service is confirmed.",
         entity_type=PO_ENTITY, entity_id=po.id, actor=actor, can_open=po_opener(db, po),
     )
@@ -201,8 +202,8 @@ def po_delivery_overdue(db: Session, po: P2PPurchaseOrder, days_overdue: int, bu
     day_word = "day" if days_overdue == 1 else "days"
     notify_event(
         db, None, "p2p", "po_delivery_overdue",
-        title=f"PO {po.po_number} delivery overdue",
-        message=f"PO {po.po_number} ({po.vendor_name or 'vendor not set'}) was due {po.expected_delivery.isoformat()} — "
+        title=f"{po_phrase(po)} delivery overdue",
+        message=f"{po_phrase(po)} ({po.vendor_name or 'vendor not set'}) was due {po.expected_delivery.isoformat()} — "
                 f"{days_overdue} {day_word} overdue with goods still to come. Follow up with the vendor.",
         entity_type=PO_ENTITY, entity_id=po.id, can_open=po_opener(db, po),
         skip_user_ids={buyer_id} - {None},

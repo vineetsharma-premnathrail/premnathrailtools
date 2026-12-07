@@ -10,6 +10,7 @@ import '../../ui/widgets.dart';
 import 'fin_common.dart';
 import 'fin_gst.dart' show FinPeriodPicker;
 import 'fin_journals.dart';
+import '../../ui/po_no.dart';
 
 /// Finance › Assets (portal finance/assets/page.tsx + AssetAccountingTabs).
 class FinAssetsPage extends StatelessWidget {
@@ -812,7 +813,7 @@ class _CapitalisationState extends State<_Capitalisation> {
             WebTable<Json>(
               rows: rni,
               columns: [
-                WebColumn<Json>('PO', cell: (r) => r['po_number'], width: 140, link: true),
+                WebColumn<Json>('PO', cell: (r) => poCell(r['po_number'], r['tally_po_number'], link: true), width: 140, link: true),
                 WebColumn<Json>('Vendor', cell: (r) => r['vendor_name'], minWidth: 150),
                 WebColumn<Json>('Item', cell: (r) => r['description'], minWidth: 180, flex: 2),
                 WebColumn<Json>('Qty received, not billed', cell: (r) => fmtNumber(r['received_not_invoiced_qty']), numeric: true, width: 170),

@@ -21,6 +21,7 @@ from datetime import date
 from sqlalchemy import func
 from sqlalchemy.orm import Session, object_session, selectinload
 
+from app.modules.p2p.po_ref import po_phrase, tally_no
 from app.modules.p2p.models.p2p_request_item import P2PRequestItem
 from app.modules.p2p.models.purchase_order import P2PPurchaseOrder, P2PPurchaseOrderItem
 from app.modules.p2p.service import _lock_number_series
@@ -367,7 +368,7 @@ def receipt_to_response(db: Session, receipt: StorePrePoReceipt):
         manual_po_number=receipt.manual_po_number, manual_po_date=receipt.manual_po_date,
         remarks=receipt.remarks, status=receipt.status, p2p_request_id=receipt.p2p_request_id,
         p2p_number=pr.p2p_number if pr else None, purchase_order_id=receipt.purchase_order_id,
-        po_number=po.po_number if po else None, po_status=po.status if po else None,
+        po_number=po.po_number if po else None, tally_po_number=tally_no(po), po_status=po.status if po else None,
         created_by_id=receipt.created_by_id, created_by_name=(creator.name or creator.email) if creator else None,
         created_at=receipt.created_at, cancel_reason=receipt.cancel_reason, stock_posted=bool(receipt.stock_posted),
         items=[PrePoReceiptItemResponse(
@@ -415,7 +416,7 @@ def reopen_receipt_for_cancelled_po(db: Session, po: P2PPurchaseOrder, actor) ->
                 .filter(P2PGoodsReceipt.purchase_order_id == po.id, P2PGoodsReceipt.status != "reversed").all())
         if live:
             raise HTTPException(status_code=409, detail=(
-                f"PO '{po.po_number}' can't be cancelled: GRN {', '.join(g for (g,) in live)} already received goods that Before-PO receipt "
+                f"{po_phrase(po)} can't be cancelled: GRN {', '.join(g for (g,) in live)} already received goods that Before-PO receipt "
                 f"{receipt.receipt_number} had put into stock. Reverse that GRN first (Store > GRN > Reverse), then cancel the PO."))
     pr_id = receipt.p2p_request_id
     receipt.status = "pending_po"
@@ -424,7 +425,7 @@ def reopen_receipt_for_cancelled_po(db: Session, po: P2PPurchaseOrder, actor) ->
     if pr_id:
         db.add(AuditLog(
             entity_type="p2p_request", entity_id=pr_id, action="pre_po_receipt_reopened", performed_by_id=getattr(actor, "id", None),
-            summary=f"PO '{po.po_number}' was cancelled, so Before-PO receipt {receipt.receipt_number} is waiting for a new PO again."))
+            summary=f"{po_phrase(po)} was cancelled, so Before-PO receipt {receipt.receipt_number} is waiting for a new PO again."))
 
 
 # ---------------------------------------------------------------- notification

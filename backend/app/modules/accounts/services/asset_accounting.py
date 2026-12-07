@@ -189,6 +189,7 @@ def received_asset_lines_not_invoiced(db: Session) -> list[dict]:
             continue
         po = db.query(P2PPurchaseOrder).filter(P2PPurchaseOrder.id == item.purchase_order_id).first()
         out.append({"po_item_id": item.id, "purchase_order_id": item.purchase_order_id, "po_number": po.po_number if po else None,
+                    "tally_po_number": (po.external_ref or None) if po else None,
                     "vendor_name": po.vendor_name if po else None, "description": getattr(item, "description", None) or getattr(item, "item_name", None),
                     "received_not_invoiced_qty": open_qty, "unit_price": item.unit_price,
                     "estimated_value": _r(open_qty * float(item.unit_price or 0))})

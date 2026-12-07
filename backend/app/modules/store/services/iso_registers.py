@@ -36,6 +36,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.reporting.xlsx import FORMULA_STARTS
+from app.modules.p2p.po_ref import po_phrase
 from app.modules.store.models.bin import StoreBin
 from app.modules.store.models.item import StoreItem
 from app.modules.store.models.location import StoreLocation
@@ -491,7 +492,7 @@ def inward_rows(db: Session, user, *, date_from: date, date_to: date, location_i
                     "challan_date": challan_date, "qty": _qty_text(qty, line.unit), "vehicle": g.vehicle_number,
                     "from": cities.get(po.vendor_id) if po and po.vendor_id else None,
                     "store": " / ".join(x for x in (loc.name if loc else None, b.code if b else None) if x) or None,
-                    "remarks": " · ".join(x for x in (g.grn_number, po and f"PO {po.po_number}", line.remarks) if x),
+                    "remarks": " · ".join(x for x in (g.grn_number, po and po_phrase(po), line.remarks) if x),
                 })
     if include_before_po:
         from app.modules.store.models.pre_po_receipt import StorePrePoReceipt

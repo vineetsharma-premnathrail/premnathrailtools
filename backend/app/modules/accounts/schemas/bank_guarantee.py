@@ -161,6 +161,7 @@ class BankGuaranteeResponse(BaseModel):
     sales_order_number: str | None = None
     tender_label: str | None = None
     purchase_order_number: str | None = None
+    purchase_order_tally_number: str | None = None  # Tally PO number once Accounts uploaded it
     created_by_name: str | None = None
     days_to_expiry: int | None = None
     approval_status: str | None = None

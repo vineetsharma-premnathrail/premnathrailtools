@@ -52,6 +52,7 @@ class TrackerGrn(BaseModel):
 class TrackerPo(BaseModel):
     po_id: int
     po_number: str
+    tally_po_number: str | None = None
     # Only for people who may see PO commercials; None for the requester.
     vendor_name: str | None = None
     quantity: float
@@ -143,6 +144,7 @@ class MyLineRfq(BaseModel):
 class MyLinePo(BaseModel):
     id: int
     po_number: str
+    tally_po_number: str | None = None
     stage: str
     stage_label: str
 

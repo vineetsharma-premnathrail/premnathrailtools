@@ -47,6 +47,7 @@ from app.modules.production.models.mrp import (
 from app.modules.production.models.rrv_build import PRODUCTION_RRV_OPEN_STATUSES, ProductionRrvBuild
 from app.modules.production.models.work_order import ProductionWorkOrder, ProductionWorkOrderMaterial
 from app.modules.production.service import _lock_number_series, explode_bom, outstanding_qty
+from app.modules.p2p.po_ref import po_label
 from app.modules.store.models.item import StoreItem
 from app.modules.store.models.location import StoreLocation
 from app.modules.store.models.stock_balance import StoreStockBalance
@@ -427,7 +428,7 @@ def _p2p_elements(db, today, item_ids, add) -> None:
         open_qty = (line.quantity or 0) - received.get(line.id, 0)
         if open_qty > EPS:
             add(Element(item_id=line.store_item_id, date=po.expected_delivery or po.po_date or today, qty=open_qty, receipt=True,
-                        kind="po", ref=po.po_number, ref_type="purchase_order", ref_id=po.id))
+                        kind="po", ref=po_label(po), ref_type="purchase_order", ref_id=po.id))
 
 
 def _independent_demand(db, scope, today, item_ids, add, problems: list) -> None:

@@ -42,6 +42,7 @@ from app.modules.accounts.models.payment_proposal import PaymentProposal
 from app.modules.accounts.models.payment_transaction import PaymentTransaction
 from app.modules.accounts.models.vendor import Vendor
 from app.modules.accounts.models.vendor_invoice import VendorInvoice
+from app.modules.p2p.po_ref import po_label
 
 ROWS: list[tuple[str, str, str]] = [
     ("ar_open", "in", "Open receivables (sales invoices)"),
@@ -228,7 +229,7 @@ def get_cash_position(db: Session, *, weeks: int = 13, as_of: date | None = None
             v = vendors.get(po.vendor_id) if po.vendor_id else None
             base = po.expected_delivery or po.po_date
             when = base + timedelta(days=int((v.payment_days if v else 0) or 0)) if base else None
-            add("po_commitments", when, open_value, po.po_number, (v.name if v else None) or po.vendor_name,
+            add("po_commitments", when, open_value, po_label(po), (v.name if v else None) or po.vendor_name,
                 f"Expected delivery {po.expected_delivery:%d-%b-%Y}" if po.expected_delivery else "No expected delivery date — PO date used")
 
     # ── planned items ──

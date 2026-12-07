@@ -24,6 +24,7 @@ from app.modules.main.models.user import User
 from app.modules.main.models.notification import Notification
 from app.modules.p2p.models.purchase_order import P2PPurchaseOrder
 from app.modules.p2p.models.rfq import RFQ
+from app.modules.p2p.po_ref import po_label, po_phrase
 from app.modules.p2p.po_tracking import reminder_pos
 from app.utils.notifications import notify_user
 from app.utils.email import send_po_overdue_email
@@ -74,7 +75,7 @@ def _send_po_overdue_reminders(db: Session) -> None:
         notify_user(
             db, user_id=buyer_id,
             title="Purchase Order Overdue",
-            message=f"PO '{po.po_number}' ({po.vendor_name or 'vendor not set'}) was due {po.expected_delivery.isoformat()} — {days_overdue} {day_word} overdue.",
+            message=f"{po_phrase(po)} ({po.vendor_name or 'vendor not set'}) was due {po.expected_delivery.isoformat()} — {days_overdue} {day_word} overdue.",
             notification_type=OVERDUE, entity_type="p2p_purchase_order", entity_id=po.id,
             teams=True,
         )
@@ -84,7 +85,7 @@ def _send_po_overdue_reminders(db: Session) -> None:
             try:
                 asyncio.run(send_po_overdue_email(db, po, buyer, days_overdue))
             except Exception:
-                logger.exception("Failed to send PO overdue email for PO %s", po.po_number)
+                logger.exception("Failed to send PO overdue email for PO %s", po_label(po))
 
     db.commit()
 

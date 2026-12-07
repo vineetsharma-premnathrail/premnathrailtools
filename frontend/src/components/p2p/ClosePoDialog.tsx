@@ -11,6 +11,7 @@ import { poDeskApi } from '@/lib/api'
 import { PoDeskHandoffDetail, P2PPurchaseOrderItem } from '@/types'
 import { FormSheet, SheetSection, SheetError, Req, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
 import { RowCount } from '@/components/shared/ui'
+import { poLabel } from '@/components/p2p/PoNo'
 import { extractErrorMessages } from '@/lib/validation'
 
 type DeskPo = PoDeskHandoffDetail['purchase_orders'][number]
@@ -58,7 +59,7 @@ export default function ClosePoDialog({ po, onClose, onDone }: {
   }
 
   return (
-    <FormSheet width={700} icon="check" iconColor="#dc2626" title={`Close PO ${po.po_number}`} tour="po-sent-close-sheet"
+    <FormSheet width={700} icon="check" iconColor="#dc2626" title={`Close PO ${poLabel(po.po_number, po.tally_po_number)}`} tour="po-sent-close-sheet"
       subtitle="The quantity not received is written off. The requisition line is not opened again."
       onClose={close} busy={busy}
       footer={<>

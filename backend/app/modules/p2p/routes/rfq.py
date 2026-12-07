@@ -6,6 +6,7 @@ from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, object_session, selectinload
 
+from app.modules.p2p.po_ref import file_safe, po_label, po_phrase
 from app.core import assignee_rules
 from app.core.config import settings
 from app.core.permission_registry import can_perform
@@ -153,7 +154,7 @@ def ensure_po_worker(db: Session, rfq: RFQ, po: P2PPurchaseOrder | None, user: U
             return
         names = ", ".join(u.name or u.email for u in rfq_handoff.po_desk_users(db)) or "the Accounts users (tick 'Accounts: make the PO' in Role & Permissions)"
         raise HTTPException(status_code=403, detail=(
-            f"PO {po.po_number} was uploaded by Accounts - only people with Create on Procurement > Purchase Orders change it "
+            f"{po_phrase(po)} was uploaded by Accounts - only people with Create on Procurement > Purchase Orders change it "
             f"(Accounts users: {names}). Ask one of them, or ask the admin to give you Create on Procurement > Purchase Orders."))
     ensure_rfq_owner(db, rfq, user, action)
 
@@ -1132,7 +1133,7 @@ def build_po_draft(db: Session, rfq: RFQ, pr: P2PRequest, user: User, payload: P
 
     source_note = "awarded quote" if vendor_quotation is not None else ("selected quote" if selected else tier)
     _write_pr_audit(db, pr.id, "po_draft_created", user,
-                 summary=f"{user.name or user.email} created draft PO '{po.po_number}' for {pr.p2p_number} to {po.vendor_name} ({source_note}) "
+                 summary=f"{user.name or user.email} created draft {po_phrase(po)} for {pr.p2p_number} to {po.vendor_name} ({source_note}) "
                          f"from RFQ {rfq.rfq_number}, {len(po_items)} line(s)."
                          + (f" Reason for not using L1: {reason}" if tier != "L1" and reason and vendor_quotation is None else ""))
     # The session doesn't autoflush: callers query the new lines right after.
@@ -1142,7 +1143,7 @@ def build_po_draft(db: Session, rfq: RFQ, pr: P2PRequest, user: User, payload: P
 
 def _clash_error(db: Session, ref: str) -> HTTPException:
     """The 409 for a Tally number another upload saved first (the database's unique index caught the race)."""
-    clash = db.query(P2PPurchaseOrder.po_number).filter(
+    clash = db.query(P2PPurchaseOrder.po_number, P2PPurchaseOrder.external_ref).filter(
         P2PPurchaseOrder.status != "cancelled", func.upper(P2PPurchaseOrder.external_ref) == ref.upper()).first()
     if clash:
         return HTTPException(status_code=409, detail=f"Tally PO {ref} is already on {clash[0]} — check the number in Tally; one Tally PO belongs to one portal PO.")
@@ -1300,7 +1301,7 @@ async def _perform_upload(db: Session, background_tasks: BackgroundTasks, rfq: R
             _check_po_ready_for_approval(db, po)
             po.waiting_on = "buyer_terms"
             _write_pr_audit(db, pr.id, "po_uploaded_for_terms", user,
-                            summary=f"{user.name or user.email} (Accounts) uploaded Tally PO {ref} as '{po.po_number}' for {pr.p2p_number}; "
+                            summary=f"{user.name or user.email} (Accounts) uploaded {po_phrase(po)} for {pr.p2p_number}; "
                                     "it waits for the purchaser to add the terms pages and send it for approval.")
             rollup(db, pr, user)  # the requisition shows a PO draft
         else:
@@ -1461,7 +1462,7 @@ def _po_of_rfq(db: Session, rfq: RFQ, pr: P2PRequest, po_id: int, with_items: bo
         if not (po.created_by_id == user.id or po_split.can_work_all_lines(user)):
             who = _user_label(db, po.created_by_id) or "its creator"
             raise HTTPException(status_code=403, detail=(
-                f"PO {po.po_number} was made without an RFQ by {who} — only {who} or the Purchase head can work on it. "
+                f"{po_phrase(po)} was made without an RFQ by {who} — only {who} or the Purchase head can work on it. "
                 f"Ask {who}, or ask the Purchase head."))
     return po
 
@@ -1497,7 +1498,7 @@ async def update_po_draft(
         items_by_id = {i.id: i for i in po.items}
         unknown = [p.id for p in payload.items if p.id not in items_by_id]
         if unknown:
-            raise HTTPException(status_code=400, detail=f"Line item(s) {', '.join(map(str, unknown))} don't belong to PO '{po.po_number}' — reload the page and try again.")
+            raise HTTPException(status_code=400, detail=f"Line item(s) {', '.join(map(str, unknown))} don't belong to {po_phrase(po)} — reload the page and try again.")
         from app.modules.p2p.pre_po import po_line_floor_reason, po_line_min_quantity
         raised: list[str] = []
         for pricing in payload.items:
@@ -1523,13 +1524,13 @@ async def update_po_draft(
         po.total_value = _derive_po_total(po.items)
         if raised:
             _write_pr_audit(db, pr.id, "po_qty_raised", user,
-                            summary=f"{user.name or user.email} raised quantity on draft PO '{po.po_number}' above the requisition: "
+                            summary=f"{user.name or user.email} raised quantity on draft {po_phrase(po)} above the requisition: "
                                     + "; ".join(raised) + ".")
 
     if updates or payload.items is not None:
         value_note = f" PO value now {po.total_value:,.2f}." if po.total_value is not None else ""
         _write_pr_audit(db, pr.id, "po_draft_updated", user,
-                        summary=f"{user.name or user.email} updated draft PO '{po.po_number}'.{value_note}")
+                        summary=f"{user.name or user.email} updated draft {po_phrase(po)}.{value_note}")
 
     db.commit()
     db.refresh(po)
@@ -1545,7 +1546,7 @@ def _clean_tally_ref(db: Session, tally_po_no: str | None, po_id: int | None) ->
         raise HTTPException(status_code=422, detail="Enter the Tally PO number — the voucher number of this PO in Tally.")
     if len(ref) > 100:
         raise HTTPException(status_code=422, detail="The Tally PO number is longer than 100 characters — enter only the voucher number.")
-    q = db.query(P2PPurchaseOrder.po_number).filter(
+    q = db.query(P2PPurchaseOrder.po_number, P2PPurchaseOrder.external_ref).filter(
         P2PPurchaseOrder.status != "cancelled", func.upper(P2PPurchaseOrder.external_ref) == ref.upper())
     if po_id is not None:
         q = q.filter(P2PPurchaseOrder.id != po_id)
@@ -1613,7 +1614,7 @@ def _attach_tally_pdf(db: Session, pr: P2PRequest, po: P2PPurchaseOrder, user: U
     # stays openable from the requisition's history (p2p_requests audit document).
     db.add(AuditLog(
         entity_type="p2p_request", entity_id=pr.id, action="po_document_uploaded", performed_by_id=user.id,
-        summary=(f"{user.name or user.email} uploaded Tally PO {ref} ({result['name']}) for '{po.po_number}'"
+        summary=(f"{user.name or user.email} uploaded {po_phrase(po)} ({result['name']})"
                  + (f", replacing {replaced}." if replaced else ".")),
         attachment_url=result["path"],
     ))
@@ -1642,7 +1643,7 @@ async def upload_po_document(
         raise HTTPException(status_code=404, detail="Draft PO not found — it may have been cancelled; reload the page.")
     ensure_po_worker(db, rfq, po, user, "upload the Tally PO of")
     if po.status != "draft" or not po_split.is_procurement_open(pr):
-        raise HTTPException(status_code=409, detail=f"{po.po_number} is no longer a draft, so its Tally PO can't be changed. Raise a PO amendment if the Tally PO changed.")
+        raise HTTPException(status_code=409, detail=f"{po_phrase(po)} is no longer a draft, so its Tally PO can't be changed. Raise a PO amendment if the Tally PO changed.")
     ref = _clean_tally_ref(db, tally_po_no, po.id)
     tally_sha = await _check_tally_pdf(file)
     stored = await _upload_tally_pdf(user, po.po_number, file)
@@ -1654,7 +1655,7 @@ async def upload_po_document(
         po = db.query(P2PPurchaseOrder).filter(P2PPurchaseOrder.id == po_id).populate_existing().with_for_update().one()
         if po.status != "draft" or not po_split.is_procurement_open(pr):
             raise HTTPException(status_code=409, detail=(
-                f"PO {po.po_number} was sent for approval while your file was uploading ({po.status.replace('_', ' ')}), so the new Tally PO was NOT "
+                f"{po_phrase(po)} was sent for approval while your file was uploading ({po.status.replace('_', ' ')}), so the new Tally PO was NOT "
                 "attached and the file was discarded. Its Tally PO can change only after an approver returns it; ask for that, then upload again."))
         ref = _clean_tally_ref(db, tally_po_no, po.id)
     except Exception:
@@ -1672,7 +1673,7 @@ async def upload_po_document(
         po.waiting_on = "buyer_terms"
         po.revision = (po.revision or 0) + 1
         _write_pr_audit(db, pr.id, "po_reuploaded", user,
-                        summary=f"{user.name or user.email} (Accounts) uploaded the corrected Tally PO {ref} for '{po.po_number}'; "
+                        summary=f"{user.name or user.email} (Accounts) uploaded the corrected {po_phrase(po)}; "
                                 "it waits for the purchaser to check the terms pages and send it for approval again.")
         rollup(db, pr, user)
         rfq_handoff.recompute(db, rfq)
@@ -1713,7 +1714,7 @@ async def get_po_document_content(
 
     content, content_type = await download_file_content(settings.SHAREPOINT_SITE_ID, po.document_sharepoint_path)
     media_type = po.document_content_type or content_type
-    name = po.document_filename or f"{po.po_number}.pdf"
+    name = po.document_filename or f"{file_safe(po)}.pdf"
     # The PO always goes out with its two terms pages behind it (owner, 2026-12-01): a PDF Tally PO is viewed / downloaded with
     # them. A non-PDF upload can't be joined and opens as it is; ?with_terms=false gives the bare Tally file. Once approved, the
     # company stamp and the approving Director's signature are drawn on every page (po_terms.final_pdf, p2p/po_signature.py).
@@ -1722,7 +1723,7 @@ async def get_po_document_content(
     content = await po_terms.final_pdf(db, po, user, with_terms and is_pdf, tally_bytes=content)
     if with_terms and is_pdf:
         media_type = "application/pdf"
-        name = f"{po.po_number} with terms.pdf".replace("/", "-")
+        name = f"{file_safe(po)} with terms.pdf"
     return Response(
         content=content,
         media_type=media_type,
@@ -1749,11 +1750,11 @@ async def submit_po_draft(
         raise HTTPException(status_code=404, detail="Draft PO not found")
     ensure_po_worker(db, rfq, po, user, "send the PO draft of")
 
-    po_number = po.po_number
+    po_text = po_phrase(po)
 
     def _not_sendable() -> HTTPException:
         return HTTPException(status_code=409, detail=(
-            f"{po_number} can't be sent for approval: it is {po.status if po is not None else 'no longer there'} "
+            f"{po_text} can't be sent for approval: it is {po.status if po is not None else 'no longer there'} "
             f"and {pr.p2p_number} is {pr.status.replace('_', ' ')}. "
             "Only a draft PO (for example one returned for changes) of a requisition still being bought can be sent."))
 
@@ -1761,7 +1762,7 @@ async def submit_po_draft(
         raise _not_sendable()
     if po.store_release_required:
         raise HTTPException(status_code=409, detail=(
-            f"PO {po_number} was uploaded by Accounts - its purchaser sends it for approval from 'Add terms pages' "
+            f"{po_text} was uploaded by Accounts - its purchaser sends it for approval from 'Add terms pages' "
             "(Procurement > the requisition's tracker or All POs > the PO > Add terms pages), after checking the two terms pages. "
             "Ask the purchaser, or the Purchase head if the purchaser is away."))
     pr = po_split.lock_pr(db, pr.id)
@@ -1803,14 +1804,14 @@ def discard_po_draft(
     ensure_po_worker(db, rfq, po, user, "discard the PO draft of")
     reason = (payload.reason or "").strip()
     if len(reason) < 5:
-        raise HTTPException(status_code=422, detail=f"Write why PO {po.po_number} is discarded (at least 5 characters) - it is kept on the requisition's history.")
+        raise HTTPException(status_code=422, detail=f"Write why {po_phrase(po)} is discarded (at least 5 characters) - it is kept on the requisition's history.")
 
     def _not_a_draft() -> HTTPException:
         return HTTPException(status_code=409, detail=(
-            f"PO {po_number} is {po.status if po is not None else 'no longer there'}, so it can't be discarded - only a draft PO can. "
+            f"{po_text} is {po.status if po is not None else 'no longer there'}, so it can't be discarded - only a draft PO can. "
             "A PO in approval is withdrawn from the approval first; a released PO is changed with an amendment."))
 
-    po_number = po.po_number
+    po_text = po_phrase(po)
     if po.status != "draft":
         raise _not_a_draft()
     pr = po_split.lock_pr(db, pr.id)   # no await between this lock and the commit
@@ -1828,7 +1829,7 @@ def discard_po_draft(
     po.waiting_on = None
     reopen_receipt_for_cancelled_po(db, po, user)
     db.flush()
-    summary = (f"{user.name or user.email} discarded draft PO '{po.po_number}' ({po.vendor_name or 'no vendor'}) of {pr.p2p_number}: {reason} "
+    summary = (f"{user.name or user.email} discarded draft {po_phrase(po)} ({po.vendor_name or 'no vendor'}) of {pr.p2p_number}: {reason} "
                f"Its quantity ({qty}) is open to order again.")
     _write_pr_audit(db, pr.id, "po_discarded", user, summary=summary, old_status="draft", new_status="cancelled")
     if po.rfq_id:
@@ -1838,8 +1839,8 @@ def discard_po_draft(
 
     # Bell only: the requester, the RFQ's buyer and the buyers of the lines that were on the PO.
     for uid in dict.fromkeys(u for u in [pr.requested_by_id, rfq.buyer_id, *sorted(line_buyers - {None})] if u and u != user.id):
-        notify_user(db, user_id=uid, title=f"Draft PO {po.po_number} discarded",
-                    message=f"{user.name or user.email} discarded draft PO {po.po_number} ({po.vendor_name or 'no vendor'}) of {pr.p2p_number}. "
+        notify_user(db, user_id=uid, title=f"Draft {po_phrase(po)} discarded",
+                    message=f"{user.name or user.email} discarded draft {po_phrase(po)} ({po.vendor_name or 'no vendor'}) of {pr.p2p_number}. "
                             f"Reason: {reason}. Its lines ({qty}) are open to order again.",
                     notification_type="p2p_po_discarded", entity_type="p2p_request", entity_id=pr.id)
     db.commit()
@@ -1855,7 +1856,7 @@ def _check_po_ready_for_approval(db: Session, po: P2PPurchaseOrder) -> None:
     # Approvers must see — and sign off on — a real value. Without this the
     # chain approved blank POs and AP's 3-way match then accepted any amount.
     if not po.items:
-        raise HTTPException(status_code=400, detail=f"PO '{po.po_number}' has no line items — it can't be sent for approval.")
+        raise HTTPException(status_code=400, detail=f"{po_phrase(po)} has no line items — it can't be sent for approval.")
     unpriced = [i.item_name for i in po.items if not i.unit_price or i.unit_price <= 0]
     if unpriced:
         raise HTTPException(
@@ -1865,12 +1866,12 @@ def _check_po_ready_for_approval(db: Session, po: P2PPurchaseOrder) -> None:
     # The PO prints where to deliver (the ship-to store's address); without it the vendor can't ship.
     if not po.ship_to_location_id:
         raise HTTPException(status_code=400, detail=(
-            f"Pick where the goods of '{po.po_number}' are delivered before sending it for approval — the receiving "
+            f"Pick where the goods of {po_phrase(po)} are delivered before sending it for approval — the receiving "
             "plant and ship-to store in section 1 (Ship to). The store's address is printed on the PO."))
     # Owner, 2026-10-27: the PO is made in Tally too; approvers sign off on it.
     if not (po.external_ref or "").strip() or not po.document_sharepoint_path:
         raise HTTPException(status_code=400, detail=(
-            f"Upload the Tally PO for '{po.po_number}' before sending it for approval — enter its Tally PO number and "
+            f"Upload the Tally PO for {po_label(po)} before sending it for approval — enter its Tally PO number and "
             "attach the Tally PO print (PDF) in the 'Tally PO' section."))
     # The vendor may have been blocked in the vendor master since the draft was made.
     if po.vendor_id:
@@ -1893,13 +1894,13 @@ def _send_po_for_approval(db: Session, background_tasks: BackgroundTasks, pr: P2
     # moves itself; other buyers' POs and RFQs are untouched).
     rollup(db, pr, user)
     _write_pr_audit(db, pr.id, "po_raised", user,
-                 summary=f"{user.name or user.email} submitted PO '{po.po_number}' for {pr.p2p_number} — entering PO approval.",
+                 summary=f"{user.name or user.email} submitted {po_phrase(po)} for {pr.p2p_number} — entering PO approval.",
                  old_status=old_status, new_status=pr.status)
 
     fire_rule(db, background_tasks, "p2p", "po_raised", "Purchase Order Raised",
-              f"PO '{po.po_number}' ({po.vendor_name}, {po.total_value:,.2f}) for PR '{pr.p2p_number}' was sent for approval by {user.name or user.email}.",
+              f"{po_phrase(po)} ({po.vendor_name}, {po.total_value:,.2f}) for PR '{pr.p2p_number}' was sent for approval by {user.name or user.email}.",
               "p2p_request", pr.id, user,
-              [("PO", po.po_number), ("Vendor", po.vendor_name or ""), ("Value", f"{po.total_value:,.2f}" if po.total_value else ""),
+              [("PO", po_label(po)), ("Vendor", po.vendor_name or ""), ("Value", f"{po.total_value:,.2f}" if po.total_value else ""),
                ("Requisition", pr.p2p_number), ("By", user.name or user.email)])
 
 

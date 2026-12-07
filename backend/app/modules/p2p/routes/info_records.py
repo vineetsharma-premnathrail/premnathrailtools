@@ -91,13 +91,14 @@ def _validity(valid_from, valid_to) -> None:
         raise HTTPException(status_code=422, detail="'Valid to' is before 'Valid from' — fix the validity dates.")
 
 
-def _row(c: VendorCatalogItem, v: Vendor | None = None, item: StoreItem | None = None) -> dict:
+def _row(c: VendorCatalogItem, v: Vendor | None = None, item: StoreItem | None = None, tally: dict | None = None) -> dict:
     return {
         "id": c.id, "vendor_id": c.vendor_id, "vendor_name": v.name if v else None, "store_item_id": c.store_item_id,
         "item_code": item.item_code if item else None, "item_master_name": item.item_name if item else None,
         "item_name": c.item_name, "part_code": c.part_code, "make": c.make, "unit": c.unit, "unit_price": c.unit_price,
         "currency": c.currency, "lead_time_days": c.lead_time_days, "min_order_qty": c.min_order_qty,
         "valid_from": c.valid_from, "valid_to": c.valid_to, "last_po_id": c.last_po_id, "last_po_number": c.last_po_number,
+        "last_tally_po_number": (tally or {}).get(c.last_po_id),
         "last_po_date": c.last_po_date, "last_po_price": c.last_po_price, "remarks": c.remarks, "is_active": c.is_active,
         "linked": c.store_item_id is not None,
     }
@@ -110,7 +111,8 @@ def list_info_records(store_item_id: int | None = None, vendor_id: int | None = 
     _ensure_vendor_feature(_user, "info_records", "view")
     rows = svc.search_info_records(db, store_item_id=store_item_id, vendor_id=vendor_id, unlinked=unlinked, search=search, limit=limit)
     items = {i.id: i for i in db.query(StoreItem).filter(StoreItem.id.in_({c.store_item_id for c, _ in rows if c.store_item_id})).all()} if rows else {}
-    return mask_for(_user, "vendors", [_row(c, v, items.get(c.store_item_id)) for c, v in rows])
+    tally = svc.tally_by_po_id(db, [c.last_po_id for c, _ in rows])
+    return mask_for(_user, "vendors", [_row(c, v, items.get(c.store_item_id), tally) for c, v in rows])
 
 
 @router.post("", status_code=201)
@@ -132,7 +134,7 @@ def create_info_record(payload: InfoRecordPayload, db: Session = Depends(get_db)
     db.flush()
     _audit(db, c.id, "created", user, f"{user.name or user.email} created the item rate {v.name} / {item.item_code} at {c.unit_price}.")
     db.commit()
-    return _row(c, v, item)
+    return _row(c, v, item, svc.tally_by_po_id(db, [c.last_po_id]))
 
 
 @router.patch("/{record_id}")
@@ -154,7 +156,7 @@ def update_info_record(record_id: int, payload: InfoRecordPayload, db: Session =
     if changed:
         _audit(db, c.id, "updated", user, f"{user.name or user.email} changed item rate #{c.id}: " + "; ".join(changed))
     db.commit()
-    return _row(c, db.get(Vendor, c.vendor_id), db.get(StoreItem, c.store_item_id) if c.store_item_id else None)
+    return _row(c, db.get(Vendor, c.vendor_id), db.get(StoreItem, c.store_item_id) if c.store_item_id else None, svc.tally_by_po_id(db, [c.last_po_id]))
 
 
 @router.post("/{record_id}/link")
@@ -177,7 +179,7 @@ def link_info_record(record_id: int, payload: InfoRecordLinkPayload, db: Session
     c.store_item_id = item.id
     _audit(db, c.id, "linked", user, f"{user.name or user.email} linked catalog line '{c.item_name}' to {item.item_code} {item.item_name}.")
     db.commit()
-    return _row(c, db.get(Vendor, c.vendor_id), item)
+    return _row(c, db.get(Vendor, c.vendor_id), item, svc.tally_by_po_id(db, [c.last_po_id]))
 
 
 @router.get("/default-price")
@@ -209,7 +211,8 @@ def vendors_for_item(store_item_id: int, db: Session = Depends(get_db), _user: U
     item = _item(db, store_item_id)
     recs = svc.search_info_records(db, store_item_id=item.id)
     today = date.today()
-    out = [_row(c, v, item) | {"valid_today": c.is_active and (c.valid_from is None or c.valid_from <= today)
+    tally = svc.tally_by_po_id(db, [c.last_po_id for c, _ in recs])
+    out = [_row(c, v, item, tally) | {"valid_today": c.is_active and (c.valid_from is None or c.valid_from <= today)
                                 and (c.valid_to is None or c.valid_to >= today), "vendor_status": v.status} for c, v in recs]
     out.sort(key=lambda r: (not r["valid_today"], r["unit_price"] is None, r["unit_price"] or 0))
     return mask_for(_user, "vendors", {

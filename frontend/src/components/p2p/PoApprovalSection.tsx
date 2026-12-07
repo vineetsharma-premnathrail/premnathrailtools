@@ -9,10 +9,12 @@ import { approvalsApi, poTermsApi } from '@/lib/api'
 import ApprovalPanel from '@/components/shared/ApprovalPanel'
 import { TEXT, BORDER } from '@/lib/theme'
 import { extractErrorMessages } from '@/lib/validation'
+import { poLabel } from '@/components/p2p/PoNo'
 
 type Planned = Awaited<ReturnType<typeof poTermsApi.approvalPreview>>['stages']
 
-export default function PoApprovalSection({ poId, poNumber, refreshKey }: { poId: number; poNumber: string; refreshKey?: unknown }) {
+export default function PoApprovalSection({ poId, poNumber, tallyPoNumber, refreshKey }: { poId: number; poNumber: string; tallyPoNumber?: string | null; refreshKey?: unknown }) {
+  const label = poLabel(poNumber, tallyPoNumber)
   const [hasRequest, setHasRequest] = useState<boolean | null>(null)
   const [planned, setPlanned] = useState<Planned | null>(null)
   const [error, setError] = useState('')
@@ -32,11 +34,11 @@ export default function PoApprovalSection({ poId, poNumber, refreshKey }: { poId
     return () => { live = false }
   }, [poId, refreshKey])
 
-  if (hasRequest) return <ApprovalPanel entityType="p2p_purchase_order" entityId={poId} title={`PO approval — ${poNumber}`} />
+  if (hasRequest) return <ApprovalPanel entityType="p2p_purchase_order" entityId={poId} title={`PO approval — ${label}`} />
   if (hasRequest === null) return null
   return (
     <div data-tour="po-approval-planned" style={{ marginTop: 14 }}>
-      <h3 style={{ fontSize: 13, fontWeight: 700, letterSpacing: '.04em', textTransform: 'uppercase', color: TEXT.secondary, margin: '0 0 4px' }}>PO approval — {poNumber}</h3>
+      <h3 style={{ fontSize: 13, fontWeight: 700, letterSpacing: '.04em', textTransform: 'uppercase', color: TEXT.secondary, margin: '0 0 4px' }}>PO approval — {label}</h3>
       <p style={{ fontSize: 12.5, color: TEXT.muted, margin: '0 0 10px' }}>Not sent yet - it goes for approval when the purchaser saves the terms pages. These people will approve it:</p>
       {error && <p role="alert" style={{ fontSize: 12.5, color: '#b91c1c', margin: 0 }}>{error}</p>}
       {planned && planned.length === 0 && !error && <p style={{ fontSize: 12.5, color: TEXT.muted, margin: 0 }}>No approval workflow applies (Organization › Approval Workflows › Purchase order).</p>}

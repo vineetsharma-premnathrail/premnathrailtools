@@ -1,6 +1,7 @@
 'use client'
 
 import { RecLink, poHref, voucherHref } from '@/components/finance/RecordLink'
+import PoNo from '@/components/p2p/PoNo'
 import { useEffect, useState } from 'react'
 import { ProjectBudgetOption, ProjectBudgetSpend } from '@/types'
 import SearchableSelect from '@/components/erp/SearchableSelect'
@@ -115,7 +116,7 @@ export function ProjectBudgetCard({ load, emptyText, tour }: {
               <tbody>
                 {data.commitments.map((c) => (
                   <tr key={c.purchase_order_id}>
-                    <td style={tdStyle}><RecLink href={poHref(c)}>{c.po_number}</RecLink></td><td style={tdStyle}>{formatDate(c.po_date)}</td><td style={tdStyle}>{c.vendor_name || '—'}</td>
+                    <td style={tdStyle}><RecLink href={poHref(c)}><PoNo po={c.po_number} tally={c.tally_po_number} stacked /></RecLink></td><td style={tdStyle}>{formatDate(c.po_date)}</td><td style={tdStyle}>{c.vendor_name || '—'}</td>
                     <td style={numTdStyle}>{inr(c.po_value)}</td><td style={numTdStyle}>{inr(c.invoiced_value)}</td><td style={numTdStyle}>{inr(c.open_value)}</td>
                   </tr>
                 ))}

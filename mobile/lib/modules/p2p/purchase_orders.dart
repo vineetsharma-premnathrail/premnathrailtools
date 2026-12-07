@@ -15,6 +15,7 @@ import 'po_accounts.dart';
 import 'po_vendor.dart';
 import 'pr_detail.dart';
 import 'requisitions.dart';
+import '../../ui/po_no.dart';
 
 // Purchase Orders tab (portal app/dashboard/p2p/purchase-orders): All POs (every PO
 // with its status, plus vendors sent to Accounts with no PO yet) and Before PO.
@@ -457,10 +458,9 @@ class _PoTrackingListState extends State<PoTrackingList> {
   List<WebColumn<Json>> _columns() => [
         WebColumn<Json>('PO', cell: (r) {
           final awaiting = jStr(r, 'kind') == 'awaiting_po';
-          final code = awaiting
-              ? (jStr(r, 'rfq_number') != null ? 'RFQ ${r['rfq_number']}' : 'No PO yet')
-              : '${r['po_number']}${(jInt(r, 'amendment_no') ?? 0) > 0 ? ' · Rev ${r['amendment_no']}' : ''}';
-          return code;
+          if (awaiting) return jStr(r, 'rfq_number') != null ? 'RFQ ${r['rfq_number']}' : 'No PO yet';
+          final rev = (jInt(r, 'amendment_no') ?? 0) > 0 ? ' · Rev ${r['amendment_no']}' : '';
+          return poCell('${r['po_number']}$rev', r['tally_po_number'], link: true);
         }, width: 160, link: true),
         WebColumn<Json>('PO date', cell: (r) => fmtDate(r['po_date']), width: 110),
         WebColumn<Json>('Status', cell: poStatusCell, width: 190),
@@ -518,7 +518,7 @@ class _PoTrackingListState extends State<PoTrackingList> {
         return RecordCard(
           code: awaiting
               ? (jStr(r, 'rfq_number') != null ? 'RFQ ${r['rfq_number']}' : 'No PO yet')
-              : '${r['po_number']}${(jInt(r, 'amendment_no') ?? 0) > 0 ? ' · Rev ${r['amendment_no']}' : ''}',
+              : '${poLabel(r['po_number'], r['tally_po_number'])}${(jInt(r, 'amendment_no') ?? 0) > 0 ? ' · Rev ${r['amendment_no']}' : ''}',
           title: jStr(r, 'vendor_name') ?? 'No vendor',
           subtitle: [jStr(r, 'p2p_number'), jStr(r, 'purpose_label'), jStr(r, 'charged_to')].whereType<String>().join(' · '),
           trailing: Padding(
@@ -718,7 +718,8 @@ class _PoTrackingDetailScreenState extends State<PoTrackingDetailScreen> {
       ('timeline', 'Timeline', null),
     ];
     final stage = jStr(row, 'stage') ?? '';
-    final poNumber = jStr(row, 'po_number') ?? jStr(_po, 'po_number') ?? 'PO';
+    final poPortalNo = jStr(row, 'po_number') ?? jStr(_po, 'po_number');
+    final poNumber = poPortalNo == null ? 'PO' : poLabel(poPortalNo, jStr(row, 'tally_po_number') ?? jStr(_po, 'tally_po_number'));
     final canReupload = P2pAccess.can('purchase_orders', 'create') && P2pAccess.can('purchase_orders', 'edit');
     final rfqId = jInt(_po, 'rfq_id');
     final bar = detailActions(context, [
@@ -808,7 +809,8 @@ class _PoTrackingDetailScreenState extends State<PoTrackingDetailScreen> {
             ),
         ];
       case 'approval':
-        final number = jStr(row, 'po_number') ?? jStr(_po, 'po_number') ?? 'this PO';
+        final portalNo = jStr(row, 'po_number') ?? jStr(_po, 'po_number');
+        final number = portalNo == null ? 'this PO' : poLabel(portalNo, jStr(row, 'tally_po_number') ?? jStr(_po, 'tally_po_number'));
         if (stage == 'buyer_terms' || stage == 'reupload') {
           return [
             Padding(

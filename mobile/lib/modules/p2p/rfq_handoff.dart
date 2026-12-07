@@ -8,6 +8,7 @@ import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/widgets.dart';
 import 'p2p_common.dart';
+import '../../ui/po_no.dart';
 
 // RFQ → Accounts hand-off (portal SendToAccountsDialog, BackToQuotesDialog,
 // AdminRevertAwardsDialog, ReopenRequestDialog, RfqHandoffPanel).
@@ -452,7 +453,7 @@ class RfqHandoffList extends StatelessWidget {
         Builder(builder: (_) {
           final gone = h['withdrawn_at'] != null;
           final mail = _mailLabel[jStr(h, 'mail_status')];
-          final pos = jStrings(h, 'po_numbers');
+          final pos = poLabels(h['po_numbers'], h['tally_po_numbers']);
           return Opacity(
             opacity: gone ? 0.6 : 1,
             child: InnerCard(children: [

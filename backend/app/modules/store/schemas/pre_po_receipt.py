@@ -98,6 +98,7 @@ class PrePoReceiptResponse(BaseModel):
     p2p_number: str | None = None
     purchase_order_id: int | None = None
     po_number: str | None = None
+    tally_po_number: str | None = None  # Tally PO number once Accounts uploaded it
     po_status: str | None = None
     created_by_id: int | None = None
     created_by_name: str | None = None

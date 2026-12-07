@@ -12,6 +12,7 @@ import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/widgets.dart';
 import 'store_common.dart';
+import '../../ui/po_no.dart';
 
 // Item Master (portal: store/page.tsx, store/new, store/[id],
 // ItemErpSections, ItemPhoto, ItemPlantData, ItemImportDialog).
@@ -1113,7 +1114,7 @@ class _VendorSuggestions extends StatelessWidget {
                 facts: [
                   if (r['last_po_rate'] != null) MiniFact('Last PO rate', rupees(r['last_po_rate'], r['last_po_unit'])),
                   if (r['last_po_number'] != null)
-                    MiniFact('Last PO', '${r['last_po_number']} · ${fmtDate(r['last_po_date'])}'),
+                    MiniFact('Last PO', '${poLabel(r['last_po_number'], r['last_tally_po_number'])} · ${fmtDate(r['last_po_date'])}'),
                   if ((toNum(r['po_count']) ?? 0) > 0)
                     MiniFact('POs / Qty bought', '${fmtQ(r['po_count'])} / ${fmtQ(r['total_qty'])}'),
                   if (r['catalog_price'] != null) MiniFact('Catalog price', rupees(r['catalog_price'], r['catalog_unit'])),

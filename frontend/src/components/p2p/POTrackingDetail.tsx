@@ -21,6 +21,7 @@ import ManagedDocumentPanel from '@/components/shared/ManagedDocumentPanel'
 import { StatusCell, TrackRow, money } from '@/components/p2p/POTrackingShared'
 import PoAccountsSection from '@/components/p2p/PoAccountsSection'
 import PoVendorActions from '@/components/p2p/PoVendorActions'
+import PoNo, { poDisplay, poLabel } from '@/components/p2p/PoNo'
 import ReuploadTallyPoDialog from '@/components/p2p/ReuploadTallyPoDialog'
 import RecordLink, { RECORD_BASE } from '@/components/p2p/RecordLink'
 
@@ -53,6 +54,8 @@ export default function POTrackingDetail({ row, narrow, onClose, onChanged }: {
   const poId = row.po_id as number
   const poRef = row.po_id_ref || ''
   const poNumber = row.po_number || ''
+  /** Tally number first, portal number in brackets (owner, 2026-12-07) - for titles and messages. */
+  const poText = poLabel(row.po_number, row.tally_po_number)
   // An approved PO from Send to Accounts waits for Move to GRN: open on the Accounts tab, where that button is.
   const [tab, setTab] = useState<Tab>(row.handoff_id != null && row.stage === 'approved' ? 'accounts' : 'items')
   const [po, setPo] = useState<P2PPurchaseOrder | null>(null)
@@ -75,10 +78,10 @@ export default function POTrackingDetail({ row, narrow, onClose, onChanged }: {
   // The parent mounts this per PO (key = po_id), so every opened row starts clean.
   useEffect(() => {
     let live = true
-    purchaseOrdersApi.get(poId).then((d) => live && setPo(d)).catch((e) => live && setPoError(msg(e, `Could not load purchase order ${poNumber}.`)))
+    purchaseOrdersApi.get(poId).then((d) => live && setPo(d)).catch((e) => live && setPoError(msg(e, `Could not load purchase order ${poText}.`)))
     poReportsApi.history(poId).then((d) => live && setHistory(d)).catch((e) => live && setHistoryError(msg(e, 'Could not load the delivery history of this PO.')))
     return () => { live = false }
-  }, [poId, poNumber, row.stage])
+  }, [poId, poNumber, poText, row.stage])
 
   useEscapeKey(narrow, onClose)
   // Drawer: shared focus trap (focuses Close on open, keeps Tab inside, returns focus to the opener).
@@ -123,7 +126,7 @@ export default function POTrackingDetail({ row, narrow, onClose, onChanged }: {
         } else notes.push(msg(appr.reason, 'The approval steps could not be loaded.'))
         if (audit.status === 'fulfilled') {
           for (const a of audit.value as { action: string; summary: string; performed_at: string | null }[]) {
-            if (a.performed_at && (a.summary?.includes(poNumber) || a.action === 'short_closed' || a.action === 'closed')) {
+            if (a.performed_at && (a.summary?.includes(poNumber) || (!!row.tally_po_number && a.summary?.includes(row.tally_po_number)) || a.action === 'short_closed' || a.action === 'closed')) {
               out.push({ at: a.performed_at, label: a.action === 'short_closed' ? 'Requisition short-closed' : a.action === 'closed' ? 'Requisition closed' : 'Requisition note', detail: a.summary, hex: '#64748b' })
             }
           }
@@ -136,7 +139,7 @@ export default function POTrackingDetail({ row, narrow, onClose, onChanged }: {
         setEventsNote(notes.join(' '))
       })
     return () => { live = false }
-  }, [tab, events, po, history, historyError, poId, poNumber, row.p2p_request_id])
+  }, [tab, events, po, history, historyError, poId, poNumber, row.tally_po_number, row.p2p_request_id])
 
   const summaryByItem = useMemo(() => {
     const m = new Map<number, { delivered_qty: number; open_qty: number }>()
@@ -158,7 +161,7 @@ export default function POTrackingDetail({ row, narrow, onClose, onChanged }: {
         <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', alignItems: 'flex-start' }}>
           <div style={{ minWidth: 0 }}>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-              <span style={{ fontSize: 16, fontWeight: 700, color: TEXT.heading }}>{poNumber}</span>
+              <span style={{ fontSize: 16, fontWeight: 700, color: TEXT.heading }}><PoNo po={row.po_number} tally={row.tally_po_number} /></span>
               <StatusCell row={row} />
             </div>
             <p style={{ ...note, marginTop: 4 }}>
@@ -175,7 +178,7 @@ export default function POTrackingDetail({ row, narrow, onClose, onChanged }: {
         <div style={{ display: 'flex', gap: 8, margin: '12px 0 4px', flexWrap: 'wrap' }}>
           {reqHref && <button type="button" style={smallSecondaryBtnStyle} onClick={() => router.push(reqHref)}>Open requisition &amp; this PO</button>}
           {/* Uploaded Tally PO: Terms pages, Download PO + terms, Send to vendor (owner, 2026-12-01). */}
-          <PoVendorActions poId={poId} poNumber={poNumber} refreshKey={row.stage} onSent={() => onChanged?.()} onChanged={() => onChanged?.()} />
+          <PoVendorActions poId={poId} poNumber={poNumber} tallyPoNumber={row.tally_po_number} refreshKey={row.stage} onSent={() => onChanged?.()} onChanged={() => onChanged?.()} />
           {/* Returned for a mistake in the Tally PO (2026-12-02): Accounts upload the corrected one; the PO number stays. */}
           {row.stage === 'reupload' && canReupload && (
             <button type="button" data-tour="p2p-pot-reupload" disabled={!po?.rfq_id} onClick={() => setReuploadOpen(true)} style={{ ...smallPrimaryBtnStyle, opacity: po?.rfq_id ? 1 : 0.55, cursor: po?.rfq_id ? 'pointer' : 'not-allowed' }}
@@ -266,12 +269,12 @@ export default function POTrackingDetail({ row, narrow, onClose, onChanged }: {
                 <p style={note}>{row.stage === 'buyer_terms'
                   ? "Waiting for the purchaser's terms pages — saving them sends this PO for approval."
                   : 'Returned in approval for a mistake in the Tally PO — Accounts upload a corrected one, then the purchaser checks the terms pages.'}</p>
-                <ApprovalPanel entityType="p2p_purchase_order" entityId={poId} title={`Earlier approval of ${poNumber}`} />
+                <ApprovalPanel entityType="p2p_purchase_order" entityId={poId} title={`Earlier approval of ${poText}`} />
               </>
           : row.stage === 'draft'
             ? <p style={note}>This PO is still a draft — it has not been sent for approval.</p>
             : <>
-                <ApprovalPanel entityType="p2p_purchase_order" entityId={poId} title={`Approval of ${poNumber}`} />
+                <ApprovalPanel entityType="p2p_purchase_order" entityId={poId} title={`Approval of ${poText}`} />
                 {hasSteps === false && <p style={note}>No approval steps are recorded: this PO was approved before the approval workflow was introduced.</p>}
               </>
         )}
@@ -283,7 +286,7 @@ export default function POTrackingDetail({ row, narrow, onClose, onChanged }: {
         {tab === 'documents' && seeDocument && (
           po
             ? <ManagedDocumentPanel entityType="p2p_purchase_order" entityId={po.id} revision={po.revision ?? 0} canModify={false}
-                recordLabel="purchase order" downloadName={`PO-${po.po_number}`.replace(/[^A-Za-z0-9._-]+/g, '-')} />
+                recordLabel="purchase order" downloadName={`PO-${poDisplay(po.po_number, po.tally_po_number)}`.replace(/[^A-Za-z0-9._-]+/g, '-')} />
             : <p style={note}>{poError ? 'The document cannot be shown because the PO did not load.' : 'Loading…'}</p>
         )}
 
@@ -305,7 +308,7 @@ export default function POTrackingDetail({ row, narrow, onClose, onChanged }: {
         )}
       </div>
       {reuploadOpen && po?.rfq_id && (
-        <ReuploadTallyPoDialog poId={poId} rfqId={po.rfq_id} poNumber={poNumber} currentTallyNo={po.external_ref}
+        <ReuploadTallyPoDialog poId={poId} rfqId={po.rfq_id} poNumber={poText} currentTallyNo={po.external_ref}
           onClose={() => setReuploadOpen(false)} onDone={() => { setReuploadOpen(false); onChanged?.() }} />
       )}
     </div>
@@ -315,7 +318,7 @@ export default function POTrackingDetail({ row, narrow, onClose, onChanged }: {
     if (typeof document === 'undefined') return null
     // Phones / small laptops: a drawer over the page (portaled — the glass cards would clip a fixed overlay).
     return createPortal(
-      <div role="dialog" aria-modal="true" aria-label={`Purchase order ${poNumber}`} style={{ position: 'fixed', inset: 0, zIndex: Z.sheet, background: 'rgba(28,25,23,0.35)', display: 'flex', justifyContent: 'flex-end' }}>
+      <div role="dialog" aria-modal="true" aria-label={`Purchase order ${poText}`} style={{ position: 'fixed', inset: 0, zIndex: Z.sheet, background: 'rgba(28,25,23,0.35)', display: 'flex', justifyContent: 'flex-end' }}>
         <div ref={drawerRef} style={{ width: 'min(520px, 100vw)', height: '100%', background: '#fffaf5', boxShadow: '-12px 0 40px rgba(0,0,0,.18)' }}>{body}</div>
       </div>,
       document.body,

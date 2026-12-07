@@ -21,6 +21,8 @@ from __future__ import annotations
 from sqlalchemy import func
 from sqlalchemy.orm import Session, selectinload
 
+from app.modules.p2p.po_ref import po_phrase
+
 _EPS = 1e-9
 
 
@@ -98,7 +100,7 @@ def assign_po_lines(po, lines: list[dict]) -> None:
             l["po_item_id"] = items[0].id
             continue
         raise ValueError(
-            f"Line {i}: pick which line of PO '{po.po_number}' this invoice line is for — each bill line is matched to its own "
+            f"Line {i}: pick which line of {po_phrase(po)} this invoice line is for — each bill line is matched to its own "
             f"PO line and its goods receipt (use 'Load PO lines' to start from the PO)."
         )
 
@@ -116,7 +118,7 @@ def match_lines(db: Session, po, lines: list[dict], *, exclude_invoice_id: int |
         pid = l.get("po_item_id")
         item = po_items.get(pid)
         if item is None:
-            raise ValueError(f"Line {i}: PO line #{pid} is not on PO '{po.po_number}' — pick the line from this invoice's own PO.")
+            raise ValueError(f"Line {i}: PO line #{pid} is not on {po_phrase(po)} — pick the line from this invoice's own PO.")
         if l.get("uom") and item.unit and not _same_unit(l["uom"], item.unit):
             raise ValueError(
                 f"Line {i}: billed in '{l['uom']}' but PO line '{item.item_name}' is ordered in '{item.unit}'. Enter the quantity in "

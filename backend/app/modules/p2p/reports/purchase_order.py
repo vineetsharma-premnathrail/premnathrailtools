@@ -21,6 +21,7 @@ from docx.oxml.ns import qn
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
+from app.modules.p2p.po_ref import file_safe, label_from, po_label, po_phrase, tally_no
 from app.modules.accounts.models.vendor import Vendor
 from app.modules.main.models.user import User
 from app.modules.main.services import managed_documents
@@ -173,7 +174,7 @@ def po_context(db: Session, po: P2PPurchaseOrder) -> dict[str, Any]:
                                          " ".join(x for x in ((vendor.city if vendor else None), (vendor.pin_code if vendor else None)) if x)) if x],
         "supplier_gstin": vendor.gstin if vendor else None,
         "supplier_state": vendor_state, "supplier_state_code": vendor_code,
-        "po_number": po.po_number, "po_date": _d(po.po_date),
+        "po_number": po.po_number, "tally_po_number": tally_no(po), "po_date": _d(po.po_date),
         "reference": " ".join(x for x in ((pr.p2p_number if pr else None), (_d(pr.request_date) if pr else None)) if x) or po.po_number,
         "payment_terms": (rfq.payment_terms if rfq and rfq.payment_terms else "") or "",
         "other_references": f"FOR {pr.project_label}" if pr and pr.project_label else "",
@@ -246,7 +247,7 @@ def build_po_docx(ctx: dict[str, Any]) -> io.BytesIO:
     _borders(head)
     cell_margins(head, left=80, right=80, top=40, bottom=40)
     set_widths(head, [left_w, pair_w, pair_w])
-    _label_value(head.cell(0, 1), "Voucher No.", ctx["po_number"])
+    _label_value(head.cell(0, 1), "Voucher No.", label_from(ctx["po_number"], ctx.get("tally_po_number")))
     _label_value(head.cell(0, 2), "Dated", ctx["po_date"])
     _label_value(head.cell(1, 1), "Reference No. & Date", ctx["reference"])
     _label_value(head.cell(1, 2), "Mode/Terms of Payment", ctx["payment_terms"])
@@ -381,13 +382,13 @@ def po_document_target(db: Session, po_id: int, user: User, modify: bool) -> man
     # An approved ME22N amendment (amendment_no > 0) reissues the PO — the
     # buyer regenerates the "Amendment N" document after it is approved.
     if modify and po.status != "draft" and not (getattr(po, "amendment_no", 0) or 0):
-        raise HTTPException(status_code=409, detail=f"PO {po.po_number} has been sent for approval, so its document can't be changed — "
+        raise HTTPException(status_code=409, detail=f"{po_phrase(po)} has been sent for approval, so its document can't be changed — "
                                                     "it is the version the approvers signed off.")
     return managed_documents.DocumentTarget(
         entity_id=po.id, revision=po.revision or 0,
-        title=f"Purchase order {po.po_number}",
+        title=f"Purchase order {po_label(po)}",
         folder=managed_documents.sharepoint_folder("P2P-PurchaseOrders", po.po_number.replace("/", "-")),
-        filename_stem=managed_documents.safe_filename(f"PO-{po.po_number}"),
+        filename_stem=managed_documents.safe_filename(f"PO-{file_safe(po)}"),
         build_docx=lambda: build_po_docx(po_context(db, po)).getvalue(),
     )
 

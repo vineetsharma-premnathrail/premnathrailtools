@@ -8,6 +8,7 @@ import '../../ui/format.dart';
 import '../../ui/perms.dart';
 import '../../ui/widgets.dart';
 import 'mt_common.dart';
+import '../../ui/po_no.dart';
 
 // Work order cards - WorkOrderPermitsCard.tsx and WorkOrderPurchaseCard.tsx.
 
@@ -394,7 +395,7 @@ class _PurchaseSectionState extends State<PurchaseSection> {
               Pill(str(pr['status']).replaceAll('_', ' '), _prStatusHex[pr['status']] ?? kGrey),
               for (final po in asList(pr['purchase_orders']))
                 Text(
-                  '${po['po_number']} · ${txt(po['vendor_name'])} · ${str(po['status']).replaceAll('_', ' ')}'
+                  '${poLabel(po['po_number'], po['tally_po_number'])} · ${txt(po['vendor_name'])} · ${str(po['status']).replaceAll('_', ' ')}'
                   '${showCosts ? ' · ${formatInr(po['total_value'])}${(asNum(po['invoiced_amount']) ?? 0) > 0 ? ' (billed ${formatInr(po['invoiced_amount'])})' : ''}' : ''}',
                   style: const TextStyle(fontSize: 12, color: Brand.body),
                 ),

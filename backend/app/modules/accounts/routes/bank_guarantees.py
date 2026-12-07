@@ -41,6 +41,7 @@ def _out(db: Session, rows: list[BankGuarantee], *, detail: bool = False) -> lis
     from app.modules.crm.models.organization import Organization
     from app.modules.crm.models.tender import Tender
     from app.modules.p2p.models.purchase_order import P2PPurchaseOrder
+    from app.modules.p2p.po_ref import tally_no
     from app.modules.sales.models.order import SalesOrder
 
     def ids(attr):
@@ -52,7 +53,7 @@ def _out(db: Session, rows: list[BankGuarantee], *, detail: bool = False) -> lis
     sos = {s.id: s.so_number or f"Draft #{s.id}" for s in db.query(SalesOrder).filter(SalesOrder.id.in_(ids("sales_order_id"))).all()}
     tenders = {t.id: " — ".join(x for x in (t.tender_number, t.tender_name) if x) or t.universal_id
                for t in db.query(Tender).filter(Tender.id.in_(ids("tender_id"))).all()}
-    pos = {p.id: p.po_number for p in db.query(P2PPurchaseOrder).filter(P2PPurchaseOrder.id.in_(ids("purchase_order_id"))).all()}
+    pos = {p.id: (p.po_number, tally_no(p)) for p in db.query(P2PPurchaseOrder).filter(P2PPurchaseOrder.id.in_(ids("purchase_order_id"))).all()}
     names = user_names(db, ids("created_by_id"))
     states = approval_states(db, svc.ET_GUARANTEE, [r.id for r in rows if r.direction == "issued"])
     today = date.today()
@@ -64,7 +65,8 @@ def _out(db: Session, rows: list[BankGuarantee], *, detail: bool = False) -> lis
             "bank_account_label": (f"{b.bank_name}{f' — {b.account_no}' if b.account_no else ''}" if b else None),
             "customer_name": custs.get(r.customer_id), "vendor_name": vends.get(r.vendor_id),
             "sales_order_number": sos.get(r.sales_order_id), "tender_label": tenders.get(r.tender_id),
-            "purchase_order_number": pos.get(r.purchase_order_id), "created_by_name": names.get(r.created_by_id),
+            "purchase_order_number": pos.get(r.purchase_order_id, (None, None))[0],
+            "purchase_order_tally_number": pos.get(r.purchase_order_id, (None, None))[1], "created_by_name": names.get(r.created_by_id),
             "days_to_expiry": (r.expiry_date - today).days if r.expiry_date and r.status in BG_OPEN_STATUSES else None,
             **states.get(r.id, {}),
         })

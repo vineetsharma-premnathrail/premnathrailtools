@@ -18,6 +18,7 @@ import MessageDialog from '@/components/erp/MessageDialog'
 import ClosePoDialog from '@/components/p2p/ClosePoDialog'
 import ReopenRequestDialog from '@/components/p2p/ReopenRequestDialog'
 import { HANDOFF_STATE_HEX } from '@/components/p2p/RfqHandoffPanel'
+import { poLabel } from '@/components/p2p/PoNo'
 import { fmtQty, isRejectedPo, mayMoveToGrn, poActionState } from '@/components/p2p/poAccounts'
 
 const note: React.CSSProperties = { fontSize: 12.5, color: TEXT.muted, margin: 0 }
@@ -82,11 +83,11 @@ export default function PoAccountsSection({ handoffId, handoffRef, poId, onChang
     setBusy(true)
     try {
       await poDeskApi.moveToGrn(po.id)
-      setNotice(`PO ${po.po_number} was moved to GRN: the store can now receive it. The purchaser and the requester were told.`)
+      setNotice(`PO ${poLabel(po.po_number, po.tally_po_number)} was moved to GRN: the store can now receive it. The purchaser and the requester were told.`)
       await load()
       onChanged()
     } catch (err) {
-      setError(extractErrorMessages(err, `Could not move PO ${po.po_number} to GRN.`))
+      setError(extractErrorMessages(err, `Could not move PO ${poLabel(po.po_number, po.tally_po_number)} to GRN.`))
     } finally { setBusy(false) }
   }
 
@@ -108,7 +109,7 @@ export default function PoAccountsSection({ handoffId, handoffRef, poId, onChang
     <div data-tour="p2p-pot-accounts">
       <MessageDialog open={!!error} variant="error" title="Cannot Complete" message={error} onClose={() => setError('')} />
       <ConfirmDialog open={moveOpen} danger={false} title="Move to GRN?" confirmLabel="Move to GRN"
-        message={po ? `PO ${po.po_number} is approved. After this the store can receive the goods against it, and the purchaser and the requester are told. This cannot be undone.` : ''}
+        message={po ? `PO ${poLabel(po.po_number, po.tally_po_number)} is approved. After this the store can receive the goods against it, and the purchaser and the requester are told. This cannot be undone.` : ''}
         onConfirm={doMove} onCancel={() => setMoveOpen(false)} />
       <ConfirmDialog open={withdrawOpen} title="Withdraw the request?" danger={false} confirmLabel="Withdraw request"
         message="The request to take this vendor back from Accounts is cancelled and nothing changes. You can ask again later."
@@ -178,14 +179,14 @@ export default function PoAccountsSection({ handoffId, handoffRef, poId, onChang
         <ClosePoDialog po={po} onClose={() => setCloseOpen(false)}
           onDone={(w) => {
             setCloseOpen(false)
-            setNotice(`PO ${po.po_number} was closed.${w.length ? ` Written off: ${w.map((x) => `${x.item_name} ${fmtQty(x.qty)} ${x.unit || ''}`.trim()).join(', ')}.` : ' Nothing was left to write off.'}`)
+            setNotice(`PO ${poLabel(po.po_number, po.tally_po_number)} was closed.${w.length ? ` Written off: ${w.map((x) => `${x.item_name} ${fmtQty(x.qty)} ${x.unit || ''}`.trim()).join(', ')}.` : ' Nothing was left to write off.'}`)
             load()
             onChanged()
           }} />
       )}
       {reopenOpen && (
         <ReopenRequestDialog rfqId={h.rfq.id} rfqNumber={h.rfq.number}
-          vendors={[{ vendor_quotation_id: h.vendor_quotation_id, vendor_name: h.vendor.name, po_numbers: livePos.map((p) => p.po_number) }]}
+          vendors={[{ vendor_quotation_id: h.vendor_quotation_id, vendor_name: h.vendor.name, po_numbers: livePos.map((p) => poLabel(p.po_number, p.tally_po_number)) }]}
           onClose={() => setReopenOpen(false)}
           onDone={() => { setReopenOpen(false); setNotice("Your request was sent. The RFQ's purchaser has been asked to approve it (your own approval counts as given); you will be told when it is decided."); load(); onChanged() }} />
       )}

@@ -9,6 +9,7 @@ import { TEXT, GLASS, SHADOWS, BORDER } from '@/lib/theme'
 import { Pill, RowCount } from '@/components/shared/ui'
 import { formatDate } from '@/lib/format'
 import { recordPath } from '@/lib/recordRef'
+import { poLabel } from '@/components/p2p/PoNo'
 
 export const HANDOFF_STATE_HEX: Record<RFQHandoffState | 'withdrawn', string> = {
   awaiting_po: '#d97706', reupload: '#f59e0b', buyer_terms: '#f59e0b', draft: '#64748b', in_approval: '#2563eb', approved: '#7c3aed', released: '#16a34a', closed: '#475569', withdrawn: '#94a3b8',
@@ -56,7 +57,7 @@ export default function RfqHandoffPanel({ handoffs, canResend, resendBusyId, onR
                     {gone ? <Pill label="Taken back" hex={HANDOFF_STATE_HEX.withdrawn} title="Taken back from Accounts; the vendor can be awarded again." /> : <Pill label={h.state_label} hex={HANDOFF_STATE_HEX[h.state] || '#64748b'} />}
                     {h.reopen_pending && !gone && <span style={{ marginLeft: 6 }}><Pill label="Reopen requested" hex="#dc2626" title="A request to take this vendor back is waiting for approval." /></span>}
                   </td>
-                  <td style={{ ...td, whiteSpace: 'nowrap' }}>{h.po_numbers.length ? h.po_numbers.join(', ') : <span style={{ color: TEXT.muted }}>{gone ? '—' : 'not uploaded yet'}</span>}</td>
+                  <td style={{ ...td, whiteSpace: 'nowrap' }}>{h.po_numbers.length ? h.po_numbers.map((n, i) => poLabel(n, h.tally_po_numbers?.[i])).join(', ') : <span style={{ color: TEXT.muted }}>{gone ? '—' : 'not uploaded yet'}</span>}</td>
                   <td style={{ ...td, whiteSpace: 'nowrap' }}>{formatDate(h.sent_at)}{h.sent_by_name ? <div style={{ fontSize: 11.5, color: TEXT.muted }}>by {h.sent_by_name}</div> : null}</td>
                   <td style={td}>
                     {mail ? <Pill label={mail.label} hex={mail.hex} title={mail.title} /> : <span style={{ color: TEXT.muted }}>—</span>}

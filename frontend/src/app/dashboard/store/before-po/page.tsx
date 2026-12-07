@@ -18,6 +18,7 @@ import BeforePOReceiptDetail from '@/components/store/BeforePOReceiptDetail'
 import { primaryBtnStyle, RowCount, Pill, StatChip, inputStyle } from '@/components/shared/ui'
 import ScopeNote from '@/components/shared/ScopeNote'
 import RecLink, { safePath } from '@/components/store/RecLink'
+import PoNo from '@/components/p2p/PoNo'
 
 const thStyle: React.CSSProperties = {
   position: 'sticky', top: 0, background: '#fdf1e6', zIndex: 1, textAlign: 'left', padding: '10px 14px', fontSize: 11.5,
@@ -62,7 +63,7 @@ export default function StoreBeforePoPage() {
   }
 
   const q = search.trim().toLowerCase()
-  const shown = rows.filter((r) => (!statusFilter || r.status === statusFilter) && (!q || [r.receipt_number, r.vendor_name, r.po_number, r.manual_po_number, r.p2p_number, r.delivery_challan_number, r.vendor_invoice_number, ...r.items.map((i) => i.item_name)].some((x) => (x || '').toLowerCase().includes(q))))
+  const shown = rows.filter((r) => (!statusFilter || r.status === statusFilter) && (!q || [r.receipt_number, r.vendor_name, r.po_number, r.tally_po_number, r.manual_po_number, r.p2p_number, r.delivery_challan_number, r.vendor_invoice_number, ...r.items.map((i) => i.item_name)].some((x) => (x || '').toLowerCase().includes(q))))
   const count = (s: string) => rows.filter((r) => r.status === s).length
   const open = rows.find((r) => r.id === openId) || null
 
@@ -122,7 +123,7 @@ export default function StoreBeforePoPage() {
                   {r.vendor_invoice_number && <div>Invoice {r.vendor_invoice_number}</div>}
                   {!r.delivery_challan_number && !r.vendor_invoice_number && '—'}
                 </td>
-                <td style={{ ...tdStyle, whiteSpace: 'nowrap' }} title={r.manual_po_number && !r.po_number ? 'PO typed by the store (not in the portal PO list)' : undefined}>{r.po_number ? <RecLink href={r.purchase_order_id ? safePath('/dashboard/p2p/purchase-orders', r, 'purchase_order_id') : null} title="Open the purchase order">{r.po_number}</RecLink> : (r.manual_po_number || '—')}</td>
+                <td style={{ ...tdStyle, whiteSpace: 'nowrap' }} title={r.manual_po_number && !r.po_number ? 'PO typed by the store (not in the portal PO list)' : undefined}>{r.po_number ? <RecLink href={r.purchase_order_id ? safePath('/dashboard/p2p/purchase-orders', r, 'purchase_order_id') : null} title="Open the purchase order"><PoNo po={r.po_number} tally={r.tally_po_number} stacked /></RecLink> : (r.manual_po_number || '—')}</td>
                 <td style={tdStyle}>
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     <Pill label={PRE_PO_STATUS_LABEL[r.status] || r.status} hex={PRE_PO_STATUS_HEX[r.status] || '#64748b'} />

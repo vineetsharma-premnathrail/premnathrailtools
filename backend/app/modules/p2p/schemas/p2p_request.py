@@ -58,6 +58,8 @@ class P2PRequestItemResponse(BaseModel):
     # RFQ / PO numbers this line is on (list only; numbers, no prices) so the requester sees how far it got.
     rfq_numbers: list[str] = Field(default_factory=list)
     po_numbers: list[str] = Field(default_factory=list)
+    # Same order as po_numbers: the Tally PO number of each (null before Accounts uploaded it).
+    tally_po_numbers: list[str | None] = Field(default_factory=list)
     store_item_id: int | None = None
     item_code: str | None = None
     item_name: str
@@ -263,6 +265,7 @@ class P2PRequestRfqRef(BaseModel):
 
 class P2PRequestPoRef(BaseModel):
     po_number: str
+    tally_po_number: str | None = None
     status: str
     vendor_name: str | None = None
     po_date: date | None = None
@@ -358,6 +361,7 @@ class P2PRequestResponse(BaseModel):
     selected_vendor: str | None = None
 
     po_number: str | None = None
+    tally_po_number: str | None = None
     po_date: date | None = None
     po_value: float | None = None
     expected_delivery: date | None = None

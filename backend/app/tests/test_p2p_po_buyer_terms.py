@@ -12,6 +12,7 @@ from PIL import Image
 from pypdf import PdfReader
 from reportlab.pdfgen import canvas
 
+from app.modules.p2p.po_ref import po_phrase
 from app.modules.main.models.audit_log import AuditLog
 from app.modules.main.models.notification import Notification
 from app.modules.main.models.user import User
@@ -166,7 +167,7 @@ def test_terms_locked_in_approval_and_after_and_not_editable_by_accounts_in_any_
     for who in (w["buyer"], w["head"]):
         r = client.put(f"{TERMS}/{w['po_id']}/terms", json={"fields": {"freight": "Changed"}}, headers=h(who))
         assert r.status_code == 409, r.text
-        assert r.json()["detail"].startswith(f"Terms of PO {_po(db, w).po_number} are locked - it is in approval.")
+        assert r.json()["detail"].startswith(f"Terms of {po_phrase(_po(db, w))} are locked - it is in approval.")
         assert "What the approvers approve is what goes to the vendor" in r.json()["detail"]
     approve_po(client, w, w["po_id"])
     r = client.put(f"{TERMS}/{w['po_id']}/terms", json={"fields": {"freight": "Changed"}}, headers=h(w["buyer"]))

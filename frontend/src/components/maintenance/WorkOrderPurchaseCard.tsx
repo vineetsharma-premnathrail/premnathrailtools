@@ -13,6 +13,7 @@ import DateField from '@/components/erp/DateField'
 import { SHEET, SheetSection, SheetIcon, Optional, sheetBtn, sheetInput, sheetLabel } from '@/components/shared/FormSheet'
 import { formatINR } from '@/components/maintenance/labels'
 import Select from '@/components/shared/Select'
+import { poLabel } from '@/components/p2p/PoNo'
 
 const PR_STATUS_HEX: Record<string, string> = { submitted: '#F59E0B', approved: '#2563EB', po_raised: '#9333EA', received: '#16A34A', closed: '#0f766e', rejected: '#DC2626', cancelled: '#78716c' }
 const PURPOSE_LABELS: Record<string, string> = { spares: 'Spares (out of stock)', external_service: 'Outside repair / service' }
@@ -111,7 +112,7 @@ export default function WorkOrderPurchaseCard({ woId, woStatus, onChanged }: { w
                   </td>
                   <td style={tdStyle}>
                     {pr.purchase_orders.length === 0 ? '—' : pr.purchase_orders.map((po) => (
-                      <div key={po.id}>{po.po_number} · {po.vendor_name || '—'} · {po.status.replace(/_/g, ' ')}{showCosts ? ` · ${formatINR(po.total_value)}${po.invoiced_amount > 0 ? ` (billed ${formatINR(po.invoiced_amount)})` : ''}` : ''}</div>
+                      <div key={po.id}>{poLabel(po.po_number, po.tally_po_number)} · {po.vendor_name || '—'} · {po.status.replace(/_/g, ' ')}{showCosts ? ` · ${formatINR(po.total_value)}${po.invoiced_amount > 0 ? ` (billed ${formatINR(po.invoiced_amount)})` : ''}` : ''}</div>
                     ))}
                   </td>
                 </tr>

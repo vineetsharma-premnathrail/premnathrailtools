@@ -6,6 +6,7 @@ store_item_id. Everything here is keyed by (vendor_id, store_item_id) — items
 are never matched by name or part code (2026-10-11 rule)."""
 from __future__ import annotations
 
+from app.modules.p2p.po_ref import po_phrase, tally_no
 from app.core.like import like_escape
 from datetime import date
 
@@ -66,7 +67,7 @@ def upsert_from_po(db: Session, po: P2PPurchaseOrder) -> int:
         if rec is None:
             rec = VendorCatalogItem(vendor_id=po.vendor_id, store_item_id=line.store_item_id, item_name=line.item_name,
                                     part_code=line.part_code, make=line.make, unit=line.unit, currency="INR", is_active=True,
-                                    remarks=f"Created from PO {po.po_number}")
+                                    remarks=f"Created from {po_phrase(po)}")
             db.add(rec)
         rec.unit_price = line.unit_price
         rec.last_po_id = po.id
@@ -138,7 +139,7 @@ def price_history(db: Session, store_item_id: int, vendor_id: int | None = None,
             continue
         pr = db.get(P2PRequest, po.p2p_request_id) if po.p2p_request_id else None
         out.append({
-            "po_id": po.id, "po_number": po.po_number, "po_date": po.po_date, "vendor_id": po.vendor_id,
+            "po_id": po.id, "po_number": po.po_number, "tally_po_number": tally_no(po), "po_date": po.po_date, "vendor_id": po.vendor_id,
             "vendor_name": po.vendor_name, "quantity": line.quantity, "unit": line.unit, "unit_price": line.unit_price,
             "tax_rate": line.tax_rate, "amendment_no": po.amendment_no or 0, "p2p_number": pr.p2p_number if pr else None,
         })
@@ -206,7 +207,7 @@ def item_overview(db: Session, store_item_id: int, user=None) -> dict:
         r = row(h["vendor_id"], h["vendor_name"])
         r["po_count"] += 1
         if r["last_po"] is None:
-            r["last_po"] = {k: h[k] for k in ("po_id", "po_number", "po_date", "unit_price", "quantity", "unit", "tax_rate")}
+            r["last_po"] = {k: h[k] for k in ("po_id", "po_number", "tally_po_number", "po_date", "unit_price", "quantity", "unit", "tax_rate")}
 
     quotes = (db.query(VendorQuotationItem, VendorQuotation, RFQ)
               .join(VendorQuotation, VendorQuotation.id == VendorQuotationItem.vendor_quotation_id)
@@ -276,7 +277,7 @@ def item_overview(db: Session, store_item_id: int, user=None) -> dict:
         "history": history,
         "summary": {
             "vendor_count": len(out),
-            "last_po": {k: last[k] for k in ("po_id", "po_number", "po_date", "vendor_name", "unit_price", "quantity", "unit")} if last else None,
+            "last_po": {k: last[k] for k in ("po_id", "po_number", "tally_po_number", "po_date", "vendor_name", "unit_price", "quantity", "unit")} if last else None,
             "lowest_po_price": min(po_prices) if po_prices else None,
             "highest_po_price": max(po_prices) if po_prices else None,
             "avg_po_price": round(sum(po_prices) / len(po_prices), 2) if po_prices else None,
@@ -284,3 +285,13 @@ def item_overview(db: Session, store_item_id: int, user=None) -> dict:
             "has_source_list": any(r["source"] for r in out),
         },
     }
+
+
+def tally_by_po_id(db: Session, po_ids) -> dict[int, str]:
+    """po id -> Tally PO number, for the ids that have one (one query). The catalog rows keep only the portal number of their
+    last PO; their responses add `last_tally_po_number` from this."""
+    ids = {i for i in po_ids if i}
+    if not ids:
+        return {}
+    return {pid: ref.strip() for pid, ref in db.query(P2PPurchaseOrder.id, P2PPurchaseOrder.external_ref)
+            .filter(P2PPurchaseOrder.id.in_(ids)).all() if (ref or "").strip()}

@@ -104,7 +104,7 @@ def _to_response(p: PaymentTransaction, db: Session, approval: dict | None = Non
         target = db.query(VendorInvoice if a.target_type == "vendor_invoice" else ARTransaction).filter_by(id=a.target_id).first()
         allocs.append(AllocationResponse.model_validate(a).model_copy(update={"target_number": target.invoice_number if target else None}))
     deds = voucher_deductions(db, p.id)
-    so_number = po_number = None
+    so_number = po_number = po_tally = None
     if p.sales_order_id:
         from app.modules.sales.models.order import SalesOrder
         so = db.get(SalesOrder, p.sales_order_id)
@@ -113,6 +113,7 @@ def _to_response(p: PaymentTransaction, db: Session, approval: dict | None = Non
         from app.modules.p2p.models.purchase_order import P2PPurchaseOrder
         po = db.get(P2PPurchaseOrder, p.purchase_order_id)
         po_number = po.po_number if po else None
+        po_tally = (po.external_ref or None) if po else None
     if approval is None:
         approval = access.approval_state(db, access.ET_PAYMENT, p.id)
     names = user_names(db, {p.created_by_id, p.approved_by_id})
@@ -127,6 +128,7 @@ def _to_response(p: PaymentTransaction, db: Session, approval: dict | None = Non
         "deductions": _deduction_responses(db, deds),
         "deduction_total": round(sum(d.amount for d in deds if d.status != "cancelled"), 2),
         "sales_order_number": so_number, "purchase_order_number": po_number,
+        "purchase_order_tally_number": po_tally,
         **approval,
     })
 

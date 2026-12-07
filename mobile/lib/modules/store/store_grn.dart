@@ -13,6 +13,7 @@ import 'store_common.dart';
 import 'store_inward.dart' show openBeforePoForm, BeforePoDetailScreen;
 import 'store_quick_add.dart';
 import 'store_widgets.dart';
+import '../../ui/po_no.dart';
 
 // GRN & Quality check (portal: store/grn, grn/new, grn/[id]) — the same
 // goods-receipts API as the P2P GRN pages.
@@ -180,7 +181,7 @@ class _GrnTabState extends State<GrnTab> {
                 rows: _upcoming,
                 onRowTap: canReceive ? (po) => _new(toInt(po['id'])) : null,
                 columns: [
-                  WebColumn('PO Number', cell: (po) => txt(po['po_number']), width: 130, link: true),
+                  WebColumn('PO Number', cell: (po) => poCell(po['po_number'], po['tally_po_number'], link: true), width: 130, link: true),
                   WebColumn('PR Number', cell: (po) => po['p2p_number'] ?? '', width: 130),
                   WebColumn('PO Date', cell: (po) => po['po_date'] == null ? '' : fmtDate(po['po_date']), width: 110),
                   WebColumn('Vendor', cell: (po) => txt(po['vendor_name']), flex: 1, minWidth: 170),
@@ -207,7 +208,7 @@ class _GrnTabState extends State<GrnTab> {
             else
             for (final po in _upcoming)
               RecordCard(
-                code: txt(po['po_number']),
+                code: txt(poLabel(po['po_number'], po['tally_po_number'])),
                 title: txt(po['vendor_name']),
                 subtitle: [
                   if (po['p2p_number'] != null) 'PR ${po['p2p_number']}',
@@ -235,7 +236,7 @@ class _GrnTabState extends State<GrnTab> {
                 columns: [
                   WebColumn('GRN No.', cell: (g) => txt(g['grn_number']), width: 140, link: true),
                   WebColumn('Vendor', cell: (g) => txt(g['vendor_name']), flex: 1, minWidth: 180),
-                  WebColumn('PO Number', cell: (g) => g['po_number'] ?? '', width: 140),
+                  WebColumn('PO Number', cell: (g) => poCell(g['po_number'], g['tally_po_number']), width: 140),
                   WebColumn('PO Date', cell: (g) => g['po_date'] == null ? '' : fmtDate(g['po_date']), width: 110),
                   WebColumn('Received Date', cell: (g) => g['received_date'] == null ? '' : fmtDate(g['received_date']), width: 130),
                   WebColumn('Status',
@@ -249,7 +250,7 @@ class _GrnTabState extends State<GrnTab> {
                 code: txt(g['grn_number']),
                 title: txt(g['vendor_name']),
                 subtitle: [
-                  if (g['po_number'] != null) 'PO ${g['po_number']}',
+                  if (g['po_number'] != null) 'PO ${poLabel(g['po_number'], g['tally_po_number'])}',
                   if (g['po_date'] != null) fmtDate(g['po_date']),
                 ].join(' · '),
                 trailing: pill(_grnLabel[g['status']] ?? humanize(g['status']), _grnColor[g['status']] ?? cGrey),
@@ -569,7 +570,7 @@ Future<Json?> openGrnForm(BuildContext context, {int? poId}) async {
             for (final p in pos)
               if (toInt(p['id']) != null)
                 Option(toInt(p['id'])!,
-                    '${txt(p['po_number'])} — ${p['vendor_name'] ?? 'No vendor'}${p['p2p_number'] != null ? ' (${p['p2p_number']})' : ''}'),
+                    '${txt(poLabel(p['po_number'], p['tally_po_number']))} — ${p['vendor_name'] ?? 'No vendor'}${p['p2p_number'] != null ? ' (${p['p2p_number']})' : ''}'),
           ],
           onChanged: (o) => setS(() {
             po = o?.value;
@@ -1158,7 +1159,7 @@ class _GrnDetailScreenState extends State<GrnDetailScreen> {
           SummaryCard(
             title: txt(g['grn_number']),
             text:
-                'Goods received${g['vendor_name'] != null ? ' from ${g['vendor_name']}' : ''} against ${g['po_number'] ?? 'the purchase order'}${g['store_location_name'] != null ? ' into ${g['store_location_name']}' : ''}.',
+                'Goods received${g['vendor_name'] != null ? ' from ${g['vendor_name']}' : ''} against ${g['po_number'] != null ? poLabel(g['po_number'], g['tally_po_number']) : 'the purchase order'}${g['store_location_name'] != null ? ' into ${g['store_location_name']}' : ''}.',
             badges: [pill(_grnLabel[g['status']] ?? humanize(g['status']), _grnColor[g['status']] ?? cGrey)],
             meta: [
               'Received ${fmtDate(g['received_date'])}',
@@ -1170,7 +1171,7 @@ class _GrnDetailScreenState extends State<GrnDetailScreen> {
           ),
           DetailSection('Order', children: [
             FieldRow('PO Number',
-                g['po_number'] == null ? null : RecLink(txt(g['po_number']), recPath('/dashboard/p2p/purchase-orders', g['purchase_order_id']))),
+                g['po_number'] == null ? null : RecLink(txt(poLabel(g['po_number'], g['tally_po_number'])), recPath('/dashboard/p2p/purchase-orders', g['purchase_order_id']))),
             FieldRow('PR Number',
                 g['p2p_number'] == null ? null : RecLink(txt(g['p2p_number']), recPath('/dashboard/p2p', g['p2p_request_id']))),
             FieldRow('Vendor', g['vendor_name']),

@@ -12,6 +12,7 @@ import 'rnd_common.dart';
 import 'rnd_project_form.dart';
 import 'rnd_task_board.dart';
 import 'rnd_timeline.dart';
+import '../../ui/po_no.dart';
 
 /// R&D › Prototype / Research (portal: app/dashboard/rnd/projects).
 
@@ -561,8 +562,10 @@ class _BudgetCard extends StatelessWidget {
               const Caps('Open purchase orders'),
               for (final c in commitments)
                 KeyRow(
-                  str(c, 'po_number') ?? '',
-                  '${fmtDate(c['po_date'])} · ${c['vendor_name'] ?? '—'} · PO ${fmtMoney(c['po_value'])} · committed ${fmtMoney(c['open_value'])}',
+                  poLabel(str(c, 'po_number'), str(c, 'tally_po_number')),
+                  [fmtDate(c['po_date']), str(c, 'vendor_name'), 'PO ${fmtMoney(c['po_value'])}', 'committed ${fmtMoney(c['open_value'])}']
+                      .whereType<String>()
+                      .join(' · '),
                 ),
             ],
             if (boolOf(data['ledger_hidden']) && numOf(data['line_count']) > 0)

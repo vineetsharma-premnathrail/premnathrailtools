@@ -183,6 +183,8 @@ class RFQHandoffOut(BaseModel):
     sent_at: datetime | None = None
     sent_by_name: str | None = None
     po_numbers: list[str] = Field(default_factory=list)
+    # Same order as po_numbers: each PO's Tally PO number (null before Accounts uploaded it).
+    tally_po_numbers: list[str | None] = Field(default_factory=list)
     delivery_days: int | None = None
     mail_status: str | None = None
     mail_error: str | None = None

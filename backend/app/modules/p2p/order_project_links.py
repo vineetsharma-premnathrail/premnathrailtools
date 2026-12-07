@@ -44,6 +44,7 @@ from fastapi import HTTPException
 from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
+from app.modules.p2p.po_ref import po_label
 from app.modules.p2p.models.goods_receipt import P2PGoodsReceipt, P2PGoodsReceiptItem
 from app.modules.p2p.models.p2p_request import P2PRequest
 from app.modules.p2p.models.p2p_request_item import P2PRequestItem
@@ -232,7 +233,7 @@ def _cells(db: Session, ids: list, project_id: int | None) -> dict:
         due = li.delivery_date or po.expected_delivery
         if due is not None:
             if due < today:
-                s["overdue"].append((due, po.po_number))
+                s["overdue"].append((due, po_label(po)))
             if s["next"] is None or due < s["next"]:
                 s["next"] = due
 

@@ -14,6 +14,7 @@ import PrePoAttachments from '@/components/store/PrePoAttachments'
 import ReasonSheet from '@/components/shared/ReasonSheet'
 import { FormSheet, SheetSection, SHEET, sheetBtn, sheetLabel } from '@/components/shared/FormSheet'
 import { safePath } from '@/components/store/RecLink'
+import PoNo from '@/components/p2p/PoNo'
 import { useCan } from '@/lib/permissions'
 
 const th: React.CSSProperties = { textAlign: 'left', padding: '8px 10px', fontSize: 11, fontWeight: 600, textTransform: 'uppercase', color: SHEET.MUTED, background: SHEET.SOFT, whiteSpace: 'nowrap' }
@@ -76,7 +77,7 @@ export default function BeforePOReceiptDetail({ receipt, canCancel, onClose, onC
               <Fact label="PO no. (not in portal)">{receipt.manual_po_number ? `${receipt.manual_po_number}${receipt.manual_po_date ? ` dt. ${formatDate(receipt.manual_po_date)}` : ''}` : null}</Fact>
               <Fact label="Recorded by">{receipt.created_by_name}</Fact>
               <Fact label="Purchase request">{prLink ? <Link href={prLink} style={{ color: '#2563eb' }}>{receipt.p2p_number}</Link> : receipt.p2p_number}</Fact>
-              <Fact label="Purchase order">{receipt.po_number ? <>{poLink ? <Link href={poLink} style={{ color: '#2563eb' }}>{receipt.po_number}</Link> : receipt.po_number}{receipt.po_status ? ` · ${receipt.po_status.replace(/_/g, ' ')}` : ''}</> : null}</Fact>
+              <Fact label="Purchase order">{receipt.po_number ? <>{poLink ? <Link href={poLink} style={{ color: '#2563eb' }}><PoNo po={receipt.po_number} tally={receipt.tally_po_number} /></Link> : <PoNo po={receipt.po_number} tally={receipt.tally_po_number} />}{receipt.po_status ? ` · ${receipt.po_status.replace(/_/g, ' ')}` : ''}</> : null}</Fact>
             </div>
             {receipt.remarks && <p style={{ fontSize: 13, color: SHEET.BODY, margin: '6px 0 0' }}>{receipt.remarks}</p>}
           </SheetSection>

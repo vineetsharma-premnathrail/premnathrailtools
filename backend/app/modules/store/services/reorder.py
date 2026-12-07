@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session, aliased
 
+from app.modules.p2p.po_ref import label_from
 from app.modules.store.models.item import StoreItem
 from app.modules.store.models.stock_balance import StoreStockBalance
 
@@ -86,17 +87,17 @@ def on_order(db: Session, item_ids: set[int]) -> tuple[dict[int, float], dict[in
                 .join(P2PGoodsReceipt, P2PGoodsReceipt.id == P2PGoodsReceiptItem.goods_receipt_id)
                 .where(P2PGoodsReceipt.status != "reversed").group_by(P2PGoodsReceiptItem.po_item_id).subquery())
     po_open = _positive(P2PPurchaseOrderItem.quantity - func.coalesce(received.c.got, 0))
-    for item_id, po_no, open_qty in (
-            db.query(P2PPurchaseOrderItem.store_item_id, P2PPurchaseOrder.po_number, func.sum(po_open))
+    for item_id, po_no, tally_no, open_qty in (
+            db.query(P2PPurchaseOrderItem.store_item_id, P2PPurchaseOrder.po_number, P2PPurchaseOrder.external_ref, func.sum(po_open))
             .join(P2PPurchaseOrder, P2PPurchaseOrder.id == P2PPurchaseOrderItem.purchase_order_id)
             .outerjoin(P2PRequest, P2PRequest.id == P2PPurchaseOrder.p2p_request_id)
             .outerjoin(received, received.c.po_item_id == P2PPurchaseOrderItem.id)
             .filter(P2PPurchaseOrderItem.store_item_id.in_(item_ids), P2PPurchaseOrder.status.in_(("draft",) + OPEN_PO_STATUSES),
                     P2PRequest.status.is_(None) | P2PRequest.status.notin_(CLOSED_PR_STATUSES))
-            .group_by(P2PPurchaseOrderItem.store_item_id, P2PPurchaseOrder.po_number)
+            .group_by(P2PPurchaseOrderItem.store_item_id, P2PPurchaseOrder.po_number, P2PPurchaseOrder.external_ref)
             .having(func.sum(po_open) > 1e-9).order_by(P2PPurchaseOrder.po_number).all()):
         qty[item_id] = qty.get(item_id, 0) + float(open_qty)
-        docs.setdefault(item_id, []).append(po_no)
+        docs.setdefault(item_id, []).append(label_from(po_no, tally_no))
     return qty, docs
 
 

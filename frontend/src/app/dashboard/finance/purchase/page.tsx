@@ -32,6 +32,7 @@ import { useDocCurrency } from '@/components/finance/DocCurrencyFields'
 import FinanceAttachments, { ProofPicker, PickedProof, uploadPickedProof, useProofCounts, ProofClip, useProofRules } from '@/components/finance/FinanceAttachments'
 import Select from '@/components/shared/Select'
 import FilterMenu from '@/components/shared/FilterMenu'
+import PoNo, { poLabel } from '@/components/p2p/PoNo'
 
 type Errors = string | string[]
 
@@ -311,7 +312,7 @@ function InvoicesTab(ctx: Ctx) {
                   </td>
                   <td style={{ ...tdStyle, whiteSpace: 'nowrap' }}>{dmy(inv.invoice_date)}</td>
                   <td style={{ ...tdStyle, whiteSpace: 'nowrap' }}>{dmy(inv.due_date)}</td>
-                  <td style={tdStyle}><RecLink href={vendorHref(inv)}>{inv.vendor_name || '—'}</RecLink>{inv.po_number && <div style={{ fontSize: 11, color: TEXT.muted }}>PO <RecLink href={poHref(inv)}>{inv.po_number}</RecLink></div>}</td>
+                  <td style={tdStyle}><RecLink href={vendorHref(inv)}>{inv.vendor_name || '—'}</RecLink>{inv.po_number && <div style={{ fontSize: 11, color: TEXT.muted }}>PO <RecLink href={poHref(inv)}><PoNo po={inv.po_number} tally={inv.tally_po_number} /></RecLink></div>}</td>
                   <td style={tdStyle}>{TYPE_LABELS[inv.invoice_type] || inv.invoice_type}</td>
                   <td style={numTd}>{inr(inv.invoice_amount)}</td>
                   <td style={numTd}>
@@ -486,7 +487,7 @@ function PurchaseInvoiceForm({ setup, ledgers, rates, vendors, pos, onSaved, onC
   const poOptions = pos
     // Goods must be received before a bill is booked, so fully received POs are the normal case.
     .filter((p) => ['issued', 'acknowledged', 'partially_fulfilled', 'fulfilled'].includes(p.status))
-    .map((p) => ({ value: String(p.id), label: `${p.po_number}${p.vendor_name ? ` — ${p.vendor_name}` : ''}` }))
+    .map((p) => ({ value: String(p.id), label: `${poLabel(p.po_number, p.tally_po_number)}${p.vendor_name ? ` — ${p.vendor_name}` : ''}` }))
   const vendorOptions = vendors.filter((v) => v.status !== 'blocked').map((v) => ({ value: String(v.id), label: `${v.name} (${v.code})${v.gstin ? ` · ${v.gstin}` : ''}` }))
   const stateEntries = Object.entries(codes).sort((a, b) => a[0].localeCompare(b[0]))
   const defaultDue = vendor && invoiceDate ? (() => {

@@ -12,6 +12,7 @@ import 'p2p_common.dart';
 import 'pr_actions.dart';
 import 'pr_detail.dart';
 import 'rfq.dart';
+import '../../ui/po_no.dart';
 
 // My Lines — the buyer's worklist (portal app/dashboard/p2p/my-lines/page.tsx):
 // one row per requisition + item category + buyer; a row opens to its lines.
@@ -309,7 +310,7 @@ class _MyLinesTabState extends State<MyLinesTab> {
                       'PO',
                       Wrap(spacing: 6, children: [
                         for (final p in pos)
-                          linkBtn('${p['po_number']}',
+                          linkBtn(poLabel(p['po_number'], p['tally_po_number']),
                               () => openScreen(context, PrDetailScreen(prId: jInt(r, 'p2p_request_id')!, contextKey: 'po-approval', poId: jInt(p, 'id')))),
                       ])),
                 ]),
@@ -359,7 +360,7 @@ class _MyLinesTabState extends State<MyLinesTab> {
           MiniField('Received', fmtQty(l['accepted_qty'])),
           MiniField('Awaiting delivery', fmtQty(l['pending_receipt'])),
           if (jList(l, 'rfqs').isNotEmpty || jList(l, 'pos').isNotEmpty)
-            MiniField('RFQ / PO', '${jList(l, 'rfqs').map((q) => q['rfq_number']).join(', ')} ${jList(l, 'pos').map((p) => p['po_number']).join(', ')}'.trim()),
+            MiniField('RFQ / PO', '${jList(l, 'rfqs').map((q) => q['rfq_number']).join(', ')} ${jList(l, 'pos').map((p) => poLabel(p['po_number'], p['tally_po_number'])).join(', ')}'.trim()),
         ]),
         if (canMove || canClose)
           Wrap(spacing: 8, children: [

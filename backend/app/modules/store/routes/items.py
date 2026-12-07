@@ -459,7 +459,7 @@ async def item_vendor_suggestions(
         if key not in rows:
             rows[key] = {"vendor_id": vendor_id, "vendor_name": vendor_name, "preferred": False,
                          "catalog_price": None, "catalog_unit": None, "catalog_lead_time_days": None,
-                         "last_po_rate": None, "last_po_unit": None, "last_po_date": None, "last_po_number": None,
+                         "last_po_rate": None, "last_po_unit": None, "last_po_date": None, "last_po_number": None, "last_tally_po_number": None,
                          "po_count": 0, "total_qty": 0.0}
         return rows[key]
 
@@ -495,7 +495,8 @@ async def item_vendor_suggestions(
             continue
         r = row(po.vendor_id, po.vendor_name)
         if r["last_po_date"] is None:  # newest first
-            r.update(last_po_rate=line.unit_price, last_po_unit=line.unit, last_po_date=po.po_date, last_po_number=po.po_number)
+            r.update(last_po_rate=line.unit_price, last_po_unit=line.unit, last_po_date=po.po_date, last_po_number=po.po_number,
+                     last_tally_po_number=po.external_ref or None)
         r["po_count"] += 1
         r["total_qty"] += float(line.quantity or 0)
 

@@ -27,6 +27,7 @@ import { secondaryBtnStyle, RowCount } from '@/components/shared/ui'
 import { formatDate } from '@/lib/format'
 import { FormPage, SheetColumns, SheetSection, SheetIcon, Req, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint, FileDropZone } from '@/components/shared/FormSheet'
 import P2PNav from '@/components/p2p/P2PNav'
+import PoNo, { poDisplay, poLabel } from '@/components/p2p/PoNo'
 import DateField from '@/components/erp/DateField'
 import ManagedDocumentPanel from '@/components/shared/ManagedDocumentPanel'
 import FileViewDownload from '@/components/shared/FileViewDownload'
@@ -220,7 +221,7 @@ export default function CreatePurchaseOrderPage() {
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = `PO-${po.po_number}`.replace(/[^A-Za-z0-9._-]+/g, '-') + '.docx'
+    a.download = `PO-${poDisplay(po.po_number, po.tally_po_number)}`.replace(/[^A-Za-z0-9._-]+/g, '-') + '.docx'
     a.click()
     URL.revokeObjectURL(url)
   }, 'Could not download the PO — make sure the draft saves, then try again.')
@@ -252,7 +253,7 @@ export default function CreatePurchaseOrderPage() {
   const poValue = po ? (editable ? (unpriced.length ? '—' : rupees(total)) : rupees(po.total_value)) : '—'
 
   return (
-    <FormPage nav={<P2PNav />} icon="cart" title={po ? `Purchase Order ${po.po_number}` : 'Purchase Order'}
+    <FormPage nav={<P2PNav />} icon="cart" title={po ? `Purchase Order ${poLabel(po.po_number, po.tally_po_number)}` : 'Purchase Order'}
       subtitle={[pr?.p2p_number, receipt ? `From store — Before-PO receipt ${receipt.receipt_number}` : rfq?.rfq_number, pr?.project_label ? `Project: ${pr.project_label}` : null].filter(Boolean).join(' · ') || 'Purchase order for a requisition whose RFQ is done'}
       onBack={() => router.push('/dashboard/p2p/purchase-orders')} backTour="po-new-back"
       footer={<>
@@ -302,7 +303,7 @@ export default function CreatePurchaseOrderPage() {
               {allPos.map((p) => (
                 <button key={p.id} type="button" onClick={() => { setPoRef((p as unknown as { id_ref: string }).id_ref); setLoading(true) }}
                   style={{ ...secondaryBtnStyle, ...(p.id === po?.id ? { borderColor: SHEET.BLUE, color: SHEET.BLUE } : {}) }}>
-                  {p.po_number} · {p.vendor_name || '—'} · {poStatusLabel(p.status)}
+                  {poLabel(p.po_number, p.tally_po_number)} · {p.vendor_name || '—'} · {poStatusLabel(p.status)}
                 </button>
               ))}
             </div>
@@ -320,7 +321,7 @@ export default function CreatePurchaseOrderPage() {
                   {po && (
                     <div style={{ flex: '0 1 160px' }}>
                       <span style={label}>PO number</span>
-                      <div style={{ fontSize: 14, padding: '8px 0', color: SHEET.INK }}>{po.po_number}</div>
+                      <div style={{ fontSize: 14, padding: '8px 0', color: SHEET.INK }}><PoNo po={po.po_number} tally={po.tally_po_number} /></div>
                     </div>
                   )}
                 </div>
@@ -492,7 +493,7 @@ export default function CreatePurchaseOrderPage() {
               <SheetSection icon="doc" title="3. PO document">
                 <span style={label}>Purchase Order document (Word, on the company letterhead)</span>
                 <ManagedDocumentPanel entityType="p2p_purchase_order" entityId={po.id} revision={po.revision ?? 0} canModify={editable && canFeature('p2p', 'purchase_orders', 'po_document', 'create')}
-                  recordLabel="purchase order" downloadName={`PO-${po.po_number}`.replace(/[^A-Za-z0-9._-]+/g, '-')}
+                  recordLabel="purchase order" downloadName={`PO-${poDisplay(po.po_number, po.tally_po_number)}`.replace(/[^A-Za-z0-9._-]+/g, '-')}
                   beforeEdit={async () => { if (rfq) await saveDraft() }} />
               </SheetSection>
             </div>
@@ -550,7 +551,7 @@ export default function CreatePurchaseOrderPage() {
         </div>
       )}
 
-      <DiscardPoDraftDialog target={discarding && rfq && po ? { rfqId: rfq.id, poId: po.id, poNumber: po.po_number, vendorName: po.vendor_name } : null}
+      <DiscardPoDraftDialog target={discarding && rfq && po ? { rfqId: rfq.id, poId: po.id, poNumber: poLabel(po.po_number, po.tally_po_number), vendorName: po.vendor_name } : null}
         onClose={() => setDiscarding(false)}
         onDone={(poNumber) => { setDiscarding(false); setNotice(`Draft PO ${poNumber} discarded. Its quantity is open to order again and its Tally number can be used again.`); load() }} />
       <ConfirmDialog open={confirmSend} danger={false} confirmLabel="Send for approval" title="Send this PO for approval?"

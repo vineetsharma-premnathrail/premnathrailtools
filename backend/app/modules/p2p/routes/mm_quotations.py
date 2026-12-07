@@ -15,6 +15,7 @@ from datetime import date, datetime, timedelta, timezone
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy.orm import Session, selectinload
 
+from app.modules.p2p.po_ref import label_from, po_phrase, tally_no
 from app.core.permissions import GRANT_HINT, ensure_feature_action
 from app.modules.p2p.pricing import mask_for, sees_prices
 from app.db.session import get_db
@@ -72,11 +73,11 @@ def _release_quote_lines(db: Session, vq: VendorQuotation, rows: list[VendorQuot
     ids = [r.id for r in rows if r.id]
     if not ids:
         return
-    live = (db.query(P2PPurchaseOrder.po_number).join(P2PPurchaseOrderItem, P2PPurchaseOrderItem.purchase_order_id == P2PPurchaseOrder.id)
+    live = (db.query(P2PPurchaseOrder.po_number, P2PPurchaseOrder.external_ref).join(P2PPurchaseOrderItem, P2PPurchaseOrderItem.purchase_order_id == P2PPurchaseOrder.id)
             .filter(P2PPurchaseOrderItem.vendor_quotation_item_id.in_(ids), P2PPurchaseOrder.status != "cancelled").first())
     if live is not None:
         raise HTTPException(status_code=409, detail=(
-            f"{vq.vendor_name}'s quote is already on PO {live[0]} - cancel or discard that PO before taking its line off the quote."))
+            f"{vq.vendor_name}'s quote is already on PO {label_from(live[0], live[1])} - cancel or discard that PO before taking its line off the quote."))
     dead = (db.query(P2PPurchaseOrderItem).join(P2PPurchaseOrder, P2PPurchaseOrder.id == P2PPurchaseOrderItem.purchase_order_id)
             .filter(P2PPurchaseOrderItem.vendor_quotation_item_id.in_(ids), P2PPurchaseOrder.status == "cancelled").all())
     for line in dead:
@@ -257,10 +258,10 @@ def export_comparison(rfq_id: int, db: Session = Depends(get_db), user: User = D
 
 
 def _po_numbers_for_quote_line(db: Session, qi_id: int) -> str:
-    rows = (db.query(P2PPurchaseOrder.po_number).join(P2PPurchaseOrderItem, P2PPurchaseOrderItem.purchase_order_id == P2PPurchaseOrder.id)
+    rows = (db.query(P2PPurchaseOrder.po_number, P2PPurchaseOrder.external_ref).join(P2PPurchaseOrderItem, P2PPurchaseOrderItem.purchase_order_id == P2PPurchaseOrder.id)
             .filter(P2PPurchaseOrderItem.vendor_quotation_item_id == qi_id, P2PPurchaseOrder.status != "cancelled")
             .order_by(P2PPurchaseOrder.id).all())
-    return ", ".join(sorted({n for (n,) in rows})) or "a PO"
+    return ", ".join(sorted({label_from(n, t) for (n, t) in rows})) or "a PO"
 
 
 @router.post("/{rfq_id}/awards")
@@ -435,7 +436,7 @@ def split_proposal(rfq_id: int, db: Session = Depends(get_db), user: User = Depe
     unawarded = [{"pr_item_id": pid, "item_code": lines[pid].item_code, "item_name": lines[pid].item_name, "unit": lines[pid].unit,
                   "quantity": round(qty - awarded.get(pid, 0.0), 6)} for pid, qty in left.items()
                  if pid in active and qty - awarded.get(pid, 0.0) > _EPS]
-    pos = [{"id": p.id, "po_number": p.po_number, "vendor_name": p.vendor_name, "status": p.status, "total_value": p.total_value}
+    pos = [{"id": p.id, "po_number": p.po_number, "tally_po_number": tally_no(p), "vendor_name": p.vendor_name, "status": p.status, "total_value": p.total_value}
            for p in po_split.live_pos(db, pr.id) if p.rfq_id in (None, rfq.id)]
     return mask_for(user, "purchase_orders", {"rfq_id": rfq.id, "p2p_request_id": pr.id, "p2p_number": pr.p2p_number, "groups": list(groups.values()),
                                               "unawarded": unawarded, "existing_pos": pos})
@@ -474,7 +475,7 @@ def update_po_draft_details(rfq_id: int, po_id: int, payload: PODraftDetailsPayl
         raise HTTPException(status_code=404, detail="Draft PO not found — refresh the page.")
     ensure_po_worker(db, rfq, po, user, "edit the PO draft of")
     if po.status != "draft":
-        raise HTTPException(status_code=409, detail=f"PO {po.po_number} has been sent for approval — change it with an amendment instead.")
+        raise HTTPException(status_code=409, detail=f"{po_phrase(po)} has been sent for approval — change it with an amendment instead.")
     if "plant_branch_id" in payload.model_fields_set:
         if payload.plant_branch_id and db.get(Branch, payload.plant_branch_id) is None:
             raise HTTPException(status_code=422, detail="That plant doesn't exist — pick the receiving plant again.")
@@ -486,7 +487,7 @@ def update_po_draft_details(rfq_id: int, po_id: int, payload: PODraftDetailsPayl
     for ln in payload.lines:
         line = items.get(ln.id)
         if line is None:
-            raise HTTPException(status_code=422, detail=f"Line #{ln.id} isn't on PO {po.po_number} — reload the page.")
+            raise HTTPException(status_code=422, detail=f"Line #{ln.id} isn't on {po_phrase(po)} — reload the page.")
         if "delivery_date" in ln.model_fields_set:
             line.delivery_date = ln.delivery_date
         if "ship_to_location_id" in ln.model_fields_set:

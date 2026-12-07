@@ -13,13 +13,14 @@ import { inputStyle, RowCount, secondaryBtnStyle, segmentBtnStyle, Pill, pillSty
 import FilterMenu from '@/components/shared/FilterMenu'
 import { PO_CARD, PO_TD, PO_TH, clip, clip2 } from '@/components/p2p/POTrackingShared'
 import RecordLink, { RECORD_BASE } from '@/components/p2p/RecordLink'
+import PoNo, { poLabel } from '@/components/p2p/PoNo'
 import MessageDialog from '@/components/erp/MessageDialog'
 import { formatDate } from '@/lib/format'
 import { extractErrorMessages } from '@/lib/validation'
 import { FormSheet, SHEET, sheetBtn } from '@/components/shared/FormSheet'
 
 type Row = {
-  po_id: number; po_number: string; po_date: string; po_status: string; p2p_number?: string | null; vendor_name?: string | null
+  po_id: number; po_number: string; tally_po_number?: string | null; po_date: string; po_status: string; p2p_number?: string | null; vendor_name?: string | null
   po_item_id: number; item_code?: string | null; item_name: string; unit?: string | null; unit_price: number; ordered_qty: number
   received_qty: number; rejected_qty: number; returned_qty: number; delivered_qty: number; invoiced_qty: number; to_invoice_qty: number
   open_qty: number; open_value: number; expected_delivery?: string | null; days_overdue: number
@@ -47,7 +48,7 @@ function POHistoryDialog({ poId, onClose }: { poId: number; onClose: () => void 
     poReportsApi.history(poId).then(setData).catch((err) => setError(extractErrorMessages(err, 'Could not load the PO history.')))
   }, [poId])
   return (
-    <FormSheet icon="history" title={`PO History${data ? ` — ${data.po_number}` : ''}`}
+    <FormSheet icon="history" title={`PO History${data ? ` — ${poLabel(data.po_number, data.tally_po_number)}` : ''}`}
       subtitle={data ? `${data.vendor_name || 'No vendor'} · PO date ${formatDate(data.po_date)}${data.expected_delivery ? ` · due ${formatDate(data.expected_delivery)}` : ''}` : 'Receipts, returns, service entries and invoices per line'}
       onClose={onClose} busy={false}
       footer={<button type="button" onClick={onClose} style={sheetBtn('secondary', SHEET.INK)}>Close</button>}>
@@ -206,7 +207,7 @@ export default function POOpenItems({ lead }: { lead?: React.ReactNode }) {
               {!loading && rows.length === 0 && <tr><td colSpan={14} style={{ ...td, textAlign: 'center', padding: 24 }}>No open PO lines match — clear the vendor / PO filters, or tick &quot;Include fully delivered lines&quot;.</td></tr>}
               {!loading && rows.map((r) => (
                 <tr key={r.po_item_id} onClick={() => { if (seeHistory) setHistoryFor(r.po_id) }} style={{ cursor: seeHistory ? 'pointer' : 'default' }}>
-                  <td style={{ ...td, fontWeight: 600, color: TEXT.body }}><RecordLink base={RECORD_BASE.po} row={r} idKey="po_id" title={`Open ${r.po_number}`}>{r.po_number}</RecordLink></td>
+                  <td style={{ ...td, fontWeight: 600, color: TEXT.body }}><RecordLink base={RECORD_BASE.po} row={r} idKey="po_id" title={`Open ${poLabel(r.po_number, r.tally_po_number)}`}><PoNo po={r.po_number} tally={r.tally_po_number} stacked /></RecordLink></td>
                   <td style={td}>{formatDate(r.po_date)}</td>
                   <td style={td} title={r.vendor_name || undefined}><RecordLink base={RECORD_BASE.vendor} row={r} idKey="vendor_id" allowed={canOpenVendor} title="Open the vendor" style={{ fontWeight: 500 }}>{clip(r.vendor_name)}</RecordLink></td>
                   <td data-fit-clamp style={{ ...td, whiteSpace: 'normal' }}>

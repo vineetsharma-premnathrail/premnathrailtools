@@ -20,6 +20,7 @@ import { StoreItem } from '@/types'
 import { extractErrorMessages } from '@/lib/validation'
 import { recordPath } from '@/lib/recordRef'
 import { formatDate } from '@/lib/format'
+import { poLabel } from '@/components/p2p/PoNo'
 import { useEscapeKey } from '@/hooks/useEscapeKey'
 import { FormSheet, SheetColumns, SheetSection, SheetIcon, Req, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
 
@@ -178,7 +179,7 @@ function AmendDialog({ ctx, onClose, onDone }: { ctx: AmendmentContext; onClose:
   }
 
   return (
-    <FormSheet icon="edit" title={`Amend PO ${ctx.po_number} — Amendment ${ctx.amendment_no + 1}`}
+    <FormSheet icon="edit" title={`Amend PO ${poLabel(ctx.po_number, ctx.tally_po_number)} — Amendment ${ctx.amendment_no + 1}`}
       subtitle={`Nothing changes on the PO until the amendment is approved (PO approvers, then any one Director). The revised Word PO is then reissued as "Amendment ${ctx.amendment_no + 1}".`}
       onClose={close} busy={busy}
       footer={<>
@@ -248,7 +249,7 @@ function AmendDialog({ ctx, onClose, onDone }: { ctx: AmendmentContext; onClose:
         }
       />
       <ConfirmDialog open={confirm} title="Send this amendment for approval?"
-        message={`PO ${ctx.po_number} value ${rupees(ctx.total_value)} → ${rupees(newTotal)}. The PO approvers, then any one Director, approve it; only then is the PO changed.`}
+        message={`PO ${poLabel(ctx.po_number, ctx.tally_po_number)} value ${rupees(ctx.total_value)} → ${rupees(newTotal)}. The PO approvers, then any one Director, approve it; only then is the PO changed.`}
         onConfirm={submit} onCancel={() => setConfirm(false)} />
     </FormSheet>
   )

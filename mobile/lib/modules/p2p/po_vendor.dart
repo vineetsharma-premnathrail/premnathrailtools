@@ -8,6 +8,7 @@ import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/widgets.dart';
 import 'p2p_common.dart';
+import '../../ui/po_no.dart';
 
 // The uploaded Tally PO's vendor side (portal PoVendorActions, PoTermsDialog,
 // SendToVendorDialog, ChangeDeliveryDialog, PoApprovalSection).
@@ -228,7 +229,7 @@ class _PoTermsScreenState extends State<PoTermsScreen> {
           setState(() => _notice = 'Saved. The PDF can be opened once Accounts upload the Tally PO.');
         } else {
           setState(() => _notice = 'Saved.');
-          await openPoWithTerms(context, widget.poId, jStr(s, 'po_number') ?? 'PO');
+          await openPoWithTerms(context, widget.poId, (jStr(s, 'po_number') == null ? 'PO' : poLabel(s['po_number'], s['tally_po_number'])));
         }
       } else {
         setState(() => _notice = 'Saved.');
@@ -300,7 +301,7 @@ class _PoTermsScreenState extends State<PoTermsScreen> {
     final busy = _busy.isNotEmpty;
     final buttons = <Widget>[
       if (!canEdit && jBool(s, 'has_document'))
-        secondaryBtn('Open PDF', busy ? null : () => openPoWithTerms(context, widget.poId, jStr(s, 'po_number') ?? 'PO')),
+        secondaryBtn('Open PDF', busy ? null : () => openPoWithTerms(context, widget.poId, (jStr(s, 'po_number') == null ? 'PO' : poLabel(s['po_number'], s['tally_po_number'])))),
       if (canEdit) secondaryBtn(_busy == 'save' ? 'Saving…' : canSubmit ? 'Save (not sent yet)' : 'Save', busy ? null : () => _save()),
       if (canEdit && !canSubmit) primaryBtn(_busy == 'pdf' ? 'Preparing PDF…' : 'Save & open PDF', busy ? null : () => _save(thenPdf: true)),
       if (canSubmit) primaryBtn(_busy == 'submit' ? 'Sending…' : 'Save & send for approval', busy ? null : _submit),
@@ -313,7 +314,7 @@ class _PoTermsScreenState extends State<PoTermsScreen> {
       body: ListView(padding: const EdgeInsets.only(top: 12, bottom: 24), children: [
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
-          child: Hint('${s['po_number']}${jStr(s, 'vendor_name') != null ? ' · ${s['vendor_name']}' : ''}'),
+          child: Hint('${poLabel(s['po_number'], s['tally_po_number'])}${jStr(s, 'vendor_name') != null ? ' · ${s['vendor_name']}' : ''}'),
         ),
         Padding(
           padding: EdgeInsets.zero,

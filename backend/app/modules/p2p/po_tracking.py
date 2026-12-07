@@ -29,6 +29,7 @@ Only `with_vendor` and `partly_received` are still awaited from the vendor —
 only those can be overdue, count in open value, or get a reminder."""
 from __future__ import annotations
 
+from app.modules.p2p.po_ref import tally_no
 from app.core.like import like_escape
 import re
 from dataclasses import dataclass
@@ -382,7 +383,7 @@ def _awaiting_rows(db: Session, pr_scope, *, vendor_id: int | None, buyer_id: in
         buyer = r.buyer_id or p.assigned_buyer_id
         sent = h.sent_at.replace(tzinfo=None) if h.sent_at.tzinfo else h.sent_at
         out.append({
-            "kind": "awaiting_po", "po_id": None, "po_id_ref": None, "po_number": None, "po_date": h.sent_at.date(), "po_status": None,
+            "kind": "awaiting_po", "po_id": None, "po_id_ref": None, "po_number": None, "tally_po_number": None, "po_date": h.sent_at.date(), "po_status": None,
             "stage": "awaiting_po", "stage_label": STAGES["awaiting_po"], "amendment_no": 0,
             "handoff_id": h.id, "handoff_id_ref": encode_ref(h.id), "rfq_number": r.rfq_number,
             "reopen_pending": h.reopen_request_id in pending, "sent_to_store": False,
@@ -425,7 +426,8 @@ def tracking(db: Session, query, *, stage: str | None = None, search: str | None
     if term:
         like = f"%{like_escape(term)}%"
         q = q.filter(or_(
-            P2PPurchaseOrder.po_number.ilike(like, escape="\\"), P2PPurchaseOrder.vendor_name.ilike(like, escape="\\"),
+            P2PPurchaseOrder.po_number.ilike(like, escape="\\"), P2PPurchaseOrder.external_ref.ilike(like, escape="\\"),
+            P2PPurchaseOrder.vendor_name.ilike(like, escape="\\"),
             P2PRequest.p2p_number.ilike(like, escape="\\"), P2PRequest.project_label.ilike(like, escape="\\"),
             P2PPurchaseOrder.items.any(or_(P2PPurchaseOrderItem.item_name.ilike(like, escape="\\"), P2PPurchaseOrderItem.part_code.ilike(like, escape="\\"),
                                            P2PPurchaseOrderItem.store_item.has(StoreItem.item_code.ilike(like, escape="\\")))),
@@ -521,7 +523,7 @@ def tracking(db: Session, query, *, stage: str | None = None, search: str | None
         activity = [a.replace(tzinfo=None) if a.tzinfo else a for a in activity]
         single_unit = bool(p and p["unit"] is not None)
         rows.append({
-            "kind": "po", "po_id": po.id, "po_id_ref": encode_ref(po.id), "po_number": po.po_number, "po_date": po.po_date, "po_status": po.status,
+            "kind": "po", "po_id": po.id, "po_id_ref": encode_ref(po.id), "po_number": po.po_number, "tally_po_number": tally_no(po), "po_date": po.po_date, "po_status": po.status,
             "stage": info.stage, "stage_label": STAGES[info.stage], "amendment_no": po.amendment_no or 0,
             "handoff_id": h.id if h else None, "handoff_id_ref": encode_ref(h.id) if h else None,
             "rfq_number": rfq_numbers.get(h.rfq_id) if h else None, "reopen_pending": bool(h and h.reopen_request_id in pending),

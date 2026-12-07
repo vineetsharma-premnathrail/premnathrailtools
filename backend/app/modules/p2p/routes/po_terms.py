@@ -19,6 +19,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session, selectinload
 
+from app.modules.p2p.po_ref import file_safe, po_label, po_phrase, tally_no
 from app.core.file_headers import file_headers
 from app.core.validators import EMAIL_RE
 from app.db.session import get_db
@@ -79,7 +80,7 @@ def _load(db: Session, po_id: int, user: User, *, read_only: bool = False, appro
         _get_pr_or_404(db, po.p2p_request_id, user=user)
     if not approver and not po_terms.may_work(user, po, buyer_id):
         raise HTTPException(status_code=403, detail=(
-            f"Only the purchaser of PO {po.po_number}, the Purchase head, Accounts (Create or Edit on Procurement > Purchase Orders) or an approver "
+            f"Only the purchaser of {po_phrase(po)}, the Purchase head, Accounts (Create or Edit on Procurement > Purchase Orders) or an approver "
             "of this PO can open its terms pages. Ask the purchaser or the Purchase head."))
     info = load_infos(db, [po]).get(po.id)
     return po, (info.stage if info is not None else "draft"), buyer_id
@@ -102,7 +103,7 @@ def _state(db: Session, po: P2PPurchaseOrder, stage: str, user: User, buyer_id: 
         reason = po_terms.NO_SEND_RIGHT  # may change the terms, but not send the PO for approval
     submitted_by = getattr(po, "terms_submitted_by_id", None)
     return {
-        "po_id": po.id, "po_number": po.po_number, "vendor_name": po.vendor_name, "stage": stage, "stage_label": STAGES.get(stage, stage),
+        "po_id": po.id, "po_number": po.po_number, "tally_po_number": tally_no(po), "vendor_name": po.vendor_name, "stage": stage, "stage_label": STAGES.get(stage, stage),
         "has_document": po_terms.has_document(po), "approved": po_terms.is_approved(stage),
         "sent_to_vendor_at": po.sent_to_vendor_at.isoformat() if po.sent_to_vendor_at else None,
         # In printed order: the fields (page 2), then the sections - the page 2 blocks first, General Terms (page 3) last. "page" = the
@@ -132,7 +133,7 @@ def _ensure_may_edit_terms(db: Session, po: P2PPurchaseOrder, stage: str, user: 
     if not po_terms.may_edit_terms(user, po, buyer_id):
         who = (rfq_handoff.user_label(db, buyer_id) if buyer_id else None) or "the purchaser of this PO"
         raise HTTPException(status_code=403, detail=(
-            f"Only {who} (the purchaser of PO {po.po_number}) or the Purchase head can {what}. Accounts upload the Tally PO; the purchaser adds "
+            f"Only {who} (the purchaser of {po_phrase(po)}) or the Purchase head can {what}. Accounts upload the Tally PO; the purchaser adds "
             "the terms pages. Ask the purchaser, or ask the Purchase head if the purchaser is away."))
     reason = po_terms.locked_reason(po, stage)
     if reason is not None:
@@ -160,7 +161,7 @@ def save_terms(po_id: int, payload: TermsPayload, db: Session = Depends(get_db),
     saved["updated_at"] = po_terms.now_iso()
     po.terms_pages = saved
     if po.p2p_request_id:
-        _write_audit(db, po.p2p_request_id, "po_terms_saved", user, summary=f"{_who(user)} saved the terms pages of PO {po.po_number}.")
+        _write_audit(db, po.p2p_request_id, "po_terms_saved", user, summary=f"{_who(user)} saved the terms pages of {po_phrase(po)}.")
     db.commit()
     return _state(db, po, stage, user, buyer_id)
 
@@ -179,10 +180,10 @@ def remove_terms(po_id: int, db: Session = Depends(get_db), user: User = Depends
     if reason is not None:
         raise HTTPException(status_code=409, detail=reason)
     if not po.terms_pages:
-        raise HTTPException(status_code=409, detail=f"PO {po.po_number} has no saved terms pages to remove - reload the page.")
+        raise HTTPException(status_code=409, detail=f"{po_phrase(po)} has no saved terms pages to remove - reload the page.")
     po.terms_pages = None
     if po.p2p_request_id:
-        _write_audit(db, po.p2p_request_id, "po_terms_removed", user, summary=f"{_who(user)} removed the saved terms pages of PO {po.po_number}.")
+        _write_audit(db, po.p2p_request_id, "po_terms_removed", user, summary=f"{_who(user)} removed the saved terms pages of {po_phrase(po)}.")
     db.commit()
     return _state(db, po, stage, user, buyer_id)
 
@@ -203,7 +204,7 @@ async def submit_terms(po_id: int, payload: TermsPayload, background_tasks: Back
     fields, sections = po_terms.clean_payload(payload.fields, payload.sections)
     if getattr(po, "waiting_on", None) != "buyer_terms":
         raise HTTPException(status_code=409, detail=(
-            f"PO {po.po_number} is not waiting for its terms pages (a PO the purchaser drafted is sent with 'Send for approval' on the PO draft). "
+            f"{po_phrase(po)} is not waiting for its terms pages (a PO the purchaser drafted is sent with 'Send for approval' on the PO draft). "
             "Reload the page to see where it stands."))
     # The Tally PDF the approvers will see is fingerprinted (SHA-256) and the fingerprint frozen with the terms: a file swapped after
     # approval is never stamped or mailed. Read before the lock - no await may sit between the lock and the commit.
@@ -216,7 +217,7 @@ async def submit_terms(po_id: int, payload: TermsPayload, background_tasks: Back
         raise
     except Exception as exc:
         raise HTTPException(status_code=502, detail=(
-            f"The Tally PO file of {po.po_number} could not be read from storage, so it can not be fingerprinted for approval. "
+            f"The Tally PO file of {po_label(po)} could not be read from storage, so it can not be fingerprinted for approval. "
             "Try again in a moment; if it keeps failing ask Accounts to upload the Tally PO again.")) from exc
     tally_sha = po_terms.sha256_hex(tally_bytes)
     # Lock order as everywhere: the requisition first, then the PO read fresh - a second click or the approver's return at the same
@@ -226,14 +227,14 @@ async def submit_terms(po_id: int, payload: TermsPayload, background_tasks: Back
           .filter(P2PPurchaseOrder.id == po_id).populate_existing().with_for_update().one())
     if po.status != "draft" or getattr(po, "waiting_on", None) != "buyer_terms":
         raise HTTPException(status_code=409, detail=(
-            f"PO {po.po_number} was already sent for approval or changed by someone else while you were saving. Reload the page to see where it stands."))
+            f"{po_phrase(po)} was already sent for approval or changed by someone else while you were saving. Reload the page to see where it stands."))
     if po.document_sharepoint_path != tally_path:
         raise HTTPException(status_code=409, detail=(
-            f"Accounts replaced the Tally PO of {po.po_number} while you were saving, so the terms were not sent. Reload the page, "
+            f"Accounts replaced the Tally PO of {po_label(po)} while you were saving, so the terms were not sent. Reload the page, "
             "check the PO and the terms pages again, and Save."))
     if not po_split.is_procurement_open(pr):
         raise HTTPException(status_code=409, detail=(
-            f"Requisition {pr.p2p_number} is '{pr.status.replace('_', ' ')}', so PO {po.po_number} can't be sent for approval. "
+            f"Requisition {pr.p2p_number} is '{pr.status.replace('_', ' ')}', so {po_phrase(po)} can't be sent for approval. "
             "Reopen or recreate the requisition first."))
     try:
         # Freeze what the dialog showed: the saved values, over the PO's own prefill, for EVERY field and section, and the Tally
@@ -245,7 +246,7 @@ async def submit_terms(po_id: int, payload: TermsPayload, background_tasks: Back
         if rfq is not None:
             rfq_handoff.recompute(db, rfq)
         _write_audit(db, pr.id, "po_terms_submitted", user,
-                     summary=f"{_who(user)} saved the terms pages of PO {po.po_number} and sent it for approval; its terms are now locked.")
+                     summary=f"{_who(user)} saved the terms pages of {po_phrase(po)} and sent it for approval; its terms are now locked.")
         db.commit()
     except Exception:
         db.rollback()
@@ -260,7 +261,7 @@ async def submit_terms(po_id: int, payload: TermsPayload, background_tasks: Back
 async def terms_pdf(po_id: int, db: Session = Depends(get_db), user: User = Depends(_po_terms_gate)):
     po, _stage, _b = _load(db, po_id, user, read_only=True, approver_ok=True)
     pdf = await po_terms.merged_pdf(db, po, user)
-    name = f"{po.po_number} with terms.pdf".replace("/", "-")
+    name = f"{file_safe(po)} with terms.pdf"
     return Response(content=pdf, media_type="application/pdf", headers=file_headers(name, inline=False, default="purchase-order.pdf"))
 
 
@@ -299,7 +300,7 @@ async def send_vendor_mail(po_id: int, payload: VendorMailPayload, db: Session =
     po, stage, _b = _load(db, po_id, user)
     if not po_terms.is_approved(stage):
         raise HTTPException(status_code=409, detail=(
-            f"PO {po.po_number} is {STAGES.get(stage, stage).lower()}. It can be sent to the vendor only after its final approval."))
+            f"{po_phrase(po)} is {STAGES.get(stage, stage).lower()}. It can be sent to the vendor only after its final approval."))
     to = _emails(payload.to, "To")
     cc = _emails(payload.cc, "Cc")
     if not to:
@@ -324,12 +325,12 @@ async def send_vendor_mail(po_id: int, payload: VendorMailPayload, db: Session =
         rows = [a for a in rows if a.id in set(payload.line_file_ids)]
     # One mail carries about 3 MB of files: the PO PDF first, the line files in what is left.
     files, skipped = (await read_files(rows, budget=max(MAX_ATTACH_BYTES - len(pdf), 0))) if rows else ([], [])
-    await po_terms.send_mail(user, to, cc, subject, body, f"{po.po_number} with terms.pdf".replace("/", "-"), pdf, extra_files=files)
+    await po_terms.send_mail(user, to, cc, subject, body, f"{file_safe(po)} with terms.pdf", pdf, extra_files=files)
     po.sent_to_vendor_at = datetime.now(timezone.utc)
     po.sent_to_vendor_by_id = user.id
     if po.p2p_request_id:
         _write_audit(db, po.p2p_request_id, "po_sent_to_vendor", user,
-                     summary=f"{_who(user)} sent PO {po.po_number} with its terms pages to the vendor ({', '.join(to)}"
+                     summary=f"{_who(user)} sent {po_phrase(po)} with its terms pages to the vendor ({', '.join(to)}"
                              + (f"; cc {', '.join(cc)}" if cc else "") + ")"
                              + (f", with {len(files)} line file(s): {', '.join(f['name'] for f in files)}" if files else "")
                              + (f". Not attached (mail size limit 3 MB, or the file could not be read): {', '.join(skipped)}"

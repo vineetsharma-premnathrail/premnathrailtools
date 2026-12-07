@@ -11,6 +11,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy import func
 from sqlalchemy.orm import Session, selectinload
 
+from app.modules.p2p.po_ref import po_label, po_phrase, tally_no
 from app.core.data_scope import ensure_in_scope
 from app.core.permissions import ensure_feature_action, ensure_tab_action, require_any_app_access
 import app.modules.p2p.access  # noqa: F401 — registers the Procurement data scopes
@@ -101,7 +102,7 @@ async def list_service_entries(po_id: int, db: Session = Depends(get_db), user: 
             accepted_quantity=round(acc, 4), pending_entry_quantity=round(draft, 4),
             open_quantity=round(max(it.quantity - acc - draft, 0.0), 4),
         ))
-    return P2PServiceEntriesOverview(purchase_order_id=po.id, po_number=po.po_number, service_lines=lines,
+    return P2PServiceEntriesOverview(purchase_order_id=po.id, po_number=po.po_number, tally_po_number=tally_no(po), service_lines=lines,
                                      entries=[_to_response(db, e) for e in entries])
 
 
@@ -111,13 +112,13 @@ async def create_service_entry(po_id: int, payload: P2PServiceEntryCreate, backg
     ensure_feature_action(user, "p2p", "purchase_orders", "service_entries", "create")
     po = _get_po(db, po_id, user, for_update=True)
     if po.status not in _RECEIVABLE_PO_STATUSES:
-        raise HTTPException(status_code=409, detail=f"PO {po.po_number} is '{po.status}' — a service can only be confirmed on an issued PO that is still open.")
+        raise HTTPException(status_code=409, detail=f"{po_phrase(po)} is '{po.status}' — a service can only be confirmed on an issued PO that is still open.")
     block = _po_approval_block_reason(db, po)
     if block:
         raise HTTPException(status_code=409, detail=block)
     line = next((i for i in po.items if i.id == payload.po_item_id), None)
     if line is None:
-        raise HTTPException(status_code=422, detail=f"Line #{payload.po_item_id} is not on PO {po.po_number}.")
+        raise HTTPException(status_code=422, detail=f"Line #{payload.po_item_id} is not on {po_phrase(po)}.")
     if line.category != "service":
         raise HTTPException(status_code=422, detail=f"'{line.item_name}' is a {line.category} line, not a service — goods are received on a GRN in Store › GRN & Quality check.")
     if payload.quantity <= 0:
@@ -126,7 +127,7 @@ async def create_service_entry(po_id: int, payload: P2PServiceEntryCreate, backg
     if service_date > date.today():
         raise HTTPException(status_code=422, detail=f"Service date {service_date:%d-%m-%Y} is in the future — confirm a service once it has been done.")
     if po.po_date and service_date < po.po_date:
-        raise HTTPException(status_code=422, detail=f"Service date {service_date:%d-%m-%Y} is before PO {po.po_number}'s date ({po.po_date:%d-%m-%Y}).")
+        raise HTTPException(status_code=422, detail=f"Service date {service_date:%d-%m-%Y} is before {po_phrase(po)}'s date ({po.po_date:%d-%m-%Y}).")
     if payload.period_from and payload.period_to and payload.period_from > payload.period_to:
         raise HTTPException(status_code=422, detail="The service period's 'from' date is after its 'to' date — swap them.")
     open_entries = db.query(func.coalesce(func.sum(P2PServiceEntry.quantity), 0)).filter(
@@ -135,7 +136,7 @@ async def create_service_entry(po_id: int, payload: P2PServiceEntryCreate, backg
     if payload.quantity > remaining + 1e-9:
         raise HTTPException(status_code=409, detail=(
             f"'{line.item_name}': {payload.quantity:g} {line.unit or ''} is more than the {max(remaining, 0):g} still open on PO "
-            f"{po.po_number} (ordered {line.quantity:g}, already entered {float(open_entries):g}). The PO must be amended to confirm more."))
+            f"{po_label(po)} (ordered {line.quantity:g}, already entered {float(open_entries):g}). The PO must be amended to confirm more."))
     entry = P2PServiceEntry(
         ses_number=generate_ses_number(db), purchase_order_id=po.id, po_item_id=line.id, service_date=service_date,
         period_from=payload.period_from, period_to=payload.period_to, quantity=payload.quantity,
@@ -144,7 +145,7 @@ async def create_service_entry(po_id: int, payload: P2PServiceEntryCreate, backg
     db.add(entry)
     db.flush()
     _audit(db, po, "service_entry_recorded", user,
-           f"{user.name or user.email} recorded service entry {entry.ses_number} for '{line.item_name}' ({payload.quantity:g} {line.unit or ''}) on PO '{po.po_number}'.")
+           f"{user.name or user.email} recorded service entry {entry.ses_number} for '{line.item_name}' ({payload.quantity:g} {line.unit or ''}) on {po_phrase(po)}.")
     from app.modules.p2p import notify as p2p_notify
     p2p_notify.service_entry_waiting(db, background_tasks, po, entry, user)
     db.commit()
@@ -168,7 +169,7 @@ async def accept_service_entry(entry_id: int, db: Session = Depends(get_db), use
     db.flush()
     _sync_po_and_pr_status(db, po, user.id)
     _audit(db, po, "service_entry_accepted", user,
-           f"{user.name or user.email} accepted service entry {entry.ses_number} on PO '{po.po_number}' — it now counts as received.")
+           f"{user.name or user.email} accepted service entry {entry.ses_number} on {po_phrase(po)} — it now counts as received.")
     db.commit()
     db.refresh(entry)
     return _to_response(db, entry)
@@ -200,7 +201,7 @@ async def cancel_service_entry(entry_id: int, payload: P2PServiceEntryCancelPayl
     if was_accepted:
         _sync_po_and_pr_status(db, po, user.id)
     _audit(db, po, "service_entry_cancelled", user,
-           f"{user.name or user.email} cancelled service entry {entry.ses_number} on PO '{po.po_number}'. Reason: {reason}")
+           f"{user.name or user.email} cancelled service entry {entry.ses_number} on {po_phrase(po)}. Reason: {reason}")
     db.commit()
     db.refresh(entry)
     return _to_response(db, entry)

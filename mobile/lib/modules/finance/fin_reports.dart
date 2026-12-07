@@ -9,6 +9,7 @@ import '../../ui/perms.dart';
 import '../../ui/widgets.dart';
 import 'fin_common.dart';
 import 'fin_journals.dart';
+import '../../ui/po_no.dart';
 
 /// Finance › Reports (portal finance/reports/page.tsx + ControllingReports).
 class FinReportsPage extends StatefulWidget {
@@ -886,7 +887,7 @@ class _IoScreen extends StatelessWidget {
                 WebTable<Json>(
                   rows: listOf(rep['commitments']),
                   columns: [
-                    WebColumn<Json>('PO No.', cell: (c) => '${c['po_number']}', width: 150),
+                    WebColumn<Json>('PO No.', cell: (c) => poCell(c['po_number'], c['tally_po_number']), width: 150),
                     WebColumn<Json>('Vendor', cell: (c) => c['vendor_name'], minWidth: 180, flex: 2),
                     WebColumn<Json>('Date', cell: (c) => dmy(c['po_date']), width: 104),
                     WebColumn<Json>('Status', cell: (c) => StatusBadge(c['status']), width: 130),

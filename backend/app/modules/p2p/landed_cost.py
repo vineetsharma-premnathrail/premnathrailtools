@@ -24,6 +24,7 @@ from datetime import date
 from sqlalchemy import func
 from sqlalchemy.orm import Session, object_session
 
+from app.modules.p2p.po_ref import po_phrase, tally_no
 from app.modules.p2p.models.landed_cost import (
     P2P_CHARGE_BASES, P2P_CHARGE_TYPES, P2PLandedCostAllocation, P2PLandedCostVoucher, P2PPOCharge,
 )
@@ -137,13 +138,13 @@ def clean_charge(data: dict) -> dict:
 
 def ensure_charges_editable(db: Session, po) -> None:
     if po.status in ("cancelled", "fulfilled"):
-        raise LandedCostError(f"PO {po.po_number} is {po.status} — its delivery costs can't be changed.", 409)
+        raise LandedCostError(f"{po_phrase(po)} is {po.status} — its delivery costs can't be changed.", 409)
     if _has_receipts(db, po.id):
         raise LandedCostError(
-            f"Goods have already been received on PO {po.po_number} at the current landed rate, so its planned delivery "
+            f"Goods have already been received on {po_phrase(po)} at the current landed rate, so its planned delivery "
             "costs are frozen. Post a landed-cost voucher for any extra or changed cost instead.", 409)
     if not _stock_lines(po):
-        raise LandedCostError(f"PO {po.po_number} has no stock lines — delivery costs are loaded only into store stock "
+        raise LandedCostError(f"{po_phrase(po)} has no stock lines — delivery costs are loaded only into store stock "
                               "(service and asset lines are costed by their own documents).")
 
 
@@ -160,7 +161,7 @@ def charges_view(db: Session, po) -> dict:
                       "landed_rate": round(base + up, 4) if l.unit_price else None})
     vouchers = db.query(P2PLandedCostVoucher).filter(P2PLandedCostVoucher.purchase_order_id == po.id).order_by(P2PLandedCostVoucher.id).all()
     return {
-        "purchase_order_id": po.id, "po_number": po.po_number, "editable": not _has_receipts(db, po.id) and po.status not in ("cancelled", "fulfilled"),
+        "purchase_order_id": po.id, "po_number": po.po_number, "tally_po_number": tally_no(po), "editable": not _has_receipts(db, po.id) and po.status not in ("cancelled", "fulfilled"),
         "charges": [{"id": c.id, "charge_type": c.charge_type, "charge_label": P2P_CHARGE_TYPES.get(c.charge_type, c.charge_type),
                      "description": c.description, "basis": c.basis, "amount": c.amount, "gst_rate": c.gst_rate, "vendor_id": c.vendor_id}
                     for c in charges],
@@ -216,7 +217,7 @@ def post_voucher(db: Session, po, data: dict, user_id: int) -> P2PLandedCostVouc
 
     c = clean_charge(data)
     if po.status == "cancelled":
-        raise LandedCostError(f"PO {po.po_number} is cancelled — there is no receipt to load a delivery cost onto.", 409)
+        raise LandedCostError(f"{po_phrase(po)} is cancelled — there is no receipt to load a delivery cost onto.", 409)
     if not valuation.valuation_enabled(db):
         raise LandedCostError("Stock valuation is switched off in Store › Settings, so a landed cost can't be loaded into stock value. "
                               "Switch valuation on (or book the charge as an expense in Finance).", 409)
@@ -230,7 +231,7 @@ def post_voucher(db: Session, po, data: dict, user_id: int) -> P2PLandedCostVouc
     got = received_qty_by_line(db, po)
     lines = [l for l in _stock_lines(po) if got.get(l.id, 0) > _EPS and l.store_item_id]
     if not lines:
-        raise LandedCostError(f"Nothing has been received into stock on PO {po.po_number} yet — receive the goods first. "
+        raise LandedCostError(f"Nothing has been received into stock on {po_phrase(po)} yet — receive the goods first. "
                               "A cost known before receipt belongs in the PO's planned delivery costs.", 409)
     fx = _fx(po)
     alloc = apportion(c["amount"], _weights(lines, c["basis"], fx, qty_of=lambda l: got[l.id]))
@@ -266,7 +267,7 @@ def post_voucher(db: Session, po, data: dict, user_id: int) -> P2PLandedCostVouc
             db.add(StoreValuationEvent(
                 item_id=item_id, event_type="landed_cost", value_delta=item_stock, qty_basis=on_hand_valued,
                 rate_before=before, rate_after=after, reference_type="landed_cost", reference_number=v.voucher_number,
-                reason=(f"{P2P_CHARGE_TYPES[c['charge_type']]} ₹{c['amount']:,.2f} on PO {po.po_number} (voucher {v.voucher_number}) "
+                reason=(f"{P2P_CHARGE_TYPES[c['charge_type']]} ₹{c['amount']:,.2f} on {po_phrase(po)} (voucher {v.voucher_number}) "
                         f"loaded into stock on hand"), created_by_id=user_id, event_date=vdate))
             if after is not None:
                 valuation.mirror_average(db, item_id, after)

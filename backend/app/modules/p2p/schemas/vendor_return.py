@@ -60,6 +60,7 @@ class P2PVendorReturnResponse(BaseModel):
     reason_label: str | None = None
     grn_number: str | None = None
     po_number: str | None = None
+    tally_po_number: str | None = None
     store_location_name: str | None = None
     debit_note_number: str | None = None
     debit_note_status: str | None = None

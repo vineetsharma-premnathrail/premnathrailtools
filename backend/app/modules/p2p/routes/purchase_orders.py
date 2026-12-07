@@ -1,5 +1,7 @@
+from app.modules.p2p.po_ref import po_phrase, tally_no
 from app.core.like import like_escape
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import or_
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.data_scope import apply_scope, ensure_in_scope
@@ -55,7 +57,9 @@ async def list_purchase_orders(
     if status:
         query = query.filter(P2PPurchaseOrder.status == status)
     if search:
-        query = query.filter(P2PPurchaseOrder.po_number.ilike(f"%{like_escape(search)}%", escape="\\"))
+        like = f"%{like_escape(search)}%"
+        # The Tally PO number is what people type once Accounts uploaded it; the portal number still finds the PO.
+        query = query.filter(or_(P2PPurchaseOrder.po_number.ilike(like, escape="\\"), P2PPurchaseOrder.external_ref.ilike(like, escape="\\")))
     if p2p_request_id:
         query = query.filter(P2PPurchaseOrder.p2p_request_id == p2p_request_id)
     # Order Project filter: POs with at least one line for the project / element.
@@ -94,7 +98,7 @@ def pos_to_send_to_vendor(db: Session = Depends(get_db), user: User = Depends(ge
         if info is None or not po_terms.is_approved(info.stage):
             continue
         pr = db.get(P2PRequest, po.p2p_request_id) if po.p2p_request_id else None
-        out.append({"id": po.id, "po_number": po.po_number, "vendor_name": po.vendor_name,
+        out.append({"id": po.id, "po_number": po.po_number, "tally_po_number": tally_no(po), "vendor_name": po.vendor_name,
                     "p2p_number": pr.p2p_number if pr else None, "po_date": po.po_date.isoformat() if po.po_date else None,
                     "to_send": po.sent_to_vendor_at is None,
                     "to_move": bool(po.store_release_required) and po.released_to_store_at is None})
@@ -151,7 +155,7 @@ async def update_purchase_order(
             else:
                 fix = "The PO is waiting for its approval — ask the approver to return it for changes, then edit it."
             raise HTTPException(status_code=409, detail=(
-                f"PO {po.po_number} is {po.status}, so {names} can't be edited directly. {fix}"))
+                f"{po_phrase(po)} is {po.status}, so {names} can't be edited directly. {fix}"))
     if updates.get("internal_order_id") and updates["internal_order_id"] != po.internal_order_id:
         from app.modules.accounts.models.internal_order import InternalOrder
         from app.modules.accounts.services.controlling import IO_POSTABLE_STATUSES, IO_STATUS_LABELS
@@ -169,7 +173,7 @@ async def update_purchase_order(
     if updates and po.p2p_request_id:
         db.add(AuditLog(
             entity_type="p2p_request", entity_id=po.p2p_request_id, action="po_updated", performed_by_id=user.id,
-            summary=f"{user.name or user.email} updated {', '.join(k.replace('_', ' ') for k in updates)} on PO '{po.po_number}'.",
+            summary=f"{user.name or user.email} updated {', '.join(k.replace('_', ' ') for k in updates)} on {po_phrase(po)}.",
         ))
 
     db.commit()
@@ -196,18 +200,18 @@ async def link_po_item_to_master(
     ensure_in_scope(db, user, po)
     line = next((i for i in po.items if i.id == item_id), None)
     if line is None:
-        raise HTTPException(status_code=404, detail=f"Line #{item_id} is not on PO {po.po_number}.")
+        raise HTTPException(status_code=404, detail=f"Line #{item_id} is not on {po_phrase(po)}.")
     if line.store_item_id:
         raise HTTPException(status_code=409, detail=f"'{line.item_name}' is already linked to {line.item_code}. A linked line can't be changed.")
     if po.status in ("fulfilled", "cancelled"):
-        raise HTTPException(status_code=409, detail=f"PO {po.po_number} is {po.status}; nothing more can be received, so its lines don't need linking.")
+        raise HTTPException(status_code=409, detail=f"{po_phrase(po)} is {po.status}; nothing more can be received, so its lines don't need linking.")
     item = purchasable_item(db, payload.store_item_id, f"'{line.item_name}'")
     line.store_item_id = item.id
     line.item_category = item_category_for(db, item.id)
     if po.p2p_request_id:
         db.add(AuditLog(
             entity_type="p2p_request", entity_id=po.p2p_request_id, action="po_line_linked", performed_by_id=user.id,
-            summary=f"{user.name or user.email} linked PO '{po.po_number}' line '{line.item_name}' to Item Master "
+            summary=f"{user.name or user.email} linked {po_phrase(po)} line '{line.item_name}' to Item Master "
                     f"{item.item_code} {item.item_name}.",
         ))
     db.commit()

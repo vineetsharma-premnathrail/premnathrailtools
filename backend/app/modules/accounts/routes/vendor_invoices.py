@@ -45,6 +45,7 @@ def _to_response(inv: VendorInvoice, db: Session, approval: dict | None = None) 
     resp = VendorInvoiceResponse.model_validate(inv)
     return resp.model_copy(update={
         "po_number": po.po_number if po else None,
+        "tally_po_number": (po.external_ref or None) if po else None,
         "vendor_name": vendor.name if vendor else None,
         "expense_gl_account_code": gl.code if gl else None,
         "journal_entry_number": entry.entry_number if entry else None,

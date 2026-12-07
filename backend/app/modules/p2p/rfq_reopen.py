@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
+from app.modules.p2p.po_ref import po_label, po_phrase
 from app.core.permission_registry import can_feature, can_perform
 from app.modules.accounts.models.bank_guarantee import BankGuarantee
 from app.modules.accounts.models.payment_transaction import PaymentTransaction
@@ -91,7 +92,7 @@ def ensure_can_be_taken_back(db: Session, pos: list[P2PPurchaseOrder], *, at_app
         if parts:
             when = " (it was booked after the request was made)" if at_approval else ""
             raise HTTPException(status_code=409, detail=(
-                f"PO {po.po_number} has {'; '.join(parts)}{when} - goods or bills are booked on it, so it can't be taken back. "
+                f"{po_phrase(po)} has {'; '.join(parts)}{when} - goods or bills are booked on it, so it can't be taken back. "
                 "Ask Accounts to close the PO with a short-close (Procurement > Purchase Orders) instead."))
 
 
@@ -305,7 +306,7 @@ def _decided(db: Session, req: ApprovalRequest, outcome: str, actor: User) -> No
         engine.cancel_for_entity(db, rfq_handoff.PO_ENTITY, po.id, actor, f"Vendor taken back from Accounts: {row.reason}")
         reopen_receipt_for_cancelled_po(db, po, actor)
         db.add(AuditLog(entity_type="p2p_request", entity_id=pr.id, action="po_cancelled_reopen", performed_by_id=actor.id,
-                        summary=(f"PO '{po.po_number}' ({po.vendor_name or 'vendor'}) was cancelled because {names} was taken back from "
+                        summary=(f"{po_phrase(po)} ({po.vendor_name or 'vendor'}) was cancelled because {names} was taken back from "
                                  f"Accounts on RFQ {rfq.rfq_number}: {row.reason}")))
         if po.external_ref:
             tally.append(po.external_ref)
@@ -318,7 +319,7 @@ def _decided(db: Session, req: ApprovalRequest, outcome: str, actor: User) -> No
     db.flush()
     row.status = "approved"
     row.decided_at = now
-    row.decided_summary = (f"{names} taken back from Accounts (approved by {who}); " + (f"PO(s) {', '.join(p.po_number for p in pos)} cancelled; " if pos else "")
+    row.decided_summary = (f"{names} taken back from Accounts (approved by {who}); " + (f"PO(s) {', '.join(po_label(p) for p in pos)} cancelled; " if pos else "")
                            + "its awards are cleared - award and send again.")
     rfq_handoff.recompute(db, rfq)
     po_split.rollup_pr_status(db, pr, actor.id, force=True)
@@ -334,8 +335,8 @@ def _decided(db: Session, req: ApprovalRequest, outcome: str, actor: User) -> No
     if was_approved:
         partners = [uid for (uid,) in db.query(User.id).filter(User.is_partner.is_(True), User.is_active.is_(True)).all()]
         listing = "; ".join(
-            f"{p.po_number} ({p.vendor_name or 'vendor'}, {p.total_value:,.2f})" if p.total_value is not None
-            else f"{p.po_number} ({p.vendor_name or 'vendor'})" for p in was_approved)
+            f"{po_label(p)} ({p.vendor_name or 'vendor'}, {p.total_value:,.2f})" if p.total_value is not None
+            else f"{po_label(p)} ({p.vendor_name or 'vendor'})" for p in was_approved)
         for uid in partners:
             notify_user(db, uid, title=f"Approved PO cancelled - RFQ {rfq.rfq_number}",
                         message=(f"{who} approved taking {names} back from Accounts, so the fully approved PO {listing} was cancelled. "
@@ -430,7 +431,7 @@ def admin_revert_awards(db: Session, rfq: RFQ, pr, user: User, vendor_quotation_
         engine.cancel_for_entity(db, rfq_handoff.PO_ENTITY, po.id, user, f"Awards reverted by an admin: {reason}")
         reopen_receipt_for_cancelled_po(db, po, user)
         db.add(AuditLog(entity_type="p2p_request", entity_id=pr.id, action="po_cancelled_award_reverted", performed_by_id=user.id,
-                        summary=(f"PO '{po.po_number}' ({po.vendor_name or 'vendor'}) was cancelled because {who} (admin) reverted the "
+                        summary=(f"{po_phrase(po)} ({po.vendor_name or 'vendor'}) was cancelled because {who} (admin) reverted the "
                                  f"awards of {names} on RFQ {rfq.rfq_number}: {reason}")))
         if po.external_ref:
             tally.append(po.external_ref)
@@ -442,7 +443,7 @@ def admin_revert_awards(db: Session, rfq: RFQ, pr, user: User, vendor_quotation_
         _clear_awards(vq)
     db.flush()
     summary = (f"{who} (admin) reverted the awards of {names} on RFQ {rfq.rfq_number}"
-               + (f"; PO(s) {', '.join(p.po_number for p in pos)} cancelled" if pos else "")
+               + (f"; PO(s) {', '.join(po_label(p) for p in pos)} cancelled" if pos else "")
                + ("; taken back from Accounts" if handoffs else "")
                + f". The purchaser can record quotes, add vendors and award again. Reason: {reason}")
     rfq_handoff.recompute(db, rfq)
@@ -459,7 +460,7 @@ def admin_revert_awards(db: Session, rfq: RFQ, pr, user: User, vendor_quotation_
                         notification_type="p2p_rfq_reopen_decided", entity_type="rfq", entity_id=rfq.id)
     if was_approved:
         partners = [uid for (uid,) in db.query(User.id).filter(User.is_partner.is_(True), User.is_active.is_(True)).all()]
-        listing = "; ".join(f"{p.po_number} ({p.vendor_name or 'vendor'})" for p in was_approved)
+        listing = "; ".join(f"{po_label(p)} ({p.vendor_name or 'vendor'})" for p in was_approved)
         for uid in partners:
             notify_user(db, uid, title=f"Approved PO cancelled - RFQ {rfq.rfq_number}",
                         message=f"{who} (admin) reverted the awards of {names}, so the fully approved PO {listing} was cancelled. "

@@ -190,6 +190,7 @@ class POAmendmentResponse(BaseModel):
 
     # Denormalized display fields, filled in by the route.
     po_number: str | None = None
+    tally_po_number: str | None = None
     requested_by_name: str | None = None
     decided_by_name: str | None = None
     approval_request_id: int | None = None

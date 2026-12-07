@@ -56,6 +56,7 @@ from app.modules.p2p.models.p2p_request import (
     ENGINE_SCHEME, LINE_CATEGORY, P2P_CATEGORIES, P2P_PROJECT_TYPES, P2P_PURPOSES, P2P_REQUIREMENT_TYPES, P2PRequest,
 )
 from app.modules.p2p.models.purchase_order import P2PPurchaseOrder
+from app.modules.p2p.po_ref import po_label, po_phrase, tally_no
 from app.modules.p2p.po_split import live_pos
 
 logger = logging.getLogger(__name__)
@@ -305,17 +306,17 @@ def _split_po_decided(db: Session, req: ApprovalRequest, outcome: str, actor: Us
         pr.po_approved_by_name = who
         pr.po_approved_role = step.stage_name[:30] if step else None
         pr.po_approval_comment = comment
-        _write_audit(db, pr.id, "po_fully_approved", actor, summary=f"PO '{po.po_number}' for {pr.p2p_number} got its final approval ({who}).")
+        _write_audit(db, pr.id, "po_fully_approved", actor, summary=f"{po_phrase(po)} for {pr.p2p_number} got its final approval ({who}).")
         _fire(db, "po_approved", "Purchase Order Approved",
-              f"The PO '{po.po_number}' for PR '{pr.p2p_number}' got its final approval from {who}.", pr, actor)
+              f"The {po_phrase(po)} for PR '{pr.p2p_number}' got its final approval from {who}.", pr, actor)
         # The purchaser's next step (owner, 2026-12-03): send the approved PO to the vendor.
         from app.modules.p2p import po_terms
         buyer_id = po_terms.po_buyer_id(db, po)
         if buyer_id:
             from app.utils.notifications import notify_user
             grn = " Then click Move to GRN so the store can receive the goods." if po.store_release_required else ""
-            notify_user(db, buyer_id, f"PO {po.po_number} approved - send it to the vendor" + (" and move it to GRN" if grn else ""),
-                        f"PO {po.po_number} to {po.vendor_name or 'the vendor'} ({pr.p2p_number}) got its final approval from {who}. "
+            notify_user(db, buyer_id, f"{po_phrase(po)} approved - send it to the vendor" + (" and move it to GRN" if grn else ""),
+                        f"{po_phrase(po)} to {po.vendor_name or 'the vendor'} ({pr.p2p_number}) got its final approval from {who}. "
                         "Open it and click Send to vendor - the PO goes with its terms pages from your mailbox." + grn,
                         "p2p_po_send_to_vendor", entity_type=PO_ENTITY, entity_id=po.id)
     elif outcome == "rejected":
@@ -323,14 +324,14 @@ def _split_po_decided(db: Session, req: ApprovalRequest, outcome: str, actor: Us
         from app.modules.p2p.pre_po import reopen_receipt_for_cancelled_po
         reopen_receipt_for_cancelled_po(db, po, actor)
         _write_audit(db, pr.id, "po_cancelled", actor,
-                     summary=f"{who} rejected PO '{po.po_number}' of {pr.p2p_number}; it is cancelled and its lines can go on another PO.{note}",
+                     summary=f"{who} rejected {po_phrase(po)} of {pr.p2p_number}; it is cancelled and its lines can go on another PO.{note}",
                      old_status="issued", new_status="cancelled")
     else:
         po.status = "draft"
         what = "returned the PO for changes" if outcome == "returned" else "withdrew the PO from approval"
         reason = getattr(req, "return_reason", None) if outcome == "returned" else None
         why = f" [{engine.return_reason_label(engine.get_type(PO_KEY), reason)}]" if reason else ""
-        _write_audit(db, pr.id, "po_returned", actor, summary=f"{who} {what} ('{po.po_number}', {pr.p2p_number}).{why}{note}")
+        _write_audit(db, pr.id, "po_returned", actor, summary=f"{who} {what} ({po_label(po)}, {pr.p2p_number}).{why}{note}")
         _route_accounts_po_back(db, pr, po, actor, reason)
     db.flush()
     po_split.rollup_pr_status(db, pr, actor.id, force=True)
@@ -417,8 +418,8 @@ def _tell_po_buyer_and_requester(db: Session, pr: P2PRequest, po: P2PPurchaseOrd
         handoff = _desk_handoff_of(db, po)
         asked = {*rfq_handoff.po_desk_user_ids(db), *({po.document_uploaded_by_id} if po.document_uploaded_by_id else set())} - {None, actor.id}
         for uid in asked:
-            notify_user(db, uid, title=f"PO {po.po_number} returned - upload a corrected Tally PO",
-                        message=(f"{who} returned PO {po.po_number} ({po.vendor_name or 'vendor'}) of {pr.p2p_number} as a PO mistake.{why} "
+            notify_user(db, uid, title=f"{po_phrase(po)} returned - upload a corrected Tally PO",
+                        message=(f"{who} returned {po_phrase(po)} ({po.vendor_name or 'vendor'}) of {pr.p2p_number} as a PO mistake.{why} "
                                  "Correct it in Tally, then open Procurement > Purchase Orders, upload the corrected Tally PO (the PO number stays) "
                                  "and fix any line price or quantity first if needed."),
                         notification_type="p2p_po_desk_reupload",
@@ -428,8 +429,8 @@ def _tell_po_buyer_and_requester(db: Session, pr: P2PRequest, po: P2PPurchaseOrd
     # the buyer, or to Accounts through the assignment above).
     people = {buyer_id, pr.requested_by_id} | (set() if accounts_po and outcome != "rejected" else {po.created_by_id})
     for uid in people - {None, actor.id} - asked:
-        notify_user(db, uid, title=f"PO {po.po_number} {what}",
-                    message=f"{who} {what} PO {po.po_number} on {pr.p2p_number}.{why} {nxt}",
+        notify_user(db, uid, title=f"{po_phrase(po)} {what}",
+                    message=f"{who} {what} {po_phrase(po)} on {pr.p2p_number}.{why} {nxt}",
                     notification_type="p2p_po_" + ("rejected" if outcome == "rejected" else "returned"),
                     entity_type="p2p_request", entity_id=pr.id)
 
@@ -668,7 +669,7 @@ def po_risk_flags(db: Session, pr: P2PRequest, po: P2PPurchaseOrder) -> dict:
             with db.begin_nested():
                 return fn()
         except Exception:
-            logger.exception("Risk check failed for PO %s", po.po_number)
+            logger.exception("Risk check failed for PO %s", po_label(po))
             return default
 
     raised = _checked(lambda: qty_raised_lines(db, po), len(po.items) or 1)
@@ -719,7 +720,7 @@ def submit_po(db: Session, pr: P2PRequest, po: P2PPurchaseOrder, submitter: User
     pr.approval_scheme = ENGINE_SCHEME
     po.status = "issued"
     db.flush()
-    title = f"Purchase order {po.po_number}" + (f" — {po.vendor_name}" if po.vendor_name else "") + f" ({pr.p2p_number})"
+    title = (f"Tally PO {tally_no(po)} ({po.po_number})" if tally_no(po) else f"Purchase order {po.po_number}") + (f" — {po.vendor_name}" if po.vendor_name else "") + f" ({pr.p2p_number})"
     risk = po_risk_flags(db, pr, po)
     if risk["qty_raised_lines"]:
         title += f" — qty raised above requisition on {risk['qty_raised_lines']} line(s)"
@@ -737,7 +738,7 @@ def submit_po(db: Session, pr: P2PRequest, po: P2PPurchaseOrder, submitter: User
     if po.terms_submitted_at is None:
         po_terms.freeze_terms(db, po, submitter)
     req = engine.submit(
-        db, PO_KEY, entity_id=po.id, requester=submitter, title=title, reference=po.po_number,
+        db, PO_KEY, entity_id=po.id, requester=submitter, title=title, reference=(po_phrase(po) if tally_no(po) else po.po_number),
         amount=po.total_value, context={**_pr_context(pr), **po_risk_context(po, risk)},
         branch_id=getattr(submitter, "branch_id", None), exclude_user_ids=prepared,
     )
@@ -865,6 +866,9 @@ def approval_info(db: Session, pr: P2PRequest, user: User | None) -> dict | None
         "can_reassign": bool(out.get("can_reassign")),
         "pr_request_id": pr_req.id if pr_req else None,
         "po_id": po.id if po_req is not None and po is not None and req is po_req else None,
+        # The PO this approval is about (PO approvals only): its portal number and, once Accounts uploaded it, the Tally PO number.
+        "po_number": po.po_number if po_req is not None and po is not None and req is po_req else None,
+        "tally_po_number": tally_no(po) if po_req is not None and po is not None and req is po_req else None,
         # Every PO of the requisition waiting for approval, so the page can list them all.
         "pending_po_ids": [p.id for p, _ in pending_pos],
     }

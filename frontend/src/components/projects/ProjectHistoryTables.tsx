@@ -15,6 +15,7 @@ import { extractErrorMessages } from '@/lib/validation'
 import { recordPath } from '@/lib/recordRef'
 import { Pill, RowCount } from '@/components/shared/ui'
 import { FormSheet, SheetSection, SHEET, sheetBtn } from '@/components/shared/FormSheet'
+import PoNo from '@/components/p2p/PoNo'
 
 // ---- Row types (the backend contract) --------------------------------------
 
@@ -25,7 +26,7 @@ export interface StoreIssueRow {
 }
 export interface PurchaseGrnRow { id: number; grn_number: string; grn_date: string | null; status: string; status_label: string }
 export interface PurchasePoRow {
-  id: number; po_number: string; vendor_name: string; po_date: string | null; status: string; status_label: string
+  id: number; po_number: string; tally_po_number?: string | null; vendor_name: string; po_date: string | null; status: string; status_label: string
   total_amount: number | null; grns: PurchaseGrnRow[]
 }
 export interface PurchaseRow {
@@ -199,7 +200,7 @@ export function PurchasesHistory({ load, reloadKey }: TabProps<PurchaseRow>) {
   const linkPr = can('p2p', 'purchase_requisitions', 'view')
   const linkPo = can('p2p', 'purchase_orders', 'view')
   const linkGrn = can('store', 'grn', 'view')
-  const linkOr = (ok: boolean, href: () => string, text: string) =>
+  const linkOr = (ok: boolean, href: () => string, text: React.ReactNode) =>
     ok ? <Link href={href()} onClick={(e) => e.stopPropagation()} style={{ ...LINK, fontSize: 12.5 }}>{text}</Link> : <span style={{ fontSize: 12.5, fontWeight: 600 }}>{text}</span>
 
   return (
@@ -236,7 +237,7 @@ export function PurchasesHistory({ load, reloadKey }: TabProps<PurchaseRow>) {
                       <div key={po.id}>
                         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px 14px', fontSize: 12.5 }}>
                           <span style={{ fontSize: 11, fontWeight: 700, color: '#a8a29e', textTransform: 'uppercase' }}>PO</span>
-                          {linkOr(linkPo, () => recordPath('/dashboard/p2p/purchase-orders/open', po), po.po_number)}
+                          {linkOr(linkPo, () => recordPath('/dashboard/p2p/purchase-orders/open', po), <PoNo po={po.po_number} tally={po.tally_po_number} />)}
                           <span>{po.vendor_name || '—'}</span>
                           <span style={{ color: '#78716c' }}>{formatDate(po.po_date)}</span>
                           <span style={{ fontVariantNumeric: 'tabular-nums' }}>{inr(po.total_amount)}</span>

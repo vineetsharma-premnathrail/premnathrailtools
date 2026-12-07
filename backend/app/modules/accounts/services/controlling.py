@@ -408,7 +408,7 @@ def io_commitments(db: Session, io_ids: list[int]) -> dict[int, list[dict]]:
         if open_value <= 0:
             continue
         out.setdefault(po.internal_order_id, []).append({
-            "purchase_order_id": po.id, "po_number": po.po_number, "po_date": po.po_date, "vendor_name": po.vendor_name,
+            "purchase_order_id": po.id, "po_number": po.po_number, "tally_po_number": po.external_ref or None, "po_date": po.po_date, "vendor_name": po.vendor_name,
             "status": po.status, "po_value": value, "invoiced_value": done, "open_value": open_value,
         })
     return out

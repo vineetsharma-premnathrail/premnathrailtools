@@ -18,6 +18,7 @@ import { useVisibility } from '@/lib/visibility'
 import { VisSection } from '@/lib/visibilityComponents'
 import { sampleVendorSuggestions } from '@/lib/storePreviewSamples'
 import RecLink, { safePath } from '@/components/store/RecLink'
+import PoNo from '@/components/p2p/PoNo'
 
 export type ItemErpValues = Pick<StoreItem,
   'preferred_vendor_id' | 'make' | 'manufacturer' | 'manufacturer_part_number' | 'min_order_qty'
@@ -345,7 +346,7 @@ export function ItemVendorSuggestions({ itemId, preview = false }: { itemId: num
                     </span>
                   </td>
                   <td style={numTdStyle}>{rupees(r.last_po_rate, r.last_po_unit)}</td>
-                  <td style={{ ...tdStyle, whiteSpace: 'nowrap' }}>{r.last_po_number ? `${r.last_po_number} · ${formatDate(r.last_po_date)}` : '—'}</td>
+                  <td style={{ ...tdStyle, whiteSpace: 'nowrap' }}>{r.last_po_number ? <><PoNo po={r.last_po_number} tally={r.last_tally_po_number} /> · {formatDate(r.last_po_date)}</> : '—'}</td>
                   <td style={numTdStyle}>{r.po_count ? `${r.po_count.toLocaleString('en-IN')} / ${r.total_qty.toLocaleString('en-IN')}` : '—'}</td>
                   <td style={numTdStyle}>{rupees(r.catalog_price, r.catalog_unit)}</td>
                   <td style={numTdStyle}>{r.catalog_lead_time_days != null ? `${r.catalog_lead_time_days} day(s)` : '—'}</td>

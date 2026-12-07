@@ -57,5 +57,6 @@ class P2PServiceLineSummary(BaseModel):
 class P2PServiceEntriesOverview(BaseModel):
     purchase_order_id: int
     po_number: str
+    tally_po_number: str | None = None
     service_lines: list[P2PServiceLineSummary] = Field(default_factory=list)
     entries: list[P2PServiceEntryResponse] = Field(default_factory=list)

@@ -571,12 +571,12 @@ def delete_document(vendor_id: int, doc_id: int, db: Session = Depends(get_db), 
 
 # ---------------------------------------------------------------- catalog
 
-def _item_row(c: VendorCatalogItem) -> dict:
+def _item_row(c: VendorCatalogItem, tally: dict | None = None) -> dict:
     return {"id": c.id, "item_name": c.item_name, "part_code": c.part_code, "make": c.make, "unit": c.unit,
             "unit_price": c.unit_price, "currency": c.currency, "dimensions": c.dimensions, "technical_spec": c.technical_spec,
             "lead_time_days": c.lead_time_days, "remarks": c.remarks, "is_active": c.is_active,
             "store_item_id": c.store_item_id, "min_order_qty": c.min_order_qty, "valid_from": c.valid_from, "valid_to": c.valid_to,
-            "last_po_number": c.last_po_number, "last_po_date": c.last_po_date, "last_po_price": c.last_po_price}
+            "last_po_number": c.last_po_number, "last_tally_po_number": (tally or {}).get(c.last_po_id), "last_po_date": c.last_po_date, "last_po_price": c.last_po_price}
 
 
 def _check_store_item(db: Session, payload: "CatalogItemPayload") -> None:
@@ -606,7 +606,10 @@ def _apply_item(c: VendorCatalogItem, data: dict) -> None:
 def list_catalog(vendor_id: int, db: Session = Depends(get_db), _user: User = Depends(_lookup)):
     _ensure_vendor_feature(_user, "catalog", "view")
     _get(db, vendor_id)
-    rows = [_item_row(c) for c in db.query(VendorCatalogItem).filter(VendorCatalogItem.vendor_id == vendor_id).order_by(VendorCatalogItem.item_name).all()]
+    from app.modules.p2p.info_records import tally_by_po_id
+    found = db.query(VendorCatalogItem).filter(VendorCatalogItem.vendor_id == vendor_id).order_by(VendorCatalogItem.item_name).all()
+    tally = tally_by_po_id(db, [c.last_po_id for c in found])
+    rows = [_item_row(c, tally) for c in found]
     return _lookup_prices(_user, rows)
 
 

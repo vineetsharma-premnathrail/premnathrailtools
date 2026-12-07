@@ -22,6 +22,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func
 from sqlalchemy.orm import Session, selectinload
 
+from app.modules.p2p.po_ref import label_from, po_phrase, tally_no
 from app.core import assignee_rules
 from app.core.permission_registry import can_feature, can_perform, can_view_tab
 from app.core.permissions import GRANT_HINT, ensure_feature_action, ensure_tab_action
@@ -132,12 +133,12 @@ def _live_po_qty_by_vqi(db: Session, vqi_ids: list[int]) -> dict[int, float]:
 
 
 def _po_numbers_for_line(db: Session, pr: P2PRequest, item: P2PRequestItem) -> list[str]:
-    rows = (db.query(P2PPurchaseOrder.po_number)
+    rows = (db.query(P2PPurchaseOrder.po_number, P2PPurchaseOrder.external_ref)
             .join(P2PPurchaseOrderItem, P2PPurchaseOrderItem.purchase_order_id == P2PPurchaseOrder.id)
             .filter(P2PPurchaseOrder.p2p_request_id == pr.id, P2PPurchaseOrder.status != "cancelled",
                     P2PPurchaseOrderItem.pr_item_id == item.id)
             .order_by(P2PPurchaseOrder.id).distinct().all())
-    return [n for (n,) in rows]
+    return [label_from(n, t) for (n, t) in rows]
 
 
 def _can_work_line(user: User, item: P2PRequestItem, pr: P2PRequest) -> bool:
@@ -462,12 +463,12 @@ def change_delivery_date(
     rfq_buyer = {po.rfq_id: b or c for b, c in db.query(RFQ.buyer_id, RFQ.created_by_id).filter(RFQ.id == po.rfq_id).all()} if po.rfq_id else {}
     if stage not in _AWAITED_STAGES:
         raise HTTPException(status_code=409, detail=(
-            f"PO {po.po_number} is {STAGES.get(stage, stage).lower()}, so its delivery date can't be changed here - "
+            f"{po_phrase(po)} is {STAGES.get(stage, stage).lower()}, so its delivery date can't be changed here - "
             "only a PO that is with the vendor (goods still awaited) can be re-dated."))
     if not _may_redate(user, po, stage, rfq_buyer):
         buyer = _names(db, [_po_buyer(po, rfq_buyer)]).get(_po_buyer(po, rfq_buyer) or 0, "the PO's purchaser")
         raise HTTPException(status_code=403, detail=(
-            f"Only {buyer} (the purchaser of PO {po.po_number}) or the Purchase head can change its delivery date. Ask them to update it."))
+            f"Only {buyer} (the purchaser of {po_phrase(po)}) or the Purchase head can change its delivery date. Ask them to update it."))
     if payload.expected_delivery < date.today():
         raise HTTPException(status_code=422, detail="The new delivery date is in the past. Enter today or a later date - the date the vendor now promises.")
     reason = _clean_reason(payload.reason, "changing the delivery date")
@@ -479,10 +480,10 @@ def change_delivery_date(
             li.delivery_date = payload.expected_delivery
     new_txt, old_txt = payload.expected_delivery.strftime("%d/%m/%Y"), (old.strftime("%d/%m/%Y") if old else "not set")
     _write_audit(db, pr.id, "po_delivery_redated", user,
-                 summary=f"{_who(user)} changed the delivery date of PO {po.po_number} from {old_txt} to {new_txt}: {reason}")
+                 summary=f"{_who(user)} changed the delivery date of {po_phrase(po)} from {old_txt} to {new_txt}: {reason}")
     if pr.requested_by_id and pr.requested_by_id != user.id:
         _bell(db, [pr.requested_by_id], actor=user, title="New delivery date for your requisition",
-              message=f"PO {po.po_number} on your PR '{pr.p2p_number}' is now expected on {new_txt} (was {old_txt}). Reason: {reason}",
+              message=f"{po_phrase(po)} on your PR '{pr.p2p_number}' is now expected on {new_txt} (was {old_txt}). Reason: {reason}",
               notification_type="p2p_po_delivery_redated", pr=pr)
     db.commit()
     return {"po_id": po.id, "expected_delivery": po.expected_delivery.isoformat()}
@@ -680,7 +681,7 @@ def get_tracker(
                     received_qty=0.0 if reversed_ else sum(gi.received_quantity or 0.0 for gi in mine),
                     accepted_qty=accepted, rejected_qty=0.0 if reversed_ else sum(gi.rejected_quantity or 0.0 for gi in mine)))
             po_out.append(TrackerPo(
-                po_id=po.id, po_number=po.po_number, vendor_name=po.vendor_name if sees_po(po) else None,
+                po_id=po.id, po_number=po.po_number, tally_po_number=tally_no(po), vendor_name=po.vendor_name if sees_po(po) else None,
                 quantity=sum(x.quantity or 0.0 for x in po_items), stage=stage, stage_label=STAGES.get(stage, stage),
                 expected_delivery=po.expected_delivery, late_days=_late_days(po, stage), can_change_delivery=_may_redate(user, po, stage, rfq_buyer),
                 can_work_terms=can_view_po_tab and po_terms.may_work(user, po, _po_buyer(po, rfq_buyer)), has_document=po_terms.has_document(po),

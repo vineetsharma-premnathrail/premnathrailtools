@@ -20,6 +20,7 @@ import { purposeLabel } from '@/lib/p2pPurpose'
 import { RowCount, smallSecondaryBtnStyle, Pill } from '@/components/shared/ui'
 import ApprovalPanel from '@/components/shared/ApprovalPanel'
 import RecordLink, { RECORD_BASE } from '@/components/p2p/RecordLink'
+import PoNo, { poLabel } from '@/components/p2p/PoNo'
 
 type Tab = 'items' | 'approval' | 'orders' | 'timeline'
 
@@ -139,7 +140,7 @@ export default function P2PRequestSidePanel({ pr, status, progressHex, narrow, d
                         </div>
                         {((it.rfq_numbers || []).length > 0 || (it.po_numbers || []).length > 0) && (
                           <div style={{ fontSize: 11.5, color: TEXT.secondary, marginTop: 2, fontWeight: 600 }}>
-                            {[...(it.rfq_numbers || []), ...(it.po_numbers || [])].join(' · ')}
+                            {[...(it.rfq_numbers || []), ...(it.po_numbers || []).map((n, i) => poLabel(n, it.tally_po_numbers?.[i]))].join(' · ')}
                           </div>
                         )}
                       </td>
@@ -194,7 +195,7 @@ export default function P2PRequestSidePanel({ pr, status, progressHex, narrow, d
                       {pos.map((p) => (
                         <tr key={p.po_number}>
                           <td style={{ ...td, fontWeight: 600, color: TEXT.heading, whiteSpace: 'nowrap' }}>
-                            {p.po_number}
+                            <PoNo po={p.po_number} tally={p.tally_po_number} stacked />
                             {p.po_date && <div style={{ fontSize: 11.5, fontWeight: 400, color: TEXT.muted }}>{formatDate(p.po_date)}</div>}
                           </td>
                           <td style={td}>{p.vendor_name || '—'}</td>

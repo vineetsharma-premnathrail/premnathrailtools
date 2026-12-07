@@ -10,6 +10,7 @@ import { rfqApi } from '@/lib/api'
 import { FormSheet, SheetSection, SheetIcon, SheetError, Req, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
 import { extractErrorMessages } from '@/lib/validation'
 
+/** po_numbers are display labels (Tally number first, portal number in brackets): build them with poLabel(). */
 export interface ReopenVendor { vendor_quotation_id: number; vendor_name: string; po_numbers?: string[] }
 
 export default function ReopenRequestDialog({ rfqId, rfqNumber, vendors, onClose, onDone }: {

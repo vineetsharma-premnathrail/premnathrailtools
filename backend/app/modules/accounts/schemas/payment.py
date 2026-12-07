@@ -194,6 +194,7 @@ class PaymentResponse(BaseModel):
     billing_line_id: int | None = None
     purchase_order_id: int | None = None
     purchase_order_number: str | None = None
+    purchase_order_tally_number: str | None = None  # Tally PO number once Accounts uploaded it
     advance_reason: str | None = None
     pending_allocations: list[dict] | None = None
     payment_proposal_id: int | None = None

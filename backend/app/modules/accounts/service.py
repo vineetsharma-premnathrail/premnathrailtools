@@ -30,6 +30,7 @@ from app.modules.accounts.models.period_close import PeriodClose
 from app.modules.accounts.models.bank_reconciliation import BankReconciliation
 from app.modules.accounts.services import fiscal, gst
 from app.modules.accounts.services import controlling
+from app.modules.p2p.po_ref import po_phrase
 from app.modules.accounts.services.balances import apply_to_gl_balances, account_balance
 from app.modules.accounts.services.ledgers import ledger_id_for
 
@@ -588,17 +589,17 @@ def check_three_way_match(db: Session, *, purchase_order_id: int, invoice_qty: f
 
     pr = db.query(P2PRequest).filter(P2PRequest.id == po.p2p_request_id).first() if po.p2p_request_id else None
     if not pr:
-        raise ValueError(f"PO '{po.po_number}' isn't linked to a purchase requisition, so it never went through PO approval — an invoice can't be booked against it.")
+        raise ValueError(f"{po_phrase(po)} isn't linked to a purchase requisition, so it never went through PO approval — an invoice can't be booked against it.")
     # Per PO, not per requisition: an approved PO can be invoiced while a sibling PO of the same
     # requisition is still in approval (po_split.po_is_released reads this PO's own approval request,
     # or the old Purchase Head / Director / Partner stamps for POs approved before the engine).
     from app.modules.p2p.po_split import po_is_released
     if not po_is_released(db, po):
-        raise ValueError(f"PO '{po.po_number}' hasn't completed its own approval yet (Purchase Head / Senior manager / Director) — an invoice can't be booked against it until it has. Other POs of the same requisition don't matter; wait for this PO's approval to finish.")
+        raise ValueError(f"{po_phrase(po)} hasn't completed its own approval yet (Purchase Head / Senior manager / Director) — an invoice can't be booked against it until it has. Other POs of the same requisition don't matter; wait for this PO's approval to finish.")
 
     qty_po, qty_gr, received_value = _po_grn_rollup(db, purchase_order_id)
     if qty_gr <= 0:
-        raise ValueError(f"No goods have been accepted against PO '{po.po_number}' yet — record and inspect the GRN before booking the vendor's invoice.")
+        raise ValueError(f"No goods have been accepted against {po_phrase(po)} yet — record and inspect the GRN before booking the vendor's invoice.")
 
     prior = db.query(VendorInvoice).filter(
         VendorInvoice.purchase_order_id == purchase_order_id, VendorInvoice.status != "cancelled",
@@ -610,7 +611,7 @@ def check_three_way_match(db: Session, *, purchase_order_id: int, invoice_qty: f
     po_value_pre_tax = round(sum(i.quantity * i.unit_price for i in po.items), 2) if po_is_priced else None
     if po_value_pre_tax is not None and prior_amount + invoice_amount > po_value_pre_tax * (1 + AMOUNT_TOLERANCE_PCT / 100) + 1e-9:
         raise ValueError(
-            f"This invoice would take the total invoiced on PO '{po.po_number}' to {prior_amount + invoice_amount:,.2f}, "
+            f"This invoice would take the total invoiced on {po_phrase(po)} to {prior_amount + invoice_amount:,.2f}, "
             f"above the approved PO value of {po_value_pre_tax:,.2f} (before GST). "
             f"Already invoiced: {prior_amount:,.2f}. The PO must be amended and re-approved to pay more."
         )
@@ -768,7 +769,7 @@ def create_vendor_invoice(
             if l.get("po_item_id"):
                 po_item = po_items.get(l["po_item_id"])
                 if po_item is None:
-                    where = f"PO '{po.po_number}'" if po is not None else "a direct (non-PO) invoice"
+                    where = po_phrase(po) if po is not None else "a direct (non-PO) invoice"
                     raise ValueError(f"Line {i}: PO line #{l['po_item_id']} is not on {where} — pick the line from this invoice's own PO.")
                 if l.get("store_item_id") and po_item.store_item_id and l["store_item_id"] != po_item.store_item_id:
                     raise ValueError(f"Line {i}: the item doesn't match PO line #{po_item.id} — invoice the item that was ordered on that line.")
@@ -779,7 +780,7 @@ def create_vendor_invoice(
         if invoice_amount is None or not expense_gl_account_id:
             raise ValueError("Add at least one invoice line (ledger, quantity, rate, GST rate).")
         line, totals = _legacy_single_line(
-            description=f"Against PO {po.po_number}" if po else "Purchase", qty=invoice_qty or 1,
+            description=f"Against {po_phrase(po)}" if po else "Purchase", qty=invoice_qty or 1,
             taxable=invoice_amount, tax=invoice_gst or 0, interstate=interstate, gl_account_id=expense_gl_account_id,
             allowed_rates=gst.active_rates(db),
         )

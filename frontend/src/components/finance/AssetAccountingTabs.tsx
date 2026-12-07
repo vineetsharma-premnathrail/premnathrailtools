@@ -5,6 +5,7 @@
 // Reconciliation (register vs ledger) and Tax Depreciation (Income-tax block
 // schedule + deferred tax). Backend: accounts/routes/asset_accounting.py.
 import { RecLink, poHref, customerHref, voucherHref } from '@/components/finance/RecordLink'
+import PoNo from '@/components/p2p/PoNo'
 import React, { useEffect, useMemo, useState } from 'react'
 import { accountsApi, crmApi } from '@/lib/api'
 import { extractErrorMessages } from '@/lib/validation'
@@ -179,7 +180,7 @@ export function CapitalisationTab({ canManage }: { canManage: boolean }) {
             <thead><tr><th style={thStyle}>PO <RowCount count={queue.received_not_invoiced.length} /></th><th style={thStyle}>Vendor</th><th style={thStyle}>Item</th><th style={numTh}>Qty received, not billed</th><th style={numTh}>Value at PO rate</th></tr></thead>
             <tbody>
               {queue.received_not_invoiced.map((r) => (
-                <tr key={r.po_item_id}><td style={tdStyle}><RecLink href={poHref(r)}>{r.po_number}</RecLink></td><td style={tdStyle}>{r.vendor_name}</td><td style={tdStyle}>{r.description}</td>
+                <tr key={r.po_item_id}><td style={tdStyle}><RecLink href={poHref(r)}><PoNo po={r.po_number} tally={r.tally_po_number} stacked /></RecLink></td><td style={tdStyle}>{r.vendor_name}</td><td style={tdStyle}>{r.description}</td>
                   <td style={numTd}>{r.received_not_invoiced_qty}</td><td style={numTd}>{inr(r.estimated_value)}</td></tr>
               ))}
             </tbody>

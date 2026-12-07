@@ -10,6 +10,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session, selectinload
 
+from app.modules.p2p.po_ref import po_phrase, tally_no
 from app.core.data_scope import ensure_in_scope
 from app.core.permissions import ensure_feature_action, require_tab_access, require_tab_action
 from app.modules.p2p.pricing import mask_for
@@ -40,6 +41,7 @@ def _out(db: Session, am: P2PPOAmendment, po: P2PPurchaseOrder | None = None, wa
     resp = POAmendmentResponse.model_validate(am)
     po = po or db.get(P2PPurchaseOrder, am.purchase_order_id)
     resp.po_number = po.po_number if po else None
+    resp.tally_po_number = tally_no(po)
     for attr, uid in (("requested_by_name", am.requested_by_id), ("decided_by_name", am.decided_by_id)):
         if uid:
             u = db.get(User, uid)
@@ -77,13 +79,13 @@ def amendment_context(po_id: int, db: Session = Depends(get_db), user: User = De
     released = po_is_released(db, po)
     blocked = None
     if po.status in ("draft", "cancelled"):
-        blocked = f"PO {po.po_number} is {po.status} — only a released PO is amended."
+        blocked = f"{po_phrase(po)} is {po.status} — only a released PO is amended."
     elif not released:
-        blocked = f"PO {po.po_number} is still in approval — ask the approver to return it for changes instead."
+        blocked = f"{po_phrase(po)} is still in approval — ask the approver to return it for changes instead."
     elif pending:
         blocked = f"Amendment {pending.amendment_no} is waiting for approval."
     return mask_for(user, "purchase_orders", {
-        "po_id": po.id, "po_number": po.po_number, "amendment_no": po.amendment_no or 0, "released": released,
+        "po_id": po.id, "po_number": po.po_number, "tally_po_number": tally_no(po), "amendment_no": po.amendment_no or 0, "released": released,
         "can_amend": blocked is None, "blocked_reason": blocked, "pending_amendment_id": pending.id if pending else None,
         "expected_delivery": po.expected_delivery, "delivery_terms": po.delivery_terms, "total_value": po.total_value,
         "p2p_request_id": po.p2p_request_id,

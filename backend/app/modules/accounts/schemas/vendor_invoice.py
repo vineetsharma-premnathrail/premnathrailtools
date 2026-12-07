@@ -43,6 +43,7 @@ class VendorInvoiceResponse(BaseModel):
     invoice_type: str = "po"
     purchase_order_id: int | None = None
     po_number: str | None = None
+    tally_po_number: str | None = None  # Tally PO number once Accounts uploaded it
     vendor_id: int
     vendor_name: str | None = None
     invoice_number: str

@@ -27,6 +27,7 @@ import {
   ApprovalBadge, ledgerOptions,
 } from '@/components/finance/financeUi'
 import { RowCount, DetailGroup, DetailRow } from '@/components/shared/ui'
+import PoNo, { poLabel } from '@/components/p2p/PoNo'
 
 const STATUS_LABELS: Record<string, string> = {
   draft: 'Draft', submitted: 'Awaiting approval', approved: 'Approved — apply to bank', active: 'Active', released: 'Released', invoked: 'Invoked', cancelled: 'Cancelled',
@@ -51,7 +52,7 @@ function LinkedTo({ bg }: { bg: BankGuarantee }) {
   const parts: React.ReactNode[] = []
   if (bg.sales_order_number) parts.push(bg.sales_order_number)
   if (bg.tender_label) parts.push(<RecLink href={recPath('/dashboard/crm/tenders', bg, 'tender_id')}>{bg.tender_label}</RecLink>)
-  if (bg.purchase_order_number) parts.push(<RecLink href={poHref(bg)}>{bg.purchase_order_number}</RecLink>)
+  if (bg.purchase_order_number) parts.push(<RecLink href={poHref(bg)}><PoNo po={bg.purchase_order_number} tally={bg.purchase_order_tally_number} /></RecLink>)
   if (parts.length === 0) return <>—</>
   return <>{parts.map((p, i) => <span key={i}>{i > 0 && ' · '}{p}</span>)}</>
 }
@@ -359,7 +360,7 @@ function Detail({ id, onClose, onChanged }: { id: number; onClose: () => void; o
               {(bg.customer_name || bg.vendor_name) && bg.counterparty_name && <DetailRow label="Name on the instrument">{bg.counterparty_name}</DetailRow>}
               <DetailRow label="Bank">{bg.bank_account_label || bg.issuing_bank_name || null}</DetailRow>
               <DetailRow label="Instrument no.">{bg.instrument_number || null}</DetailRow>
-              <DetailRow label="Linked to">{[bg.sales_order_number, bg.tender_label, bg.purchase_order_number].filter(Boolean).join(' · ') || null}</DetailRow>
+              <DetailRow label="Linked to">{[bg.sales_order_number, bg.tender_label, bg.purchase_order_number ? poLabel(bg.purchase_order_number, bg.purchase_order_tally_number) : null].filter(Boolean).join(' · ') || null}</DetailRow>
               {bg.purpose && <DetailRow label="Purpose">{bg.purpose}</DetailRow>}
             </DetailGroup>
             <DetailGroup title="Amount & dates">

@@ -157,7 +157,8 @@ def purchases(db: Session, project_id: int | None, show_prices: bool) -> list[di
     pos_by_pr: dict[int, list[dict]] = {}
     for po in pos:
         pos_by_pr.setdefault(po.p2p_request_id, []).append({
-            "id": po.id, "po_number": po.po_number, "vendor_name": po.vendor_name, "po_date": po.po_date,
+            "id": po.id, "po_number": po.po_number, "tally_po_number": po.external_ref or None,
+            "vendor_name": po.vendor_name, "po_date": po.po_date,
             "status": po.status, "status_label": _label(PO_STATUS_LABELS, po.status),
             "total_amount": po.total_value if show_prices else None, "grns": grns_by_po.get(po.id, []),
         })

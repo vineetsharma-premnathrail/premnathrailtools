@@ -13,6 +13,7 @@ import { poTermsApi, type PoTermsField, type PoTermsState } from '@/lib/api'
 import { extractErrorMessages } from '@/lib/validation'
 import { downloadBlob } from '@/lib/reports/download'
 import { formatDateTime } from '@/lib/format'
+import { poDisplay, poLabel } from '@/components/p2p/PoNo'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
 import { FormSheet, SheetColumns, SheetSection, SheetIcon, SheetError, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
 
@@ -47,7 +48,7 @@ export default function PoTermsDialog({ poId, onClose, onSaved }: { poId: number
       onSaved?.()
       if (thenPdf) {
         if (!s.has_document) { setNotice('Saved. The PDF can be downloaded once Accounts upload the Tally PO.'); return }
-        downloadBlob(await poTermsApi.pdf(poId), `${s.po_number.replace(/\//g, '-')} with terms.pdf`)
+        downloadBlob(await poTermsApi.pdf(poId), `${poDisplay(s.po_number, s.tally_po_number).replace(/\//g, '-')} with terms.pdf`)
         setNotice('Saved. The PDF (Tally PO + terms pages) was downloaded.')
       } else {
         setNotice('Saved.')
@@ -84,7 +85,7 @@ export default function PoTermsDialog({ poId, onClose, onSaved }: { poId: number
     if (!state) return
     setBusy('pdf'); setError(''); setNotice('')
     try {
-      downloadBlob(await poTermsApi.pdf(poId), `${state.po_number.replace(/\//g, '-')} with terms.pdf`)
+      downloadBlob(await poTermsApi.pdf(poId), `${poDisplay(state.po_number, state.tally_po_number).replace(/\//g, '-')} with terms.pdf`)
       setNotice('The PDF (Tally PO + terms pages) was downloaded.')
     } catch (err) {
       setError(extractErrorMessages(err, 'Could not prepare the PDF.').join(' '))
@@ -116,7 +117,7 @@ export default function PoTermsDialog({ poId, onClose, onSaved }: { poId: number
   )
 
   return (
-    <FormSheet width={1160} icon="list" title={canSubmit ? 'Add terms pages' : 'PO terms pages'} subtitle={state ? `${state.po_number}${state.vendor_name ? ` · ${state.vendor_name}` : ''}` : 'Loading…'}
+    <FormSheet width={1160} icon="list" title={canSubmit ? 'Add terms pages' : 'PO terms pages'} subtitle={state ? `${poLabel(state.po_number, state.tally_po_number)}${state.vendor_name ? ` · ${state.vendor_name}` : ''}` : 'Loading…'}
       onClose={close} busy={!!busy}
       footer={<>
         <button type="button" onClick={close} disabled={!!busy} style={sheetBtn('secondary', SHEET.INK, !!busy)}>{canEdit ? 'Cancel' : 'Close'}</button>

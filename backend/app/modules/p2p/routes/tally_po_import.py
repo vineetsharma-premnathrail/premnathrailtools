@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
+from app.modules.p2p.po_ref import file_safe, po_phrase
 from app.core.config import settings
 from app.core.data_scope import ensure_in_scope
 from app.core.permissions import ensure_feature_action, ensure_tab_action
@@ -44,10 +45,10 @@ async def get_tally_po_document(
     ensure_feature_action(user, "p2p", "purchase_orders", "po_document", "view")
     po = _tally_po_or_404(db, user, po_id)
     if not po.document_sharepoint_path:
-        raise HTTPException(status_code=404, detail=f"{po.po_number} has no Tally PO document attached yet.")
+        raise HTTPException(status_code=404, detail=f"{po_phrase(po)} has no Tally PO document attached yet. Accounts upload the Tally PO on the PO first.")
     content, _content_type = await download_file_content(settings.SHAREPOINT_SITE_ID, po.document_sharepoint_path)
-    name = po.document_filename or f"{po.po_number}.pdf"
-    ascii_name = name.encode("ascii", "ignore").decode().replace('"', "").replace("\\", "") or f"{po.po_number}.pdf"
+    name = po.document_filename or f"{file_safe(po)}.pdf"
+    ascii_name = name.encode("ascii", "ignore").decode().replace('"', "").replace("\\", "") or f"{file_safe(po)}.pdf"
     return Response(content=content, media_type="application/pdf", headers={
         "Content-Disposition": f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name)}",
         "X-Content-Type-Options": "nosniff",

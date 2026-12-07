@@ -12,6 +12,7 @@ from datetime import date
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session, selectinload
 
+from app.modules.p2p.po_ref import po_phrase, tally_no
 from app.core.data_scope import ensure_in_scope
 from app.core.permissions import ensure_feature_action
 from app.db.session import get_db
@@ -47,6 +48,7 @@ def _to_response(db: Session, rtv: P2PVendorReturn) -> P2PVendorReturnResponse:
     resp.grn_number = grn.grn_number if grn else None
     po = db.get(P2PPurchaseOrder, rtv.purchase_order_id)
     resp.po_number = po.po_number if po else None
+    resp.tally_po_number = tally_no(po)
     if rtv.store_location_id:
         loc = db.get(StoreLocation, rtv.store_location_id)
         resp.store_location_name = loc.name if loc else None
@@ -108,7 +110,7 @@ def _raise_debit_note(db: Session, rtv: P2PVendorReturn, po: P2PPurchaseOrder, u
         return
     posted = sorted((i for i in invoices if i.status == "posted"), key=lambda i: (i.invoice_date, i.id), reverse=True)
     if not posted:
-        rtv.debit_note_message = (f"Invoice(s) {', '.join(i.invoice_number or str(i.id) for i in invoices)} on PO {po.po_number} aren't posted yet — "
+        rtv.debit_note_message = (f"Invoice(s) {', '.join(i.invoice_number or str(i.id) for i in invoices)} on {po_phrase(po)} aren't posted yet — "
                                   f"Finance must book them only for the quantity still received ({still_received:g}), or raise a debit note after posting.")
         return
     lines, left = [], to_debit
@@ -124,7 +126,7 @@ def _raise_debit_note(db: Session, rtv: P2PVendorReturn, po: P2PPurchaseOrder, u
     try:
         note = create_party_note(db, note_type="debit_note", note_date=rtv.return_date, lines=lines, created_by_id=user.id,
                                  vendor_invoice_id=posted[0].id, reason="return",
-                                 narration=f"Goods returned to vendor on {rtv.rtv_number} (GRN / PO {po.po_number}).")
+                                 narration=f"Goods returned to vendor on {rtv.rtv_number} (GRN / {po_phrase(po)}).")
     except ValueError as e:
         rtv.debit_note_message = f"Debit note couldn't be raised automatically: {e} Finance must raise it by hand (Finance › Purchase › Debit notes)."
         return

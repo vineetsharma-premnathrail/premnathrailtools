@@ -27,6 +27,7 @@ import BackToQuotesDialog from '@/components/p2p/BackToQuotesDialog'
 import ReopenRequestDialog from '@/components/p2p/ReopenRequestDialog'
 import AdminRevertAwardsDialog from '@/components/p2p/AdminRevertAwardsDialog'
 import RfqHandoffPanel from '@/components/p2p/RfqHandoffPanel'
+import PoNo, { poLabel } from '@/components/p2p/PoNo'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
 import { FormSheet, SheetSection, SheetIcon, SheetError, SHEET, sheetBtn, sheetLabel } from '@/components/shared/FormSheet'
 
@@ -310,7 +311,7 @@ export default function RfqDetailPage() {
           {/* One PO button, like the requisition's RFQ button (owner, 2026-12-03): one PO opens, several list their numbers. */}
           {canViewPos && (
             <OpenListButton label="PO" tour="rfq-detail-open-po"
-              items={rfqPos.map((po) => ({ key: po.id, label: po.po_number, sub: po.vendor_name, title: `Open the PO ${po.po_number}${po.vendor_name ? ` (${po.vendor_name})` : ''}` }))}
+              items={rfqPos.map((po) => ({ key: po.id, label: poLabel(po.po_number, po.tally_po_number), sub: po.vendor_name, title: `Open the PO ${poLabel(po.po_number, po.tally_po_number)}${po.vendor_name ? ` (${po.vendor_name})` : ''}` }))}
               onOpen={(k) => { const po = rfqPos.find((x) => x.id === k); if (po) router.push(recordPath('/dashboard/p2p/purchase-orders/open', po)) }} />
           )}
           {/* A saved draft: finish it on the RFQ form (it loads this draft) and send it from there. */}
@@ -473,7 +474,7 @@ export default function RfqDetailPage() {
       )}
       {reopenOpen && (
         <ReopenRequestDialog rfqId={rfq.id} rfqNumber={rfq.rfq_number}
-          vendors={liveHandoffs.map((h) => ({ vendor_quotation_id: h.vendor_quotation_id, vendor_name: h.vendor_name, po_numbers: h.po_numbers }))}
+          vendors={liveHandoffs.map((h) => ({ vendor_quotation_id: h.vendor_quotation_id, vendor_name: h.vendor_name, po_numbers: h.po_numbers.map((n, i) => poLabel(n, h.tally_po_numbers?.[i])) }))}
           onClose={() => setReopenOpen(false)}
           onDone={() => { setReopenOpen(false); setStageNotice({ ok: true, text: 'Your request was sent. Accounts and the RFQ\'s purchaser have been asked to approve it; you will be told when it is decided.' }); load() }} />
       )}
@@ -567,7 +568,7 @@ export default function RfqDetailPage() {
                     const st = PO_STATUS[po.status] || { label: po.status, hex: '#64748b' }
                     return (
                       <tr key={po.id} onClick={() => router.push(recordPath('/dashboard/p2p/purchase-orders/open', po))} style={{ cursor: 'pointer' }}>
-                        <td style={{ ...invTd, fontWeight: 600, color: TEXT.heading, whiteSpace: 'nowrap' }}><RecordLink base={RECORD_BASE.po} row={po} title={`Open ${po.po_number}`} style={{ color: TEXT.heading }}>{po.po_number}</RecordLink></td>
+                        <td style={{ ...invTd, fontWeight: 600, color: TEXT.heading, whiteSpace: 'nowrap' }}><RecordLink base={RECORD_BASE.po} row={po} title={`Open ${poLabel(po.po_number, po.tally_po_number)}`} style={{ color: TEXT.heading }}><PoNo po={po.po_number} tally={po.tally_po_number} stacked /></RecordLink></td>
                         <td style={invTd}>{po.vendor_name ? <RecordLink base={RECORD_BASE.vendor} row={po} idKey="vendor_id" allowed={can('p2p', 'vendors', 'view')} title="Open the vendor" style={{ fontWeight: 500 }}>{po.vendor_name}</RecordLink> : '—'}</td>
                         <td style={invTd}><Pill label={st.label} hex={st.hex} /></td>
                         {seePoPrices && <td style={{ ...invTd, textAlign: 'right', whiteSpace: 'nowrap' }}>{po.total_value != null ? `₹${po.total_value.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '—'}</td>}
@@ -583,7 +584,7 @@ export default function RfqDetailPage() {
                                 title="Open this draft PO, change what the approver asked for, and send it for approval again (same PO number)">Edit &amp; send for approval</button>
                             )}
                             {po.status === 'draft' && canDiscardDraft && (
-                              <button type="button" data-tour="rfq-detail-discard-po-draft" onClick={() => { setPoNotice(''); setDiscardTarget({ rfqId: rfq.id, poId: po.id, poNumber: po.po_number, vendorName: po.vendor_name }) }}
+                              <button type="button" data-tour="rfq-detail-discard-po-draft" onClick={() => { setPoNotice(''); setDiscardTarget({ rfqId: rfq.id, poId: po.id, poNumber: poLabel(po.po_number, po.tally_po_number), vendorName: po.vendor_name }) }}
                                 style={{ ...linkBtn, color: '#b91c1c' }}
                                 title="Throw this draft PO away: its quantity goes back to open and the Tally number can be used again">Discard draft</button>
                             )}

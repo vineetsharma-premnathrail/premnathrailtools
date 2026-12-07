@@ -22,6 +22,7 @@ from datetime import datetime
 
 from sqlalchemy.orm import Session
 
+from app.modules.p2p.po_ref import po_phrase
 from app.core.settings_framework import SettingSpec, get_setting
 from app.modules.p2p.models.purchase_order import P2PPurchaseOrder
 
@@ -135,7 +136,7 @@ def terms_signoff_spot() -> dict:
 
 
 def tally_changed_problem(po: P2PPurchaseOrder) -> str:
-    return (f"PO {po.po_number}'s Tally PDF changed after approval - the file on record is not the one the approvers saw, so it is not "
+    return (f"{po_phrase(po)}'s Tally PDF changed after approval - the file on record is not the one the approvers saw, so it is not "
             "stamped or mailed. Ask Accounts to restore the approved Tally PDF (or raise a PO amendment if the order really changed).")
 
 
@@ -157,7 +158,7 @@ def plan(db: Session, po: P2PPurchaseOrder, pdf: bytes, *, terms_pages: bool = F
     stamp, sig = _images(db, director)
     problems = []
     if sig is None:
-        problems.append(f"{name} approved PO {po.po_number} but has no signature saved - add it in Organization > Info > Directors.")
+        problems.append(f"{name} approved {po_phrase(po)} but has no signature saved - add it in Organization > Info > Directors.")
     if stamp is None:
         problems.append("No company stamp is saved - add it in Organization > Info > Company stamp.")
     problem = " ".join(problems) or None
@@ -198,7 +199,7 @@ def sign_checked(db: Session, po: P2PPurchaseOrder, pdf: bytes, *, terms_pages: 
         out = apply(pdf, draw)
     except Exception:  # a damaged / encrypted PDF
         logger.exception("Could not stamp the Director sign-off on PO %s", po.po_number)
-        return pdf, f"PO {po.po_number}'s PDF could not be stamped with the Director sign-off - try again, or ask Accounts to upload the Tally PDF again."
+        return pdf, f"{po_phrase(po)}'s PDF could not be stamped with the Director sign-off - try again, or ask Accounts to upload the Tally PDF again."
     if problem:
         logger.warning("PO %s goes out with an incomplete Director sign-off: %s", po.po_number, problem)
     return out, problem
@@ -218,7 +219,7 @@ async def sign_checked_async(db: Session, po: P2PPurchaseOrder, pdf: bytes, *, t
         out = await run_in_threadpool(apply, pdf, draw)
     except Exception:
         logger.exception("Could not stamp the Director sign-off on PO %s", po.po_number)
-        return pdf, f"PO {po.po_number}'s PDF could not be stamped with the Director sign-off - try again, or ask Accounts to upload the Tally PDF again."
+        return pdf, f"{po_phrase(po)}'s PDF could not be stamped with the Director sign-off - try again, or ask Accounts to upload the Tally PDF again."
     if problem:
         logger.warning("PO %s goes out with an incomplete Director sign-off: %s", po.po_number, problem)
     return out, problem

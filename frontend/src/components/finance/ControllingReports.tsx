@@ -13,6 +13,7 @@ import { TEXT, BRAND } from '@/lib/theme'
 import { recordHref } from '@/lib/recordRef'
 import { VOUCHER_PATH } from '@/components/finance/voucherLabels'
 import { RecLink, poHref, voucherHref, useRowLink } from '@/components/finance/RecordLink'
+import PoNo from '@/components/p2p/PoNo'
 import FilterMenu from '@/components/shared/FilterMenu'
 import {
   inr, dmy, sectionStyle, secondaryBtnStyle, linkBtnStyle, thStyle, tdStyle, numTd, numTh,
@@ -41,7 +42,7 @@ type IOSummary = {
 type IOReport = {
   summary: IOSummary
   by_ledger: { gl_account_id: number; gl_account_code: string; gl_account_name: string; amount: number }[]
-  commitments: { purchase_order_id: number; po_number: string; po_date: string; vendor_name: string | null; status: string; po_value: number; invoiced_value: number; open_value: number }[]
+  commitments: { purchase_order_id: number; po_number: string; tally_po_number?: string | null; po_date: string; vendor_name: string | null; status: string; po_value: number; invoiced_value: number; open_value: number }[]
   line_items: LineItems
 }
 
@@ -317,7 +318,7 @@ export function InternalOrdersReport({ toDate, initialOrderId }: { toDate: strin
               <tbody>
                 {report.commitments.map((c) => (
                   <tr key={c.purchase_order_id}>
-                    <td style={{ ...tdStyle, fontWeight: 600 }}><RecLink href={poHref(c)}>{c.po_number}</RecLink></td><td style={tdStyle}>{dmy(c.po_date)}</td>
+                    <td style={{ ...tdStyle, fontWeight: 600 }}><RecLink href={poHref(c)}><PoNo po={c.po_number} tally={c.tally_po_number} stacked /></RecLink></td><td style={tdStyle}>{dmy(c.po_date)}</td>
                     <td style={tdStyle}>{c.vendor_name || '—'}</td><td style={tdStyle}>{c.status.replace(/_/g, ' ')}</td>
                     <td style={numTd}>{inr(c.po_value)}</td><td style={numTd}>{inr(c.invoiced_value)}</td><td style={{ ...numTd, fontWeight: 700 }}>{inr(c.open_value)}</td>
                   </tr>

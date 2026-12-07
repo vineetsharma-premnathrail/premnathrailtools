@@ -19,6 +19,7 @@ import { formatDate } from '@/lib/format'
 import { FormSheet, SheetSection, SheetIcon, Req, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
 import P2PNav from '@/components/p2p/P2PNav'
 import RecordLink, { RECORD_BASE } from '@/components/p2p/RecordLink'
+import PoNo, { poLabel } from '@/components/p2p/PoNo'
 import SearchableSelect from '@/components/erp/SearchableSelect'
 import DateField from '@/components/erp/DateField'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
@@ -207,7 +208,7 @@ export default function ItemRatesPage() {
       {itemId && ov && s && (
         <>
           <div data-tour="p2p-rates-summary" style={{ fontSize: 12.5, color: TEXT.muted, marginBottom: 14, display: 'flex', flexWrap: 'wrap', gap: '4px 18px' }}>
-            <span><b style={{ color: TEXT.body }}>Last bought at</b> {s.last_po ? `${money(s.last_po.unit_price)} · ${s.last_po.vendor_name} · ${ddmmyyyy(s.last_po.po_date)} · ${s.last_po.po_number}` : 'never on an approved PO'}</span>
+            <span><b style={{ color: TEXT.body }}>Last bought at</b> {s.last_po ? `${money(s.last_po.unit_price)} · ${s.last_po.vendor_name} · ${ddmmyyyy(s.last_po.po_date)} · ${poLabel(s.last_po.po_number, s.last_po.tally_po_number)}` : 'never on an approved PO'}</span>
             <span><b style={{ color: TEXT.body }}>Best rate today</b> {s.best_current ? `${money(s.best_current.rate)} · ${s.best_current.vendor_name} · from ${SOURCE_LABEL[s.best_current.source]}` : 'no rate yet'}</span>
             {s.lowest_po_price != null && <span><b style={{ color: TEXT.body }}>PO rate range</b> {money(s.lowest_po_price)} – {money(s.highest_po_price)}{s.avg_po_price != null ? ` (average ${money(s.avg_po_price)})` : ''}</span>}
             <span>{s.has_source_list ? 'Approved-vendor list is ON' : 'Any vendor can be ordered from'}</span>
@@ -252,7 +253,7 @@ export default function ItemRatesPage() {
                           {v.last_po ? (
                             <>
                               <span style={{ fontWeight: 600, color: v.last_po.unit_price === lowest.po ? GREEN : TEXT.body }}>{money(v.last_po.unit_price)}</span>
-                              <span style={mutedInline}>{ddmmyyyy(v.last_po.po_date)} · <RecordLink base={RECORD_BASE.po} row={v.last_po} idKey="po_id" allowed={canOpenPo} style={{ fontWeight: 500 }}>{v.last_po.po_number}</RecordLink> · {qty(v.last_po.quantity)} {v.last_po.unit || ''}</span>
+                              <span style={mutedInline}>{ddmmyyyy(v.last_po.po_date)} · <RecordLink base={RECORD_BASE.po} row={v.last_po} idKey="po_id" allowed={canOpenPo} style={{ fontWeight: 500 }}><PoNo po={v.last_po.po_number} tally={v.last_po.tally_po_number} /></RecordLink> · {qty(v.last_po.quantity)} {v.last_po.unit || ''}</span>
                             </>
                           ) : <span style={{ color: TEXT.muted }}>Never bought</span>}
                         </td>
@@ -311,7 +312,7 @@ export default function ItemRatesPage() {
                     {ov.history.map((r, i) => (
                       <tr key={`${r.po_id}-${i}`}>
                         <td style={{ ...td, whiteSpace: 'nowrap' }}>{ddmmyyyy(r.po_date) || '—'}</td>
-                        <td style={td}><RecordLink base={RECORD_BASE.po} row={r} idKey="po_id" allowed={canOpenPo} title={`Open ${r.po_number}`}>{r.po_number}</RecordLink>{r.amendment_no ? ` (A${r.amendment_no})` : ''}</td>
+                        <td style={td}><RecordLink base={RECORD_BASE.po} row={r} idKey="po_id" allowed={canOpenPo} title={`Open ${poLabel(r.po_number, r.tally_po_number)}`}><PoNo po={r.po_number} tally={r.tally_po_number} stacked /></RecordLink>{r.amendment_no ? ` (A${r.amendment_no})` : ''}</td>
                         <td style={td}><span title={r.vendor_name ?? undefined}>{clip(r.vendor_name)}</span></td>
                         <td style={numTd}>{qty(r.quantity)} {r.unit || ''}</td>
                         <td style={{ ...numTd, fontWeight: 600 }}>{money(r.unit_price)}</td>

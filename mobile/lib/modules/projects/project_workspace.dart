@@ -12,6 +12,7 @@ import 'machine_form.dart';
 import 'machine_screen.dart';
 import 'pm_common.dart';
 import 'project_plan.dart';
+import '../../ui/po_no.dart';
 
 /// One project - frontend/src/app/dashboard/projects/[id]/ProjectWorkspace.tsx:
 /// header (code, stage, lifecycle actions) and the tabs Overview, Milestones,
@@ -587,7 +588,7 @@ class _BudgetCard extends StatelessWidget {
                 child: Text('Open purchase orders', style: TextStyle(fontWeight: FontWeight.w600))));
             for (final c in commitments) {
               children.add(InfoLine(
-                  '${c['po_number']}',
+                  poLabel(c['po_number'], c['tally_po_number']),
                   '${s(c['vendor_name']) ?? '—'} · ${fmtDate(c['po_date'])}\nPO ${fmtMoney(c['po_value'])} · invoiced ${fmtMoney(c['invoiced_value'])} · committed ${fmtMoney(c['open_value'])}'));
             }
           }

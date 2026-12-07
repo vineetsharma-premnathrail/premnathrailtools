@@ -33,6 +33,7 @@ from app.modules.main.models.audit_log import AuditLog
 from app.modules.main.models.user import User
 from app.modules.organization.models.approval import ApprovalRequest
 from app.modules.p2p import po_split
+from app.modules.p2p.po_ref import tally_no
 from app.modules.p2p.models.p2p_request import P2PRequest
 from app.modules.p2p.models.purchase_order import P2PPurchaseOrder, P2PPurchaseOrderItem
 from app.modules.p2p.models.rfq import RFQ, RFQ_STAGE_LABELS
@@ -383,7 +384,7 @@ def handoff_views(db: Session, rfqs: list[RFQ]) -> dict[int, dict]:
         out[h.rfq_id]["handoffs"].append({
             "id": h.id, "vendor_quotation_id": h.vendor_quotation_id, "vendor_name": h.vendor_name,
             "is_new_vendor": bool(h.is_new_vendor), "state": state, "state_label": STATE_LABELS.get(state, state),
-            "sent_at": h.sent_at, "sent_by_name": names.get(h.sent_by_id), "po_numbers": [p.po_number for p in pos],
+            "sent_at": h.sent_at, "sent_by_name": names.get(h.sent_by_id), "po_numbers": [p.po_number for p in pos], "tally_po_numbers": [tally_no(p) for p in pos],
             "delivery_days": h.delivery_days,
             "mail_status": h.mail_status, "mail_error": h.mail_error, "withdrawn_at": h.withdrawn_at,
             "reopen_pending": h.reopen_request_id in pending_ids,

@@ -151,6 +151,7 @@ export interface BankGuarantee {
   tender_label: string | null
   purchase_order_id: number | null
   purchase_order_number: string | null
+  purchase_order_tally_number?: string | null
   counterparty_name: string | null
   amount: number
   currency: string

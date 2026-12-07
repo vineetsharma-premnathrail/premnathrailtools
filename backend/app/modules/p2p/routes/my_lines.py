@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.core.permissions import GRANT_HINT, ensure_feature_action, ensure_tab_action
 from app.db.session import get_db
+from app.modules.p2p.po_ref import tally_no
 from app.modules.main.models.user import User
 from app.modules.main.routes.auth import get_current_user
 from app.modules.p2p import po_split
@@ -218,7 +219,7 @@ def my_lines(
             accepted_qty=lp.accepted_qty, open_to_order=lp.open_to_order, pending_receipt=lp.pending_receipt,
             state=lp.state, state_label=lp.state_label, buyer_id=buyer, buyer_name=names.get(buyer),
             po_rejected=lp.po_rejected, rfqs=rfqs.get(it.id, []),
-            pos=[MyLinePo(id=po.id, po_number=po.po_number, stage=infos[po.id].stage, stage_label=STAGES[infos[po.id].stage])
+            pos=[MyLinePo(id=po.id, po_number=po.po_number, tally_po_number=tally_no(po), stage=infos[po.id].stage, stage_label=STAGES[infos[po.id].stage])
                  for po in sorted(pos_by_line.get(it.id, {}).values(), key=lambda p: p.id)],
             last_activity=max(stamps) if stamps else None))
     return MyLinesResponse(rows=rows, total=total, skip=skip, limit=limit, counts=dict(counts))

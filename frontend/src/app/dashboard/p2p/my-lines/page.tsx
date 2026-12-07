@@ -22,6 +22,7 @@ import { isUrgent, priorityLabel } from '@/lib/priority'
 import P2PNav from '@/components/p2p/P2PNav'
 import ReassignLineDialog from '@/components/p2p/ReassignLineDialog'
 import ShortCloseLineDialog from '@/components/p2p/ShortCloseLineDialog'
+import PoNo from '@/components/p2p/PoNo'
 import FilterMenu from '@/components/shared/FilterMenu'
 import { Pill, RowCount, TableScroll, chipBtnStyle, inputStyle, pageBtnStyle, secondaryBtnStyle, smallSecondaryBtnStyle, thStyle, tdStyle, numThStyle, numTdStyle } from '@/components/shared/ui'
 
@@ -322,7 +323,7 @@ export default function MyLinesPage() {
                     <td style={{ ...tdStyle, whiteSpace: 'nowrap' }} onClick={(e) => e.stopPropagation()}>
                       {g.pos.length ? g.pos.map((po, i) => (
                         <span key={po.id}>{i > 0 && ', '}
-                          <Link href={recordPath('/dashboard/p2p/purchase-orders/open', po)} style={{ color: '#2563eb', textDecoration: 'none' }} title={po.stage_label}>{po.po_number}</Link>
+                          <Link href={recordPath('/dashboard/p2p/purchase-orders/open', po)} style={{ color: '#2563eb', textDecoration: 'none' }} title={po.stage_label}><PoNo po={po.po_number} tally={po.tally_po_number} /></Link>
                         </span>
                       )) : <span style={{ color: TEXT.muted }}>—</span>}
                     </td>
@@ -362,7 +363,7 @@ export default function MyLinesPage() {
                           <span key={q.id}>{i > 0 && ', '}{groupMine || canWorkAll ? <Link href={recordPath('/dashboard/p2p/rfq', q)} style={{ color: '#2563eb', textDecoration: 'none' }}>{q.rfq_number}</Link> : q.rfq_number}</span>
                         )) : '—'}</td>
                         <td style={{ ...tdStyle, whiteSpace: 'nowrap', color: TEXT.muted }}>{l.pos.length ? l.pos.map((po, i) => (
-                          <span key={po.id}>{i > 0 && ', '}<Link href={recordPath('/dashboard/p2p/purchase-orders/open', po)} style={{ color: '#2563eb', textDecoration: 'none' }}>{po.po_number}</Link></span>
+                          <span key={po.id}>{i > 0 && ', '}<Link href={recordPath('/dashboard/p2p/purchase-orders/open', po)} style={{ color: '#2563eb', textDecoration: 'none' }}><PoNo po={po.po_number} tally={po.tally_po_number} /></Link></span>
                         )) : '—'}</td>
                         <td style={tdStyle} />
                         {isHead && <td style={tdStyle} />}

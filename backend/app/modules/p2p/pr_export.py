@@ -15,6 +15,7 @@ from datetime import date, datetime
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
+from app.modules.p2p.po_ref import label_from
 from app.core.priority import priority_label
 from app.modules.erp.importing import _FORMULA_STARTS
 from app.modules.main.models.user import User
@@ -163,7 +164,7 @@ def build_requisitions_xlsx(db: Session, prs: list[P2PRequest], show_prices: boo
                     tail = ["", "", "", "", "", "", lp.accepted_qty if lp else "", lp.pending_receipt if lp else ""]
                     money = ["", ""]
                 else:
-                    tail = [po.po_number, _words(po.status), po.vendor_name or "", po.po_date or "", li.delivery_date or po.expected_delivery or "",
+                    tail = [label_from(po.po_number, po.external_ref), _words(po.status), po.vendor_name or "", po.po_date or "", li.delivery_date or po.expected_delivery or "",
                             li.quantity, lp.accepted_qty if lp else "", lp.pending_receipt if lp else ""]
                     money = [li.unit_price if li.unit_price is not None else "", li.line_total if li.line_total is not None else ""]
                 ws.append([p.p2p_number, n] + [""] * (n_pr - 2) + base + tail + (money if show_prices else []))

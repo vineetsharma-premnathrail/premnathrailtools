@@ -40,6 +40,7 @@ import InvalidRecordLink from '@/components/erp/InvalidRecordLink'
 import { FormSheet, SheetIcon, SheetIconName, Optional, Req, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
 import { purposeLabel } from '@/lib/p2pPurpose'
 import { PROJECT_HEAD_PURPOSES } from '@/components/p2p/ProjectHeadPicker'
+import PoNo, { poLabel } from '@/components/p2p/PoNo'
 
 // A pending line on a PR not yet approved says why, not "Awaiting Decision" (owner, 2026-12-03).
 const PRE_APPROVAL_FULFILLMENT: Record<string, string> = {
@@ -294,7 +295,7 @@ export default function MyP2PRequestDetailPage() {
   const [trackerPoList, setTrackerPoList] = useState<TrackerPo[]>([])
   // POs of this requisition waiting for this user's own decision (their approval inbox) - tagged "Needs your action".
   const [myPoActions, setMyPoActions] = useState<number[]>([])
-  const [redatePo, setRedatePo] = useState<{ po_id: number; po_number: string; expected_delivery: string | null } | null>(null)
+  const [redatePo, setRedatePo] = useState<{ po_id: number; po_number: string; tally_po_number?: string | null; expected_delivery: string | null } | null>(null)
   const [trackerKey, setTrackerKey] = useState(0)
   // Lines still waiting for an RFQ (tracker state to_quote); null = tracker not read. 0 hides Raise RFQ (owner, 2026-12-01).
   const [linesToQuote, setLinesToQuote] = useState<number | null>(null)
@@ -389,7 +390,7 @@ export default function MyP2PRequestDetailPage() {
       // Delivery date of each line's POs, with the late days, for the Items tab (owner, 2026-12-01).
       const dl: Record<number, { po: string; date: string; late: number }[]> = {}
       for (const ln of track?.lines || []) {
-        dl[ln.pr_item_id] = ln.pos.filter((x) => x.expected_delivery).map((x) => ({ po: x.po_number, date: x.expected_delivery as string, late: x.late_days || 0 }))
+        dl[ln.pr_item_id] = ln.pos.filter((x) => x.expected_delivery).map((x) => ({ po: poLabel(x.po_number, x.tally_po_number), date: x.expected_delivery as string, late: x.late_days || 0 }))
       }
       setLineDelivery(dl)
       const ta: Record<number, TrackerApproval> = {}
@@ -738,7 +739,7 @@ export default function MyP2PRequestDetailPage() {
           {/* The requisition's POs, same kind of button (owner, 2026-12-03). */}
           {can('p2p', 'purchase_orders', 'view') && (
             <OpenListButton label="PO" tour="pr-detail-open-po"
-              items={allPos.filter((x) => x.status !== 'cancelled').map((x) => ({ key: x.id, label: x.po_number, sub: x.vendor_name }))}
+              items={allPos.filter((x) => x.status !== 'cancelled').map((x) => ({ key: x.id, label: poLabel(x.po_number, x.tally_po_number), sub: x.vendor_name }))}
               onOpen={(k) => { const x = allPos.find((p) => p.id === k); if (x) router.push(recordPath('/dashboard/p2p/purchase-orders/open', x)) }} />
           )}
           {rfqs.filter(canUploadOnRfq).map((r) => (
@@ -765,7 +766,7 @@ export default function MyP2PRequestDetailPage() {
 
       <MessageDialog open={!!error} variant="error" title="Cannot Complete Action" message={error} onClose={() => setError('')} />
       <ConfirmDialog open={confirmMoveGrn != null} danger={false} confirmLabel="Move to GRN"
-        title={`Move ${allPos.find((x) => x.id === confirmMoveGrn)?.po_number || 'this PO'} to GRN?`}
+        title={`Move ${(() => { const mp = allPos.find((x) => x.id === confirmMoveGrn); return mp ? poLabel(mp.po_number, mp.tally_po_number) : 'this PO' })()} to GRN?`}
         message="The store can then receive the goods against this PO. The requester is told."
         onCancel={() => setConfirmMoveGrn(null)}
         onConfirm={async () => {
@@ -1158,7 +1159,7 @@ export default function MyP2PRequestDetailPage() {
               return (
                 <div key={x.po_id} style={{ border: `1px solid ${BORDER.normal}`, borderRadius: 12, padding: '12px 14px' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 6 }}>
-                    <span style={{ fontSize: 14, fontWeight: 700, color: TEXT.heading }}>{x.po_number}</span>
+                    <span style={{ fontSize: 14, fontWeight: 700, color: TEXT.heading }}><PoNo po={x.po_number} tally={x.tally_po_number} /></span>
                     <Pill label={x.stage_label} hex="#2563eb" />
                     {myPoActions.includes(x.po_id) && <Pill label="Needs your action" hex="#dc2626" title="This PO is waiting for your approval" />}
                     {x.vendor_name && <span style={{ fontSize: 12.5, color: TEXT.secondary }}>{x.vendor_name}</span>}
@@ -1194,7 +1195,7 @@ export default function MyP2PRequestDetailPage() {
                 return (
                   <button key={x.id} type="button" role="tab" aria-selected={on} onClick={() => setPickedPoId(x.id)}
                     style={{ ...secondaryBtnStyle, display: 'block', textAlign: 'left', whiteSpace: 'normal', padding: '8px 12px', borderRadius: 10, border: `1px solid ${on ? '#FF7A45' : BORDER.normal}`, background: on ? 'rgba(255,122,69,0.08)' : 'transparent' }}>
-                    <div style={{ fontSize: 13, fontWeight: 700, color: TEXT.heading }}>{x.po_number}</div>
+                    <div style={{ fontSize: 13, fontWeight: 700, color: TEXT.heading }}><PoNo po={x.po_number} tally={x.tally_po_number} stacked /></div>
                     {x.vendor_name && <div style={{ fontSize: 12, color: TEXT.secondary }}>{x.vendor_name}</div>}
                     {myPoActions.includes(x.id) && <div style={{ marginTop: 4 }}><Pill label="Needs your action" hex="#dc2626" title="This PO is waiting for your approval" /></div>}
                   </button>
@@ -1216,13 +1217,13 @@ export default function MyP2PRequestDetailPage() {
                 )}
                 {canDiscardPo && (
                   <button type="button" data-tour="pr-detail-discard-po-draft" disabled={busy} style={{ ...smallSecondaryBtnStyle, color: '#b91c1c' }}
-                    onClick={() => { setPoNotice(''); setDiscardPoTarget({ rfqId: draftPoRfq.id, poId: po.id, poNumber: po.po_number, vendorName: po.vendor_name }) }}>Discard draft PO</button>
+                    onClick={() => { setPoNotice(''); setDiscardPoTarget({ rfqId: draftPoRfq.id, poId: po.id, poNumber: poLabel(po.po_number, po.tally_po_number), vendorName: po.vendor_name }) }}>Discard draft PO</button>
                 )}
               </div>
             </div>
           )}
           <DetailSummary
-            title={`Purchase Order ${po.po_number}`}
+            title={`Purchase Order ${poLabel(po.po_number, po.tally_po_number)}`}
             text={`Order placed with ${po.vendor_name || 'the vendor'} for ${poLines.length || 'the'} line${poLines.length === 1 ? '' : 's'} of this requisition.`}
             meta={<>
               <Pill label={PO_STATUS_LABELS[po.status] || po.status} hex={PO_STATUS_HEX[po.status] || '#64748b'} />
@@ -1251,7 +1252,7 @@ export default function MyP2PRequestDetailPage() {
                 {/* The PO's buyer (or the Purchase head) moves the date while the goods are awaited; the server checks again. */}
                 {['issued', 'acknowledged', 'partially_fulfilled'].includes(po.status)
                   && (allLines || (po.rfq_id != null && (rfqs.find((x) => x.id === po.rfq_id)?.buyer_id ?? rfqs.find((x) => x.id === po.rfq_id)?.created_by_id) === user?.id)) && (
-                  <button type="button" data-tour="pr-detail-po-redate" onClick={() => setRedatePo({ po_id: po.id, po_number: po.po_number, expected_delivery: po.expected_delivery || null })}
+                  <button type="button" data-tour="pr-detail-po-redate" onClick={() => setRedatePo({ po_id: po.id, po_number: po.po_number, tally_po_number: po.tally_po_number, expected_delivery: po.expected_delivery || null })}
                     style={smallSecondaryBtnStyle}>Change</button>
                 )}
               </span>
@@ -1279,7 +1280,7 @@ export default function MyP2PRequestDetailPage() {
             {po.status !== 'cancelled' && (allLines || can('p2p', 'purchase_orders', 'create') || can('p2p', 'purchase_orders', 'edit')
               || (po.rfq_id != null && (rfqs.find((x) => x.id === po.rfq_id)?.buyer_id ?? rfqs.find((x) => x.id === po.rfq_id)?.created_by_id) === user?.id)) && (
               <DetailRow label="Send to vendor">
-                <PoVendorActions key={po.id} poId={po.id} poNumber={po.po_number} refreshKey={po.status} onSent={load} onChanged={load} />
+                <PoVendorActions key={po.id} poId={po.id} poNumber={po.po_number} tallyPoNumber={po.tally_po_number} refreshKey={po.status} onSent={load} onChanged={load} />
               </DetailRow>
             )}
             {/* Move to GRN (owner, 2026-12-03): the PO's purchaser (Purchase head / admin as stand-ins), once the
@@ -1373,7 +1374,7 @@ export default function MyP2PRequestDetailPage() {
                     </div>
                   )
                 })()}
-                title={`PO Approval — ${po.po_number}`} />
+                title={`PO Approval — ${poLabel(po.po_number, po.tally_po_number)}`} />
             </div>
           )}
           {/* Delivery costs are entered with the PO upload, not here (owner, 2026-12-02). */}
@@ -1399,7 +1400,8 @@ export default function MyP2PRequestDetailPage() {
             const ids = pendingPoIdsOf(pr)
             const shown = ids.length ? ids : [engine.po_id as number]
             return shown.map((id, i) => {
-              const label = allPos.find((x) => x.id === id)?.po_number
+              const lp = allPos.find((x) => x.id === id)
+              const label = lp ? poLabel(lp.po_number, lp.tally_po_number) : undefined
               return (
                 <Fragment key={id}>
                   {shown.length > 1 && i === 0 && (
@@ -1500,7 +1502,7 @@ export default function MyP2PRequestDetailPage() {
       </div>
       ))}
 
-      {redatePo && pr && <ChangeDeliveryDialog prId={pr.id} po={redatePo} onClose={() => setRedatePo(null)} onDone={() => { setRedatePo(null); setPoNotice(`New delivery date saved for ${redatePo.po_number}. The requester was told.`); load() }} />}
+      {redatePo && pr && <ChangeDeliveryDialog prId={pr.id} po={redatePo} onClose={() => setRedatePo(null)} onDone={() => { setRedatePo(null); setPoNotice(`New delivery date saved for ${poLabel(redatePo.po_number, redatePo.tally_po_number)}. The requester was told.`); load() }} />}
       {/* Delivery costs and service entries sit inside the picked PO's pane above (owner, 2026-12-02). */}
 
       </>)}

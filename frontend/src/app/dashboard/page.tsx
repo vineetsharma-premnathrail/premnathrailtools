@@ -12,6 +12,7 @@ import { homeApi, HomeSummary } from '@/lib/homeApi'
 import type { ApprovalRequestInfo, PmDeptTask } from '@/types'
 import { extractErrorMessages } from '@/lib/validation'
 import { formatDate } from '@/lib/format'
+import { poLabel } from '@/components/p2p/PoNo'
 import { BRAND, TEXT, GLASS, SHADOWS, BORDER, DANGER } from '@/lib/theme'
 import { CheckCircle, Briefcase, Flask, Users, ShoppingCart, FileText, Storefront, ShieldCheck, Factory, Wrench, PenNib, Lightning, Drop, Kanban, CurrencyInr, Buildings, IdentificationCard } from '@phosphor-icons/react'
 
@@ -398,7 +399,7 @@ export default function DashboardPage() {
               <Link key={po.id} href={recordPath('/dashboard/p2p/purchase-orders/open', po)} className="home-row" style={rowLink}>
                 <Pill label="Approved" hex="#16a34a" />
                 <span style={{ flex: 1, minWidth: 0, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  <b>{po.po_number}</b>{po.vendor_name ? ` · ${po.vendor_name}` : ''}{po.p2p_number ? ` · ${po.p2p_number}` : ''}
+                  <b>{poLabel(po.po_number, po.tally_po_number)}</b>{po.vendor_name ? ` · ${po.vendor_name}` : ''}{po.p2p_number ? ` · ${po.p2p_number}` : ''}
                 </span>
                 <span className="home-meta" style={{ fontSize: 12, color: TEXT.muted, whiteSpace: 'nowrap' }}>{[po.to_send ? 'Send to vendor' : null, po.to_move ? 'Move to GRN' : null].filter(Boolean).join(' · ')} →</span>
               </Link>

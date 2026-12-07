@@ -2025,7 +2025,7 @@ export interface PrStockAvailability { store_item_id: number; available_qty: num
 // PO terms pages (the 2 pages behind the Tally PO) + Send to vendor (owner, 2026-12-01).
 export interface PoTermsField { key: string; label: string; long?: boolean; value: string; /** Printed on page 2 or 3 of the PO. */ page?: number; /** Sections only: one clause per line, numbered 01., 02. on the page. */ numbered?: boolean }
 export interface PoTermsState {
-  po_id: number; po_number: string; vendor_name: string | null; stage: string; stage_label: string
+  po_id: number; po_number: string; tally_po_number?: string | null; vendor_name: string | null; stage: string; stage_label: string
   has_document: boolean; approved: boolean; sent_to_vendor_at: string | null
   fields: PoTermsField[]; sections: PoTermsField[]; saved: boolean; updated_by: string | null; updated_at: string | null
   // The approving Partner's signature stamped on the Tally PO (p2p/po_signature.py): who, or why not yet.
@@ -2045,7 +2045,7 @@ export interface PoVendorMailDraft { to: string[]; cc: string[]; subject: string
   vendor_contacts?: { name: string; email: string }[] }
 /** My approved POs not yet sent to the vendor (dashboard › Needs your action). */
 export const poToSendApi = {
-  mine: async (): Promise<{ id: number; po_number: string; vendor_name: string | null; p2p_number: string | null; po_date: string | null; to_send: boolean; to_move: boolean }[]> => {
+  mine: async (): Promise<{ id: number; po_number: string; tally_po_number?: string | null; vendor_name: string | null; p2p_number: string | null; po_date: string | null; to_send: boolean; to_move: boolean }[]> => {
     const { data } = await apiClient.get('/p2p/purchase-orders/to-send-to-vendor'); return data
   },
 }

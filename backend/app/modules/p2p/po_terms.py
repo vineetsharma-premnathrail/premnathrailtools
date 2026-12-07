@@ -27,6 +27,7 @@ import httpx
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
+from app.modules.p2p.po_ref import file_safe, po_phrase
 from app.core.config import settings
 from app.core.permission_registry import can_perform
 from app.modules.main.models.user import User
@@ -222,11 +223,11 @@ def locked_reason(po: P2PPurchaseOrder, stage: str) -> str | None:
         return None
     if po.status == "draft":
         if getattr(po, "waiting_on", None) == "accounts_reupload":
-            return (f"PO {po.po_number} was returned because the Tally PO itself is wrong. Accounts upload a corrected Tally PO first; "
+            return (f"{po_phrase(po)} was returned because the Tally PO itself is wrong. Accounts upload a corrected Tally PO first; "
                     "the terms pages open for the purchaser again after that.")
-        return (f"PO {po.po_number} is not waiting for its terms pages. They can be changed once Accounts have uploaded the Tally PO "
+        return (f"{po_phrase(po)} is not waiting for its terms pages. They can be changed once Accounts have uploaded the Tally PO "
                 "and it waits for the purchaser.")
-    return (f"Terms of PO {po.po_number} are locked - it is {STAGES.get(stage, stage).lower()}. "
+    return (f"Terms of {po_phrase(po)} are locked - it is {STAGES.get(stage, stage).lower()}. "
             "What the approvers approve is what goes to the vendor.")
 
 
@@ -570,7 +571,7 @@ async def final_pdf(db: Session, po: P2PPurchaseOrder, user: User, with_terms: b
 
     if tally_bytes is None:
         if not has_document(po):
-            raise HTTPException(status_code=409, detail=f"PO {po.po_number} has no uploaded PO file yet. Accounts upload the Tally PO first; then the terms pages can be added.")
+            raise HTTPException(status_code=409, detail=f"{po_phrase(po)} has no uploaded PO file yet. Accounts upload the Tally PO first; then the terms pages can be added.")
         tally_bytes, _ctype = await download_file_content(settings.SHAREPOINT_SITE_ID, po.document_sharepoint_path or "")
     is_pdf = b"%PDF" in tally_bytes[:1024]
     problems: list[str] = []
@@ -596,7 +597,7 @@ async def merged_pdf(db: Session, po: P2PPurchaseOrder, user: User, strict: bool
     """The uploaded Tally PO followed by the two terms pages (final_pdf); 422 when the upload isn't a PDF."""
     from app.utils.sharepoint import download_file_content
     if not has_document(po):
-        raise HTTPException(status_code=409, detail=f"PO {po.po_number} has no uploaded PO file yet. Accounts upload the Tally PO first; then the terms pages can be added.")
+        raise HTTPException(status_code=409, detail=f"{po_phrase(po)} has no uploaded PO file yet. Accounts upload the Tally PO first; then the terms pages can be added.")
     po_bytes, _ctype = await download_file_content(settings.SHAREPOINT_SITE_ID, po.document_sharepoint_path or "")
     if not po_bytes[:1024].lstrip().startswith(b"%PDF") and b"%PDF" not in po_bytes[:1024]:
         raise HTTPException(status_code=422, detail=(
@@ -654,7 +655,7 @@ def draft_mail(db: Session, po: P2PPurchaseOrder, sender: User) -> dict:
               "Regards,", sender.name or sender.email, sender.email]
     return {"to": to, "cc": [sender.email] if sender.email else [], "subject": f"Purchase Order {tally_no}",
             "p2p_request_id": po.p2p_request_id, "vendor_contacts": vendor_contact_list(db, po),
-            "body": "\n".join(lines), "attachment": f"{po.po_number} with terms.pdf".replace("/", "-"),
+            "body": "\n".join(lines), "attachment": f"{file_safe(po)} with terms.pdf",
             # The requisition files of this PO's lines (drawings, specs) go with the PO (owner, 2026-12-03).
             "line_files": [{"id": a.id, "name": a.filename, "size": a.size} for a in po_line_file_rows(db, po)]}
 

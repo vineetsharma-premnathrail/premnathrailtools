@@ -1,5 +1,6 @@
 import os
 
+from app.modules.p2p.po_ref import label_from, po_label, po_phrase
 from app.core.like import like_escape
 from datetime import date, datetime, timedelta, timezone
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, UploadFile, File, Form, Query
@@ -274,8 +275,15 @@ def _apply_account_assignment(db: Session, pr: P2PRequest, payload) -> None:
 
 
 def _to_response(db: Session, pr: P2PRequest, *, include_po: bool = False, user: User | None = None,
-                 with_approval: bool = False) -> P2PRequestResponse:
+                 with_approval: bool = False, with_tally: bool = True) -> P2PRequestResponse:
     resp = P2PRequestResponse.model_validate(pr)
+    if with_tally and pr.po_number:
+        # Tally number everywhere (2026-12-07): the Tally PO numbers of this requisition's live POs, next to po_number.
+        # (The list pages get theirs from _attach_buying_refs in one batched query, hence with_tally=False there.)
+        ext = [r for (r,) in db.query(P2PPurchaseOrder.external_ref)
+               .filter(P2PPurchaseOrder.p2p_request_id == pr.id, P2PPurchaseOrder.status != "cancelled")
+               .order_by(P2PPurchaseOrder.po_number).all() if (r or "").strip()]
+        resp.tally_po_number = ", ".join(r.strip() for r in ext)[:100] or None
     if user is not None and (with_approval or pr.status in _LIVE_APPROVAL_STATUSES or include_po):
         # The central approval engine's view of this requisition (PR stage or
         # its PO) for the viewer — None for items still on the old path.
@@ -575,13 +583,13 @@ def _move_pos_into_engine_or_none(db: Session, pr: P2PRequest, user: User) -> st
         raise _refuse_legacy_open("PO", "Purchase orders")
     for po in legacy:
         rfq = db.get(RFQ, po.rfq_id) if po.rfq_id else None
-        buyer = _original_user(db, (rfq.buyer_id if rfq else None) or po.created_by_id, po.po_number, "buyer")
+        buyer = _original_user(db, (rfq.buyer_id if rfq else None) or po.created_by_id, po_phrase(po), "buyer")
         try:
             p2p_approvals.submit_po(db, pr, po, buyer)
         except HTTPException as exc:
-            raise _move_failed(po.po_number, exc)
+            raise _move_failed(po_phrase(po), exc)
         _write_audit(db, pr.id, "moved_to_workflow", user,
-                     summary=f"PO '{po.po_number}' of {pr.p2p_number} was waiting on the old approval route; moved to Approval Workflows when "
+                     summary=f"{po_phrase(po)} of {pr.p2p_number} was waiting on the old approval route; moved to Approval Workflows when "
                              f"{user.name or user.email} opened it. Approvals given on the old route stay in its history; the workflow decides again.")
     db.commit()
     return _OLD_ROUTE_PO_MSG
@@ -955,10 +963,10 @@ def _edit_block_reason(db: Session, pr: P2PRequest, user: User) -> str | None:
     if rfq:
         return (f"RFQ {rfq[0]} has been raised against this requisition, so it can no longer be edited. "
                 "If the requirement has changed, ask the purchaser to cancel this requisition and raise a new one.")
-    po = db.query(P2PPurchaseOrder.po_number).filter(
+    po = db.query(P2PPurchaseOrder.po_number, P2PPurchaseOrder.external_ref).filter(
         P2PPurchaseOrder.p2p_request_id == pr.id, P2PPurchaseOrder.status != "cancelled").first()
     if po:
-        return f"Purchase order {po[0]} already exists for this requisition, so it can no longer be edited."
+        return f"Purchase order {label_from(po[0], po[1])} already exists for this requisition, so it can no longer be edited."
     issued = [i for i in pr.items if i.fulfillment_status == "stock_issued"]
     if issued:
         return (f"Store has already issued {', '.join(i.item_name for i in issued[:3])} from stock against this requisition, "
@@ -1286,7 +1294,7 @@ async def list_p2p_requests(
 
     prs = query.order_by(P2PRequest.created_at.desc()).offset(skip).limit(limit).all()
 
-    out = [_to_response(db, pr, user=user) for pr in prs]
+    out = [_to_response(db, pr, user=user, with_tally=False) for pr in prs]
     # One procurement status per approved requisition (owner, 2026-11-27): PR approved -> vendor selected ->
     # PO -> GRN, from the lines' progress (batched; no prices, nothing the tracker does not already show).
     working = [pr for pr in prs if pr.status not in _NO_PROGRESS_STATUSES]
@@ -1333,16 +1341,22 @@ def _attach_buying_refs(db: Session, resps: list) -> None:
             line.rfq_numbers.append(number)
     po_rows = (db.query(P2PPurchaseOrder.p2p_request_id, P2PPurchaseOrder.po_number, P2PPurchaseOrder.status,
                         P2PPurchaseOrder.vendor_name, P2PPurchaseOrder.po_date, P2PPurchaseOrder.expected_delivery,
-                        P2PPurchaseOrderItem.pr_item_id)
+                        P2PPurchaseOrderItem.pr_item_id, P2PPurchaseOrder.external_ref)
                .outerjoin(P2PPurchaseOrderItem, P2PPurchaseOrderItem.purchase_order_id == P2PPurchaseOrder.id)
                .filter(P2PPurchaseOrder.p2p_request_id.in_(by_id), P2PPurchaseOrder.status != "cancelled").all())
-    for pr_id, number, status, vendor, po_date, due, pr_item_id in sorted(po_rows, key=lambda x: x[1]):
+    for pr_id, number, status, vendor, po_date, due, pr_item_id, ext_ref in sorted(po_rows, key=lambda x: x[1]):
+        tally = (ext_ref or "").strip() or None
         refs = by_id[pr_id].po_refs
         if not any(x.po_number == number for x in refs):
-            refs.append(P2PRequestPoRef(po_number=number, status=status, vendor_name=vendor, po_date=po_date, expected_delivery=due))
+            refs.append(P2PRequestPoRef(po_number=number, tally_po_number=tally, status=status, vendor_name=vendor,
+                                        po_date=po_date, expected_delivery=due))
+            # The requisition's own po_number is the portal numbers joined; its Tally twin is the Tally numbers joined (where uploaded).
+            r = by_id[pr_id]
+            r.tally_po_number = ", ".join(x.tally_po_number for x in r.po_refs if x.tally_po_number)[:100] or None
         line = line_of.get(pr_item_id)
         if line is not None and number not in line.po_numbers:
             line.po_numbers.append(number)
+            line.tally_po_numbers.append(tally)
 
 
 # A requisition shows its own status (not the lines' procurement progress) until it is approved, and once closed.
@@ -1521,11 +1535,11 @@ async def set_project_head(
         raise HTTPException(status_code=409, detail=(
             f"{pr.p2p_number} is waiting for approval with its approvers already set. Wait for the decision "
             "(or ask an approver to return it), then add the Project Head."))
-    in_approval = db.query(P2PPurchaseOrder.po_number).filter(
+    in_approval = db.query(P2PPurchaseOrder.po_number, P2PPurchaseOrder.external_ref).filter(
         P2PPurchaseOrder.p2p_request_id == pr.id, P2PPurchaseOrder.status == "issued").first()
     if in_approval:
         raise HTTPException(status_code=409, detail=(
-            f"PO {in_approval[0]} is waiting for approval with its approvers already set. Add the Project Head after it is "
+            f"PO {label_from(in_approval[0], in_approval[1])} is waiting for approval with its approvers already set. Add the Project Head after it is "
             "approved, or once it is returned for changes (then send it for approval again)."))
     head = db.get(User, payload.project_head_id)
     if head is None or not head.is_active:
@@ -1628,10 +1642,10 @@ def _pick_pending_po(db: Session, pr: P2PRequest, po_id: int | None, verb: str):
             raise HTTPException(status_code=404, detail=f"PO #{po_id} is not a PO of {pr.p2p_number}. Reload the requisition and pick the PO from its own list.")
         match = next(((p, r) for p, r in pending if p.id == po.id), None)
         if match is None:
-            raise HTTPException(status_code=409, detail=f"PO {po.po_number} is not waiting for approval (it is {po.status.replace('_', ' ')}), so there is nothing to {verb} on it. Reload the requisition to see its current state.")
+            raise HTTPException(status_code=409, detail=f"{po_phrase(po)} is not waiting for approval (it is {po.status.replace('_', ' ')}), so there is nothing to {verb} on it. Reload the requisition to see its current state.")
         return match
     if len(pending) > 1:
-        numbers = ", ".join(p.po_number for p, _ in pending)
+        numbers = ", ".join(po_label(p) for p, _ in pending)
         raise HTTPException(status_code=409, detail=f"{len(pending)} POs of {pr.p2p_number} are waiting for approval ({numbers}). Say which one to {verb}: send its po_id, or use the {verb.capitalize()} button on that PO's own row.")
     return pending[0] if pending else None
 
@@ -1692,9 +1706,9 @@ def _cancel_linked_pos(db: Session, pr: P2PRequest, user: User, why: str) -> lis
         from app.modules.p2p.pre_po import reopen_receipt_for_cancelled_po
         reopen_receipt_for_cancelled_po(db, po, user)
         _write_audit(db, pr.id, "po_cancelled", user,
-                     summary=f"PO '{po.po_number}' cancelled (was {old}) because {why}",
+                     summary=f"{po_phrase(po)} cancelled (was {old}) because {why}",
                      old_status=old, new_status="cancelled")
-    return [po.po_number for po in pos]
+    return [po_label(po) for po in pos]
 
 
 @router.post("/{pr_id}/reject", response_model=P2PRequestResponse)
@@ -1792,7 +1806,7 @@ def _grn_awaiting_inspection(db: Session, pr: P2PRequest) -> str | None:
 def _pos_in_approval(db: Session, pr: P2PRequest) -> list[str]:
     """Numbers of the requisition's live POs that were sent for approval and have not
     been released yet (a draft PO is not in approval)."""
-    return [po.po_number for po in po_split.live_pos(db, pr.id)
+    return [po_label(po) for po in po_split.live_pos(db, pr.id)
             if po.status != "draft" and not po_split.po_is_released(db, po)]
 
 
@@ -2369,7 +2383,7 @@ async def close_p2p_request(
     if pr.status not in ("received", "partially_received"):
         raise HTTPException(status_code=409, detail=f"This requisition just changed to '{pr.status.replace('_', ' ')}' while you were closing it. Reload it and check before closing.")
     short_close = pr.status == "partially_received"
-    waiting = [po.po_number for po in po_split.live_pos(db, pr.id) if po.status == "draft"] + _pos_in_approval(db, pr)
+    waiting = [po_label(po) for po in po_split.live_pos(db, pr.id) if po.status == "draft"] + _pos_in_approval(db, pr)
     if waiting:
         raise HTTPException(status_code=409, detail=f"PO {', '.join(waiting)} of this requisition is still a draft or waiting for approval, so it can't be closed yet. Let the approvers decide it (or reject / withdraw it), then close the requisition.")
     if short_close:

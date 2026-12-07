@@ -17,13 +17,14 @@ Per PO line:
   overdue    days past the PO's expected delivery while something is still open
 
 Own prefix (/p2p/po-reports) so it can never be shadowed by /p2p/purchase-orders/{id}."""
+from app.modules.p2p.po_ref import tally_no
 from app.core.like import like_escape
 import io
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.data_scope import apply_scope, ensure_in_scope
@@ -111,7 +112,7 @@ def item_lines(db: Session, pairs: list[tuple[P2PPurchaseOrderItem, P2PPurchaseO
         rate = float(it.unit_price) if it.unit_price else 0.0
         overdue = (today - po.expected_delivery).days if po.expected_delivery and open_qty > _EPS and po.expected_delivery < today else 0
         rows.append({
-            "po_id": po.id, "po_number": po.po_number, "po_date": po.po_date, "po_status": po.status,
+            "po_id": po.id, "po_number": po.po_number, "tally_po_number": tally_no(po), "po_date": po.po_date, "po_status": po.status,
             "p2p_request_id": po.p2p_request_id, "p2p_number": pr_numbers.get(po.p2p_request_id),
             "vendor_id": po.vendor_id, "vendor_name": po.vendor_name, "po_item_id": it.id, "store_item_id": it.store_item_id,
             "item_code": it.store_item.item_code if it.store_item is not None else None, "item_name": it.item_name,
@@ -150,7 +151,8 @@ def open_items(db: Session, *, vendor_id: int | None = None, vendor_name: str | 
     if store_item_id is not None:
         q = q.filter(P2PPurchaseOrderItem.store_item_id == store_item_id)
     if po_number and po_number.strip():
-        q = q.filter(P2PPurchaseOrder.po_number.ilike(f"%{like_escape(po_number.strip())}%", escape="\\"))
+        like = f"%{like_escape(po_number.strip())}%"
+        q = q.filter(or_(P2PPurchaseOrder.po_number.ilike(like, escape="\\"), P2PPurchaseOrder.external_ref.ilike(like, escape="\\")))
     if date_from:
         q = q.filter(P2PPurchaseOrder.po_date >= date_from)
     if date_to:
@@ -210,7 +212,7 @@ def _report(db, user, vendor_id, vendor_name, store_item_id, po_number, overdue_
 @router.get("/tracking")
 async def po_tracking_list(
     stage: str | None = Query(None, description="awaiting_po (a vendor sent to Accounts with no PO yet), draft, returned, buyer_terms (uploaded by Accounts, waiting for the purchaser's terms pages), reupload (returned as a PO mistake, Accounts upload a corrected Tally PO), in_approval, approved, with_vendor, partly_received, received, short_closed, closed, rejected or cancelled"),
-    search: str | None = Query(None, description="PO no., vendor, requisition, project or item"),
+    search: str | None = Query(None, description="PO no. (Tally or portal number), vendor, requisition, project or item"),
     vendor_id: int | None = Query(None),
     buyer_id: int | None = Query(None),
     overdue_only: bool = Query(False),
@@ -303,12 +305,12 @@ async def po_open_items_export(
     wb = Workbook()
     ws = wb.active
     ws.title = "PO lines"
-    head = ["PO no.", "PO date", "PO stage", "PR no.", "Vendor", "Item code", "Item", "Unit", "Category", "Rate", "Ordered",
+    head = ["Tally PO no.", "PO no.", "PO date", "PO stage", "PR no.", "Vendor", "Item code", "Item", "Unit", "Category", "Rate", "Ordered",
             "Received", "Rejected", "Returned", "Delivered (net)", "Invoiced", "To invoice", "Open qty", "Open value",
             "Expected delivery", "Days overdue"]
     ws.append(safe_row(head))
     for r in rows:
-        ws.append(safe_row([r["po_number"], r["po_date"], r["po_stage_label"], r["p2p_number"], r["vendor_name"], r["item_code"], r["item_name"],
+        ws.append(safe_row([r["tally_po_number"], r["po_number"], r["po_date"], r["po_stage_label"], r["p2p_number"], r["vendor_name"], r["item_code"], r["item_name"],
                    r["unit"], r["category"], r["unit_price"], r["ordered_qty"], r["received_qty"], r["rejected_qty"], r["returned_qty"],
                    r["delivered_qty"], r["invoiced_qty"], r["to_invoice_qty"], r["open_qty"], r["open_value"],
                    r["expected_delivery"], r["days_overdue"]]))
@@ -382,6 +384,6 @@ async def po_history(po_id: int, db: Session = Depends(get_db), _user: User = De
         events.sort(key=lambda e: (e["date"] or date.min))
         lines.append({"po_item_id": it.id, "item_name": it.item_name, "item_code": it.store_item.item_code if it.store_item is not None else None,
                       "unit": it.unit, "ordered_qty": it.quantity, "summary": summary.get(it.id), "events": events})
-    return mask_for(_user, "purchase_orders", {"po_id": po.id, "po_number": po.po_number, "vendor_name": po.vendor_name,
+    return mask_for(_user, "purchase_orders", {"po_id": po.id, "po_number": po.po_number, "tally_po_number": tally_no(po), "vendor_name": po.vendor_name,
                                                "po_date": po.po_date, "expected_delivery": po.expected_delivery,
                                                "status": po.status, "lines": lines})

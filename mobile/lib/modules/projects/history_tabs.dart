@@ -6,6 +6,7 @@ import '../../ui/format.dart';
 import '../../ui/form.dart';
 import '../../ui/widgets.dart';
 import 'pm_common.dart';
+import '../../ui/po_no.dart';
 
 /// "Store Issues", "Purchases" and "Tasks" history tabs shared by the project
 /// page and the machine page (frontend/src/components/projects/ProjectHistoryTables.tsx).
@@ -137,7 +138,7 @@ class PurchasesHistory extends StatelessWidget {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Wrap(spacing: 10, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
           const Text('PO', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFFA8A29E))),
-          Text(txt(po['po_number']), style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+          PoNo(po: po['po_number'], tally: po['tally_po_number'], style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
           Text(txt(po['vendor_name']), style: const TextStyle(fontSize: 12.5)),
           Text(fmtDate(po['po_date']), style: const TextStyle(fontSize: 12.5, color: Brand.muted)),
           Text(fmtMoney(po['total_amount']), style: const TextStyle(fontSize: 12.5)),

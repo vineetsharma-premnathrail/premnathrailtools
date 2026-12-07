@@ -13,6 +13,7 @@ from app.core.import_limits import read_import_upload
 from app.db.session import get_db
 from app.modules.main.models.audit_log import AuditLog
 from app.modules.main.models.user import User
+from app.modules.p2p.po_ref import po_label
 from app.modules.store.models.item import StoreItem
 from app.modules.store.models.job_work import StoreJobWorkReceipt
 from app.modules.store.models.material_issue import StoreMaterialIssue
@@ -117,8 +118,9 @@ async def job_work_po_lines(vendor_id: int = Query(...), db: Session = Depends(g
         P2PPurchaseOrder.vendor_id == vendor_id, P2PPurchaseOrder.status.notin_(("draft", "cancelled")))
     rows = apply_scope(q, user, P2PPurchaseOrder, db).order_by(P2PPurchaseOrder.id.desc()).limit(200).all()
     show_rate = sees_prices_strict(user, "purchase_orders") or sees_stock_values(user)
-    return [{"id": it.id, "label": f"{po.po_number} — {it.item_name}", "unit": it.unit,
-             "unit_price": it.unit_price if show_rate else None, "po_number": po.po_number} for it, po in rows]
+    return [{"id": it.id, "label": f"{po_label(po)} — {it.item_name}", "unit": it.unit,
+             "unit_price": it.unit_price if show_rate else None, "po_number": po.po_number,
+             "tally_po_number": po.external_ref or None} for it, po in rows]
 
 
 @router.get("/receipts")

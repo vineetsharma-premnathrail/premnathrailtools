@@ -105,7 +105,7 @@ export interface CompareLine {
   l1_vendor_quotation_id: number | null
   l1_vendor_quotation_item_id: number | null
   awarded_vendor_quotation_id: number | null
-  last_po: { po_number: string; po_date: string; unit_price: number; vendor_name: string } | null
+  last_po: { po_number: string; tally_po_number?: string | null; po_date: string; unit_price: number; vendor_name: string } | null
   quotes: (CompareCell | null)[]
 }
 
@@ -141,7 +141,7 @@ export interface SplitProposal {
   p2p_number: string
   groups: { vendor_id: number; vendor_name: string; vendor_quotation_id: number; delivery_terms: string | null; lines: SplitProposalLine[] }[]
   unawarded: { pr_item_id: number; item_code: string | null; item_name: string; unit: string | null; quantity: number }[]
-  existing_pos: { id: number; po_number: string; vendor_name: string; status: string; total_value: number | null }[]
+  existing_pos: { id: number; po_number: string; tally_po_number?: string | null; vendor_name: string; status: string; total_value: number | null }[]
 }
 
 export interface AmendmentLineCtx {
@@ -165,6 +165,7 @@ export interface AmendmentLineCtx {
 export interface AmendmentContext {
   po_id: number
   po_number: string
+  tally_po_number?: string | null
   amendment_no: number
   released: boolean
   can_amend: boolean
@@ -195,6 +196,7 @@ export interface POAmendment {
   decision_comment: string | null
   created_at: string | null
   po_number: string | null
+  tally_po_number?: string | null
   approval_request_id: number | null
   waiting_on: string[]
   warnings: string[]
@@ -226,6 +228,7 @@ export interface InfoRecord {
   valid_from: string | null
   valid_to: string | null
   last_po_number: string | null
+  last_tally_po_number?: string | null
   last_po_date: string | null
   last_po_price: number | null
   remarks: string | null
@@ -254,14 +257,14 @@ export interface PriceHistory {
   min_price: number | null
   max_price: number | null
   avg_price: number | null
-  rows: { po_id: number; po_number: string; po_date: string; vendor_name: string; quantity: number; unit: string | null; unit_price: number; tax_rate: number | null; amendment_no: number; p2p_number: string | null }[]
+  rows: { po_id: number; po_number: string; tally_po_number?: string | null; po_date: string; vendor_name: string; quantity: number; unit: string | null; unit_price: number; tax_rate: number | null; amendment_no: number; p2p_number: string | null }[]
 }
 
 export interface ItemVendorRow {
   vendor_id: number | null
   vendor_name: string | null
   vendor_status: string | null
-  last_po: { po_id: number; po_number: string; po_date: string; unit_price: number; quantity: number; unit: string | null; tax_rate: number | null } | null
+  last_po: { po_id: number; po_number: string; tally_po_number?: string | null; po_date: string; unit_price: number; quantity: number; unit: string | null; tax_rate: number | null } | null
   po_count: number
   last_quote: { rfq_id: number; rfq_number: string; quote_date: string | null; unit_price: number; discount_pct: number | null; net_price: number | null; delivery_days: number | null; valid_until: string | null; valid_today: boolean; is_awarded: boolean } | null
   contract: { id: number; unit_price: number | null; lead_time_days: number | null; min_order_qty: number | null; valid_from: string | null; valid_to: string | null; valid_today: boolean; remarks: string | null } | null
@@ -281,7 +284,7 @@ export interface ItemOverview {
   history: PriceHistory['rows']
   summary: {
     vendor_count: number
-    last_po: { po_id: number; po_number: string; po_date: string; vendor_name: string; unit_price: number; quantity: number; unit: string | null } | null
+    last_po: { po_id: number; po_number: string; tally_po_number?: string | null; po_date: string; vendor_name: string; unit_price: number; quantity: number; unit: string | null } | null
     lowest_po_price: number | null
     highest_po_price: number | null
     avg_po_price: number | null

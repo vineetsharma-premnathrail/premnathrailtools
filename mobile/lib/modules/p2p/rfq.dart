@@ -17,6 +17,7 @@ import 'pr_detail.dart';
 import 'purchase_orders.dart' show PoTrackingDetailScreen;
 import 'requisitions.dart' show naturalCompare;
 import 'rfq_handoff.dart';
+import '../../ui/po_no.dart';
 
 // R.F.Q tab (portal app/dashboard/p2p/rfq/page.tsx, rfq/new, rfq/[id]).
 
@@ -1059,7 +1060,7 @@ class _RfqDetailScreenState extends State<RfqDetailScreen> {
                   final s = _poStatus[jStr(po, 'status')] ?? (jStr(po, 'status') ?? '', 0xFF64748B);
                   return InnerCard(children: [
                     Row(children: [
-                      Expanded(child: Text('${po['po_number']}', style: const TextStyle(fontWeight: FontWeight.w700))),
+                      Expanded(child: PoNo(po: po['po_number'], tally: po['tally_po_number'], style: const TextStyle(fontWeight: FontWeight.w700))),
                       Pill(s.$1, Color(s.$2)),
                     ]),
                     Text(jStr(po, 'vendor_name') ?? '—'),
@@ -1074,10 +1075,10 @@ class _RfqDetailScreenState extends State<RfqDetailScreen> {
                       if (jStr(po, 'status') == 'draft' && canDiscard)
                         linkBtn('Discard draft', () async {
                           final ok = await discardPoDraft(context,
-                              rfqId: widget.rfqId, poId: jInt(po, 'id')!, poNumber: '${po['po_number']}', vendorName: jStr(po, 'vendor_name'));
+                              rfqId: widget.rfqId, poId: jInt(po, 'id')!, poNumber: poLabel(po['po_number'], po['tally_po_number']), vendorName: jStr(po, 'vendor_name'));
                           if (ok && mounted) {
                             setState(() => _poNotice =
-                                'Draft PO ${po['po_number']} discarded. Its quantity is open to order again and its Tally number can be used again.');
+                                'Draft PO ${poLabel(po['po_number'], po['tally_po_number'])} discarded. Its quantity is open to order again and its Tally number can be used again.');
                             _load();
                           }
                         }, color: Brand.danger),
@@ -1145,7 +1146,7 @@ class _RfqDetailScreenState extends State<RfqDetailScreen> {
                                 rfqNumber: '${rfq['rfq_number']}',
                                 vendors: [
                                   for (final h in liveHandoffs)
-                                    (vqId: jInt(h, 'vendor_quotation_id')!, name: '${h['vendor_name']}', poNumbers: jStrings(h, 'po_numbers')),
+                                    (vqId: jInt(h, 'vendor_quotation_id')!, name: '${h['vendor_name']}', poNumbers: poLabels(h['po_numbers'], h['tally_po_numbers'])),
                                 ])
                             ? "Your request was sent. Accounts and the RFQ's purchaser have been asked to approve it; you will be told when it is decided."
                             : null)),

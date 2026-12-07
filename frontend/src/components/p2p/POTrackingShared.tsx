@@ -65,7 +65,7 @@ export type TrackRow = {
   reopen_pending: boolean
   /** Accounts clicked Move to GRN: the store can receive it. */
   sent_to_store: boolean
-  po_id: number | null; po_id_ref: string | null; po_number: string | null; po_date: string; po_status: string | null
+  po_id: number | null; po_id_ref: string | null; po_number: string | null; tally_po_number?: string | null; po_date: string; po_status: string | null
   stage: string; stage_label: string; amendment_no: number
   p2p_request_id: number | null; p2p_request_id_ref: string; p2p_number: string | null; pr_status: string | null
   purpose: string | null; purpose_label: string | null; charged_to: string | null

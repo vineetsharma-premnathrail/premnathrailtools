@@ -42,6 +42,7 @@ import { RecLink, vendorHref, customerHref, poHref } from '@/components/finance/
 import InvalidRecordLink from '@/components/erp/InvalidRecordLink'
 import Select from '@/components/shared/Select'
 import FilterMenu from '@/components/shared/FilterMenu'
+import { poLabel } from '@/components/p2p/PoNo'
 
 const TABS = ['All', 'Vendor Payments', 'Customer Receipts', 'Expense Payments', 'Other Receipts', 'Contra'] as const
 type Tab = typeof TABS[number]
@@ -284,9 +285,9 @@ function PaymentsPage() {
     // Customer advances are held on account with a reason — Sales Orders no longer exist to link to.
     if (t === 'vendor') {
       purchaseOrdersApi.list({ limit: 500 })
-        .then((rows: { id: number; po_number: string; status: string; vendor_id?: number | null }[]) =>
+        .then((rows: { id: number; po_number: string; tally_po_number?: string | null; status: string; vendor_id?: number | null }[]) =>
           setOrderOptions(rows.filter((o) => (!o.vendor_id || o.vendor_id === Number(id)) && !['cancelled', 'rejected', 'draft'].includes(o.status))
-            .map((o) => ({ value: String(o.id), label: `${o.po_number} (${o.status})` }))))
+            .map((o) => ({ value: String(o.id), label: `${poLabel(o.po_number, o.tally_po_number)} (${o.status})` }))))
         .catch(() => setOrderNote('Purchase orders could not be loaded (you may not have Purchase access) — give the reason instead.'))
     }
   }

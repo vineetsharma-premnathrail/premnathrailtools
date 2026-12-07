@@ -14,6 +14,7 @@ from fastapi import HTTPException
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.modules.p2p.po_ref import po_phrase
 from app.modules.store.models.item import StoreItem
 from app.modules.store.models.job_work import StoreJobWorkReceipt, StoreJobWorkReceiptComponent, StoreJobWorkReceiptOutput
 from app.modules.store.models.location import StoreLocation
@@ -374,9 +375,9 @@ def create_receipt(db: Session, payload, user) -> StoreJobWorkReceipt:
                 raise HTTPException(status_code=422, detail=f"The job-work PO line for '{item.item_name}' wasn't found — pick it again.")
             po = db.get(P2PPurchaseOrder, po_item.purchase_order_id)
             if issue.vendor_id and po.vendor_id and po.vendor_id != issue.vendor_id:
-                raise HTTPException(status_code=422, detail=f"PO {po.po_number} is with {po.vendor_name}, but the challan went to {issue.vendor_name} — pick that vendor's job-work PO.")
+                raise HTTPException(status_code=422, detail=f"{po_phrase(po)} is with {po.vendor_name}, but the challan went to {issue.vendor_name} — pick that vendor's job-work PO.")
             if po.status in ("draft", "cancelled"):
-                raise HTTPException(status_code=409, detail=f"PO {po.po_number} is {po.status} — the job charge must come from an issued PO.")
+                raise HTTPException(status_code=409, detail=f"{po_phrase(po)} is {po.status} — the job charge must come from an issued PO.")
             po_id = po.id
             rate = po_item.unit_price if rate is None else rate
         if rate is not None and rate < 0:

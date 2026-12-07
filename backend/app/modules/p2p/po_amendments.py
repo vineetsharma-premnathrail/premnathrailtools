@@ -27,6 +27,7 @@ from datetime import date, datetime, timezone
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
+from app.modules.p2p.po_ref import po_phrase, tally_no
 from app.modules.main.models.audit_log import AuditLog
 from app.modules.main.models.user import User
 from app.modules.organization.models.approval import ApprovalRequest, ApprovalWorkflow
@@ -55,7 +56,7 @@ def line_snapshot(i: P2PPurchaseOrderItem) -> dict:
 
 
 def po_snapshot(po: P2PPurchaseOrder) -> dict:
-    return {"po_number": po.po_number, "amendment_no": po.amendment_no or 0, "vendor_name": po.vendor_name,
+    return {"po_number": po.po_number, "tally_po_number": tally_no(po), "amendment_no": po.amendment_no or 0, "vendor_name": po.vendor_name,
             "expected_delivery": _iso(po.expected_delivery), "delivery_terms": po.delivery_terms, "total_value": po.total_value,
             "lines": [line_snapshot(i) for i in sorted(po.items, key=lambda x: x.id or 0)]}
 
@@ -92,14 +93,14 @@ def _check_floors(db: Session, po: P2PPurchaseOrder, changes: list[dict]) -> lis
         pid = c.get("po_item_id")
         line = lines.get(pid) if pid else None
         if c["op"] in ("change", "delete") and line is None:
-            raise HTTPException(status_code=409, detail=f"Line #{pid} is no longer on PO {po.po_number} — reload the PO and amend again.")
+            raise HTTPException(status_code=409, detail=f"Line #{pid} is no longer on {po_phrase(po)} — reload the PO and amend again.")
         name = line.item_name if line else ""
         got, billed = received.get(pid, 0), invoiced.get(pid, 0)
         if c["op"] == "delete":
             if got > 0 or billed > 0 or pid in ses:
                 what = "received" if got > 0 else ("invoiced" if billed > 0 else "confirmed on a service entry")
                 raise HTTPException(status_code=409, detail=(
-                    f"'{name}' can't be deleted from PO {po.po_number}: part of it has already been {what}. "
+                    f"'{name}' can't be deleted from {po_phrase(po)}: part of it has already been {what}. "
                     f"Reduce its quantity to {max(got, billed):g} instead (short-close the balance)."))
         elif c["op"] == "change" and c["field"] == "quantity":
             floor = max(got, billed)
@@ -131,13 +132,13 @@ def build_changes(db: Session, po: P2PPurchaseOrder, pr: P2PRequest | None, payl
     deleted = set(payload.delete_po_item_ids or [])
     for pid in deleted:
         if pid not in lines:
-            raise HTTPException(status_code=422, detail=f"Line #{pid} is not on PO {po.po_number} — reload the PO and try again.")
+            raise HTTPException(status_code=422, detail=f"Line #{pid} is not on {po_phrase(po)} — reload the PO and try again.")
         changes.append({"op": "delete", "po_item_id": pid, "old": line_snapshot(lines[pid])})
     seen = set()
     for ch in payload.changes or []:
         line = lines.get(ch.po_item_id)
         if line is None:
-            raise HTTPException(status_code=422, detail=f"Line #{ch.po_item_id} is not on PO {po.po_number} — reload the PO and try again.")
+            raise HTTPException(status_code=422, detail=f"Line #{ch.po_item_id} is not on {po_phrase(po)} — reload the PO and try again.")
         if ch.po_item_id in deleted:
             raise HTTPException(status_code=422, detail=f"'{line.item_name}' is both changed and deleted — pick one.")
         if ch.po_item_id in seen:
@@ -325,11 +326,11 @@ def _decided(db: Session, req: ApprovalRequest, outcome: str, actor: User) -> No
     if outcome == "approved":
         apply_amendment(db, am, actor)
         am.status = "approved"
-        summary = (f"Amendment {am.amendment_no} of PO '{po.po_number}' approved by {who} and applied "
+        summary = (f"Amendment {am.amendment_no} of {po_phrase(po)} approved by {who} and applied "
                    f"(value {am.old_total or 0:,.2f} → {am.new_total or 0:,.2f}).")
     else:
         am.status = {"rejected": "rejected", "returned": "returned"}.get(outcome, "withdrawn")
-        summary = f"Amendment {am.amendment_no} of PO '{po.po_number}' was {am.status} by {who}; the PO is unchanged." + (
+        summary = f"Amendment {am.amendment_no} of {po_phrase(po)} was {am.status} by {who}; the PO is unchanged." + (
             f" Comment: {comment}" if comment else "")
     am.decided_by_id = actor.id
     am.decided_at = datetime.now(timezone.utc)
@@ -406,15 +407,15 @@ def submit(db: Session, po: P2PPurchaseOrder, pr: P2PRequest | None, payload, us
 
     if po.status in ("draft", "cancelled"):
         raise HTTPException(status_code=409, detail=(
-            f"PO {po.po_number} is {po.status} — a draft is edited directly on the PO page, and a cancelled PO can't be amended."))
+            f"{po_phrase(po)} is {po.status} — a draft is edited directly on the PO page, and a cancelled PO can't be amended."))
     if not po_is_released(db, po):
         raise HTTPException(status_code=409, detail=(
-            f"PO {po.po_number} is still waiting for its approval. Ask the approver to return it for changes instead of amending it."))
+            f"{po_phrase(po)} is still waiting for its approval. Ask the approver to return it for changes instead of amending it."))
     pending = db.query(P2PPOAmendment).filter(P2PPOAmendment.purchase_order_id == po.id,
                                               P2PPOAmendment.status == "pending_approval").first()
     if pending:
         raise HTTPException(status_code=409, detail=(
-            f"Amendment {pending.amendment_no} of PO {po.po_number} is still waiting for approval. Withdraw it, or wait for its decision, "
+            f"Amendment {pending.amendment_no} of {po_phrase(po)} is still waiting for approval. Withdraw it, or wait for its decision, "
             "before raising another."))
     seed_workflow(db)
     ensure_matches_po_workflow(db)
@@ -444,14 +445,14 @@ def submit(db: Session, po: P2PPurchaseOrder, pr: P2PRequest | None, payload, us
     risk = po_risk_context(po, po_risk_flags(db, pr, po)) if pr else {"vendor_name": po.vendor_name}
     ctx = {**(_pr_context(pr) if pr else {}), **risk, "value_change": round((am.new_total or 0) - (am.old_total or 0), 2)}
     req = engine.submit(db, AMEND_KEY, entity_id=am.id, requester=user,
-                  title=f"PO {po.po_number} amendment {am.amendment_no}" + (f" — {po.vendor_name}" if po.vendor_name else ""),
-                  reference=f"{po.po_number}-A{am.amendment_no}", amount=am.new_total, context=ctx,
+                  title=f"{po_phrase(po)} amendment {am.amendment_no}" + (f" — {po.vendor_name}" if po.vendor_name else ""),
+                  reference=(f"{po_phrase(po)} amendment {am.amendment_no}" if tally_no(po) else f"{po.po_number}-A{am.amendment_no}"), amount=am.new_total, context=ctx,
                   branch_id=getattr(user, "branch_id", None))
     from app.modules.p2p import notify as p2p_notify
     from app.modules.p2p.approvals import _AfterDecisionTasks
     p2p_notify.po_amendment_submitted(db, _AfterDecisionTasks(), po, am, user, req)
     if pr is not None:
         db.add(AuditLog(entity_type="p2p_request", entity_id=pr.id, action="po_amendment_submitted", performed_by_id=user.id,
-                        summary=f"{user.name or user.email} raised amendment {am.amendment_no} of PO '{po.po_number}' "
+                        summary=f"{user.name or user.email} raised amendment {am.amendment_no} of {po_phrase(po)} "
                                 f"({len(changes)} change(s)): {reason}"))
     return am, warnings

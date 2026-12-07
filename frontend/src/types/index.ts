@@ -1562,6 +1562,8 @@ export interface P2PRequestLineItem extends P2POrderProjectLineLink {
   /** RFQ / PO numbers this line is on (requisition list only). */
   rfq_numbers?: string[]
   po_numbers?: string[]
+  /** Tally PO numbers, same order as po_numbers (null where not uploaded yet). */
+  tally_po_numbers?: (string | null)[]
   /** Automatic store-stock snapshot — taken at PR creation, refreshed at final approval. */
   stock_status?: 'in_stock' | 'partial' | 'not_in_stock' | 'no_match' | null
   stock_available_qty?: number | null
@@ -1672,7 +1674,7 @@ export interface P2PRequest {
   progress_note?: string | null
   /** The requisition's RFQs and live POs (list only): numbers, vendor, dates, status — never prices. */
   rfq_refs?: { rfq_number: string; status: string; created_at?: string | null }[]
-  po_refs?: { po_number: string; status: string; vendor_name?: string | null; po_date?: string | null; expected_delivery?: string | null }[]
+  po_refs?: { po_number: string; tally_po_number?: string | null; status: string; vendor_name?: string | null; po_date?: string | null; expected_delivery?: string | null }[]
   /** Single-PR GET: may the viewer edit header + lines now (until an RFQ is raised)? */
   can_edit?: boolean
   /** Why not, for the requester / Purchase (e.g. "RFQ … has been raised"). */
@@ -1746,6 +1748,7 @@ export interface P2PRequest {
   selected_vendor?: string
 
   po_number?: string
+  tally_po_number?: string | null
   po_date?: string
   po_value?: number
   expected_delivery?: string
@@ -1939,6 +1942,7 @@ export interface RFQHandoff {
   sent_at: string
   sent_by_name?: string | null
   po_numbers: string[]
+  tally_po_numbers?: (string | null)[]
   /** The buyer's delivery time in days after the PO, filled at Send to Accounts. */
   delivery_days?: number | null
   mail_status?: 'sent' | 'partial' | 'failed' | 'links_only' | null
@@ -2032,6 +2036,7 @@ export interface PoDeskQueueRow {
   state_label: string
   po_ids: number[]
   po_numbers: string[]
+  tally_po_numbers?: (string | null)[]
   reopen_pending: boolean
   papers_checked_at?: string | null
 }
@@ -2100,7 +2105,7 @@ export interface TrackerApprovalStep { sequence: number; stage_name: string; app
 export interface TrackerApproval { status: string; submitted_at: string | null; completed_at: string | null; steps: TrackerApprovalStep[] }
 export interface TrackerGrn { grn_id: number; grn_number: string; received_date: string | null; status: string; received_qty: number; accepted_qty: number; rejected_qty: number }
 /** vendor_name is null for people who don't see PO commercials. Cancelled / rejected POs are listed but not counted. */
-export interface TrackerPo { po_id: number; po_number: string; vendor_name: string | null; quantity: number; stage: string; stage_label: string; expected_delivery: string | null; late_days?: number; can_change_delivery?: boolean; can_work_terms?: boolean; /** Who may change the terms / send them for approval (server, buyer terms step). */ can_edit_terms?: boolean; can_submit_terms?: boolean; has_document?: boolean; approved?: boolean; sent_to_vendor_at?: string | null; approval: TrackerApproval | null; grns: TrackerGrn[] }
+export interface TrackerPo { po_id: number; po_number: string; tally_po_number?: string | null; vendor_name: string | null; quantity: number; stage: string; stage_label: string; expected_delivery: string | null; late_days?: number; can_change_delivery?: boolean; can_work_terms?: boolean; /** Who may change the terms / send them for approval (server, buyer terms step). */ can_edit_terms?: boolean; can_submit_terms?: boolean; has_document?: boolean; approved?: boolean; sent_to_vendor_at?: string | null; approval: TrackerApproval | null; grns: TrackerGrn[] }
 export interface TrackerRfq { rfq_id: number; rfq_number: string; status: string; buyer_name: string | null; quote_count: number }
 export interface TrackerLine {
   pr_item_id: number; item_code: string | null; item_name: string; unit: string | null; quantity: number; issued_qty: number
@@ -2121,7 +2126,7 @@ export interface MyLineRow {
   requester_name: string | null; purpose_label: string | null; charged_to: string | null; item_code: string | null; item_name: string; category: string | null; unit: string | null
   buy_qty: number; short_closed_qty: number; ordered_qty: number; released_qty: number; accepted_qty: number; open_to_order: number; pending_receipt: number
   state: string; state_label: string; buyer_id: number | null; buyer_name: string | null; po_rejected?: boolean
-  rfqs: { id: number; rfq_number: string; status: string }[]; pos: { id: number; po_number: string; stage: string; stage_label: string }[]; last_activity: string | null
+  rfqs: { id: number; rfq_number: string; status: string }[]; pos: { id: number; po_number: string; tally_po_number?: string | null; stage: string; stage_label: string }[]; last_activity: string | null
 }
 export interface MyLinesResponse { rows: MyLineRow[]; total: number; skip: number; limit: number; counts: Record<string, number> }
 
@@ -2760,6 +2765,8 @@ export interface VendorInvoice {
   invoice_type: 'po' | 'direct' | 'opening'
   purchase_order_id?: number | null
   po_number?: string | null
+  /** The PO's number in Tally (shown first when set). */
+  tally_po_number?: string | null
   vendor_id: number
   vendor_name?: string | null
   invoice_number: string
@@ -2994,6 +3001,7 @@ export interface PaymentTransaction {
   sales_order_number?: string | null
   purchase_order_id?: number | null
   purchase_order_number?: string | null
+  purchase_order_tally_number?: string | null
   advance_reason?: string | null
   payment_proposal_id?: number | null
   approved_by_name?: string | null
@@ -3038,6 +3046,7 @@ export interface OpenAdvance {
   sales_order_number?: string | null
   purchase_order_id?: number | null
   purchase_order_number?: string | null
+  purchase_order_tally_number?: string | null
   advance_reason?: string | null
 }
 
@@ -3976,6 +3985,7 @@ export interface StoreItemVendorSuggestion {
   last_po_unit?: string | null
   last_po_date?: string | null
   last_po_number?: string | null
+  last_tally_po_number?: string | null
   po_count: number
   total_qty: number
 }
@@ -4348,6 +4358,7 @@ export interface P2PPurchaseOrder {
   ship_to_location_name?: string | null
   ship_to_address?: string | null
   po_number: string
+  tally_po_number?: string | null
   p2p_request_id?: number
   p2p_request_number?: string
   /** The RFQ this PO was uploaded on (one requisition can have POs on several RFQs). */
@@ -5441,7 +5452,7 @@ export interface ProjectBudgetSpend {
     available_amount?: number | null
     consumed_pct?: number | null
   } | null
-  commitments: { purchase_order_id: number; po_number: string; po_date?: string | null; vendor_name?: string | null; status: string; po_value: number; invoiced_value: number; open_value: number }[]
+  commitments: { purchase_order_id: number; po_number: string; tally_po_number?: string | null; po_date?: string | null; vendor_name?: string | null; status: string; po_value: number; invoiced_value: number; open_value: number }[]
   recent_lines: { journal_entry_id: number; entry_number: string; voucher_type?: string | null; posting_date: string; gl_account_code?: string | null; gl_account_name?: string | null; party_name?: string | null; description?: string | null; debit_amount: number; credit_amount: number }[]
   line_count: number
 }

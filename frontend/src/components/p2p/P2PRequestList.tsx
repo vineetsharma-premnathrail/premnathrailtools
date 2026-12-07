@@ -20,6 +20,7 @@ import { useVisibility } from '@/lib/visibility'
 import { VisTd, VisTh } from '@/lib/visibilityComponents'
 import { sampleRows } from '@/lib/p2pPreviewSamples'
 import ScopeNote from '@/components/shared/ScopeNote'
+import { poLabel } from '@/components/p2p/PoNo'
 
 // One-row text longer than 25 characters is cut with "…" (full text in the title); two-row columns cut at 50.
 const clip = (v?: string | null, max = 25) => (!v ? '—' : v.length > max ? `${v.slice(0, max).trimEnd()}…` : v)
@@ -306,7 +307,7 @@ export default function P2PRequestList({ statuses, emptyLabel, context, queue, o
         }
         return (
           <FormSheet width={580} icon={approving ? 'check' : 'x'} iconColor={color} title={approving ? 'Approve this PO?' : 'Reject this PO?'}
-            subtitle={row ? `${row.p2p_number}${row.po_value != null ? ` · ₹ ${row.po_value.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : ''}` : 'Purchase order'}
+            subtitle={row ? `${row.p2p_number}${row.po_number && (row.engine_approval?.pending_po_ids?.length ?? 0) <= 1 ? ` · PO ${poLabel(row.po_number, row.tally_po_number)}` : ''}${row.po_value != null ? ` · ₹ ${row.po_value.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : ''}` : 'Purchase order'}
             onClose={closeDecision} busy={busy}
             footer={<>
               <button type="button" onClick={closeDecision} disabled={busy} style={sheetBtn('secondary', SHEET.INK, busy)}>Cancel</button>

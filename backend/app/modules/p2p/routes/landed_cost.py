@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session, selectinload
 
+from app.modules.p2p.po_ref import po_phrase
 from app.core.audit import register_audited
 from app.core.data_scope import ensure_in_scope
 from app.core.permissions import ensure_feature_action, require_tab_access, require_tab_action
@@ -58,7 +59,7 @@ def _po(db: Session, po_id: int, user: User) -> P2PPurchaseOrder:
 def _charge(db: Session, po: P2PPurchaseOrder, charge_id: int) -> P2PPOCharge:
     c = db.query(P2PPOCharge).filter(P2PPOCharge.id == charge_id, P2PPOCharge.purchase_order_id == po.id).first()
     if c is None:
-        raise HTTPException(status_code=404, detail=f"That delivery cost is no longer on PO {po.po_number} — refresh the page.")
+        raise HTTPException(status_code=404, detail=f"That delivery cost is no longer on {po_phrase(po)} — refresh the page.")
     return c
 
 

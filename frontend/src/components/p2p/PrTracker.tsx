@@ -24,6 +24,7 @@ import PoTermsDialog from '@/components/p2p/PoTermsDialog'
 import SendToVendorDialog from '@/components/p2p/SendToVendorDialog'
 import { poTermsApi } from '@/lib/api'
 import { downloadBlob } from '@/lib/reports/download'
+import PoNo, { poDisplay, poLabel } from '@/components/p2p/PoNo'
 import { Pill, RowCount, smallPrimaryBtnStyle, smallSecondaryBtnStyle, thStyle, numThStyle, tdStyle, numTdStyle } from '@/components/shared/ui'
 
 const EPS = 0.0005
@@ -133,14 +134,14 @@ function PoDetail({ po, prId, onChanged }: { po: TrackerPo; prId: number; onChan
   const late = po.late_days || 0
   const downloadPdf = async () => {
     setPdfBusy(true); setPdfError('')
-    try { downloadBlob(await poTermsApi.pdf(po.po_id), `${po.po_number.replace(/\//g, '-')} with terms.pdf`) }
+    try { downloadBlob(await poTermsApi.pdf(po.po_id), `${poDisplay(po.po_number, po.tally_po_number).replace(/\//g, '-')} with terms.pdf`) }
     catch (err) { setPdfError(extractErrorMessages(err, 'Could not prepare the PDF.').join(' ')) }
     finally { setPdfBusy(false) }
   }
   return (
     <div style={{ borderRadius: 12, border: `1px solid ${BORDER.light}`, background: 'rgba(255,255,255,.6)', padding: '10px 12px' }}>
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginBottom: 6 }}>
-        <span style={{ fontWeight: 700, color: TEXT.heading, fontSize: 13 }}>{po.po_number}</span>
+        <span style={{ fontWeight: 700, color: TEXT.heading, fontSize: 13 }}><PoNo po={po.po_number} tally={po.tally_po_number} /></span>
         <Pill label={po.stage_label} hex={PO_STAGE_HEX[po.stage] || '#64748b'} />
         {!!po.vendor_name && <span style={{ fontSize: 12.5, color: TEXT.secondary }}>{po.vendor_name}</span>}
         <span style={{ fontSize: 12.5, color: TEXT.secondary }}>{qty(po.quantity)} on this line</span>
@@ -169,7 +170,7 @@ function PoDetail({ po, prId, onChanged }: { po: TrackerPo; prId: number; onChan
         </div>
       )}
       {termsOpen && <PoTermsDialog poId={po.po_id} onClose={() => setTermsOpen(false)} onSaved={onChanged} />}
-      {mailOpen && <SendToVendorDialog poId={po.po_id} poNumber={po.po_number} onClose={() => setMailOpen(false)} onSent={() => { setMailOpen(false); onChanged() }} />}
+      {mailOpen && <SendToVendorDialog poId={po.po_id} poNumber={poLabel(po.po_number, po.tally_po_number)} onClose={() => setMailOpen(false)} onSent={() => { setMailOpen(false); onChanged() }} />}
       <p style={eyebrow}>PO approval</p>
       {po.approval && po.approval.steps.length > 0 && po.stage !== 'buyer_terms' && po.stage !== 'reupload'
         ? <StepList approval={po.approval} />
@@ -221,7 +222,7 @@ function PoCell({ line }: { line: TrackerLine }) {
         <span key={p.po_id} style={{ whiteSpace: 'nowrap' }}>
           {(() => {
             const href = canOpenPo ? safePath('/dashboard/p2p/purchase-orders/open', p, 'po_id') : null
-            return href ? <Link href={href} onClick={(e) => e.stopPropagation()} style={{ color: '#2563eb', textDecoration: 'none', fontWeight: 600 }}>{p.po_number}</Link> : <b>{p.po_number}</b>
+            return href ? <Link href={href} onClick={(e) => e.stopPropagation()} style={{ color: '#2563eb', textDecoration: 'none', fontWeight: 600 }}><PoNo po={p.po_number} tally={p.tally_po_number} /></Link> : <b><PoNo po={p.po_number} tally={p.tally_po_number} /></b>
           })()}{p.vendor_name != null && p.vendor_name !== '' ? <span style={{ ...muted, fontSize: 11.5 }}> · {p.vendor_name}</span> : null}
         </span>
       ))}
@@ -235,7 +236,7 @@ function ApprovalCell({ line }: { line: TrackerLine }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 12.5 }}>
       {live.map((p) => (
-        <span key={p.po_id}>{live.length > 1 ? <b>{p.po_number}: </b> : null}{approvalText(p.approval, p.stage)}</span>
+        <span key={p.po_id}>{live.length > 1 ? <b>{poLabel(p.po_number, p.tally_po_number)}: </b> : null}{approvalText(p.approval, p.stage)}</span>
       ))}
     </div>
   )

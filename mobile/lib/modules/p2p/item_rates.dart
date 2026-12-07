@@ -6,6 +6,7 @@ import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/widgets.dart';
 import 'p2p_common.dart';
+import '../../ui/po_no.dart';
 
 // Item Rates (portal app/dashboard/p2p/info-records): pick an item, see who
 // supplies it and at what rate; rate contracts and approved vendors.
@@ -289,7 +290,7 @@ class _ItemRatesTabState extends State<ItemRatesTab> {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Builder(builder: (_) {
                 final lp = s['last_po'] is Map ? asJson(s['last_po']) : null;
-                return Hint('Last bought at ${lp != null ? '${money(lp['unit_price'])} · ${lp['vendor_name']} · ${fmtDate(lp['po_date'])} · ${lp['po_number']}' : 'never on an approved PO'}');
+                return Hint('Last bought at ${lp != null ? '${money(lp['unit_price'])} · ${lp['vendor_name']} · ${fmtDate(lp['po_date'])} · ${poLabel(lp['po_number'], lp['tally_po_number'])}' : 'never on an approved PO'}');
               }),
               Builder(builder: (_) {
                 final b = s['best_current'] is Map ? asJson(s['best_current']) : null;
@@ -316,7 +317,7 @@ class _ItemRatesTabState extends State<ItemRatesTab> {
                 if (_showHistory)
                   for (final r in history)
                     InnerCard(children: [
-                      Text('${r['po_number']}${(jInt(r, 'amendment_no') ?? 0) > 0 ? ' (A${r['amendment_no']})' : ''} · ${fmtDate(r['po_date'])}',
+                      Text('${poLabel(r['po_number'], r['tally_po_number'])}${(jInt(r, 'amendment_no') ?? 0) > 0 ? ' (A${r['amendment_no']})' : ''} · ${fmtDate(r['po_date'])}',
                           style: const TextStyle(fontWeight: FontWeight.w600)),
                       MiniGrid([
                         MiniField('Vendor', jStr(r, 'vendor_name')),
@@ -391,7 +392,7 @@ class _ItemRatesTabState extends State<ItemRatesTab> {
               'Last PO',
               lp == null
                   ? 'Never bought'
-                  : Text('${money(lp['unit_price'])}\n${fmtDate(lp['po_date'])} · ${lp['po_number']} · ${fmtQty(lp['quantity'])} ${jStr(lp, 'unit') ?? ''}',
+                  : Text('${money(lp['unit_price'])}\n${fmtDate(lp['po_date'])} · ${poLabel(lp['po_number'], lp['tally_po_number'])} · ${fmtQty(lp['quantity'])} ${jStr(lp, 'unit') ?? ''}',
                       style: TextStyle(fontSize: 13, color: toDouble(lp['unit_price']) == lowPo ? _green : Brand.body))),
           MiniField(
               'Last quotation',

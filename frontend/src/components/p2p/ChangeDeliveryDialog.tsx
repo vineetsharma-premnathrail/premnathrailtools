@@ -8,9 +8,10 @@ import { p2pApi } from '@/lib/api'
 import { extractErrorMessages } from '@/lib/validation'
 import { formatDate } from '@/lib/format'
 import DateField from '@/components/erp/DateField'
+import { poLabel } from '@/components/p2p/PoNo'
 import { FormSheet, SheetSection, SheetError, SheetField, SHEET, sheetBtn, sheetInput } from '@/components/shared/FormSheet'
 
-export interface ChangeDeliveryPo { po_id: number; po_number: string; expected_delivery: string | null; late_days?: number }
+export interface ChangeDeliveryPo { po_id: number; po_number: string; tally_po_number?: string | null; expected_delivery: string | null; late_days?: number }
 
 const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
 
@@ -36,7 +37,7 @@ export default function ChangeDeliveryDialog({ prId, po, onClose, onDone }: { pr
   }
 
   return (
-    <FormSheet width={560} icon="calendar" title="Change delivery date" subtitle={po.po_number} onClose={close} busy={busy} onSubmit={save}
+    <FormSheet width={560} icon="calendar" title="Change delivery date" subtitle={poLabel(po.po_number, po.tally_po_number)} onClose={close} busy={busy} onSubmit={save}
       footer={<>
         <button type="button" onClick={close} disabled={busy} style={sheetBtn('secondary', SHEET.INK, busy)}>Cancel</button>
         <button type="submit" data-tour="po-redate-save" disabled={busy} style={sheetBtn('primary', SHEET.BLUE, busy)}>{busy ? 'Saving…' : 'Save new date'}</button>

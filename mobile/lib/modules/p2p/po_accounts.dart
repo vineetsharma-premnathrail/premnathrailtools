@@ -15,6 +15,7 @@ import 'pr_detail.dart';
 import 'requisitions.dart' show naturalCompare;
 import 'rfq.dart';
 import 'rfq_handoff.dart';
+import '../../ui/po_no.dart';
 
 // Accounts' side of a PO (portal purchase-orders/sent/[id], PoAccountsSection,
 // PoDeskUploadDialog, ClosePoDialog, ReuploadTallyPoDialog, poAccounts.ts).
@@ -86,12 +87,12 @@ String _writtenOff(List<Json> items) => items
 Future<bool> moveToGrn(BuildContext context, Json po) async {
   final yes = await confirmDialog(context,
       title: 'Move to GRN?',
-      message: 'PO ${po['po_number']} is approved. After this the store can receive the goods against it, and the purchaser and the '
+      message: 'PO ${poLabel(po['po_number'], po['tally_po_number'])} is approved. After this the store can receive the goods against it, and the purchaser and the '
           'requester are told. This cannot be undone.',
       confirmLabel: 'Move to GRN');
   if (!yes || !context.mounted) return false;
   return runAction(context, () => Api.post('/p2p/po-desk/purchase-orders/${po['id']}/move-to-grn', data: {'note': null}),
-      success: 'PO ${po['po_number']} was moved to GRN: the store can now receive it.');
+      success: 'PO ${poLabel(po['po_number'], po['tally_po_number'])} was moved to GRN: the store can now receive it.');
 }
 
 /// Close PO: what was not received is written off for good. Returns the notice, or null when cancelled.
@@ -109,7 +110,7 @@ Future<String?> closePo(BuildContext context, Json po) async {
   List<Json> written = const [];
   final ok = await showFormSheet(
     context,
-    title: 'Close PO ${po['po_number']}',
+    title: 'Close PO ${poLabel(po['po_number'], po['tally_po_number'])}',
     saveLabel: 'Close PO',
     builder: (ctx, setS) => [
       const Hint('The quantity not received is written off. The requisition line is not opened again.'),
@@ -148,7 +149,7 @@ Future<String?> closePo(BuildContext context, Json po) async {
     },
   );
   if (!ok) return null;
-  return 'PO ${po['po_number']} was closed.${written.isNotEmpty ? ' Written off: ${written.map((x) => '${x['item_name']} ${fmtQty(x['qty'])} ${jStr(x, 'unit') ?? ''}'.trim()).join(', ')}.' : ' Nothing was left to write off.'}';
+  return 'PO ${poLabel(po['po_number'], po['tally_po_number'])} was closed.${written.isNotEmpty ? ' Written off: ${written.map((x) => '${x['item_name']} ${fmtQty(x['qty'])} ${jStr(x, 'unit') ?? ''}'.trim()).join(', ')}.' : ' Nothing was left to write off.'}';
 }
 
 /// Who returned the PO, why and when (best effort).
@@ -676,7 +677,7 @@ class _HandoffScreenState extends State<HandoffScreen> {
                                 rfqId: jInt(rfq, 'id')!,
                                 rfqNumber: '${rfq['number']}',
                                 vendors: [
-                                  (vqId: jInt(h, 'vendor_quotation_id')!, name: '${vendor['name']}', poNumbers: livePos.map((p) => '${p['po_number']}').toList()),
+                                  (vqId: jInt(h, 'vendor_quotation_id')!, name: '${vendor['name']}', poNumbers: livePos.map((p) => poLabel(p['po_number'], p['tally_po_number'])).toList()),
                                 ])
                             ? "Your request was sent. The RFQ's purchaser has been asked to approve it; you will be told when it is decided."
                             : null)),
@@ -687,7 +688,7 @@ class _HandoffScreenState extends State<HandoffScreen> {
               if (pos.isEmpty) const Text('No PO has been uploaded for this vendor yet.'),
               for (final po in pos) _poCard(po, h, state, canCreate, canEdit, seePrices, iAmBuyer, reopenPending != null),
             ]),
-            for (final po in livePos) PoApprovalSection(key: ValueKey('appr-${po['id']}-${po['status']}-${po['waiting_on']}'), poId: jInt(po, 'id')!, poNumber: '${po['po_number']}'),
+            for (final po in livePos) PoApprovalSection(key: ValueKey('appr-${po['id']}-${po['status']}-${po['waiting_on']}'), poId: jInt(po, 'id')!, poNumber: poLabel(po['po_number'], po['tally_po_number'])),
           ],
         ]),
       ),
@@ -704,8 +705,8 @@ class _HandoffScreenState extends State<HandoffScreen> {
       opacity: cancelled ? 0.6 : 1,
       child: InnerCard(children: [
         Row(children: [
-          Expanded(child: Text('${po['po_number']}', style: const TextStyle(fontWeight: FontWeight.w700, color: Brand.heading))),
-          if (jStr(po, 'external_ref') != null) Flexible(child: Hint('Tally ${po['external_ref']}')),
+          Expanded(child: PoNo(po: po['po_number'], tally: po['tally_po_number'], style: const TextStyle(fontWeight: FontWeight.w700, color: Brand.heading))),
+          if (jStr(po, 'tally_po_number') == null && jStr(po, 'external_ref') != null) Flexible(child: Hint('Tally ${po['external_ref']}')),
         ]),
         const SizedBox(height: 4),
         po['closed_at'] != null ? const Pill('Closed short', Color(0xFF475569)) : Pill(st.$1, st.$2),
@@ -727,17 +728,17 @@ class _HandoffScreenState extends State<HandoffScreen> {
               child: primaryBtn('Upload corrected Tally PO', _busy || reopenPending
                   ? null
                   : () => _run(() async => await reuploadTallyPo(context,
-                          poId: jInt(po, 'id')!, rfqId: rfqId, poNumber: '${po['po_number']}', currentTallyNo: jStr(po, 'external_ref'))
+                          poId: jInt(po, 'id')!, rfqId: rfqId, poNumber: poLabel(po['po_number'], po['tally_po_number']), currentTallyNo: jStr(po, 'external_ref'))
                       ? 'The corrected Tally PO was uploaded for ${po['po_number']}. It now goes to the purchaser, who adds the terms pages.'
                       : null)),
             ),
           if (iAmBuyer)
-            PoVendorActions(key: ValueKey('pva-${po['id']}-${po['status']}-${po['waiting_on']}'), poId: jInt(po, 'id')!, poNumber: '${po['po_number']}', onChanged: _load)
+            PoVendorActions(key: ValueKey('pva-${po['id']}-${po['status']}-${po['waiting_on']}'), poId: jInt(po, 'id')!, poNumber: poLabel(po['po_number'], po['tally_po_number']), onChanged: _load)
           else
             Align(
               alignment: Alignment.centerLeft,
               child: linkBtn('Open the uploaded Tally PO', () => openApiFile(context, '/p2p/rfqs/$rfqId/po-draft/${po['id']}/document/content',
-                  jStr(po, 'document_filename') ?? '${'${po['po_number']}'.replaceAll('/', '-')}.pdf', query: {'with_terms': false})),
+                  jStr(po, 'document_filename') ?? '${poLabel(po['po_number'], po['tally_po_number']).replaceAll('/', '-')}.pdf', query: {'with_terms': false})),
             ),
           if (a.open && (a.needsMove || a.approved)) ...[
             const SizedBox(height: 8),
@@ -746,7 +747,7 @@ class _HandoffScreenState extends State<HandoffScreen> {
                 secondaryBtn('Move to GRN', a.moveWhy.isNotEmpty || _busy
                     ? null
                     : () => _run(() async => await moveToGrn(context, po)
-                        ? 'PO ${po['po_number']} was moved to GRN: the store can now receive it. The purchaser and the requester were told.'
+                        ? 'PO ${poLabel(po['po_number'], po['tally_po_number'])} was moved to GRN: the store can now receive it. The purchaser and the requester were told.'
                         : null)),
               if (a.approved) secondaryBtn('Close PO', a.closeWhy.isNotEmpty || _busy ? null : () => _run(() => closePo(context, po)), color: Brand.danger),
             ]),
@@ -872,14 +873,14 @@ class _PoAccountsSectionState extends State<PoAccountsSection> {
             secondaryBtn('Move to GRN', a.moveWhy.isNotEmpty || _busy
                 ? null
                 : () => _run(() async => await moveToGrn(context, po!)
-                    ? 'PO ${po['po_number']} was moved to GRN: the store can now receive it. The purchaser and the requester were told.'
+                    ? 'PO ${poLabel(po['po_number'], po['tally_po_number'])} was moved to GRN: the store can now receive it. The purchaser and the requester were told.'
                     : null)),
           if (a.open && a.approved) secondaryBtn('Close PO', a.closeWhy.isNotEmpty || _busy ? null : () => _run(() => closePo(context, po!)), color: Brand.danger),
           if (canAskReopen)
             secondaryBtn('Ask to reopen', _busy
                 ? null
                 : () => _run(() async => await askToReopen(context, rfqId: jInt(rfq, 'id')!, rfqNumber: '${rfq['number']}', vendors: [
-                          (vqId: jInt(h, 'vendor_quotation_id')!, name: '${asJson(h['vendor'])['name']}', poNumbers: livePos.map((p) => '${p['po_number']}').toList()),
+                          (vqId: jInt(h, 'vendor_quotation_id')!, name: '${asJson(h['vendor'])['name']}', poNumbers: livePos.map((p) => poLabel(p['po_number'], p['tally_po_number'])).toList()),
                         ])
                     ? "Your request was sent. The RFQ's purchaser has been asked to approve it; you will be told when it is decided."
                     : null)),

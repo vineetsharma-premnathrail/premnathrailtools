@@ -496,6 +496,19 @@ async def export_mis_report(
     start, end, prs = data["start"], data["end"], data["prs"]
     # PO value is a purchase-order price: blank it (and say so in the heading) without the PO prices switch.
     sees_po_price = sees_prices_strict(user, "purchase_orders")
+    # Tally number everywhere (2026-12-07): a requisition's PO number cell reads 'Tally PO no. (portal PO no.)' once Accounts uploaded it.
+    from app.modules.p2p.models.purchase_order import P2PPurchaseOrder
+    from app.modules.p2p.po_ref import label_from
+    _tally: dict[int, list[str]] = {}
+    if prs:
+        for pid, ref in (db.query(P2PPurchaseOrder.p2p_request_id, P2PPurchaseOrder.external_ref)
+                         .filter(P2PPurchaseOrder.p2p_request_id.in_([pr.id for pr in prs]), P2PPurchaseOrder.status != "cancelled")
+                         .order_by(P2PPurchaseOrder.po_number).all()):
+            if (ref or "").strip():
+                _tally.setdefault(pid, []).append(ref.strip())
+
+    def _po_no(pr: P2PRequest) -> str:
+        return label_from(pr.po_number, ", ".join(_tally.get(pr.id, [])))
 
     person_ids = {pr.requested_by_id for pr in prs} | {pr.assigned_buyer_id for pr in prs}
     person_ids.discard(None)
@@ -576,7 +589,7 @@ async def export_mis_report(
             people.get(pr.requested_by_id, "—"), people.get(pr.assigned_buyer_id, "Not assigned"),
             priority_label(pr.priority), status_label.get(pr.status, pr.status),
             _items_text(pr), _pr_approvers(pr), _po_approvers(pr),
-            pr.po_number or "", pr.selected_vendor or "",
+            _po_no(pr), pr.selected_vendor or "",
             (pr.po_value if pr.po_value is not None else "") if sees_po_price else "",
             "\n".join(a.filename for a in pr.attachments) or "—", "Open PR",
         ]
@@ -614,7 +627,7 @@ async def export_mis_report(
 
     po_rows = [
         [
-            pr.po_number, pr.p2p_number, pr.selected_vendor or "—", _fmt(pr.po_date), _fmt(pr.expected_delivery),
+            _po_no(pr), pr.p2p_number, pr.selected_vendor or "—", _fmt(pr.po_date), _fmt(pr.expected_delivery),
             _fmt(pr.purchase_head_approved_at), _fmt(pr.director_approved_at), _fmt(pr.partner_approved_at), pr.status,
         ]
         for pr in prs if pr.po_number and _in_range(pr.po_date, start, end)

@@ -16,6 +16,7 @@ import '../../ui/web_kit.dart';
 import '../../ui/widgets.dart';
 import 'dashboard_kit.dart';
 import 'dashboard_modules.dart';
+import '../../ui/po_no.dart';
 
 /// The Dashboard home - the portal's frontend/src/app/dashboard/page.tsx:
 /// greeting + bell, the KPI strip, "NEEDS YOUR ACTION" and "YOUR
@@ -414,7 +415,7 @@ class _DashboardPageState extends State<DashboardPage> {
                   onTap: () => _openLink('/dashboard/p2p/purchase-orders/${po['id']}', _openApprovals),
                   pill: const TintPill('Approved', Color(0xFF16A34A)),
                   title: _refTitle(
-                    '${po['po_number'] ?? ''}',
+                    poLabel(po['po_number'], po['tally_po_number']),
                     [
                       if (_has(po['vendor_name'])) '${po['vendor_name']}',
                       if (_has(po['p2p_number'])) '${po['p2p_number']}',

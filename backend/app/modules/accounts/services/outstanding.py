@@ -157,7 +157,7 @@ def open_advances(db: Session, *, party_type: str | None = None, sales_order_id:
         so_numbers = {o.id: (o.so_number or f"Draft #{o.id}") for o in db.query(SalesOrder).filter(SalesOrder.id.in_(so_ids)).all()}
     if po_ids:
         from app.modules.p2p.models.purchase_order import P2PPurchaseOrder
-        po_numbers = {o.id: o.po_number for o in db.query(P2PPurchaseOrder).filter(P2PPurchaseOrder.id.in_(po_ids)).all()}
+        po_numbers = {o.id: (o.po_number, o.external_ref or None) for o in db.query(P2PPurchaseOrder).filter(P2PPurchaseOrder.id.in_(po_ids)).all()}
     rows = []
     for p in pays:
         party = vendors.get(p.vendor_id) if p.payment_type == "vendor" else customers.get(p.customer_id)
@@ -165,7 +165,8 @@ def open_advances(db: Session, *, party_type: str | None = None, sales_order_id:
                      "party_id": p.vendor_id or p.customer_id, "party_name": party.name if party else "—",
                      "amount": p.amount, "adjusted": round(p.amount - p.unallocated_amount, 2), "balance": p.unallocated_amount,
                      "sales_order_id": p.sales_order_id, "sales_order_number": so_numbers.get(p.sales_order_id),
-                     "purchase_order_id": p.purchase_order_id, "purchase_order_number": po_numbers.get(p.purchase_order_id),
+                     "purchase_order_id": p.purchase_order_id, "purchase_order_number": po_numbers.get(p.purchase_order_id, (None, None))[0],
+                     "purchase_order_tally_number": po_numbers.get(p.purchase_order_id, (None, None))[1],
                      "advance_reason": p.advance_reason})
     return rows
 

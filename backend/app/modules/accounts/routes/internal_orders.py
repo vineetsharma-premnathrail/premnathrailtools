@@ -16,6 +16,7 @@ from app.modules.accounts.services import controlling
 from app.modules.accounts.services.controlling import IO_TRANSITIONS, IO_STATUS_LABELS
 from app.modules.accounts.routes._common import write_audit, who
 from app.modules.accounts.access import pending_response
+from app.modules.p2p.po_ref import label_from
 
 router = APIRouter(prefix="/accounts/internal-orders", tags=["Accounts"])
 
@@ -210,7 +211,7 @@ async def change_internal_order_status(
         open_pos = controlling.io_commitments(db, [io.id]).get(io.id, [])
         if open_pos:
             raise HTTPException(status_code=409, detail=(
-                f"Internal order '{io.code}' still has open purchase orders ({', '.join(r['po_number'] for r in open_pos)}) "
+                f"Internal order '{io.code}' still has open purchase orders ({', '.join(label_from(r['po_number'], r.get('tally_po_number')) for r in open_pos)}) "
                 "not yet invoiced — close or invoice them, or move them to another order, before closing it."))
     old = io.status
     io.status = target

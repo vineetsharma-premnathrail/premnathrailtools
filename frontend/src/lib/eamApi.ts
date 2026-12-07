@@ -35,7 +35,7 @@ export interface WorkOrderPR {
   id: number; p2p_request_id: number; p2p_number: string; purpose: 'spares' | 'external_service'; status: string
   required_date: string | null; priority: string
   lines: { item_name: string; quantity: number; unit: string | null; fulfillment_status: string }[]
-  purchase_orders: { id: number; po_number: string; vendor_name: string | null; status: string; total_value: number; invoiced_amount: number }[]
+  purchase_orders: { id: number; po_number: string; tally_po_number?: string | null; vendor_name: string | null; status: string; total_value: number; invoiced_amount: number }[]
 }
 export interface WorkOrderPRList {
   purchase_requests: WorkOrderPR[]; procured_cost: number; service_committed: number; service_invoiced: number

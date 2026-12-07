@@ -16,6 +16,7 @@ import ApprovalPanel from '@/components/shared/ApprovalPanel'
 import { extractErrorMessages } from '@/lib/validation'
 import { useRecordId } from '@/lib/recordRef'
 import InvalidRecordLink from '@/components/erp/InvalidRecordLink'
+import { poLabel } from '@/components/p2p/PoNo'
 
 const card: React.CSSProperties = {
   borderRadius: 18, background: GLASS.card, backdropFilter: GLASS.blur, WebkitBackdropFilter: GLASS.blur,
@@ -76,7 +77,7 @@ export default function POAmendmentPage() {
         <>
           <DetailCard>
             <DetailSummary
-              title={`${am.changes.length} change${am.changes.length === 1 ? '' : 's'} to PO ${am.po_number || '—'}`}
+              title={`${am.changes.length} change${am.changes.length === 1 ? '' : 's'} to PO ${poLabel(am.po_number, am.tally_po_number) || '—'}`}
               text={am.reason}
               meta={<>
                 <Pill label={STATUS_LABELS[am.status] || am.status} hex={STATUS_HEX[am.status] || '#78716c'} />

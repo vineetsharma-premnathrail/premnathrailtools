@@ -444,12 +444,15 @@ async def send_p2p_po_approval_email(db: Session, pr, po, approver, role_label: 
     po_date = po.po_date.strftime("%d %b %Y") if po.po_date else "—"
     expected_delivery = po.expected_delivery.strftime("%d %b %Y") if po.expected_delivery else "—"
 
-    subject = f"PO Approval Required — {po.po_number}"
+    from app.modules.p2p.po_ref import po_label, tally_no  # lazy: keeps this module free of a p2p import at load time
+    po_text = po_label(po)  # Tally PO number first once Accounts uploaded it, the portal number beside it
+    po_row_label = "Tally PO Number" if tally_no(po) else "PO Number"
+    subject = f"PO Approval Required — {po_text}"
     body_content = f"""
     <p style="margin:0 0 4px;font-size:14px;color:#1e293b;font-weight:700">Dear {approver.name or approver.email},</p>
     <p style="margin:0 0 20px;font-size:14px;color:#475569;line-height:1.7">A purchase order is awaiting your approval as <strong>{role_label}</strong>.</p>
     <table style="width:100%;border-collapse:collapse;font-size:13px;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;margin-bottom:20px">
-      {_sr_email_table_row("PO Number", po.po_number, True)}
+      {_sr_email_table_row(po_row_label, po_text, True)}
       {_sr_email_table_row("Against PR", pr.p2p_number, False)}
       {_sr_email_table_row("Vendor", po.vendor_name or "—", True)}
       {_sr_email_table_row("PO Date", po_date, False)}
@@ -460,7 +463,7 @@ async def send_p2p_po_approval_email(db: Session, pr, po, approver, role_label: 
     <p style="font-size:11px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:#64748b;margin:0 0 8px">Items</p>
     {_p2p_items_table_html(po.items)}
     <p style="margin:0;font-size:14px;color:#1e293b">Regards,<br><strong>Premnathrail ERP Portal</strong></p>"""
-    html = _p2p_email_shell("Purchase Order — Approval Required", po.po_number, "Pending Approval", "#f97316", body_content)
+    html = _p2p_email_shell("Purchase Order — Approval Required", po_text, "Pending Approval", "#f97316", body_content)
 
     success, error = await _send_graph_mail(sender_email, subject, html, approver.email, approver.name or approver.email)
     summary = (
@@ -490,19 +493,22 @@ async def send_po_overdue_email(db: Session, po, buyer, days_overdue: int) -> bo
     against_pr = po.p2p_request.p2p_number if po.p2p_request_id and po.p2p_request else "Ad-hoc (no linked PR)"
     day_word = "day" if days_overdue == 1 else "days"
 
-    subject = f"Purchase Order Overdue — {po.po_number}"
+    from app.modules.p2p.po_ref import po_label, tally_no
+    po_text = po_label(po)
+    po_row_label = "Tally PO Number" if tally_no(po) else "PO Number"
+    subject = f"Purchase Order Overdue — {po_text}"
     body_content = f"""
     <p style="margin:0 0 4px;font-size:14px;color:#1e293b;font-weight:700">Dear {buyer.name or buyer.email},</p>
     <p style="margin:0 0 20px;font-size:14px;color:#475569;line-height:1.7">The vendor's expected delivery date for the purchase order below has passed and no goods have been received yet. Please follow up with the vendor.</p>
     <table style="width:100%;border-collapse:collapse;font-size:13px;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;margin-bottom:20px">
-      {_sr_email_table_row("PO Number", po.po_number, True)}
+      {_sr_email_table_row(po_row_label, po_text, True)}
       {_sr_email_table_row("Against PR", against_pr, False)}
       {_sr_email_table_row("Vendor", po.vendor_name or "—", True)}
       {_sr_email_table_row("Expected Delivery", expected_delivery, False)}
       {_sr_email_table_row("Days Overdue", f"{days_overdue} {day_word}", True)}
     </table>
     <p style="margin:0;font-size:14px;color:#1e293b">Regards,<br><strong>Premnathrail ERP Portal</strong></p>"""
-    html = _p2p_email_shell("Purchase Order — Delivery Overdue", po.po_number, "Overdue", "#dc2626", body_content)
+    html = _p2p_email_shell("Purchase Order — Delivery Overdue", po_text, "Overdue", "#dc2626", body_content)
 
     success, error = await _send_graph_mail(sender_email, subject, html, buyer.email, buyer.name or buyer.email)
     summary = (

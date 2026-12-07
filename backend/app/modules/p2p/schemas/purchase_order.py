@@ -1,5 +1,5 @@
 from datetime import date, datetime
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, computed_field, model_validator
 
 
 class P2PPurchaseOrderItemPayload(BaseModel):
@@ -215,6 +215,13 @@ class P2PPurchaseOrderResponse(BaseModel):
     # "tally" for a PO uploaded from Tally; external_ref = its Tally PO number.
     source: str | None = None
     external_ref: str | None = None
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def tally_po_number(self) -> str | None:
+        """Tally number everywhere (2026-12-07): once Accounts uploaded the Tally PO, screens show this first and po_number beside it."""
+        return (self.external_ref or "").strip() or None
+
     created_by_id: int | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None

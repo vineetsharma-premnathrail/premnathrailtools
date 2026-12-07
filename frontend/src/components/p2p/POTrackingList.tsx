@@ -20,6 +20,7 @@ import DateField from '@/components/erp/DateField'
 import OrderProjectPicker, { OrderProjectValue } from '@/components/sales/ProjectUnitPicker'
 import POTrackingDetail from '@/components/p2p/POTrackingDetail'
 import { safePath } from '@/components/p2p/RecordLink'
+import PoNo, { poLabel } from '@/components/p2p/PoNo'
 import { useRecordId } from '@/lib/recordRef'
 import { DueChip, PO_CARD, PO_TD, PO_TH, STAGE_HEX, STAGE_LABEL, STAGE_ORDER, StatusCell, TrackRow, clip, clip2, money } from '@/components/p2p/POTrackingShared'
 
@@ -302,8 +303,8 @@ export default function POTrackingList({ lead }: { lead?: React.ReactNode }) {
                       style={{ borderTop: '1px solid rgba(0,0,0,0.05)', cursor: 'pointer', opacity: loading ? 0.6 : 1,
                         background: active ? 'rgba(255,122,69,0.10)' : r.is_overdue ? 'rgba(220,38,38,0.045)' : undefined, boxShadow: `inset 3px 0 0 ${edge}` }}>
                       <td style={{ ...td, whiteSpace: 'nowrap', fontWeight: 700, color: TEXT.heading }}>
-                        <button type="button" aria-label={awaiting ? `Open the Sent to Accounts entry of ${r.vendor_name || 'this vendor'}${r.rfq_number ? ` (${r.rfq_number})` : ''}` : `Open purchase order ${r.po_number}`} aria-pressed={awaiting ? undefined : active} onClick={(e) => { e.stopPropagation(); open(r) }}
-                          style={{ background: 'none', border: 'none', margin: 0, paddingBlock: 0, paddingInline: 0, font: 'inherit', color: awaiting ? TEXT.muted : 'inherit', cursor: 'pointer', textAlign: 'left' }}>{awaiting ? '—' : r.po_number}</button>
+                        <button type="button" aria-label={awaiting ? `Open the Sent to Accounts entry of ${r.vendor_name || 'this vendor'}${r.rfq_number ? ` (${r.rfq_number})` : ''}` : `Open purchase order ${poLabel(r.po_number, r.tally_po_number)}`} aria-pressed={awaiting ? undefined : active} onClick={(e) => { e.stopPropagation(); open(r) }}
+                          style={{ background: 'none', border: 'none', margin: 0, paddingBlock: 0, paddingInline: 0, font: 'inherit', color: awaiting ? TEXT.muted : 'inherit', cursor: 'pointer', textAlign: 'left' }}>{awaiting ? '—' : <PoNo po={r.po_number} tally={r.tally_po_number} stacked />}</button>
                         {r.amendment_no > 0 && <span style={{ marginLeft: 6 }}><Pill label={`Rev ${r.amendment_no}`} hex="#78716c" title={`Amended ${r.amendment_no} time(s) after release`} /></span>}
                         {r.rfq_number && <div style={{ fontSize: 11.5, fontWeight: 500, color: TEXT.muted }}>RFQ {r.rfq_number}</div>}
                       </td>

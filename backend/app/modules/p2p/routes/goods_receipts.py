@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Upload
 from sqlalchemy import or_
 from sqlalchemy.orm import Session, selectinload
 
+from app.modules.p2p.po_ref import po_label, po_phrase, tally_no
 from app.core.data_scope import apply_scope, ensure_in_scope
 from app.core.permissions import ensure_feature_action, ensure_tab_action, require_any_app_access
 import app.modules.p2p.access  # noqa: F401 — registers the data scopes (GRN: Store module scope)
@@ -73,7 +74,7 @@ def _po_purchaser_name(db: Session, po: P2PPurchaseOrder) -> str:
 def _store_release_block_reason(db: Session, po: P2PPurchaseOrder) -> str | None:
     """A PO uploaded by Accounts is received only after its purchaser has clicked 'Move to GRN' (owner, 2026-12-03)."""
     if po.store_release_required and po.released_to_store_at is None:
-        return (f"PO '{po.po_number}' is approved but not sent to the store yet - ask its purchaser ({_po_purchaser_name(db, po)}) "
+        return (f"{po_phrase(po)} is approved but not sent to the store yet - ask its purchaser ({_po_purchaser_name(db, po)}) "
                 "to click 'Move to GRN' on the PO (Procurement > Purchase Requisitions > the requisition, or the dashboard).")
     return None
 
@@ -107,22 +108,22 @@ def _approval_block_reason(db: Session, po: P2PPurchaseOrder) -> str | None:
             return None
         state = {"pending": "is still waiting for its approvers", "rejected": "was rejected", "cancelled": "was cancelled"}.get(
             approval, f"is not approved yet (approval status: {approval})")
-        return (f"PO '{po.po_number}' {state}. Goods can be received against it once its own approval is complete (its approvers "
+        return (f"{po_phrase(po)} {state}. Goods can be received against it once its own approval is complete (its approvers "
                 "and a Director) — other POs of the same requisition don't matter.")
     pr = db.query(P2PRequest).filter(P2PRequest.id == po.p2p_request_id).first() if po.p2p_request_id else None
     if not pr:
-        return f"PO '{po.po_number}' isn't linked to a purchase requisition, so it never went through PO approval — goods can't be received against it."
+        return f"{po_phrase(po)} isn't linked to a purchase requisition, so it never went through PO approval — goods can't be received against it."
     # ME21N split: a PR with several POs is still 'PO raised' while another of
     # its POs is in approval — this PO's own final approval is what counts.
     from app.modules.p2p.po_split import live_pos, po_is_released
     if pr.status in ("po_drafted", "po_raised", "po_approved", "partially_received", "received") and len(live_pos(db, pr.id)) > 1:
         if po_is_released(db, po):
             return None
-        return f"PO '{po.po_number}' has not completed its approval yet — goods can be received once its approvers and a Director have signed it."
+        return f"{po_phrase(po)} has not completed its approval yet — goods can be received once its approvers and a Director have signed it."
     if pr.status not in _PO_APPROVED_PR_STATUSES or pr.pending_po_approval_roles:
         pending = ", ".join(P2P_ROLE_LABELS.get(r, r) for r in pr.pending_po_approval_roles)
         pending_note = f" Still waiting on: {pending}." if pending else ""
-        return f"PO '{po.po_number}' has not completed its approval yet (request status: {pr.status}).{pending_note}"
+        return f"{po_phrase(po)} has not completed its approval yet (request status: {pr.status}).{pending_note}"
     return None
 
 
@@ -258,7 +259,7 @@ def _to_response(db: Session, grn: P2PGoodsReceipt) -> P2PGoodsReceiptResponse:
     resp = P2PGoodsReceiptResponse.model_validate(grn)
     po = grn.purchase_order
     resp.po_number = po.po_number
-    resp.tally_po_number = po.external_ref or None
+    resp.tally_po_number = tally_no(po)
     resp.po_date = po.po_date
     resp.p2p_request_id = po.p2p_request_id
     resp.vendor_name = po.vendor_name
@@ -402,11 +403,11 @@ def _tell_accounts_grn_invoice(db: Session, grn: P2PGoodsReceipt, actor: User | 
     if uploaded_now:
         title = f"Invoice uploaded - GRN {grn.grn_number} complete" if done else f"Invoice uploaded on GRN {grn.grn_number}"
         by = f" by {actor.name or actor.email}" if actor is not None else ""
-        msg = (f"The vendor invoice of PO {po.po_number}" + (f" (Tally {po.external_ref})" if po.external_ref else "")
+        msg = (f"The vendor invoice of {po_phrase(po)}"
                + f", {po.vendor_name or 'vendor'}, was uploaded on GRN {grn.grn_number}{by}. {state}")
     else:
         title = f"GRN {grn.grn_number} complete - invoice is on it"
-        msg = (f"GRN {grn.grn_number} of PO {po.po_number} ({po.vendor_name or 'vendor'}) is complete after the quality check. "
+        msg = (f"GRN {grn.grn_number} of {po_phrase(po)} ({po.vendor_name or 'vendor'}) is complete after the quality check. "
                "The vendor invoice is on the GRN - book the bill.")
     for uid in rfq_handoff.po_desk_user_ids(db):
         if actor is None or uid != actor.id:
@@ -424,7 +425,7 @@ def _notify_requester_grn_completed(db: Session, po: P2PPurchaseOrder, grn: P2PG
     notify_user(
         db, user_id=pr.requested_by_id,
         title=f"Goods received on {pr.p2p_number}",
-        message=f"Goods received on {pr.p2p_number}: {grn.grn_number} on PO {po.po_number}.",
+        message=f"Goods received on {pr.p2p_number}: {grn.grn_number} on {po_phrase(po)}.",
         notification_type="p2p_grn_completed", entity_type="p2p_request", entity_id=pr.id,
     )
 
@@ -524,7 +525,7 @@ async def list_pending_purchase_orders(
         result.append({
             "id": po.id,
             "po_number": po.po_number,
-            "tally_po_number": po.external_ref or None,
+            "tally_po_number": tally_no(po),
             "vendor_name": po.vendor_name,
             "p2p_number": pr.p2p_number if pr else None,
             # Who asked for these goods and what for — the store keeper sees it
@@ -739,7 +740,7 @@ def _link_line_on_grn(db: Session, po: P2PPurchaseOrder, po_item: P2PPurchaseOrd
         return
     db.add(AuditLog(
         entity_type="p2p_request", entity_id=po.p2p_request_id, action="po_line_linked", performed_by_id=user.id,
-        summary=f"{user.name or user.email} gave PO '{po.po_number}' line '{po_item.item_name}' item code "
+        summary=f"{user.name or user.email} gave {po_phrase(po)} line '{po_item.item_name}' item code "
                 f"{item.item_code} {item.item_name} on the goods receipt.",
     ))
 
@@ -765,7 +766,7 @@ async def create_goods_receipt(
     if po.closed_at is not None:
         closer = db.get(User, po.closed_by_id) if po.closed_by_id else None
         raise HTTPException(status_code=409, detail=(
-            f"PO {po.po_number} was closed by {(closer.name or closer.email) if closer else 'Accounts'} on {po.closed_at:%d-%m-%Y}"
+            f"{po_phrase(po)} was closed by {(closer.name or closer.email) if closer else 'Accounts'} on {po.closed_at:%d-%m-%Y}"
             f"{f' ({po.close_reason})' if po.close_reason else ''} - nothing more can be received on it; "
             "raise a new requisition if the goods are still needed."))
     # Every GRN posts stock at once (SAP 101), so it must name the store the
@@ -800,7 +801,7 @@ async def create_goods_receipt(
     if payload.received_date and payload.received_date > date.today():
         raise HTTPException(status_code=422, detail=f"Received date {payload.received_date.isoformat()} is in the future — record the GRN on the day the goods arrive (today or earlier).")
     if payload.received_date and po.po_date and payload.received_date < po.po_date:
-        raise HTTPException(status_code=422, detail=f"Received date {payload.received_date.isoformat()} is before PO {po.po_number}'s date ({po.po_date.isoformat()}) — goods can't be received against a PO before it was raised. Check the date.")
+        raise HTTPException(status_code=422, detail=f"Received date {payload.received_date.isoformat()} is before {po_phrase(po)}'s date ({po.po_date.isoformat()}) — goods can't be received against a PO before it was raised. Check the date.")
     # MM posting period: not into a period Finance has closed.
     period_block = stock_posting_block_reason(db, payload.received_date or date.today())
     if period_block:
@@ -841,7 +842,7 @@ async def create_goods_receipt(
             raise HTTPException(
                 status_code=422,
                 detail=f"'{po_item.item_name}' is a service line — a service is not received into stock on a GRN. "
-                       f"Confirm it on a service entry under the PO's Service Entries (Procurement › Purchase Orders › {po.po_number}).",
+                       f"Confirm it on a service entry under the PO's Service Entries (Procurement › Purchase Orders › {po_label(po)}).",
             )
         if item_payload.received_quantity <= 0:
             raise HTTPException(status_code=422, detail=f"Received quantity for '{po_item.item_name}' must be greater than zero")
@@ -997,7 +998,7 @@ async def create_goods_receipt(
 
     if po.p2p_request_id:
         _write_audit(db, po.p2p_request_id, "grn_recorded", user,
-                     summary=f"{user.name or user.email} recorded goods receipt '{grn.grn_number}' against PO '{po.po_number}'.")
+                     summary=f"{user.name or user.email} recorded goods receipt '{grn.grn_number}' against {po_phrase(po)}.")
         # Short receipt: tell Purchase what the vendor still owes on this PO,
         # so they can follow up — the PO stays open for the balance.
         db.flush()
@@ -1008,13 +1009,13 @@ async def create_goods_receipt(
         ]
         if short_lines:
             _write_audit(db, po.p2p_request_id, "grn_short_receipt", user,
-                         summary=f"GRN '{grn.grn_number}' received less than ordered on PO '{po.po_number}'. Pending from {po.vendor_name or 'vendor'}: " + "; ".join(short_lines) + ".")
+                         summary=f"GRN '{grn.grn_number}' received less than ordered on {po_phrase(po)}. Pending from {po.vendor_name or 'vendor'}: " + "; ".join(short_lines) + ".")
         if po.created_by_id:
             pending_note = (f" Received less than ordered — still pending from {po.vendor_name or 'the vendor'}: " + "; ".join(short_lines) + ".") if short_lines else ""
             notify_user(
                 db, user_id=po.created_by_id,
                 title="Goods Receipt Recorded — Short Supply" if short_lines else "Goods Receipt Recorded",
-                message=f"Goods receipt '{grn.grn_number}' was recorded against PO '{po.po_number}' — "
+                message=f"Goods receipt '{grn.grn_number}' was recorded against {po_phrase(po)} — "
                         + ("the goods are in Free stock." if done_now else "some lines wait for a quality check.") + pending_note,
                 notification_type="p2p_grn_recorded", entity_type="p2p_goods_receipt", entity_id=grn.id,
             )
@@ -1027,7 +1028,7 @@ async def create_goods_receipt(
         notify_event(
             db, None, "store", "grn_awaiting_inspection",
             title=f"GRN {grn.grn_number} waiting for a quality check",
-            message=f"{user.name or user.email} received goods on GRN {grn.grn_number} (PO {po.po_number}, {po.vendor_name or 'vendor'}): "
+            message=f"{user.name or user.email} received goods on GRN {grn.grn_number} ({po_phrase(po)}, {po.vendor_name or 'vendor'}): "
                     f"{', '.join(waiting[:5])}{' …' if len(waiting) > 5 else ''}. Record accepted / rejected for them in "
                     "Store › GRN & Quality check.",
             entity_type="p2p_goods_receipt", entity_id=grn.id, actor=user,
@@ -1167,7 +1168,7 @@ async def inspect_goods_receipt(
     notify_event(
         db, None, "store", "grn_inspected",
         title=f"GRN {grn.grn_number} inspected" + (f" — {len(rejected)} line(s) rejected" if rejected else " — all accepted"),
-        message=f"{user.name or user.email} completed the inspection of GRN {grn.grn_number} (PO {po.po_number if po else ''}). "
+        message=f"{user.name or user.email} completed the inspection of GRN {grn.grn_number} ({po_phrase(po) if po else 'no PO'}). "
                 + ("Rejected: " + "; ".join(f"{i.rejected_quantity:g} {i.unit or ''} {i.item_name}".replace("  ", " ") for i in rejected[:5])
                    + " — in Blocked stock until it goes back to the vendor (Return to Vendor)." if rejected
                    else "Everything accepted is now in Free stock."),
@@ -1279,7 +1280,7 @@ async def reverse_goods_receipt(
         remaining = sum(net_accepted(it) for g in others for it in g.items)
         if invoiced_qty > remaining + 1e-9:
             raise HTTPException(status_code=409, detail=(
-                f"The vendor's invoice on PO {po.po_number} already covers these goods ({invoiced_qty:g} invoiced; only {remaining:g} would stay received). "
+                f"The vendor's invoice on {po_phrase(po)} already covers these goods ({invoiced_qty:g} invoiced; only {remaining:g} would stay received). "
                 "Reversing would leave goods paid for but not received. Use Return to Vendor instead — it raises the debit note for Finance."))
 
     # Take the accepted stock back out, at the PO rate it was received at.
@@ -1340,7 +1341,7 @@ async def reverse_goods_receipt(
     _sync_po_and_pr_status(db, po, user.id)
     if po.p2p_request_id:
         _write_audit(db, po.p2p_request_id, "grn_reversed", user,
-                     summary=f"{user.name or user.email} reversed goods receipt '{grn.grn_number}' against PO '{po.po_number}'. Reason: {reason}")
+                     summary=f"{user.name or user.email} reversed goods receipt '{grn.grn_number}' against {po_phrase(po)}. Reason: {reason}")
     db.commit()
     db.refresh(grn)
     return _to_response(db, grn)

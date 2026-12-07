@@ -28,6 +28,7 @@ import { sampleReceivablePos } from '@/lib/storePreviewSamples'
 import BeforePOReceiptForm from '@/components/store/BeforePOReceiptForm'
 import QuickAddItemDialog from '@/components/store/QuickAddItemDialog'
 import { itemOptionDetail } from '@/lib/itemOptions'
+import { poLabel } from '@/components/p2p/PoNo'
 
 // Item types a GRN puts into stock (a service is confirmed on a service entry, never here).
 const STANDARD_ITEM_TYPES = ['material', 'service', 'asset', 'consumable', 'tool_equipment']
@@ -361,7 +362,7 @@ export default function NewStoreGrnPage() {
                 const ship = po1?.pre_po_store_location_id || po1?.ship_to_location_id
                 if (ship && locations.some((l) => l.id === ship)) setStoreLocationId(String(ship))
               }}
-              options={pos.map((p) => ({ value: String(p.id), label: `${p.po_number}${p.tally_po_number ? ` (Tally ${p.tally_po_number})` : ''} — ${p.vendor_name || 'No vendor'}${p.p2p_number ? ` · PR ${p.p2p_number}` : ''}${p.pr_requested_by ? ` · for ${p.pr_requested_by}` : ''}${p.pr_charged_to ? ` · ${p.pr_charged_to}` : ''}` }))}
+              options={pos.map((p) => ({ value: String(p.id), label: `${poLabel(p.po_number, p.tally_po_number)} — ${p.vendor_name || 'No vendor'}${p.p2p_number ? ` · PR ${p.p2p_number}` : ''}${p.pr_requested_by ? ` · for ${p.pr_requested_by}` : ''}${p.pr_charged_to ? ` · ${p.pr_charged_to}` : ''}` }))}
               placeholder="Search by PO, vendor, PR number or requester…"
             />
           </div>

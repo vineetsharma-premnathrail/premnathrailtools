@@ -21,6 +21,7 @@ import { useCan } from '@/lib/permissions'
 import { OrderProjectChip } from '@/components/sales/ProjectUnitPicker'
 import Select from '@/components/shared/Select'
 import FileViewDownload from '@/components/shared/FileViewDownload'
+import PoNo, { poLabel } from '@/components/p2p/PoNo'
 
 const sectionStyle: React.CSSProperties = {
   borderRadius: 18, background: GLASS.card, backdropFilter: GLASS.blur, WebkitBackdropFilter: GLASS.blur,
@@ -313,7 +314,7 @@ export default function StoreGrnDetailPage() {
       <DetailCard tour="store-grn-detail-header">
         <DetailSummary
           title={grn.grn_number}
-          text={`Goods received${grn.vendor_name ? ` from ${grn.vendor_name}` : ''} against ${grn.po_number || 'the purchase order'}${grn.store_location_name ? ` into ${grn.store_location_name}` : ''}.`}
+          text={`Goods received${grn.vendor_name ? ` from ${grn.vendor_name}` : ''} against ${poLabel(grn.po_number, grn.tally_po_number) || 'the purchase order'}${grn.store_location_name ? ` into ${grn.store_location_name}` : ''}.`}
           meta={<>
             <Pill label={STATUS_LABELS[grn.status] || grn.status} hex={STATUS_HEX[grn.status] || '#64748b'} />
             <span>· Received {formatDate(grn.received_date)}</span>
@@ -323,8 +324,7 @@ export default function StoreGrnDetailPage() {
           </>}
         />
         <DetailGroup title="Order">
-          <DetailRow label="Tally PO Number">{grn.tally_po_number || null}</DetailRow>
-                <DetailRow label="PO Number">{grn.po_number ? <RecLink href={safePath('/dashboard/p2p/purchase-orders', grn, 'purchase_order_id')} title="Open the purchase order">{grn.po_number}</RecLink> : null}</DetailRow>
+                <DetailRow label="PO Number">{grn.po_number ? <RecLink href={safePath('/dashboard/p2p/purchase-orders', grn, 'purchase_order_id')} title="Open the purchase order"><PoNo po={grn.po_number} tally={grn.tally_po_number} /></RecLink> : null}</DetailRow>
           <DetailRow label="PR Number">{grn.p2p_number ? <RecLink href={grn.p2p_request_id ? safePath('/dashboard/p2p', grn, 'p2p_request_id') : null} title="Open the purchase request">{grn.p2p_number}</RecLink> : null}</DetailRow>
           <DetailRow label="Vendor">{grn.vendor_name}</DetailRow>
           <DetailRow label="Store Location">{grn.store_location_name}</DetailRow>

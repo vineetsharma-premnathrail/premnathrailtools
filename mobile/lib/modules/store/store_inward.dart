@@ -11,6 +11,7 @@ import '../../ui/widgets.dart';
 import 'store_common.dart';
 import 'store_quick_add.dart';
 import 'store_widgets.dart';
+import '../../ui/po_no.dart';
 
 export 'store_grn.dart' show GrnTab;
 
@@ -72,6 +73,7 @@ class _BeforePoTabState extends State<BeforePoTab> {
                 r['receipt_number'],
                 r['vendor_name'],
                 r['po_number'],
+                r['tally_po_number'],
                 r['manual_po_number'],
                 r['p2p_number'],
                 r['delivery_challan_number'],
@@ -113,7 +115,7 @@ class _BeforePoTabState extends State<BeforePoTab> {
                   return '${items.length} · ${items.take(2).map((i) => i['item_name']).join(', ')}${items.length > 2 ? ' +${items.length - 2} more' : ''}';
                 }, flex: 1, minWidth: 200),
                 WebColumn<Json>('Challan / Invoice', cell: docs, width: 180),
-                WebColumn<Json>('PO', cell: (r) => r['po_number'] ?? r['manual_po_number'] ?? '', width: 130),
+                WebColumn<Json>('PO', cell: (r) => r['po_number'] != null ? poCell(r['po_number'], r['tally_po_number']) : (r['manual_po_number'] ?? ''), width: 130),
                 WebColumn<Json>('Status',
                     cell: (r) => pill(_bpoLabel[r['status']] ?? humanize(r['status']), _bpoColor[r['status']] ?? cGrey), width: 120),
               ],
@@ -130,7 +132,7 @@ class _BeforePoTabState extends State<BeforePoTab> {
             meta: [
               ('Received on', fmtDate(r['received_date'])),
               if (dc.isNotEmpty) ('Challan / Invoice', dc),
-              if ((r['po_number'] ?? r['manual_po_number']) != null) ('PO', txt(r['po_number'] ?? r['manual_po_number'])),
+              if ((r['po_number'] ?? r['manual_po_number']) != null) ('PO', r['po_number'] != null ? poLabel(r['po_number'], r['tally_po_number']) : txt(r['manual_po_number'])),
             ],
             onTap: () => openThen(ctx, BeforePoDetailScreen(receiptId: toInt(r['id'])!), reload),
           );
@@ -643,7 +645,7 @@ class _BeforePoDetailScreenState extends State<BeforePoDetailScreen> {
                     'Purchase order',
                     r['po_number'] == null
                         ? null
-                        : RecLink('${r['po_number']}${r['po_status'] != null ? ' · ${humanize(r['po_status'])}' : ''}',
+                        : RecLink('${poLabel(r['po_number'], r['tally_po_number'])}${r['po_status'] != null ? ' · ${humanize(r['po_status'])}' : ''}',
                             recPath('/dashboard/p2p/purchase-orders', r['purchase_order_id']))),
                 if (r['remarks'] != null) FieldRow('Remarks', r['remarks']),
               ]),

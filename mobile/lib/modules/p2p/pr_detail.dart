@@ -12,6 +12,7 @@ import 'po_vendor.dart';
 import 'pr_actions.dart';
 import 'pr_form.dart';
 import 'rfq.dart';
+import '../../ui/po_no.dart';
 
 // One purchase requisition (portal app/dashboard/p2p/[id]/page.tsx): what is
 // needed, who approves it, the buying progress, RFQs, the PO and its approval.
@@ -803,11 +804,11 @@ class _PrDetailScreenState extends State<PrDetailScreen> {
           !['fulfilled', 'cancelled'].contains(ps);
       final total = po['total_value'] ?? (lines.isNotEmpty ? lines.fold<double>(0, (s, l) => s + jD(l, 'line_total')) : pr['po_value']);
       final docRfq = jInt(po, 'rfq_id') ?? jInt(_rfqs.firstOrNull, 'id');
-      out.add(DetailSection('Purchase Order ${po['po_number']}', children: [
+      out.add(DetailSection('Purchase Order ${poLabel(po['po_number'], po['tally_po_number'])}', children: [
         if (_pos.length > 1) ...[
           Hint('This requisition was split into ${_pos.length} purchase orders — pick one:'),
           SegmentPills(
-            labels: [for (final x in _pos) '${x['po_number']}${jStr(x, 'vendor_name') != null ? ' · ${x['vendor_name']}' : ''}'],
+            labels: [for (final x in _pos) '${poLabel(x['po_number'], x['tally_po_number'])}${jStr(x, 'vendor_name') != null ? ' · ${x['vendor_name']}' : ''}'],
             index: _pos.indexWhere((x) => jInt(x, 'id') == poId).clamp(0, _pos.length - 1),
             onChanged: (i) => setState(() => _pickedPo = jInt(_pos[i], 'id')),
           ),
@@ -820,10 +821,10 @@ class _PrDetailScreenState extends State<PrDetailScreen> {
                 alignment: Alignment.centerRight,
                 child: dangerBtn('Discard draft PO', () async {
                   final ok = await discardPoDraft(context,
-                      rfqId: jInt(draftRfq, 'id')!, poId: poId, poNumber: '${po['po_number']}', vendorName: jStr(po, 'vendor_name'));
+                      rfqId: jInt(draftRfq, 'id')!, poId: poId, poNumber: poLabel(po['po_number'], po['tally_po_number']), vendorName: jStr(po, 'vendor_name'));
                   if (ok && mounted) {
                     setState(() => _poNotice =
-                        'Draft PO ${po['po_number']} discarded. Its quantity is open to order again and its Tally number can be used again.');
+                        'Draft PO ${poLabel(po['po_number'], po['tally_po_number'])} discarded. Its quantity is open to order again and its Tally number can be used again.');
                     _load();
                   }
                 }),
@@ -854,9 +855,9 @@ class _PrDetailScreenState extends State<PrDetailScreen> {
               if (_canRedate(po))
                 secondaryBtn('Change', () async {
                   if (await changePoDeliveryDate(context,
-                          prId: jInt(pr, 'id')!, poId: poId, poNumber: '${po['po_number']}', expectedDelivery: po['expected_delivery']) &&
+                          prId: jInt(pr, 'id')!, poId: poId, poNumber: poLabel(po['po_number'], po['tally_po_number']), expectedDelivery: po['expected_delivery']) &&
                       mounted) {
-                    setState(() => _poNotice = 'New delivery date saved for ${po['po_number']}. The requester was told.');
+                    setState(() => _poNotice = 'New delivery date saved for ${poLabel(po['po_number'], po['tally_po_number'])}. The requester was told.');
                     _load();
                   }
                 }),
@@ -874,7 +875,7 @@ class _PrDetailScreenState extends State<PrDetailScreen> {
                       () => openApiFile(context, '/p2p/rfqs/$docRfq/po-draft/$poId/document/content', '${po['document_filename']}'))
                   : const Hint('No document attached yet')),
         if (ps != 'cancelled' && (_allLines || P2pAccess.can('purchase_orders', 'create') || P2pAccess.can('purchase_orders', 'edit') || _iBuyPo(po)))
-          FieldRow('Send to vendor', PoVendorActions(key: ValueKey('pva-$poId-$ps'), poId: poId, poNumber: '${po['po_number']}', onChanged: _load)),
+          FieldRow('Send to vendor', PoVendorActions(key: ValueKey('pva-$poId-$ps'), poId: poId, poNumber: poLabel(po['po_number'], po['tally_po_number']), onChanged: _load)),
         if (ps != 'cancelled' && jBool(po, 'store_release_required') && po['released_to_store_at'] == null && (P2pAccess.isAdmin || _allLines || _iBuyPo(po)))
           FieldRow(
               'Store',
@@ -936,11 +937,12 @@ class _PrDetailScreenState extends State<PrDetailScreen> {
         ));
       }
       for (var i = 0; i < shown.length; i++) {
-        final label = jStr(_pos.where((x) => jInt(x, 'id') == shown[i]).firstOrNull, 'po_number');
+        final hit = _pos.where((x) => jInt(x, 'id') == shown[i]).firstOrNull;
+        final label = hit == null || hit['po_number'] == null ? null : poLabel(hit['po_number'], hit['tally_po_number']);
         out.add(EngineApprovalSection(
           entityType: 'p2p_purchase_order',
           entityId: shown[i],
-          title: shown.length > 1 ? 'PO Approval — ${label ?? 'PO ${i + 1} of ${shown.length}'}' : 'PO Approval',
+          title: shown.length > 1 ? 'PO Approval — ${label ?? 'PO ${i + 1} of ${shown.length}'}' : (label != null ? 'PO Approval — $label' : 'PO Approval'),
           onChanged: _load,
         ));
       }
@@ -1262,7 +1264,7 @@ class _TrackerSectionState extends State<TrackerSection> {
                               () => openScreen(context, RfqDetailScreen(rfqId: jInt(r, 'rfq_id')!)))
                           : Text('${r['rfq_number']} · ${r['quote_count']} quote(s)'),
                   ])),
-        MiniField('PO', live.isEmpty ? '—' : live.map((p) => '${p['po_number']}${jStr(p, 'vendor_name') != null ? ' · ${p['vendor_name']}' : ''}').join('\n')),
+        MiniField('PO', live.isEmpty ? '—' : live.map((p) => '${poLabel(p['po_number'], p['tally_po_number'])}${jStr(p, 'vendor_name') != null ? ' · ${p['vendor_name']}' : ''}').join('\n')),
         MiniField('Goods received (GRN)', grns.isEmpty ? '—' : grns.map((g) => '${g['grn_number']}${g['received_date'] != null ? ' · ${fmtDate(g['received_date'])}' : ''}').join('\n')),
         MiniField('Requested', '${fmtQty(l['quantity'])} ${jStr(l, 'unit') ?? ''}${jD(l, 'issued_qty') > eps ? '\n${fmtQty(l['issued_qty'])} from stock' : ''}'),
         MiniField('Ordered', fmtQty(_nonNeg(l['ordered_qty']))),
@@ -1272,7 +1274,7 @@ class _TrackerSectionState extends State<TrackerSection> {
       ]),
       if (live.isNotEmpty) ...[
         const SizedBox(height: 6),
-        MiniField('PO approval', live.map((p) => '${live.length > 1 ? '${p['po_number']}: ' : ''}${approvalText(p['approval'] is Map ? asJson(p['approval']) : null, jStr(p, 'stage'))}').join('\n')),
+        MiniField('PO approval', live.map((p) => '${live.length > 1 ? '${poLabel(p['po_number'], p['tally_po_number'])}: ' : ''}${approvalText(p['approval'] is Map ? asJson(p['approval']) : null, jStr(p, 'stage'))}').join('\n')),
       ],
       if (jStr(l, 'short_closed_reason') != null) Hint('Written off: ${l['short_closed_reason']}'),
       if (mayReassign || mayShort)
@@ -1303,7 +1305,7 @@ class _TrackerSectionState extends State<TrackerSection> {
           decoration: BoxDecoration(color: Brand.background, borderRadius: BorderRadius.circular(10), border: Border.all(color: Brand.border)),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-              Text('${p['po_number']}', style: const TextStyle(fontWeight: FontWeight.w700)),
+              PoNo(po: p['po_number'], tally: p['tally_po_number'], style: const TextStyle(fontWeight: FontWeight.w700)),
               Pill(jStr(p, 'stage_label') ?? '', Color(_poStageHex[jStr(p, 'stage')] ?? 0xFF64748B)),
               if (jStr(p, 'vendor_name') != null) Hint('${p['vendor_name']}'),
               Hint('${fmtQty(p['quantity'])} on this line'),

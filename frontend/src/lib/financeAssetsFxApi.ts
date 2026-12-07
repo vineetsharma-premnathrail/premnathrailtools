@@ -40,6 +40,7 @@ export interface ReceivedNotInvoiced {
   po_item_id: number
   purchase_order_id: number
   po_number: string | null
+  tally_po_number?: string | null
   vendor_name: string | null
   description: string | null
   received_not_invoiced_qty: number

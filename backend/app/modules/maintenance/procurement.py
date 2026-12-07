@@ -94,7 +94,7 @@ def summary(db: Session, wo_id: int) -> list[dict]:
                 ).filter(VendorInvoiceLine.po_item_id.in_(item_ids), VendorInvoice.status == "posted").all():
                     invoiced += float(amount or 0)
             po_rows.append({
-                "id": po.id, "po_number": po.po_number, "vendor_name": po.vendor_name, "status": po.status,
+                "id": po.id, "po_number": po.po_number, "tally_po_number": po.external_ref or None, "vendor_name": po.vendor_name, "status": po.status,
                 "total_value": float(po.total_value or 0), "invoiced_amount": round(invoiced, 2),
             })
         out.append({
