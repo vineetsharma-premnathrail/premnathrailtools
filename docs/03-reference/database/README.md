@@ -1,6 +1,6 @@
 # Database dictionary index
 
-> **GENERATED FILE. Do not edit by hand.** Source: SQLAlchemy metadata. Generated on 2026-12-07 from commit 3cdd5ead plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: SQLAlchemy metadata. Generated on 2026-12-07 from commit 95038938. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
 **414 tables** in **19** areas.

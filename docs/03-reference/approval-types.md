@@ -1,6 +1,6 @@
 # Approval document types
 
-> **GENERATED FILE. Do not edit by hand.** Source: `approval_engine.transaction_types()`. Generated on 2026-12-07 from commit 3cdd5ead plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: `approval_engine.transaction_types()`. Generated on 2026-12-07 from commit 95038938. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
 **50 document types** go through the central approval engine. Workflows start **OFF** by default; an admin switches each one on in Organization > Approval workflows. One workflow per document type; roles only name approvers.
@@ -42,7 +42,7 @@
 | `maintenance.work_order` | maintenance | Maintenance work order close-out | yes | no | yes | Work order approver |
 | `p2p.po_amendment` | p2p | Purchase order amendment | no | yes | no | Director (final approval) |
 | `p2p.purchase_order` | p2p | Purchase order | no | yes | no | Director (final approval) |
-| `p2p.purchase_requisition` | p2p | Purchase requisition | yes | no | no | PR approvers |
+| `p2p.purchase_requisition` | p2p | Purchase requisition | no | no | no | PR approvers |
 | `p2p.rfq_reopen` | p2p | RFQ reopen after Send to Accounts | no | no | no | Accounts > RFQ purchaser |
 | `production.bom_activation` | production | BOM activation | yes | no | yes | BOM approver |
 | `production.rrv_signoff` | production | RRV sign-off | yes | no | yes | Build manager or production manager |

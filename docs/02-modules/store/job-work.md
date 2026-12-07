@@ -6,10 +6,10 @@ status: Draft
 version: 1.0
 owner: Vineet Sharma (Project Lead)
 audience: Store team, Finance team, Production planners, developers, administrators
-last_verified: 2026-11-28
+last_verified: 2026-12-07
 review_cycle: Monthly
-source_commit: ff742397 plus uncommitted working-tree changes
-sources: backend/app/modules/store/routes/job_work.py, backend/app/modules/store/services/job_work.py, backend/app/modules/store/models/job_work.py, backend/app/modules/store/reports/job_work_challan.py, backend/app/tasks/store_jobwork_reminders.py, frontend/src/app/dashboard/store/job-work/
+source_commit: 95038938
+sources: backend/app/modules/p2p/po_ref.py, backend/app/modules/store/routes/job_work.py, backend/app/modules/store/services/job_work.py, backend/app/modules/store/models/job_work.py, backend/app/modules/store/reports/job_work_challan.py, backend/app/tasks/store_jobwork_reminders.py, frontend/src/app/dashboard/store/job-work/
 ---
 
 # Store - Job work (subcontracting)
@@ -88,11 +88,13 @@ The receipt number format is `JWR-[YEAR]-[NNNN]` (`backend/app/modules/store/ser
 | Challan must have posted With-vendor stock | "Challan ... was posted before job-work stock ..." | `backend/app/modules/store/services/job_work.py:341` |
 | Receipt date not in the future, not before the challan date | "Receipt date ... is in the future ..." | `backend/app/modules/store/services/job_work.py:346`, `backend/app/modules/store/services/job_work.py:348` |
 | At least one processed item, each item once, quantity above zero | "Add at least one processed item that came back ..." | `backend/app/modules/store/services/job_work.py:357`, `backend/app/modules/store/services/job_work.py:366`, `backend/app/modules/store/services/job_work.py:369` |
-| The optional job-work PO line must exist, be the challan vendor's, and be issued (not draft or cancelled) | "PO <no> is with <vendor>, but the challan went to <vendor> ..."; "PO <no> is <status> — the job charge must come from an issued PO." | `backend/app/modules/store/services/job_work.py:374`, `backend/app/modules/store/services/job_work.py:377`, `backend/app/modules/store/services/job_work.py:379` |
+| The optional job-work PO line must exist, be the challan vendor's, and be issued (not draft or cancelled) | "<PO> is with <vendor>, but the challan went to <vendor> ..."; "<PO> is <status> — the job charge must come from an issued PO." The <PO> in the text is the Tally PO number with the portal number in brackets once Accounts have uploaded the Tally PO, otherwise the portal number | `backend/app/modules/store/services/job_work.py:374`, `backend/app/modules/store/services/job_work.py:377`, `backend/app/modules/store/services/job_work.py:378`, `backend/app/modules/store/services/job_work.py:379`, `backend/app/modules/store/services/job_work.py:380` |
 | Job charge and cost share not negative | "Job charge rate for '<item>' can't be negative." | `backend/app/modules/store/services/job_work.py:383`, `backend/app/modules/store/services/job_work.py:385` |
 | Cost shares filled on all lines or none, and totalling 100 percent; when blank the split is by standard cost | "Cost shares add up to ...% — they must total 100%." | `backend/app/modules/store/services/job_work.py:390`, `backend/app/modules/store/services/job_work.py:393` |
 | At least one component line; each on the challan; consumed and scrap not negative; not more than is still at the vendor (409); a quantity entered | "Say which challan material the vendor used ..."; "Only <n> of '<item>' is still with <vendor> on challan ..." | `backend/app/modules/store/services/job_work.py:397`, `backend/app/modules/store/services/job_work.py:403`, `backend/app/modules/store/services/job_work.py:412`, `backend/app/modules/store/services/job_work.py:416` |
 | A stock posting refusal rolls back the receipt | "The job work receipt couldn't be posted: ..." (409) | `backend/app/modules/store/services/job_work.py:493` |
+
+The "Pick the job-work PO line" list on the receipt form is built by `GET /store/job-work/po-lines`. Each option is labelled with the PO number and the item name, for example "1234 (PO-2026-0015) — Flange": the Tally number first when the PO has one, then the portal number. The response carries `po_number` and `tally_po_number` (`backend/app/modules/store/routes/job_work.py:121`, `backend/app/modules/store/routes/job_work.py:123`, `frontend/src/app/dashboard/store/job-work/page.tsx:523`). See the PO number rule in [receipts.md](receipts.md).
 
 Processed items can be loaded from a file with the columns `item_code`, `quantity`, `job_charge_rate` and the cost share, at most 200 rows per receipt (`backend/app/modules/store/routes/job_work.py:135`, `backend/app/modules/store/routes/job_work.py:167`, `backend/app/modules/store/routes/job_work.py:178`).
 

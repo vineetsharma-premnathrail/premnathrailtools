@@ -8,7 +8,7 @@ owner: Vineet Sharma (Project Lead)
 audience: Administrators, HR staff, security reviewers, developers
 last_verified: 2026-12-07
 review_cycle: Monthly
-source_commit: 3cdd5ead plus uncommitted working-tree changes
+source_commit: 95038938
 sources: backend/app/modules/main/routes/users.py, backend/app/modules/main/models/user.py, backend/app/modules/main/schemas/user.py, backend/app/modules/main/services/azure_sync.py, backend/app/auth/microsoft.py, backend/app/modules/organization/services/provisioning.py, backend/app/modules/organization/services/department_membership.py, backend/app/modules/organization/routes/security.py, backend/app/modules/hr/services/exit_guard.py, backend/app/modules/hr/services/workforce_link.py, backend/app/modules/hr/routes/employees.py, backend/app/modules/hr/services/employee_sync.py, backend/app/modules/hr/services/lifecycle.py, backend/app/cli/set_admin.py, backend/app/core/features/organization.py, backend/app/core/events/organization.py, backend/app/core/events/security_alerts.py, backend/app/main.py, frontend/src/app/dashboard/organization/users/page.tsx, frontend/src/app/dashboard/users/page.tsx, frontend/src/app/dashboard/users/[id]/page.tsx, frontend/src/components/organization/HrRecordLinkPanel.tsx, frontend/src/components/organization/OrganizationNav.tsx
 ---
 

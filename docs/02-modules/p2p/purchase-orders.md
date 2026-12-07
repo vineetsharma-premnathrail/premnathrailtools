@@ -8,7 +8,7 @@ owner: Vineet Sharma (Project Lead)
 audience: Purchase team, Accounts team, Store team, approvers, developers, administrators
 last_verified: 2026-12-07
 review_cycle: Monthly
-source_commit: 3cdd5ead plus uncommitted working-tree changes
+source_commit: 95038938
 sources: backend/app/modules/p2p/routes/purchase_orders.py, backend/app/modules/p2p/routes/po_desk.py, backend/app/modules/p2p/routes/tally_po_import.py, backend/app/modules/p2p/routes/rfq.py, backend/app/modules/p2p/po_desk.py, backend/app/modules/p2p/po_split.py, backend/app/modules/p2p/po_tracking.py, backend/app/modules/p2p/po_terms.py, backend/app/modules/p2p/po_signature.py, backend/app/modules/p2p/routes/po_terms.py, backend/app/modules/p2p/routes/pr_lines.py, backend/app/modules/p2p/approvals.py, backend/app/modules/p2p/reports/purchase_order.py, frontend/src/app/dashboard/p2p/purchase-orders/, frontend/src/components/p2p/
 ---
 
@@ -242,7 +242,7 @@ The route `POST /api/v1/p2p/requests/{pr_id}/approve-po` also decides a PO. It n
 
 ## 6. Accounts work on a PO (PO desk)
 
-The URL prefix `/p2p/po-desk` is internal. The work sits inside Purchase Orders (`backend/app/modules/p2p/routes/po_desk.py:1`, `backend/app/modules/p2p/routes/po_desk.py:44`). For Accounts the tick on Purchase Orders decides: `view` reads, `create` checks papers and uploads, `edit` closes a PO (`backend/app/modules/p2p/routes/po_desk.py:47`, `backend/app/modules/p2p/routes/po_desk.py:55`, `backend/app/modules/p2p/routes/po_desk.py:122`, `backend/app/modules/p2p/routes/po_desk.py:183`). Move to GRN is no longer an Accounts step: it is the PO's purchaser's (section 6.2). Who is told about Accounts work (a corrected Tally PO to upload, a vendor invoice on a GRN, a request to take a vendor back) is decided by the explicit tick "Accounts: make the PO" in Organization > Role & Permissions > Procurement > Purchase Orders; it replaced the old list in Procurement > Settings, and an admin is not an Accounts user by being admin (`backend/app/modules/p2p/rfq_handoff.py:91`, `backend/app/modules/p2p/rfq_handoff.py:94`, `backend/app/modules/p2p/rfq_handoff.py:99`, `backend/app/core/features/p2p.py:107`).
+The URL prefix `/p2p/po-desk` is internal. The work sits inside Purchase Orders (`backend/app/modules/p2p/routes/po_desk.py:1`, `backend/app/modules/p2p/routes/po_desk.py:44`). For Accounts the tick on Purchase Orders decides: `view` reads, `create` checks papers and uploads, `edit` closes a PO (`backend/app/modules/p2p/routes/po_desk.py:47`, `backend/app/modules/p2p/routes/po_desk.py:55`, `backend/app/modules/p2p/routes/po_desk.py:122`, `backend/app/modules/p2p/routes/po_desk.py:183`). Move to GRN is no longer an Accounts step: it is the PO's purchaser's (section 6.2). Who is told about Accounts work (a corrected Tally PO to upload, a vendor invoice on a GRN, a request to take a vendor back) is decided by the explicit tick "Accounts: make the PO" in Organization > Role & Permissions > Procurement > Purchase Orders; it replaced the old list in Procurement > Settings, and an admin is not an Accounts user by being admin (`backend/app/modules/p2p/rfq_handoff.py:91`, `backend/app/modules/p2p/rfq_handoff.py:94`, `backend/app/modules/p2p/rfq_handoff.py:99`, `backend/app/core/features/p2p.py:107`). Since 2026-12-07 the seeded Accounts roles carry this tick: migration `d7a3e5b9c1f4` adds `p2p:purchase_orders.accounts_desk` view and edit to the roles named "Accounts - Purchase Orders" and "PO Desk (Accounts)" and widens their Procurement data scope to Entire organization, so Accounts see every PO. It only adds; a tick or a wider scope set by an admin is kept, and a fresh install gets the same role (`backend/alembic/versions/d7a3e5b9c1f4_accounts_role_accounts_desk_tick.py:1`, `backend/app/modules/p2p/default_access.py:252`, `backend/app/modules/p2p/default_access.py:262`). Before this, with nobody ticked, Send to Accounts failed with 409.
 
 ### 6.1 Papers checked
 
@@ -305,7 +305,7 @@ Permission ids have the form `module:tab:action`, and features `module:tab.featu
 
 | Action | Permission | Data scope | Source |
 |---|---|---|---|
-| List POs, open one PO | `p2p:purchase_orders:view` | PO data scope | `backend/app/modules/p2p/routes/purchase_orders.py:42`, `backend/app/modules/p2p/routes/purchase_orders.py:54`, `backend/app/modules/p2p/routes/purchase_orders.py:104`, `backend/app/modules/p2p/routes/purchase_orders.py:113` |
+| List POs, open one PO. Each item line also carries `invoiced_qty` (on vendor invoices that are not cancelled) and `to_invoice_qty` (delivered less invoiced, never below 0); the PO side detail shows them as Invoiced and To invoice | `p2p:purchase_orders:view` | PO data scope | `backend/app/modules/p2p/routes/purchase_orders.py:29`, `backend/app/modules/p2p/routes/purchase_orders.py:42`, `backend/app/modules/p2p/routes/purchase_orders.py:104`, `frontend/src/components/p2p/POTrackingDetail.tsx:207` |
 | Change delivery fields of a PO | `p2p:purchase_orders:edit` | PO data scope | `backend/app/modules/p2p/routes/purchase_orders.py:117`, `backend/app/modules/p2p/routes/purchase_orders.py:127` |
 | Link a PO line to the Item Master | `p2p:purchase_orders:edit` and `p2p:purchase_orders.link_item:edit` | PO data scope | `backend/app/modules/p2p/routes/purchase_orders.py:181`, `backend/app/modules/p2p/routes/purchase_orders.py:192` |
 | Upload PO (buyer) | `p2p:purchase_orders:create`, `p2p:purchase_orders:submit`, `p2p:purchase_orders.po_document:create` | The RFQ's owner, or all buyers' lines | `backend/app/modules/p2p/routes/rfq.py:1185`, `backend/app/modules/p2p/routes/rfq.py:1199`, `backend/app/modules/p2p/routes/rfq.py:1200`, `backend/app/modules/p2p/routes/rfq.py:1203` |
@@ -339,6 +339,18 @@ Which buttons need which tick on the draft page: the draft is editable only when
 | Tally PO number | Free text of at most 100 characters, stored as `external_ref` | `backend/app/modules/p2p/routes/rfq.py:1544`, `backend/app/modules/p2p/routes/rfq.py:1596` |
 
 The upload route never passes a PO number, so every PO built by upload takes the generated number (`backend/app/modules/p2p/routes/rfq.py:1272`, `backend/app/modules/p2p/routes/rfq.py:1054`).
+
+**Which number people see (owner decision, 2026-12-07).** Once Accounts have uploaded the Tally PO, the Tally PO number is the number people use. Every screen, vendor mail, approval title and reference, approval and overdue email, bell and Teams notice, audit line, error message, attachment and download name, GRN, Finance, Store, Projects, Maintenance and dashboard view, and the phone and Windows app show the Tally number first, with the portal number (`PO-<year>-<4 digits>`) small beside it. Before the upload the portal number is the only one shown (`backend/app/modules/p2p/po_ref.py:1`).
+
+| Rule | Source |
+|---|---|
+| One helper names a PO in server text: `tally_no` (the Tally number or nothing), `po_display` (one number where only one fits: Tally first), `po_label` ("1234 (PO-2026-0015)"), `po_phrase` ("Tally PO 1234 (PO-2026-0015)" in sentences) and `file_safe` (attachment and file names) | `backend/app/modules/p2p/po_ref.py:21`, `backend/app/modules/p2p/po_ref.py:29`, `backend/app/modules/p2p/po_ref.py:36`, `backend/app/modules/p2p/po_ref.py:46`, `backend/app/modules/p2p/po_ref.py:62` |
+| API contract: every response key that carries a purchase order's portal number (a key containing `po_number`) has a sibling with `po_number` replaced by `tally_po_number` (for example `latest_po_number` and `latest_tally_po_number`), null when there is no Tally PO | `backend/app/modules/p2p/po_ref.py:8` |
+| The web screens render the pair with `PoNo`, `poLabel` and `poDisplay`; the app uses `lib/ui/po_no.dart` | `frontend/src/components/p2p/PoNo.tsx:13`, `frontend/src/components/p2p/PoNo.tsx:20`, `mobile/lib/ui/po_no.dart` |
+| PO searches also match the Tally number | `backend/app/modules/p2p/po_tracking.py:467` |
+| A customer's PO number on the sales side (sales orders, service contracts, machines, quality calls) is a different document and is not changed | `backend/app/modules/p2p/po_ref.py:13` |
+
+Tests: `backend/app/tests/test_p2p_tally_number_everywhere.py`, `backend/app/tests/test_tally_po_number_downstream.py`.
 
 ### 10.1 The Word PO
 

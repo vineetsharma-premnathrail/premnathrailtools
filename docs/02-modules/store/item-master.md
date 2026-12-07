@@ -6,9 +6,9 @@ status: Draft
 version: 1.0
 owner: Vineet Sharma (Project Lead)
 audience: Store team, Item Master owners, developers, administrators
-last_verified: 2026-11-28
+last_verified: 2026-12-07
 review_cycle: Monthly
-source_commit: ff742397 plus uncommitted working-tree changes
+source_commit: 95038938
 sources: backend/app/modules/store/routes/items.py, backend/app/modules/store/routes/item_import.py, backend/app/modules/store/routes/categories.py, backend/app/modules/store/routes/uoms.py, backend/app/modules/store/routes/item_types.py, backend/app/modules/store/routes/item_plants.py, frontend/src/app/dashboard/store/
 ---
 
@@ -158,7 +158,7 @@ One row per item and plant in `store_item_plants`, unique on item and plant (`ba
 
 ### Vendor suggestions
 
-`GET /store/items/{id}/vendors` lists the preferred vendor first, then vendors whose catalog lists the item, then vendors the item was bought from (last PO rate and date). It matches PO lines by item id, and older lines without an item id by part code or exact name (`backend/app/modules/store/routes/items.py:432`). The PO line query is limited to 2000 lines (`backend/app/modules/store/routes/items.py:488`).
+`GET /store/items/{id}/vendors` lists the preferred vendor first, then vendors whose catalog lists the item, then vendors the item was bought from (last PO rate and date). It matches PO lines by item id, and older lines without an item id by part code or exact name (`backend/app/modules/store/routes/items.py:432`). The PO line query is limited to 2000 lines (`backend/app/modules/store/routes/items.py:488`). The "Last PO" column of the vendor table shows that PO's Tally number first with the portal number small beside it once Accounts have uploaded the Tally PO. The response carries `last_po_number` and `last_tally_po_number` (null when there is none) (`backend/app/modules/store/routes/items.py:462`, `backend/app/modules/store/routes/items.py:498`, `backend/app/modules/store/routes/items.py:499`, `frontend/src/components/store/ItemErpSections.tsx:349`).
 
 ## 8. Excel import and export
 

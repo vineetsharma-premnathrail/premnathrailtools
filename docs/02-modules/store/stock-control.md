@@ -8,8 +8,8 @@ owner: Vineet Sharma (Project Lead)
 audience: Store team, store managers, Finance team, developers, administrators
 last_verified: 2026-12-07
 review_cycle: Monthly
-source_commit: 3cdd5ead plus uncommitted working-tree changes
-sources: backend/app/modules/store/routes/stock.py, backend/app/modules/store/services/stock_ledger.py, backend/app/modules/store/services/valuation.py, backend/app/modules/store/routes/stock_adjustments.py, backend/app/modules/store/routes/physical_counts.py, backend/app/modules/store/routes/stock_reservations.py, backend/app/modules/store/services/reorder.py, frontend/src/app/dashboard/store/
+source_commit: 95038938
+sources: backend/app/modules/p2p/po_ref.py, backend/app/modules/store/routes/stock.py, backend/app/modules/store/services/stock_ledger.py, backend/app/modules/store/services/valuation.py, backend/app/modules/store/routes/stock_adjustments.py, backend/app/modules/store/routes/physical_counts.py, backend/app/modules/store/routes/stock_reservations.py, backend/app/modules/store/services/reorder.py, frontend/src/app/dashboard/store/
 ---
 
 # Store - Stock control
@@ -213,7 +213,7 @@ Status values: `active`, `fulfilled`, `cancelled` (`backend/app/modules/store/mo
 
 - Only active items are planned, and only plants whose MRP type is `reorder_point` and which have a reorder level or a minimum stock (`backend/app/modules/store/services/reorder.py:166`, `backend/app/modules/store/services/reorder.py:151`).
 - Projected stock is available free stock (on hand minus reserved) plus the quantity on order. An item is due when projected is at or below the reorder level, or below the minimum stock when no reorder level exists (`backend/app/modules/store/services/reorder.py:1`, `backend/app/modules/store/services/reorder.py:191`).
-- On order counts the part of open PR lines that is on no PO yet and open PO lines not yet received, so the same shortage is not ordered twice (`backend/app/modules/store/services/reorder.py:33`).
+- On order counts the part of open PR lines that is on no PO yet and open PO lines not yet received, so the same shortage is not ordered twice (`backend/app/modules/store/services/reorder.py:34`). The documents behind the quantity (`on_order_docs`, shown as the hover text beside the "on order" count) list a PR by its number and a PO by its Tally number first with the portal number in brackets, for example "1234 (PO-2026-0015)", or the portal number alone before the Tally PO is uploaded (`backend/app/modules/store/services/reorder.py:90`, `backend/app/modules/store/services/reorder.py:100`, `backend/app/modules/store/services/reorder.py:202`, `frontend/src/app/dashboard/store/reorder/page.tsx:138`).
 - Suggested quantity: top up to maximum stock when set; else the reorder quantity (repeated until the projected stock clears the reorder point); else the shortfall to the reorder level. The result is rounded up to whole units and to a multiple of the minimum order quantity (`backend/app/modules/store/services/reorder.py:103`).
 - A user whose store scope is limited to plants gets one plan per permitted plant. Asking for another plant returns 403 (`backend/app/modules/store/routes/reorder.py:26`, `backend/app/modules/store/routes/reorder.py:33`).
 - Raising the requisition needs Procurement > Purchase Requisitions > Create. The page stores the selection in the browser session and opens the new requisition form with a prefill flag (`frontend/src/app/dashboard/store/reorder/page.tsx:38`, `frontend/src/app/dashboard/store/reorder/page.tsx:78`).
@@ -300,7 +300,7 @@ Numbers are scoped per year and generated under a database advisory lock (`backe
 |---|---|---|
 | Finance | Posting period lock; closing stock for a period is rebuilt from the ledger; valuation feeds stock value | `backend/app/modules/store/services/posting_period.py:1`, `backend/app/modules/store/services/stock_asof.py:1` |
 | Quality | Quality and Blocked stock buckets; NCR holds block clearing | `backend/app/modules/store/routes/stock.py:330` |
-| Procurement | On-order quantities for reorder; GRN, return and issue-from-stock postings; prefilled requisition | `backend/app/modules/store/services/reorder.py:33` |
+| Procurement | On-order quantities for reorder; GRN, return and issue-from-stock postings; prefilled requisition | `backend/app/modules/store/services/reorder.py:34` |
 | Projects | Project reservations, holds from project PO lines | `backend/app/modules/store/services/project_stock.py:1` |
 | Organization | Approval engine, plants, role Assign-to rules | `backend/app/modules/store/services/approvals.py:1`, `backend/app/modules/store/routes/stock_adjustments.py:20` |
 

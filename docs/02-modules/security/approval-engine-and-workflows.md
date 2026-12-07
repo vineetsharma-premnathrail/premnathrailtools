@@ -8,8 +8,8 @@ owner: Vineet Sharma (Project Lead)
 audience: Administrators, workflow editors, approvers, developers, auditors
 last_verified: 2026-12-07
 review_cycle: Monthly
-source_commit: 3cdd5ead plus uncommitted working-tree changes
-sources: backend/app/modules/organization/services/approval_engine.py, backend/app/modules/organization/routes/workflows.py, backend/app/modules/organization/models/approval.py, backend/app/modules/organization/services/approval_mail.py, backend/app/core/events/organization.py, backend/app/core/events/security_alerts.py, backend/app/core/events/direct_hr_org.py, backend/app/modules/p2p/approvals.py, backend/app/core/features/organization.py, backend/app/core/permission_registry.py, backend/app/core/jobs.py, backend/app/main.py, backend/app/modules/main/routes/auth.py, frontend/src/app/dashboard/organization/workflows/page.tsx, frontend/src/app/dashboard/organization/workflows/[key]/page.tsx, frontend/src/app/dashboard/approvals/page.tsx, frontend/src/app/dashboard/organization/approvals/page.tsx, frontend/src/components/shared/ApprovalPanel.tsx, frontend/src/components/shared/ApprovalStages.tsx, frontend/src/components/shared/ReassignApproverForm.tsx, frontend/src/components/organization/ApprovesInPanel.tsx, frontend/src/lib/api.ts
+source_commit: 95038938
+sources: backend/app/modules/hr/routes/leave.py, backend/app/modules/hr/routes/settings.py, backend/app/modules/hr/settings.py, backend/app/modules/hr/services/leave.py, backend/app/core/settings_framework.py, frontend/src/components/hr/SandwichScenarioTester.tsx, frontend/src/components/shared/ModuleSettingsPage.tsx, backend/app/modules/organization/services/approval_engine.py, backend/app/modules/organization/routes/workflows.py, backend/app/modules/organization/models/approval.py, backend/app/modules/organization/services/approval_mail.py, backend/app/core/events/organization.py, backend/app/core/events/security_alerts.py, backend/app/core/events/direct_hr_org.py, backend/app/modules/p2p/approvals.py, backend/app/core/features/organization.py, backend/app/core/permission_registry.py, backend/app/core/jobs.py, backend/app/main.py, backend/app/modules/main/routes/auth.py, frontend/src/app/dashboard/organization/workflows/page.tsx, frontend/src/app/dashboard/organization/workflows/[key]/page.tsx, frontend/src/app/dashboard/approvals/page.tsx, frontend/src/app/dashboard/organization/approvals/page.tsx, frontend/src/components/shared/ApprovalPanel.tsx, frontend/src/components/shared/ApprovalStages.tsx, frontend/src/components/shared/ReassignApproverForm.tsx, frontend/src/components/organization/ApprovesInPanel.tsx, frontend/src/lib/api.ts
 ---
 
 # Security - Approval engine and workflows
@@ -306,7 +306,7 @@ The step's stage is pinned (section 9.4). The move is audited with action `appro
 
 ### 9.4 Open approvals follow the current setup
 
-A stage that is still open follows the setup as it is now, not as it was at submission. `refresh_open_approvers` re-resolves the approvers of every open stage of every `pending` request (`backend/app/modules/organization/services/approval_engine.py:1229`):
+A stage that is still open follows the setup as it is now, not as it was at submission. The code names this "live approvers" and dates the owner decision 2026-12-07 (`backend/app/modules/organization/services/approval_engine.py:1214`); three tests cover it (`backend/app/tests/test_approval_live_approvers.py:1`). `refresh_open_approvers` re-resolves the approvers of every open stage of every `pending` request (`backend/app/modules/organization/services/approval_engine.py:1229`):
 
 - A person who no longer qualifies (role, permission, flag, department or plant head, reporting manager, deactivated) is removed from the waiting step; a person who now qualifies is added and, when the stage is already open, receives the bell and Teams notice "Approval needed: {title}" and an approval email (`backend/app/modules/organization/services/approval_engine.py:1302`, `:1304`, `:1328`).
 - Stages already decided never change. A stage named by `specific_users` keeps its people unless one is deactivated (a workflow edit applies to new submissions only). A stage an administrator reassigned by hand, or one sent back to the person who returned it, is pinned in the request context (`_pinned_seqs`) and left alone (`backend/app/modules/organization/services/approval_engine.py:1221`, `:1261`).
@@ -513,13 +513,48 @@ Audit entries written by the engine (the handover of section 9.3 uses the same a
 - Reassign reason: at most 500 characters (`backend/app/modules/organization/routes/workflows.py:72`).
 - A request whose workflow type was removed from code still shows with its key as label; `get_type` answers 404 "Unknown approval type '{key}'. It may have been renamed — reload the page." (`backend/app/modules/organization/services/approval_engine.py:164`).
 
-## 20. Not built or switched off
+## 20. Leave approvals: the sandwich rule and its scenario tester
+
+These two items were released together with live approvers (section 9.4) on 2026-12-07 and are easy to mistake for approval-engine features. They are not. The sandwich rule and the scenario tester belong to HR › Settings; they matter here only because the engine's `hr.leave` document type calls the leave code when a leave is approved. The approval engine has no scenario tester of its own: the only "scenario" screen in the code is the HR one below (search of `backend/app` and `frontend/src` for "scenario").
+
+**What the sandwich rule does.** With the rule on, weekly offs and plant holidays that fall between two days of leave are counted as leave, inside one request and between two separate requests of the same employee (pending or approved). Example from the setting's help text: Saturday leave, Sunday off, Monday leave counts 3 days. The off days are charged to the request that completes the gap, once. A gap day the employee actually worked (attendance shows worked, source not leave) breaks the sandwich. A run of offs and holidays is looked through up to 15 days (`backend/app/modules/hr/settings.py:11`, `backend/app/modules/hr/services/leave.py:266`, `:327`, `:339`, `:409`).
+
+| Setting (label in HR › Settings, group "Leave") | Key | Default | Choices | Source |
+|---|---|---|---|---|
+| Sandwich rule | `leave_sandwich_rule` | Off | Yes or No. Off means only working days are charged | `backend/app/modules/hr/settings.py:11` |
+| Sandwich rule: which off days count | `leave_sandwich_scope` | "Only between two leaves" (`both_sides`) | "Only between two leaves (Sat leave + Sun off + Mon leave)"; "Also a leave between non-working days (Fri holiday + Sat leave + Sun off)" (`flanked`); "Any weekly off / holiday next to a leave" (`either_side`) | `backend/app/modules/hr/settings.py:18` |
+| Sandwich rule: half-day leave | `leave_sandwich_half_day` | "Counts when it is the half next to the off days" (`adjacent_half`) | "Any half day counts" (`any_half`); "Only full-day leave counts" (`full_only`) | `backend/app/modules/hr/settings.py:28` |
+
+The two "Sandwich rule:" settings are used only when the rule is on (help text). Present and half-day-present days never bring an off day in: only leave does (`backend/app/modules/hr/services/leave.py:339`).
+
+**How it meets approval.** Day counting runs when the employee applies and again when the leave is approved. The engine calls `_on_leave_decided` with `approved`, which runs `_approve_pending`; that recounts the request against the current calendar and the current settings, with the request's own id excluded so that only requests made before it count as "already there" (`backend/app/modules/hr/routes/leave.py:664`, `:670`, `:580`, `:590`; `backend/app/modules/hr/services/leave.py:427`). The setting's help text states the same: it applies to new requests and to pending requests when they are approved. Consequences an administrator should know:
+
+- The number of days an approver sees on a pending leave can differ from the number charged at approval, if the setting was switched or a holiday was added in between.
+- If the recount no longer fits the balance, approval is refused with the balance message of `_approve_pending` (for example "{name}'s {leave type} balance is now {x} but this leave needs {y}. Reject it and ask them to re-apply for fewer days, or ask HR to adjust the balance first.") (`backend/app/modules/hr/routes/leave.py:597`).
+- The leave document type has `require_permission` and `allow_self_approval` off and its default stage is the requester's reporting manager, with HR approvers also allowed (`backend/app/modules/hr/services/approvals.py:201`, `:217`). The sandwich rule changes none of this.
+
+**The scenario tester ("Try a sandwich scenario").** A panel under the settings on HR › Settings (`frontend/src/app/dashboard/hr/settings/page.tsx:15`, `frontend/src/components/hr/SandwichScenarioTester.tsx:79`). The administrator lays out 1 to 31 days, gives each day a status, optionally overrides the two policy choices, and sees at once which off days the rule would charge. Nothing is saved.
+
+| Part | Behaviour | Source |
+|---|---|---|
+| Day statuses | Leave — full day; Leave — first half; Leave — second half; Present; Half-day present; Holiday; Weekly off; Holiday — worked; Weekly off — worked | `frontend/src/components/hr/SandwichScenarioTester.tsx:16`, `backend/app/modules/hr/routes/settings.py:27` |
+| Ready scenarios (buttons) | Seven: "1. Sat leave, Sun off, Mon leave" to "7. Half-day present"; "+ Add day" and a remove button on each day | `frontend/src/components/hr/SandwichScenarioTester.tsx:41`, `:131` |
+| Policy dropdowns | "Which off days count" and "Half-day leave", each with "Saved setting" as the first choice (use the saved policy) | `frontend/src/components/hr/SandwichScenarioTester.tsx:27`, `:33` |
+| Result | A card per day ("Counted as leave (sandwich)", "Leave: {n} day" or "Not counted") and a verdict line, for example "Sandwich applies: {n} weekly off / holiday day(s) counted as leave. Total {x} leave day(s)." or "No sandwich: only the leave itself is counted ({x} day(s))." | `frontend/src/components/hr/SandwichScenarioTester.tsx:112`, `backend/app/modules/hr/routes/settings.py:81` |
+| Rule-off notice | When the Sandwich rule is off the verdict adds "The Sandwich rule is OFF in Leave settings, so real leave requests are not charged this way until it is turned on." | `frontend/src/components/hr/SandwichScenarioTester.tsx:141` |
+| Call | POST `/hr/settings/sandwich-scenario` (under `/api/v1`); the page calls it 200 ms after the last change. A value outside the lists is refused with 422 "Pick the sandwich options from the lists in the tester." The route needs the HR Settings tab (`require_hr_tab("settings")`); it writes nothing | `backend/app/modules/hr/routes/settings.py:54`, `:63`, `frontend/src/components/hr/SandwichScenarioTester.tsx:64` |
+
+The tester runs the same pure function (`sandwich_charged`) as real leave requests, so its result matches what approval will charge for the same day pattern (`backend/app/modules/hr/services/leave.py:339`). Editing the policy itself needs an administrator or an explicit `hr:settings:edit` grant (docstring of `backend/app/modules/hr/routes/settings.py:4`).
+
+**Time settings in hours and minutes.** The shared module settings framework gained a duration type: an integer setting with `unit="minutes"` is stored as minutes but shown and typed as hours plus minutes. The framework refuses any other unit (`backend/app/core/settings_framework.py:77`, `:86`). On the settings page the value shows as "9 h", "9 h 30 min" or "15 min", and is edited in two boxes labelled h and min (only the minutes box when the largest allowed value is under an hour; minutes limited to 59 when hours are shown) (`frontend/src/components/shared/ModuleSettingsPage.tsx:65`, `:325`, `:337`, `:347`). A value outside the limits is refused with "{label} must be between {min} and {max} — enter hours and minutes in that range." in the page, and "{label} must be between {min} and {max} — enter a time in that range." from the server (`frontend/src/components/shared/ModuleSettingsPage.tsx:199`, `backend/app/core/settings_framework.py:143`). Only HR uses it today: twelve settings in the group "Time evaluation & overtime" (defaults include overtime after 9 h in a day, rest interval 30 min, planned working time 8 h, punch full day from 6 h) (`backend/app/modules/hr/settings.py:36`). The Organization session policy (Security & Sessions) is not on this framework and still takes plain minutes and days (`frontend/src/app/dashboard/organization/security/page.tsx:160`).
+
+## 21. Not built or switched off
 
 - The engine sends no repeated reminders for a waiting approval; only the single escalation (section 10).
 - There is no route to delete a workflow or a request; a workflow can only be reset or switched off.
 - The `via` value `admin` and the flag `can_stand_in` are legacy: no code path sets them (section Code observations).
 
-## 21. Code observations
+## 22. Code observations
 
 1. **Default state differs between screens.** The engine creates workflows off (`backend/app/modules/organization/services/approval_engine.py:52`, `:369`), the list shows `WORKFLOWS_ON_BY_DEFAULT` for a type with no row (`backend/app/modules/organization/routes/workflows.py:147`), but `_all_stages`, which feeds "Approves in", reports a type with no stored row as active (`backend/app/modules/organization/services/approval_engine.py:1971`). The model column default is also true (`backend/app/modules/organization/models/approval.py:67`). An "Approves in" row can therefore show `workflow_active` true for a type that is off.
 2. **Unused `via` value.** The model comment lists `direct | delegation | escalation | admin` (`backend/app/modules/organization/models/approval.py:159`), the engine sets `direct`, `delegation`, `escalation` and `authority` (`backend/app/modules/organization/services/approval_engine.py:706`, `:710`, `:719`). `admin` is only referenced in the on-behalf-of text and the stepper label (`backend/app/modules/organization/services/approval_engine.py:1055`, `frontend/src/components/shared/ApprovalStages.tsx:41`). `authority` has no stepper label.
@@ -535,9 +570,11 @@ Audit entries written by the engine (the handover of section 9.3 uses the same a
 12. **The refresh can leave a stage without an approver.** When nobody holds a stage any more, the step is kept and only the administrators are told; the request then waits until an administrator reassigns the step (`backend/app/modules/organization/services/approval_engine.py:1279`).
 13. **Refresh failures are only logged.** A failed refresh is rolled back to its savepoint and logged as "approver refresh failed"; the user who made the change sees nothing, so a request may keep an approver who no longer qualifies until the next trigger (`backend/app/modules/organization/services/approval_engine.py:1404`).
 
-## 22. Open questions
+## 23. Open questions
 
 - Which of the document types in [approval types](../../03-reference/approval-types.md) are switched on in production is a live setting and was not verified from code. Default in code is off for every type.
 - Whether Teams delivery of "Approval needed" is enabled for each recipient depends on notification settings outside this module.
 - An owner decision of 2026-12-05 (own-record and four-eyes blocks exempt the portal admin, who is still not an approver by being admin) was named when this document was updated. In this module's code the approval engine still blocks an administrator who raised or prepared a document from reassigning its steps (`backend/app/modules/organization/services/approval_engine.py:1157`), and the access-review code blocks an administrator from recertifying their own access (`backend/app/modules/main/services/grc.py:337`). Whether these two blocks are to be relaxed was not decided in code and is open.
 - Whether the legacy values (`admin` via, `can_stand_in`) are still read by any shipped mobile or desktop client was not checked.
+- verify: whether the HR approval screen shows the approver the recounted days (with the sandwich days) before approving, or only the days stored at application time. The code recounts at approval (section 20) but the approver-side display was not traced.
+- The state of the three Sandwich rule settings in production (rule on or off, which policy) is a live setting; the code default is rule off.

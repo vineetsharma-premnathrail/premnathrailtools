@@ -8,8 +8,8 @@ owner: Vineet Sharma (Project Lead)
 audience: Administrators, store managers, developers
 last_verified: 2026-12-07
 review_cycle: Monthly
-source_commit: 3cdd5ead plus uncommitted working-tree changes
-sources: backend/app/modules/store/settings.py, backend/app/modules/store/routes/settings.py, backend/app/modules/store/routes/doc_types.py, backend/app/modules/store/models/doc_type.py, backend/app/modules/store/services/iso_registers.py, backend/app/core/features/store.py, frontend/src/components/store/StoreSettingsNav.tsx
+source_commit: 95038938
+sources: backend/app/modules/p2p/po_ref.py, backend/app/modules/store/settings.py, backend/app/modules/store/routes/settings.py, backend/app/modules/store/routes/doc_types.py, backend/app/modules/store/models/doc_type.py, backend/app/modules/store/services/iso_registers.py, backend/app/core/features/store.py, frontend/src/components/store/StoreSettingsNav.tsx
 ---
 
 # Store - Settings, role visibility, document types and ISO registers
@@ -101,7 +101,7 @@ The registers are the owner's own Excel formats filled from portal data. The own
 
 | Format | Content | Endpoint | Permission | Source |
 |---|---|---|---|---|
-| F/STR/02 Gate Inward Register | One row per received line: GRN lines and Before PO receipt lines. A GRN line that only settles goods already received on a Before PO receipt is not a second gate entry | `GET /p2p/goods-receipts/print-inward-register` | `store` / `grn` / `print` | `backend/app/modules/store/services/iso_registers.py:14`, `backend/app/modules/store/services/iso_registers.py:453`, `backend/app/modules/p2p/routes/goods_receipts.py:593`, `backend/app/modules/p2p/routes/goods_receipts.py:599` |
+| F/STR/02 Gate Inward Register | One row per received line: GRN lines and Before PO receipt lines. A GRN line that only settles goods already received on a Before PO receipt is not a second gate entry. The Remarks cell lists the GRN number and the PO as "Tally PO 1234 (PO-2026-0015)" once the Tally PO is uploaded, otherwise "PO PO-2026-0015" (`po_phrase`) | `GET /p2p/goods-receipts/print-inward-register` | `store` / `grn` / `print` | `backend/app/modules/store/services/iso_registers.py:14`, `backend/app/modules/store/services/iso_registers.py:453`, `backend/app/modules/store/services/iso_registers.py:495`, `backend/app/modules/p2p/po_ref.py:46`, `backend/app/modules/p2p/routes/goods_receipts.py:594`, `backend/app/modules/p2p/routes/goods_receipts.py:600` |
 | F/STR/03 Gate Outward Register | Challan issues, returns to vendor, transfers to another plant | `GET /store/material-issues/print-outward-register` | `issues` / `print` or `transfers` / `print` | `backend/app/modules/store/services/iso_registers.py:16`, `backend/app/modules/store/routes/material_issues.py:337` |
 | F/STR/04 Store Requisition Slip | One material issue; Excel, and a print-ready A4 landscape PDF | `GET /store/material-issues/{id}/print-slip` | `store` / `issues` / `print` | `backend/app/modules/store/services/iso_registers.py:12`, `backend/app/modules/store/services/iso_registers.py:265`, `backend/app/modules/store/services/iso_registers.py:310` |
 | F/STR/05 Material Issue Register | Issues in a date range | `GET /store/material-issues/print-register` | `store` / `issues` / `print` | `backend/app/modules/store/services/iso_registers.py:13`, `backend/app/modules/store/services/iso_registers.py:424`, `backend/app/modules/store/routes/material_issues.py:318` |
@@ -143,7 +143,7 @@ Settings has no approval type. The Store approval types are listed in [README.md
 |---|---|---|
 | Organization | Role editor (permissions, data scope, visibility, Assign-to rules); approval workflows; plants | `backend/app/core/features/store.py:1`, `backend/app/modules/store/services/approvals.py:1` |
 | Finance | Ledgers on categories; GST rate master; posting periods | `backend/app/modules/store/routes/categories.py:75` |
-| Procurement | The GRN print and the vendor master | `backend/app/modules/p2p/routes/goods_receipts.py:593`, `backend/app/modules/p2p/routes/goods_receipts.py:599` |
+| Procurement | The GRN print and the vendor master | `backend/app/modules/p2p/routes/goods_receipts.py:594`, `backend/app/modules/p2p/routes/goods_receipts.py:600` |
 
 ## 10. Not built or switched off
 

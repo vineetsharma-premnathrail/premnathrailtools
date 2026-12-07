@@ -8,7 +8,7 @@ owner: Vineet Sharma (Project Lead)
 audience: Product owner, store team, developers, administrators
 last_verified: 2026-12-07
 review_cycle: Monthly
-source_commit: 3cdd5ead plus uncommitted working-tree changes
+source_commit: 95038938
 sources: backend/app/modules/store/, frontend/src/app/dashboard/store/, frontend/src/components/store/, backend/app/core/features/store.py, backend/app/modules/p2p/routes/goods_receipts.py
 ---
 
@@ -187,7 +187,7 @@ Year sequences are scoped per year and generated under a database advisory lock 
 
 | Module | Reads from or writes to | Source |
 |---|---|---|
-| Procurement | GRN, Before PO receipt, return to vendor, issue from stock, PR and PO lines carry the Item Master id, vendor master, reorder on-order quantities | `backend/app/modules/p2p/routes/goods_receipts.py:724`, `backend/app/modules/store/services/reorder.py:33` |
+| Procurement | GRN, Before PO receipt, return to vendor, issue from stock, PR and PO lines carry the Item Master id, vendor master, reorder on-order quantities. A PO is shown to Store users by its Tally number first, with the portal number small beside it, once Accounts have uploaded the Tally PO (see [receipts.md](receipts.md), section 6) | `backend/app/modules/p2p/routes/goods_receipts.py:724`, `backend/app/modules/store/services/reorder.py:34`, `backend/app/modules/p2p/po_ref.py:3` |
 | Quality | Inspection lots, NCR dispositions, dispatch release, job work inspection lots | `backend/app/modules/quality/services/lots.py:81`, `backend/app/modules/store/routes/stock.py:330` |
 | Finance | GST rate master, ledgers, credit check on dispatch, debit note on return to vendor, posting periods | `backend/app/modules/store/routes/items.py:224`, `backend/app/modules/store/routes/material_issues.py:488`, `backend/app/modules/p2p/routes/vendor_returns.py:86` |
 | Production | Work order issues and output post to the ledger | `backend/app/modules/production/routes/work_orders.py:730` |

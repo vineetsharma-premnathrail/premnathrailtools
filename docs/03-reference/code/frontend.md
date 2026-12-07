@@ -1,9 +1,9 @@
 # Frontend reference
 
-> **GENERATED FILE. Do not edit by hand.** Source: `frontend/src` (file walk). Generated on 2026-12-07 from commit 3cdd5ead plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: `frontend/src` (file walk). Generated on 2026-12-07 from commit 95038938. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
-**358 pages** (Next.js App Router). `[id]` segments are signed record references, never raw ids.
+**357 pages** (Next.js App Router). `[id]` segments are signed record references, never raw ids.
 
 ## app (1)
 
@@ -78,12 +78,6 @@
 | `/dashboard/design/reviews/submissions/new` | `src/app/dashboard/design/reviews/submissions/new/page.tsx` |
 | `/dashboard/design/settings` | `src/app/dashboard/design/settings/page.tsx` |
 | `/dashboard/design/tasks` | `src/app/dashboard/design/tasks/page.tsx` |
-
-## dev-switch (1)
-
-| Route | File |
-|---|---|
-| `/dashboard/dev-switch` | `src/app/dashboard/dev-switch/page.tsx` |
 
 ## electrical (9)
 
@@ -651,7 +645,7 @@
 | `src/components/hr/leave/LeaveApplyForm.tsx` | LeaveApplyForm |
 | `src/components/hr/lifecycle/ChecklistPanel.tsx` | ChecklistPanel |
 | `src/components/hr/lifecycle/CompletionPanel.tsx` | CompletionPanel |
-| `src/components/hr/lifecycle/EventFields.tsx` | EventFormState, EMPTY_EVENT_FORM, EXIT_TYPE_LABELS, eventToForm, formToPayload, EventFields |
+| `src/components/hr/lifecycle/EventFields.tsx` | EventFormState, EMPTY_EVENT_FORM, EXIT_TYPE_LABELS, eventToForm, formToPayload, joinerMissing, JoinerFields, EventFields |
 | `src/components/hr/lifecycle/MyChecklistTasks.tsx` | MyChecklistTasks |
 | `src/components/hr/lifecycle/ScheduledEventPanel.tsx` | ScheduledEventPanel |
 | `src/components/hr/masters/ChecklistTemplatesMaster.tsx` | ChecklistTemplatesMaster |
@@ -741,11 +735,12 @@
 | `src/components/p2p/PoApprovalSection.tsx` | PoApprovalSection |
 | `src/components/p2p/PoDeliveryCostsPanel.tsx` | PoDeliveryCostsPanel |
 | `src/components/p2p/PoDeskUploadDialog.tsx` | PoDeskUploadDialog |
+| `src/components/p2p/PoNo.tsx` | poLabel, poDisplay, PoNo |
 | `src/components/p2p/POOpenItems.tsx` | POOpenItems |
 | `src/components/p2p/PoTermsDialog.tsx` | PoTermsDialog |
 | `src/components/p2p/POTrackingDetail.tsx` | POTrackingDetail |
 | `src/components/p2p/POTrackingList.tsx` | POTrackingList |
-| `src/components/p2p/POTrackingShared.tsx` | clip, clip2, PO_CREATE_BTN, PO_TH, PO_TD, PO_CARD, FiltersButton, FiltersSheet, TrackRow, DEAD_PO_STAGES, isDeadPoStage… |
+| `src/components/p2p/POTrackingShared.tsx` | clip, clip2, PO_CREATE_BTN, PO_TH, PO_TD, PO_CARD, FiltersButton, FiltersSheet, TrackRow, BillStatus, BILL_LABEL, BILL_… |
 | `src/components/p2p/PoVendorActions.tsx` | PoVendorActions |
 | `src/components/p2p/PRApprovalQueue.tsx` | PRApprovalQueue |
 | `src/components/p2p/ProjectHeadPicker.tsx` | PROJECT_HEAD_PURPOSES, ProjectHeadPicker |

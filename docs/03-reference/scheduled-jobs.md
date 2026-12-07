@@ -1,6 +1,6 @@
 # Scheduled jobs
 
-> **GENERATED FILE. Do not edit by hand.** Source: `add_job(...)` calls in `app/main.py` and `app/core/jobs.py`, plus `JOB_INFO`. Generated on 2026-12-07 from commit 3cdd5ead plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: `add_job(...)` calls in `app/main.py` and `app/core/jobs.py`, plus `JOB_INFO`. Generated on 2026-12-07 from commit 95038938. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
 Jobs run in APScheduler inside the API process, guarded by a database lock so only one run happens at a time. A repeated failure notifies the admins. Jobs listed in `JOB_INFO` appear in Monitor and can be run now; the others are scheduled only. **23 scheduled jobs found**, 17 in the Monitor list.

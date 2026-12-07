@@ -8,8 +8,8 @@ owner: Vineet Sharma (Project Lead)
 audience: Portal administrators, IT support, developers
 last_verified: 2026-12-07
 review_cycle: Monthly
-source_commit: 3cdd5ead plus uncommitted working-tree changes
-sources: backend/app/modules/organization/routes/security.py, backend/app/modules/organization/services/security.py, backend/app/modules/organization/routes/desktop_app.py, backend/app/modules/organization/services/desktop_app.py, backend/app/modules/organization/routes/mobile_app.py, backend/app/modules/organization/services/mobile_app.py, backend/app/modules/organization/models/mobile_app_release.py, backend/app/modules/organization/schemas/mobile_app.py, backend/app/modules/main/routes/basis.py, backend/app/modules/main/routes/grc.py, backend/app/core/jobs.py, backend/app/main.py, backend/app/modules/main/services/app_lock.py, backend/app/modules/main/routes/auth.py, frontend/src/app/dashboard/organization/security/page.tsx, frontend/src/app/dashboard/organization/monitor/page.tsx, frontend/src/app/dashboard/organization/mobile-app/page.tsx, frontend/src/app/dashboard/windows-app/page.tsx, frontend/src/components/shared/DesktopAppDownload.tsx, mobile/lib/update/app_updater.dart
+source_commit: 95038938
+sources: teams-app/manifest.json, mobile/lib/update/windows_updater.dart, mobile/lib/desktop/windows_shell.dart, mobile/lib/modules/hr/attendance.dart, backend/app/modules/organization/routes/security.py, backend/app/modules/organization/services/security.py, backend/app/modules/organization/routes/desktop_app.py, backend/app/modules/organization/services/desktop_app.py, backend/app/modules/organization/routes/mobile_app.py, backend/app/modules/organization/services/mobile_app.py, backend/app/modules/organization/models/mobile_app_release.py, backend/app/modules/organization/schemas/mobile_app.py, backend/app/modules/main/routes/basis.py, backend/app/modules/main/routes/grc.py, backend/app/core/jobs.py, backend/app/main.py, backend/app/modules/main/services/app_lock.py, backend/app/modules/main/routes/auth.py, frontend/src/app/dashboard/organization/security/page.tsx, frontend/src/app/dashboard/organization/monitor/page.tsx, frontend/src/app/dashboard/organization/mobile-app/page.tsx, frontend/src/app/dashboard/windows-app/page.tsx, frontend/src/components/shared/DesktopAppDownload.tsx, mobile/lib/update/app_updater.dart
 ---
 
 # Security - Security settings, System Monitor and device apps
@@ -207,6 +207,22 @@ Attendance check-in inside the Windows app is switched off. On My Attendance, wh
 
 The page tells users to choose "Keep" and "Keep anyway" in the browser and "More info" then "Run anyway" in Windows, because the app is not publicly known to Windows (`frontend/src/app/dashboard/windows-app/page.tsx:44` to `frontend/src/app/dashboard/windows-app/page.tsx:46`, `frontend/src/app/dashboard/windows-app/page.tsx:190`). No version gate for the Windows app exists in the backend: the app opens the live portal, and no minimum version is checked.
 
+### 4.5 The native Windows build and its self-update
+
+The tree also holds a native Windows build of the Flutter app (`mobile/windows`, window and tray behaviour in `mobile/lib/desktop/windows_shell.dart`), named in the message of the release commit `66df6354` (2026-12-07, "Windows desktop app + mobile web-style redesign"). It reads the same two routes of section 4.1 and updates itself from the installer the portal admin published (`mobile/lib/update/windows_updater.dart:17` to `mobile/lib/update/windows_updater.dart:27`). verify: whether users receive this build or the Electron shell of `desktop/` (section 4 intro); both exist at HEAD, and the admin upload screen, its messages and the stored file name still speak of the `desktop/dist` installer.
+
+| Rule | Behaviour | Source |
+|---|---|---|
+| When it checks | 2 minutes after start, then every 3 hours, only while someone is signed in and the app lock is not showing; the profile card row "App update" also checks on tap | `mobile/lib/update/windows_updater.dart:32` to `mobile/lib/update/windows_updater.dart:33`, `:61` to `:72` |
+| Newer version | Compares up to three numeric parts of the published version with the installed one ("2.1.0" is newer than "2.0.9") | `mobile/lib/update/windows_updater.dart:163` |
+| Download checks | The link must be https on a SharePoint host, otherwise "The update link is not a SharePoint address, so it was not downloaded. Tell your admin."; the size must equal the size the server recorded, otherwise the file is deleted ("The update download was incomplete or changed (size differs), so it was not installed. It will be tried again later."); the first two bytes must be `MZ`, otherwise "The update download is not a Windows program, so it was not installed. Tell your admin." | `mobile/lib/update/windows_updater.dart:92` to `:94`, `:119` to `:127` |
+| Before install | A SHA-256 is taken after the download and compared again immediately before the installer runs; a changed file is dropped with "The downloaded update changed on disk, so it was not installed. It will be downloaded again." | `mobile/lib/update/windows_updater.dart:128`, `:140` to `:145` |
+| Install | The row shows "Version <v> ready - restart to update"; restart runs the installer silently and opens the app again, and Quit installs it silently without reopening | `mobile/lib/update/windows_updater.dart:24` to `:27`, `:147`, `:197` |
+| Window and tray | One copy only; closing the window hides it to the tray; Start with Windows is on by default once; new bell items show as Windows notifications (only a count while the app lock is on) | `mobile/lib/desktop/windows_shell.dart:22` to `:33` |
+| Location on My Attendance | The native app code reads the PC's location through Windows' Location service and gives plain messages when Location is off or denied | `mobile/lib/modules/hr/attendance.dart:305` to `:343` |
+
+The server checks of section 4.3 (entity tag, SharePoint link) apply to this build as to any other client, and there is still no backend minimum-version gate. verify: commit `e7645f55` switched Check in and Check out off in the Windows app; the web page does this (section 4.4), but `mobile/lib/modules/hr/attendance.dart` still carries a Windows location reader. Whether the native build also blocks the button was not traced.
+
 ## 5. Android app releases
 
 ### 5.1 Data
@@ -263,6 +279,17 @@ The rules run in the Android app, not on the server; the server only provides th
 | Rejected release | Never retried automatically and never blocks the app | `mobile/lib/update/app_updater.dart:129` to `mobile/lib/update/app_updater.dart:133` |
 
 Server gate. The backend does not read an app version from API requests: the only places that name a minimum or required version are the release model, schema, routes and service of the mobile app (search `min_supported_version_code` and `app_version` under `backend/app` finds only those four files). An outdated phone is therefore blocked by the app, not refused by the API.
+
+### 5.6 Teams app package (version 1.8.0)
+
+The portal also runs as a personal tab inside Microsoft Teams. The package lives in the folder `teams-app` and its manifest carries its own version, which is separate from the web portal, the Android app and the Windows app. Version 1.8.0 (commit `36ffa144`, 2026-12-05, "re-upload so Teams grants location to the portal tab") declares these device permissions: `media` and `geolocation` (`teams-app/manifest.json:4`, `teams-app/manifest.json:37` to `teams-app/manifest.json:40`). The manifest also lists the single static tab "Home" (personal scope), the notification activity type and the sign-in resource; the identifiers in it are not repeated here.
+
+What an administrator must know:
+
+- Teams grants location to the tab only when the installed package declares `geolocation`. A copy installed from an older package does not have it, so the package has to be uploaded again in the Teams admin centre with the higher version (the commit message gives this as the reason for 1.8.0). The upload itself is done in Teams, not in the portal, and nothing in the portal shows which package version a user has installed.
+- Where the location is used: the HR phone punch asks for the location through Teams when the portal is opened inside the Teams app (commit `c3ab2fbf`, 2026-12-05). The HR attendance behaviour is described in the HR module documents, not here.
+- The backend's `Permissions-Policy` response header sets `geolocation=()` (`backend/app/middleware/owasp.py:406` to `backend/app/middleware/owasp.py:409`). verify: whether that header has any effect on the pages that run inside Teams; the pages are served by the frontend, so the header was not traced for them.
+- The Windows app and location: see the last paragraph of section 4.4 and section 4.5 (commit `e7645f55`, 2026-12-05, switched Check in and Check out off in the Windows app with a notice to use the phone).
 
 ## 6. Security-related notifications and mail
 

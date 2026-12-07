@@ -1,9 +1,9 @@
 # Migration history
 
-> **GENERATED FILE. Do not edit by hand.** Source: `backend/alembic/versions`. Generated on 2026-12-07 from commit 3cdd5ead plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: `backend/alembic/versions`. Generated on 2026-12-07 from commit 95038938. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
-**372 migrations.** Heads found: **1** (b3e9d1f7a5c2). The release rule is exactly one head and a linear chain.
+**374 migrations.** Heads found: **1** (d7a3e5b9c1f4). The release rule is exactly one head and a linear chain.
 
 | Created | Revision | Previous | Description | File |
 |---|---|---|---|---|
@@ -69,6 +69,7 @@
 |  | `c4e8a2f6b913` | `f1b6d3a8c472` | R&D projects: origin + source — why the project exists (customer | `c4e8a2f6b913_rnd_project_origin.py` |
 |  | `c4e8b2a6d9f1` | `f7c3a9e1d5b2` | Project numbers continue the old machine series: PEW-78, PEW-79 ... (2026-10-26). | `c4e8b2a6d9f1_pew_number_series_continues.py` |
 |  | `c4f1a7d9e2b3` | `b2e6c4a8d1f7` | R&D questions to BD (own table) and the reason on each requirement revision. | `c4f1a7d9e2b3_rnd_bd_queries_and_revision_reason.py` |
+|  | `c4f2a8e6d1b9` | `b3e9d1f7a5c2` | HR lifecycle: worker category on a joining (owner, 2026-12-07). | `c4f2a8e6d1b9_hr_lifecycle_worker_type.py` |
 |  | `c6d2e8a4f190` | `e3b9f2a6c814` | Project Plan: tasks lose the manual progress % and dependencies (depends on | `c6d2e8a4f190_pm_drop_task_progress_dependencies.py` |
 |  | `c6e8a0b2d4f7` | `b4d6f8a0c2e5` | Approval stage names: Partners are now called Directors, the old Director flag "Senior manager" | `c6e8a0b2d4f7_partner_stages_renamed_director.py` |
 |  | `c7e1a3f9d2b5` | `b4d8e2f6a1c3` | Procurement: cost centre on the purchase order — picked by Purchase, not on | `c7e1a3f9d2b5_po_cost_center.py` |
@@ -379,3 +380,4 @@
 | 2026-11-26 | `a5c7e9b1d3f6` | `f4b8d2a6c0e1` | RFQ CC, Send to Accounts handoffs, RFQ reopen requests, PO desk release / close fields | `a5c7e9b1d3f6_rfq_handoff_po_desk.py` |
 | 2026-11-26 | `f4b8d2a6c0e1` | `e3a9c5d7b1f2` | Vendor bank-detail change waits for a second person's approval (security finding FIN-11) | `f4b8d2a6c0e1_vendor_pending_bank_change.py` |
 | 2026-11-27 | `b6d8f0a2c4e7` | `a5c7e9b1d3f6` | CRM scope by user id: crm_tenders.bd_owner_id, crm_inquiries.followup_assigned_to_id, crm_activities.assigned_ | `b6d8f0a2c4e7_crm_scope_by_user_id.py` |
+| 2026-12-07 | `d7a3e5b9c1f4` | `c4f2a8e6d1b9` | Accounts role: "Accounts: make the PO" tick + organization-wide Procurement scope (owner, 2026-12-07) | `d7a3e5b9c1f4_accounts_role_accounts_desk_tick.py` |

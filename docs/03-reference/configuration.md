@@ -1,6 +1,6 @@
 # Configuration reference (environment variables)
 
-> **GENERATED FILE. Do not edit by hand.** Source: `app/core/config.py` `Settings`. Generated on 2026-12-07 from commit 3cdd5ead plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: `app/core/config.py` `Settings`. Generated on 2026-12-07 from commit 95038938. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
 Names, types and public defaults only. **Values are never written here.** Anything marked secret must come from the server environment (Dokploy), never from a file in git.

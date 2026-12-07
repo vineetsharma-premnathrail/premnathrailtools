@@ -10,6 +10,17 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    date: '2026-12-07',
+    title: 'Procurement: Tally PO number first, billing status and better tracking',
+    items: [
+      'Once Accounts upload the Tally PO, its number is shown first everywhere: screens, vendor mails, approvals, notifications, file names, GRN, Finance, Store, Projects and the app. The portal PO number stays beside it in small text. You can also search by the Tally PO number.',
+      'Nobody approves their own Purchase Requisition any more, also after "Reset to default" of the approval workflow.',
+      'The requisition tracker now shows the vendor to everyone who can open the requisition, plus Expected delivery and Received so far for each line. The old Received column is now called Accepted (received and passed quality check).',
+      'All POs has a new Billed column (Not billed, Received, not billed, Part billed, Billed) and a Bill status filter. A PO\'s items now show Invoiced and To invoice quantities.',
+      'The Accounts role now has the "Accounts: make the PO" tick and sees all purchase orders, so Send to Accounts always reaches Accounts.',
+    ],
+  },
+  {
     date: '2026-11-17',
     title: 'R&D: Experiments & Tests and Prototypes removed',
     items: [

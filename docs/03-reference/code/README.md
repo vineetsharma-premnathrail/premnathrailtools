@@ -1,6 +1,6 @@
 # Code reference index
 
-> **GENERATED FILE. Do not edit by hand.** Source: source tree. Generated on 2026-12-07 from commit 3cdd5ead plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: source tree. Generated on 2026-12-07 from commit 95038938. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
 Per-area listings of classes and functions:
@@ -17,7 +17,7 @@ Per-area listings of classes and functions:
 | main | 44 | [backend-main.md](backend-main.md) |
 | maintenance | 43 | [backend-maintenance.md](backend-maintenance.md) |
 | organization | 46 | [backend-organization.md](backend-organization.md) |
-| p2p | 98 | [backend-p2p.md](backend-p2p.md) |
+| p2p | 99 | [backend-p2p.md](backend-p2p.md) |
 | platform-auth | 2 | [backend-platform-auth.md](backend-platform-auth.md) |
 | platform-cli | 4 | [backend-platform-cli.md](backend-platform-cli.md) |
 | platform-core | 80 | [backend-platform-core.md](backend-platform-core.md) |

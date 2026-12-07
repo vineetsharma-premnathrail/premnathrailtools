@@ -1,6 +1,6 @@
 # Notification events
 
-> **GENERATED FILE. Do not edit by hand.** Source: `app/core/notification_events.py`. Generated on 2026-12-07 from commit 3cdd5ead plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: `app/core/notification_events.py`. Generated on 2026-12-07 from commit 95038938. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
 457 role-routed events and 275 direct types.

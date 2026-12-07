@@ -1,6 +1,6 @@
 # Permission catalogue
 
-> **GENERATED FILE. Do not edit by hand.** Source: `app/core/permission_registry.py`. Generated on 2026-12-07 from commit 3cdd5ead plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: `app/core/permission_registry.py`. Generated on 2026-12-07 from commit 95038938. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
 Permission id format: `module:tab:action`. Feature id: `module:tab.feature:action`. The Role editor shows exactly these modules (no phantom modules). Authority comes from the ticked grant; data scope is set separately per module.

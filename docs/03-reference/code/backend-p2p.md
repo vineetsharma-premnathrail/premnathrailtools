@@ -1,6 +1,6 @@
 # Code reference (backend): p2p
 
-> **GENERATED FILE. Do not edit by hand.** Source: Python source parsed with `ast` (no code is executed). Generated on 2026-12-07 from commit 3cdd5ead plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: Python source parsed with `ast` (no code is executed). Generated on 2026-12-07 from commit 95038938. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
 Public classes and functions with the first line of their docstring. Private names (leading `_`) are counted, not listed.
@@ -130,6 +130,7 @@ ME11/ME13 purchasing info records, ME01 source list, ME1P price history.
 - `source_vendors(db: Session, store_item_id: int, on: date \| None=None)`: 
 - `search_info_records(db: Session, *, store_item_id: int \| None=None, vendor_id: int \| None=None, unlinked: b…`: 
 - `item_overview(db: Session, store_item_id: int, user=None)`: "Who supplies this item, at what rate, and what did we last pay" —
+- `tally_by_po_id(db: Session, po_ids)`: po id -> Tally PO number, for the ids that have one (one query). The catalog rows keep only the por…
 - _2 private name(s) not listed_
 
 ### `app/modules/p2p/item_link.py`
@@ -347,6 +348,17 @@ Accounts makes the PO - Procurement > Purchase Orders (owner, 2026-11-26; merged
 - `close_po(db: Session, po_id: int, user: User, reason: str)`: Close (short-close) a released PO: the balance (ordered - accepted received) is written off on its …
 - _5 private name(s) not listed_
 
+### `app/modules/p2p/po_ref.py`
+
+How a purchase order is named to people (owner, 2026-12-07: "Tally number everywhere").
+
+- `tally_no(po: Any)`: The Tally PO number, or None before Accounts uploaded it. Accepts a PO or None.
+- `po_display(po: Any)`: The one number to show where only one fits (Tally first, else the portal number).
+- `po_label(po: Any)`: Text for emails, notifications, audit lines and messages: 'Tally PO 1234 (PO-2026-0015)',
+- `po_phrase(po: Any)`: 'PO 1234 (PO-2026-0015)' / 'PO PO-2026-0015' -> for sentences: 'PO {x} was approved'.
+- `label_from(po_number: str \| None, tally_po_number: str \| None)`: po_label() from two plain values (rows read with a column query).
+- `file_safe(po: Any)`: Base for an attachment / file name: the Tally number when there is one, else the portal number.
+
 ### `app/modules/p2p/po_signature.py`
 
 Company stamp + the approving Director's signature on the approved PO (owner, 2026-12-01 / 2026-12-02).
@@ -426,6 +438,7 @@ Purchase Order tracking: the lifecycle stage of every PO, in batches.
 - class `PoInfo()`: 
 - `load_infos(db: Session, pos: list[P2PPurchaseOrder])`: PoInfo for every PO — approval requests, requisitions and short-close flags loaded in batches.
 - `stages_for(db: Session, pos: list[P2PPurchaseOrder])`: 
+- `bill_status_of(stage: str, p: dict \| None)`: Where Accounts stands on billing a PO, in quantities only (never amounts). `p` is the PO's `_progre…
 - `tracking(db: Session, query, *, stage: str \| None=None, search: str \| None=None, vendor_id: int \| None=Non…`: The PO tracking list ("All POs"). `query` is a P2PPurchaseOrder query already limited to the viewer…
 - `filter_options(db: Session, query, pr_scope: Any=_SKIP)`: Vendors and buyers that appear on the viewer's POs (and, with `pr_scope`, on the vendors sent to Ac…
 - `reminder_pos(db: Session, today: date \| None=None)`: POs the daily reminder may chase, with days overdue: released, delivery date passed, goods still
@@ -827,7 +840,7 @@ Procurement side of Before-PO receipts: see what Store holds without a PO and
 - `async get_purchase_order(po_id: int, db: Session=Depends(get_db), user: User=Depends(get_current_user))`: 
 - `async update_purchase_order(po_id: int, payload: P2PPurchaseOrderUpdate, db: Session=Depends(get_db), user: U…`: 
 - `async link_po_item_to_master(po_id: int, item_id: int, payload: P2PPurchaseOrderItemLinkPayload, db: Session=…`: One-time link of an older PO line (raised before lines carried the
-- _1 private name(s) not listed_
+- _2 private name(s) not listed_
 
 ### `app/modules/p2p/routes/purpose_rules.py`
 
@@ -1088,6 +1101,7 @@ Requisition line actions, the requester tracker and the buyers' My Lines worklis
 - class `P2PPurchaseOrderItemPricingPayload(BaseModel)`: 
 - class `P2PPurchaseOrderDraftUpdatePayload(BaseModel)`: Edits to a still-draft PO from the RFQ screen — delivery details plus
 - class `P2PPurchaseOrderResponse(BaseModel)`: 
+  - `tally_po_number(self)`
 
 ### `app/modules/p2p/schemas/rfq.py`
 

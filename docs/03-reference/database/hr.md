@@ -1,6 +1,6 @@
 # Database dictionary: hr
 
-> **GENERATED FILE. Do not edit by hand.** Source: SQLAlchemy metadata (`app.db.base.Base`). Generated on 2026-12-07 from commit 3cdd5ead plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: SQLAlchemy metadata (`app.db.base.Base`). Generated on 2026-12-07 from commit 95038938. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
 39 tables. Type names are the SQLAlchemy types; `PK` primary key, `FK` foreign key, `NN` not null, `U` unique.
@@ -521,6 +521,7 @@ Model: `HrLifecycleEvent`. Joiner / mover / leaver event (LC-YYYY-NNNN). The per
 | `profile_id` | INTEGER |  |  | hr_employee_profiles.id |
 | `candidate_name` | VARCHAR(150) |  |  |  |
 | `candidate_email` | VARCHAR(255) |  |  |  |
+| `worker_type` | VARCHAR(20) |  |  |  |
 | `status` | VARCHAR(20) | NN | in_progress |  |
 | `effective_date` | DATE |  |  |  |
 | `from_department_id` | INTEGER |  |  | departments.id |
