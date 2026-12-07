@@ -6403,6 +6403,8 @@ export interface HrLifecycleEvent {
   profile_id?: number | null
   candidate_name: string | null
   candidate_email: string | null
+  /** Joining raised for a name: the worker category the HR record is created with. */
+  worker_type?: string | null
   status: HrLifecycleStatus
   effective_date: string | null
   from_department_id: number | null
@@ -6481,6 +6483,8 @@ export interface HrLifecycleMeta {
   statuses: string[]
   exit_types: string[]
   employment_types: string[]
+  /** Worker categories a new joiner may be given (office, factory, housekeeping, pantry, other). */
+  worker_types?: HrLifecycleMetaOption[]
   categories: HrLifecycleMetaOption[]
   item_statuses: string[]
   head_flags: HrLifecycleMetaOption[]

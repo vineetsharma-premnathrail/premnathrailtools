@@ -150,7 +150,8 @@ def test_joining_for_a_portal_account_without_hr_record_is_refused(client, db, w
 
 def test_name_joining_completes_into_an_hr_record_without_login(client, db, world):
     w = world
-    r = client.post(f"{LC}/events", json={"event_type": "joining", "candidate_name": "Late Joiner",
+    r = client.post(f"{LC}/events", json={"event_type": "joining", "candidate_name": "Late Joiner", "worker_type": "office",
+                                          "to_department_id": make_dept(db).id,
                                           "candidate_email": "late.joiner@premnathrail.com"}, headers=hdr(w["hr"]))
     assert r.status_code == 200, r.text
     ev = r.json()

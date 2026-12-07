@@ -34,6 +34,8 @@ class HrLifecycleEvent(Base, TimestampMixin):
     )
     candidate_name: Mapped[str | None] = mapped_column(String(150), nullable=True)
     candidate_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # Joining for a new joiner's name: the Worker Category their HR record is created with.
+    worker_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
     status: Mapped[str] = mapped_column(String(20), default="in_progress", server_default="in_progress", index=True, nullable=False)
     effective_date: Mapped[date | None] = mapped_column(Date, nullable=True)
 

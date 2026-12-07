@@ -11,9 +11,9 @@ import { TEXT, GLASS, SHADOWS } from '@/lib/theme'
 import { extractErrorMessages } from '@/lib/validation'
 import { dangerBtnStyle, primaryBtnStyle, secondaryBtnStyle, pillStyle, DetailCard, DetailGroup, DetailRow } from '@/components/shared/ui'
 import PromptDialog from '@/components/erp/PromptDialog'
-import { FormSheet, SheetSection, SheetIcon, SHEET, sheetBtn, sheetInput, sheetLabel } from '@/components/shared/FormSheet'
+import { FormSheet, SheetSection, SheetIcon, SHEET, sheetBtn } from '@/components/shared/FormSheet'
 import HrNav from '@/components/hr/HrNav'
-import EventFields, { EventFormState, EXIT_TYPE_LABELS, eventToForm, formToPayload } from '@/components/hr/lifecycle/EventFields'
+import EventFields, { EventFormState, EXIT_TYPE_LABELS, eventToForm, formToPayload, JoinerFields, joinerMissing } from '@/components/hr/lifecycle/EventFields'
 import ChecklistPanel from '@/components/hr/lifecycle/ChecklistPanel'
 import CompletionPanel from '@/components/hr/lifecycle/CompletionPanel'
 import ScheduledEventPanel from '@/components/hr/lifecycle/ScheduledEventPanel'
@@ -71,11 +71,17 @@ export default function HrLifecycleDetailPage() {
   }, [isAuthorized, isHr])
 
   const open = event?.status === 'draft' || event?.status === 'in_progress'
+  // A joining raised for a name (no HR record or portal account yet).
+  const forName = event?.event_type === 'joining' && !event.user_id && !event.profile_id
   const backHref = isHr ? '/dashboard/hr/lifecycle' : '/dashboard/hr/me'
 
   const saveEdit = async () => {
     if (!event || !form) return
     if (event.event_type === 'exit' && !form.last_working_day) { setError(['Enter the last working day.']); return }
+    if (forName) {
+      const missing = joinerMissing(form, event.status !== 'draft')
+      if (missing.length) { setError([`Fill in ${missing.join(', ')}.`]); return }
+    }
     setSaving(true)
     setError([])
     try {
@@ -91,6 +97,10 @@ export default function HrLifecycleDetailPage() {
 
   const start = async () => {
     if (!event) return
+    if (forName) {
+      const missing = joinerMissing(eventToForm(event), true)
+      if (missing.length) { setError([`Before starting, use Edit details to fill in ${missing.join(', ')}.`]); return }
+    }
     setError([])
     try {
       setEvent(await hrApi.updateLifecycleEvent(event.id, { status: 'in_progress' }))
@@ -274,22 +284,14 @@ export default function HrLifecycleDetailPage() {
           </>}>
           <div style={{ padding: '20px 24px' }}>
             {error.length > 0 && <div style={errorBox}>{error.join(' ')}</div>}
-            {event.event_type === 'joining' && !event.user_id && (
+            {forName && (
               <SheetSection icon="user" title="New Joiner">
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
-                  <div data-tour="hr-lcd-edit-candidate-name" style={{ flex: '1 1 240px', maxWidth: 340 }}>
-                    <label style={sheetLabel}>Full name</label>
-                    <input style={sheetInput} value={form.candidate_name} onChange={(e) => setForm({ ...form, candidate_name: e.target.value })} />
-                  </div>
-                  <div data-tour="hr-lcd-edit-candidate-email" style={{ flex: '1 1 260px', maxWidth: 340 }}>
-                    <label style={sheetLabel}>Work email</label>
-                    <input style={sheetInput} value={form.candidate_email} onChange={(e) => setForm({ ...form, candidate_email: e.target.value })} />
-                  </div>
-                </div>
+                <JoinerFields form={form} setForm={setForm} meta={meta} tourPrefix="hr-lcd-edit" />
               </SheetSection>
             )}
             <SheetSection icon="list" title="Details">
-              <EventFields type={event.event_type} form={form} setForm={setForm} meta={meta} subjectUserId={event.user_id} />
+              <EventFields type={event.event_type} form={form} setForm={setForm} meta={meta} subjectUserId={event.user_id}
+                joinerWorkerType={forName ? form.worker_type : undefined} />
             </SheetSection>
           </div>
         </FormSheet>

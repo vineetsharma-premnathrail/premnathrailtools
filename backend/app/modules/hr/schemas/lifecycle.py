@@ -68,6 +68,7 @@ class HrLifecycleEventCreate(BaseModel):
     user_id: int | None = None
     candidate_name: str | None = Field(default=None, max_length=150)
     candidate_email: str | None = Field(default=None, max_length=255)
+    worker_type: str | None = Field(default=None, max_length=20)  # joining for a name: office | factory | housekeeping | pantry | other
     status: str | None = None  # 'draft' or 'in_progress' (default)
     effective_date: date | None = None
 
@@ -89,6 +90,7 @@ class HrLifecycleEventCreate(BaseModel):
 class HrLifecycleEventUpdate(BaseModel):
     candidate_name: str | None = Field(default=None, max_length=150)
     candidate_email: str | None = Field(default=None, max_length=255)
+    worker_type: str | None = Field(default=None, max_length=20)  # joining for a name: office | factory | housekeeping | pantry | other
     status: str | None = None  # only 'draft' <-> 'in_progress' here
     effective_date: date | None = None
 
@@ -144,6 +146,7 @@ class HrLifecycleEventResponse(BaseModel):
     profile_id: int | None = None
     candidate_name: str | None = None
     candidate_email: str | None = None
+    worker_type: str | None = None
     status: str
     effective_date: date | None = None
 

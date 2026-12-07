@@ -153,7 +153,7 @@ def test_cancelled_name_joining_leaves_no_hr_record(client, db, world):
     w = world
     from app.modules.hr.models.employee_profile import HrEmployeeProfile
     before = db.query(HrEmployeeProfile).count()
-    r = client.post(f"{LC}/events", json={"event_type": "joining", "candidate_name": "Half Filled"}, headers=hdr(w["hr"]))
+    r = client.post(f"{LC}/events", json={"event_type": "joining", "candidate_name": "Half Filled", "worker_type": "factory"}, headers=hdr(w["hr"]))
     assert r.status_code == 200, r.text
     r = client.post(f"{LC}/events/{r.json()['id']}/cancel", json={"reason": "Offer declined"}, headers=hdr(w["hr"]))
     assert r.status_code == 200, r.text

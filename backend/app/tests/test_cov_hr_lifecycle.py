@@ -65,7 +65,7 @@ def by_code(db, code):
 def test_joining_on_probation_then_confirmation(client, db, masters):
     """A joining is raised for a name; completing it creates the HR employee record (no portal account, 2026-12-04)."""
     m = masters
-    ev = create_event(client, m["hr"], event_type="joining", candidate_name="New Joiner", effective_date="2026-10-01",
+    ev = create_event(client, m["hr"], event_type="joining", candidate_name="New Joiner", worker_type="office", effective_date="2026-10-01",
                       to_department_id=m["eng"].id, to_branch_id=m["p1"].id, to_designation_id=m["d1"].id,
                       to_grade_id=m["g1"].id, to_manager_id=m["m1"].id)
     assert ev["status"] == "in_progress" and ev["event_no"].startswith("LC-")
@@ -77,7 +77,7 @@ def test_joining_on_probation_then_confirmation(client, db, masters):
     assert r.json()["completion_summary"]["probation_status"] == "on_probation"
 
     p = by_code(db, "E0001")
-    assert p.user_id is None and p.full_name == "New Joiner"
+    assert p.user_id is None and p.full_name == "New Joiner" and p.worker_type == "office"
     assert (p.employment_status, p.probation_status, p.employment_type) == ("active", "on_probation", "permanent")
     assert p.probation_end_date == date(2027, 4, 1) and p.date_of_joining == date(2026, 10, 1)
     assert (p.department_id, p.branch_id, p.designation_id) == (m["eng"].id, m["p1"].id, m["d1"].id)
@@ -94,7 +94,8 @@ def test_joining_on_probation_then_confirmation(client, db, masters):
 
 
 def test_permanent_joining_goes_straight_to_active(client, db, masters):
-    ev = create_event(client, masters["hr"], event_type="joining", candidate_name="Direct Hire")
+    ev = create_event(client, masters["hr"], event_type="joining", candidate_name="Direct Hire", worker_type="office",
+                      to_department_id=masters["eng"].id)
     r = complete(client, masters["hr"], ev["id"], employee_code="E0002")
     assert r.status_code == 200, r.text
     assert by_code(db, "E0002").employment_status == "active"
@@ -107,7 +108,8 @@ def test_joining_never_links_a_portal_account(client, db, masters):
     u = make_user(db, "asha.rao@premnathrail.com")
     r = client.post(f"{LC}/events", json={"event_type": "joining", "user_id": u.id}, headers=hdr(hr))
     assert r.status_code == 400 and "not made an HR employee" in r.json()["detail"]
-    ev = create_event(client, hr, event_type="joining", candidate_name="Asha Rao", candidate_email="asha.rao@premnathrail.com")
+    ev = create_event(client, hr, event_type="joining", candidate_name="Asha Rao", candidate_email="asha.rao@premnathrail.com",
+                      worker_type="office", to_department_id=masters["eng"].id)
     r = client.post(f"{LC}/events/{ev['id']}/link-user", json={}, headers=hdr(hr))
     assert r.status_code == 410
     assert complete(client, hr, ev["id"], employee_code="E0003").status_code == 200
@@ -115,11 +117,36 @@ def test_joining_never_links_a_portal_account(client, db, masters):
     assert p.user_id is None and profile(db, u) is None
 
 
+def test_joining_for_every_worker_category(client, db, masters):
+    """Owner, 2026-12-07: joining works for every worker category, email optional; the category is mandatory
+    and decides whether plant / department are needed before completion."""
+    hr = masters["hr"]
+    r = client.post(f"{LC}/events", json={"event_type": "joining", "candidate_name": "No Category"}, headers=hdr(hr))
+    assert r.status_code == 400 and "worker category" in r.json()["detail"]
+    r = client.post(f"{LC}/events", json={"event_type": "joining", "candidate_name": "Bad", "worker_type": "contract"}, headers=hdr(hr))
+    assert r.status_code == 400 and "isn't offered" in r.json()["detail"]
+
+    ev = create_event(client, hr, event_type="joining", candidate_name="Ramesh Housekeeping", worker_type="housekeeping")
+    assert ev["worker_type"] == "housekeeping" and ev["candidate_email"] is None
+    r = complete(client, hr, ev["id"], employee_code="HK001")
+    assert r.status_code == 400 and "Plant" in r.json()["detail"] and "Department" not in r.json()["detail"]
+    r = client.patch(f"{LC}/events/{ev['id']}", json={"to_branch_id": masters["p1"].id}, headers=hdr(hr))
+    assert r.status_code == 200, r.text
+    assert complete(client, hr, ev["id"], employee_code="HK001").status_code == 200
+    p = by_code(db, "HK001")
+    assert p.worker_type == "housekeeping" and p.branch_id == masters["p1"].id and p.user_id is None
+
+    ev = create_event(client, hr, event_type="joining", candidate_name="Suresh Fitter", worker_type="factory")
+    r = complete(client, hr, ev["id"], employee_code="FW001")
+    assert r.status_code == 400 and "Plant and Department" in r.json()["detail"]
+
+
 def test_duplicate_code_and_self_events_refused(client, db, masters):
     hr = masters["hr"]
     a = make_user(db, "code.owner@premnathrail.com")
     make_profile(db, a, employee_code="E0042")
-    ev = create_event(client, hr, event_type="joining", candidate_name="Code Clash")
+    ev = create_event(client, hr, event_type="joining", candidate_name="Code Clash", worker_type="office",
+                      to_department_id=masters["eng"].id)
     r = complete(client, hr, ev["id"], employee_code="e0042")
     assert r.status_code == 409 and "already used" in r.json()["detail"]
     r = client.post(f"{LC}/events", json={"event_type": "transfer", "user_id": hr.id}, headers=hdr(hr))

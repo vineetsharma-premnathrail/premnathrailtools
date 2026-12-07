@@ -19,9 +19,16 @@ const config: TourConfig = {
       validExample: 'Rakesh Kumar Yadav',
     },
     {
+      target: 'hr-lcd-edit-worker-type',
+      title: 'Worker category',
+      purpose: 'Office staff, factory / workshop, housekeeping, pantry or other. The HR employee record is created with it when the joining is completed.',
+      required: true,
+      validExample: 'Housekeeping / cleaning',
+    },
+    {
       target: 'hr-lcd-edit-candidate-email',
-      title: 'Work email',
-      purpose: 'The company email used later by "Find by email" to link the portal account.',
+      title: 'Email (optional)',
+      purpose: "The joiner's email, if they have one. Leave it blank otherwise.",
       validExample: 'rakesh.yadav@premnathrail.com',
     },
     {

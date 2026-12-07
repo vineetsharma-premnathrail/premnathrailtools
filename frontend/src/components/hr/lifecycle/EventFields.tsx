@@ -10,6 +10,7 @@ import SearchableSelect from '@/components/erp/SearchableSelect'
 export interface EventFormState {
   candidate_name: string
   candidate_email: string
+  worker_type: string
   effective_date: string
   to_department_id: string
   to_branch_id: string
@@ -26,7 +27,7 @@ export interface EventFormState {
 }
 
 export const EMPTY_EVENT_FORM: EventFormState = {
-  candidate_name: '', candidate_email: '', effective_date: '',
+  candidate_name: '', candidate_email: '', worker_type: '', effective_date: '',
   to_department_id: '', to_branch_id: '', to_designation_id: '', to_grade_id: '', to_manager_id: '',
   resignation_date: '', last_working_day: '', exit_type: '', exit_reason: '', notice_period_days: '',
   handover_to_id: '', remarks: '',
@@ -41,7 +42,7 @@ const s = (v: string | number | null | undefined) => (v === null || v === undefi
 
 export function eventToForm(ev: HrLifecycleEvent): EventFormState {
   return {
-    candidate_name: s(ev.candidate_name), candidate_email: s(ev.candidate_email), effective_date: s(ev.effective_date),
+    candidate_name: s(ev.candidate_name), candidate_email: s(ev.candidate_email), worker_type: s(ev.worker_type), effective_date: s(ev.effective_date),
     to_department_id: s(ev.to_department_id), to_branch_id: s(ev.to_branch_id), to_designation_id: s(ev.to_designation_id),
     to_grade_id: s(ev.to_grade_id), to_manager_id: s(ev.to_manager_id),
     resignation_date: s(ev.resignation_date), last_working_day: s(ev.last_working_day), exit_type: s(ev.exit_type),
@@ -63,6 +64,7 @@ export function formToPayload(type: HrLifecycleEventType, f: EventFormState): Re
   if (type === 'joining') {
     p.candidate_name = strOrNull(f.candidate_name)
     p.candidate_email = strOrNull(f.candidate_email)
+    p.worker_type = f.worker_type || null
   }
   if (type === 'joining' || type === 'transfer' || type === 'promotion') {
     p.to_department_id = idOrNull(f.to_department_id)
@@ -86,6 +88,52 @@ export function formToPayload(type: HrLifecycleEventType, f: EventFormState): Re
 
 const textInput: React.CSSProperties = sheetInput
 
+/** Plant is needed for every category except office staff; department for office and factory staff
+ * (same rule as the HR employee form). */
+const needsPlant = (wt: string) => !!wt && wt !== 'office'
+const needsDepartment = (wt: string) => wt === 'office' || wt === 'factory'
+
+/** What a joining raised for a new joiner's name still lacks. `starting` = Create & start / Start checklist
+ * (a draft only needs the name and the worker category). */
+export function joinerMissing(f: EventFormState, starting: boolean): string[] {
+  const out: string[] = []
+  if (!f.candidate_name.trim()) out.push("the new joiner's full name")
+  if (!f.worker_type) out.push('the worker category')
+  if (f.candidate_email.trim() && !/^\S+@\S+\.\S+$/.test(f.candidate_email.trim())) out.push('a valid email (or leave it blank)')
+  if (starting) {
+    if (!f.effective_date) out.push('the date of joining')
+    if (needsDepartment(f.worker_type) && !f.to_department_id) out.push('the department')
+    if (needsPlant(f.worker_type) && !f.to_branch_id) out.push('the plant')
+  }
+  return out
+}
+
+/** Name, worker category and (optional) email of a joining raised for a name. */
+export function JoinerFields({ form, setForm, meta, tourPrefix }: {
+  form: EventFormState; setForm: (f: EventFormState) => void; meta: HrLifecycleMeta | null; tourPrefix: string
+}) {
+  const workerTypes = meta?.worker_types || []
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+      <div data-tour={`${tourPrefix}-candidate-name`} style={{ flex: '1 1 240px', maxWidth: 320 }}>
+        <label style={sheetLabel}>Full name <Req /></label>
+        <input style={sheetInput} value={form.candidate_name} onChange={(e) => setForm({ ...form, candidate_name: e.target.value })} placeholder="As on Aadhaar / offer letter" />
+      </div>
+      <div data-tour={`${tourPrefix}-worker-type`} style={{ flex: '1 1 200px', maxWidth: 260 }}>
+        <label style={sheetLabel}>Worker category <Req /></label>
+        <Select style={sheetInput} value={form.worker_type} onChange={(e) => setForm({ ...form, worker_type: e.target.value })}>
+          <option value="">Select…</option>
+          {workerTypes.map((w) => <option key={w.value} value={w.value}>{w.label}</option>)}
+        </Select>
+      </div>
+      <div data-tour={`${tourPrefix}-candidate-email`} style={{ flex: '1 1 240px', maxWidth: 320 }}>
+        <label style={sheetLabel}>Email (optional)</label>
+        <input style={sheetInput} value={form.candidate_email} onChange={(e) => setForm({ ...form, candidate_email: e.target.value })} placeholder="Only if the person has one" />
+      </div>
+    </div>
+  )
+}
+
 /** Sheet-style label + control ("… *" in the label = required). */
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   const req = label.endsWith(' *')
@@ -102,13 +150,15 @@ function Box({ w, grow, max, tour, children }: { w: number; grow?: boolean; max?
 }
 
 export default function EventFields({
-  type, form, setForm, meta, subjectUserId,
+  type, form, setForm, meta, subjectUserId, joinerWorkerType,
 }: {
   type: HrLifecycleEventType
   form: EventFormState
   setForm: (f: EventFormState) => void
   meta: HrLifecycleMeta
   subjectUserId?: number | null
+  /** Joining raised for a name: its worker category ('' = not picked yet) — stars date, plant and department. */
+  joinerWorkerType?: string
 }) {
   const set = (k: keyof EventFormState, v: string) => setForm({ ...form, [k]: v })
   const userOptions = meta.users
@@ -123,13 +173,15 @@ export default function EventFields({
   const dateLabel = type === 'joining' ? 'Date of joining' : type === 'confirmation' ? 'Confirmation date' : type === 'exit' ? 'Effective date' : 'Effective from'
   const isMove = type === 'joining' || type === 'transfer' || type === 'promotion'
   const noChange = type === 'joining' ? '— Not set —' : '— No change —'
+  const joiner = joinerWorkerType !== undefined
+  const star = (label: string, on: boolean) => (on ? `${label} *` : label)
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       {type !== 'exit' && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
           <Box w={170} tour="hr-lce-effective-date">
-            <Field label={dateLabel}><DateField value={form.effective_date} onChange={(v) => set('effective_date', v)} /></Field>
+            <Field label={star(dateLabel, joiner)}><DateField value={form.effective_date} onChange={(v) => set('effective_date', v)} /></Field>
           </Box>
         </div>
       )}
@@ -143,12 +195,12 @@ export default function EventFields({
           </p>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
             <Box w={220} grow max={320} tour="hr-lce-department">
-              <Field label={type === 'joining' ? 'Department' : 'New department'}>
+              <Field label={type === 'joining' ? star('Department', joiner && needsDepartment(joinerWorkerType || '')) : 'New department'}>
                 <SearchableSelect value={form.to_department_id} onChange={(v) => set('to_department_id', v)} options={withNone(deptOptions, noChange)} placeholder={noChange} />
               </Field>
             </Box>
             <Box w={200} grow max={300} tour="hr-lce-plant">
-              <Field label={type === 'joining' ? 'Plant' : 'New plant'}>
+              <Field label={type === 'joining' ? star('Plant', joiner && needsPlant(joinerWorkerType || '')) : 'New plant'}>
                 <SearchableSelect value={form.to_branch_id} onChange={(v) => set('to_branch_id', v)} options={withNone(branchOptions, noChange)} placeholder={noChange} />
               </Field>
             </Box>

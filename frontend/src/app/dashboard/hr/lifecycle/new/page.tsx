@@ -6,10 +6,10 @@ import { useRequireApp } from '@/hooks/useAuth'
 import { hrApi } from '@/lib/api'
 import { HrLifecycleEventType, HrLifecycleMeta } from '@/types'
 import { extractErrorMessages } from '@/lib/validation'
-import { FormPage, SheetColumns, SheetSection, SheetIcon, Req, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
+import { FormPage, SheetColumns, SheetSection, SheetIcon, Req, SHEET, sheetBtn, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
 import SearchableSelect from '@/components/erp/SearchableSelect'
 import HrNav from '@/components/hr/HrNav'
-import EventFields, { EMPTY_EVENT_FORM, EventFormState, formToPayload } from '@/components/hr/lifecycle/EventFields'
+import EventFields, { EMPTY_EVENT_FORM, EventFormState, formToPayload, JoinerFields, joinerMissing } from '@/components/hr/lifecycle/EventFields'
 import { recordPath, useRecordId } from '@/lib/recordRef'
 import InvalidRecordLink from '@/components/erp/InvalidRecordLink'
 import { useFormDraft } from '@/lib/formDraft'
@@ -111,11 +111,9 @@ function NewEventInner() {
     setError([])
     if (pickEmployee && !profileId) { setError(['Pick the employee this event is for.']); return }
     if (!pickEmployee && needsUser && !userId) { setError(['Pick the portal account of the person joining.']); return }
-    if (candidateMode && !form.candidate_name.trim()) {
-      setError(["Enter the new joiner's name."]); return
-    }
-    if (candidateMode && form.candidate_email.trim() && !/^\S+@\S+\.\S+$/.test(form.candidate_email.trim())) {
-      setError(["The work email doesn't look right — check it, or leave it blank."]); return
+    if (candidateMode) {
+      const missing = joinerMissing(form, status === 'in_progress')
+      if (missing.length) { setError([`Fill in ${missing.join(', ')}.`]); return }
     }
     if (type === 'exit' && !form.last_working_day) { setError(['Enter the last working day.']); return }
     setSaving(true)
@@ -125,7 +123,7 @@ function NewEventInner() {
         payload.profile_id = Number(profileId)
         if (pickedEmployee?.user_id) payload.user_id = pickedEmployee.user_id
       } else if (needsUser) payload.user_id = Number(userId)
-      if (type === 'joining' && !candidateMode) { payload.candidate_name = null; payload.candidate_email = null }
+      if (type === 'joining' && !candidateMode) { payload.candidate_name = null; payload.candidate_email = null; payload.worker_type = null }
       const ev = await hrApi.createLifecycleEvent(payload)
       draft.clear()
       router.push(recordPath('/dashboard/hr/lifecycle', ev))
@@ -190,18 +188,10 @@ function NewEventInner() {
             <SheetSection icon="user" title={type === 'joining' ? 'New Joiner' : 'Employee'}>
               {candidateMode ? (
                 <>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
-                    <div data-tour="hr-lcn-candidate-name" style={{ flex: '1 1 240px', maxWidth: 340 }}>
-                      <label style={sheetLabel}>Full name <Req /></label>
-                      <input style={sheetInput} value={form.candidate_name} onChange={(e) => setForm({ ...form, candidate_name: e.target.value })} placeholder="As on the offer letter" />
-                    </div>
-                    <div data-tour="hr-lcn-candidate-email" style={{ flex: '1 1 260px', maxWidth: 340 }}>
-                      <label style={sheetLabel}>Work email</label>
-                      <input style={sheetInput} value={form.candidate_email} onChange={(e) => setForm({ ...form, candidate_email: e.target.value })} placeholder="name@premnathrail.com" />
-                    </div>
-                  </div>
+                  <JoinerFields form={form} setForm={setForm} meta={meta} tourPrefix="hr-lcn" />
                   <p style={sheetHint}>
-                    Completing the joining creates the person&apos;s HR employee record. A portal (Microsoft) login, if any, stays separate.
+                    For every worker category — office, factory / workshop, housekeeping, pantry or other. Completing the joining creates the
+                    person&apos;s HR employee record; no email or portal login is needed.
                   </p>
                 </>
               ) : (
@@ -224,7 +214,8 @@ function NewEventInner() {
             <SheetSection icon="list" title="Details">
               {meta ? (
                 <EventFields type={type} form={form} setForm={setForm} meta={meta}
-                  subjectUserId={pickEmployee ? (pickedEmployee?.user_id ?? null) : (needsUser && userId ? Number(userId) : null)} />
+                  subjectUserId={pickEmployee ? (pickedEmployee?.user_id ?? null) : (needsUser && userId ? Number(userId) : null)}
+                  joinerWorkerType={candidateMode ? form.worker_type : undefined} />
               ) : (
                 <p style={{ fontSize: 13, color: SHEET.MUTED, margin: 0 }}>{metaError.length ? 'The form lists could not be loaded.' : 'Loading…'}</p>
               )}
@@ -234,6 +225,9 @@ function NewEventInner() {
             <SheetSection icon="flag" title="Summary" color={activeType.hex}>
               <div style={{ fontSize: 13, color: SHEET.BODY, display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <div><span style={{ color: SHEET.MUTED }}>Type: </span><b style={{ color: activeType.hex }}>{activeType.label}</b> — {activeType.hint}</div>
+                {candidateMode && form.worker_type && (
+                  <div><span style={{ color: SHEET.MUTED }}>Worker category: </span>{meta?.worker_types?.find((w) => w.value === form.worker_type)?.label || form.worker_type}</div>
+                )}
                 <div>
                   <span style={{ color: SHEET.MUTED }}>{candidateMode ? 'Joiner: ' : 'Employee: '}</span>
                   <b style={{ color: SHEET.INK }}>{candidateMode ? (form.candidate_name.trim() || '—') : (picked?.name || '—')}</b>

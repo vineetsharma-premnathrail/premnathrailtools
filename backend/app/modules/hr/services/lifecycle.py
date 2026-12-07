@@ -21,7 +21,7 @@ from app.core.audit import record_audit
 from app.core.sequential_id import next_sequential_id
 from app.modules.hr.models.asset import HrAsset
 from app.modules.hr.models.attendance import HrAttendanceRegularization
-from app.modules.hr.models.employee_profile import HrEmployeeProfile, EMPLOYMENT_TYPES
+from app.modules.hr.models.employee_profile import HrEmployeeProfile, EMPLOYMENT_TYPES, WORKER_TYPES
 from app.modules.hr.models.expense import HrExpenseClaim
 from app.modules.hr.models.leave import HrLeaveRequest
 from app.modules.hr.models.lifecycle import HrChecklistItem, HrChecklistTemplate, HrLifecycleEvent
@@ -715,8 +715,17 @@ def complete_joining(db: Session, event: HrLifecycleEvent, payload, actor: User)
         name = (event.candidate_name or "").strip()
         if not name:
             raise HTTPException(status_code=400, detail=f"{event.event_no} has no joiner name. Edit the event, enter the name, then complete it.")
+        wt = event.worker_type or "office"
+        missing = [label for label, ok in (
+            ("Plant", event.to_branch_id or wt == "office"),
+            ("Department", event.to_department_id or wt not in ("office", "factory")),
+        ) if not ok]
+        if missing:
+            raise HTTPException(status_code=400, detail=(
+                f"{event.event_no}: a {WORKER_TYPES.get(wt, wt).lower()} joiner needs {' and '.join(missing)}. "
+                "Edit the event, pick it, then complete the joining."))
         profile = HrEmployeeProfile(user_id=None, full_name=name, employment_status="onboarding", org_fields_locked=True,
-                                    created_by_id=actor.id, updated_by_id=actor.id)
+                                    worker_type=event.worker_type or "office", created_by_id=actor.id, updated_by_id=actor.id)
         db.add(profile)
         db.flush()
         event.profile_id = profile.id

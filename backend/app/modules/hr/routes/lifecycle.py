@@ -38,6 +38,7 @@ from app.modules.hr.services import approvals as _hr_scope  # noqa: F401 — reg
 from app.modules.hr.services.access import is_hr_for, require_hr_tab, require_me_view
 from app.modules.hr.services.access import require_hr as require_hr_app
 from app.modules.hr.services.exit_guard import is_exited
+from app.modules.hr.services.workforce_rules import FORM_WORKER_TYPES
 from app.modules.main.models.user import User
 from app.modules.main.routes.auth import get_current_user
 from app.modules.organization.models.branch import Branch
@@ -158,6 +159,11 @@ def _ensure_open(ev: HrLifecycleEvent, what: str = "changed") -> None:
             status_code=409,
             detail=f"{ev.event_no} is {ev.status}, so it can't be {what}. Raise a new lifecycle event if something else needs to change.",
         )
+
+
+def _check_worker_type(value: str | None) -> None:
+    if value and value not in FORM_WORKER_TYPES:
+        raise HTTPException(status_code=400, detail=f"Worker category '{value}' isn't offered. Pick one of: {', '.join(FORM_WORKER_TYPES.values())}.")
 
 
 def _validate_choice(value: str | None, allowed, field: str) -> None:
@@ -309,6 +315,7 @@ async def lifecycle_meta(
         "statuses": list(LIFECYCLE_STATUSES),
         "exit_types": list(EXIT_TYPES),
         "employment_types": list(EMPLOYMENT_TYPES),
+        "worker_types": [{"value": k, "label": v} for k, v in FORM_WORKER_TYPES.items()],
         "categories": [{"value": c, "label": CATEGORY_LABELS.get(c, c)} for c in CHECKLIST_CATEGORIES],
         "item_statuses": list(CHECKLIST_ITEM_STATUSES),
         "head_flags": [{"value": f, "label": svc.ROLE_FLAG_LABELS[f]} for f in svc.HEAD_FLAGS],
@@ -454,6 +461,9 @@ async def create_event(payload: HrLifecycleEventCreate, db: Session = Depends(ge
     if payload.event_type == "joining":
         if not subject and not worker and not (payload.candidate_name or "").strip():
             raise HTTPException(status_code=400, detail="Enter the new joiner's name, or pick their HR employee record.")
+        _check_worker_type(payload.worker_type)
+        if not subject and not worker and not payload.worker_type:
+            raise HTTPException(status_code=400, detail="Pick the new joiner's worker category (office staff, factory / workshop, housekeeping, pantry or other).")
         if worker is not None and worker.employment_status not in ("onboarding", "exited"):
             raise HTTPException(status_code=409, detail=f"{svc.profile_label(db, worker)} is already an employee. Use a transfer or promotion event instead of a joining.")
         if subject and svc.get_profile(db, subject.id) and svc.get_profile(db, subject.id).employment_status not in ("onboarding", "exited"):
@@ -498,6 +508,7 @@ async def create_event(payload: HrLifecycleEventCreate, db: Session = Depends(ge
         profile_id=subject_profile.id if subject_profile else None,
         candidate_name=(payload.candidate_name or "").strip() or (subject.name if subject else None) or (worker.full_name if worker else None),
         candidate_email=(payload.candidate_email or "").strip().lower() or (subject.email if subject else None),
+        worker_type=payload.worker_type if payload.event_type == "joining" and not subject and not worker else None,
         status=payload.status or "in_progress",
         effective_date=payload.effective_date or (payload.last_working_day if payload.event_type == "exit" else None),
         to_department_id=payload.to_department_id, to_branch_id=payload.to_branch_id,
@@ -551,6 +562,12 @@ async def update_event(event_id: int, payload: HrLifecycleEventUpdate, db: Sessi
     if "status" in updates and updates["status"] not in ("draft", "in_progress"):
         raise HTTPException(status_code=400, detail="Here the status can only move between 'draft' and 'in_progress'. Use Complete or Cancel for the rest.")
     _validate_choice(updates.get("exit_type"), EXIT_TYPES, "exit type")
+    if "worker_type" in updates:
+        _check_worker_type(updates["worker_type"])
+        if ev.event_type != "joining" or ev.profile_id or ev.user_id:
+            updates.pop("worker_type")  # only a joining raised for a name carries it; a record keeps its own category
+        elif not updates["worker_type"]:
+            raise HTTPException(status_code=400, detail="Pick the new joiner's worker category (office staff, factory / workshop, housekeeping, pantry or other).")
     svc.validate_refs(db, department_id=updates.get("to_department_id"), branch_id=updates.get("to_branch_id"),
                       designation_id=updates.get("to_designation_id"), grade_id=updates.get("to_grade_id"),
                       manager_id=updates.get("to_manager_id"), subject_user_id=ev.user_id, actor=user)
