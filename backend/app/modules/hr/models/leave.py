@@ -34,10 +34,13 @@ class HrLeaveBalance(Base, TimestampMixin):
     + adjusted - used."""
 
     __tablename__ = "hr_leave_balances"
-    __table_args__ = (UniqueConstraint("user_id", "leave_type_id", "year", name="uq_hr_leave_balances_user_type_year"),)
+    __table_args__ = (UniqueConstraint("profile_id", "leave_type_id", "year", name="uq_hr_leave_balances_profile_type_year"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True, nullable=False)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), index=True, nullable=True)
+    # The person (HR record): every read and write keys on this (owner, 2026-12-08: attendance needs no portal login).
+    # user_id is the account attached at the time the row was written - informational, empty for no-login people.
+    profile_id: Mapped[int | None] = mapped_column(ForeignKey("hr_employee_profiles.id", ondelete="RESTRICT"), index=True, nullable=True)
     leave_type_id: Mapped[int] = mapped_column(ForeignKey("hr_leave_types.id"), index=True, nullable=False)
     year: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
     opening: Mapped[Decimal] = mapped_column(Numeric(5, 1), default=0, server_default="0", nullable=False)
@@ -59,7 +62,10 @@ class HrLeaveRequest(Base, TimestampMixin):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     request_no: Mapped[str] = mapped_column(String(30), unique=True, index=True, nullable=False)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True, nullable=False)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), index=True, nullable=True)
+    # The person (HR record): every read and write keys on this (owner, 2026-12-08: attendance needs no portal login).
+    # user_id is the account attached at the time the row was written - informational, empty for no-login people.
+    profile_id: Mapped[int | None] = mapped_column(ForeignKey("hr_employee_profiles.id", ondelete="RESTRICT"), index=True, nullable=True)
     leave_type_id: Mapped[int] = mapped_column(ForeignKey("hr_leave_types.id"), index=True, nullable=False)
     from_date: Mapped[date] = mapped_column(Date, index=True, nullable=False)
     to_date: Mapped[date] = mapped_column(Date, nullable=False)
@@ -70,6 +76,8 @@ class HrLeaveRequest(Base, TimestampMixin):
     contact_during_leave: Mapped[str | None] = mapped_column(String(255), nullable=True)
     attachment_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     attachment_path: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    # HR user who entered it for an employee with no portal login (shown "Entered by <HR> for the employee").
+    entered_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     status: Mapped[str] = mapped_column(String(20), default="pending", server_default="pending", index=True, nullable=False)
     approver_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), index=True, nullable=True)
     decided_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)

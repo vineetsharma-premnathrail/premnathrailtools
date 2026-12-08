@@ -26,6 +26,7 @@ import BiometricMachinesPanel from '@/components/hr/attendance/BiometricMachines
 import MachinePunchesList from '@/components/hr/attendance/MachinePunchesList'
 import PeriodsPanel from '@/components/hr/attendance/PeriodsPanel'
 import { personLabel } from '@/components/hr/masters/masterUi'
+import NoLoginTag from '@/components/hr/attendance/NoLoginTag'
 
 const ATT_LABELS: Record<string, string> = {
   present: 'Present', absent: 'Absent', half_day: 'Half day', on_leave: 'On leave', holiday: 'Holiday',
@@ -92,7 +93,8 @@ const TABS = [
 ] as const
 type TabKey = (typeof TABS)[number]['key']
 
-type EditState = { user_id: number; user_name: string; date: string; id: number | null; source: string | null; status: string; check_in: string; check_out: string; remarks: string; marked_by_id: number | null }
+// The person is the HR record (profile_id); people with no portal login are marked the same way.
+type EditState = { profile_id: number; user_name: string; date: string; id: number | null; source: string | null; status: string; check_in: string; check_out: string; remarks: string; marked_by_id: number | null }
 
 export default function HrAttendancePage() {
   const { isAuthorized, isLoading } = useRequireApp('hr')
@@ -173,7 +175,7 @@ export default function HrAttendancePage() {
 
   const loadMonth = useCallback(() => {
     if (!monthUser) { setMonthData(null); return }
-    hrApi.getEmployeeAttendanceMonth(Number(monthUser), year, month)
+    hrApi.getRecordAttendanceMonth(Number(monthUser), year, month)
       .then(setMonthData)
       .catch((err) => setError(extractErrorMessages(err, 'Could not load the month.')))
   }, [monthUser, year, month])
@@ -206,17 +208,17 @@ export default function HrAttendancePage() {
   }, [isAuthorized, tab, loadRegister, loadMonth, loadSummary, loadRegs])
 
   const employeeOptions = useMemo(
-    () => (lookups?.employees || []).map((e) => ({ value: String(e.user_id), label: `${personLabel(e.user_name, e.employee_code)} — ${e.department_name || e.user_email}` })),
+    () => (lookups?.employees || []).map((e) => ({ value: String(e.profile_id), label: `${personLabel(e.user_name, e.employee_code)} — ${e.department_name || e.user_email || 'no department'}${e.has_login === false ? ' · No login' : ''}` })),
     [lookups],
   )
   const departments = useMemo(() => (lookups?.departments || []).filter((d) => !branchId || !d.branch_id || String(d.branch_id) === branchId), [lookups, branchId])
   const visibleRows = useMemo(() => (register?.items || []).filter((r) => !statusFilter || r.status === statusFilter), [register, statusFilter])
 
-  const openEdit = (userId: number, userName: string, day: { date: string; id: number | null; source: string | null; status: string | null; computed: boolean; check_in_time: string | null; check_out_time: string | null; remarks: string | null; marked_by_id?: number | null }) => {
+  const openEdit = (profileId: number, userName: string, day: { date: string; id: number | null; source: string | null; status: string | null; computed: boolean; check_in_time: string | null; check_out_time: string | null; remarks: string | null; marked_by_id?: number | null }) => {
     if (!canMark) return
     setEditErrors([])
     setEdit({
-      user_id: userId, user_name: userName, date: day.date, id: day.id, source: day.source,
+      profile_id: profileId, user_name: userName, date: day.date, id: day.id, source: day.source,
       status: !day.computed && day.status ? day.status : 'present', check_in: day.check_in_time || '', check_out: day.check_out_time || '', remarks: day.remarks || '',
       marked_by_id: day.marked_by_id ?? null,
     })
@@ -232,7 +234,7 @@ export default function HrAttendancePage() {
     setSaving(true); setEditErrors([])
     try {
       await hrApi.markAttendance({
-        user_id: edit.user_id, attendance_date: edit.date, status: edit.status,
+        profile_id: edit.profile_id, attendance_date: edit.date, status: edit.status,
         check_in: edit.check_in || null, check_out: edit.check_out || null, remarks: edit.remarks.trim() || null,
       })
       setNotice(`${edit.user_name}: ${dmy(edit.date)} marked ${ATT_LABELS[edit.status]}.`)
@@ -265,7 +267,7 @@ export default function HrAttendancePage() {
     setBulkConfirm(false)
     setError([]); setNotice('')
     try {
-      const res = await hrApi.bulkMarkAttendance({ attendance_date: regDate, user_ids: selected, status: bulkStatus })
+      const res = await hrApi.bulkMarkAttendance({ attendance_date: regDate, profile_ids: selected, status: bulkStatus })
       const skipped = (res.skipped || []) as { user_name: string | null; reason: string }[]
       setNotice(`${res.created + res.updated} marked ${ATT_LABELS[bulkStatus]} for ${dmy(regDate)}.${skipped.length ? ` Skipped ${skipped.length}: ${skipped.map((s) => `${s.user_name} — ${s.reason}`).join('; ')}` : ''}`)
       loadRegister()
@@ -319,7 +321,7 @@ export default function HrAttendancePage() {
     </>
   )
 
-  const allSelected = visibleRows.length > 0 && visibleRows.every((r) => selected.includes(r.user_id))
+  const allSelected = visibleRows.length > 0 && visibleRows.every((r) => selected.includes(r.profile_id))
 
   return (
     <div>
@@ -331,7 +333,7 @@ export default function HrAttendancePage() {
         </p>
         <h1 style={{ fontSize: 24, fontWeight: 700, color: TEXT.heading, margin: '0 0 4px' }}>Attendance</h1>
         <p style={{ fontSize: 13.5, color: TEXT.muted, margin: 0 }}>
-          Mark and correct attendance, import biometric exports and pull the monthly summary. Dashed badges are worked out from the calendar — nothing is stored for those days.
+          Mark and correct attendance for every employee record (with or without a portal login), import biometric exports and pull the monthly summary. Dashed badges are worked out from the calendar — nothing is stored for those days.
         </p>
         {canFeature('hr', 'attendance', 'time_evaluation', 'view') && <Link href="/dashboard/hr/attendance/time-evaluation" style={{ display: 'inline-block', marginTop: 6, fontSize: 13, fontWeight: 600, color: '#FF6A2A' }}>Time evaluation &amp; overtime (worked hours, OT approvals, ADP export) →</Link>}
       </div>
@@ -385,7 +387,7 @@ export default function HrAttendancePage() {
               <thead>
                 <tr>
                   <th style={{ ...th, width: 36 }}>
-                    <input type="checkbox" data-tour="hr-att-select-all" checked={allSelected} onChange={(e) => setSelected(e.target.checked ? visibleRows.map((r) => r.user_id) : [])} aria-label="Select all" />
+                    <input type="checkbox" data-tour="hr-att-select-all" checked={allSelected} onChange={(e) => setSelected(e.target.checked ? visibleRows.map((r) => r.profile_id) : [])} aria-label="Select all" />
                   </th>
                   {['Employee', 'Department / plant', 'Shift', 'Status', 'In', 'Out', 'Source', ''].map((h, i) => <th key={h} style={th}>{h}{i === 0 && <RowCount count={visibleRows.length} />}</th>)}
                 </tr>
@@ -396,13 +398,13 @@ export default function HrAttendancePage() {
                 ) : visibleRows.length === 0 ? (
                   <tr><td colSpan={9} style={{ padding: 20, textAlign: 'center', fontSize: 13, color: TEXT.muted }}>No employees match these filters.</td></tr>
                 ) : visibleRows.map((r: HrAttendanceRegisterRow) => (
-                  <tr key={r.user_id}>
+                  <tr key={r.profile_id}>
                     <td style={td}>
-                      <input type="checkbox" checked={selected.includes(r.user_id)} onChange={(e) => setSelected(e.target.checked ? [...selected, r.user_id] : selected.filter((x) => x !== r.user_id))} aria-label={`Select ${r.user_name}`} />
+                      <input type="checkbox" checked={selected.includes(r.profile_id)} onChange={(e) => setSelected(e.target.checked ? [...selected, r.profile_id] : selected.filter((x) => x !== r.profile_id))} aria-label={`Select ${r.user_name}`} />
                     </td>
                     <td style={td}>
-                      <div style={{ fontWeight: 600, color: TEXT.heading }}>{r.user_name}</div>
-                      <div style={{ fontSize: 11.5, color: TEXT.muted }}>{r.employee_code || r.user_email}</div>
+                      <div style={{ fontWeight: 600, color: TEXT.heading }}>{r.user_name}<NoLoginTag who={r} /></div>
+                      <div style={{ fontSize: 11.5, color: TEXT.muted }}>{r.employee_code || r.user_email || '—'}</div>
                     </td>
                     <td style={{ ...td, fontSize: 12.5 }}>{r.department_name || '—'}<div style={{ fontSize: 11.5, color: TEXT.muted }}>{r.branch_name || ''}</div></td>
                     <td style={{ ...td, fontSize: 12.5 }}>{r.shift_name || '—'}</td>
@@ -417,7 +419,7 @@ export default function HrAttendancePage() {
                     <td style={td}>{r.check_out_time || '—'}</td>
                     <td style={{ ...td, fontSize: 12 }}>{r.source ? SOURCE_LABELS[r.source] || r.source : '—'}</td>
                     <td style={td}>
-                      {canMark && r.source !== 'leave' && <button type="button" data-tour="hr-att-mark-btn" style={linkBtn('#E85A1F')} onClick={() => openEdit(r.user_id, r.user_name, r)}>{r.id ? 'Edit' : 'Mark'}</button>}
+                      {canMark && r.source !== 'leave' && <button type="button" data-tour="hr-att-mark-btn" style={linkBtn('#E85A1F')} onClick={() => openEdit(r.profile_id, r.user_name, r)}>{r.id ? 'Edit' : 'Mark'}</button>}
                     </td>
                   </tr>
                 ))}
@@ -441,7 +443,7 @@ export default function HrAttendancePage() {
             <>
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 10 }}>
                 <span style={{ fontSize: 13.5, fontWeight: 700, color: TEXT.heading }}>
-                  {personLabel(monthData.user_name, monthData.employee_code)}
+                  {personLabel(monthData.user_name, monthData.employee_code)}<NoLoginTag who={monthData} />
                   <span style={{ fontWeight: 400, color: TEXT.muted }}> · {monthData.department_name || '—'} · {monthData.shift_name || 'no shift'}</span>
                 </span>
                 <AttendanceLegend counts={monthData.counts} />
@@ -450,7 +452,7 @@ export default function HrAttendancePage() {
                 year={year}
                 month={month}
                 days={monthData.days}
-                onDayClick={(d) => { if (canMark && d.source !== 'leave') openEdit(monthData.user_id, monthData.user_name, d) }}
+                onDayClick={(d) => { if (canMark && d.source !== 'leave') openEdit(monthData.profile_id, monthData.user_name, d) }}
               />
             </>
           ) : (
@@ -492,8 +494,8 @@ export default function HrAttendancePage() {
                 ) : summary.length === 0 ? (
                   <tr><td colSpan={11} style={{ padding: 20, textAlign: 'center', fontSize: 13, color: TEXT.muted }}>No employees match these filters.</td></tr>
                 ) : summary.map((s) => (
-                  <tr key={s.user_id} onClick={() => { setMonthUser(String(s.user_id)); setTab('month') }} style={{ cursor: 'pointer' }}>
-                    <td style={td}><div style={{ fontWeight: 600, color: TEXT.heading }}>{s.user_name}</div><div style={{ fontSize: 11.5, color: TEXT.muted }}>{s.employee_code || s.user_email}</div></td>
+                  <tr key={s.profile_id} onClick={() => { setMonthUser(String(s.profile_id)); setTab('month') }} style={{ cursor: 'pointer' }}>
+                    <td style={td}><div style={{ fontWeight: 600, color: TEXT.heading }}>{s.user_name}<NoLoginTag who={s} /></div><div style={{ fontSize: 11.5, color: TEXT.muted }}>{s.employee_code || s.user_email || '—'}</div></td>
                     <td style={{ ...td, fontSize: 12.5 }}>{s.department_name || '—'}</td>
                     <td style={{ ...td, color: '#16A34A', fontWeight: 700 }}>{s.present}</td>
                     <td style={td}>{s.half_day}</td>
@@ -519,7 +521,7 @@ export default function HrAttendancePage() {
         <div style={sectionStyle}>
           <h3 style={{ fontSize: 15, fontWeight: 700, color: TEXT.heading, margin: '0 0 6px' }}>Import attendance from CSV</h3>
           <p style={{ fontSize: 13, color: TEXT.muted, margin: '0 0 14px' }}>
-            Columns: <code>email</code> or <code>employee_code</code>, <code>date</code> (YYYY-MM-DD or DD-MM-YYYY), <code>status</code> (present / absent / half_day / on_duty / work_from_home / holiday / weekly_off, or P, A, HD, OD, WFH, H, WO), optional <code>check_in</code>, <code>check_out</code> (HH:MM) and <code>remarks</code>. Existing days are overwritten; days on approved leave are never changed. Validate first to see problems without saving anything.
+            Columns: <code>employee_code</code> (the Employee ID of the HR record — people with no portal login are included), <code>date</code> (YYYY-MM-DD or DD-MM-YYYY), <code>status</code> (present / absent / half_day / on_duty / work_from_home / holiday / weekly_off, or P, A, HD, OD, WFH, H, WO), optional <code>check_in</code>, <code>check_out</code> (HH:MM) and <code>remarks</code>. Existing days are overwritten; days on approved leave are never changed. Validate first to see problems without saving anything.
           </p>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', marginBottom: 14 }}>
             <button
@@ -585,7 +587,10 @@ export default function HrAttendancePage() {
                 ) : regs.map((r) => (
                   <tr key={r.id}>
                     <td style={{ ...td, fontWeight: 600, color: TEXT.heading }}>{r.request_no}</td>
-                    <td style={td}><div style={{ fontWeight: 600 }}>{personLabel(r.user_name, r.employee_code)}</div><div style={{ fontSize: 11.5, color: TEXT.muted }}>Approver: {r.approver_name || 'HR'}</div></td>
+                    <td style={td}>
+                      <div style={{ fontWeight: 600 }}>{personLabel(r.employee_name || r.user_name, r.employee_code)}<NoLoginTag who={r} /></div>
+                      <div style={{ fontSize: 11.5, color: TEXT.muted }}>{r.entered_by_name ? `Entered by ${r.entered_by_name} for the employee` : `Approver: ${r.approver_name || 'HR'}`}</div>
+                    </td>
                     <td style={td}>{dmy(r.attendance_date)}</td>
                     <td style={td}>{r.current_status ? ATT_LABELS[r.current_status] : 'Not marked'}</td>
                     <td style={{ ...td, fontWeight: 600 }}>{ATT_LABELS[r.requested_status]}</td>

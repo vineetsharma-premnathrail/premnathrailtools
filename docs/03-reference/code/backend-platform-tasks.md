@@ -1,6 +1,6 @@
 # Code reference (backend): platform-tasks
 
-> **GENERATED FILE. Do not edit by hand.** Source: Python source parsed with `ast` (no code is executed). Generated on 2026-12-07 from commit 95038938. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: Python source parsed with `ast` (no code is executed). Generated on 2026-12-08 from commit 9d964419 plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
 Public classes and functions with the first line of their docstring. Private names (leading `_`) are counted, not listed.
@@ -73,7 +73,7 @@ Daily HR reminders (wired up in app/main.py's scheduler block).
 
 - `run_hr_reminders(db: Session, today: date \| None=None)`: Pure logic over an open session (tests call this directly).
 - `send_hr_reminders()`: Scheduler entry point — opens its own DB session.
-- _8 private name(s) not listed_
+- _9 private name(s) not listed_
 
 ### `app/tasks/maintenance_amc_reminders.py`
 

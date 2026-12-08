@@ -29,10 +29,13 @@ PUNCH_STATUSES = ("verified", "pending", "rejected")
 
 class HrPunch(Base, TimestampMixin):
     __tablename__ = "hr_punches"
-    __table_args__ = (UniqueConstraint("user_id", "punched_at", name="uq_hr_punch_user_time"),)
+    __table_args__ = (UniqueConstraint("profile_id", "punched_at", name="uq_hr_punch_profile_time"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True, nullable=False)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), index=True, nullable=True)
+    # The person (HR record): every read and write keys on this (owner, 2026-12-08: attendance needs no portal login).
+    # user_id is the account attached at the time the row was written - informational, empty for no-login people.
+    profile_id: Mapped[int | None] = mapped_column(ForeignKey("hr_employee_profiles.id", ondelete="RESTRICT"), index=True, nullable=True)
     punched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True, nullable=False)
     direction: Mapped[str | None] = mapped_column(String(5), nullable=True)
     device_id: Mapped[str | None] = mapped_column(String(50), nullable=True)

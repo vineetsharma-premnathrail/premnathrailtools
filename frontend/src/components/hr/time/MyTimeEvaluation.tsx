@@ -5,6 +5,7 @@ import { hrTimeApi } from '@/lib/api'
 import { TEXT, GLASS, SHADOWS } from '@/lib/theme'
 import { extractErrorMessages } from '@/lib/validation'
 import { useCan } from '@/lib/permissions'
+import { noHrRecordMessage } from '@/components/hr/NoHrRecordNotice'
 import { FormSheet, SheetSection, SheetIcon, Req, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
 import { MonthPicker } from '@/components/hr/attendance/AttendanceCalendar'
 import TimeDaysTable from './TimeDaysTable'
@@ -24,6 +25,7 @@ export default function MyTimeEvaluation() {
   const [data, setData] = useState<TimeEmployeeMonth | null>(null)
   const [error, setError] = useState<string[]>([])
   const [notice, setNotice] = useState('')
+  const [noRecord, setNoRecord] = useState(false)
   const [claim, setClaimDay] = useState<TimeDay | null>(null)
   const [otReason, setOtReason] = useState('')
   const setClaim = (d: TimeDay | null) => { setOtReason(''); setClaimDay(d) }
@@ -31,7 +33,11 @@ export default function MyTimeEvaluation() {
   const canClaim = can('hr', 'me', 'create')
 
   const load = useCallback(() => {
-    hrTimeApi.me({ year: ym.y, month: ym.m }).then(setData).catch((err) => setError(extractErrorMessages(err, 'Could not load your time evaluation.')))
+    hrTimeApi.me({ year: ym.y, month: ym.m }).then(setData).catch((err) => {
+      // No HR employee record: the page above already shows the calm notice; this block stays out of the way.
+      if (noHrRecordMessage(err)) setNoRecord(true)
+      else setError(extractErrorMessages(err, 'Could not load your time evaluation.'))
+    })
   }, [ym])
   useEffect(() => { load() }, [load])
 
@@ -54,6 +60,8 @@ export default function MyTimeEvaluation() {
     ['Late', `${t.late_days} day(s)`], ['Early leaving', `${t.early_days} day(s)`],
     ['OT worked', hhmm(t.ot_minutes)], ['OT approved', hhmm(t.ot_approved_minutes)], ['OT pending', hhmm(t.ot_pending_minutes)],
   ] : []
+
+  if (noRecord) return null
 
   return (
     <div style={{ marginTop: 24 }}>

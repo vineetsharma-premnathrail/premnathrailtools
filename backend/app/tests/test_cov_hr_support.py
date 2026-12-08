@@ -24,7 +24,7 @@ NOW = datetime.combine(TODAY, time(9, 20)).replace(tzinfo=IST)
 
 __all__ = [
     "HR", "TODAY", "NOW", "frozen_hr_clock", "make_user", "hdr", "make_branch", "make_dept", "make_profile",
-    "make_leave_type", "make_balance", "make_shift", "Decimal",
+    "make_leave_type", "make_balance", "make_shift", "Decimal", "pid", "make_record",
 ]
 
 
@@ -80,6 +80,22 @@ def make_profile(db, user, **fields):
     return p
 
 
+def pid(db, user):
+    """HR record id of an account (attendance and leave are kept on the record, 2026-12-08); None if it has none."""
+    p = db.query(HrEmployeeProfile).filter(HrEmployeeProfile.user_id == user.id).first()
+    return p.id if p else None
+
+
+def make_record(db, full_name="No Login Worker", employee_code=None, **fields):
+    """An HR employee record with NO portal login (user_id NULL)."""
+    p = HrEmployeeProfile(user_id=None, full_name=full_name, employee_code=employee_code,
+                          employment_status=fields.pop("employment_status", "active"), **fields)
+    db.add(p)
+    db.commit()
+    db.refresh(p)
+    return p
+
+
 def make_leave_type(db, code="CL", name="Casual Leave", quota=12, **fields):
     lt = HrLeaveType(code=code, name=name, annual_quota=Decimal(str(quota)), **fields)
     db.add(lt)
@@ -89,7 +105,7 @@ def make_leave_type(db, code="CL", name="Casual Leave", quota=12, **fields):
 
 
 def make_balance(db, user, lt, year=2026, allotted=10, used=0, opening=0):
-    b = HrLeaveBalance(user_id=user.id, leave_type_id=lt.id, year=year, opening=Decimal(str(opening)),
+    b = HrLeaveBalance(user_id=user.id, profile_id=pid(db, user), leave_type_id=lt.id, year=year, opening=Decimal(str(opening)),
                        allotted=Decimal(str(allotted)), adjusted=Decimal("0"), used=Decimal(str(used)))
     db.add(b)
     db.commit()

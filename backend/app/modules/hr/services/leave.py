@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 
 from app.modules.main.models.user import User
 from app.modules.hr.models.attendance import HrAttendance
+from app.modules.hr.models.employee_profile import HrEmployeeProfile
 from app.modules.hr.models.leave import HrLeaveBalance, HrLeaveRequest, HrLeaveType, LEAVE_SESSIONS
 from app.modules.hr.services.attendance import STATUS_LABELS
 from app.modules.hr.services.calendar import CalendarCache, EmployeeContext, active_employees, daterange
@@ -135,28 +136,46 @@ def count_leave_days(
     return total, breakdown, errors
 
 
-def get_balance(db: Session, user_id: int, leave_type_id: int, year: int) -> HrLeaveBalance | None:
+def account_of_record(db: Session, profile_id: int) -> int | None:
+    """The portal account attached to an HR record, or None (no-login person)."""
+    return db.query(HrEmployeeProfile.user_id).filter(HrEmployeeProfile.id == profile_id).scalar()
+
+
+def supervisor_account_id(db: Session, profile: HrEmployeeProfile) -> int | None:
+    """The portal account that supervises an HR record: its reporting manager's account, else the account of
+    the record named in `reporting_profile_id`. None when nobody with a login is set (owner, 2026-12-08)."""
+    if profile.reporting_manager_id:
+        return profile.reporting_manager_id
+    if profile.reporting_profile_id:
+        sup = db.get(HrEmployeeProfile, profile.reporting_profile_id)
+        if sup is not None and sup.user_id:
+            return sup.user_id
+    return None
+
+
+def get_balance(db: Session, profile_id: int, leave_type_id: int, year: int) -> HrLeaveBalance | None:
+    """Leave balance of an HR record (the person is the record, not the login)."""
     return (
         db.query(HrLeaveBalance)
-        .filter(HrLeaveBalance.user_id == user_id, HrLeaveBalance.leave_type_id == leave_type_id, HrLeaveBalance.year == year)
+        .filter(HrLeaveBalance.profile_id == profile_id, HrLeaveBalance.leave_type_id == leave_type_id, HrLeaveBalance.year == year)
         .first()
     )
 
 
-def get_or_create_balance(db: Session, user_id: int, leave_type_id: int, year: int, actor_id: int | None, lock: bool = False) -> HrLeaveBalance:
+def get_or_create_balance(db: Session, profile_id: int, leave_type_id: int, year: int, actor_id: int | None, lock: bool = False) -> HrLeaveBalance:
     """`lock=True` takes a row lock (SELECT ... FOR UPDATE) so two concurrent
     approvals/cancellations can't both read the same `used` and lose an update."""
     if lock:
         bal = (
             db.query(HrLeaveBalance)
-            .filter(HrLeaveBalance.user_id == user_id, HrLeaveBalance.leave_type_id == leave_type_id, HrLeaveBalance.year == year)
+            .filter(HrLeaveBalance.profile_id == profile_id, HrLeaveBalance.leave_type_id == leave_type_id, HrLeaveBalance.year == year)
             .with_for_update().populate_existing().first()
         )
     else:
-        bal = get_balance(db, user_id, leave_type_id, year)
+        bal = get_balance(db, profile_id, leave_type_id, year)
     if bal is None:
         bal = HrLeaveBalance(
-            user_id=user_id, leave_type_id=leave_type_id, year=year,
+            user_id=account_of_record(db, profile_id), profile_id=profile_id, leave_type_id=leave_type_id, year=year,
             opening=ZERO, allotted=ZERO, adjusted=ZERO, used=ZERO, updated_by_id=actor_id,
         )
         db.add(bal)
@@ -199,9 +218,9 @@ def ensure_paid_leave(db: Session) -> HrLeaveType:
     return lt
 
 
-def pending_days(db: Session, user_id: int, leave_type_id: int, year: int, exclude_id: int | None = None) -> Decimal:
+def pending_days(db: Session, profile_id: int, leave_type_id: int, year: int, exclude_id: int | None = None) -> Decimal:
     q = db.query(HrLeaveRequest).filter(
-        HrLeaveRequest.user_id == user_id,
+        HrLeaveRequest.profile_id == profile_id,
         HrLeaveRequest.leave_type_id == leave_type_id,
         HrLeaveRequest.status == "pending",
     )
@@ -210,9 +229,9 @@ def pending_days(db: Session, user_id: int, leave_type_id: int, year: int, exclu
     return sum((Decimal(r.days) for r in q.all() if r.from_date.year == year), ZERO)
 
 
-def _overlaps(db: Session, user_id: int, from_date: date, to_date: date, from_session: str, to_session: str, exclude_id: int | None):
+def _overlaps(db: Session, profile_id: int, from_date: date, to_date: date, from_session: str, to_session: str, exclude_id: int | None):
     q = db.query(HrLeaveRequest).filter(
-        HrLeaveRequest.user_id == user_id,
+        HrLeaveRequest.profile_id == profile_id,
         HrLeaveRequest.status.in_(("pending", "approved")),
         HrLeaveRequest.from_date <= to_date,
         HrLeaveRequest.to_date >= from_date,
@@ -244,8 +263,14 @@ def evaluate_application(
     *,
     has_attachment: bool,
     exclude_request_id: int | None = None,
+    third_person: bool = False,
 ) -> LeaveEvaluation:
+    """`third_person=True`: HR is entering leave for someone else, so the messages name the employee
+    ("Ravi's Paid Leave balance ...") instead of saying "your"."""
     ev = LeaveEvaluation()
+    whose = f"{ctx.name}'s" if third_person else "your"
+    Whose = f"{ctx.name}'s" if third_person else "Your"
+    to_whom = ctx.name if third_person else "you"
     if leave_type is None:
         ev.errors.append("That leave type doesn't exist. Pick a leave type from the list.")
         return ev
@@ -289,37 +314,37 @@ def evaluate_application(
     # requires_document_after_days) stay in the table but no longer block a
     # request; a supporting document is always optional.
 
-    clashes = _overlaps(db, ctx.user.id, from_date, to_date, from_session, to_session, exclude_request_id)
+    clashes = _overlaps(db, ctx.pid, from_date, to_date, from_session, to_session, exclude_request_id)
     if clashes:
         c = clashes[0]
         ev.errors.append(
-            f"These dates overlap your {c.status} leave {c.request_no} ({fmt_date(c.from_date)} to {fmt_date(c.to_date)}). "
+            f"These dates overlap {whose} {c.status} leave {c.request_no} ({fmt_date(c.from_date)} to {fmt_date(c.to_date)}). "
             "Pick other dates, or cancel that request first."
         )
 
     if leave_type.is_paid:
         ev.balance_checked = True
-        bal = get_balance(db, ctx.user.id, leave_type.id, from_date.year)
+        bal = get_balance(db, ctx.pid, leave_type.id, from_date.year)
         available = Decimal(bal.available) if bal else ZERO
-        pend = pending_days(db, ctx.user.id, leave_type.id, from_date.year, exclude_request_id)
+        pend = pending_days(db, ctx.pid, leave_type.id, from_date.year, exclude_request_id)
         ev.balance_available = available
         ev.balance_pending = pend
         if bal is None:
             ev.errors.append(
-                f"No {leave_type.name} balance has been allotted to you for {from_date.year}. "
-                "Ask HR to allot this year's leave (HR › Leave › Allot year) or adjust your balance."
+                f"No {leave_type.name} balance has been allotted to {to_whom} for {from_date.year}. "
+                f"Allot this year's leave first (HR › Leave › Allot year) or adjust {whose} balance."
             )
         elif days > available - pend:
             if pend > 0:
                 ev.errors.append(
-                    f"Your {leave_type.name} balance is {fmt_days(available)}, of which {fmt_days(pend)} is already in "
+                    f"{Whose} {leave_type.name} balance is {fmt_days(available)}, of which {fmt_days(pend)} is already in "
                     f"pending requests, so {fmt_days(max(available - pend, ZERO))} is free — but {fmt_days(days)} "
-                    "were requested. Pick fewer days, cancel a pending request, or ask HR to adjust your balance."
+                    f"were requested. Pick fewer days, cancel a pending request, or adjust {whose} balance."
                 )
             else:
                 ev.errors.append(
-                    f"Your {leave_type.name} balance is {fmt_days(available)} but {fmt_days(days)} were requested. "
-                    "Pick fewer days, or ask HR to adjust your balance."
+                    f"{Whose} {leave_type.name} balance is {fmt_days(available)} but {fmt_days(days)} were requested. "
+                    f"Pick fewer days, or {'adjust' if third_person else 'ask HR to adjust'} {whose} balance."
                 )
     return ev
 
@@ -419,7 +444,7 @@ def _apply_sandwich(
 
     lo, hi = from_date - timedelta(days=_SANDWICH_MAX_GAP + 1), to_date + timedelta(days=_SANDWICH_MAX_GAP + 1)
     q = db.query(HrLeaveRequest).filter(
-        HrLeaveRequest.user_id == ctx.user.id,
+        HrLeaveRequest.profile_id == ctx.pid,
         HrLeaveRequest.status.in_(("pending", "approved")),
         HrLeaveRequest.from_date <= hi,
         HrLeaveRequest.to_date >= lo,
@@ -430,7 +455,7 @@ def _apply_sandwich(
     others = q.all()
     worked = {
         r.attendance_date for r in db.query(HrAttendance).filter(
-            HrAttendance.user_id == ctx.user.id,
+            HrAttendance.profile_id == ctx.pid,
             HrAttendance.attendance_date.between(lo, hi),
             HrAttendance.source != "leave",
             HrAttendance.status.in_(WORKED_STATUSES),
@@ -497,7 +522,7 @@ def leave_attendance_conflicts(db: Session, req: HrLeaveRequest, portions: list[
     rows = (
         db.query(HrAttendance)
         .filter(
-            HrAttendance.user_id == req.user_id,
+            HrAttendance.profile_id == req.profile_id,
             HrAttendance.attendance_date.in_(list(by_date)),
             HrAttendance.source != "leave",
             HrAttendance.status.in_(WORKED_STATUSES),
@@ -520,13 +545,13 @@ def apply_leave_to_attendance(db: Session, req: HrLeaveRequest, leave_type: HrLe
     from app.modules.hr.services.period_lock import assert_open
 
     for p in portions:  # payroll period lock: approving leave rewrites the attendance of those days
-        assert_open(db, req.user_id, p.date)
+        assert_open(db, req.profile_id, p.date)
     for p in portions:
-        row = db.query(HrAttendance).filter(HrAttendance.user_id == req.user_id, HrAttendance.attendance_date == p.date).first()
+        row = db.query(HrAttendance).filter(HrAttendance.profile_id == req.profile_id, HrAttendance.attendance_date == p.date).first()
         status = "on_leave" if p.portion >= ONE else "half_day"
         remarks = f"{leave_type.code} leave {req.request_no}" + (" (half day)" if p.portion < ONE else "")
         if row is None:
-            row = HrAttendance(user_id=req.user_id, attendance_date=p.date)
+            row = HrAttendance(user_id=req.user_id, profile_id=req.profile_id, attendance_date=p.date)
             db.add(row)
         row.status = status
         row.source = "leave"
@@ -549,7 +574,7 @@ def remove_leave_attendance(db: Session, req: HrLeaveRequest) -> int:
     rows = (
         db.query(HrAttendance)
         .filter(
-            HrAttendance.user_id == req.user_id,
+            HrAttendance.profile_id == req.profile_id,
             HrAttendance.attendance_date >= req.from_date - pad,
             HrAttendance.attendance_date <= req.to_date + pad,
             HrAttendance.source == "leave",
@@ -561,7 +586,7 @@ def remove_leave_attendance(db: Session, req: HrLeaveRequest) -> int:
     n = 0
     for row in rows:
         if row.remarks and req.request_no in row.remarks.split():
-            assert_open(db, req.user_id, row.attendance_date)  # payroll period lock
+            assert_open(db, req.profile_id, row.attendance_date)  # payroll period lock
             db.delete(row)
             n += 1
     db.flush()
@@ -600,35 +625,36 @@ def allot_year(
         )
 
     existing = {
-        (b.user_id, b.leave_type_id): b
-        for b in db.query(HrLeaveBalance).filter(HrLeaveBalance.year == year).all()
+        (b.profile_id, b.leave_type_id): b
+        for b in db.query(HrLeaveBalance).filter(HrLeaveBalance.year == year, HrLeaveBalance.profile_id.isnot(None)).all()
     }
     previous = {
-        (b.user_id, b.leave_type_id): b
-        for b in db.query(HrLeaveBalance).filter(HrLeaveBalance.year == year - 1).all()
+        (b.profile_id, b.leave_type_id): b
+        for b in db.query(HrLeaveBalance).filter(HrLeaveBalance.year == year - 1, HrLeaveBalance.profile_id.isnot(None)).all()
     }
     created = updated = unchanged = skipped_gender = skipped_not_joined = 0
     employees = active_employees(db)
-    for user, _profile in employees:
+    for user, profile in employees:  # every non-exited HR record, with or without a portal login
+        joined = (user.date_of_joining if user is not None else None) or profile.date_of_joining
         for lt in types:
             # gender_restriction is no longer a rule (2026-12-04): every active
             # employee gets the quota; skipped_gender stays 0 in the summary.
-            quota = _prorated_quota(Decimal(lt.annual_quota or 0), user.date_of_joining, year) if prorate_joiners else Decimal(lt.annual_quota or 0)
+            quota = _prorated_quota(Decimal(lt.annual_quota or 0), joined, year) if prorate_joiners else Decimal(lt.annual_quota or 0)
             if quota is None:
                 skipped_not_joined += 1
                 continue
             carry = None
             if lt.carry_forward:
-                prev = previous.get((user.id, lt.id))
+                prev = previous.get((profile.id, lt.id))
                 carry = ZERO
                 if prev is not None:
                     carry = max(ZERO, min(Decimal(prev.available), Decimal(lt.max_carry_forward or 0)))
-            bal = existing.get((user.id, lt.id))
+            bal = existing.get((profile.id, lt.id))
             if bal is None:
                 if quota == 0 and not carry:
                     continue
                 bal = HrLeaveBalance(
-                    user_id=user.id, leave_type_id=lt.id, year=year,
+                    user_id=profile.user_id, profile_id=profile.id, leave_type_id=lt.id, year=year,
                     opening=carry or ZERO, allotted=quota, adjusted=ZERO, used=ZERO, updated_by_id=actor.id,
                 )
                 db.add(bal)
@@ -650,6 +676,7 @@ def allot_year(
     return {
         "year": year,
         "employees": len(employees),
+        "employees_without_login": sum(1 for u, _p in employees if u is None),
         "leave_types": [lt.code for lt in types],
         "created": created,
         "updated": updated,

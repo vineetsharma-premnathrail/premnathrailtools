@@ -9,9 +9,11 @@ Each register is built as a "spec" (quality/reports/render.py layout) for the
 managed Word document — the document of record, edited in Word Online and
 printed/signed from there — and as an .xlsx for the inspector's soft copy.
 
-Who is on a plant's register: employees whose org assignment (time slices,
-services/assignments.py) on the period's last day is that plant; employees
-without history use their current plant. Exited before the period = left out.
+Who is on a plant's register: every HR employee record - with or without a portal
+login (owner, 2026-12-08) - whose org assignment (time slices, services/assignments.py)
+on the period's last day is that plant; records without history use their current
+plant. Exited before the period = left out. Attendance, overtime and leave are read
+by HR record (`profile_id`).
 """
 from __future__ import annotations
 
@@ -31,7 +33,7 @@ from app.modules.hr.models.overtime import HrOvertime
 from app.modules.hr.models.statutory_register import REGISTER_TYPES
 from app.modules.hr.services import assignments as asg
 from app.modules.hr.services.attendance import day_view
-from app.modules.hr.services.calendar import CalendarCache, daterange, today_ist
+from app.modules.hr.services.calendar import CalendarCache, daterange, person_name, today_ist
 from app.modules.main.models.user import User
 from app.modules.organization.models.branch import Branch
 
@@ -58,23 +60,23 @@ def _company(db: Session, branch: Branch):
     return db.get(Company, branch.company_id) if getattr(branch, "company_id", None) else db.query(Company).first()
 
 
-def plant_employees(db: Session, branch_id: int, start: date, end: date) -> list[tuple[User, HrEmployeeProfile | None]]:
+def plant_employees(db: Session, branch_id: int, start: date, end: date) -> list[tuple[User | None, HrEmployeeProfile]]:
+    """(account or None, HR record) of everyone on the plant's rolls in start..end."""
     slices = asg.as_of(db, end)
-    # Only accounts with an HR record are employees (owner, 2026-12-05).
-    rows = db.query(User, HrEmployeeProfile).join(HrEmployeeProfile, HrEmployeeProfile.user_id == User.id).all()
+    # Every HR record is an employee, with or without an account; a Microsoft account with no record is not.
+    rows = db.query(HrEmployeeProfile, User).outerjoin(User, HrEmployeeProfile.user_id == User.id).all()
     out = []
-    for u, p in rows:
-        if p is not None and p.employment_status == "exited" and p.date_of_exit and p.date_of_exit < start:
+    for p, u in rows:
+        if p.employment_status == "exited" and p.date_of_exit and p.date_of_exit < start:
             continue
-        if p is None and not u.is_active:
+        joined = u.date_of_joining if u is not None else p.date_of_joining
+        if joined and joined > end:
             continue
-        if u.date_of_joining and u.date_of_joining > end:
-            continue
-        s = slices.get(u.id)
-        plant = s.branch_id if s is not None else ((p.branch_id if p and p.branch_id else None) or u.branch_id)
+        s = slices.get(u.id) if u is not None else None
+        plant = s.branch_id if s is not None else (p.branch_id or (u.branch_id if u is not None else None))
         if plant == branch_id:
             out.append((u, p))
-    out.sort(key=lambda up: ((up[1].employee_code if up[1] and up[1].employee_code else "~"), up[0].name or ""))
+    out.sort(key=lambda up: ((up[1].employee_code or "~"), person_name(up[1], up[0])))
     return out
 
 
@@ -102,12 +104,13 @@ def form12(db: Session, branch_id: int, as_of: date, show_personal: bool = True)
     for i, (u, p) in enumerate(emps, start=1):
         ctx = cache.context(u, p, load_profile=False)
         shift = cache.shift_on(ctx, as_of)
-        personal = p is not None and show_personal
+        personal = show_personal
         rows.append([
-            str(i), u.name or u.email, (p.employee_code if p else None) or "", (p.father_name or "") if personal else "",
+            str(i), (person_name(p, u) if u is None else (u.name or u.email)), p.employee_code or "", (p.father_name or "") if personal else "",
             _fmt(p.date_of_birth) if personal else "", _age(p.date_of_birth if personal else None, as_of),
             ((p.gender or "").title() if personal else ""), (p.permanent_address or p.current_address or "") if personal else "",
-            _fmt(u.date_of_joining), (desig.get(p.designation_id) if p and p.designation_id else None) or (u.designation or ""),
+            _fmt(u.date_of_joining if u is not None else p.date_of_joining),
+            (desig.get(p.designation_id) if p.designation_id else None) or ((u.designation if u is not None else None) or ""),
             shift.code if shift else "", "",  # number of relay — single-relay plant
         ])
     return {
@@ -134,13 +137,13 @@ def muster_data(db: Session, branch_id: int, year: int, month: int) -> tuple[Bra
     branch = _branch(db, branch_id)
     start, end = date(year, month, 1), date(year, month, monthrange(year, month)[1])
     emps = plant_employees(db, branch_id, start, end)
-    ids = [u.id for u, _ in emps]
-    att = {(r.user_id, r.attendance_date): r for r in db.query(HrAttendance).filter(
-        HrAttendance.user_id.in_(ids or [-1]), HrAttendance.attendance_date >= start, HrAttendance.attendance_date <= end).all()}
+    ids = [p.id for _u, p in emps]
+    att = {(r.profile_id, r.attendance_date): r for r in db.query(HrAttendance).filter(
+        HrAttendance.profile_id.in_(ids or [-1]), HrAttendance.attendance_date >= start, HrAttendance.attendance_date <= end).all()}
     ot: dict[int, int] = {}
-    for o in db.query(HrOvertime).filter(HrOvertime.user_id.in_(ids or [-1]), HrOvertime.status == "approved",
+    for o in db.query(HrOvertime).filter(HrOvertime.profile_id.in_(ids or [-1]), HrOvertime.status == "approved",
                                          HrOvertime.work_date >= start, HrOvertime.work_date <= end).all():
-        ot[o.user_id] = ot.get(o.user_id, 0) + (o.approved_minutes or 0)
+        ot[o.profile_id] = ot.get(o.profile_id, 0) + (o.approved_minutes or 0)
     cache = CalendarCache(db)
     cache.prefetch_roster(ids, start, end)
     today = today_ist()
@@ -149,7 +152,7 @@ def muster_data(db: Session, branch_id: int, year: int, month: int) -> tuple[Bra
         ctx = cache.context(u, p, load_profile=False)
         codes, totals = [], {"P": 0.0, "A": 0, "L": 0, "H": 0, "WO": 0}
         for d in daterange(start, end):
-            v = day_view(cache, ctx, d, att.get((u.id, d)), today)
+            v = day_view(cache, ctx, d, att.get((p.id, d)), today)
             c = CODES.get(v.status or "", "") if v.status else ""
             codes.append(c)
             if c in ("P", "OD", "WFH"):
@@ -158,9 +161,9 @@ def muster_data(db: Session, branch_id: int, year: int, month: int) -> tuple[Bra
                 totals["P"] += 0.5
             elif c in totals:
                 totals[c] += 1
-        out.append({"user_id": u.id, "name": u.name or u.email, "code": (p.employee_code if p else None) or "",
-                    "codes": codes, "present": totals["P"], "absent": totals["A"], "leave": totals["L"],
-                    "holidays": totals["H"] + totals["WO"], "ot_hours": round(ot.get(u.id, 0) / 60, 2)})
+        out.append({"profile_id": p.id, "user_id": ctx.user_id, "has_login": u is not None, "name": ctx.name,
+                    "code": p.employee_code or "", "codes": codes, "present": totals["P"], "absent": totals["A"],
+                    "leave": totals["L"], "holidays": totals["H"] + totals["WO"], "ot_hours": round(ot.get(p.id, 0) / 60, 2)})
     return branch, list(range(1, end.day + 1)), out
 
 
@@ -199,29 +202,30 @@ def leave_data(db: Session, branch_id: int, year: int) -> tuple[Branch, list[HrL
     branch = _branch(db, branch_id)
     start, end = date(year, 1, 1), date(year, 12, 31)
     emps = plant_employees(db, branch_id, start, end)
-    ids = [u.id for u, _ in emps]
+    ids = [p.id for _u, p in emps]
     types = db.query(HrLeaveType).order_by(HrLeaveType.code).all()
-    bal = {(b.user_id, b.leave_type_id): b for b in db.query(HrLeaveBalance).filter(
-        HrLeaveBalance.user_id.in_(ids or [-1]), HrLeaveBalance.year == year).all()}
+    bal = {(b.profile_id, b.leave_type_id): b for b in db.query(HrLeaveBalance).filter(
+        HrLeaveBalance.profile_id.in_(ids or [-1]), HrLeaveBalance.year == year).all()}
     worked: dict[int, float] = {}
-    for r in db.query(HrAttendance).filter(HrAttendance.user_id.in_(ids or [-1]), HrAttendance.attendance_date >= start,
+    for r in db.query(HrAttendance).filter(HrAttendance.profile_id.in_(ids or [-1]), HrAttendance.attendance_date >= start,
                                            HrAttendance.attendance_date <= end).all():
         if r.status in ("present", "on_duty", "work_from_home"):
-            worked[r.user_id] = worked.get(r.user_id, 0) + 1
+            worked[r.profile_id] = worked.get(r.profile_id, 0) + 1
         elif r.status == "half_day":
-            worked[r.user_id] = worked.get(r.user_id, 0) + 0.5
+            worked[r.profile_id] = worked.get(r.profile_id, 0) + 0.5
     out = []
     for u, p in emps:
         per = {}
         for t in types:
-            b = bal.get((u.id, t.id))
+            b = bal.get((p.id, t.id))
             if b is None:
                 continue
             credit = Decimal(b.opening or 0) + Decimal(b.allotted or 0) + Decimal(b.adjusted or 0)
             per[t.code] = {"opening": float(b.opening or 0), "earned": float((b.allotted or 0) + (b.adjusted or 0)),
                            "availed": float(b.used or 0), "balance": float(credit - Decimal(b.used or 0))}
-        out.append({"user_id": u.id, "name": u.name or u.email, "code": (p.employee_code if p else None) or "",
-                    "days_worked": worked.get(u.id, 0), "leave": per})
+        out.append({"profile_id": p.id, "user_id": u.id if u is not None else None, "has_login": u is not None,
+                    "name": person_name(p, u), "code": p.employee_code or "",
+                    "days_worked": worked.get(p.id, 0), "leave": per})
     return branch, types, out
 
 

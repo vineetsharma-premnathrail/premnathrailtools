@@ -20,6 +20,7 @@ import DateField from '@/components/erp/DateField'
 import SearchableSelect from '@/components/erp/SearchableSelect'
 import { extractErrorMessages } from '@/lib/validation'
 import { personLabel } from '@/components/hr/masters/masterUi'
+import NoLoginTag, { hrEntersFor } from '@/components/hr/attendance/NoLoginTag'
 
 const STATUS_LABELS: Record<string, string> = { pending: 'Pending', approved: 'Approved', rejected: 'Rejected', cancelled: 'Cancelled' }
 const STATUS_HEX: Record<string, string> = { pending: '#F59E0B', approved: '#16A34A', rejected: '#DC2626', cancelled: '#64748B' }
@@ -108,7 +109,7 @@ export default function HrLeavePage() {
   const [allotResult, setAllotResult] = useState<HrLeaveAllotSummary | null>(null)
   const [busy, setBusy] = useState(false)
   const [modalErrors, setModalErrors] = useState<string[]>([])
-  const [adjust, setAdjust] = useState<{ user_id: string; leave_type_id: string; year: number; delta: string; reason: string; label?: string } | null>(null)
+  const [adjust, setAdjust] = useState<{ profile_id: string; leave_type_id: string; year: number; delta: string; reason: string; label?: string } | null>(null)
 
   useEffect(() => {
     if (!isAuthorized || vis.preview) return
@@ -156,10 +157,17 @@ export default function HrLeavePage() {
   }, [isAuthorized, vis.preview, tab, loadBalances])
 
   const activeTypes = useMemo(() => types.filter((t) => t.is_active), [types])
-  const employeeOptions = useMemo(
-    () => (lookups?.employees || []).map((e) => ({ value: String(e.user_id), label: `${personLabel(e.user_name, e.employee_code)} — ${e.user_email}` })),
+  // Every employee record, with or without a login — the key is the HR record (profile_id). Records with no login first.
+  const recordOptions = useMemo(
+    () => [...(lookups?.employees || [])]
+      .sort((a, b) => Number(!hrEntersFor(a)) - Number(!hrEntersFor(b))
+        || (a.employee_code || '').localeCompare(b.employee_code || '', undefined, { numeric: true })
+        || a.user_name.localeCompare(b.user_name))
+      .map((e) => ({ value: String(e.profile_id), label: `${personLabel(e.user_name, e.employee_code)} — ${e.has_login === false ? 'No login' : e.login_active === false ? 'Login deactivated' : (e.user_email || 'has login')}` })),
     [lookups],
   )
+  const pickedRecord = applyFor ? (lookups?.employees || []).find((e) => String(e.profile_id) === applyFor) : undefined
+  const pickedNoLogin = hrEntersFor(pickedRecord)
 
   const decide = async (value: string) => {
     if (!decision) return
@@ -208,7 +216,7 @@ export default function HrLeavePage() {
   const saveAdjust = async () => {
     if (!adjust) return
     const problems: string[] = []
-    if (!adjust.user_id) problems.push('Pick the employee.')
+    if (!adjust.profile_id) problems.push('Pick the employee.')
     if (!adjust.leave_type_id) problems.push('Pick the leave type.')
     const delta = Number(adjust.delta)
     if (!adjust.delta || Number.isNaN(delta) || delta === 0) problems.push('Enter the days to add (e.g. 2) or deduct (e.g. -1.5).')
@@ -218,7 +226,7 @@ export default function HrLeavePage() {
     setBusy(true); setModalErrors([])
     try {
       const res: HrLeaveBalance = await hrApi.adjustLeaveBalance({
-        user_id: Number(adjust.user_id), leave_type_id: Number(adjust.leave_type_id), year: adjust.year, delta, reason: adjust.reason.trim(),
+        profile_id: Number(adjust.profile_id), leave_type_id: Number(adjust.leave_type_id), year: adjust.year, delta, reason: adjust.reason.trim(),
       })
       setAdjust(null)
       setNotice(`${res.user_name}'s ${res.leave_type_name} for ${res.year} is now ${num(res.available)} days.`)
@@ -247,11 +255,11 @@ export default function HrLeavePage() {
         {!vis.preview && <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
           {tab === 'requests' ? (can('hr', 'leave', 'create') &&
             <button type="button" data-tour="hr-leave-apply-behalf-btn" onClick={() => { setShowApply(true); setNotice('') }} style={primaryBtnStyle}>
-              + Apply on behalf
+              + Leave for employee
             </button>
           ) : canBalance && (
             <>
-              {canAdjust && <button type="button" data-tour="hr-leave-adjust-btn" style={secondaryBtnStyle} onClick={() => { setModalErrors([]); setAdjust({ user_id: '', leave_type_id: activeTypes[0] ? String(activeTypes[0].id) : '', year, delta: '', reason: '' }) }}>Adjust balance</button>}
+              {canAdjust && <button type="button" data-tour="hr-leave-adjust-btn" style={secondaryBtnStyle} onClick={() => { setModalErrors([]); setAdjust({ profile_id: '', leave_type_id: activeTypes[0] ? String(activeTypes[0].id) : '', year, delta: '', reason: '' }) }}>Adjust balance</button>}
               {canAllot && <button type="button" data-tour="hr-leave-allot-btn" onClick={() => { setModalErrors([]); setAllotResult(null); setAllotYear(year); setAllotTypes([]); setAllotOpen(true) }} style={primaryBtnStyle}>
                 Allot year
               </button>}
@@ -275,25 +283,34 @@ export default function HrLeavePage() {
 
       {tab === 'requests' && (
         <>
-          {showApply && (applyFor ? (
+          {showApply && (pickedRecord ? (
             <LeaveApplyForm
               key={applyFor}
               types={activeTypes}
-              userId={Number(applyFor)}
-              title="Apply leave on behalf"
-              subtitle="It still goes to the employee's reporting manager for approval."
-              employeePicker={<><label style={sheetLabel}>Employee <Req /></label><SearchableSelect value={applyFor} onChange={setApplyFor} options={employeeOptions} placeholder="Search employee…" /></>}
+              profileId={pickedRecord.profile_id}
+              userId={pickedRecord.user_id ?? undefined}
+              noLogin={pickedNoLogin}
+              title="Leave for employee"
+              subtitle={pickedNoLogin
+                ? 'No usable portal login: saved as approved at once, the days come off their balance and their supervisor is told.'
+                : "Has a portal login: it still goes to the employee's reporting manager for approval."}
+              employeePicker={<><label style={sheetLabel}>Employee <Req /></label><SearchableSelect value={applyFor} onChange={setApplyFor} options={recordOptions} placeholder="Search employee…" /></>}
               onCancel={() => { setShowApply(false); setApplyFor('') }}
-              onSubmitted={(no) => { setShowApply(false); setApplyFor(''); setNotice(`${no} was submitted and sent to the employee's approver.`); loadRequests() }}
+              onSubmitted={(no) => {
+                setShowApply(false); setApplyFor('')
+                setNotice(pickedNoLogin ? `${no} was saved as approved for the employee.` : `${no} was submitted and sent to the employee's approver.`)
+                if (pickedNoLogin) setStatus('')
+                loadRequests()
+              }}
             />
           ) : (
-            <FormSheet width={580} icon="user" title="Apply leave on behalf" subtitle="Pick the employee to apply leave for. It still goes to their reporting manager for approval."
+            <FormSheet width={580} icon="user" title="Leave for employee" subtitle="Pick the employee. With no portal login the leave is saved as approved at once; otherwise it goes to their reporting manager."
               onClose={() => setShowApply(false)} busy={false}
               footer={<button type="button" style={sheetBtn('secondary', SHEET.INK)} onClick={() => setShowApply(false)}>Cancel</button>}>
               <div style={{ padding: '20px 24px' }}>
                 <SheetSection icon="user" title="Employee">
                   <label style={sheetLabel}>Employee <Req /></label>
-                  <SearchableSelect value={applyFor} onChange={setApplyFor} options={employeeOptions} placeholder="Search employee…" />
+                  <SearchableSelect value={applyFor} onChange={setApplyFor} options={recordOptions} placeholder="Search employee…" />
                   <p style={sheetHint}>The leave form opens as soon as you pick someone.</p>
                 </SheetSection>
               </div>
@@ -335,8 +352,9 @@ export default function HrLeavePage() {
                       <div style={{ fontSize: 11.5, fontWeight: 400, color: TEXT.muted }}>{r.created_at ? dmy(r.created_at.slice(0, 10)) : ''}</div>
                     </td>
                     <td style={td}>
-                      <div style={{ fontWeight: 600 }}>{r.user_name}</div>
+                      <div style={{ fontWeight: 600 }}>{r.employee_name || r.user_name}<NoLoginTag who={r} /></div>
                       <div style={{ fontSize: 11.5, color: TEXT.muted }}>{[r.employee_code, r.department_name].filter(Boolean).join(' · ')}</div>
+                      {r.entered_by_name && <div style={{ fontSize: 11.5, color: TEXT.muted }}>Entered by {r.entered_by_name} for the employee</div>}
                     </td>
                     <VisTd vis={vis} table="requests" k="leave" style={td}>
                       {r.leave_type_name}
@@ -398,7 +416,7 @@ export default function HrLeavePage() {
                 ) : balances.map((b) => (
                   <tr key={b.id}>
                     <td style={td}>
-                      <div style={{ fontWeight: 600 }}>{b.user_name}</div>
+                      <div style={{ fontWeight: 600 }}>{b.user_name}<NoLoginTag who={b} /></div>
                       <div style={{ fontSize: 11.5, color: TEXT.muted }}>{[b.employee_code, b.department_name].filter(Boolean).join(' · ')}</div>
                     </td>
                     <td style={td}>{b.leave_type_name} <span style={{ fontSize: 11, color: TEXT.muted }}>{b.leave_type_code}</span></td>
@@ -409,7 +427,7 @@ export default function HrLeavePage() {
                     <VisTd vis={vis} table="balances" k="pending" style={{ ...td, textAlign: 'right', color: Number(b.pending) > 0 ? '#B45309' : TEXT.muted }}>{num(b.pending)}</VisTd>
                     <td style={{ ...td, fontWeight: 800, color: TEXT.heading, textAlign: 'right' }}>{b.is_paid === false ? '—' : num(b.available)}</td>
                     <td style={td}>
-                      {canAdjust && <button type="button" data-tour="hr-leave-bal-adjust-link" style={linkBtn('#E85A1F')} onClick={() => { setModalErrors([]); setAdjust({ user_id: String(b.user_id), leave_type_id: String(b.leave_type_id), year: b.year, delta: '', reason: '', label: `${personLabel(b.user_name, b.employee_code)} · ${b.leave_type_name} · ${b.year} (available ${num(b.available)})` }) }}>Adjust</button>}
+                      {canAdjust && <button type="button" data-tour="hr-leave-bal-adjust-link" style={linkBtn('#E85A1F')} onClick={() => { setModalErrors([]); setAdjust({ profile_id: String(b.profile_id), leave_type_id: String(b.leave_type_id), year: b.year, delta: '', reason: '', label: `${personLabel(b.user_name, b.employee_code)} · ${b.leave_type_name} · ${b.year} (available ${num(b.available)})` }) }}>Adjust</button>}
                     </td>
                   </tr>
                 ))}
@@ -433,7 +451,7 @@ export default function HrLeavePage() {
 
       {allotOpen && (
         <FormSheet width={640} tour="hr-leave-allot-sheet" icon="calendar" title="Allot annual leave"
-          subtitle="Sets each active employee's allotted days to the type's annual quota and brings forward carry-forward balances."
+          subtitle="Sets each employee record's allotted days to the type's annual quota and brings forward carry-forward balances."
           onClose={() => setAllotOpen(false)} busy={busy}
           footer={allotResult ? (
             <button type="button" style={sheetBtn('primary', SHEET.BLUE)} onClick={() => setAllotOpen(false)}><SheetIcon name="check" size={16} />Done</button>
@@ -514,7 +532,7 @@ export default function HrLeavePage() {
               <SheetSection icon="user" title="Balance">
                 <div data-tour="hr-leave-adjust-employee" style={{ marginBottom: 12 }}>
                   <label style={sheetLabel}>Employee <Req /></label>
-                  <SearchableSelect value={adjust.user_id} onChange={(v) => setAdjust({ ...adjust, user_id: v })} options={employeeOptions} placeholder="Search employee…" />
+                  <SearchableSelect value={adjust.profile_id} onChange={(v) => setAdjust({ ...adjust, profile_id: v })} options={recordOptions} placeholder="Search employee…" />
                 </div>
                 <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
                   <div style={{ flex: '1 1 200px', minWidth: 0 }}>

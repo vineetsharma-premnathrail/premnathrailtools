@@ -163,8 +163,8 @@ export default function HrEmployeeDetailPage() {
           {tab === 'assignment' && tabAllowed('assignment') && <EmployeeAssignmentTab userId={id} />}
           {tab === 'documents' && tabAllowed('documents') && <EmployeeDocumentsTab userId={id} />}
           {tab === 'lifecycle' && tabAllowed('lifecycle') && <EmployeeLifecycleTab userId={id} userRef={params.id} />}
-          {tab === 'leave' && tabAllowed('leave') && <EmployeeLeaveTab userId={id} />}
-          {tab === 'attendance' && tabAllowed('attendance') && <EmployeeAttendanceTab userId={id} />}
+          {tab === 'leave' && tabAllowed('leave') && <EmployeeLeaveTab userId={id} profileId={emp.profile_id} />}
+          {tab === 'attendance' && tabAllowed('attendance') && <EmployeeAttendanceTab userId={id} profileId={emp.profile_id} />}
           {tab === 'assets' && tabAllowed('assets') && <EmployeeAssetsTab userId={id} />}
         </>
       )}

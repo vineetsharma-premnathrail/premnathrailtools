@@ -243,7 +243,7 @@ def evaluate_range(cache: CalendarCache, ctx: EmployeeContext, start: date, end:
     regular: dict[date, int] = {}
     out: list[DayEval] = []
     for d in daterange(week_start, end):
-        row = rows.get((ctx.user.id, d))
+        row = rows.get((ctx.pid, d))
         view = day_view(cache, ctx, d, row, today)
         # Worked shift on the attendance row → roster (PT01) → profile default.
         shift = (cache.shift(row.shift_id) if row is not None else None) or cache.shift_on(ctx, d)
@@ -266,8 +266,9 @@ def evaluate_range(cache: CalendarCache, ctx: EmployeeContext, start: date, end:
     return out
 
 
-def evaluation_rows(db: Session, user_ids: list[int], start: date, end: date) -> dict[tuple[int, date], HrAttendance]:
-    return rows_for(db, user_ids, start - timedelta(days=start.weekday()), end)
+def evaluation_rows(db: Session, profile_ids: list[int], start: date, end: date) -> dict[tuple[int, date], HrAttendance]:
+    """Attendance rows of HR records (ids) from the Monday of start's week to end, keyed (profile_id, date)."""
+    return rows_for(db, profile_ids, start - timedelta(days=start.weekday()), end)
 
 
 def attach_overtime(days: list[DayEval], requests: dict[date, object]) -> None:
@@ -319,18 +320,20 @@ def man_minutes(db: Session, start: date, end: date, branch_id: int | None = Non
         HrAttendance.attendance_date >= start, HrAttendance.attendance_date <= end,
         HrAttendance.status.in_(WORKED_STATUSES),
     ).all()
-    from app.modules.main.models.user import User
+    from app.modules.hr.models.employee_profile import HrEmployeeProfile
 
-    users = {u.id: u for u in db.query(User).filter(User.id.in_({r.user_id for r in rows} or {-1})).all()}
+    # The person is the HR record (people with no portal login count too).
+    profiles = {p.id: p for p in db.query(HrEmployeeProfile).filter(
+        HrEmployeeProfile.id.in_({r.profile_id for r in rows if r.profile_id} or {-1})).all()}
     contexts: dict[int, EmployeeContext] = {}
     total = 0
     for row in rows:
-        user = users.get(row.user_id)
-        if user is None:
+        profile = profiles.get(row.profile_id)
+        if profile is None:
             continue
-        if user.id not in contexts:
-            contexts[user.id] = cache.context(user)
-        ctx = contexts[user.id]
+        if profile.id not in contexts:
+            contexts[profile.id] = cache.context(None, profile)
+        ctx = contexts[profile.id]
         if branch_id and ctx.branch_id != branch_id:
             continue
         shift = cache.shift(row.shift_id) or cache.shift_on(ctx, row.attendance_date)
@@ -341,6 +344,21 @@ def man_minutes(db: Session, start: date, end: date, branch_id: int | None = Non
                 worked //= 2
         total += worked
     return total
+
+
+def supervisor_account_id(db: Session, profile) -> int | None:
+    """Portal account that supervises an HR record: the record's reporting manager account, else the
+    account of the supervisor record it names (`reporting_profile_id`); None when there is none."""
+    if profile is None:
+        return None
+    if profile.reporting_manager_id:
+        return profile.reporting_manager_id
+    if profile.reporting_profile_id:
+        from app.modules.hr.models.employee_profile import HrEmployeeProfile
+
+        sup = db.get(HrEmployeeProfile, profile.reporting_profile_id)
+        return sup.user_id if sup is not None else None
+    return None
 
 
 def fmt_hours(minutes: int | None) -> str:

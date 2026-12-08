@@ -11,10 +11,18 @@ import { extractErrorMessages } from '@/lib/validation'
 import HrNav from '@/components/hr/HrNav'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
 import { MonthPicker } from '@/components/hr/attendance/AttendanceCalendar'
-import { primaryBtnStyle, secondaryBtnStyle, chipBtnStyle, RowCount, pillStyle } from '@/components/shared/ui'
+import { primaryBtnStyle, secondaryBtnStyle, smallSecondaryBtnStyle, chipBtnStyle, RowCount, pillStyle } from '@/components/shared/ui'
 import TimeDaysTable from '@/components/hr/time/TimeDaysTable'
 import { personLabel } from '@/components/hr/masters/masterUi'
-import { OvertimeRequest, TimeEmployeeMonth, TimeMonthItem, TimeRulesInfo, downloadBlob, hhmm } from '@/components/hr/safety/types'
+import { OvertimeRequest as OvertimeRequestBase, TimeEmployeeMonth as TimeEmployeeMonthBase, TimeMonthItem as TimeMonthItemBase, TimeRulesInfo, downloadBlob, hhmm } from '@/components/hr/safety/types'
+import NoLoginTag from '@/components/hr/attendance/NoLoginTag'
+import EnterOvertimeSheet from '@/components/hr/attendance/EnterOvertimeSheet'
+import { HrAttendanceEmployee } from '@/types'
+
+// The person is the HR record (profile_id); people with no portal login have user_id null.
+type TimeMonthItem = Omit<TimeMonthItemBase, 'user_id' | 'user_email'> & { profile_id: number; user_id: number | null; has_login?: boolean; login_active?: boolean; user_email: string | null }
+type TimeEmployeeMonth = Omit<TimeEmployeeMonthBase, 'employee'> & { employee: TimeEmployeeMonthBase['employee'] & { profile_id?: number; has_login?: boolean; login_active?: boolean } }
+type OvertimeRequest = Omit<OvertimeRequestBase, 'user_id'> & { profile_id?: number; user_id: number | null; has_login?: boolean; employee_name?: string | null; entered_by_name?: string | null }
 
 const OT_STATUS_LABELS: Record<string, string> = { pending: 'Pending', approved: 'Approved', rejected: 'Rejected', cancelled: 'Cancelled' }
 const OT_STATUS_HEX: Record<string, string> = { pending: '#F59E0B', approved: '#16A34A', rejected: '#DC2626', cancelled: '#78716C' }
@@ -52,10 +60,16 @@ export default function TimeEvaluationPage() {
   const [error, setError] = useState<string[]>([])
   const [notice, setNotice] = useState('')
   const [confirmGen, setConfirmGen] = useState(false)
+  const [employees, setEmployees] = useState<HrAttendanceEmployee[]>([])
+  const [enterOt, setEnterOt] = useState(false)
+  // People with no usable portal login: raising overtime leaves them out; HR enters theirs (a row prefills the sheet).
+  type NoLoginDay = { profile_id: number; employee_name: string | null; employee_code: string | null; work_date: string; ot_minutes: number }
+  const [noLoginDays, setNoLoginDays] = useState<NoLoginDay[]>([])
+  const [enterInitial, setEnterInitial] = useState<{ profileId: number; workDate: string; minutes: number } | undefined>(undefined)
 
   useEffect(() => {
     if (!isAuthorized) return
-    hrApi.getAttendanceLookups().then((d: { branches: { id: number; name: string }[] }) => setBranches(d.branches || [])).catch(() => setBranches([]))
+    hrApi.getAttendanceLookups().then((d: { branches: { id: number; name: string }[]; employees?: HrAttendanceEmployee[] }) => { setBranches(d.branches || []); setEmployees(d.employees || []) }).catch(() => { setBranches([]); setEmployees([]) })
   }, [isAuthorized])
 
   const params = useCallback(() => {
@@ -85,7 +99,7 @@ export default function TimeEvaluationPage() {
 
   const openDetail = async (it: TimeMonthItem) => {
     setError([])
-    try { setDetail(await hrTimeApi.employee(it.user_id, { year: ym.y, month: ym.m })) } catch (err) { setError(extractErrorMessages(err, 'Could not load the employee’s days.')) }
+    try { setDetail(await hrTimeApi.record(it.profile_id, { year: ym.y, month: ym.m })) } catch (err) { setError(extractErrorMessages(err, 'Could not load the employee’s days.')) }
   }
 
   const exportCsv = async () => {
@@ -97,7 +111,9 @@ export default function TimeEvaluationPage() {
     setError([])
     try {
       const r = await hrTimeApi.generateOvertime({ year: ym.y, month: ym.m, ...(branchId ? { branch_id: Number(branchId) } : {}) })
-      setNotice(`${r.raised} overtime request(s) sent to reporting managers${r.skipped_existing ? `; ${r.skipped_existing} day(s) already had a request` : ''}.`)
+      const nl: NoLoginDay[] = r.no_login || []
+      setNoLoginDays(nl)
+      setNotice(`${r.raised} overtime request(s) sent to reporting managers${r.skipped_existing ? `; ${r.skipped_existing} day(s) already had a request` : ''}.${nl.length ? ` ${nl.length} day(s) of overtime belong to people with no portal login — enter them with Enter overtime for employee.` : ''}`)
       if (r.errors?.length) setError(r.errors)
       load()
     } catch (err) { setError(extractErrorMessages(err, 'Overtime requests could not be raised.')) }
@@ -152,21 +168,36 @@ export default function TimeEvaluationPage() {
           </>
         )}
         {tab === 'overtime' && (
-          <Select style={{ ...inputStyle, flex: '0 1 170px' }} value={otStatus} onChange={(e) => setOtStatus(e.target.value)}>
-            <option value="">All statuses</option>
-            {Object.entries(OT_STATUS_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-          </Select>
+          <>
+            <Select style={{ ...inputStyle, flex: '0 1 170px' }} value={otStatus} onChange={(e) => setOtStatus(e.target.value)}>
+              <option value="">All statuses</option>
+              {Object.entries(OT_STATUS_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </Select>
+            {can('hr', 'attendance', 'edit') && <button type="button" data-tour="hr-enter-overtime-btn" style={primaryBtnStyle} onClick={() => { setEnterInitial(undefined); setEnterOt(true); setNotice('') }}>Enter overtime for employee</button>}
+          </>
         )}
       </div>
 
       {error.length > 0 && <div style={{ padding: '10px 14px', marginBottom: 16, borderRadius: 10, background: 'rgba(220,38,38,0.08)', border: '1px solid rgba(220,38,38,0.2)', color: '#b91c1c', fontSize: 13 }}>{error.join(' ')}</div>}
       {notice && <div style={{ padding: '10px 14px', marginBottom: 16, borderRadius: 10, background: 'rgba(22,163,74,0.08)', border: '1px solid rgba(22,163,74,0.25)', color: '#166534', fontSize: 13 }}>{notice}</div>}
 
+      {tab === 'month' && noLoginDays.length > 0 && (
+        <div style={{ padding: '10px 14px', marginBottom: 16, borderRadius: 10, background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.3)', fontSize: 13, color: TEXT.body }}>
+          <div style={{ fontWeight: 700, color: '#92400E', marginBottom: 6 }}>{noLoginDays.length} day(s) of overtime for people with no portal login — not raised</div>
+          {noLoginDays.map((d) => (
+            <div key={`${d.profile_id}-${d.work_date}`} style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', padding: '3px 0' }}>
+              <span style={{ flex: '1 1 220px' }}>{personLabel(d.employee_name, d.employee_code)} · {dmy(d.work_date)} · {hhmm(d.ot_minutes)} h</span>
+              {can('hr', 'attendance', 'edit') && <button type="button" style={smallSecondaryBtnStyle} onClick={() => { setEnterInitial({ profileId: d.profile_id, workDate: d.work_date, minutes: d.ot_minutes }); setEnterOt(true); setNotice('') }}>Enter</button>}
+            </div>
+          ))}
+        </div>
+      )}
+
       {tab === 'month' && detail && (
         <div style={{ marginBottom: 20 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
             <h3 style={{ fontSize: 15, fontWeight: 700, color: TEXT.heading, margin: 0 }}>
-              {personLabel(detail.employee.user_name, detail.employee.employee_code)}{detail.employee.shift_name ? ` · ${detail.employee.shift_name}` : ' · no shift (standard day used)'}
+              {personLabel(detail.employee.user_name, detail.employee.employee_code)}<NoLoginTag who={detail.employee} />{detail.employee.shift_name ? ` · ${detail.employee.shift_name}` : ' · no shift (standard day used)'}
             </h3>
             <button type="button" style={secondaryBtnStyle} onClick={() => setDetail(null)}>Close</button>
           </div>
@@ -182,8 +213,8 @@ export default function TimeEvaluationPage() {
               {loading ? <tr><td colSpan={14} style={{ ...td, textAlign: 'center', color: TEXT.muted }}>Loading…</td></tr>
                 : items.length === 0 ? <tr><td colSpan={14} style={{ ...td, textAlign: 'center', color: TEXT.muted }}>No employees match.</td></tr>
                   : items.map((it) => (
-                    <tr key={it.user_id} onClick={() => openDetail(it)} style={{ cursor: 'pointer' }}>
-                      <td style={td}><div style={{ fontWeight: 600, color: TEXT.heading }}>{it.user_name}</div><div style={{ fontSize: 11.5, color: TEXT.muted }}>{[it.employee_code, it.department_name].filter(Boolean).join(' · ')}</div></td>
+                    <tr key={it.profile_id} onClick={() => openDetail(it)} style={{ cursor: 'pointer' }}>
+                      <td style={td}><div style={{ fontWeight: 600, color: TEXT.heading }}>{it.user_name}<NoLoginTag who={it} /></div><div style={{ fontSize: 11.5, color: TEXT.muted }}>{[it.employee_code, it.department_name].filter(Boolean).join(' · ')}</div></td>
                       <td style={td}>{it.branch_name || '—'}</td>
                       <td style={td}>{it.present_equivalent ?? '—'}</td>
                       <td style={td}>{it.absent ?? 0}{it.missing_check_out_days ? <div style={{ fontSize: 11, color: '#b91c1c' }}>{it.missing_check_out_days} no check-out</div> : null}</td>
@@ -212,7 +243,10 @@ export default function TimeEvaluationPage() {
                   : ots.map((o) => (
                     <tr key={o.id}>
                       <td style={{ ...td, fontWeight: 600, color: TEXT.heading }}>{o.request_no}<div style={{ fontSize: 11, color: TEXT.muted, fontWeight: 400 }}>{o.source === 'evaluation' ? 'Raised by HR' : 'Claimed by employee'}</div></td>
-                      <td style={td}>{personLabel(o.user_name, o.employee_code)}</td>
+                      <td style={td}>
+                        {personLabel(o.employee_name || o.user_name, o.employee_code)}<NoLoginTag who={o} />
+                        {o.entered_by_name && <div style={{ fontSize: 11, color: TEXT.muted }}>Entered by {o.entered_by_name} for the employee</div>}
+                      </td>
                       <td style={td}>{dmy(o.work_date)}</td>
                       <td style={td}>{hhmm(o.claimed_minutes)}</td>
                       <td style={td}>{o.approved_minutes != null && o.status === 'approved' ? hhmm(o.approved_minutes) : '—'}</td>
@@ -227,10 +261,23 @@ export default function TimeEvaluationPage() {
         </div>
       )}
 
+      {enterOt && (
+        <EnterOvertimeSheet
+          employees={employees}
+          initial={enterInitial}
+          onClose={() => setEnterOt(false)}
+          onSaved={(msg, pid) => {
+            setEnterOt(false); setNotice(msg); setTab('overtime'); setOtStatus('')
+            if (enterInitial) setNoLoginDays((l) => l.filter((x) => !(x.profile_id === pid && x.work_date === enterInitial.workDate)))
+            load()
+          }}
+        />
+      )}
+
       <ConfirmDialog
         open={confirmGen}
         title="Raise overtime for approval?"
-        message="Every day this month with computed overtime and no request yet is sent to the employee's reporting manager for approval. Days already requested or rejected are skipped."
+        message="Every day this month with computed overtime and no request yet is sent to the reporting manager of employees who have a portal login, for approval. People with no portal login are not raised here: they are listed afterwards so you can enter their overtime yourself. Days already requested or rejected are skipped."
         confirmLabel="Raise requests"
         cancelLabel="Back"
         danger={false}

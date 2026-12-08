@@ -2,7 +2,7 @@
 
 The Employee ID is HR's own number and is not used to match punches. Every
 machine numbers its users itself, so a punch is linked through
-(machine serial, User ID on that machine) -> employee record -> portal account.
+(machine serial, User ID on that machine) -> employee record (with or without a portal login).
 
 - set on the employee form (section 1, next to Employee ID): one box per machine;
 - or from HR › Attendance › Biometric punches, where every User ID the machines
@@ -37,12 +37,11 @@ def device_label(d: HrBiometricDevice) -> str:
 
 
 def code_map(db: Session) -> dict[tuple[str, str], int]:
-    """(machine serial, User ID upper-case) -> portal user id, for records that have a login."""
-    rows = (db.query(HrBiometricDevice.serial_no, HrBiometricCode.code, HrEmployeeProfile.user_id)
-            .join(HrBiometricCode, HrBiometricCode.device_id == HrBiometricDevice.id)
-            .join(HrEmployeeProfile, HrEmployeeProfile.id == HrBiometricCode.profile_id)
-            .filter(HrEmployeeProfile.user_id.isnot(None)).all())
-    return {(serial, code.upper()): uid for serial, code, uid in rows}
+    """(machine serial, User ID upper-case) -> HR employee record id, for EVERY record -
+    with or without a portal login (owner, 2026-12-08: attendance is kept on the record)."""
+    rows = (db.query(HrBiometricDevice.serial_no, HrBiometricCode.code, HrBiometricCode.profile_id)
+            .join(HrBiometricCode, HrBiometricCode.device_id == HrBiometricDevice.id).all())
+    return {(serial, code.upper()): pid for serial, code, pid in rows}
 
 
 def profile_map(db: Session) -> dict[tuple[str, str], HrEmployeeProfile]:

@@ -54,6 +54,7 @@ from app.middleware.owasp import _client_ip
 from app.core.audit import record_audit
 from app.modules.hr.models.biometric import DEVICE_DIRECTIONS, HrAdmsRequest, HrBiometricDevice
 from app.modules.hr.services import biometric as bio
+from app.modules.hr.services.calendar import login_active
 from app.modules.main.models.user import User
 
 logger = logging.getLogger(__name__)
@@ -344,14 +345,14 @@ def _sort_key(code: str):
 
 
 def _emp(p, with_profile: bool = True, db: Session | None = None) -> dict:
+    """The employee record a machine User ID belongs to (the record is the person; the account may be missing)."""
     name = p.full_name
     if p.user_id and db is not None:
         u = db.get(User, p.user_id)
         name = (u.name if u else None) or name
-    d = {"user_id": p.user_id, "name": name or f"record #{p.id}", "employee_code": p.employee_code}
-    if with_profile:
-        d["profile_id"] = p.id
-    return d
+    acc = db.get(User, p.user_id) if p.user_id and db is not None else None
+    return {"profile_id": p.id, "user_id": p.user_id, "has_login": p.user_id is not None, "login_active": login_active(acc),
+            "name": name or p.employee_code or f"record #{p.id}", "employee_code": p.employee_code}
 
 
 @router.get("/codes")
@@ -475,8 +476,8 @@ def machine_punches(
         items.append({
             **r, "machine_name": machine_names.get(serial_no) or serial_no, "name_on_machine": names.get((serial_no, code)),
             "employee": _emp(p, with_profile=False, db=db) if p else None,
-            # A record without a portal login cannot hold punches yet.
-            "counts": bool(p and p.user_id),
+            # Every linked record counts, with or without a portal login (owner, 2026-12-08).
+            "counts": p is not None,
         })
     return {"date": day, "total": len(items), "not_linked": sum(1 for i in items if i["employee"] is None), "items": items}
 

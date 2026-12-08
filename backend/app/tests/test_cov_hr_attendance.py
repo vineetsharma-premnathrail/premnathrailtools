@@ -249,7 +249,7 @@ def test_check_out_without_check_in_refused(client, db, org):
 
 
 def test_check_in_refused_on_full_day_leave(client, db, org):
-    db.add(HrAttendance(user_id=org["emp"].id, attendance_date=TODAY, status="on_leave", source="leave",
+    db.add(HrAttendance(user_id=org["emp"].id, profile_id=pid(db, org["emp"]), attendance_date=TODAY, status="on_leave", source="leave",
                         remarks="CL leave LV-2026-0001"))
     db.commit()
     r = client.post(f"{A}/me/check-in", json=GPS, headers=hdr(org["emp"]))
@@ -261,6 +261,7 @@ def test_check_in_on_weekly_off_counts_as_worked(client, db):
     plant = make_branch(db, "PX", "Mon, Tue")
     make_punch_location(db, plant.id)
     u = make_user(db, "weekend.worker@premnathrail.com", branch_id=plant.id)
+    make_profile(db, u, branch_id=plant.id)
     r = client.post(f"{A}/me/check-in", json=GPS, headers=hdr(u))
     assert r.status_code == 200, r.text
     assert r.json()["day"]["status"] == "present" and r.json()["day"]["day_kind"] == "weekly_off"
@@ -270,6 +271,7 @@ def test_check_in_on_weekly_off_counts_as_worked(client, db):
 
 def test_hr_mark_rules(client, db, org):
     hr, emp = org["hr"], org["emp"]
+    make_profile(db, hr, branch_id=org["plant"].id)  # the self-mark guard compares the record's account with the HR user
     ok = client.put(f"{A}/entries", json={"user_id": emp.id, "attendance_date": "2026-10-05", "status": "present",
                                          "check_in": "09:30", "check_out": "18:00"}, headers=hdr(hr))
     assert ok.status_code == 200, ok.text
@@ -289,7 +291,7 @@ def test_hr_mark_rules(client, db, org):
 
 
 def test_hr_cannot_overwrite_leave_day(client, db, org):
-    row = HrAttendance(user_id=org["emp"].id, attendance_date=date(2026, 10, 6), status="on_leave", source="leave",
+    row = HrAttendance(user_id=org["emp"].id, profile_id=pid(db, org["emp"]), attendance_date=date(2026, 10, 6), status="on_leave", source="leave",
                        remarks="CL leave LV-2026-0007")
     db.add(row)
     db.commit()
@@ -308,14 +310,20 @@ def test_night_shift_check_out_rolls_to_next_day(db):
 def test_bulk_mark_skips_self_leave_and_existing(client, db, org):
     hr, emp, mgr = org["hr"], org["emp"], org["mgr"]
     other = make_user(db, "bulk.target@premnathrail.com", branch_id=org["plant"].id)
-    db.add(HrAttendance(user_id=other.id, attendance_date=date(2026, 10, 5), status="on_leave", source="leave", remarks="CL"))
+    for u in (hr, mgr, other):
+        make_profile(db, u, branch_id=org["plant"].id)
+    db.add(HrAttendance(user_id=other.id, profile_id=pid(db, other), attendance_date=date(2026, 10, 5), status="on_leave", source="leave", remarks="CL"))
     db.commit()
-    r = client.put(f"{A}/register/bulk", json={"attendance_date": "2026-10-05", "user_ids": [hr.id, emp.id, mgr.id, other.id, 999],
-                                               "status": "present"}, headers=hdr(hr))
+    ids = [pid(db, u) for u in (hr, emp, mgr, other)] + [999999]
+    r = client.put(f"{A}/register/bulk", json={"attendance_date": "2026-10-05", "profile_ids": ids, "status": "present"}, headers=hdr(hr))
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["created"] == 2
-    assert {s["user_id"] for s in body["skipped"]} == {hr.id, other.id, 999}
+    assert {s["profile_id"] for s in body["skipped"]} == {pid(db, hr), pid(db, other), 999999}
+    assert all("employee_name" in s for s in body["skipped"])
+    # Installed apps still send account ids: resolved to the attached record.
+    r = client.put(f"{A}/register/bulk", json={"attendance_date": "2026-10-06", "user_ids": [emp.id], "status": "absent"}, headers=hdr(hr))
+    assert r.status_code == 200 and r.json()["created"] == 1 and r.json()["skipped"] == []
 
 
 def test_register_lists_only_accounts_with_an_hr_record(client, db, org):
@@ -382,7 +390,7 @@ def test_regularisation_validation(client, db, org):
 
 
 def test_regularisation_refused_on_leave_day(client, db, org):
-    db.add(HrAttendance(user_id=org["emp"].id, attendance_date=date(2026, 10, 6), status="on_leave", source="leave", remarks="CL"))
+    db.add(HrAttendance(user_id=org["emp"].id, profile_id=pid(db, org["emp"]), attendance_date=date(2026, 10, 6), status="on_leave", source="leave", remarks="CL"))
     db.commit()
     r = client.post(f"{A}/regularizations", json={"attendance_date": "2026-10-06", "requested_status": "on_duty",
                                                   "reason": "Was at customer"}, headers=hdr(org["emp"]))

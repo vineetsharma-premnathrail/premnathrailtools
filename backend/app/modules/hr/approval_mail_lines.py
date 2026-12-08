@@ -11,10 +11,11 @@ from decimal import Decimal
 
 from sqlalchemy.orm import Session
 
+from app.modules.hr.models.employee_profile import HrEmployeeProfile
 from app.modules.hr.models.leave import HrLeaveRequest, HrLeaveType
 from app.modules.hr.services.approvals import LEAVE_KEY
+from app.modules.hr.services.calendar import person_name, profile_of_user
 from app.modules.hr.services.leave import fmt_date, fmt_days, get_balance
-from app.modules.hr.services.lookup import profiles_by_user
 from app.modules.main.models.user import User
 from app.modules.organization.models.approval import ApprovalRequest
 from app.modules.organization.services.approval_mail import register_email_lines
@@ -37,7 +38,7 @@ def leave_dates_text(lr: HrLeaveRequest) -> str:
 def _balance_after_text(db: Session, lr: HrLeaveRequest, lt: HrLeaveType | None) -> str:
     if lt is not None and not lt.is_paid:
         return "Not deducted (unpaid leave)"
-    bal = get_balance(db, lr.user_id, lr.leave_type_id, lr.from_date.year)
+    bal = get_balance(db, lr.profile_id, lr.leave_type_id, lr.from_date.year) if lr.profile_id else None
     if bal is None:
         return f"No balance allotted for {lr.from_date.year}"
     available = Decimal(bal.available)
@@ -49,11 +50,12 @@ def _leave_lines(db: Session, req: ApprovalRequest, reader: User) -> dict | None
     lr = db.get(HrLeaveRequest, req.entity_id)
     if lr is None:
         return None
-    emp = db.get(User, lr.user_id)
-    profile = profiles_by_user(db, [lr.user_id]).get(lr.user_id)
+    # The employee is the HR record; the account (when there is one) only supplies the display name.
+    profile = db.get(HrEmployeeProfile, lr.profile_id) if lr.profile_id else (profile_of_user(db, lr.user_id) if lr.user_id else None)
+    emp = db.get(User, profile.user_id if profile is not None and profile.user_id else lr.user_id) if (lr.user_id or (profile and profile.user_id)) else None
     code = profile.employee_code if profile and profile.employee_code else None
     lt = db.get(HrLeaveType, lr.leave_type_id)
-    name = (emp.name or emp.email) if emp else f"User #{lr.user_id}"
+    name = person_name(profile, emp) if (profile is not None or emp is not None) else "Employee"
     rows = [
         ["Employee", f"{name} ({code})" if code else name],
         ["Leave type", lt.name if lt else ""],

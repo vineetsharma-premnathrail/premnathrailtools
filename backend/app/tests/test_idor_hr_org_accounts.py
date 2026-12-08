@@ -15,7 +15,7 @@ from app.modules.hr.models.travel import HrTravelRequest
 from app.modules.organization.models.approval import ApprovalRequest
 from app.modules.organization.models.branch import Branch
 from app.modules.organization.models.branch_address import BranchAddress
-from app.tests.test_cov_hr_support import HR, hdr, make_leave_type, make_user
+from app.tests.test_cov_hr_support import HR, hdr, make_leave_type, make_profile, make_user, pid
 
 API = "/api/v1"
 
@@ -71,25 +71,27 @@ def test_asset_history_by_user_respects_employee_scope(client, db):
 def test_attendance_delete_respects_hr_scope(client, db):
     hr = _narrow_hr(db, "hr.own4@premnathrail.com")
     emp = make_user(db, "att.emp@premnathrail.com")
+    make_profile(db, emp)
     # Marked by the narrow HR user themself, so only the scope can stop it.
-    row = HrAttendance(user_id=emp.id, attendance_date=date(2026, 10, 5), status="present", source="manual",
+    row = HrAttendance(user_id=emp.id, profile_id=pid(db, emp), attendance_date=date(2026, 10, 5), status="present", source="manual",
                        marked_by_id=hr.id)
     db.add(row)
     db.commit()
     r = client.delete(f"{HR}/attendance/entries/{row.id}", headers=hdr(hr))
-    assert r.status_code == 403 and "attendance record is outside your data access" in r.json()["detail"]
+    assert r.status_code == 403 and "outside your HR data access" in r.json()["detail"]
 
 
 def test_legacy_leave_decision_respects_hr_scope(client, db):
     hr = _narrow_hr(db, "hr.own5@premnathrail.com")
     emp = make_user(db, "leave.emp@premnathrail.com")
+    make_profile(db, emp)
     lt = make_leave_type(db)
-    req = HrLeaveRequest(request_no="LV-IDOR-1", user_id=emp.id, leave_type_id=lt.id, from_date=date(2026, 11, 2),
+    req = HrLeaveRequest(request_no="LV-IDOR-1", user_id=emp.id, profile_id=pid(db, emp), leave_type_id=lt.id, from_date=date(2026, 11, 2),
                          to_date=date(2026, 11, 2), days=Decimal("1"), status="pending", approver_id=None)
     db.add(req)
     db.commit()
     r = client.post(f"{HR}/leave/requests/{req.id}/reject", json={"remarks": "no"}, headers=hdr(hr))
-    assert r.status_code == 403 and "outside your data access" in r.json()["detail"]
+    assert r.status_code == 403 and "outside your HR data access" in r.json()["detail"]
     db.refresh(req)
     assert req.status == "pending"
 

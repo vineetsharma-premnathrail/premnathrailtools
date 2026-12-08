@@ -34,6 +34,8 @@ const SESSIONS = ['full', 'first_half', 'second_half'] as const
 export default function LeaveApplyForm({
   types,
   userId,
+  profileId,
+  noLogin,
   onSubmitted,
   onCancel,
   employeePicker,
@@ -42,6 +44,10 @@ export default function LeaveApplyForm({
 }: {
   types: HrLeaveType[]
   userId?: number
+  /** HR "enter leave for employee": the HR record (no portal login). Saved approved at once, no approval step. */
+  profileId?: number
+  /** With profileId: the record has no portal login, so the leave is entered by HR and saved approved at once (no approver). */
+  noLogin?: boolean
   onSubmitted: (requestNo: string) => void
   onCancel?: () => void
   /** HR "apply on behalf": the employee picker, shown as the first section. */
@@ -80,7 +86,7 @@ export default function LeaveApplyForm({
   const preview = vis.preview ? sampleLeavePreview : leaveTypeId && fromDate ? rawPreview : null
 
   const draft = useFormDraft(
-    vis.preview ? null : `hr-leave-apply-${userId ?? 'self'}`,
+    vis.preview ? null : `hr-leave-apply-${profileId ? `record-${profileId}` : userId ?? 'self'}`,
     { pickedTypeId, fromDate, toDate, pickedFromSession, toSession: pickedToSession, reason, contact },
     (d: { pickedTypeId?: string; fromDate?: string; toDate?: string; pickedFromSession?: string; toSession?: string; reason?: string; contact?: string }) => {
       setLeaveTypeId(d.pickedTypeId || ''); setFromDate(d.fromDate || ''); setToDate(d.toDate || '')
@@ -97,14 +103,14 @@ export default function LeaveApplyForm({
       hrApi.previewLeaveRequest({
         leave_type_id: Number(leaveTypeId), from_date: fromDate, to_date: to,
         from_session: fromSession, to_session: to === fromDate ? fromSession : toSession,
-        has_attachment: !!file, user_id: userId ?? null,
+        has_attachment: !!file, user_id: noLogin ? null : userId ?? null, ...(profileId ? { profile_id: profileId } : {}),
       })
         .then((d) => { setPreview(d); setError([]) })
         .catch((err) => { setPreview(null); setError(extractErrorMessages(err, 'Could not work out the leave days.')) })
         .finally(() => setPreviewing(false))
     }, 350)
     return () => clearTimeout(handle)
-  }, [leaveTypeId, fromDate, toDate, fromSession, toSession, file, userId, vis.preview])
+  }, [leaveTypeId, fromDate, toDate, fromSession, toSession, file, userId, profileId, noLogin, vis.preview])
 
   const submit = async () => {
     setError([])
@@ -116,11 +122,14 @@ export default function LeaveApplyForm({
     const to = toDate || fromDate
     setSubmitting(true)
     try {
-      const res = await hrApi.applyLeave({
+      const body = {
         leave_type_id: Number(leaveTypeId), from_date: fromDate, to_date: to,
         from_session: fromSession, to_session: to === fromDate ? fromSession : toSession,
-        reason: reason.trim(), contact_during_leave: contact.trim(), user_id: userId ?? null,
-      }, file)
+        reason: reason.trim(), contact_during_leave: contact.trim(),
+      }
+      const res = profileId && noLogin
+        ? await hrApi.enterLeaveForEmployee({ ...body, profile_id: profileId }, file)
+        : await hrApi.applyLeave({ ...body, user_id: userId ?? null, ...(profileId ? { profile_id: profileId } : {}) }, file)
       setFromDate(''); setToDate(''); setFromSession('full'); setToSession('full'); setReason(''); setContact(''); setFile(null); setPreview(null)
       if (fileRef.current) fileRef.current.value = ''
       draft.clear()
@@ -144,7 +153,7 @@ export default function LeaveApplyForm({
       footer={<>
         {onCancel && <button type="button" style={sheetBtn('secondary', SHEET.INK, submitting)} disabled={submitting || vis.preview} onClick={onCancel}>Cancel</button>}
         <button type="button" data-tour="hr-leave-form-submit" disabled={!canSubmit} onClick={submit} style={sheetBtn('primary', SHEET.BLUE, !canSubmit)}>
-          <SheetIcon name="send" size={16} />{submitting ? 'Submitting…' : 'Submit request'}
+          <SheetIcon name={noLogin ? 'check' : 'send'} size={16} />{submitting ? (noLogin ? 'Saving…' : 'Submitting…') : (noLogin ? 'Save leave' : 'Submit request')}
         </button>
       </>}>
       <SheetColumns
@@ -233,7 +242,9 @@ export default function LeaveApplyForm({
                     </div>
                   )}
                   {!preview.balance_checked && <div style={{ fontSize: 13, color: SHEET.BODY, marginTop: 4 }}>No balance needed (unpaid leave)</div>}
-                  <div style={{ fontSize: 13, color: SHEET.MUTED, marginTop: 4 }}>Approver: {preview.approver_name || 'HR (no reporting manager set)'}</div>
+                  <div style={{ fontSize: 13, color: SHEET.MUTED, marginTop: 4 }}>
+                    {noLogin ? 'Saved as approved at once; the supervisor is told.' : `Approver: ${preview.approver_name || 'HR (no reporting manager set)'}`}
+                  </div>
                   {skipped.length > 0 && (
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
                       <span style={{ fontSize: 12, color: SHEET.MUTED }}>Not counted:</span>

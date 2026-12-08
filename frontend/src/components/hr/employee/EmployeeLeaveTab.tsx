@@ -29,7 +29,8 @@ function dmy(iso: string | null) {
 }
 
 // Leave balances and recent requests for one employee (HR employee detail).
-export default function EmployeeLeaveTab({ userId }: { userId: number }) {
+// The person is the HR record (`profileId`, works with or without a portal login); an account without an HR record yet falls back to `userId`.
+export default function EmployeeLeaveTab({ userId, profileId }: { userId?: number; profileId?: number | null }) {
   const thisYear = new Date().getFullYear()
   const [year, setYear] = useState(thisYear)
   const [balances, setBalances] = useState<HrLeaveBalance[]>([])
@@ -38,15 +39,17 @@ export default function EmployeeLeaveTab({ userId }: { userId: number }) {
   const [error, setError] = useState<string[]>([])
 
   useEffect(() => {
+    if (!profileId && !userId) return
     setLoading(true)
+    const who = profileId ? { profile_id: profileId } : { user_id: userId }
     Promise.all([
-      hrApi.listLeaveBalances({ year, user_id: userId }),
-      hrApi.listLeaveRequests({ user_id: userId, date_from: `${year}-01-01`, date_to: `${year}-12-31` }),
+      hrApi.listLeaveBalances({ year, ...who }),
+      hrApi.listLeaveRequests({ ...who, date_from: `${year}-01-01`, date_to: `${year}-12-31` }),
     ])
       .then(([b, r]) => { setBalances(b); setRequests(r); setError([]) })
       .catch((err) => setError(extractErrorMessages(err, "Could not load this employee's leave.")))
       .finally(() => setLoading(false))
-  }, [userId, year])
+  }, [userId, profileId, year])
 
   return (
     <div style={sectionStyle}>
@@ -101,7 +104,10 @@ export default function EmployeeLeaveTab({ userId }: { userId: number }) {
                     <td style={td}>
                       <span style={pillStyle(STATUS_HEX[r.status])}>{STATUS_LABELS[r.status]}</span>
                     </td>
-                    <td style={{ ...td, fontSize: 12.5 }}>{r.status === 'pending' ? `Waiting: ${r.approver_name || 'HR'}` : r.decided_by_name || '—'}</td>
+                    <td style={{ ...td, fontSize: 12.5 }}>
+                      {r.status === 'pending' ? `Waiting: ${r.approver_name || 'HR'}` : r.decided_by_name || '—'}
+                      {r.entered_by_name && <div style={{ fontSize: 11.5, color: TEXT.muted }}>Entered by {r.entered_by_name} for the employee</div>}
+                    </td>
                   </tr>
                 ))}
               </tbody>

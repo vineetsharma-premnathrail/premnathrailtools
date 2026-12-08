@@ -10,6 +10,17 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    date: '2026-12-08',
+    title: 'HR: attendance, leave and overtime now cover everyone, with or without a login',
+    items: [
+      'Attendance, machine punches, leave, overtime and the shift roster now belong to the employee record, so people with no portal login are fully covered. The Daily register, Employee month, Monthly summary, roster, time evaluation, leave allotment and the HR dashboard list every employee who has not exited, with a "No login" or "Login deactivated" tag.',
+      'On the biometric machines, each machine\'s User ID is now the person\'s Attendance ID on that machine (set on the employee record, or press Link under Attendance › Biometric punches). It no longer has to match the Employee ID.',
+      'Leave: the new "+ Leave for employee" button on the Leave page saves the leave as approved at once for someone with no portal login (the balance is reduced and the supervisor is told). For someone with a working login it goes to their approver as before.',
+      'Time evaluation: "Enter overtime for employee" lets HR record approved overtime for people with no login, up to the overtime worked that day. "Raise OT for approval" now raises requests only for people with a login and lists the others so HR can enter them.',
+      'Employees: HR can delete an employee record that was added by mistake (no account and no history). Anyone who has left is marked Exited instead. HR cannot mark, enter or approve their own attendance, leave or overtime.',
+    ],
+  },
+  {
     date: '2026-12-07',
     title: 'Procurement: Tally PO number first, billing status and better tracking',
     items: [

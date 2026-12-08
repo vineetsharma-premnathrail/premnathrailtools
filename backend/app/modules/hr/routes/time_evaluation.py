@@ -2,10 +2,15 @@
 
 - GET  /hr/time-evaluation/me                  my month, day by day (My HR)
 - GET  /hr/time-evaluation/month               every employee's month totals (HR › Attendance)
-- GET  /hr/time-evaluation/employee/{user_id}  one employee's month, day by day (HR)
+- GET  /hr/time-evaluation/record/{profile_id} one employee's month, day by day (HR); works for people
+                                               with no portal login (the HR record is the person)
+- GET  /hr/time-evaluation/employee/{user_id}  same, by portal account (kept for installed apps)
 - GET  /hr/time-evaluation/export              monthly CSV for ADP payroll (HR › Attendance › export)
 - /hr/time-evaluation/overtime…                OT claims and approvals (central approval engine,
                                                type "hr.overtime": reporting manager + HR approvers)
+- POST /hr/time-evaluation/overtime/for-employee  HR enters overtime for a person who cannot sign in (no account or a
+                                               deactivated one): saved approved at once, bounded by the day's computed
+                                               overtime; a person who can sign in claims themself
 
 Figures are computed live (services/time_evaluation.py); only OT requests
 are stored. The export carries APPROVED OT hours only — the double rate
@@ -17,11 +22,12 @@ from datetime import date, datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.core.audit import record_audit
-from app.core.data_scope import apply_scope
-from app.core.permissions import require_feature_action
+from app.core.permission_registry import is_admin_user
+from app.core.permissions import ensure_feature_action, require_feature_action
 from app.core.sequential_id import next_sequential_id
 from app.core.reporting.xlsx import safe_row
 from app.db.session import get_db
@@ -29,19 +35,24 @@ from app.modules.hr.models.employee_profile import HrEmployeeProfile
 from app.modules.hr.models.overtime import OVERTIME_STATUSES, HrOvertime
 from app.modules.hr.routes.attendance import _branch_map, _employee_brief, _employees
 from app.modules.hr.schemas.overtime import (
-    HrOvertimeCreate, HrOvertimeDecisionPayload, HrOvertimeGeneratePayload, HrOvertimeResponse,
+    HrOvertimeCreate, HrOvertimeDecisionPayload, HrOvertimeForEmployee, HrOvertimeGeneratePayload, HrOvertimeResponse,
 )
 from app.modules.hr.services import approvals as hr_approvals
 from app.modules.hr.services.access import can_hr, ensure_self_or_hr, require_hr_tab, require_me_create, require_me_view
-from app.modules.hr.services.attendance import month_bounds, month_days, summarize
-from app.modules.hr.services.calendar import CalendarCache, EmployeeContext, today_ist
+from app.modules.hr.services.attendance import month_bounds, month_days, my_record, summarize
+from app.modules.hr.services.calendar import (
+    OWN_RECORD_MSG, CalendarCache, EmployeeContext, is_own_record, login_active, person_name, profile_of_user, today_ist,
+)
 from app.modules.hr.services.leave import fmt_date
-from app.modules.hr.services.lookup import department_names, profiles_by_user, user_department_name, users_by_id
+from app.modules.hr.services.period_lock import assert_open
+from app.modules.hr.services.lookup import department_names, user_department_name, users_by_id
 from app.modules.hr.services.time_evaluation import (
-    TimeRules, attach_overtime, evaluate_range, evaluation_rows, fmt_hours, quarter_bounds, quarter_label, totals,
+    WORKED_STATUSES, TimeRules, attach_overtime, evaluate_range, evaluation_rows, fmt_hours, quarter_bounds, quarter_label, supervisor_account_id,
+    totals,
 )
 from app.modules.main.models.user import User
 from app.modules.main.routes.auth import get_current_user
+from app.utils.notifications import notify_user
 
 router = APIRouter(prefix="/hr/time-evaluation", tags=["HR"])
 
@@ -52,6 +63,7 @@ require_hr_export = require_hr_tab("attendance", "export")
 _TIME_EVAL = require_feature_action("hr", "attendance", "time_evaluation", "view")
 
 OT_ENTITY = hr_approvals.OVERTIME_ENTITY
+NOTIFY_TYPE = "hr_overtime_entered"  # bell to the supervisor when HR enters overtime for a person with no login
 LIVE = ("pending", "approved")
 
 
@@ -62,11 +74,11 @@ def _rules_out(r: TimeRules) -> dict:
             "ot_quarter_cap_action": r.ot_cap_action}
 
 
-def ot_used_in_quarter(db: Session, user_id: int, d: date, *, with_pending: bool, exclude_id: int | None = None) -> int:
-    """Overtime minutes already taken in d's quarter: approved, plus pending
-    claims when `with_pending` (a new claim must fit beside them)."""
+def ot_used_in_quarter(db: Session, profile_id: int, d: date, *, with_pending: bool, exclude_id: int | None = None) -> int:
+    """Overtime minutes already taken in d's quarter by an HR record: approved, plus
+    pending claims when `with_pending` (a new claim must fit beside them)."""
     start, end = quarter_bounds(d)
-    q = db.query(HrOvertime).filter(HrOvertime.user_id == user_id, HrOvertime.work_date >= start, HrOvertime.work_date <= end,
+    q = db.query(HrOvertime).filter(HrOvertime.profile_id == profile_id, HrOvertime.work_date >= start, HrOvertime.work_date <= end,
                                     HrOvertime.status.in_(LIVE if with_pending else ("approved",)))
     if exclude_id is not None:
         q = q.filter(HrOvertime.id != exclude_id)
@@ -91,32 +103,32 @@ def _quarter_check(rules: TimeRules, used: int, minutes: int, d: date, who: str)
     return msg
 
 
-def _live_ot(db: Session, user_ids: list[int], start: date, end: date) -> dict[int, dict[date, HrOvertime]]:
+def _live_ot(db: Session, profile_ids: list[int], start: date, end: date) -> dict[int, dict[date, HrOvertime]]:
     out: dict[int, dict[date, HrOvertime]] = defaultdict(dict)
-    if not user_ids:
+    if not profile_ids:
         return out
     rows = (
         db.query(HrOvertime)
-        .filter(HrOvertime.user_id.in_(user_ids), HrOvertime.work_date >= start, HrOvertime.work_date <= end,
+        .filter(HrOvertime.profile_id.in_(profile_ids), HrOvertime.work_date >= start, HrOvertime.work_date <= end,
                 HrOvertime.status.in_(("pending", "approved", "rejected")))
         .order_by(HrOvertime.id.asc())
         .all()
     )
     for r in rows:  # ascending id → the latest wins; a live one beats a rejected one
-        cur = out[r.user_id].get(r.work_date)
+        cur = out[r.profile_id].get(r.work_date)
         if cur is None or r.status in LIVE or cur.status not in LIVE:
-            out[r.user_id][r.work_date] = r
+            out[r.profile_id][r.work_date] = r
     return out
 
 
 def _evaluate(db: Session, cache: CalendarCache, ctxs: list[EmployeeContext], start: date, end: date, rules: TimeRules):
-    ids = [c.user.id for c in ctxs]
+    ids = [c.pid for c in ctxs]
     rows = evaluation_rows(db, ids, start, end)
     ot = _live_ot(db, ids, start, end)
     result = []
     for ctx in ctxs:
         days = evaluate_range(cache, ctx, start, end, rows, rules)
-        attach_overtime(days, ot.get(ctx.user.id, {}))
+        attach_overtime(days, ot.get(ctx.pid, {}))
         result.append((ctx, days, rows))
     return result
 
@@ -134,7 +146,7 @@ def _month_payload(db: Session, ctx: EmployeeContext, cache: CalendarCache, y: i
     branches = _branch_map(db)
     return {
         "year": y, "month": m, "from_date": start, "to_date": end, "rules": _rules_out(rules),
-        "employee": _employee_brief(ctx, branches),
+        "employee": {**_employee_brief(ctx, branches), "login_active": login_active(ctx.user)},
         "days": [d.as_dict() for d in days],
         "totals": {**totals(days), **summarize(month_days(cache, ctx, start, end, rows))},
     }
@@ -143,21 +155,46 @@ def _month_payload(db: Session, ctx: EmployeeContext, cache: CalendarCache, y: i
 @router.get("/me")
 async def my_time_evaluation(year: int | None = Query(None), month: int | None = Query(None),
                              db: Session = Depends(get_db), user: User = Depends(require_me_view)):
+    profile = my_record(db, user)  # 404 with the fix when no HR record is attached to the account
     y, m, start, end = _month(year, month)
     cache = CalendarCache(db)
-    return _month_payload(db, cache.context(user), cache, y, m, start, end)
+    return _month_payload(db, cache.context(user, profile), cache, y, m, start, end)
+
+
+def _record_or_404(db: Session, profile_id: int) -> HrEmployeeProfile:
+    prof = db.get(HrEmployeeProfile, profile_id)
+    if prof is None:
+        raise HTTPException(status_code=404, detail=f"Employee record #{profile_id} doesn't exist. Pick the employee from the list again.")
+    return prof
+
+
+def _record_payload(db: Session, viewer: User, prof: HrEmployeeProfile, year: int | None, month: int | None) -> dict:
+    hr_approvals.ensure_record_in_scope(db, viewer, prof)
+    y, m, start, end = _month(year, month)
+    cache = CalendarCache(db)
+    return _month_payload(db, cache.context(None, prof), cache, y, m, start, end)
+
+
+@router.get("/record/{profile_id}")
+async def record_time_evaluation(profile_id: int, year: int | None = Query(None), month: int | None = Query(None),
+                                 db: Session = Depends(get_db), user: User = Depends(require_hr), _f: User = Depends(_TIME_EVAL)):
+    """One employee's month by HR record — also for people with no portal login."""
+    return _record_payload(db, user, _record_or_404(db, profile_id), year, month)
 
 
 @router.get("/employee/{user_id}")
 async def employee_time_evaluation(user_id: int, year: int | None = Query(None), month: int | None = Query(None),
                                    db: Session = Depends(get_db), user: User = Depends(require_hr), _f: User = Depends(_TIME_EVAL)):
+    """Kept for installed apps: the account is resolved to its HR record."""
     target = db.get(User, user_id)
     if target is None:
         raise HTTPException(status_code=404, detail=f"Employee (user #{user_id}) doesn't exist. Pick the employee from the list again.")
-    hr_approvals.ensure_employee_in_scope(db, user, target)
-    y, m, start, end = _month(year, month)
-    cache = CalendarCache(db)
-    return _month_payload(db, cache.context(target), cache, y, m, start, end)
+    prof = profile_of_user(db, user_id)
+    if prof is None:
+        raise HTTPException(status_code=404, detail=(
+            f"{target.name or target.email} has no HR employee record, so there is no time evaluation to show. "
+            "Create or link the employee record first (HR > Employees > Add employee, or Organization > Users > the person > Link HR employee)."))
+    return _record_payload(db, user, prof, year, month)
 
 
 def _month_items(db: Session, viewer: User, y: int, m: int, start: date, end: date, branch_id, department_id, search) -> dict:
@@ -167,7 +204,7 @@ def _month_items(db: Session, viewer: User, y: int, m: int, start: date, end: da
     ctxs = _employees(db, cache, branch_id, department_id, search, viewer=viewer)
     items = []
     for ctx, days, rows in _evaluate(db, cache, ctxs, start, end, rules):
-        items.append({**_employee_brief(ctx, branches), **totals(days),
+        items.append({**_employee_brief(ctx, branches), "login_active": login_active(ctx.user), **totals(days),
                       **summarize(month_days(cache, ctx, start, end, rows))})
     return {"year": y, "month": m, "from_date": start, "to_date": end, "rules": _rules_out(rules), "items": items}
 
@@ -184,7 +221,7 @@ async def month_time_evaluation(
 
 EXPORT_COLUMNS = [
     ("Employee code", lambda it: it["employee_code"] or ""), ("Employee", lambda it: it["user_name"]),
-    ("Email", lambda it: it["user_email"]), ("Department", lambda it: it["department_name"] or ""),
+    ("Email", lambda it: it["user_email"] or ""), ("Department", lambda it: it["department_name"] or ""),
     ("Plant", lambda it: it["branch_name"] or ""),
     ("Present days (equivalent)", lambda it: it["present_equivalent"]), ("Absent days", lambda it: it["absent"]),
     ("Leave days", lambda it: it["on_leave"]), ("Not marked days", lambda it: it["unmarked"]),
@@ -219,27 +256,35 @@ async def export_time_evaluation(
 
 
 # ─────────────────────────────── Overtime ───────────────────────────────
+def _entered_by_hr(r: HrOvertime) -> bool:
+    """Entered by HR for a person with no portal login (saved approved at once)."""
+    return r.source == "hr"
+
+
 def _ot_responses(db: Session, rows: list[HrOvertime], viewer: User) -> list[HrOvertimeResponse]:
-    users = users_by_id(db, [r.user_id for r in rows] + [r.approver_id for r in rows] + [r.decided_by_id for r in rows])
-    profiles = profiles_by_user(db, [r.user_id for r in rows])
+    pids = {r.profile_id for r in rows if r.profile_id}
+    profiles = {p.id: p for p in db.query(HrEmployeeProfile).filter(HrEmployeeProfile.id.in_(pids or {-1})).all()}
+    users = users_by_id(db, [r.user_id for r in rows] + [r.approver_id for r in rows] + [r.decided_by_id for r in rows]
+                        + [r.created_by_id for r in rows] + [p.user_id for p in profiles.values()])
     depts = department_names(db)
     areqs = hr_approvals.latest_by_entity(db, OT_ENTITY, [r.id for r in rows])
     # Today's evaluation of each requested day (punches may have changed).
     current: dict[tuple[int, date], object] = {}
-    by_user: dict[int, list[date]] = defaultdict(list)
+    by_rec: dict[int, list[date]] = defaultdict(list)
     for r in rows:
-        by_user[r.user_id].append(r.work_date)
+        if r.profile_id:
+            by_rec[r.profile_id].append(r.work_date)
     if rows:
         cache, rules = CalendarCache(db), TimeRules.load(db)
-        for uid, dates in by_user.items():
-            u = users.get(uid)
-            if u is None:
+        for pid, dates in by_rec.items():
+            prof = profiles.get(pid)
+            if prof is None:
                 continue
-            ctx = cache.context(u, profiles.get(uid), load_profile=uid not in profiles)
+            ctx = cache.context(users.get(prof.user_id) if prof.user_id else None, prof)
             start, end = min(dates), max(dates)
-            evrows = evaluation_rows(db, [uid], start, end)
+            evrows = evaluation_rows(db, [pid], start, end)
             for ev in evaluate_range(cache, ctx, start, end, evrows, rules):
-                current[(uid, ev.date)] = ev
+                current[(pid, ev.date)] = ev
     # Quarterly limit (pending rows only): what is already approved in that quarter.
     qrules = TimeRules.load(db) if any(r.status == "pending" for r in rows) else None
     qnotes: dict[int, str] = {}
@@ -247,30 +292,37 @@ def _ot_responses(db: Session, rows: list[HrOvertime], viewer: User) -> list[HrO
         for r in rows:
             if r.status != "pending":
                 continue
-            used = ot_used_in_quarter(db, r.user_id, r.work_date, with_pending=False, exclude_id=r.id)
+            used = ot_used_in_quarter(db, r.profile_id, r.work_date, with_pending=False, exclude_id=r.id)
             over = used + r.claimed_minutes > qrules.ot_quarter_cap
             qnotes[r.id] = (f"{quarter_label(r.work_date)}: {fmt_hours(used)} h of {fmt_hours(qrules.ot_quarter_cap)} h already approved"
-                            + (f" — this request goes over the quarterly limit"
+                            + (" — this request goes over the quarterly limit"
                                + (" and can't be approved in full" if qrules.ot_cap_action == "block" else "") if over else ""))
     out = []
     for r in rows:
-        u, p = users.get(r.user_id), profiles.get(r.user_id)
+        p = profiles.get(r.profile_id) if r.profile_id else None
+        u = users.get(r.user_id) if r.user_id else (users.get(p.user_id) if p is not None and p.user_id else None)
         a, d = users.get(r.approver_id or 0), users.get(r.decided_by_id or 0)
-        ev = current.get((r.user_id, r.work_date))
+        c = users.get(r.created_by_id or 0)
+        ev = current.get((r.profile_id, r.work_date))
         areq = areqs.get(r.id)
         evd = ev.as_dict() if ev is not None else {}
+        who = person_name(p, u)
+        hr_made = _entered_by_hr(r)
         out.append(HrOvertimeResponse.model_validate(r).model_copy(update={
-            "user_name": u.name if u else None, "user_email": u.email if u else None,
+            "profile_id": r.profile_id, "has_login": u is not None, "login_active": login_active(u), "employee_name": who,
+            "user_name": who, "user_email": (u.email if u else (p.work_email if p else None)),
             "employee_code": p.employee_code if p else None, "department_name": user_department_name(u, p, depts),
             "approver_name": a.name if a else None, "decided_by_name": d.name if d else None,
+            "entered_by_name": (c.name if c else None) if hr_made else None,
             "current_ot_minutes": ev.ot_minutes if ev is not None else None,
             "worked_minutes": ev.worked_minutes if ev is not None else None,
             "check_in_time": evd.get("check_in_time"), "check_out_time": evd.get("check_out_time"),
             "can_decide": r.status == "pending" and hr_approvals.can_decide_engine(db, viewer, areq),
             "approval_request_id": areq.id if areq else None,
             "quarter_note": qnotes.get(r.id),
-            "can_cancel": r.status == "pending" and (
-                can_hr(viewer, "me", "edit") if viewer.id == r.user_id else can_hr(viewer, "attendance", "edit")),
+            "can_cancel": (r.status == "pending" and (
+                can_hr(viewer, "me", "edit") if viewer.id == r.user_id else can_hr(viewer, "attendance", "edit")))
+                or (r.status == "approved" and r.source == "hr" and can_hr(viewer, "attendance", "edit")),
         }))
     return out
 
@@ -283,28 +335,32 @@ def _load_ot(db: Session, ot_id: int, lock: bool = False) -> HrOvertime:
     return ot
 
 
-def _day_ot(db: Session, employee: User, d: date):
+def _day_ot(db: Session, prof: HrEmployeeProfile, d: date):
     cache = CalendarCache(db)
-    ctx = cache.context(employee)
-    rows = evaluation_rows(db, [employee.id], d, d)
+    ctx = cache.context(None, prof)
+    rows = evaluation_rows(db, [prof.id], d, d)
     return evaluate_range(cache, ctx, d, d, rows, TimeRules.load(db))[0]
 
 
-def _raise_ot(db: Session, employee: User, d: date, minutes: int, computed: int, reason: str | None,
-              source: str, actor: User) -> HrOvertime:
-    from app.modules.hr.services.period_lock import assert_open
+def _new_request_no(db: Session, d: date) -> str:
+    return next_sequential_id(db, prefix=f"OT-{d.year}-", column=HrOvertime.request_no)
 
-    assert_open(db, employee.id, d)  # payroll period lock: OT of a locked month is already with ADP
+
+def _raise_ot(db: Session, prof: HrEmployeeProfile, employee: User, d: date, minutes: int, computed: int, reason: str | None,
+              source: str, actor: User) -> HrOvertime:
+    """A pending overtime request of a person WITH a login, through the approval engine."""
+    assert_open(db, prof.id, d)  # payroll period lock: OT of a locked month is already with ADP
+    who = person_name(prof, employee)
     ot = HrOvertime(
-        request_no=next_sequential_id(db, prefix=f"OT-{d.year}-", column=HrOvertime.request_no),
-        user_id=employee.id, work_date=d, computed_minutes=computed, claimed_minutes=minutes, status="pending",
+        request_no=_new_request_no(db, d),
+        user_id=employee.id, profile_id=prof.id, work_date=d, computed_minutes=computed, claimed_minutes=minutes, status="pending",
         source=source, reason=reason, approver_id=employee.reporting_manager_id, created_by_id=actor.id,
     )
     db.add(ot)
     db.flush()
     appr = hr_approvals.submit(
         db, hr_approvals.OVERTIME_KEY, entity_id=ot.id, requester=employee,
-        title=f"Overtime — {employee.name}, {fmt_date(d)}: {fmt_hours(minutes)} h",
+        title=f"Overtime — {who}, {fmt_date(d)}: {fmt_hours(minutes)} h",
         reference=ot.request_no, context={"ot_minutes": minutes},
     )
     # Role event for HR approvers who opted in (bell / Teams — this helper
@@ -312,7 +368,7 @@ def _raise_ot(db: Session, employee: User, d: date, minutes: int, computed: int,
     from app.modules.hr.services import role_events
     role_events.fire(
         db, None, "overtime_submitted", title=f"Overtime waiting for approval — {ot.request_no}",
-        message=(f"{employee.name}: {fmt_hours(minutes)} h overtime on {fmt_date(d)}"
+        message=(f"{who}: {fmt_hours(minutes)} h overtime on {fmt_date(d)}"
                  + (f" ({reason})" if reason else "") + ". Approve or reject it under HR › Approvals."),
         entity_type=OT_ENTITY, entity_id=ot.id, actor=actor, can_open=role_events.employee_opener(db, employee),
         skip={employee.id} | role_events.approver_ids(appr),
@@ -320,25 +376,51 @@ def _raise_ot(db: Session, employee: User, d: date, minutes: int, computed: int,
     return ot
 
 
-def _existing_live(db: Session, user_id: int, d: date) -> HrOvertime | None:
-    return db.query(HrOvertime).filter(HrOvertime.user_id == user_id, HrOvertime.work_date == d,
+def _enter_ot_for_record(db: Session, prof: HrEmployeeProfile, d: date, minutes: int, computed: int, reason: str | None,
+                         source: str, actor: User) -> HrOvertime:
+    """HR enters overtime for a person who cannot sign in (no account, or a deactivated one): nobody could
+    approve it in the portal, so it is saved approved at once (owner, 2026-12-08), with HR as the enterer.
+    Payroll period lock and the quarterly limit apply as for any overtime."""
+    assert_open(db, prof.id, d)
+    rules = TimeRules.load(db)
+    who = person_name(prof, None)
+    warn = _quarter_check(rules, ot_used_in_quarter(db, prof.id, d, with_pending=True), minutes, d, f"{who} already has")
+    remarks = f"Entered by {actor.name} for the employee (cannot sign in)."
+    if warn:
+        remarks = (remarks + " Over the quarterly limit: " + warn)[:1000]
+    ot = HrOvertime(
+        request_no=_new_request_no(db, d), user_id=prof.user_id, profile_id=prof.id, work_date=d, computed_minutes=computed,
+        claimed_minutes=minutes, approved_minutes=minutes, status="approved", source=source, reason=reason,
+        approver_id=None, decided_by_id=actor.id, decided_at=datetime.now(timezone.utc), decision_remarks=remarks,
+        created_by_id=actor.id,
+    )
+    db.add(ot)
+    db.flush()
+    record_audit(db, entity_type=OT_ENTITY, entity_id=ot.id, action="entered_by_hr", module_key="hr",
+                 summary=f"{ot.request_no}: {actor.name} entered {fmt_hours(minutes)} h overtime for {who} on {fmt_date(d)} "
+                         f"(cannot sign in, approved at once)" + (f". {warn}" if warn else ""), user_id=actor.id)
+    return ot
+
+
+def _existing_live(db: Session, profile_id: int, d: date) -> HrOvertime | None:
+    return db.query(HrOvertime).filter(HrOvertime.profile_id == profile_id, HrOvertime.work_date == d,
                                        HrOvertime.status.in_(LIVE)).first()
 
 
 @router.post("/overtime/me", response_model=HrOvertimeResponse)
 async def claim_overtime(payload: HrOvertimeCreate, db: Session = Depends(get_db), user: User = Depends(require_me_create)):
     d = payload.work_date
-    prof = db.query(HrEmployeeProfile).filter(HrEmployeeProfile.user_id == user.id).first()
-    if prof is not None and prof.ot_eligible is False:
+    prof = my_record(db, user)
+    if prof.ot_eligible is False:
         raise HTTPException(status_code=403, detail=(
             "Your HR record says you are not eligible for overtime, so overtime can't be claimed. If that is wrong, "
             "ask HR to set Overtime Eligible to Yes on your record (HR > Employees)."))
     if d > today_ist():
         raise HTTPException(status_code=400, detail=f"{fmt_date(d)} is in the future. Overtime is claimed after the day is worked and you have checked out.")
-    dup = _existing_live(db, user.id, d)
+    dup = _existing_live(db, prof.id, d)
     if dup:
         raise HTTPException(status_code=409, detail=f"You already have overtime request {dup.request_no} ({dup.status}) for {fmt_date(d)}. Cancel it first if the hours are wrong.")
-    ev = _day_ot(db, user, d)
+    ev = _day_ot(db, prof, d)
     if not ev.has_punches:
         raise HTTPException(status_code=400, detail=(
             f"{fmt_date(d)} has no check-in and check-out, so no overtime can be worked out. "
@@ -354,8 +436,8 @@ async def claim_overtime(payload: HrOvertimeCreate, db: Session = Depends(get_db
         raise HTTPException(status_code=400, detail=(
             f"You can claim at most {ev.ot_minutes} minutes for {fmt_date(d)} — that is what your check-in/check-out "
             "gives. If the times are wrong, regularize the day first."))
-    warn = _quarter_check(TimeRules.load(db), ot_used_in_quarter(db, user.id, d, with_pending=True), minutes, d, "You already have")
-    ot = _raise_ot(db, user, d, minutes, ev.ot_minutes, payload.reason.strip(), "self", user)
+    warn = _quarter_check(TimeRules.load(db), ot_used_in_quarter(db, prof.id, d, with_pending=True), minutes, d, "You already have")
+    ot = _raise_ot(db, prof, user, d, minutes, ev.ot_minutes, payload.reason.strip(), "self", user)
     if warn:
         record_audit(db, entity_type=OT_ENTITY, entity_id=ot.id, action="over_quarter_limit", module_key="hr",
                      summary=f"{ot.request_no} claimed over the quarterly overtime limit: {warn}", user_id=user.id)
@@ -363,11 +445,70 @@ async def claim_overtime(payload: HrOvertimeCreate, db: Session = Depends(get_db
     return _ot_responses(db, [ot], user)[0]
 
 
+@router.post("/overtime/for-employee", response_model=HrOvertimeResponse)
+async def enter_overtime_for_employee(payload: HrOvertimeForEmployee, db: Session = Depends(get_db),
+                                      user: User = Depends(require_hr_edit), _f: User = Depends(_TIME_EVAL)):
+    """HR enters overtime for an employee record that has NO portal login. It is saved approved
+    at once (approved minutes = the minutes entered), HR is recorded as the enterer and the
+    supervisor gets a bell. A person with a login claims their own overtime (My HR) or their
+    manager approves the generated request, so this is refused for them."""
+    prof = _record_or_404(db, payload.profile_id)
+    hr_approvals.ensure_record_in_scope(db, user, prof)
+    acct = db.get(User, prof.user_id) if prof.user_id else None
+    who = person_name(prof, acct)
+    if not is_admin_user(user) and is_own_record(user, prof):
+        raise HTTPException(status_code=403, detail=OWN_RECORD_MSG)
+    if login_active(acct):
+        raise HTTPException(status_code=409, detail=(
+            f"{who} has a portal login, so they claim overtime themselves from My HR > Attendance "
+            "(or their manager approves the generated request)."))
+    if prof.employment_status == "exited":
+        raise HTTPException(status_code=400, detail=f"{who} has left the company, so overtime can't be entered. Reopen the record in HR > Employees first if this is a mistake.")
+    if prof.ot_eligible is False:
+        raise HTTPException(status_code=403, detail=(
+            f"{who}'s HR record says they are not eligible for overtime. Set Overtime Eligible to Yes on the record "
+            "(HR > Employees) if that is wrong, then enter the overtime again."))
+    d = payload.work_date
+    if d > today_ist():
+        raise HTTPException(status_code=400, detail=f"{fmt_date(d)} is in the future. Enter overtime after the day is worked.")
+    rules = TimeRules.load(db)
+    minutes = payload.claimed_minutes
+    if minutes < max(rules.ot_min, 1):
+        raise HTTPException(status_code=400, detail=f"{minutes} minutes is below the minimum overtime of {max(rules.ot_min, 1)} minutes (HR settings). Enter at least that.")
+    if rules.ot_daily_cap > 0 and minutes > rules.ot_daily_cap:
+        raise HTTPException(status_code=400, detail=(
+            f"Overtime is limited to {fmt_hours(rules.ot_daily_cap)} h a day (HR settings); {fmt_hours(minutes)} h is too much. "
+            f"Enter at most {rules.ot_daily_cap} minutes, or change the limit in HR settings."))
+    assert_open(db, prof.id, d)  # payroll period lock: that month is already with ADP
+    dup = _existing_live(db, prof.id, d)
+    if dup:
+        raise HTTPException(status_code=409, detail=f"{who} already has overtime {dup.request_no} ({dup.status}) for {fmt_date(d)}. Cancel it first if the hours are wrong.")
+    ev = _day_ot(db, prof, d)  # bounded by the day's evaluation: no attendance, no overtime
+    if ev.status not in WORKED_STATUSES:
+        raise HTTPException(status_code=409, detail=(
+            f"No attendance on {fmt_date(d)} for {who}, so there is no overtime to enter. Mark the day first (HR > Attendance)."))
+    if minutes > ev.ot_minutes:
+        raise HTTPException(status_code=409, detail=(
+            f"{who} has {fmt_hours(ev.ot_minutes)} h ({ev.ot_minutes} minutes) of overtime computed for {fmt_date(d)} from the "
+            f"check-in and check-out, so {fmt_hours(minutes)} h is too much. Enter at most {ev.ot_minutes} minutes, or correct "
+            "the day's times first (HR > Attendance)."))
+    ot = _enter_ot_for_record(db, prof, d, minutes, ev.ot_minutes, payload.reason.strip(), "hr", user)
+    sup = supervisor_account_id(db, prof)
+    if sup and sup != user.id:  # bell to the supervisor; nobody when there is none
+        notify_user(db, sup, f"Overtime entered for {who} — {ot.request_no}",
+                    f"{user.name} entered {fmt_hours(minutes)} h overtime for {who} on {fmt_date(d)} ({payload.reason.strip()}).",
+                    NOTIFY_TYPE, OT_ENTITY, ot.id)
+    db.commit()
+    return _ot_responses(db, [ot], user)[0]
+
+
 @router.post("/overtime/generate")
 async def generate_overtime(payload: HrOvertimeGeneratePayload, db: Session = Depends(get_db), user: User = Depends(require_hr_edit),
                             _f: User = Depends(_TIME_EVAL)):
-    """Raise an OT approval for every day of the month whose computed OT has
-    no live request. Employees with no approver are listed, not raised."""
+    """Raise an OT approval for every day of the month whose computed OT has no live request, for people who
+    can sign in (the approval engine sends it to their manager). People who cannot sign in (no account, or a
+    deactivated one) are not raised: their computed overtime comes back in `no_login` for HR to enter one by one
+    (POST /overtime/for-employee). Your own record is skipped (four-eyes; admins exempt)."""
     start, end = month_bounds(payload.year, payload.month)
     end = min(end, today_ist())
     if end < start:
@@ -375,12 +516,15 @@ async def generate_overtime(payload: HrOvertimeGeneratePayload, db: Session = De
     cache = CalendarCache(db)
     rules = TimeRules.load(db)
     ctxs = _employees(db, cache, payload.branch_id, payload.department_id, None, viewer=user)
-    if payload.user_ids:
-        wanted = set(payload.user_ids)
-        ctxs = [c for c in ctxs if c.user.id in wanted]
-    raised, skipped, errors = [], 0, []
+    if payload.profile_ids or payload.user_ids:
+        wanted = set(payload.profile_ids or [])
+        if payload.user_ids:  # installed apps still send accounts: resolved to their records
+            wanted |= {pid for (pid,) in db.query(HrEmployeeProfile.id).filter(HrEmployeeProfile.user_id.in_(payload.user_ids)).all()}
+        ctxs = [c for c in ctxs if c.pid in wanted]
+    raised, skipped, errors, no_login = [], 0, [], []
+    admin = is_admin_user(user)
     for ctx, days, _rows in _evaluate(db, cache, ctxs, start, end, rules):
-        if ctx.user.id == user.id:
+        if not admin and is_own_record(user, ctx.profile):
             continue  # nobody raises their own OT as HR — use My HR
         if ctx.profile is not None and ctx.profile.ot_eligible is False:
             skipped += sum(1 for ev in days if ev.ot_minutes)  # not eligible for overtime (HR record)
@@ -391,37 +535,42 @@ async def generate_overtime(payload: HrOvertimeGeneratePayload, db: Session = De
             if ev.ot_status in LIVE or ev.ot_status == "rejected":
                 skipped += 1
                 continue
+            if not login_active(ctx.user):
+                no_login.append({"profile_id": ctx.pid, "employee_name": ctx.name, "employee_code": ctx.employee_code,
+                                 "work_date": ev.date, "ot_minutes": ev.ot_minutes})
+                continue
             minutes = ev.ot_minutes
             if rules.ot_quarter_cap > 0 and rules.ot_cap_action == "block":
-                left = rules.ot_quarter_cap - ot_used_in_quarter(db, ctx.user.id, ev.date, with_pending=True)
+                left = rules.ot_quarter_cap - ot_used_in_quarter(db, ctx.pid, ev.date, with_pending=True)
                 if left < max(rules.ot_min, 1):
-                    errors.append(f"{ctx.user.name} — {fmt_date(ev.date)}: the quarterly overtime limit of "
+                    errors.append(f"{ctx.name} — {fmt_date(ev.date)}: the quarterly overtime limit of "
                                   f"{fmt_hours(rules.ot_quarter_cap)} h for {quarter_label(ev.date)} is used up, so no request was raised.")
                     continue
                 minutes = min(minutes, left)
             try:
-                ot = _raise_ot(db, ctx.user, ev.date, minutes, ev.ot_minutes,
+                ot = _raise_ot(db, ctx.profile, ctx.user, ev.date, minutes, ev.ot_minutes,
                                f"Raised by {user.name} from time evaluation", "evaluation", user)
                 raised.append(ot.request_no)
             except HTTPException as exc:
                 # The engine refused before creating its request: drop our row too.
-                pending = db.query(HrOvertime).filter(HrOvertime.user_id == ctx.user.id, HrOvertime.work_date == ev.date,
+                pending = db.query(HrOvertime).filter(HrOvertime.profile_id == ctx.pid, HrOvertime.work_date == ev.date,
                                                       HrOvertime.status == "pending").order_by(HrOvertime.id.desc()).first()
                 if pending is not None and hr_approvals.open_request(db, OT_ENTITY, pending.id) is None:
                     db.delete(pending)
                     db.flush()
-                errors.append(f"{ctx.user.name} — {fmt_date(ev.date)}: {exc.detail}")
+                errors.append(f"{ctx.name} — {fmt_date(ev.date)}: {exc.detail}")
                 break  # same reason for the employee's other days
     if raised:
         record_audit(db, entity_type=OT_ENTITY, entity_id=None, action="generated", module_key="hr",
                      summary=f"Raised {len(raised)} overtime request(s) for {start:%B %Y} from time evaluation", user_id=user.id)
     db.commit()
-    return {"raised": len(raised), "request_nos": raised, "skipped_existing": skipped, "errors": errors}
+    return {"raised": len(raised), "request_nos": raised, "skipped_existing": skipped, "errors": errors, "no_login": no_login}
 
 
 @router.get("/overtime/me", response_model=list[HrOvertimeResponse])
 async def my_overtime(db: Session = Depends(get_db), user: User = Depends(require_me_view)):
-    rows = (db.query(HrOvertime).filter(HrOvertime.user_id == user.id)
+    prof = my_record(db, user)
+    rows = (db.query(HrOvertime).filter(HrOvertime.profile_id == prof.id)
             .order_by(HrOvertime.work_date.desc(), HrOvertime.id.desc()).limit(200).all())
     return _ot_responses(db, rows, user)
 
@@ -431,24 +580,31 @@ async def overtime_pending_for_me(db: Session = Depends(get_db), user: User = De
     ids = hr_approvals.inbox_ids(db, user, OT_ENTITY)
     if not ids:
         return []
-    rows = (db.query(HrOvertime).filter(HrOvertime.id.in_(ids), HrOvertime.status == "pending", HrOvertime.user_id != user.id)
+    rows = (db.query(HrOvertime).filter(HrOvertime.id.in_(ids), HrOvertime.status == "pending",
+                                        or_(HrOvertime.user_id.is_(None), HrOvertime.user_id != user.id))
             .order_by(HrOvertime.work_date.asc()).all())
     return _ot_responses(db, rows, user)
 
 
 @router.get("/overtime", response_model=list[HrOvertimeResponse])
 async def list_overtime(
-    status: str | None = Query(None), user_id: int | None = Query(None), year: int | None = Query(None),
-    month: int | None = Query(None), db: Session = Depends(get_db), user: User = Depends(require_hr),
-    _f: User = Depends(_TIME_EVAL),
+    status: str | None = Query(None), profile_id: int | None = Query(None), user_id: int | None = Query(None),
+    year: int | None = Query(None), month: int | None = Query(None), db: Session = Depends(get_db),
+    user: User = Depends(require_hr), _f: User = Depends(_TIME_EVAL),
 ):
-    q = apply_scope(db.query(HrOvertime), user, HrOvertime)
+    q = db.query(HrOvertime)
+    scope = hr_approvals.record_scope_filter(db, user)  # HR data access over HR records, with or without a login
+    if scope is not None:
+        q = q.filter(or_(HrOvertime.profile_id.in_(select(HrEmployeeProfile.id).where(scope)),
+                         HrOvertime.approver_id == user.id, HrOvertime.user_id == user.id))
     if status:
         if status not in OVERTIME_STATUSES:
             raise HTTPException(status_code=400, detail=f"Unknown status '{status}'. Use one of: {', '.join(OVERTIME_STATUSES)}.")
         q = q.filter(HrOvertime.status == status)
-    if user_id:
-        q = q.filter(HrOvertime.user_id == user_id)
+    if profile_id:
+        q = q.filter(HrOvertime.profile_id == profile_id)
+    if user_id:  # installed apps: the account's record
+        q = q.filter(HrOvertime.profile_id.in_(select(HrEmployeeProfile.id).where(HrEmployeeProfile.user_id == user_id)))
     if year and month:
         start, end = month_bounds(year, month)
         q = q.filter(HrOvertime.work_date >= start, HrOvertime.work_date <= end)
@@ -459,17 +615,15 @@ async def list_overtime(
 def _finish_ot(db: Session, ot: HrOvertime, actor: User, outcome: str, comment: str | None) -> None:
     if ot.status != "pending":
         return
-    if outcome == "approved":
-        from app.modules.hr.services.period_lock import assert_open
-
-        assert_open(db, ot.user_id, ot.work_date)  # payroll period lock
+    if outcome == "approved" and ot.profile_id:
+        assert_open(db, ot.profile_id, ot.work_date)  # payroll period lock
     ot.decided_by_id = actor.id
     ot.decided_at = datetime.now(timezone.utc)
     ot.decision_remarks = (comment or "").strip() or None
     if outcome == "approved":
         minutes = min(ot.approved_minutes or ot.claimed_minutes, ot.claimed_minutes)
         rules = TimeRules.load(db)
-        used = ot_used_in_quarter(db, ot.user_id, ot.work_date, with_pending=False, exclude_id=ot.id)
+        used = ot_used_in_quarter(db, ot.profile_id, ot.work_date, with_pending=False, exclude_id=ot.id)
         warn = _quarter_check(rules, used, minutes, ot.work_date, "The employee already has approved")
         if warn:
             ot.decision_remarks = ((ot.decision_remarks + " — ") if ot.decision_remarks else "") + "Over the quarterly limit: " + warn
@@ -523,7 +677,7 @@ async def approve_overtime(ot_id: int, payload: HrOvertimeDecisionPayload | None
         raise HTTPException(status_code=400, detail="Say why you are approving fewer minutes than claimed, so the employee knows.")
     rules = TimeRules.load(db)
     if rules.ot_cap_action == "block":
-        _quarter_check(rules, ot_used_in_quarter(db, ot.user_id, ot.work_date, with_pending=False, exclude_id=ot.id),
+        _quarter_check(rules, ot_used_in_quarter(db, ot.profile_id, ot.work_date, with_pending=False, exclude_id=ot.id),
                        ot.approved_minutes or ot.claimed_minutes, ot.work_date, "The employee already has approved")
     db.flush()  # the engine callback re-reads the row
     if not hr_approvals.decide(db, OT_ENTITY, ot.id, user, True, remarks, what="overtime request"):
@@ -552,6 +706,19 @@ async def reject_overtime(ot_id: int, payload: HrOvertimeDecisionPayload,
 async def cancel_overtime(ot_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     ot = _load_ot(db, ot_id, lock=True)
     ensure_self_or_hr(user, ot.user_id, "edit", "attendance", "edit")
+    if ot.source == "hr" and ot.profile_id and ot.status == "approved":
+        # Overtime HR entered for a person who cannot sign in (approved at once): HR can take it back while the month is open.
+        ensure_feature_action(user, "hr", "attendance", "time_evaluation", "view")
+        prof = _record_or_404(db, ot.profile_id)
+        hr_approvals.ensure_record_in_scope(db, user, prof)
+        assert_open(db, prof.id, ot.work_date)
+        ot.status, ot.approved_minutes = "cancelled", None
+        ot.decided_by_id, ot.decided_at = user.id, datetime.now(timezone.utc)
+        record_audit(db, entity_type=OT_ENTITY, entity_id=ot.id, action="cancelled", module_key="hr",
+                     summary=f"{ot.request_no} cancelled by {user.name} (overtime entered for {person_name(prof, None)})", user_id=user.id)
+        db.commit()
+        db.refresh(ot)
+        return _ot_responses(db, [ot], user)[0]
     hr_approvals.ensure_scope_unless_party(db, user, ot, ot.user_id)
     _pending_or_400(ot, "cancelled")
     hr_approvals.withdraw(db, OT_ENTITY, ot.id, user)

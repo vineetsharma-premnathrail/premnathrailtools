@@ -1,6 +1,6 @@
 # Code reference (backend): rnd
 
-> **GENERATED FILE. Do not edit by hand.** Source: Python source parsed with `ast` (no code is executed). Generated on 2026-12-07 from commit 95038938. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: Python source parsed with `ast` (no code is executed). Generated on 2026-12-08 from commit 9d964419 plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
 Public classes and functions with the first line of their docstring. Private names (leading `_`) are counted, not listed.
@@ -201,6 +201,7 @@ R&D work on a requirement: tasks the head hands out, linked projects and the
 - `async document_content(document_id: int, db: Session=Depends(get_db), user: User=Depends(get_current_user))`: 
 - `async document_preview(document_id: int, db: Session=Depends(get_db), user: User=Depends(get_current_user))`: Short-lived Microsoft-viewer link for the in-portal viewer (Word, Excel, PowerPoint, ...),
 - `async document_download_url(document_id: int, db: Session=Depends(get_db), user: User=Depends(get_current_use…`: 
+- `async replace_requirement_document(document_id: int, file: UploadFile=File(...), db: Session=Depends(get_db),…`: Replace from the requirement's Documents tab: same row, same category and
 - `async delete_task_document(document_id: int, db: Session=Depends(get_db), user: User=Depends(get_current_user…`: Remove a file from a task. The SharePoint file is kept (task files may be shared
 - `async replace_task_document(document_id: int, file: UploadFile=File(...), db: Session=Depends(get_db), user: …`: Put a new file in place of a task file: same task, same place in the list.
 - `async my_tasks(include_done: bool=False, db: Session=Depends(get_db), user: User=Depends(get_current_user))`: Tasks assigned to me across requirements (open + awaiting review by default).
@@ -225,7 +226,7 @@ R&D work on a requirement: tasks the head hands out, linked projects and the
 - `async reopen_task(task_id: int, payload: ReviewPayload, db: Session=Depends(get_db), user: User=Depends(get_c…`: 
 - `async delete_task(task_id: int, db: Session=Depends(get_db), user: User=Depends(get_current_user))`: Remove a cancelled task for good (with its sub-tasks, history, approval requests and files on the
 - `async cancel_task(task_id: int, payload: ReviewPayload, db: Session=Depends(get_db), user: User=Depends(get_c…`: 
-- _29 private name(s) not listed_
+- _31 private name(s) not listed_
 
 ### `app/modules/rnd/routes/requirements.py`
 
@@ -359,6 +360,7 @@ Who may do what on an R&D requirement (a CRM Inquiry / Tender sent to R&D).
 - `is_head(db: Session, user: User, roles: dict[int, str] \| None=None)`: 
 - `is_head_for_decision(db: Session, user: User, roles: dict[int, str] \| None=None)`: Head for DECISIONS (accept / return a requirement, review a task, release or
 - `can_create_technical_offer(db: Session, user: User)`: Heads always; others with R&D › Requirements › Technical Offer team ›
+- `can_share_with_bd(db: Session, user: User)`: 'Share with BD' on the Documents tab: the R&D head, admin, or R&D › Requirements ›
 - `can_view_technical_offer(db: Session, user: User)`: Creators, plus Technical Offer team › View — they see every requirement
 - `can_accept(db: Session, user: User)`: Accept a requirement: the R&D head, or R&D › Requirements › Review › Approve. Not an
 - `rnd_users(db: Session)`: 
@@ -452,6 +454,7 @@ Planning fields shared by R&D requirement tasks and R&D project tasks:
 - `fields_out(task)`: 
 - `apply_create(task, *, priority: str \| None, start_date: str \| None, work_status: str \| None, checklist: st…`: 
 - `apply_edit(task, data: dict, actor_name: str, user)`: Edit-form changes to the planning fields; returns lines for the activity log.
+- `main_task_details(db, model, tasks: list, name_of)`: Sub-task id → a read-only summary of its main task, for the sub-tasks whose giver chose
 - `apply_progress(task, *, work_status: str \| None, item_id: str \| None, done: bool \| None, actor_name: str, …`: Assignee / reviewer ticks a checklist step, changes the work status or
 - `ensure_checklist_done(task)`: 
 - _1 private name(s) not listed_

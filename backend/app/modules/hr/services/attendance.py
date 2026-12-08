@@ -17,8 +17,23 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.modules.hr.models.attendance import ATTENDANCE_STATUSES, HrAttendance
+from app.modules.hr.models.employee_profile import HrEmployeeProfile
 from app.modules.hr.models.masters import HrShift
-from app.modules.hr.services.calendar import IST, CalendarCache, EmployeeContext, daterange, today_ist
+from app.modules.hr.services.calendar import IST, CalendarCache, EmployeeContext, daterange, profile_of_user, today_ist
+
+# Shown when a signed-in account has no HR employee record (My HR attendance, check-in, corrections).
+NO_RECORD_MSG = (
+    "No HR employee record is attached to your account, so there is nothing to show here. Ask HR to attach your "
+    "account to your employee record (Organization > Users > your name > Link HR employee)."
+)
+
+
+def my_record(db: Session, user) -> HrEmployeeProfile:
+    """The HR record of the signed-in account (the person attendance is kept on), or 404 with the fix."""
+    profile = profile_of_user(db, user.id)
+    if profile is None:
+        raise HTTPException(status_code=404, detail=NO_RECORD_MSG)
+    return profile
 
 STATUS_LABELS = {
     "present": "Present", "absent": "Absent", "half_day": "Half day", "on_leave": "On leave",
@@ -89,7 +104,7 @@ def fmt_time(dt: datetime | None) -> str | None:
 def upsert_attendance(
     db: Session,
     *,
-    user_id: int,
+    profile_id: int,
     attendance_date: date,
     status: str,
     source: str,
@@ -99,17 +114,22 @@ def upsert_attendance(
     remarks: str | None = None,
     shift_id: int | None = None,
     keep_times: bool = False,
+    user_id: int | None = None,
 ) -> tuple[HrAttendance, bool]:
-    """Returns (row, created)."""
+    """Returns (row, created). The person is the HR record (`profile_id`); `user_id`
+    is the account attached to it (looked up when not given, None for no-login people)."""
     if status not in ATTENDANCE_STATUSES:
         raise HTTPException(status_code=400, detail=f"Unknown attendance status '{status}'. Use one of: {', '.join(ATTENDANCE_STATUSES)}.")
     from app.modules.hr.services.period_lock import assert_open
 
-    assert_open(db, user_id, attendance_date)  # payroll period lock (models/attendance_period.py)
-    row = db.query(HrAttendance).filter(HrAttendance.user_id == user_id, HrAttendance.attendance_date == attendance_date).first()
+    assert_open(db, profile_id, attendance_date)  # payroll period lock (models/attendance_period.py)
+    row = db.query(HrAttendance).filter(HrAttendance.profile_id == profile_id, HrAttendance.attendance_date == attendance_date).first()
     created = row is None
     if created:
-        row = HrAttendance(user_id=user_id, attendance_date=attendance_date)
+        if user_id is None:
+            prof = db.get(HrEmployeeProfile, profile_id)
+            user_id = prof.user_id if prof is not None else None
+        row = HrAttendance(profile_id=profile_id, user_id=user_id, attendance_date=attendance_date)
         db.add(row)
     row.status = status
     row.source = source
@@ -168,25 +188,26 @@ def day_view(cache: CalendarCache, ctx: EmployeeContext, d: date, row: HrAttenda
         return DayView(date=d, status="holiday", computed=True, holiday_name=hol_name, day_kind=kind)
     if kind == "weekly_off":
         return DayView(date=d, status="weekly_off", computed=True, day_kind=kind)
-    if d <= today and cache.leave_pending(ctx.user.id, d):
+    if d <= today and cache.leave_pending(ctx.pid, d):
         return DayView(date=d, status="absent", computed=True, day_kind=kind, leave_pending=True)
     return DayView(date=d, status="unmarked" if d <= today else None, computed=True, day_kind=kind)
 
 
-def rows_for(db: Session, user_ids: list[int], start: date, end: date) -> dict[tuple[int, date], HrAttendance]:
-    if not user_ids:
+def rows_for(db: Session, profile_ids: list[int], start: date, end: date) -> dict[tuple[int, date], HrAttendance]:
+    """Stored attendance rows keyed (HR record id, date)."""
+    if not profile_ids:
         return {}
     rows = (
         db.query(HrAttendance)
-        .filter(HrAttendance.user_id.in_(user_ids), HrAttendance.attendance_date >= start, HrAttendance.attendance_date <= end)
+        .filter(HrAttendance.profile_id.in_(profile_ids), HrAttendance.attendance_date >= start, HrAttendance.attendance_date <= end)
         .all()
     )
-    return {(r.user_id, r.attendance_date): r for r in rows}
+    return {(r.profile_id, r.attendance_date): r for r in rows}
 
 
 def month_days(cache: CalendarCache, ctx: EmployeeContext, start: date, end: date, rows: dict[tuple[int, date], HrAttendance]) -> list[DayView]:
     today = today_ist()
-    return [day_view(cache, ctx, d, rows.get((ctx.user.id, d)), today) for d in daterange(start, end)]
+    return [day_view(cache, ctx, d, rows.get((ctx.pid, d)), today) for d in daterange(start, end)]
 
 
 def summarize(days: list[DayView]) -> dict:

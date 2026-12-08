@@ -18,6 +18,9 @@ class HrDashboardHeadcount(BaseModel):
 
 class HrDashboardPerson(BaseModel):
     user_id: int | None = None
+    profile_id: int | None = None
+    has_login: bool | None = None
+    login_active: bool | None = None
     name: str
     employee_code: str | None = None  # Work ID
     date: dt.date | None = None
@@ -30,7 +33,10 @@ class HrDashboardPerson(BaseModel):
 
 class HrDashboardOnLeave(BaseModel):
     request_id: int
-    user_id: int
+    user_id: int | None = None
+    profile_id: int | None = None
+    has_login: bool = True
+    login_active: bool = True
     name: str
     employee_code: str | None = None  # Work ID
     leave_type: str
@@ -111,7 +117,10 @@ class HrDashboardVisitors(BaseModel):
 
 
 class HrDashboardProbationItem(BaseModel):
-    user_id: int
+    user_id: int | None = None
+    profile_id: int | None = None
+    has_login: bool = True
+    login_active: bool = True
     name: str
     employee_code: str | None = None  # Work ID
     probation_end_date: dt.date

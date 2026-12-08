@@ -15,7 +15,8 @@ const sectionStyle: React.CSSProperties = {
 
 // One employee's attendance month (HR employee detail). Editing happens on
 // the HR Attendance page's "Employee month" tab.
-export default function EmployeeAttendanceTab({ userId }: { userId: number }) {
+// The person is the HR record (`profileId`, works with or without a portal login); an account without an HR record yet falls back to `userId`.
+export default function EmployeeAttendanceTab({ userId, profileId }: { userId?: number; profileId?: number | null }) {
   const now = new Date()
   const [year, setYear] = useState(now.getFullYear())
   const [month, setMonth] = useState(now.getMonth() + 1)
@@ -24,12 +25,14 @@ export default function EmployeeAttendanceTab({ userId }: { userId: number }) {
   const [error, setError] = useState<string[]>([])
 
   useEffect(() => {
+    if (!profileId && !userId) return
     setLoading(true)
-    hrApi.getEmployeeAttendanceMonth(userId, year, month)
+    const req = profileId ? hrApi.getRecordAttendanceMonth(profileId, year, month) : hrApi.getEmployeeAttendanceMonth(userId as number, year, month)
+    req
       .then((d) => { setData(d); setError([]) })
       .catch((err) => setError(extractErrorMessages(err, "Could not load this employee's attendance.")))
       .finally(() => setLoading(false))
-  }, [userId, year, month])
+  }, [userId, profileId, year, month])
 
   return (
     <div style={sectionStyle}>

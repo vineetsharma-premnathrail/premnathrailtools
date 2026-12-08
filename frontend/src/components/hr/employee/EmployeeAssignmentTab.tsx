@@ -47,7 +47,7 @@ export default function EmployeeAssignmentTab({ userId }: { userId: number }) {
       setOpts({
         depts: lk.departments.map((d: { id: number; name: string }) => ({ value: String(d.id), label: d.name })),
         plants: lk.branches.map((b: { id: number; name: string }) => ({ value: String(b.id), label: b.name })),
-        people: lk.employees.filter((e: { user_id: number }) => e.user_id !== userId).map((e: { user_id: number; user_name: string; employee_code: string | null }) => ({ value: String(e.user_id), label: personLabel(e.user_name, e.employee_code) })),
+        people: lk.employees.filter((e: { user_id: number | null }) => e.user_id != null && e.user_id !== userId).map((e: { user_id: number; user_name: string; employee_code: string | null }) => ({ value: String(e.user_id), label: personLabel(e.user_name, e.employee_code) })),
         desigs: desigs.filter((d) => d.is_active).map((d) => ({ value: String(d.id), label: d.name })),
         grades: grades.filter((g) => g.is_active).map((g) => ({ value: String(g.id), label: `${g.code} — ${g.name}` })),
         ccs: (ccs as { id: number; code: string; name: string; status?: string }[]).filter((c) => (c.status || 'active') === 'active').map((c) => ({ value: String(c.id), label: `${c.code} — ${c.name}` })),

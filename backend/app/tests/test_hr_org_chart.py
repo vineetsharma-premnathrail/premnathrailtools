@@ -123,7 +123,7 @@ def _node(g, name):
 
 def _leave(db, w, requester, approver, no="LV-2026-0801"):
     lt = make_leave_type(db, "CL", "Casual Leave", 12)
-    req = HrLeaveRequest(request_no=no, user_id=requester.id, leave_type_id=lt.id, from_date=date(2026, 11, 2), to_date=date(2026, 11, 2),
+    req = HrLeaveRequest(request_no=no, user_id=requester.id, profile_id=pid(db, requester), leave_type_id=lt.id, from_date=date(2026, 11, 2), to_date=date(2026, 11, 2),
                          days=Decimal("1"), status="pending", approver_id=approver.id)
     db.add(req)
     db.commit()

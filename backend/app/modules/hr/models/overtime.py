@@ -17,7 +17,7 @@ from app.db.base import Base
 from app.db.mixins import TimestampMixin
 
 OVERTIME_STATUSES = ("pending", "approved", "rejected", "cancelled")
-OVERTIME_SOURCES = ("self", "evaluation")
+OVERTIME_SOURCES = ("self", "evaluation", "hr")  # hr = entered by HR for a no-login person
 
 
 class HrOvertime(Base, TimestampMixin):
@@ -27,7 +27,10 @@ class HrOvertime(Base, TimestampMixin):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     request_no: Mapped[str] = mapped_column(String(30), unique=True, index=True, nullable=False)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True, nullable=False)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), index=True, nullable=True)
+    # The person (HR record): every read and write keys on this (owner, 2026-12-08: attendance needs no portal login).
+    # user_id is the account attached at the time the row was written - informational, empty for no-login people.
+    profile_id: Mapped[int | None] = mapped_column(ForeignKey("hr_employee_profiles.id", ondelete="RESTRICT"), index=True, nullable=True)
     work_date: Mapped[date] = mapped_column(Date, index=True, nullable=False)
     # What time evaluation computed when the request was raised.
     computed_minutes: Mapped[int] = mapped_column(Integer, nullable=False)

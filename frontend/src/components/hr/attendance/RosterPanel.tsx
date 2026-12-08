@@ -8,13 +8,14 @@ import { extractErrorMessages } from '@/lib/validation'
 import { primaryBtnStyle, secondaryBtnStyle, RowCount } from '@/components/shared/ui'
 import DateField from '@/components/erp/DateField'
 import { TEXT } from '@/lib/theme'
+import NoLoginTag from '@/components/hr/attendance/NoLoginTag'
 import { SheetSection, SheetIcon, Req, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
 import {
   Banner, ErrorRows, PortalModal, addDays, dmy, downloadBlob, h3, hint, inputStyle, labelStyle, localIso, sectionStyle, tableWrap, td, th,
 } from '@/components/hr/hcmUi'
 
 type Day = { date: string; rostered: boolean; shift_id: number | null; shift_code: string | null; is_weekly_off: boolean; holiday: string | null; source: string | null; locked: boolean }
-type Row = { user_id: number; user_name: string; employee_code: string | null; default_shift_code: string | null; days: Day[] }
+type Row = { profile_id: number; user_id: number | null; has_login?: boolean; login_active?: boolean; user_name: string; employee_code: string | null; default_shift_code: string | null; days: Day[] }
 type Shift = { id: number; code: string; name: string; branch_id: number | null }
 type Pattern = { id: number; code: string; name: string; branch_id: number | null; cycle_days: number; pattern: string[]; is_active: boolean }
 
@@ -65,7 +66,7 @@ export default function RosterPanel() {
   const saveCell = async (shiftId: number | null, off: boolean, clear = false) => {
     if (!cell) return
     try {
-      await hrRosterApi.setCells([{ user_id: cell.row.user_id, date: cell.day.date, shift_id: shiftId, is_weekly_off: off, clear }])
+      await hrRosterApi.setCells([{ profile_id: cell.row.profile_id, date: cell.day.date, shift_id: shiftId, is_weekly_off: off, clear }])
       setCell(null); setNotice('Roster updated.'); load()
     } catch (err) { setError(extractErrorMessages(err, "Couldn't save the roster day.")) }
   }
@@ -73,7 +74,7 @@ export default function RosterPanel() {
   const runGenerate = async () => {
     if (!gen.pattern_id) { setError(['Pick a pattern to generate from.']); return }
     try {
-      const res = await hrRosterApi.generate({ pattern_id: Number(gen.pattern_id), user_ids: rows.map((r) => r.user_id), from_date: from, to_date: gen.to || to, overwrite: gen.overwrite })
+      const res = await hrRosterApi.generate({ pattern_id: Number(gen.pattern_id), profile_ids: rows.map((r) => r.profile_id), from_date: from, to_date: gen.to || to, overwrite: gen.overwrite })
       setGen({ ...gen, open: false })
       setNotice(`Roster generated: ${res.created} new day(s), ${res.updated} replaced, ${res.skipped.length} skipped${res.skipped.length ? ` (e.g. ${res.skipped[0].reason})` : ''}.`)
       load()
@@ -131,10 +132,10 @@ export default function RosterPanel() {
           </thead>
           <tbody>
             {busy && !rows.length && <tr><td style={td} colSpan={days.length + 1}>Loading…</td></tr>}
-            {!busy && !rows.length && <tr><td style={td} colSpan={days.length + 1}>No active employees for this plant.</td></tr>}
+            {!busy && !rows.length && <tr><td style={td} colSpan={days.length + 1}>No employee records for this plant.</td></tr>}
             {rows.map((r) => (
-              <tr key={r.user_id}>
-                <td style={{ ...td, whiteSpace: 'nowrap' }}><b>{r.user_name}</b><div style={{ fontSize: 11, color: TEXT.muted }}>{r.employee_code || '—'} · default {r.default_shift_code || '—'}</div></td>
+              <tr key={r.profile_id}>
+                <td style={{ ...td, whiteSpace: 'nowrap' }}><b>{r.user_name}</b><NoLoginTag who={r} /><div style={{ fontSize: 11, color: TEXT.muted }}>{r.employee_code || '—'} · default {r.default_shift_code || '—'}</div></td>
                 {r.days.map((d) => {
                   const label = d.holiday ? 'H' : d.is_weekly_off ? 'WO' : d.shift_code || '—'
                   const color = d.holiday ? '#0EA5E9' : d.is_weekly_off ? '#64748B' : d.rostered ? '#E85A1F' : TEXT.body
@@ -155,7 +156,7 @@ export default function RosterPanel() {
       {canImport && (
         <div style={sectionStyle}>
           <h3 style={h3}>Upload roster (CSV)</h3>
-          <p style={hint}>Columns: employee_code or email, date, shift (code), weekly_off (yes/no). Check the file first, then import.</p>
+          <p style={hint}>Columns: employee_code (Employee ID) or email, date, shift (code), weekly_off (yes/no). Check the file first, then import.</p>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
             <input type="file" accept=".csv" onChange={(e) => setFile(e.target.files?.[0] || null)} style={{ ...inputStyle, maxWidth: 320 }} />
             <button type="button" style={secondaryBtnStyle} onClick={async () => downloadBlob(await hrRosterApi.template(), 'shift_roster_template.csv')}>Template</button>

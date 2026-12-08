@@ -227,7 +227,13 @@ export interface TimeMonthItem extends TimeTotals {
 export interface OvertimeRequest {
   id: number
   request_no: string
-  user_id: number
+  user_id: number | null
+  profile_id?: number
+  has_login?: boolean
+  login_active?: boolean
+  employee_name?: string | null
+  /** Set only when HR entered the overtime for the employee (people with no login). */
+  entered_by_name?: string | null
   work_date: string
   computed_minutes: number
   claimed_minutes: number

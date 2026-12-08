@@ -1,10 +1,11 @@
 """Biometric punch import and day evaluation (SAP PT_ERL00 / time events).
 
 Import: rows of (employee_code | email, timestamp | date + time, direction,
-device). A punch already stored (same employee, same minute-exact
-timestamp) is a duplicate and skipped.
+device). A punch already stored (same employee record, same minute-exact
+timestamp) is a duplicate and skipped. The person is the HR record
+(profile_id), with or without a portal login (owner, 2026-12-08).
 
-derive_day(user, d) builds hr_attendance from the punches inside the day's
+derive_day(profile, d) builds hr_attendance from the punches inside the day's
 shift window (shift start − 4 h … shift end + 6 h; a night shift's window
 runs into the next morning; no shift = the calendar day):
 - check-in = first IN (or first punch when the device gives no direction),
@@ -35,7 +36,7 @@ from app.modules.hr.models.employee_profile import HrEmployeeProfile
 from app.modules.hr.models.punch import HrPunch
 from app.modules.hr.services import period_lock
 from app.modules.hr.services.attendance import parse_date_cell, parse_time_cell, read_csv
-from app.modules.hr.services.calendar import IST, CalendarCache
+from app.modules.hr.services.calendar import IST, CalendarCache, person_name
 from app.modules.hr.services.time_evaluation import TimeRules, as_ist, worked_minutes
 from app.modules.main.models.user import User
 
@@ -156,13 +157,22 @@ class ImportResult:
 
 
 def import_punches(db: Session, rows: list[dict], actor: User, *, dry_run: bool, in_scope: set[int] | None) -> ImportResult:
+    """`in_scope`: HR record ids the importer may touch (None = all). Rows identify the HR record by
+    Employee ID (employee_code) or by email (the account's, or the record's work e-mail)."""
     if len(rows) > MAX_ROWS:
         raise HTTPException(status_code=400, detail=f"The file has {len(rows):,} rows; the limit is {MAX_ROWS:,}. Split it by date range.")
     res = ImportResult(batch=f"PB-{datetime.now(IST):%Y%m%d%H%M%S}-{uuid.uuid4().hex[:4]}", total_rows=len(rows))
-    by_email = {u.email.lower(): u for u in db.query(User).all() if u.email}
-    users = {u.id: u for u in by_email.values()}
-    by_code = {p.employee_code.strip().lower(): p.user_id
-               for p in db.query(HrEmployeeProfile).filter(HrEmployeeProfile.employee_code.isnot(None)).all()}
+    profiles = {p.id: p for p in db.query(HrEmployeeProfile).all()}
+    accounts = {u.id: u for u in db.query(User).filter(User.id.in_({p.user_id for p in profiles.values() if p.user_id} or {-1})).all()}
+    by_code = {p.employee_code.strip().lower(): p.id for p in profiles.values() if p.employee_code}
+    by_email: dict[str, int] = {}
+    for p in profiles.values():
+        if p.work_email:
+            by_email[p.work_email.strip().lower()] = p.id
+    for p in profiles.values():
+        acc = accounts.get(p.user_id) if p.user_id else None
+        if acc is not None and acc.email:
+            by_email[acc.email.strip().lower()] = p.id  # the account's e-mail wins over a work e-mail
     seen: set[tuple[int, datetime]] = set()
     for idx, r in enumerate(rows, start=2):
         code = str(r.get("employee_code") or r.get("emp_code") or r.get("code") or "").strip()
@@ -172,23 +182,23 @@ def import_punches(db: Session, rows: list[dict], actor: User, *, dry_run: bool,
         def err(msg):
             res.errors.append({"row": idx, "identifier": ident, "message": msg})
 
-        user = None
+        prof = None
         if code:
-            uid = by_code.get(code.lower())
-            user = users.get(uid) if uid else None
-            if user is None:
-                err(f"No employee has the code '{code}'. Check it against HR > Employees (the biometric enrolment number must equal the employee code).")
+            prof = profiles.get(by_code.get(code.lower()) or 0)
+            if prof is None:
+                err(f"Employee ID '{code}' is not an HR record. Check it against HR > Employees, or add the employee there first.")
                 continue
         elif email:
-            user = by_email.get(email)
-            if user is None:
-                err(f"No portal user has the email '{email}'.")
+            prof = profiles.get(by_email.get(email) or 0)
+            if prof is None:
+                err(f"No HR employee record has the email '{email}'. Use the Employee ID, or add the employee under HR > Employees.")
                 continue
         else:
             err("employee_code and email are both empty. Fill one of them.")
             continue
-        if in_scope is not None and user.id not in in_scope:
-            err(f"{user.name} is outside your HR data access. Remove the row, or ask an admin to widen it in Organization › Role & Permissions.")
+        pid = prof.id
+        if in_scope is not None and pid not in in_scope:
+            err(f"{person_name(prof, accounts.get(prof.user_id) if prof.user_id else None)} is outside your HR data access. Remove the row, or ask an admin to widen it in Organization › Role & Permissions.")
             continue
         ts = _row_timestamp(r)
         if ts is None:
@@ -200,16 +210,16 @@ def import_punches(db: Session, rows: list[dict], actor: User, *, dry_run: bool,
             err(f"Direction '{raw_dir}' isn't recognised. Use in / out (or leave it blank when the device doesn't record it).")
             continue
         ts = ts.replace(second=0, microsecond=0)
-        key = (user.id, ts)
-        if key in seen or db.query(HrPunch.id).filter(HrPunch.user_id == user.id, HrPunch.punched_at == ts).first():
+        key = (pid, ts)
+        if key in seen or db.query(HrPunch.id).filter(HrPunch.profile_id == pid, HrPunch.punched_at == ts).first():
             res.duplicates += 1
             continue
         seen.add(key)
         res.inserted += 1
-        res.days.add((user.id, ts.date()))
-        res.days.add((user.id, ts.date() - timedelta(days=1)))  # may close a night shift that began the day before
+        res.days.add((pid, ts.date()))
+        res.days.add((pid, ts.date() - timedelta(days=1)))  # may close a night shift that began the day before
         if not dry_run:
-            db.add(HrPunch(user_id=user.id, punched_at=ts, direction=direction,
+            db.add(HrPunch(profile_id=pid, user_id=prof.user_id, punched_at=ts, direction=direction,
                            device_id=str(r.get("device_id") or r.get("device") or "").strip() or None,
                            source="biometric", import_batch=res.batch, created_by_id=actor.id))
     if not dry_run:
@@ -240,30 +250,32 @@ def _window(d: date, shift, next_shift, rules: PunchRules) -> tuple[datetime, da
 
 @dataclass
 class DayResult:
-    user_id: int
+    profile_id: int         # the HR record (the person)
     date: date
     action: str            # created / updated / skipped / none
     status: str | None = None
     exceptions: list[str] = field(default_factory=list)
+    user_id: int | None = None   # the account attached to the record (None = no portal login)
 
 
-def derive_day(db: Session, cache: CalendarCache, user: User, d: date, rules: PunchRules, trules: TimeRules,
+def derive_day(db: Session, cache: CalendarCache, profile: HrEmployeeProfile, d: date, rules: PunchRules, trules: TimeRules,
                actor: User | None) -> DayResult:
-    ctx = cache.context(user)
+    pid = profile.id
+    ctx = cache.context(None, profile)
     shift = cache.shift_on(ctx, d)
     w_start, w_end = _window(d, shift, cache.shift_on(ctx, d + timedelta(days=1)), rules)
     # Only verified punches count: a phone punch outside every punch location
     # waits for the manager ('pending') and a rejected one never counts.
-    punches = (db.query(HrPunch).filter(HrPunch.user_id == user.id, HrPunch.punched_at >= w_start, HrPunch.punched_at < w_end,
+    punches = (db.query(HrPunch).filter(HrPunch.profile_id == pid, HrPunch.punched_at >= w_start, HrPunch.punched_at < w_end,
                                         HrPunch.status == "verified")
                .order_by(HrPunch.punched_at.asc()).all())
-    res = DayResult(user_id=user.id, date=d, action="none")
+    res = DayResult(profile_id=pid, user_id=profile.user_id, date=d, action="none")
     if not punches:
         # An entry built from punches that now belong to the day before (an
         # overnight check-out, before the day-start rule) is removed.
-        stale = db.query(HrAttendance).filter(HrAttendance.user_id == user.id, HrAttendance.attendance_date == d,
+        stale = db.query(HrAttendance).filter(HrAttendance.profile_id == pid, HrAttendance.attendance_date == d,
                                               HrAttendance.source == "import").first()
-        if stale is not None and not period_lock.is_locked(db, user.id, d):
+        if stale is not None and not period_lock.is_locked(db, pid, d):
             db.delete(stale)
             res.action = "removed"
         return res
@@ -291,12 +303,12 @@ def derive_day(db: Session, cache: CalendarCache, user: User, d: date, rules: Pu
             f"({co_t:%d-%m %H:%M}) — longer than the {rules.max_day // 60} h limit, so an OUT punch is probably missing. "
             "Check the day and regularize it if needed.")
 
-    row = db.query(HrAttendance).filter(HrAttendance.user_id == user.id, HrAttendance.attendance_date == d).first()
+    row = db.query(HrAttendance).filter(HrAttendance.profile_id == pid, HrAttendance.attendance_date == d).first()
     if row is not None and row.source in PROTECTED_SOURCES:
         res.action = "skipped"
         res.exceptions.append(f"Kept the existing {row.source} entry ({row.status}); punches don't overwrite it.")
         return res
-    if period_lock.is_locked(db, user.id, d):
+    if period_lock.is_locked(db, pid, d):
         res.action = "skipped"
         res.exceptions.append("The month is locked for payroll for this plant — the day wasn't changed.")
         return res
@@ -318,7 +330,7 @@ def derive_day(db: Session, cache: CalendarCache, user: User, d: date, rules: Pu
         res.exceptions.append(f"Only {worked} minutes between the first IN and last OUT — marked Absent (below the half-day {rules.half_day} min).")
     created = row is None
     if created:
-        row = HrAttendance(user_id=user.id, attendance_date=d)
+        row = HrAttendance(profile_id=pid, user_id=profile.user_id, attendance_date=d)
         db.add(row)
     row.status = status
     row.source = "import"
@@ -334,16 +346,15 @@ def derive_day(db: Session, cache: CalendarCache, user: User, d: date, rules: Pu
 
 
 def derive_days(db: Session, pairs, actor: User | None) -> list[DayResult]:
+    """Re-build attendance for (HR record id, date) pairs."""
     cache = CalendarCache(db)
     rules, trules = PunchRules.load(db), TimeRules.load(db)
-    users: dict[int, User] = {}
     out = []
-    for uid, d in sorted(pairs):
-        u = users.get(uid) or db.get(User, uid)
-        users[uid] = u
-        if u is None:
+    for pid, d in sorted(pairs):
+        prof = db.get(HrEmployeeProfile, pid)
+        if prof is None:
             continue
-        r = derive_day(db, cache, u, d, rules, trules, actor)
+        r = derive_day(db, cache, prof, d, rules, trules, actor)
         if r.action != "none":
             out.append(r)
     db.flush()
@@ -360,8 +371,9 @@ def close_finished_days(db: Session) -> int:
 
     today = today_ist()
     since = datetime.combine(today - timedelta(days=3), time(0, 0)).replace(tzinfo=IST)
-    uids = [r[0] for r in db.query(HrPunch.user_id).filter(HrPunch.punched_at >= since, HrPunch.status == "verified").distinct().all()]
-    pairs = {(uid, today - timedelta(days=k)) for uid in uids for k in (1, 2)}
+    pids = [r[0] for r in db.query(HrPunch.profile_id).filter(HrPunch.punched_at >= since, HrPunch.status == "verified",
+                                                              HrPunch.profile_id.isnot(None)).distinct().all()]
+    pairs = {(pid, today - timedelta(days=k)) for pid in pids for k in (1, 2)}
     changed = sum(1 for r in derive_days(db, pairs, None) if r.action in ("created", "updated"))
     db.commit()
     return changed

@@ -1,9 +1,9 @@
 # Database dictionary: hr
 
-> **GENERATED FILE. Do not edit by hand.** Source: SQLAlchemy metadata (`app.db.base.Base`). Generated on 2026-12-07 from commit 95038938. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: SQLAlchemy metadata (`app.db.base.Base`). Generated on 2026-12-08 from commit 9d964419 plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
-39 tables. Type names are the SQLAlchemy types; `PK` primary key, `FK` foreign key, `NN` not null, `U` unique.
+40 tables. Type names are the SQLAlchemy types; `PK` primary key, `FK` foreign key, `NN` not null, `U` unique.
 
 ## `hr_adms_requests`
 
@@ -86,7 +86,8 @@ Model: `HrAttendance`. One row per user per day.
 | Column | Type | Flags | Default | References |
 |---|---|---|---|---|
 | `id` | INTEGER | PK NN |  |  |
-| `user_id` | INTEGER | NN |  | users.id |
+| `user_id` | INTEGER |  |  | users.id |
+| `profile_id` | INTEGER |  |  | hr_employee_profiles.id |
 | `attendance_date` | DATE | NN |  |  |
 | `status` | VARCHAR(20) | NN |  |  |
 | `check_in` | DATETIME |  |  |  |
@@ -98,7 +99,7 @@ Model: `HrAttendance`. One row per user per day.
 | `created_at` | DATETIME | NN | db: now() |  |
 | `updated_at` | DATETIME | NN | db: now() |  |
 
-Indexes: `ix_hr_attendance_attendance_date` (attendance_date); `ix_hr_attendance_status` (status); `ix_hr_attendance_user_id` (user_id)
+Indexes: `ix_hr_attendance_attendance_date` (attendance_date); `ix_hr_attendance_profile_id` (profile_id); `ix_hr_attendance_status` (status); `ix_hr_attendance_user_id` (user_id)
 
 ## `hr_attendance_periods`
 
@@ -130,12 +131,14 @@ Model: `HrAttendanceRegularization`. AR-YYYY-NNNN — employee's request to corr
 |---|---|---|---|---|
 | `id` | INTEGER | PK NN |  |  |
 | `request_no` | VARCHAR(30) | NN U |  |  |
-| `user_id` | INTEGER | NN |  | users.id |
+| `user_id` | INTEGER |  |  | users.id |
+| `profile_id` | INTEGER |  |  | hr_employee_profiles.id |
 | `attendance_date` | DATE | NN |  |  |
 | `requested_status` | VARCHAR(20) | NN |  |  |
 | `check_in` | DATETIME |  |  |  |
 | `check_out` | DATETIME |  |  |  |
 | `reason` | TEXT |  |  |  |
+| `entered_by_id` | INTEGER |  |  | users.id |
 | `status` | VARCHAR(20) | NN | pending |  |
 | `approver_id` | INTEGER |  |  | users.id |
 | `decided_by_id` | INTEGER |  |  | users.id |
@@ -144,7 +147,23 @@ Model: `HrAttendanceRegularization`. AR-YYYY-NNNN — employee's request to corr
 | `created_at` | DATETIME | NN | db: now() |  |
 | `updated_at` | DATETIME | NN | db: now() |  |
 
-Indexes: `ix_hr_attendance_regularizations_approver_id` (approver_id); `ix_hr_attendance_regularizations_request_no` (request_no) unique; `ix_hr_attendance_regularizations_status` (status); `ix_hr_attendance_regularizations_user_id` (user_id)
+Indexes: `ix_hr_attendance_regularizations_approver_id` (approver_id); `ix_hr_attendance_regularizations_profile_id` (profile_id); `ix_hr_attendance_regularizations_request_no` (request_no) unique; `ix_hr_attendance_regularizations_status` (status); `ix_hr_attendance_regularizations_user_id` (user_id)
+
+## `hr_biometric_codes`
+
+Model: `HrBiometricCode`. Attendance ID: the User ID / PIN a person has on one machine (owner, 2026-12-08).
+
+| Column | Type | Flags | Default | References |
+|---|---|---|---|---|
+| `id` | INTEGER | PK NN |  |  |
+| `profile_id` | INTEGER | NN |  | hr_employee_profiles.id |
+| `device_id` | INTEGER | NN |  | hr_biometric_devices.id |
+| `code` | VARCHAR(20) | NN |  |  |
+| `created_by_id` | INTEGER |  |  | users.id |
+| `created_at` | DATETIME | NN | db: now() |  |
+| `updated_at` | DATETIME | NN | db: now() |  |
+
+Indexes: `ix_hr_biometric_codes_device_id` (device_id); `ix_hr_biometric_codes_profile_id` (profile_id)
 
 ## `hr_biometric_devices`
 
@@ -441,7 +460,8 @@ Model: `HrLeaveBalance`. Per user / leave type / calendar year. available = open
 | Column | Type | Flags | Default | References |
 |---|---|---|---|---|
 | `id` | INTEGER | PK NN |  |  |
-| `user_id` | INTEGER | NN |  | users.id |
+| `user_id` | INTEGER |  |  | users.id |
+| `profile_id` | INTEGER |  |  | hr_employee_profiles.id |
 | `leave_type_id` | INTEGER | NN |  | hr_leave_types.id |
 | `year` | INTEGER | NN |  |  |
 | `opening` | NUMERIC(5, 1) | NN | 0 |  |
@@ -452,7 +472,7 @@ Model: `HrLeaveBalance`. Per user / leave type / calendar year. available = open
 | `created_at` | DATETIME | NN | db: now() |  |
 | `updated_at` | DATETIME | NN | db: now() |  |
 
-Indexes: `ix_hr_leave_balances_leave_type_id` (leave_type_id); `ix_hr_leave_balances_user_id` (user_id); `ix_hr_leave_balances_year` (year)
+Indexes: `ix_hr_leave_balances_leave_type_id` (leave_type_id); `ix_hr_leave_balances_profile_id` (profile_id); `ix_hr_leave_balances_user_id` (user_id); `ix_hr_leave_balances_year` (year)
 
 ## `hr_leave_requests`
 
@@ -462,7 +482,8 @@ Model: `HrLeaveRequest`. LV-YYYY-NNNN. approver_id is captured at submission fro
 |---|---|---|---|---|
 | `id` | INTEGER | PK NN |  |  |
 | `request_no` | VARCHAR(30) | NN U |  |  |
-| `user_id` | INTEGER | NN |  | users.id |
+| `user_id` | INTEGER |  |  | users.id |
+| `profile_id` | INTEGER |  |  | hr_employee_profiles.id |
 | `leave_type_id` | INTEGER | NN |  | hr_leave_types.id |
 | `from_date` | DATE | NN |  |  |
 | `to_date` | DATE | NN |  |  |
@@ -473,6 +494,7 @@ Model: `HrLeaveRequest`. LV-YYYY-NNNN. approver_id is captured at submission fro
 | `contact_during_leave` | VARCHAR(255) |  |  |  |
 | `attachment_url` | VARCHAR(1000) |  |  |  |
 | `attachment_path` | VARCHAR(1000) |  |  |  |
+| `entered_by_id` | INTEGER |  |  | users.id |
 | `status` | VARCHAR(20) | NN | pending |  |
 | `approver_id` | INTEGER |  |  | users.id |
 | `decided_by_id` | INTEGER |  |  | users.id |
@@ -482,7 +504,7 @@ Model: `HrLeaveRequest`. LV-YYYY-NNNN. approver_id is captured at submission fro
 | `created_at` | DATETIME | NN | db: now() |  |
 | `updated_at` | DATETIME | NN | db: now() |  |
 
-Indexes: `ix_hr_leave_requests_approver_id` (approver_id); `ix_hr_leave_requests_from_date` (from_date); `ix_hr_leave_requests_leave_type_id` (leave_type_id); `ix_hr_leave_requests_request_no` (request_no) unique; `ix_hr_leave_requests_status` (status); `ix_hr_leave_requests_user_id` (user_id)
+Indexes: `ix_hr_leave_requests_approver_id` (approver_id); `ix_hr_leave_requests_from_date` (from_date); `ix_hr_leave_requests_leave_type_id` (leave_type_id); `ix_hr_leave_requests_profile_id` (profile_id); `ix_hr_leave_requests_request_no` (request_no) unique; `ix_hr_leave_requests_status` (status); `ix_hr_leave_requests_user_id` (user_id)
 
 ## `hr_leave_types`
 
@@ -606,7 +628,8 @@ Model: `HrOvertime`. OT-YYYY-NNNN.
 |---|---|---|---|---|
 | `id` | INTEGER | PK NN |  |  |
 | `request_no` | VARCHAR(30) | NN U |  |  |
-| `user_id` | INTEGER | NN |  | users.id |
+| `user_id` | INTEGER |  |  | users.id |
+| `profile_id` | INTEGER |  |  | hr_employee_profiles.id |
 | `work_date` | DATE | NN |  |  |
 | `computed_minutes` | INTEGER | NN |  |  |
 | `claimed_minutes` | INTEGER | NN |  |  |
@@ -622,7 +645,7 @@ Model: `HrOvertime`. OT-YYYY-NNNN.
 | `created_at` | DATETIME | NN | db: now() |  |
 | `updated_at` | DATETIME | NN | db: now() |  |
 
-Indexes: `ix_hr_overtime_approver_id` (approver_id); `ix_hr_overtime_request_no` (request_no) unique; `ix_hr_overtime_status` (status); `ix_hr_overtime_user_id` (user_id); `ix_hr_overtime_work_date` (work_date)
+Indexes: `ix_hr_overtime_approver_id` (approver_id); `ix_hr_overtime_profile_id` (profile_id); `ix_hr_overtime_request_no` (request_no) unique; `ix_hr_overtime_status` (status); `ix_hr_overtime_user_id` (user_id); `ix_hr_overtime_work_date` (work_date)
 
 ## `hr_position_assignments`
 
@@ -678,7 +701,8 @@ Model: `HrPunch`.
 | Column | Type | Flags | Default | References |
 |---|---|---|---|---|
 | `id` | INTEGER | PK NN |  |  |
-| `user_id` | INTEGER | NN |  | users.id |
+| `user_id` | INTEGER |  |  | users.id |
+| `profile_id` | INTEGER |  |  | hr_employee_profiles.id |
 | `punched_at` | DATETIME | NN |  |  |
 | `direction` | VARCHAR(5) |  |  |  |
 | `device_id` | VARCHAR(50) |  |  |  |
@@ -695,7 +719,7 @@ Model: `HrPunch`.
 | `created_at` | DATETIME | NN | db: now() |  |
 | `updated_at` | DATETIME | NN | db: now() |  |
 
-Indexes: `ix_hr_punches_import_batch` (import_batch); `ix_hr_punches_location_id` (location_id); `ix_hr_punches_punched_at` (punched_at); `ix_hr_punches_status` (status); `ix_hr_punches_user_id` (user_id)
+Indexes: `ix_hr_punches_import_batch` (import_batch); `ix_hr_punches_location_id` (location_id); `ix_hr_punches_profile_id` (profile_id); `ix_hr_punches_punched_at` (punched_at); `ix_hr_punches_status` (status); `ix_hr_punches_user_id` (user_id)
 
 ## `hr_reporting_changes`
 
@@ -863,7 +887,8 @@ Model: `HrShiftRoster`.
 | Column | Type | Flags | Default | References |
 |---|---|---|---|---|
 | `id` | INTEGER | PK NN |  |  |
-| `user_id` | INTEGER | NN |  | users.id |
+| `user_id` | INTEGER |  |  | users.id |
+| `profile_id` | INTEGER |  |  | hr_employee_profiles.id |
 | `roster_date` | DATE | NN |  |  |
 | `shift_id` | INTEGER |  |  | hr_shifts.id |
 | `is_weekly_off` | BOOLEAN | NN | False |  |
@@ -874,7 +899,7 @@ Model: `HrShiftRoster`.
 | `created_at` | DATETIME | NN | db: now() |  |
 | `updated_at` | DATETIME | NN | db: now() |  |
 
-Indexes: `ix_hr_shift_roster_roster_date` (roster_date); `ix_hr_shift_roster_user_id` (user_id)
+Indexes: `ix_hr_shift_roster_profile_id` (profile_id); `ix_hr_shift_roster_roster_date` (roster_date); `ix_hr_shift_roster_user_id` (user_id)
 
 ## `hr_shifts`
 

@@ -13,6 +13,7 @@ import MyHrTabs from '@/components/hr/MyHrTabs'
 import LeaveApplyForm from '@/components/hr/leave/LeaveApplyForm'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
 import { extractErrorMessages } from '@/lib/validation'
+import NoHrRecordNotice, { noHrRecordMessage } from '@/components/hr/NoHrRecordNotice'
 
 const STATUS_LABELS: Record<string, string> = { pending: 'Pending', approved: 'Approved', rejected: 'Rejected', cancelled: 'Cancelled' }
 const STATUS_HEX: Record<string, string> = { pending: '#F59E0B', approved: '#16A34A', rejected: '#DC2626', cancelled: '#64748B' }
@@ -49,6 +50,8 @@ export default function MyLeavePage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string[]>([])
   const [notice, setNotice] = useState('')
+  // The account has no HR employee record: a calm empty state instead of an error banner.
+  const [noRecord, setNoRecord] = useState<string | null>(null)
   const [showForm, setShowForm] = useState(false)
   const [statusFilter, setStatusFilter] = useState('')
   const [cancelTarget, setCancelTarget] = useState<HrLeaveRequest | null>(null)
@@ -57,7 +60,11 @@ export default function MyLeavePage() {
     setLoading(true)
     Promise.all([hrApi.listLeaveTypes(), hrApi.getMyLeaveBalances(year), hrApi.listMyLeaveRequests({ year, status: statusFilter || undefined })])
       .then(([t, b, r]) => { setTypes(t); setBalances(b); setRequests(r) })
-      .catch((err) => setError(extractErrorMessages(err, 'Could not load your leave.')))
+      .catch((err) => {
+        const nr = noHrRecordMessage(err)
+        if (nr) setNoRecord(nr)
+        else setError(extractErrorMessages(err, 'Could not load your leave.'))
+      })
       .finally(() => setLoading(false))
   }, [year, statusFilter])
 
@@ -87,6 +94,15 @@ export default function MyLeavePage() {
   }
 
   if (isLoading || !user) return null
+
+  if (noRecord) return (
+    <div>
+      <HrNav />
+      <MyHrTabs />
+      <h1 style={{ fontSize: 24, fontWeight: 700, color: TEXT.heading, margin: '0 0 14px' }}>My Leave</h1>
+      <NoHrRecordNotice message={noRecord} />
+    </div>
+  )
 
   const shownBalances = types
     .map((t) => ({ type: t, bal: balances.find((b) => b.leave_type_id === t.id) }))

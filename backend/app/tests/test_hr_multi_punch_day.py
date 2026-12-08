@@ -12,7 +12,7 @@ from app.tests.test_cov_hr_support import *  # noqa: F401,F403
 
 
 def _punch(db, user, when, direction=None, source="biometric"):
-    db.add(HrPunch(user_id=user.id, punched_at=when, direction=direction, source=source, status="verified"))
+    db.add(HrPunch(user_id=user.id, profile_id=pid(db, user), punched_at=when, direction=direction, source=source, status="verified"))
     db.commit()
 
 

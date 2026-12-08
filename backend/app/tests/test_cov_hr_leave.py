@@ -12,6 +12,7 @@ from app.modules.hr.models.leave import HrLeaveBalance, HrLeaveRequest
 from app.modules.hr.services.calendar import CalendarCache
 from app.modules.hr.services.leave import _prorated_quota, count_leave_days
 from app.tests.test_cov_hr_support import *  # noqa: F401,F403
+from app.tests.test_hr_time_on_record_leave import make_profile, make_user  # noqa: F401  (every account has an HR record)
 
 L = f"{HR}/leave"
 
@@ -304,7 +305,7 @@ def test_cancel_approved_future_leave_restores_balance_and_attendance(client, db
 
 def test_cancel_started_approved_leave_refused(client, db, org):
     emp, cl = org["emp"], org["cl"]
-    req = HrLeaveRequest(request_no="LV-2026-0900", user_id=emp.id, leave_type_id=cl.id,
+    req = HrLeaveRequest(request_no="LV-2026-0900", user_id=emp.id, profile_id=pid(db, emp), leave_type_id=cl.id,
                          from_date=date(2026, 10, 5), to_date=date(2026, 10, 8), days=Decimal("4"), status="approved")
     db.add(req)
     db.commit()
@@ -315,7 +316,7 @@ def test_cancel_started_approved_leave_refused(client, db, org):
 def test_approve_refused_when_attendance_shows_worked(client, db, org):
     emp, mgr, cl = org["emp"], org["mgr"], org["cl"]
     rid = apply(client, emp, cl, date(2026, 10, 12), date(2026, 10, 13)).json()["id"]
-    db.add(HrAttendance(user_id=emp.id, attendance_date=date(2026, 10, 13), status="present", source="manual"))
+    db.add(HrAttendance(user_id=emp.id, profile_id=pid(db, emp), attendance_date=date(2026, 10, 13), status="present", source="manual"))
     db.commit()
     r = client.post(f"{L}/requests/{rid}/approve", headers=hdr(mgr))
     assert r.status_code == 409 and "13-10-2026" in r.json()["detail"]
@@ -498,7 +499,7 @@ class TestSandwichAcrossRequests:
         p = preview(client, emp, cl, date(2026, 11, 23), date(2026, 11, 23))
         assert Decimal(str(p["days"])) == Decimal("1")  # worked Saturday afternoon: no sandwich
         assert apply(client, emp, cl, date(2026, 11, 28), date(2026, 11, 28)).status_code in (200, 201)
-        db.add(HrAttendance(user_id=emp.id, attendance_date=date(2026, 11, 29), status="present", source="manual"))
+        db.add(HrAttendance(user_id=emp.id, profile_id=pid(db, emp), attendance_date=date(2026, 11, 29), status="present", source="manual"))
         db.commit()
         p = preview(client, emp, cl, date(2026, 11, 30), date(2026, 11, 30))
         assert Decimal(str(p["days"])) == Decimal("1")  # worked the Sunday

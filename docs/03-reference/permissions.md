@@ -1,6 +1,6 @@
 # Permission catalogue
 
-> **GENERATED FILE. Do not edit by hand.** Source: `app/core/permission_registry.py`. Generated on 2026-12-07 from commit 95038938. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: `app/core/permission_registry.py`. Generated on 2026-12-08 from commit 9d964419 plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
 Permission id format: `module:tab:action`. Feature id: `module:tab.feature:action`. The Role editor shows exactly these modules (no phantom modules). Authority comes from the ticked grant; data scope is set separately per module.
@@ -195,6 +195,7 @@ Features (sub-tabs, sections, extra actions):
 | `requirements` | `technical_offers` | subtab | Technical Offers | Technical Offers sub-tab: see offers; create = upload a Word / PDF offer (Technical Offer team or t… |
 | `requirements` | `offer_team` | action | Technical Offer team (every requirement) | View = see every requirement and its Technical Offers and download them, without being added to eac… |
 | `requirements` | `documents` | subtab | Documents | Documents sub-tab: list the requirement's files by category, upload (create, one category per file)… |
+| `requirements` | `share_bd` | action | Share with BD | Tick Submit to allow it. Submit = the 'Share with BD' button on the Documents tab: show an R&D file… |
 | `requirements` | `settings` | subtab | R&D Settings (gear) | The R&D Settings page behind the gear next to the bell: who heads R&D and where the Technical Offer… |
 | `projects` | `tasks` | subtab | Project tasks | The Tasks board of a Prototype / Research project: see tasks, create tasks / sub-tasks, edit / reop… |
 | `projects` | `team` | picker | Project lead & team | Only carries the role's 'Assign to' rule for the Project Lead(s) and Team Members pickers of a Prot… |

@@ -186,6 +186,18 @@ def _auto_confirm_probation(db: Session, today: date, staff_ids: list[int]) -> i
     return len(rows)
 
 
+def _requester_name(db: Session, row, requester: User | None) -> str:
+    """Who raised the request: the account's name, else the HR record's (leave and corrections belong to the
+    HR record, owner 2026-12-08), else a plain placeholder."""
+    if requester is not None and requester.name:
+        return requester.name
+    pid = getattr(row, "profile_id", None)
+    profile = db.get(HrEmployeeProfile, pid) if pid else None
+    if profile is not None:
+        return profile.full_name or profile.employee_code or f"employee record #{profile.id}"
+    return requester.email if requester is not None else "an employee"
+
+
 def _pending_approval_queries(db: Session):
     """(label, entity_type, query) for every HR request type still waiting on
     a decision — same filters as services/lifecycle._pending_hr_approval_queries,
@@ -229,7 +241,7 @@ def _send_pending_approval_reminders(db: Session, today: date, hr_ids: list[int]
             approver = _user(row.approver_id)
             ref = getattr(row, "request_no", None) or getattr(row, "claim_no", None) or f"#{row.id}"
             days = (today - raised.date()).days
-            who = requester.name if requester else f"user #{row.user_id}"
+            who = _requester_name(db, row, requester)
             # HR is gated to the hr app (require_hr_module), so an approver
             # without it can't open Approvals — HR picks those up instead.
             if approver and approver.is_active and approver.id in hr_set and approver.id != row.user_id:

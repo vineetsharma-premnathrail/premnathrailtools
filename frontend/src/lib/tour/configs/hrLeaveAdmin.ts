@@ -12,9 +12,9 @@ const config: TourConfig = {
     },
     {
       target: 'hr-leave-apply-behalf-btn',
-      title: '+ Apply on behalf',
-      purpose: 'Raises a leave request for an employee who cannot do it themselves (no login, on the shop floor, sick at home).',
-      after: 'A popup with an Employee picker opens. Once you pick the employee, the normal leave form opens in the popup (leave type, dates, half-day, reason, attachment). The request still goes to that employee\'s reporting manager for approval — applying on behalf does not approve it.',
+      title: '+ Leave for employee',
+      purpose: 'Records leave for an employee who cannot apply themselves (no login, on the shop floor, sick at home).',
+      after: 'A popup with an Employee picker opens, then the normal leave form (leave type, dates, half-day, reason, attachment). For someone with no portal login the leave is saved approved at once, marked "Entered by <you> for the employee", and their supervisor is told. For someone with a login it goes to their reporting manager for approval as usual.',
       why: 'Keeps every absence on record even for workers without a computer, so attendance and leave balances stay correct.',
     },
     {

@@ -28,6 +28,13 @@ def test_users_see_exactly_their_assigned_modules(db):
     assert set(azure_admin.get_apps()) != AVAILABLE_APPS
 
 
+def _hr_record(db, user):
+    from app.modules.hr.models.employee_profile import HrEmployeeProfile
+
+    db.add(HrEmployeeProfile(user_id=user.id, full_name=user.name, employment_status="active"))
+    db.commit()
+
+
 def test_hr_routes_need_the_hr_app(client, db):
     no_hr = _user(db, "crmuser@premnathrail.com", apps=("crm",))
     r = client.get("/api/v1/hr/leave/requests/me", headers=_h(no_hr))
@@ -37,12 +44,14 @@ def test_hr_routes_need_the_hr_app(client, db):
 
 def test_hr_app_user_can_use_hr(client, db):
     hr_user = _user(db, "hruser@premnathrail.com", apps=("hr",))
+    _hr_record(db, hr_user)  # /me needs an HR record (2026-12-08: time data lives on the record)
     r = client.get("/api/v1/hr/leave/requests/me", headers=_h(hr_user))
     assert r.status_code == 200
 
 
 def test_admin_can_use_hr(client, db):
     admin = _user(db, "boss2@premnathrail.com", role="admin", apps=())
+    _hr_record(db, admin)  # /me needs an HR record (2026-12-08: time data lives on the record)
     r = client.get("/api/v1/hr/leave/requests/me", headers=_h(admin))
     assert r.status_code == 200
 

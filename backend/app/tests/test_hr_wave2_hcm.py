@@ -163,11 +163,11 @@ def test_roster_pattern_generate_weekly_off_and_time_evaluation(client, db, org)
     r = client.post(f"{HR}/roster/patterns", json={"code": "ROT", "name": "C shift, Wed off", "pattern": ["C", "C", "off"]},
                     headers=hdr(hr))
     assert r.status_code == 201, r.text
-    pid = r.json()["id"]
+    pat_id = r.json()["id"]
     bad = client.post(f"{HR}/roster/patterns", json={"code": "BAD", "name": "x", "pattern": ["ZZ"]}, headers=hdr(hr))
     assert bad.status_code == 400 and "ZZ" in bad.json()["detail"]
     start = date(2026, 10, 5)  # Monday
-    g = client.post(f"{HR}/roster/generate", json={"pattern_id": pid, "user_ids": [emp.id], "from_date": start.isoformat(),
+    g = client.post(f"{HR}/roster/generate", json={"pattern_id": pat_id, "user_ids": [emp.id], "from_date": start.isoformat(),
                                                  "to_date": (start + timedelta(days=5)).isoformat()}, headers=hdr(hr))
     assert g.status_code == 200, g.text and g.json()["created"] == 6
     grid = client.get(f"{HR}/roster", params={"from": start.isoformat(), "to": (start + timedelta(days=5)).isoformat()},
@@ -179,7 +179,7 @@ def test_roster_pattern_generate_weekly_off_and_time_evaluation(client, db, org)
     assert cache.day_kind(ctx, start + timedelta(days=2))[0] == "weekly_off"   # Wednesday off by roster
     assert cache.shift_on(ctx, start).code == "C"
     # Time evaluation uses the rostered night shift: 22:05 → 06:00 is on time, not late vs GEN 09:00.
-    db.add(HrAttendance(user_id=emp.id, attendance_date=start, status="present", source="manual",
+    db.add(HrAttendance(user_id=emp.id, profile_id=pid(db, emp), attendance_date=start, status="present", source="manual",
                         check_in=datetime.combine(start, time(22, 5)).replace(tzinfo=IST),
                         check_out=datetime.combine(start + timedelta(days=1), time(6, 0)).replace(tzinfo=IST)))
     db.commit()
@@ -195,14 +195,14 @@ def test_roster_csv_upload_and_self_block(client, db, org):
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["saved"] == 2 and len(body["errors"]) == 1
-    assert db.query(HrShiftRoster).filter_by(user_id=emp.id, roster_date=date(2026, 10, 13)).one().is_weekly_off
+    assert db.query(HrShiftRoster).filter_by(profile_id=pid(db, emp), roster_date=date(2026, 10, 13)).one().is_weekly_off
 
 
 # ─────────────────────────── Punches ───────────────────────────
 
 def test_punch_import_first_in_last_out_and_exceptions(client, db, org):
     emp, hr = org["emp"], org["hr"]
-    db.add(HrAttendance(user_id=emp.id, attendance_date=date(2026, 10, 3), status="on_duty", source="manual"))
+    db.add(HrAttendance(user_id=emp.id, profile_id=pid(db, emp), attendance_date=date(2026, 10, 3), status="on_duty", source="manual"))
     db.commit()
     csv_text = ("employee_code,timestamp,direction,device_id\n"
                 "E900,2026-10-01 08:58,in,G1\nE900,2026-10-01 08:59,in,G1\nE900,2026-10-01 13:00,out,G1\n"
@@ -214,14 +214,14 @@ def test_punch_import_first_in_last_out_and_exceptions(client, db, org):
     assert r.status_code == 200, r.text
     b = r.json()
     assert b["inserted"] == 8 and len(b["errors"]) == 1 and "E999" in b["errors"][0]["message"]
-    d1 = db.query(HrAttendance).filter_by(user_id=emp.id, attendance_date=date(2026, 10, 1)).one()
+    d1 = db.query(HrAttendance).filter_by(profile_id=pid(db, emp), attendance_date=date(2026, 10, 1)).one()
     assert d1.status == "present" and d1.source == "import"
     assert d1.check_in.strftime("%H:%M") == "08:58" and d1.check_out.strftime("%H:%M") == "17:45"
     ex = {e["date"]: e["exceptions"] for e in b["exceptions"]}
     assert any("Duplicate" in x for x in ex["2026-10-01"])
     assert any("Missing OUT" in x for x in ex["2026-10-02"])
     assert any("doesn't overwrite" in x or "don't overwrite" in x for x in ex["2026-10-03"])
-    assert db.query(HrAttendance).filter_by(user_id=emp.id, attendance_date=date(2026, 10, 3)).one().status == "on_duty"
+    assert db.query(HrAttendance).filter_by(profile_id=pid(db, emp), attendance_date=date(2026, 10, 3)).one().status == "on_duty"
     # Re-importing the same log = duplicates only.
     again = client.post(f"{HR}/punches/import", files={"file": ("p.csv", csv_text, "text/csv")}, headers=hdr(hr)).json()
     assert again["inserted"] == 0 and again["duplicates"] == 8
@@ -235,7 +235,7 @@ def test_period_lock_blocks_writes_partner_unlock_and_adp_export(client, db, org
     assert ex.status_code == 409 and "Lock September 2026" in ex.json()["detail"]
     r = client.post(f"{HR}/attendance-periods/lock", json={"year": 2026, "month": 9}, headers=hdr(hr))
     assert r.status_code == 200, r.text
-    pid = r.json()["id"]
+    pat_id = r.json()["id"]
     m = client.put(f"{HR}/attendance/entries", json={"user_id": emp.id, "attendance_date": "2026-09-10", "status": "absent"},
                    headers=hdr(hr))
     assert m.status_code == 409 and "September 2026 attendance for every plant is locked" in m.json()["detail"]
@@ -247,9 +247,9 @@ def test_period_lock_blocks_writes_partner_unlock_and_adp_export(client, db, org
     ok = client.put(f"{HR}/attendance/entries", json={"user_id": emp.id, "attendance_date": "2026-10-05", "status": "absent"},
                     headers=hdr(hr))
     assert ok.status_code == 200, ok.text
-    no = client.post(f"{HR}/attendance-periods/{pid}/unlock", json={"reason": "late leave"}, headers=hdr(hr))
+    no = client.post(f"{HR}/attendance-periods/{pat_id}/unlock", json={"reason": "late leave"}, headers=hdr(hr))
     assert no.status_code == 403 and "Director" in no.json()["detail"]
-    yes = client.post(f"{HR}/attendance-periods/{pid}/unlock", json={"reason": "Late leave approval"}, headers=hdr(partner))
+    yes = client.post(f"{HR}/attendance-periods/{pat_id}/unlock", json={"reason": "Late leave approval"}, headers=hdr(partner))
     assert yes.status_code == 200 and yes.json()["status"] == "open" and len(yes.json()["history"]) == 2
     m2 = client.put(f"{HR}/attendance/entries", json={"user_id": emp.id, "attendance_date": "2026-09-10", "status": "absent"},
                     headers=hdr(hr))
@@ -273,8 +273,8 @@ def test_plant_lock_only_blocks_that_plant_and_roster(client, db, org):
 
 def test_statutory_registers_generate_preview_and_xlsx(client, db, org):
     hr, emp = org["hr"], org["emp"]
-    db.add(HrAttendance(user_id=emp.id, attendance_date=date(2026, 10, 1), status="present", source="manual"))
-    db.add(HrAttendance(user_id=emp.id, attendance_date=date(2026, 10, 2), status="absent", source="manual"))
+    db.add(HrAttendance(user_id=emp.id, profile_id=pid(db, emp), attendance_date=date(2026, 10, 1), status="present", source="manual"))
+    db.add(HrAttendance(user_id=emp.id, profile_id=pid(db, emp), attendance_date=date(2026, 10, 2), status="absent", source="manual"))
     db.commit()
     r = client.post(f"{HR}/registers", json={"register_type": "form25", "branch_id": org["p1"].id, "year": 2026, "month": 10},
                     headers=hdr(hr))

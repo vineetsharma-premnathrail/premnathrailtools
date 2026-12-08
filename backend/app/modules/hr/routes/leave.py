@@ -9,7 +9,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Response, UploadFile
-from sqlalchemy import and_, or_
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from app.core import visibility
@@ -20,6 +20,7 @@ from app.core.safe_errors import internal_error
 from app.db.session import get_db
 from app.modules.main.models.user import User
 from app.modules.main.routes.auth import get_current_user
+from app.modules.hr.models.employee_profile import HrEmployeeProfile
 from app.modules.hr.models.leave import HrLeaveBalance, HrLeaveRequest, HrLeaveType, LEAVE_REQUEST_STATUSES
 from app.modules.hr.schemas.leave import (
     HrLeaveBalanceAdjustPayload,
@@ -34,15 +35,16 @@ from app.modules.hr.schemas.leave import (
     HrLeaveTypeResponse,
     HrLeaveTypeUpdate,
 )
-from app.core.data_scope import apply_scope
+from app.core.permission_registry import is_admin_user
 from app.core.permissions import ensure_tab_action, require_feature_action
 from app.modules.hr.services import approvals as hr_approvals
 from app.modules.hr.services import role_events
 from app.modules.hr.services.access import (
     can_decide, can_hr, ensure_can_decide, ensure_self_or_hr, is_hr_for, require_hr_tab, require_me_view,
 )
-from app.modules.hr.services.admin_common import work_id_user_ids
-from app.modules.hr.services.calendar import CalendarCache, today_ist
+from app.modules.hr.services.calendar import (
+    CalendarCache, OWN_RECORD_MSG, is_own_record, login_active, person_name, profile_of_user, today_ist,
+)
 from app.modules.hr.services.leave import (
     ZERO,
     allot_year,
@@ -54,9 +56,11 @@ from app.modules.hr.services.leave import (
     get_or_create_balance,
     leave_attendance_conflicts,
     remove_leave_attendance,
+    supervisor_account_id,
     working_portions,
 )
-from app.modules.hr.services.lookup import department_names, profiles_by_user, user_department_name, users_by_id
+from app.modules.hr.services.period_lock import assert_open
+from app.modules.hr.services.lookup import department_names, user_department_name, users_by_id
 from app.utils.notifications import notify_user
 from app.utils.sharepoint import download_file_content, upload_file_to_sharepoint
 
@@ -65,6 +69,7 @@ router = APIRouter(prefix="/hr/leave", tags=["HR"])
 # HR-team gate for this file: hr app + Permission Matrix › HR › leave.
 require_hr = require_hr_tab("leave")
 require_hr_leave_edit = require_hr_tab("leave", "edit")
+require_hr_leave_create = require_hr_tab("leave", "create")
 # Leave › Allot & adjust balances feature (core/features/hr.py)
 require_balance_allot = require_feature_action("hr", "leave", "balance_admin", "create")
 require_balance_adjust = require_feature_action("hr", "leave", "balance_admin", "edit")
@@ -77,7 +82,26 @@ require_hr_leave_read = require_hr_tab(("leave", "employees"))
 LEAVE_VIEW_TABS = ("leave", "approvals", "employees")
 
 NOTIFY_TYPE = "hr_leave"
+NOTIFY_ENTERED = "hr_leave_entered"  # supervisor's bell when HR enters leave for a no-login employee (register_direct)
 ENTITY = "hr_leave_request"
+
+# 404 of every /me endpoint when the signed-in account has no HR employee record (My HR is keyed on the record).
+NO_RECORD_MESSAGE = (
+    "No HR employee record is attached to your account, so there is nothing to show here. "
+    "Ask HR to attach your account to your employee record (Organization > Users > your name > Link HR employee)."
+)
+
+
+def _my_record(db: Session, user: User) -> HrEmployeeProfile:
+    profile = profile_of_user(db, user.id)
+    if profile is None:
+        raise HTTPException(status_code=404, detail=NO_RECORD_MESSAGE)
+    return profile
+
+
+def _is_own(user: User, req_user_id: int | None, req_profile_id: int | None, my_pid: int | None) -> bool:
+    """The row is the signed-in person's: their account is on it, or it sits on the HR record attached to them."""
+    return (req_user_id is not None and req_user_id == user.id) or (my_pid is not None and req_profile_id == my_pid)
 
 
 # ─────────────────────────────── Leave types ───────────────────────────────
@@ -131,28 +155,57 @@ async def update_leave_type(type_id: int, payload: HrLeaveTypeUpdate, db: Sessio
 
 
 # ─────────────────────────────── Balances ───────────────────────────────
+def _people(db: Session, rows) -> tuple[dict[int, HrEmployeeProfile], dict[int, User]]:
+    """HR records and attached accounts for rows that carry `profile_id` / `user_id`."""
+    pids = {r.profile_id for r in rows if r.profile_id}
+    profiles = {p.id: p for p in db.query(HrEmployeeProfile).filter(HrEmployeeProfile.id.in_(pids)).all()} if pids else {}
+    users = users_by_id(db, [p.user_id for p in profiles.values()] + [r.user_id for r in rows])
+    return profiles, users
+
+
+def _record_from_ids(db: Session, profile_id: int | None, user_id: int | None, what: str) -> HrEmployeeProfile:
+    """The HR record named by `profile_id` (preferred) or, for one more release, by the account `user_id`."""
+    if profile_id:
+        p = db.get(HrEmployeeProfile, profile_id)
+        if not p:
+            raise HTTPException(status_code=404, detail=f"HR employee record #{profile_id} doesn't exist. Pick the employee again from the list.")
+        return p
+    if user_id:
+        p = profile_of_user(db, user_id)
+        if p is None:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Employee #{user_id} has no HR employee record, so {what} can't be done for them. Attach their account to an "
+                       "HR record (Organization > Users > their name > Link HR employee) or pick the HR record itself.",
+            )
+        return p
+    raise HTTPException(status_code=400, detail="Pick the employee first: send profile_id (the HR employee record) in the request.")
+
+
 def _balance_responses(db: Session, rows: list[HrLeaveBalance]) -> list[HrLeaveBalanceResponse]:
-    users = users_by_id(db, [r.user_id for r in rows])
-    profiles = profiles_by_user(db, [r.user_id for r in rows])
+    profiles, users = _people(db, rows)
     depts = department_names(db)
     types = {t.id: t for t in db.query(HrLeaveType).all()}
     pend: dict[tuple[int, int, int], Decimal] = {}
-    if rows:
+    pids = {r.profile_id for r in rows if r.profile_id}
+    if rows and pids:
         years = {r.year for r in rows}
-        for req in db.query(HrLeaveRequest).filter(
-            HrLeaveRequest.status == "pending", HrLeaveRequest.user_id.in_({r.user_id for r in rows})
-        ).all():
+        for req in db.query(HrLeaveRequest).filter(HrLeaveRequest.status == "pending", HrLeaveRequest.profile_id.in_(pids)).all():
             if req.from_date.year in years:
-                key = (req.user_id, req.leave_type_id, req.from_date.year)
+                key = (req.profile_id, req.leave_type_id, req.from_date.year)
                 pend[key] = pend.get(key, ZERO) + Decimal(req.days)
     out = []
     for r in rows:
-        u, p, t = users.get(r.user_id), profiles.get(r.user_id), types.get(r.leave_type_id)
+        p, t = profiles.get(r.profile_id), types.get(r.leave_type_id)
+        u = users.get(((p.user_id if p is not None and p.user_id else r.user_id) or 0))
+        name = person_name(p, u) if (p is not None or u is not None) else None
         out.append(HrLeaveBalanceResponse(
-            id=r.id, user_id=r.user_id, leave_type_id=r.leave_type_id, year=r.year,
+            id=r.id, user_id=u.id if u else r.user_id, profile_id=r.profile_id, employee_name=name,
+            has_login=bool(p.user_id) if p is not None else u is not None,
+            login_active=login_active(u), leave_type_id=r.leave_type_id, year=r.year,
             opening=r.opening, allotted=r.allotted, adjusted=r.adjusted, used=r.used, available=r.available,
-            pending=pend.get((r.user_id, r.leave_type_id, r.year), ZERO), updated_at=r.updated_at,
-            user_name=u.name if u else None, user_email=u.email if u else None,
+            pending=pend.get((r.profile_id, r.leave_type_id, r.year), ZERO), updated_at=r.updated_at,
+            user_name=name, user_email=(u.email if u else (p.work_email if p else None)),
             employee_code=p.employee_code if p else None, department_name=user_department_name(u, p, depts),
             leave_type_code=t.code if t else None, leave_type_name=t.name if t else None, is_paid=t.is_paid if t else None,
         ))
@@ -166,13 +219,15 @@ async def my_balances(
     user: User = Depends(require_me_view),
 ):
     year = year or today_ist().year
-    rows = db.query(HrLeaveBalance).filter(HrLeaveBalance.user_id == user.id, HrLeaveBalance.year == year).all()
+    profile = _my_record(db, user)
+    rows = db.query(HrLeaveBalance).filter(HrLeaveBalance.profile_id == profile.id, HrLeaveBalance.year == year).all()
     return _balance_responses(db, rows)
 
 
 @router.get("/balances", response_model=list[HrLeaveBalanceResponse])
 async def list_balances(
     year: int | None = Query(None),
+    profile_id: int | None = Query(None),
     user_id: int | None = Query(None),
     leave_type_id: int | None = Query(None),
     search: str | None = Query(None),
@@ -180,18 +235,22 @@ async def list_balances(
     _user: User = Depends(require_hr_leave_read),
 ):
     year = year or today_ist().year
-    q = db.query(HrLeaveBalance).filter(HrLeaveBalance.year == year)
-    scope = hr_approvals.employee_scope_filter(db, _user)  # HR data access
+    P = HrEmployeeProfile
+    q = db.query(HrLeaveBalance).filter(HrLeaveBalance.year == year, HrLeaveBalance.profile_id.isnot(None))
+    scope = hr_approvals.record_scope_filter(db, _user)  # HR data access (people with and without a login)
     if scope is not None:
-        q = q.filter(HrLeaveBalance.user_id.in_(db.query(User.id).filter(scope)))
-    if user_id:
-        q = q.filter(HrLeaveBalance.user_id == user_id)
+        q = q.filter(HrLeaveBalance.profile_id.in_(select(P.id).where(scope)))
+    if profile_id:
+        q = q.filter(HrLeaveBalance.profile_id == profile_id)
+    elif user_id:  # an account: its attached record
+        q = q.filter(HrLeaveBalance.profile_id == (db.query(P.id).filter(P.user_id == user_id).scalar() or -1))
     if leave_type_id:
         q = q.filter(HrLeaveBalance.leave_type_id == leave_type_id)
     if search and search.strip():
         term = f"%{like_escape(search.strip())}%"
-        q = q.join(User, User.id == HrLeaveBalance.user_id).filter(or_(
-            User.name.ilike(term, escape="\\"), User.email.ilike(term, escape="\\"), User.id.in_(work_id_user_ids(db, term)),
+        q = q.join(P, P.id == HrLeaveBalance.profile_id).outerjoin(User, User.id == P.user_id).filter(or_(
+            P.full_name.ilike(term, escape="\\"), P.employee_code.ilike(term, escape="\\"), P.work_email.ilike(term, escape="\\"),
+            User.name.ilike(term, escape="\\"), User.email.ilike(term, escape="\\"),
         ))
     rows = q.all()
     res = _balance_responses(db, rows)
@@ -213,15 +272,12 @@ async def allot_balances(payload: HrLeaveBalanceAllotPayload, db: Session = Depe
 
 @router.post("/balances/adjust", response_model=HrLeaveBalanceResponse)
 async def adjust_balance(payload: HrLeaveBalanceAdjustPayload, db: Session = Depends(get_db), user: User = Depends(require_balance_adjust)):
-    target = db.get(User, payload.user_id)
-    if not target:
-        raise HTTPException(status_code=404, detail=f"User #{payload.user_id} doesn't exist. Pick the employee again from the list.")
-    if target.id == user.id:
-        raise HTTPException(
-            status_code=403,
-            detail="You can't adjust your own leave balance. Ask another HR user to make the adjustment for you.",
-        )
-    hr_approvals.ensure_employee_in_scope(db, user, target)  # HR data access
+    target = _record_from_ids(db, payload.profile_id, payload.user_id, "a leave balance adjustment")
+    account = db.get(User, target.user_id) if target.user_id else None
+    name = person_name(target, account)
+    hr_approvals.ensure_record_in_scope(db, user, target)  # HR data access
+    if not is_admin_user(user) and is_own_record(user, target):  # four-eyes: nobody adjusts their own balance
+        raise HTTPException(status_code=403, detail=OWN_RECORD_MSG)
     lt = db.get(HrLeaveType, payload.leave_type_id)
     if not lt:
         raise HTTPException(status_code=404, detail=f"Leave type #{payload.leave_type_id} doesn't exist. Pick a leave type from the list.")
@@ -233,7 +289,7 @@ async def adjust_balance(payload: HrLeaveBalanceAdjustPayload, db: Session = Dep
         raise HTTPException(
             status_code=400,
             detail=(
-                f"{target.name}'s {lt.name} balance for {payload.year} is {fmt_days(bal.available)}; deducting "
+                f"{name}'s {lt.name} balance for {payload.year} is {fmt_days(bal.available)}; deducting "
                 f"{fmt_days(abs(payload.delta))} would make it negative. Deduct at most {fmt_days(bal.available)}."
             ),
         )
@@ -242,32 +298,33 @@ async def adjust_balance(payload: HrLeaveBalanceAdjustPayload, db: Session = Dep
     db.flush()
     record_audit(
         db, entity_type="hr_leave_balance", entity_id=bal.id, action="adjusted", module_key="hr",
-        summary=f"{'+' if payload.delta > 0 else ''}{payload.delta} {lt.code} for {target.name} ({payload.year}): {payload.reason}",
+        summary=f"{'+' if payload.delta > 0 else ''}{payload.delta} {lt.code} for {name} ({payload.year}): {payload.reason}",
         old_value=before, new_value={"adjusted": str(bal.adjusted), "available": str(bal.available), "delta": str(payload.delta), "reason": payload.reason},
         user_id=user.id,
     )
-    notify_user(
-        db, target.id, "Leave balance adjusted",
-        f"HR {'added' if payload.delta > 0 else 'deducted'} {fmt_days(abs(payload.delta))} of {lt.name} for {payload.year}. Reason: {payload.reason}",
-        NOTIFY_TYPE, "hr_leave_balance", bal.id,
-    )
+    if target.user_id:  # a person with no login has no bell to ring
+        notify_user(
+            db, target.user_id, "Leave balance adjusted",
+            f"HR {'added' if payload.delta > 0 else 'deducted'} {fmt_days(abs(payload.delta))} of {lt.name} for {payload.year}. Reason: {payload.reason}",
+            NOTIFY_TYPE, "hr_leave_balance", bal.id,
+        )
     db.commit()
     db.refresh(bal)
     return _balance_responses(db, [bal])[0]
 
 
 # ─────────────────────────────── Requests ───────────────────────────────
-def _may_cancel(user: User, req: HrLeaveRequest) -> bool:
+def _may_cancel(user: User, own: bool) -> bool:
     """Own request: withdrawing it is hr:me:edit (not a delete). Someone
     else's: HR with hr:leave:edit."""
-    return can_hr(user, "me", "edit") if user.id == req.user_id else can_hr(user, "leave", "edit")
+    return can_hr(user, "me", "edit") if own else can_hr(user, "leave", "edit")
 
 
-def _can_cancel(user: User, req: HrLeaveRequest) -> bool:
+def _can_cancel(user: User, req: HrLeaveRequest, own: bool) -> bool:
     if req.status == "pending":
-        return _may_cancel(user, req)
+        return _may_cancel(user, own)
     if req.status == "approved" and req.from_date > today_ist():
-        return _may_cancel(user, req)
+        return _may_cancel(user, own)
     return False
 
 
@@ -282,24 +339,31 @@ def _can_decide(db: Session, viewer: User, r: HrLeaveRequest, areqs: dict) -> bo
 
 
 def _request_responses(db: Session, rows: list[HrLeaveRequest], viewer: User) -> list[HrLeaveRequestResponse]:
-    ids = [r.user_id for r in rows] + [r.approver_id for r in rows] + [r.decided_by_id for r in rows]
     areqs = hr_approvals.latest_by_entity(db, ENTITY, [r.id for r in rows])
-    users = users_by_id(db, ids)
-    profiles = profiles_by_user(db, [r.user_id for r in rows])
+    profiles, _u = _people(db, rows)
+    users = users_by_id(db, [p.user_id for p in profiles.values()] + [r.user_id for r in rows] + [r.approver_id for r in rows]
+                        + [r.decided_by_id for r in rows] + [r.entered_by_id for r in rows])
     depts = department_names(db)
     types = {t.id: t for t in db.query(HrLeaveType).all()}
+    mine = profile_of_user(db, viewer.id)
+    my_pid = mine.id if mine is not None else None
     out = []
     for r in rows:
-        u, p, t = users.get(r.user_id), profiles.get(r.user_id), types.get(r.leave_type_id)
-        a, d = users.get(r.approver_id or 0), users.get(r.decided_by_id or 0)
+        p, t = profiles.get(r.profile_id), types.get(r.leave_type_id)
+        u = users.get(((p.user_id if p is not None and p.user_id else r.user_id) or 0))
+        a, d, e = users.get(r.approver_id or 0), users.get(r.decided_by_id or 0), users.get(r.entered_by_id or 0)
+        name = person_name(p, u) if (p is not None or u is not None) else None
         resp = HrLeaveRequestResponse.model_validate(r).model_copy(update={
-            "user_name": u.name if u else None, "user_email": u.email if u else None,
+            "employee_name": name, "has_login": bool(p.user_id) if p is not None else u is not None,
+            "login_active": login_active(u),
+            "entered_by_name": (e.name or e.email) if e else None,
+            "user_name": name, "user_email": u.email if u else (p.work_email if p else None),
             "employee_code": p.employee_code if p else None, "department_name": user_department_name(u, p, depts),
             "leave_type_code": t.code if t else None, "leave_type_name": t.name if t else None,
             "approver_name": a.name if a else None, "decided_by_name": d.name if d else None,
             "attachment_name": r.attachment_path.rsplit("/", 1)[-1] if r.attachment_path else None,
             "can_decide": _can_decide(db, viewer, r, areqs),
-            "can_cancel": _can_cancel(viewer, r),
+            "can_cancel": _can_cancel(viewer, r, _is_own(viewer, r.user_id, r.profile_id, my_pid)),
             "approval_request_id": areqs[r.id].id if r.id in areqs else None,
         })
         out.append(resp)
@@ -319,8 +383,30 @@ def _load_request(db: Session, request_id: int, lock: bool = False) -> HrLeaveRe
     return req
 
 
+def _record_of_request(db: Session, req: HrLeaveRequest) -> HrEmployeeProfile:
+    """The HR record a request belongs to. An old request that was written before leave moved onto the record
+    gets its record from the account on it; with none the request can't be processed."""
+    p = db.get(HrEmployeeProfile, req.profile_id) if req.profile_id else None
+    if p is None and req.user_id:
+        p = profile_of_user(db, req.user_id)
+        if p is not None:
+            req.profile_id = p.id
+    if p is None:
+        raise HTTPException(
+            status_code=409,
+            detail=f"{req.request_no} belongs to an account that has no HR employee record, so it can't be processed. "
+                   "Attach the account to an HR record (Organization > Users > their name > Link HR employee), or reject the request.",
+        )
+    return p
+
+
 def _ensure_can_view(db: Session, user: User, req: HrLeaveRequest) -> None:
-    if user.id in (req.user_id, req.approver_id):
+    mine = profile_of_user(db, user.id)
+    if user.id == req.approver_id or _is_own(user, req.user_id, req.profile_id, mine.id if mine else None):
+        return
+    # The supervisor named on the person's record (their bell links here when HR enters leave for them).
+    rec = db.get(HrEmployeeProfile, req.profile_id) if req.profile_id else None
+    if rec is not None and supervisor_account_id(db, rec) == user.id:
         return
     if is_hr_for(user, LEAVE_VIEW_TABS):
         hr_approvals.ensure_scope_unless_party(db, user, req, req.user_id, req.approver_id)
@@ -333,13 +419,11 @@ def _ensure_can_view(db: Session, user: User, req: HrLeaveRequest) -> None:
     )
 
 
-def _apply_filters(q, status, user_id, leave_type_id, date_from, date_to):
+def _apply_filters(q, status, leave_type_id, date_from, date_to):
     if status:
         if status not in LEAVE_REQUEST_STATUSES:
             raise HTTPException(status_code=400, detail=f"Unknown status '{status}'. Use one of: {', '.join(LEAVE_REQUEST_STATUSES)}.")
         q = q.filter(HrLeaveRequest.status == status)
-    if user_id:
-        q = q.filter(HrLeaveRequest.user_id == user_id)
     if leave_type_id:
         q = q.filter(HrLeaveRequest.leave_type_id == leave_type_id)
     if date_from:
@@ -356,7 +440,8 @@ async def my_requests(
     db: Session = Depends(get_db),
     user: User = Depends(require_me_view),
 ):
-    q = _apply_filters(db.query(HrLeaveRequest).filter(HrLeaveRequest.user_id == user.id), status, None, None, None, None)
+    profile = _my_record(db, user)
+    q = _apply_filters(db.query(HrLeaveRequest).filter(HrLeaveRequest.profile_id == profile.id), status, None, None, None)
     if year:
         q = q.filter(HrLeaveRequest.from_date >= date(year, 1, 1), HrLeaveRequest.from_date <= date(year, 12, 31))
     rows = q.order_by(HrLeaveRequest.from_date.desc(), HrLeaveRequest.id.desc()).limit(500).all()
@@ -374,7 +459,8 @@ async def pending_for_me(db: Session = Depends(get_db), user: User = Depends(get
         legacy = HrLeaveRequest.approver_id == user.id
     legacy = and_(legacy, HrLeaveRequest.id.notin_(hr_approvals.engine_tracked_ids(ENTITY)))
     engine_ids = hr_approvals.inbox_ids(db, user, ENTITY)
-    q = db.query(HrLeaveRequest).filter(HrLeaveRequest.status == "pending", HrLeaveRequest.user_id != user.id)
+    q = db.query(HrLeaveRequest).filter(HrLeaveRequest.status == "pending",
+                                        or_(HrLeaveRequest.user_id.is_(None), HrLeaveRequest.user_id != user.id))
     q = q.filter(or_(legacy, HrLeaveRequest.id.in_(engine_ids)) if engine_ids else legacy)
     rows = q.order_by(HrLeaveRequest.from_date.asc()).all()
     return _request_responses(db, rows, user)
@@ -383,6 +469,7 @@ async def pending_for_me(db: Session = Depends(get_db), user: User = Depends(get
 @router.get("/requests", response_model=list[HrLeaveRequestResponse])
 async def list_requests(
     status: str | None = Query(None),
+    profile_id: int | None = Query(None),
     user_id: int | None = Query(None),
     leave_type_id: int | None = Query(None),
     date_from: date | None = Query(None),
@@ -392,50 +479,87 @@ async def list_requests(
     db: Session = Depends(get_db),
     user: User = Depends(require_hr_leave_read),
 ):
-    q = _apply_filters(apply_scope(db.query(HrLeaveRequest), user, HrLeaveRequest), status, user_id, leave_type_id, date_from, date_to)
+    P = HrEmployeeProfile
+    q = db.query(HrLeaveRequest).filter(HrLeaveRequest.profile_id.isnot(None))
+    scope = hr_approvals.row_scope_filter(db, user, HrLeaveRequest)  # HR data access (people with and without a login)
+    if scope is not None:
+        inbox = hr_approvals.inbox_ids(db, user, ENTITY)
+        q = q.filter(or_(scope, HrLeaveRequest.id.in_(inbox)) if inbox else scope)
+    q = _apply_filters(q, status, leave_type_id, date_from, date_to)
+    if profile_id:
+        q = q.filter(HrLeaveRequest.profile_id == profile_id)
+    elif user_id:  # an account: its attached record
+        q = q.filter(HrLeaveRequest.profile_id == (db.query(P.id).filter(P.user_id == user_id).scalar() or -1))
     if search and search.strip():
         term = f"%{like_escape(search.strip())}%"
-        q = q.join(User, User.id == HrLeaveRequest.user_id).filter(
-            or_(User.name.ilike(term, escape="\\"), User.email.ilike(term, escape="\\"), HrLeaveRequest.request_no.ilike(term, escape="\\"),
-                User.id.in_(work_id_user_ids(db, term)))
+        q = q.join(P, P.id == HrLeaveRequest.profile_id).outerjoin(User, User.id == P.user_id).filter(
+            or_(P.full_name.ilike(term, escape="\\"), P.employee_code.ilike(term, escape="\\"), P.work_email.ilike(term, escape="\\"),
+                User.name.ilike(term, escape="\\"), User.email.ilike(term, escape="\\"), HrLeaveRequest.request_no.ilike(term, escape="\\"))
         )
     rows = q.order_by(HrLeaveRequest.from_date.desc(), HrLeaveRequest.id.desc()).limit(limit).all()
     return _request_responses(db, rows, user)
 
 
-def _resolve_applicant(db: Session, user: User, user_id: int | None) -> User:
-    """Applying for yourself is self-service (hr:me:create — NOT
-    hr:leave:create); applying on someone else's behalf is HR work
-    (hr:leave:create)."""
-    if not user_id or user_id == user.id:
+def _resolve_applicant(db: Session, user: User, user_id: int | None, profile_id: int | None = None) -> tuple[HrEmployeeProfile, User | None]:
+    """(HR record, its account or None) leave is applied for. Applying for yourself is self-service (hr:me:create
+    - NOT hr:leave:create) and needs the HR record attached to your account; applying for someone else is HR work
+    (hr:leave:create) inside HR's data access. The caller decides what to do with a record that has no active login."""
+    mine = profile_of_user(db, user.id)
+    target = None
+    if profile_id:
+        target = _record_from_ids(db, profile_id, None, "leave")
+    elif user_id and user_id != user.id:
+        target = _record_from_ids(db, None, user_id, "leave")
+    if target is None or target.user_id == user.id:
         ensure_tab_action(user, "hr", "me", "create")
-        return user
+        if mine is None:
+            raise HTTPException(status_code=404, detail=NO_RECORD_MESSAGE)
+        return mine, user
     if not can_hr(user, "leave", "create"):
         raise HTTPException(status_code=403, detail="Only HR with 'Create' permission on HR & Administration › Leave can apply leave on behalf of another employee. Apply for yourself, or ask an admin to add that permission to one of your roles in Organization › Role & Permissions.")
-    target = db.get(User, user_id)
-    if not target or not target.is_active:
-        raise HTTPException(status_code=404, detail=f"Employee #{user_id} doesn't exist or is inactive. Pick the employee again from the list.")
-    hr_approvals.ensure_employee_in_scope(db, user, target)  # HR data access
-    return target
+    account = db.get(User, target.user_id) if target.user_id else None
+    name = person_name(target, account)
+    if target.employment_status == "exited":
+        raise HTTPException(status_code=400, detail=f"{name} has exited, so leave can't be applied or entered for them. Pick an employee who is still employed.")
+    hr_approvals.ensure_record_in_scope(db, user, target)  # HR data access
+    return target, account
+
+
+def _ensure_linked_applicant(profile: HrEmployeeProfile, account: User | None, user: User) -> None:
+    """Leave of someone else goes through approval only when that person has a working login; otherwise HR enters it."""
+    if account is user or login_active(account):
+        return
+    name = person_name(profile, account)
+    why = "has no portal login" if account is None else "has an inactive portal account"
+    raise HTTPException(
+        status_code=409,
+        detail=f"{name} {why}, so their leave has no approval step. Enter it for them with 'Enter leave for employee' "
+               "(HR > Leave), which saves it as approved at once and deducts the balance.",
+    )
 
 
 @router.post("/requests/preview", response_model=HrLeaveRequestPreviewResponse)
 async def preview_request(payload: HrLeaveRequestPreviewPayload, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    applicant = _resolve_applicant(db, user, payload.user_id)
+    profile, account = _resolve_applicant(db, user, payload.user_id, payload.profile_id)
     cache = CalendarCache(db)
-    ctx = cache.context(applicant)
+    ctx = cache.context(account, profile)
     lt = db.get(HrLeaveType, payload.leave_type_id)
     ev = evaluate_application(
         db, cache, ctx, lt, payload.from_date, payload.to_date, payload.from_session, payload.to_session,
-        has_attachment=payload.has_attachment,
+        has_attachment=payload.has_attachment, third_person=account is not user,
     )
-    approver = db.get(User, applicant.reporting_manager_id) if applicant.reporting_manager_id else None
+    # A linked employee's approver is their reporting manager; a person with no login has no approval, and the
+    # supervisor named on their record is only told.
+    approver_uid = account.reporting_manager_id if login_active(account) else supervisor_account_id(db, profile)
+    approver = db.get(User, approver_uid) if approver_uid else None
     return HrLeaveRequestPreviewResponse(
         days=ev.days,
         breakdown=[HrLeaveDayPortion(date=p.date, kind=p.kind, portion=p.portion, holiday_name=p.holiday_name) for p in ev.breakdown],
         errors=ev.errors, warnings=ev.warnings, document_required=ev.document_required,
         balance_checked=ev.balance_checked, balance_available=ev.balance_available, balance_pending=ev.balance_pending,
         approver_id=approver.id if approver else None, approver_name=approver.name if approver else None,
+        profile_id=profile.id, employee_name=ctx.name, has_login=bool(profile.user_id),
+        login_active=login_active(account),
     )
 
 
@@ -457,6 +581,15 @@ async def _store_attachment(req: HrLeaveRequest, file: UploadFile) -> None:
     req.attachment_url = result.get("webUrl")
 
 
+def _stored_sessions(from_date: date, to_date: date, from_session: str, to_session: str) -> tuple[str, str]:
+    """Single day: store the one session count_leave_days used (from_session unless it is 'full', then
+    to_session) so approval recounts the same days."""
+    return (
+        from_session if from_date != to_date or from_session != "full" else to_session,
+        to_session if from_date != to_date else (from_session if from_session != "full" else to_session),
+    )
+
+
 @router.post("/requests", response_model=HrLeaveRequestResponse)
 async def apply_leave(
     leave_type_id: int = Form(...),
@@ -467,12 +600,14 @@ async def apply_leave(
     reason: str | None = Form(None),
     contact_during_leave: str | None = Form(None),
     user_id: int | None = Form(None),
+    profile_id: int | None = Form(None),
     attachment: UploadFile | None = File(None),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
     background_tasks: BackgroundTasks = None,
 ):
-    applicant = _resolve_applicant(db, user, user_id)
+    profile, applicant = _resolve_applicant(db, user, user_id, profile_id)
+    _ensure_linked_applicant(profile, applicant, user)
     # Role-wise visibility (core/features/hr.py): half-day sessions the actor's roles may pick.
     for session in (from_session, to_session):
         visibility.ensure_option_allowed(user, "hr:leave", "session", session)
@@ -481,19 +616,18 @@ async def apply_leave(
     if not (reason or "").strip():
         raise HTTPException(status_code=400, detail="Give a reason for the leave so your approver can decide. Add a short reason and submit again.")
     cache = CalendarCache(db)
-    ctx = cache.context(applicant)
+    ctx = cache.context(applicant, profile)
     lt = db.get(HrLeaveType, leave_type_id)
-    ev = evaluate_application(db, cache, ctx, lt, from_date, to_date, from_session, to_session, has_attachment=attachment is not None)
+    ev = evaluate_application(db, cache, ctx, lt, from_date, to_date, from_session, to_session,
+                              has_attachment=attachment is not None, third_person=applicant.id != user.id)
     if ev.errors:
         raise HTTPException(status_code=400, detail=" ".join(ev.errors))
 
+    stored_from, stored_to = _stored_sessions(from_date, to_date, from_session, to_session)
     req = HrLeaveRequest(
         request_no=next_sequential_id(db, prefix=f"LV-{today_ist().year}-", column=HrLeaveRequest.request_no),
-        user_id=applicant.id, leave_type_id=lt.id, from_date=from_date, to_date=to_date,
-        # Single day: store the one session count_leave_days used (from_session
-        # unless it is 'full', then to_session) so approval recounts the same days.
-        from_session=from_session if from_date != to_date or from_session != "full" else to_session,
-        to_session=to_session if from_date != to_date else (from_session if from_session != "full" else to_session),
+        user_id=applicant.id, profile_id=profile.id, leave_type_id=lt.id, from_date=from_date, to_date=to_date,
+        from_session=stored_from, to_session=stored_to,
         days=ev.days, reason=reason.strip(), contact_during_leave=(contact_during_leave or "").strip() or None,
         status="pending", approver_id=applicant.reporting_manager_id,
     )
@@ -504,7 +638,7 @@ async def apply_leave(
     # with the exact reason when nobody can approve — before any upload.
     appr = hr_approvals.submit(
         db, hr_approvals.LEAVE_KEY, entity_id=req.id, requester=applicant,
-        title=f"{lt.name} — {applicant.name}, {fmt_days(ev.days)} from {fmt_date(from_date)}", reference=req.request_no,
+        title=f"{lt.name} — {ctx.name}, {fmt_days(ev.days)} from {fmt_date(from_date)}", reference=req.request_no,
         context={"days": float(ev.days), "leave_type": lt.code, "is_paid": bool(lt.is_paid)},
     )
     if attachment is not None:
@@ -513,7 +647,7 @@ async def apply_leave(
         except HTTPException:
             db.rollback()
             raise
-    msg = f"{applicant.name} applied for {fmt_days(ev.days)} of {lt.name} ({fmt_date(from_date)} to {fmt_date(to_date)}), {req.request_no}."
+    msg = f"{ctx.name} applied for {fmt_days(ev.days)} of {lt.name} ({fmt_date(from_date)} to {fmt_date(to_date)}), {req.request_no}."
     if applicant.id != user.id:
         notify_user(db, applicant.id, "Leave applied on your behalf", f"{user.name} applied {req.request_no} for you. {msg}", NOTIFY_TYPE, ENTITY, req.id)
     # Role event (core/events/hr.py) for HR approvers who opted in; the
@@ -524,6 +658,82 @@ async def apply_leave(
         entity_type=ENTITY, entity_id=req.id, actor=user, can_open=role_events.employee_opener(db, applicant),
         skip={applicant.id} | role_events.approver_ids(appr),
     )
+    db.commit()
+    db.refresh(req)
+    return _request_responses(db, [req], user)[0]
+
+
+@router.post("/requests/for-employee", response_model=HrLeaveRequestResponse)
+async def enter_leave_for_employee(
+    profile_id: int = Form(...),
+    leave_type_id: int = Form(...),
+    from_date: date = Form(...),
+    to_date: date = Form(...),
+    from_session: str = Form("full"),
+    to_session: str = Form("full"),
+    reason: str | None = Form(None),
+    contact_during_leave: str | None = Form(None),
+    attachment: UploadFile | None = File(None),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_hr_leave_create),
+):
+    """HR enters leave for an employee who has no portal login (owner, 2026-12-08). There is nobody to approve it,
+    so it is saved as approved at once: balance deducted, days marked on leave, "Entered by <HR user>" recorded,
+    and the person's supervisor gets a bell. Someone with a working login applies from My HR instead."""
+    profile = db.get(HrEmployeeProfile, profile_id)
+    if profile is None:
+        raise HTTPException(status_code=404, detail=f"HR employee record #{profile_id} doesn't exist. Pick the employee again from the list.")
+    hr_approvals.ensure_record_in_scope(db, user, profile)  # HR data access first: refusals below name the person
+    if not is_admin_user(user) and is_own_record(user, profile):  # four-eyes
+        raise HTTPException(status_code=403, detail=OWN_RECORD_MSG)
+    account = db.get(User, profile.user_id) if profile.user_id else None
+    name = person_name(profile, account)
+    if login_active(account):
+        raise HTTPException(status_code=409, detail=f"{name} has a portal login, so they apply from My HR > Leave.")
+    if profile.employment_status == "exited":
+        raise HTTPException(status_code=400, detail=f"{name} has exited, so leave can't be entered for them. Pick an employee who is still employed.")
+    for session in (from_session, to_session):
+        visibility.ensure_option_allowed(user, "hr:leave", "session", session)
+    if attachment is not None and not attachment.filename:
+        attachment = None
+    if not (reason or "").strip():
+        raise HTTPException(status_code=400, detail=f"Give a reason for {name}'s leave so it is on record. Add a short reason and save again.")
+    cache = CalendarCache(db)
+    ctx = cache.context(account, profile)
+    lt = db.get(HrLeaveType, leave_type_id)
+    ev = evaluate_application(db, cache, ctx, lt, from_date, to_date, from_session, to_session,
+                              has_attachment=attachment is not None, third_person=True)
+    if ev.errors:
+        raise HTTPException(status_code=400, detail=" ".join(ev.errors))
+
+    for portion in working_portions(ev.breakdown):  # a locked payroll month refuses before anything is written
+        assert_open(db, profile.id, portion.date)
+    stored_from, stored_to = _stored_sessions(from_date, to_date, from_session, to_session)
+    req = HrLeaveRequest(
+        request_no=next_sequential_id(db, prefix=f"LV-{today_ist().year}-", column=HrLeaveRequest.request_no),
+        user_id=profile.user_id, profile_id=profile.id, leave_type_id=lt.id, from_date=from_date, to_date=to_date,
+        from_session=stored_from, to_session=stored_to,
+        days=ev.days, reason=reason.strip(), contact_during_leave=(contact_during_leave or "").strip() or None,
+        status="pending", approver_id=None, entered_by_id=user.id,
+    )
+    db.add(req)
+    db.flush()
+    if attachment is not None:
+        try:
+            await _store_attachment(req, attachment)
+        except HTTPException:
+            db.rollback()
+            raise
+    # Same checks and the same effects as an approval: recount, balance, attendance clash, period lock.
+    _approve_pending(db, req, user, None, notify=False, entered=True)
+    supervisor_id = supervisor_account_id(db, profile)
+    if supervisor_id and supervisor_id != user.id:
+        notify_user(
+            db, supervisor_id, f"Leave entered for {name}",
+            f"{user.name} entered {fmt_days(req.days)} of {lt.name} for {name} ({fmt_date(from_date)} to {fmt_date(to_date)}), "
+            f"{req.request_no}, and it is approved. Reason: {req.reason}.",
+            NOTIFY_ENTERED, ENTITY, req.id,
+        )
     db.commit()
     db.refresh(req)
     return _request_responses(db, [req], user)[0]
@@ -544,9 +754,11 @@ async def upload_request_attachment(
     user: User = Depends(get_current_user),
 ):
     req = _load_request(db, request_id)
-    if user.id != req.user_id and not is_hr_for(user, "leave"):
+    mine = profile_of_user(db, user.id)
+    own = _is_own(user, req.user_id, req.profile_id, mine.id if mine else None)
+    if not own and not is_hr_for(user, "leave"):
         raise HTTPException(status_code=403, detail="Only the employee who applied, or HR with access to HR & Administration › Leave, can attach documents to this leave request.")
-    ensure_self_or_hr(user, req.user_id, "edit", "leave", "edit")
+    ensure_self_or_hr(user, user.id if own else req.user_id, "edit", "leave", "edit")
     hr_approvals.ensure_scope_unless_party(db, user, req, req.user_id)  # HR acting on someone else's: data access
     if req.status != "pending":
         raise HTTPException(status_code=400, detail=f"{req.request_no} is already {req.status}, so its attachment can't be changed. Ask HR if a document must be added.")
@@ -577,30 +789,36 @@ def _pending_or_400(req: HrLeaveRequest, verb: str) -> None:
         )
 
 
-def _approve_pending(db: Session, req: HrLeaveRequest, user: User, remarks: str | None, notify: bool = True) -> None:
+def _approve_pending(db: Session, req: HrLeaveRequest, user: User, remarks: str | None, notify: bool = True, entered: bool = False) -> None:
     """Approve a pending leave: recount, check the balance and attendance,
-    deduct, mark the days on leave. Used by the engine's on_decided and by the
-    legacy path for requests submitted before the engine cut-over."""
+    deduct, mark the days on leave. Used by the engine's on_decided, by the
+    legacy path for requests submitted before the engine cut-over, and by
+    HR entering leave for an employee with no login (`entered=True`)."""
     _pending_or_400(req, "approved")
     lt = db.get(HrLeaveType, req.leave_type_id)
-    applicant = db.get(User, req.user_id)
+    profile = _record_of_request(db, req)
+    if not is_admin_user(user) and is_own_record(user, profile):  # four-eyes
+        raise HTTPException(status_code=403, detail=OWN_RECORD_MSG)
+    applicant = db.get(User, profile.user_id) if profile.user_id else None
+    name = person_name(profile, applicant)
     cache = CalendarCache(db)
-    ctx = cache.context(applicant)
+    ctx = cache.context(applicant, profile)
     # Recount against today's calendar — HR may have added a holiday since.
     ev = evaluate_application(
         db, cache, ctx, lt, req.from_date, req.to_date, req.from_session, req.to_session,
         has_attachment=bool(req.attachment_path), exclude_request_id=req.id,
     )
     # Only balance problems block approval; other rules were checked at apply time.
-    bal = get_or_create_balance(db, req.user_id, lt.id, req.from_date.year, user.id, lock=True)
+    bal = get_or_create_balance(db, profile.id, lt.id, req.from_date.year, user.id, lock=True)
     if lt.is_paid:
         if Decimal(bal.available) < ev.days:
             raise HTTPException(
                 status_code=400,
                 detail=(
-                    f"{applicant.name}'s {lt.name} balance is now {fmt_days(bal.available)} but this leave needs "
-                    f"{fmt_days(ev.days)}. Reject it and ask them to re-apply for fewer days, "
-                    "or ask HR to adjust the balance first."
+                    f"{name}'s {lt.name} balance is now {fmt_days(bal.available)} but this leave needs "
+                    f"{fmt_days(ev.days)}. " + (
+                        "Pick fewer days, or adjust the balance first." if entered else
+                        "Reject it and ask them to re-apply for fewer days, or ask HR to adjust the balance first.")
                 ),
             )
     if ev.days <= 0:
@@ -613,9 +831,10 @@ def _approve_pending(db: Session, req: HrLeaveRequest, user: User, remarks: str 
         raise HTTPException(
             status_code=409,
             detail=(
-                f"{applicant.name}'s attendance already shows {', '.join(clashes)}, so approving {req.request_no} would "
-                "overwrite days they were working. If those entries are wrong, ask HR to clear them in HR > Attendance and "
-                "approve again; otherwise reject and ask them to re-apply without those dates."
+                f"{name}'s attendance already shows {', '.join(clashes)}, so approving {req.request_no} would "
+                "overwrite days they were working. If those entries are wrong, clear them in HR > Attendance and "
+                + ("save the leave again; otherwise pick dates without those days." if entered else
+                   "approve again; otherwise reject and ask them to re-apply without those dates.")
             ),
         )
     req.days = ev.days
@@ -626,14 +845,18 @@ def _approve_pending(db: Session, req: HrLeaveRequest, user: User, remarks: str 
     req.decided_at = datetime.now(timezone.utc)
     req.decision_remarks = (remarks or "").strip() or None
     apply_leave_to_attendance(db, req, lt, working_portions(ev.breakdown), user.id)
-    record_audit(
-        db, entity_type=ENTITY, entity_id=req.id, action="approved", module_key="hr",
-        summary=f"Approved {req.request_no} ({fmt_days(req.days)} {lt.code}) for {applicant.name}" + (f": {req.decision_remarks}" if req.decision_remarks else ""),
-        user_id=user.id,
-    )
-    if notify:
+    if entered:
+        summary = f"{user.name} entered {req.request_no} ({fmt_days(req.days)} {lt.code}) for {name}, who has no portal login; approved at once"
+        record_audit(db, entity_type=ENTITY, entity_id=req.id, action="entered", module_key="hr", summary=summary, user_id=user.id)
+    else:
+        record_audit(
+            db, entity_type=ENTITY, entity_id=req.id, action="approved", module_key="hr",
+            summary=f"Approved {req.request_no} ({fmt_days(req.days)} {lt.code}) for {name}" + (f": {req.decision_remarks}" if req.decision_remarks else ""),
+            user_id=user.id,
+        )
+    if notify and applicant is not None:
         notify_user(
-            db, req.user_id, "Leave approved",
+            db, applicant.id, "Leave approved",
             f"{user.name} approved your {lt.name} {req.request_no} ({fmt_date(req.from_date)} to {fmt_date(req.to_date)}, {fmt_days(req.days)})."
             + (f" Remarks: {req.decision_remarks}" if req.decision_remarks else ""),
             NOTIFY_TYPE, ENTITY, req.id,
@@ -653,7 +876,7 @@ def _reject_pending(db: Session, req: HrLeaveRequest, user: User, remarks: str, 
         db, entity_type=ENTITY, entity_id=req.id, action="rejected", module_key="hr",
         summary=f"{'Returned' if returned else 'Rejected'} {req.request_no}: {remarks}", user_id=user.id,
     )
-    if notify:
+    if notify and req.user_id:
         notify_user(
             db, req.user_id, "Leave rejected",
             f"{user.name} rejected your {lt.name if lt else 'leave'} {req.request_no}. Reason: {remarks}",
@@ -736,11 +959,13 @@ async def cancel_request(
     user: User = Depends(get_current_user),
 ):
     req = _load_request(db, request_id, lock=True)
-    if user.id != req.user_id and not is_hr_for(user, "leave"):
+    mine = profile_of_user(db, user.id)
+    own = _is_own(user, req.user_id, req.profile_id, mine.id if mine else None)
+    if not own and not is_hr_for(user, "leave"):
         raise HTTPException(status_code=403, detail="Only the employee who applied, or HR with access to HR & Administration › Leave, can cancel this leave request. Ask HR or an admin to grant the Leave tab in Users › Permission Matrix.")
     # Withdrawing your own request = hr:me:edit (not delete); HR cancelling
     # someone else's = hr:leave:edit.
-    ensure_self_or_hr(user, req.user_id, "edit", "leave", "edit")
+    ensure_self_or_hr(user, user.id if own else req.user_id, "edit", "leave", "edit")
     hr_approvals.ensure_scope_unless_party(db, user, req, req.user_id)
     if req.status in ("rejected", "cancelled"):
         raise HTTPException(status_code=400, detail=f"{req.request_no} is already {req.status}; there is nothing to cancel.")
@@ -755,10 +980,11 @@ async def cancel_request(
                 status_code=400,
                 detail=(
                     f"{req.request_no} started on {fmt_date(req.from_date)}, so it can no longer be cancelled here. "
-                    "Ask HR to correct your attendance and adjust your leave balance."
+                    "Ask HR to correct the attendance and adjust the leave balance."
                 ),
             )
-        bal = get_or_create_balance(db, req.user_id, req.leave_type_id, req.from_date.year, user.id, lock=True)
+        profile = _record_of_request(db, req)
+        bal = get_or_create_balance(db, profile.id, req.leave_type_id, req.from_date.year, user.id, lock=True)
         bal.used = max(ZERO, Decimal(bal.used) - Decimal(req.days))
         bal.updated_by_id = user.id
         remove_leave_attendance(db, req)
@@ -770,13 +996,15 @@ async def cancel_request(
         summary=f"Cancelled {req.request_no}" + (" (balance restored)" if was_approved else "") + (f": {note}" if note else ""),
         user_id=user.id,
     )
-    applicant = db.get(User, req.user_id)
+    applicant = db.get(User, req.user_id) if req.user_id else None
+    record = db.get(HrEmployeeProfile, req.profile_id) if req.profile_id else None
+    who = person_name(record, applicant)
     label = lt.name if lt else "leave"
-    if user.id == req.user_id:
+    if own:
         target = req.decided_by_id if was_approved else req.approver_id
         if target and target != user.id:
-            notify_user(db, target, "Leave cancelled", f"{applicant.name} cancelled {label} {req.request_no} ({fmt_date(req.from_date)} to {fmt_date(req.to_date)}).", NOTIFY_TYPE, ENTITY, req.id)
-    else:
+            notify_user(db, target, "Leave cancelled", f"{who} cancelled {label} {req.request_no} ({fmt_date(req.from_date)} to {fmt_date(req.to_date)}).", NOTIFY_TYPE, ENTITY, req.id)
+    elif req.user_id:  # a person with no login has no bell to ring
         notify_user(db, req.user_id, "Leave cancelled by HR", f"{user.name} cancelled your {label} {req.request_no}." + (f" Reason: {note}" if note else ""), NOTIFY_TYPE, ENTITY, req.id)
     db.commit()
     db.refresh(req)

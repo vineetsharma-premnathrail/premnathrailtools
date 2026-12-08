@@ -66,3 +66,29 @@ def test_attach_guards(client, db):
     db.commit()
     r = client.post(f"{E}/workers/{exited.id}/account", json={"user_id": acc.id}, headers=hdr(admin))
     assert r.status_code == 409 and "Exited" in r.json()["detail"]
+
+
+def test_attach_claims_old_rows_and_refuses_clashes(client, db):
+    from datetime import date
+
+    from app.modules.hr.models.attendance import HrAttendance
+
+    admin = make_user(db, "claim.admin@premnathrail.com", role="admin")
+    acc = make_user(db, "claim.me@premnathrail.com")
+    db.add(HrAttendance(user_id=acc.id, profile_id=None, attendance_date=date(2026, 12, 1), status="present", source="manual"))
+    db.commit()
+
+    clash = worker(db, "Clash", "4001")
+    db.add(HrAttendance(profile_id=clash.id, attendance_date=date(2026, 12, 1), status="absent", source="manual"))
+    db.commit()
+    r = client.post(f"{E}/workers/{clash.id}/account", json={"user_id": acc.id}, headers=hdr(admin))
+    assert r.status_code == 409 and "01-12-2026" in r.json()["detail"]
+    db.expire_all()
+    assert db.get(HrEmployeeProfile, clash.id).user_id is None
+
+    rec = worker(db, "Claimer", "4002")
+    r = client.post(f"{E}/workers/{rec.id}/account", json={"user_id": acc.id}, headers=hdr(admin))
+    assert r.status_code == 200, r.text
+    db.expire_all()
+    row = db.query(HrAttendance).filter(HrAttendance.user_id == acc.id).one()
+    assert row.profile_id == rec.id

@@ -1,11 +1,11 @@
 # Test inventory
 
-> **GENERATED FILE. Do not edit by hand.** Source: `backend/app/tests` and `frontend/e2e`. Generated on 2026-12-07 from commit 95038938. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: `backend/app/tests` and `frontend/e2e`. Generated on 2026-12-08 from commit 9d964419 plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
-**3999 backend test functions** in 383 files; 1 browser (Playwright) spec files. 
+**4286 backend test functions** in 405 files; 1 browser (Playwright) spec files. 
 
-## accounts (145 tests)
+## accounts (152 tests)
 
 | File | Tests |
 |---|---|
@@ -21,6 +21,7 @@
 | `test_accounts_treasury.py` | 7 |
 | `test_idor_hr_org_accounts.py` | 9 |
 | `test_p2p_send_to_accounts.py` | 15 |
+| `test_pt_hr_accounts_leavers.py` | 7 |
 | `test_visibility_hr_accounts.py` | 19 |
 
 ## approval (51 tests)
@@ -43,13 +44,14 @@
 | `test_audit_trail.py` | 9 |
 | `test_security_audit_fixes.py` | 9 |
 
-## auth (64 tests)
+## auth (97 tests)
 
 | File | Tests |
 |---|---|
 | `test_auth.py` | 4 |
 | `test_auth_logout_csrf.py` | 6 |
 | `test_central_authorization.py` | 11 |
+| `test_pt_auth_tokens.py` | 33 |
 | `test_security_phase3_auth.py` | 43 |
 
 ## crm (288 tests)
@@ -83,10 +85,11 @@
 | `test_security_phase5_crm_id_scope.py` | 4 |
 | `test_visibility_crm.py` | 11 |
 
-## cross-cutting (1031 tests)
+## cross-cutting (1140 tests)
 
 | File | Tests |
 |---|---|
+| `test_ai_assistant.py` | 21 |
 | `test_app_lock.py` | 11 |
 | `test_assignee_rules.py` | 6 |
 | `test_check_db.py` | 4 |
@@ -149,6 +152,15 @@
 | `test_project_budget_link.py` | 5 |
 | `test_project_history_tabs.py` | 13 |
 | `test_project_level_links.py` | 13 |
+| `test_pt_admin_leavers.py` | 6 |
+| `test_pt_admin_org.py` | 8 |
+| `test_pt_admin_roles.py` | 9 |
+| `test_pt_admin_workflows.py` | 8 |
+| `test_pt_input_ai.py` | 11 |
+| `test_pt_input_files.py` | 14 |
+| `test_pt_input_injection.py` | 8 |
+| `test_pt_money_finance.py` | 7 |
+| `test_pt_ops_matrix.py` | 17 |
 | `test_qa_hardening_nov.py` | 5 |
 | `test_quotation_with_technical_offer.py` | 3 |
 | `test_rbac_delete_own.py` | 4 |
@@ -241,7 +253,7 @@
 | `test_store_item_erp_fields.py` | 9 |
 | `test_visibility_projects_erp.py` | 13 |
 
-## hr (290 tests)
+## hr (402 tests)
 
 | File | Tests |
 |---|---|
@@ -252,14 +264,15 @@
 | `test_cov_hr_leave.py` | 50 |
 | `test_cov_hr_lifecycle.py` | 22 |
 | `test_cov_hr_support.py` | 0 |
-| `test_hr_adms_receiver.py` | 16 |
-| `test_hr_attach_account.py` | 3 |
+| `test_hr_adms_receiver.py` | 22 |
+| `test_hr_attach_account.py` | 4 |
 | `test_hr_central_approvals.py` | 8 |
+| `test_hr_delete_worker.py` | 5 |
 | `test_hr_employee_fields_2026_12_04.py` | 3 |
 | `test_hr_employee_history.py` | 3 |
 | `test_hr_employee_import.py` | 6 |
 | `test_hr_family_aadhaar.py` | 4 |
-| `test_hr_geo_punch.py` | 8 |
+| `test_hr_geo_punch.py` | 14 |
 | `test_hr_leave_paid_only.py` | 6 |
 | `test_hr_lifecycle_workers.py` | 6 |
 | `test_hr_multi_punch_day.py` | 2 |
@@ -271,8 +284,14 @@
 | `test_hr_review_fixes.py` | 10 |
 | `test_hr_safety_time_eval.py` | 13 |
 | `test_hr_tab_scope.py` | 9 |
+| `test_hr_time_on_record_attendance.py` | 21 |
+| `test_hr_time_on_record_leave.py` | 28 |
+| `test_hr_time_on_record_ot_roster.py` | 18 |
 | `test_hr_travel_times_attachments.py` | 4 |
 | `test_hr_wave2_hcm.py` | 13 |
+| `test_pt_hr_approvals.py` | 6 |
+| `test_pt_hr_attendance.py` | 12 |
+| `test_pt_hr_personal_data.py` | 9 |
 | `test_rbac_hr.py` | 5 |
 | `test_security_phase2_hr_users.py` | 15 |
 
@@ -301,7 +320,7 @@
 | `test_maintenance_spares.py` | 3 |
 | `test_maintenance_tags.py` | 5 |
 
-## p2p (716 tests)
+## p2p (731 tests)
 
 | File | Tests |
 |---|---|
@@ -359,6 +378,7 @@
 | `test_p2p_upload_po.py` | 18 |
 | `test_p2p_vendor_doc_upload.py` | 8 |
 | `test_p2p_vendor_returns.py` | 5 |
+| `test_pt_money_p2p.py` | 15 |
 | `test_security_phase2_p2p.py` | 12 |
 | `test_security_phase3_p2p_store.py` | 15 |
 | `test_security_phase5_p2p_gaps.py` | 19 |
@@ -417,7 +437,7 @@
 | `test_store_quality_matrix_tick.py` | 3 |
 | `test_visibility_quality.py` | 16 |
 
-## rnd (267 tests)
+## rnd (271 tests)
 
 | File | Tests |
 |---|---|
@@ -431,7 +451,7 @@
 | `test_rnd.py` | 15 |
 | `test_rnd_assignee_rules.py` | 2 |
 | `test_rnd_audit_fixes_2026_11_17.py` | 13 |
-| `test_rnd_bd_file_share.py` | 2 |
+| `test_rnd_bd_file_share.py` | 3 |
 | `test_rnd_bd_query_and_change.py` | 29 |
 | `test_rnd_experiments_prototypes_removed.py` | 10 |
 | `test_rnd_history_security.py` | 8 |
@@ -442,6 +462,7 @@
 | `test_rnd_requirement_scope.py` | 1 |
 | `test_rnd_requirement_work.py` | 13 |
 | `test_rnd_review_fixes.py` | 10 |
+| `test_rnd_subtask_share_main.py` | 3 |
 | `test_rnd_task_board.py` | 13 |
 | `test_rnd_task_file_change.py` | 2 |
 | `test_rnd_task_reminders.py` | 4 |
@@ -464,13 +485,14 @@
 | `test_security_phase1_scope.py` | 14 |
 | `test_security_phase2_edit_scope.py` | 8 |
 
-## store (196 tests)
+## store (203 tests)
 
 | File | Tests |
 |---|---|
 | `test_cov_controls_store.py` | 9 |
 | `test_cov_store_open_store.py` | 10 |
 | `test_order_project_store.py` | 7 |
+| `test_pt_money_store.py` | 7 |
 | `test_store_access_controls.py` | 14 |
 | `test_store_bins_master.py` | 4 |
 | `test_store_iso_registers.py` | 8 |

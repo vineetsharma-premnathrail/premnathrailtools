@@ -1,6 +1,6 @@
 # Code reference index
 
-> **GENERATED FILE. Do not edit by hand.** Source: source tree. Generated on 2026-12-07 from commit 95038938. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: source tree. Generated on 2026-12-08 from commit 9d964419 plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
 Per-area listings of classes and functions:
@@ -8,11 +8,12 @@ Per-area listings of classes and functions:
 | Area | Python files | File |
 |---|---|---|
 | accounts | 145 | [backend-accounts.md](backend-accounts.md) |
+| ai_assistant | 2 | [backend-ai_assistant.md](backend-ai_assistant.md) |
 | crm | 74 | [backend-crm.md](backend-crm.md) |
 | design | 48 | [backend-design.md](backend-design.md) |
 | electrical | 33 | [backend-electrical.md](backend-electrical.md) |
 | erp | 39 | [backend-erp.md](backend-erp.md) |
-| hr | 95 | [backend-hr.md](backend-hr.md) |
+| hr | 96 | [backend-hr.md](backend-hr.md) |
 | hydraulic | 38 | [backend-hydraulic.md](backend-hydraulic.md) |
 | main | 44 | [backend-main.md](backend-main.md) |
 | maintenance | 43 | [backend-maintenance.md](backend-maintenance.md) |

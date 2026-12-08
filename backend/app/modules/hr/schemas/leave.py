@@ -69,7 +69,10 @@ class HrLeaveBalanceAllotPayload(BaseModel):
 
 
 class HrLeaveBalanceAdjustPayload(BaseModel):
-    user_id: int
+    # The employee is the HR record (profile_id, preferred). user_id (an account) is still accepted for one
+    # release and resolved to the record attached to it; one of the two is required (checked in the route).
+    profile_id: int | None = None
+    user_id: int | None = None
     leave_type_id: int
     year: int = Field(..., ge=2000, le=2100)
     delta: Decimal = Field(..., ge=-365, le=365)
@@ -89,7 +92,11 @@ class HrLeaveBalanceResponse(BaseModel):
     model_config = {"from_attributes": True}
 
     id: int
-    user_id: int
+    user_id: int | None = None
+    profile_id: int | None = None
+    employee_name: str | None = None
+    has_login: bool = False
+    login_active: bool = False  # attached account that is active (can apply for themself)
     leave_type_id: int
     year: int
     opening: Decimal
@@ -116,7 +123,8 @@ class HrLeaveRequestPreviewPayload(BaseModel):
     from_session: LeaveSession = "full"
     to_session: LeaveSession = "full"
     has_attachment: bool = False
-    user_id: int | None = None  # HR previewing on behalf of someone
+    user_id: int | None = None  # HR previewing on behalf of someone (account; kept for one release)
+    profile_id: int | None = None  # HR previewing for an HR record (preferred)
 
 
 class HrLeaveRequestDecisionPayload(BaseModel):
@@ -141,6 +149,10 @@ class HrLeaveRequestPreviewResponse(BaseModel):
     balance_pending: Decimal = Decimal("0")
     approver_id: int | None = None
     approver_name: str | None = None
+    profile_id: int | None = None
+    employee_name: str | None = None
+    has_login: bool = True
+    login_active: bool = True
 
 
 class HrLeaveRequestResponse(BaseModel):
@@ -148,7 +160,13 @@ class HrLeaveRequestResponse(BaseModel):
 
     id: int
     request_no: str
-    user_id: int
+    user_id: int | None = None
+    profile_id: int | None = None
+    employee_name: str | None = None
+    has_login: bool = False
+    login_active: bool = False  # attached account that is active (can apply for themself)
+    entered_by_id: int | None = None
+    entered_by_name: str | None = None  # set only when HR entered it for an employee with no portal login
     leave_type_id: int
     from_date: date
     to_date: date

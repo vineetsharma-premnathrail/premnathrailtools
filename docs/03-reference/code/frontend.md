@@ -1,9 +1,9 @@
 # Frontend reference
 
-> **GENERATED FILE. Do not edit by hand.** Source: `frontend/src` (file walk). Generated on 2026-12-07 from commit 95038938. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: `frontend/src` (file walk). Generated on 2026-12-08 from commit 9d964419 plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
-**357 pages** (Next.js App Router). `[id]` segments are signed record references, never raw ids.
+**358 pages** (Next.js App Router). `[id]` segments are signed record references, never raw ids.
 
 ## app (1)
 
@@ -78,6 +78,12 @@
 | `/dashboard/design/reviews/submissions/new` | `src/app/dashboard/design/reviews/submissions/new/page.tsx` |
 | `/dashboard/design/settings` | `src/app/dashboard/design/settings/page.tsx` |
 | `/dashboard/design/tasks` | `src/app/dashboard/design/tasks/page.tsx` |
+
+## dev-switch (1)
+
+| Route | File |
+|---|---|
+| `/dashboard/dev-switch` | `src/app/dashboard/dev-switch/page.tsx` |
 
 ## electrical (9)
 
@@ -501,6 +507,8 @@
 
 | File | Exports |
 |---|---|
+| `src/components/ai/AssistantWidget.tsx` | AssistantWidget |
+| `src/components/ai/renderReply.tsx` | renderReply |
 | `src/components/CameraCapture.tsx` | CameraCapture |
 | `src/components/Checkbox.tsx` | Checkbox |
 | `src/components/crm/ActivityForm.tsx` | ActivityForm |
@@ -621,7 +629,9 @@
 | `src/components/hr/approvals/TravelApprovals.tsx` | TravelApprovals |
 | `src/components/hr/attendance/AttendanceCalendar.tsx` | MONTH_NAMES, AttendanceLegend, AttendanceCalendar, MonthPicker |
 | `src/components/hr/attendance/BiometricMachinesPanel.tsx` | BiometricMachinesPanel |
+| `src/components/hr/attendance/EnterOvertimeSheet.tsx` | EnterOvertimeSheet |
 | `src/components/hr/attendance/MachinePunchesList.tsx` | MachinePunchesList |
+| `src/components/hr/attendance/NoLoginTag.tsx` | hrEntersFor, NoLoginTag |
 | `src/components/hr/attendance/PeriodsPanel.tsx` | PeriodsPanel |
 | `src/components/hr/attendance/PunchImportPanel.tsx` | PunchImportPanel |
 | `src/components/hr/attendance/RosterPanel.tsx` | RosterPanel |
@@ -656,6 +666,7 @@
 | `src/components/hr/masters/PunchLocationsMaster.tsx` | PunchLocationsMaster |
 | `src/components/hr/masters/ShiftsMaster.tsx` | ShiftsMaster |
 | `src/components/hr/MyHrTabs.tsx` | MyHrTabs |
+| `src/components/hr/NoHrRecordNotice.tsx` | noHrRecordMessage, NoHrRecordNotice |
 | `src/components/hr/orgchart/canvasTypes.ts` | ExportMeta, Highlight, CanvasApi, EMPTY_HIGHLIGHT |
 | `src/components/hr/orgchart/exportChart.ts` | exportChart |
 | `src/components/hr/orgchart/exportPhotos.ts` | preparePhotos |

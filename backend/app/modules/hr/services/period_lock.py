@@ -1,6 +1,6 @@
 """Attendance period lock (see models/attendance_period.py).
 
-`assert_open(db, user_id, d)` is the one guard every attendance write calls
+`assert_open(db, profile_id, d)` (profile_id = the HR record) is the one guard every attendance write calls
 (services/attendance.upsert_attendance, leave apply/cancel, punch
 evaluation, roster edits, deletes). It raises 409 with the month, plant and
 what to do. Locks are cached per session so a bulk import doesn't query the
@@ -26,12 +26,24 @@ def label(year: int, month: int) -> str:
     return f"{month_name[month]} {year}"
 
 
-def _branch_of(db: Session, user_id: int) -> int | None:
-    prof = db.query(HrEmployeeProfile.branch_id).filter(HrEmployeeProfile.user_id == user_id).first()
-    if prof and prof[0]:
-        return prof[0]
-    u = db.get(User, user_id)
+def _branch_of(db: Session, profile_id: int) -> int | None:
+    """Plant of an employee (HR record id): the record's plant, else its account's."""
+    prof = db.get(HrEmployeeProfile, profile_id) if profile_id else None
+    if prof is None:
+        return None
+    if prof.branch_id:
+        return prof.branch_id
+    u = db.get(User, prof.user_id) if prof.user_id else None
     return u.branch_id if u else None
+
+
+def _name_of(db: Session, profile_id: int) -> str | None:
+    from app.modules.hr.services.calendar import person_name
+
+    prof = db.get(HrEmployeeProfile, profile_id) if profile_id else None
+    if prof is None:
+        return None
+    return person_name(prof, db.get(User, prof.user_id) if prof.user_id else None)
 
 
 def locked_period(db: Session, year: int, month: int, branch_id: int | None) -> HrAttendancePeriod | None:
@@ -55,8 +67,8 @@ def clear_cache(db: Session) -> None:
     db.info.pop(_CACHE_KEY, None)
 
 
-def is_locked(db: Session, user_id: int, d: date) -> bool:
-    return locked_period(db, d.year, d.month, _branch_of(db, user_id)) is not None
+def is_locked(db: Session, profile_id: int, d: date) -> bool:
+    return locked_period(db, d.year, d.month, _branch_of(db, profile_id)) is not None
 
 
 def lock_message(db: Session, period: HrAttendancePeriod, who: str | None = None) -> str:
@@ -71,17 +83,16 @@ def lock_message(db: Session, period: HrAttendancePeriod, who: str | None = None
             + ". Ask HR to unlock the period (a Director approves the unlock with a reason), then try again.")
 
 
-def assert_open(db: Session, user_id: int, d: date) -> None:
-    period = locked_period(db, d.year, d.month, _branch_of(db, user_id))
+def assert_open(db: Session, profile_id: int, d: date) -> None:
+    period = locked_period(db, d.year, d.month, _branch_of(db, profile_id))
     if period is not None:
-        u = db.get(User, user_id)
-        raise HTTPException(status_code=409, detail=lock_message(db, period, u.name if u else None))
+        raise HTTPException(status_code=409, detail=lock_message(db, period, _name_of(db, profile_id)))
 
 
-def assert_range_open(db: Session, user_id: int, start: date, end: date) -> None:
+def assert_range_open(db: Session, profile_id: int, start: date, end: date) -> None:
     y, m = start.year, start.month
     while (y, m) <= (end.year, end.month):
-        assert_open(db, user_id, date(y, m, 1))
+        assert_open(db, profile_id, date(y, m, 1))
         m += 1
         if m == 13:
             y, m = y + 1, 1

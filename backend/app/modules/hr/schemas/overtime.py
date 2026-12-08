@@ -20,7 +20,18 @@ class HrOvertimeGeneratePayload(BaseModel):
     month: int = Field(..., ge=1, le=12)
     branch_id: int | None = None
     department_id: int | None = None
+    # HR records (preferred); user_ids still accepted for installed apps (resolved to the account's record).
+    profile_ids: list[int] | None = Field(None, max_length=2000)
     user_ids: list[int] | None = Field(None, max_length=2000)
+
+
+class HrOvertimeForEmployee(BaseModel):
+    """HR enters overtime for an employee record that has no portal login (saved approved at once)."""
+
+    profile_id: int
+    work_date: date
+    claimed_minutes: int = Field(..., ge=1, le=1440)
+    reason: str = Field(..., min_length=3, max_length=1000)
 
 
 class HrOvertimeDecisionPayload(BaseModel):
@@ -34,7 +45,8 @@ class HrOvertimeResponse(BaseModel):
 
     id: int
     request_no: str
-    user_id: int
+    user_id: int | None = None
+    profile_id: int | None = None
     work_date: date
     computed_minutes: int
     claimed_minutes: int
@@ -49,6 +61,10 @@ class HrOvertimeResponse(BaseModel):
     created_at: datetime | None = None
 
     user_name: str | None = None
+    employee_name: str | None = None
+    has_login: bool = True
+    login_active: bool = True
+    entered_by_name: str | None = None  # set when HR entered it for a person with no portal login
     user_email: str | None = None
     employee_code: str | None = None
     department_name: str | None = None

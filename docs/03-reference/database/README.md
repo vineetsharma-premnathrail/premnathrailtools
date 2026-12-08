@@ -1,9 +1,9 @@
 # Database dictionary index
 
-> **GENERATED FILE. Do not edit by hand.** Source: SQLAlchemy metadata. Generated on 2026-12-07 from commit 95038938. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: SQLAlchemy metadata. Generated on 2026-12-08 from commit 9d964419 plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
-**414 tables** in **19** areas.
+**415 tables** in **19** areas.
 
 | Area | Tables | File |
 |---|---|---|
@@ -12,7 +12,7 @@
 | design | 29 | [design.md](design.md) |
 | electrical | 10 | [electrical.md](electrical.md) |
 | erp | 12 | [erp.md](erp.md) |
-| hr | 39 | [hr.md](hr.md) |
+| hr | 40 | [hr.md](hr.md) |
 | hydraulic | 13 | [hydraulic.md](hydraulic.md) |
 | main | 19 | [main.md](main.md) |
 | maintenance | 15 | [maintenance.md](maintenance.md) |
@@ -33,7 +33,7 @@ Where one area's table points at another area's table (a coupling map).
 
 | From area | To area | Foreign keys |
 |---|---|---|
-| hr | main | 77 |
+| hr | main | 80 |
 | accounts | main | 53 |
 | quality | main | 49 |
 | p2p | main | 48 |

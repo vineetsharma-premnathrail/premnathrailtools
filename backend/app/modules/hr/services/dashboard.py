@@ -1,14 +1,15 @@
 """HR dashboard aggregates (Integration agent).
 
 Everything is computed on the fly from the HR tables. "Today" and "this
-month" are IST (services/calendar.today_ist). The headcount population is
-the same one the Employees list uses: active portal users that are real
-people (services/employees.people_filter) and not marked exited in HR."""
+month" are IST (services/calendar.today_ist). The population is the HR
+employee records that are not exited - with or without a portal login (owner,
+2026-12-08), a deactivated account does not take an employed person out - and
+a record's account must be a real person (not a shared mailbox)."""
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 
-from sqlalchemy import func, or_, true
+from sqlalchemy import func, or_, select, true
 from sqlalchemy.orm import Session
 
 from app.modules.main.models.user import User
@@ -24,9 +25,10 @@ from app.modules.hr.models.masters import HrDesignation
 from app.modules.hr.models.travel import HrTravelRequest
 from app.modules.hr.models.visitor import HrVisitor
 from app.modules.hr.services.admin_common import employee_codes
-from app.modules.hr.services.calendar import today_ist
-from app.modules.hr.services.approvals import employee_scope_filter, worker_scope_filter
-from app.modules.hr.services.employees import people_filter
+from app.core.config import settings
+from app.modules.hr.services.calendar import IST, login_active, person_name, today_ist
+from app.modules.hr.services.approvals import record_scope_filter
+from app.modules.hr.services.employees import _EXCLUDED_MAILBOX_LOCAL_PARTS
 from app.core.data_scope import apply_scope
 
 LIST_LIMIT = 10
@@ -42,21 +44,34 @@ def _month_bounds(today: date) -> tuple[date, date]:
     return start, nxt - timedelta(days=1)
 
 
+def _is_person(email: str | None) -> bool:
+    """A record's account is a real person, not a shared mailbox (same rule as services.employees.people_filter,
+    evaluated here so a record with no account - no e-mail - is always a person)."""
+    if not email:
+        return True
+    local = email.split("@", 1)[0].lower()
+    if local in _EXCLUDED_MAILBOX_LOCAL_PARTS:
+        return False
+    domain = (settings.DOMAIN_EMAIL or "").strip().lstrip("@").lower()
+    return not domain or email.lower().endswith(f"@{domain}")
+
+
 def _headcount_query(db: Session):
-    """Active people not exited in HR, with resolved department/plant names."""
+    """Every HR record not exited, with resolved department/plant names (account or not)."""
     P = HrEmployeeProfile
     branch_expr = func.coalesce(P.branch_id, User.branch_id)
     return (
         db.query(
-            User.id.label("user_id"),
-            func.coalesce(P.employment_status, "no_profile").label("status"),
+            P.id.label("profile_id"),
+            P.user_id.label("user_id"),
+            User.email.label("email"),
+            P.employment_status.label("status"),
             func.coalesce(Department.name, func.nullif(func.trim(User.department), ""), "Unassigned").label("department"),
             func.coalesce(Branch.name, "Unassigned").label("branch"),
         )
-        .join(P, P.user_id == User.id)  # HR records only, not every Microsoft account (owner, 2026-12-04)
+        .outerjoin(User, User.id == P.user_id)
         .outerjoin(Department, Department.id == P.department_id)
         .outerjoin(Branch, Branch.id == branch_expr)
-        .filter(people_filter(), User.is_active.is_(True))
         .filter(P.employment_status != "exited")
     )
 
@@ -84,33 +99,18 @@ def build_dashboard(db: Session, today: date | None = None, user: User | None = 
     def S(q, model):
         return q if user is None else apply_scope(q, user, model)
 
-    emp_scope = employee_scope_filter(db, user) if user is not None else None
+    rscope = record_scope_filter(db, user) if user is not None else None  # HR data access over HR records (None = all)
+    P = HrEmployeeProfile
     month_start, month_end = _month_bounds(today)
     window_end = today + timedelta(days=WINDOW_DAYS)
+    scope_ids = select(P.id).where(rscope) if rscope is not None else None
 
     # ---------------------------------------------------------- headcount
     people_q = _headcount_query(db)
-    if emp_scope is not None:
-        people_q = people_q.filter(emp_scope)
-    people = people_q.all()
-    people_ids = {r.user_id for r in people}
-    # Headcount also covers employees with no portal account (workshop / contract labour).
-    workers_q = (
-        db.query(
-            HrEmployeeProfile.id.label("user_id"),  # not a user id — only counted, never looked up
-            HrEmployeeProfile.employment_status.label("status"),
-            func.coalesce(Department.name, "Unassigned").label("department"),
-            func.coalesce(Branch.name, "Unassigned").label("branch"),
-        )
-        .outerjoin(Department, Department.id == HrEmployeeProfile.department_id)
-        .outerjoin(Branch, Branch.id == HrEmployeeProfile.branch_id)
-        .filter(HrEmployeeProfile.user_id.is_(None), HrEmployeeProfile.employment_status != "exited")
-    )
-    if user is not None:
-        w_scope = worker_scope_filter(db, user)
-        if w_scope is not None:
-            workers_q = workers_q.filter(w_scope)
-    people = people + workers_q.all()
+    if rscope is not None:
+        people_q = people_q.filter(rscope)
+    people = [r for r in people_q.all() if _is_person(r.email)]
+    people_ids = {r.profile_id for r in people}
     headcount = {
         "total": len(people),
         "by_status": _breakdown(people, "status"),
@@ -119,20 +119,21 @@ def build_dashboard(db: Session, today: date | None = None, user: User | None = 
     }
 
     # --------------------------------------------------- joiners / exits
-    P = HrEmployeeProfile
+    joined_on = func.coalesce(User.date_of_joining, P.date_of_joining)
     joiner_rows = (
-        db.query(User.id, User.name, User.date_of_joining, Department.name, HrDesignation.name, User.department, User.designation)
-        .join(P, P.user_id == User.id)
+        db.query(P, User, Department.name, HrDesignation.name)
+        .outerjoin(User, User.id == P.user_id)
         .outerjoin(Department, Department.id == P.department_id)
         .outerjoin(HrDesignation, HrDesignation.id == P.designation_id)
-        .filter(people_filter(), User.date_of_joining >= month_start, User.date_of_joining <= month_end)
-        .filter(emp_scope if emp_scope is not None else true())
-        .order_by(User.date_of_joining.asc(), User.name.asc())
+        .filter(joined_on >= month_start, joined_on <= month_end)
+        .filter(rscope if rscope is not None else true())
         .all()
     )
     joiners = [
-        {"user_id": uid, "name": name, "date": doj, "department": dname or udept, "designation": desig or udesig}
-        for uid, name, doj, dname, desig, udept, udesig in joiner_rows
+        {"user_id": u.id if u else None, "profile_id": p.id, "has_login": u is not None, "login_active": login_active(u), "name": person_name(p, u),
+         "employee_code": p.employee_code, "date": (u.date_of_joining if u else None) or p.date_of_joining,
+         "department": dname or (u.department if u else None), "designation": desig or (u.designation if u else None)}
+        for p, u, dname, desig in joiner_rows if _is_person(u.email if u else None)
     ]
     # Joinings raised in HR Lifecycle but not completed yet (candidate may
     # not have a portal account).
@@ -143,7 +144,7 @@ def build_dashboard(db: Session, today: date | None = None, user: User | None = 
                 HrLifecycleEvent.effective_date >= month_start, HrLifecycleEvent.effective_date <= month_end)
         .all()
     )
-    joined_ids = {j["user_id"] for j in joiners}
+    joined_ids = {j["user_id"] for j in joiners if j["user_id"]}
     for ev in pending_joinings:
         if ev.user_id and ev.user_id in joined_ids:
             continue
@@ -152,16 +153,18 @@ def build_dashboard(db: Session, today: date | None = None, user: User | None = 
 
     exits: list[dict] = []
     exited_rows = (
-        db.query(P.user_id, P.date_of_exit, User.name)
-        .join(User, User.id == P.user_id)
+        db.query(P, User)
+        .outerjoin(User, User.id == P.user_id)
         .filter(P.date_of_exit >= month_start, P.date_of_exit <= month_end)
-        .filter(emp_scope if emp_scope is not None else true())
+        .filter(rscope if rscope is not None else true())
         .all()
     )
     seen_exit: set[int] = set()
-    for uid, dox, name in exited_rows:
-        seen_exit.add(uid)
-        exits.append({"user_id": uid, "name": name, "date": dox, "status": "exited"})
+    for p, u in exited_rows:
+        if u is not None:
+            seen_exit.add(u.id)
+        exits.append({"user_id": u.id if u else None, "profile_id": p.id, "has_login": u is not None, "login_active": login_active(u),
+                      "name": person_name(p, u), "employee_code": p.employee_code, "date": p.date_of_exit, "status": "exited"})
     exit_events = (
         S(db.query(HrLifecycleEvent), HrLifecycleEvent)
         .filter(HrLifecycleEvent.event_type == "exit", HrLifecycleEvent.status.in_(OPEN_EVENT_STATUSES),
@@ -179,25 +182,28 @@ def build_dashboard(db: Session, today: date | None = None, user: User | None = 
     exits.sort(key=lambda e: (e["date"] or today, e["name"]))
 
     # ------------------------------------------------------ on leave today
-    leave_rows = (
-        S(db.query(HrLeaveRequest, User.name, HrLeaveType.code, HrLeaveType.name), HrLeaveRequest)
-        .join(User, User.id == HrLeaveRequest.user_id)
+    leave_q = (
+        db.query(HrLeaveRequest, P, User, HrLeaveType.code, HrLeaveType.name)
+        .join(P, P.id == HrLeaveRequest.profile_id)
+        .outerjoin(User, User.id == P.user_id)
         .join(HrLeaveType, HrLeaveType.id == HrLeaveRequest.leave_type_id)
         .filter(HrLeaveRequest.status == "approved", HrLeaveRequest.from_date <= today, HrLeaveRequest.to_date >= today)
-        .order_by(User.name.asc())
-        .all()
     )
-    on_leave = [
-        {"request_id": r.id, "user_id": r.user_id, "name": name, "leave_type": code, "leave_type_name": tname,
-         "from_date": r.from_date, "to_date": r.to_date,
-         "half_day": (r.from_date == today and r.from_session != "full") or (r.to_date == today and r.to_session != "full")}
-        for r, name, code, tname in leave_rows
-    ]
+    if scope_ids is not None:
+        leave_q = leave_q.filter(P.id.in_(scope_ids))
+    on_leave = sorted(
+        ({"request_id": r.id, "user_id": u.id if u else None, "profile_id": p.id, "has_login": u is not None, "login_active": login_active(u),
+          "name": person_name(p, u), "employee_code": p.employee_code, "leave_type": code, "leave_type_name": tname,
+          "from_date": r.from_date, "to_date": r.to_date,
+          "half_day": (r.from_date == today and r.from_session != "full") or (r.to_date == today and r.to_session != "full")}
+         for r, p, u, code, tname in leave_q.all()),
+        key=lambda x: x["name"].lower(),
+    )
 
     # ---------------------------------------------------- attendance today
     att_counts = dict(
         db.query(HrAttendance.status, func.count(HrAttendance.id))
-        .filter(HrAttendance.attendance_date == today, HrAttendance.user_id.in_(people_ids or {0}))
+        .filter(HrAttendance.attendance_date == today, HrAttendance.profile_id.in_(people_ids or {0}))
         .group_by(HrAttendance.status)
         .all()
     )
@@ -300,6 +306,7 @@ def build_dashboard(db: Session, today: date | None = None, user: User | None = 
     }
 
     # ------------------------------------------------------------- visitors
+    day_start = datetime.combine(today, time.min, tzinfo=IST)
     inside_rows = (
         S(db.query(HrVisitor, User.name, HrEmployeeProfile.employee_code), HrVisitor)
         .join(User, User.id == HrVisitor.host_user_id)
@@ -314,7 +321,7 @@ def build_dashboard(db: Session, today: date | None = None, user: User | None = 
         "expected_today": int(
             S(db.query(func.count(HrVisitor.id)), HrVisitor)
             .filter(HrVisitor.status == "expected", HrVisitor.expected_at.isnot(None),
-                    func.date(func.timezone("Asia/Kolkata", HrVisitor.expected_at)) == today)
+                    HrVisitor.expected_at >= day_start, HrVisitor.expected_at < day_start + timedelta(days=1))
             .scalar() or 0
         ),
         "inside": [
@@ -327,21 +334,24 @@ def build_dashboard(db: Session, today: date | None = None, user: User | None = 
 
     # --------------------------------------------------------- probation
     prob_rows = (
-        db.query(P, User.name)
-        .join(User, User.id == P.user_id)
-        .filter(User.is_active.is_(True), or_(P.employment_status == "onboarding", P.probation_status == "on_probation"),
+        db.query(P, User)
+        .outerjoin(User, User.id == P.user_id)
+        .filter(P.employment_status != "exited",
+                or_(P.employment_status == "onboarding", P.probation_status == "on_probation"),
                 P.probation_end_date.isnot(None), P.probation_end_date <= window_end)
-        .filter(emp_scope if emp_scope is not None else true())
+        .filter(rscope if rscope is not None else true())
         .order_by(P.probation_end_date.asc())
         .all()
     )
+    prob_rows = [(p, u) for p, u in prob_rows if _is_person(u.email if u else None)]
     probation = {
         "count": len(prob_rows),
         "overdue_count": sum(1 for p, _ in prob_rows if p.probation_end_date < today),
         "items": [
-            {"user_id": p.user_id, "name": name, "probation_end_date": p.probation_end_date,
+            {"user_id": p.user_id, "profile_id": p.id, "has_login": u is not None, "login_active": login_active(u), "name": person_name(p, u),
+             "employee_code": p.employee_code, "probation_end_date": p.probation_end_date,
              "days_left": (p.probation_end_date - today).days, "employment_status": p.employment_status}
-            for p, name in prob_rows[:LIST_LIMIT]
+            for p, u in prob_rows[:LIST_LIMIT]
         ],
     }
 
@@ -350,9 +360,9 @@ def build_dashboard(db: Session, today: date | None = None, user: User | None = 
 
     # Work ID beside every person listed, one query for all the lists.
     person_rows = [*joiners, *exits, *on_leave, *probation["items"]]
-    codes = employee_codes(db, [r.get("user_id") for r in person_rows])
+    codes = employee_codes(db, [r.get("user_id") for r in person_rows if not r.get("employee_code")])
     for r in person_rows:
-        r["employee_code"] = codes.get(r.get("user_id"))
+        r["employee_code"] = r.get("employee_code") or codes.get(r.get("user_id"))
 
     return {
         "today": today,

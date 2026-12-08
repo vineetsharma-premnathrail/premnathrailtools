@@ -1,9 +1,9 @@
 # Notification events
 
-> **GENERATED FILE. Do not edit by hand.** Source: `app/core/notification_events.py`. Generated on 2026-12-07 from commit 95038938. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: `app/core/notification_events.py`. Generated on 2026-12-08 from commit 9d964419 plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
-457 role-routed events and 275 direct types.
+459 role-routed events and 277 direct types.
 
 Channels: Portal bell, Email, Microsoft Teams. Role > Notifications decides who gets what; defaults below apply until customised.
 
@@ -204,9 +204,11 @@ Channels: Portal bell, Email, Microsoft Teams. Role > Notifications decides who 
 | `direct:hr_expense_paid` | Expense claim paid | Finance records the payment of an expense claim | `` | info | bell |
 | `direct:hr_expense_rejected` | Expense claim rejected or returned | an expense claim is rejected or returned for changes | `` | info | bell |
 | `direct:hr_leave` | Leave update | a leave request is approved, rejected or cancelled, HR adjusts a leave balance, or leave is applied… | `` | info | bell |
+| `direct:hr_leave_entered` | Leave entered for an employee with no login | HR enters leave for an employee who has no portal login (saved approved at once) | `` | info | bell |
 | `direct:hr_lifecycle_apply_failed` | Scheduled HR change not applied | a scheduled lifecycle event (promotion, transfer, confirmation) could not be applied on its effecti… | `` | info | bell |
 | `direct:hr_lifecycle_completed` | Lifecycle event completed | a joining, exit, transfer, promotion or similar lifecycle event is completed | `` | info | bell |
 | `direct:hr_manager_changed` | Your reporting manager has changed | their reporting manager leaves and they are moved to the handover person | `` | info | bell |
+| `direct:hr_overtime_entered` | Overtime entered for your team member | HR enters overtime for an employee who has no portal login (saved approved at once) | `` | info | bell |
 | `direct:hr_probation_ending` | Probation ending | an employee's probation period is about to end | `` | reminder | bell, teams |
 | `direct:hr_safety` | Safety incident and follow-up | a safety incident is reported, someone is asked to lead its investigation, or a corrective action i… | `` | assignment | bell, teams |
 | `direct:hr_travel_approved` | Travel request approved | a travel request is approved | `` | info | bell |
@@ -619,9 +621,11 @@ Channels: Portal bell, Email, Microsoft Teams. Role > Notifications decides who 
 | `hr_expense_paid` | hr | Expense claim paid | The employee who raised the claim |
 | `hr_expense_rejected` | hr | Expense claim rejected or returned | The employee who raised the claim |
 | `hr_leave` | hr | Leave update | The employee (leave approved, rejected, cancelled by HR, balance adjusted or ap… |
+| `hr_leave_entered` | hr | Leave entered for an employee with no login | The person's supervisor (reporting manager's account, else the account of the r… |
 | `hr_lifecycle_apply_failed` | hr | Scheduled HR change not applied | Everyone with HR access |
 | `hr_lifecycle_completed` | hr | Lifecycle event completed | Everyone with HR access |
 | `hr_manager_changed` | hr | Your reporting manager has changed | The employee whose reporting manager changed |
+| `hr_overtime_entered` | hr | Overtime entered for your team member | The supervisor of an employee who has no portal login |
 | `hr_probation_ending` | hr | Probation ending | The employee, their manager and HR staff |
 | `hr_safety` | hr | Safety incident and follow-up | Everyone who edits safety records, the branch head and the directors (serious i… |
 | `hr_travel_approved` | hr | Travel request approved | The employee who raised the request |

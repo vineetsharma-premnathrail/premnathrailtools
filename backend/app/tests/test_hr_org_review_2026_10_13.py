@@ -47,12 +47,12 @@ def test_exit_cancels_approved_leave_after_last_working_day_and_restores_balance
     from app.modules.hr.models.leave import HrLeaveType
     lt = db.get(HrLeaveType, lt_id)
     make_balance(db, w["leaver"], lt, allotted=10, used=2)
-    after = HrLeaveRequest(request_no="LV-2026-0102", user_id=w["leaver"].id, leave_type_id=lt_id,
+    after = HrLeaveRequest(request_no="LV-2026-0102", user_id=w["leaver"].id, profile_id=pid(db, w["leaver"]), leave_type_id=lt_id,
                            from_date=date(2026, 11, 9), to_date=date(2026, 11, 10), days=Decimal("2"), status="approved")
-    before = HrLeaveRequest(request_no="LV-2026-0103", user_id=w["leaver"].id, leave_type_id=lt_id,
+    before = HrLeaveRequest(request_no="LV-2026-0103", user_id=w["leaver"].id, profile_id=pid(db, w["leaver"]), leave_type_id=lt_id,
                             from_date=date(2026, 10, 20), to_date=date(2026, 10, 20), days=Decimal("1"), status="approved")
     db.add_all([after, before])
-    db.add(HrAttendance(user_id=w["leaver"].id, attendance_date=date(2026, 11, 9), status="on_leave", source="leave",
+    db.add(HrAttendance(user_id=w["leaver"].id, profile_id=pid(db, w["leaver"]), attendance_date=date(2026, 11, 9), status="on_leave", source="leave",
                         remarks="CL leave LV-2026-0102"))
     db.commit()
     ev = create_event(client, w["hr"], event_type="exit", user_id=w["leaver"].id, resignation_date="2026-09-01",
@@ -62,9 +62,9 @@ def test_exit_cancels_approved_leave_after_last_working_day_and_restores_balance
     db.expire_all()
     assert db.get(HrLeaveRequest, after.id).status == "cancelled"
     assert db.get(HrLeaveRequest, before.id).status == "approved"  # inside employment: untouched
-    bal = db.query(HrLeaveBalance).filter_by(user_id=w["leaver"].id, leave_type_id=lt_id, year=2026).one()
+    bal = db.query(HrLeaveBalance).filter_by(profile_id=pid(db, w["leaver"]), leave_type_id=lt_id, year=2026).one()
     assert bal.used == Decimal("0")
-    assert db.query(HrAttendance).filter_by(user_id=w["leaver"].id, attendance_date=date(2026, 11, 9)).first() is None
+    assert db.query(HrAttendance).filter_by(profile_id=pid(db, w["leaver"]), attendance_date=date(2026, 11, 9)).first() is None
     assert any("LV-2026-0102" in c for c in r.json()["completion_summary"]["cancelled_requests"])
 
 
@@ -74,7 +74,7 @@ def test_half_day_leave_day_can_only_be_regularized_as_half_day(client, db):
     emp = make_user(db, "half.day@premnathrail.com", granular_permissions=["hr:me:view", "hr:me:create", "hr:me:edit"])
     make_profile(db, emp, employment_status="active")
     d = date(2026, 10, 5)
-    db.add(HrAttendance(user_id=emp.id, attendance_date=d, status="half_day", source="leave",
+    db.add(HrAttendance(user_id=emp.id, profile_id=pid(db, emp), attendance_date=d, status="half_day", source="leave",
                         remarks="CL leave LV-2026-0500 (half day)"))
     db.commit()
     r = client.post(f"{HR}/attendance/regularizations", headers=hdr(emp), json={

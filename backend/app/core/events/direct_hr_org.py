@@ -33,6 +33,16 @@ register_direct(
     "or the approver (leave cancelled by the employee)",
     "a leave request is approved, rejected or cancelled, HR adjusts a leave balance, or leave is applied on an employee's behalf",
 )
+register_direct(
+    "hr", "hr_leave_entered", "Leave entered for an employee with no login",
+    "The person's supervisor (reporting manager's account, else the account of the record they report to)",
+    "HR enters leave for an employee who has no portal login (saved approved at once)",
+)
+register_direct(
+    "hr", "hr_overtime_entered", "Overtime entered for your team member",
+    "The supervisor of an employee who has no portal login",
+    "HR enters overtime for an employee who has no portal login (saved approved at once)",
+)
 
 # ── HR: safety ───────────────────────────────────────────────────────────────
 register_direct(

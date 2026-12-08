@@ -140,7 +140,7 @@ export default function BiometricMachinesPanel({ mode }: { mode: 'connection' | 
     try {
       const r = await hrBiometricApi.linkCode({ device_id: linking.c.device_id, code: linking.c.code, profile_id: Number(linking.profileId) })
       setOk(`User ID ${linking.c.code} on ${linking.c.device_name} is now ${r.employee.name}'s Attendance ID.`
-        + (r.has_login ? ` ${r.added} stored punch(es) moved into attendance.` : ' This record has no portal login yet, so its punches are kept and counted once it gets one.'))
+        + (r.added != null ? ` ${r.added} stored punch(es) moved into attendance.` : ' Its punches now count in attendance.'))
       setLinking(null); setError([]); await loadCodes()
     } catch (err) { setError(extractErrorMessages(err, `Couldn't link User ID ${linking.c.code}.`)) }
     finally { setBusy(false) }

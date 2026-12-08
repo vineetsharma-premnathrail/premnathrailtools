@@ -10,12 +10,11 @@ from datetime import date, datetime, timedelta, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response
-from sqlalchemy import and_, or_
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.reporting.xlsx import safe_row
 from app.core.audit import record_audit
-from app.core.data_scope import apply_scope
 from app.modules.hr.services import approvals as hr_approvals
 from app.core.sequential_id import next_sequential_id
 from app.core.import_limits import read_import_upload
@@ -51,6 +50,7 @@ from app.modules.hr.services.attendance import (
     day_view,
     fmt_time,
     late_minutes,
+    my_record,
     month_bounds,
     month_days,
     parse_date_cell,
@@ -61,11 +61,15 @@ from app.modules.hr.services.attendance import (
     summarize,
     upsert_attendance,
 )
-from app.modules.hr.services.calendar import CalendarCache, EmployeeContext, active_employees, now_ist, today_ist
+from app.core.permission_registry import is_admin_user
+from app.modules.hr.services.calendar import (
+    OWN_RECORD_MSG, CalendarCache, EmployeeContext, active_employees, is_own_record, login_active, now_ist, person_name,
+    profile_of_user, today_ist,
+)
 from app.modules.hr.services.leave import fmt_date
 from app.modules.hr.services import period_lock
 from app.modules.hr.services import geo_punch
-from app.modules.hr.services.lookup import department_names, profiles_by_user, user_department_name, users_by_id
+from app.modules.hr.services.lookup import department_names, user_department_name, users_by_id
 from app.utils.notifications import notify_user
 
 router = APIRouter(prefix="/hr/attendance", tags=["HR"])
@@ -95,33 +99,39 @@ def _row_response(row: HrAttendance, cache: CalendarCache | None = None, ctx: Em
 
 
 def _employees(db: Session, cache: CalendarCache, branch_id: int | None, department_id: int | None, search: str | None,
-               user_id: int | None = None, viewer: User | None = None) -> list[EmployeeContext]:
-    """`viewer`: keep only employees inside the viewer's HR data access."""
+               user_id: int | None = None, viewer: User | None = None, profile_id: int | None = None) -> list[EmployeeContext]:
+    """Every non-exited HR record (with or without a login). `viewer`: keep only records inside the viewer's
+    HR data access. `profile_id` / `user_id` narrow to one person."""
     term = (search or "").strip().lower()
     allowed: set[int] | None = None
-    scope = hr_approvals.employee_scope_filter(db, viewer) if viewer is not None else None
+    scope = hr_approvals.record_scope_filter(db, viewer) if viewer is not None else None
     if scope is not None:
-        allowed = {r[0] for r in db.query(User.id).filter(scope).all()}
+        allowed = {r[0] for r in db.query(HrEmployeeProfile.id).filter(scope).all()}
     out = []
     for user, profile in active_employees(db):
-        if user_id and user.id != user_id:
+        if profile_id and profile.id != profile_id:
             continue
-        if allowed is not None and user.id not in allowed:
+        if user_id and (user is None or user.id != user_id):
+            continue
+        if allowed is not None and profile.id not in allowed:
             continue
         ctx = cache.context(user, profile, load_profile=False)
         if branch_id and ctx.branch_id != branch_id:
             continue
         if department_id and ctx.department_id != department_id:
             continue
-        if term and term not in (user.name or "").lower() and term not in (user.email or "").lower() and term not in (ctx.employee_code or "").lower():
+        if term and term not in ctx.name.lower() and term not in (ctx.email or "").lower() and term not in (ctx.employee_code or "").lower():
             continue
         out.append(ctx)
     return out
 
 
 def _employee_brief(ctx: EmployeeContext, branches: dict[int, str]) -> dict:
+    """One employee row: the HR record is the person (`profile_id`); `user_id` is the attached account or None."""
     return {
-        "user_id": ctx.user.id, "user_name": ctx.user.name, "user_email": ctx.user.email,
+        "profile_id": ctx.pid, "user_id": ctx.user_id, "has_login": ctx.user is not None,
+        "login_active": login_active(ctx.user),
+        "user_name": ctx.name, "employee_name": ctx.name, "user_email": ctx.email,
         "employee_code": ctx.employee_code, "department_name": ctx.department_name,
         "branch_id": ctx.branch_id, "branch_name": branches.get(ctx.branch_id or 0),
         "shift_name": ctx.shift.name if ctx.shift else None,
@@ -130,6 +140,42 @@ def _employee_brief(ctx: EmployeeContext, branches: dict[int, str]) -> dict:
 
 def _branch_map(db: Session) -> dict[int, str]:
     return {b.id: b.name for b in db.query(Branch.id, Branch.name).all()}
+
+
+def _resolve_record(db: Session, profile_id: int | None, user_id: int | None = None) -> HrEmployeeProfile:
+    """The HR record an HR screen means: `profile_id`, or (installed apps) the record attached to `user_id`."""
+    if profile_id:
+        prof = db.get(HrEmployeeProfile, profile_id)
+        if prof is None:
+            raise HTTPException(status_code=404, detail=f"Employee record #{profile_id} doesn't exist. Pick the employee again from the list.")
+        return prof
+    if user_id:
+        prof = profile_of_user(db, user_id)
+        if prof is None:
+            raise HTTPException(
+                status_code=404,
+                detail=(f"Account #{user_id} has no HR employee record, so it has no attendance. Ask HR to attach the account to "
+                        "the employee record (Organization > Users > the name > Link HR employee)."),
+            )
+        return prof
+    raise HTTPException(status_code=400, detail="Say which employee: send profile_id (the HR employee record). Pick the employee from the list and try again.")
+
+
+def _account(db: Session, profile: HrEmployeeProfile) -> User | None:
+    return db.get(User, profile.user_id) if profile.user_id else None
+
+
+def _manager_user_id(db: Session, profile: HrEmployeeProfile, account: User | None) -> int | None:
+    """Portal account of the record's supervisor: the account's reporting manager when it has a login, else the
+    record's own reporting manager, else the account of the record it reports to."""
+    if account is not None and account.reporting_manager_id:
+        return account.reporting_manager_id
+    if profile.reporting_manager_id:
+        return profile.reporting_manager_id
+    if profile.reporting_profile_id:
+        boss = db.get(HrEmployeeProfile, profile.reporting_profile_id)
+        return boss.user_id if boss is not None else None
+    return None
 
 
 def _leave_row_guard(row: HrAttendance | None, who: str, d: date) -> None:
@@ -150,7 +196,10 @@ async def attendance_lookups(db: Session = Depends(get_db), _user: User = Depend
     (shared by both tabs, so only the hr app is checked here)."""
     cache = CalendarCache(db)
     branches = _branch_map(db)
-    employees = [_employee_brief(cache.context(u, p, load_profile=False), branches) for u, p in active_employees(db)]
+    scope = hr_approvals.record_scope_filter(db, _user)  # HR data access; None = organization-wide
+    allowed = None if scope is None else {r[0] for r in db.query(HrEmployeeProfile.id).filter(scope).all()}
+    employees = [_employee_brief(cache.context(u, p, load_profile=False), branches) for u, p in active_employees(db)
+                 if allowed is None or p.id in allowed]
     return {
         "branches": [{"id": k, "name": v} for k, v in sorted(branches.items(), key=lambda kv: kv[1])],
         "departments": [{"id": d.id, "name": d.name, "branch_id": d.branch_id} for d in db.query(Department).order_by(Department.name).all()],
@@ -161,17 +210,18 @@ async def attendance_lookups(db: Session = Depends(get_db), _user: User = Depend
 
 # ─────────────────────────────── Self service ───────────────────────────────
 def _today_payload(db: Session, user: User) -> dict:
+    profile = my_record(db, user)
     cache = CalendarCache(db)
-    ctx = cache.context(user)
+    ctx = cache.context(user, profile)
     today = today_ist()
-    row = db.query(HrAttendance).filter(HrAttendance.user_id == user.id, HrAttendance.attendance_date == today).first()
+    row = db.query(HrAttendance).filter(HrAttendance.profile_id == profile.id, HrAttendance.attendance_date == today).first()
     view = day_view(cache, ctx, today, row, today)
     shift = ctx.shift
     on_full_leave = bool(row and row.source == "leave" and row.status == "on_leave")
     # Phone punches of today that still count (verified) or wait for the
     # manager (pending): a pending check-in already uses up today's check-in.
     sites = geo_punch.site_names(db)
-    punches = [p for p in geo_punch.day_punches(db, user.id, today) if (p.status or "verified") != "rejected"]
+    punches = [p for p in geo_punch.day_punches(db, profile.id, today) if (p.status or "verified") != "rejected"]
     has_in = bool(row and row.check_in) or any(p.direction == "in" for p in punches)
     has_out = bool(row and row.check_out) or any(p.direction == "out" for p in punches)
     return {
@@ -195,8 +245,8 @@ async def my_today(db: Session = Depends(get_db), user: User = Depends(require_m
     return _today_payload(db, user)
 
 
-def _today_punches(db: Session, user: User, today: date) -> list:
-    return [p for p in geo_punch.day_punches(db, user.id, today) if (p.status or "verified") != "rejected"]
+def _today_punches(db: Session, profile: HrEmployeeProfile, today: date) -> list:
+    return [p for p in geo_punch.day_punches(db, profile.id, today) if (p.status or "verified") != "rejected"]
 
 
 def _geo_punch(db: Session, user: User, direction: str, payload: HrAttendanceCheckPayload | None,
@@ -225,6 +275,7 @@ async def my_geo_check(payload: HrAttendanceCheckPayload, request: Request, db: 
     """Before a check-in / check-out: is this phone position inside a punch
     location? (The punch itself checks again.) Nothing is stored."""
     geo_punch.ensure_phone(geo_punch.punch_client(request), payload.is_mocked)
+    my_record(db, user)  # a phone punch is stored on the account's HR record
     geo_punch.validate_fix(payload.latitude, payload.longitude, payload.accuracy_m)
     chk = geo_punch.check_position(db, payload.latitude, payload.longitude)
     return {**chk, "message": None if chk["inside"] else geo_punch.outside_message(chk)}
@@ -234,7 +285,8 @@ async def my_geo_check(payload: HrAttendanceCheckPayload, request: Request, db: 
 async def my_check_in(request: Request, payload: HrAttendanceCheckPayload | None = None, db: Session = Depends(get_db),
                       user: User = Depends(require_me_create)):
     today = today_ist()
-    row = db.query(HrAttendance).filter(HrAttendance.user_id == user.id, HrAttendance.attendance_date == today).first()
+    profile = my_record(db, user)
+    row = db.query(HrAttendance).filter(HrAttendance.profile_id == profile.id, HrAttendance.attendance_date == today).first()
     if row and row.check_in:
         raise HTTPException(
             status_code=400,
@@ -245,7 +297,7 @@ async def my_check_in(request: Request, payload: HrAttendanceCheckPayload | None
             status_code=400,
             detail=f"You're on approved leave today ({row.remarks}). If you came to work, cancel the leave first or ask HR to mark your attendance.",
         )
-    earlier = [p for p in _today_punches(db, user, today) if p.direction == "in"]
+    earlier = [p for p in _today_punches(db, profile, today) if p.direction == "in"]
     if earlier:
         e = earlier[0]
         raise HTTPException(
@@ -261,8 +313,9 @@ async def my_check_in(request: Request, payload: HrAttendanceCheckPayload | None
 async def my_check_out(request: Request, payload: HrAttendanceCheckPayload | None = None, db: Session = Depends(get_db),
                        user: User = Depends(require_me_edit)):
     today = today_ist()
-    row = db.query(HrAttendance).filter(HrAttendance.user_id == user.id, HrAttendance.attendance_date == today).first()
-    punches = _today_punches(db, user, today)
+    profile = my_record(db, user)
+    row = db.query(HrAttendance).filter(HrAttendance.profile_id == profile.id, HrAttendance.attendance_date == today).first()
+    punches = _today_punches(db, profile, today)
     if not (row and row.check_in) and not any(p.direction == "in" for p in punches):
         raise HTTPException(status_code=400, detail="You haven't checked in today, so there is nothing to check out of. Check in first, or raise a regularization request if you forgot.")
     outs = [p for p in punches if p.direction == "out"]
@@ -281,22 +334,23 @@ async def my_day(attendance_date: date = Query(..., alias="date"), db: Session =
     today = today_ist()
     if attendance_date > today + timedelta(days=366) or attendance_date < date(2000, 1, 1):
         raise HTTPException(status_code=400, detail="Pick a date from the calendar.")
+    profile = my_record(db, user)
     cache = CalendarCache(db)
-    ctx = cache.context(user)
-    row = db.query(HrAttendance).filter(HrAttendance.user_id == user.id, HrAttendance.attendance_date == attendance_date).first()
+    ctx = cache.context(user, profile)
+    row = db.query(HrAttendance).filter(HrAttendance.profile_id == profile.id, HrAttendance.attendance_date == attendance_date).first()
     view = day_view(cache, ctx, attendance_date, row, today)
     shift = (cache.shift(row.shift_id) if row is not None else None) or cache.shift_on(ctx, attendance_date)
     worked = worked_minutes(row.check_in, row.check_out, TimeRules.load(db)) if row and row.check_in and row.check_out else None
     sites = geo_punch.site_names(db)
     regs = (db.query(HrAttendanceRegularization)
-            .filter(HrAttendanceRegularization.user_id == user.id, HrAttendanceRegularization.attendance_date == attendance_date)
+            .filter(HrAttendanceRegularization.profile_id == profile.id, HrAttendanceRegularization.attendance_date == attendance_date)
             .order_by(HrAttendanceRegularization.id.desc()).all())
     return {
         "date": attendance_date,
         "day": view.as_dict(),
         "shift": {"id": shift.id, "name": shift.name, "start_time": shift.start_time.strftime("%H:%M"),
                   "end_time": shift.end_time.strftime("%H:%M"), "grace_minutes": shift.grace_minutes} if shift else None,
-        "punches": [geo_punch.punch_out(p, sites) for p in geo_punch.day_punches(db, user.id, attendance_date)],
+        "punches": [geo_punch.punch_out(p, sites) for p in geo_punch.day_punches(db, profile.id, attendance_date)],
         "worked_minutes": worked,
         "regularizations": [r.model_dump(mode="json") for r in _reg_responses(db, regs, user)],
         "can_request_correction": attendance_date <= today and (today - attendance_date).days <= REGULARIZATION_WINDOW_DAYS
@@ -304,14 +358,17 @@ async def my_day(attendance_date: date = Query(..., alias="date"), db: Session =
     }
 
 
-def _month_payload(db: Session, target: User, year: int, month: int) -> dict:
+def _month_payload(db: Session, profile: HrEmployeeProfile, year: int, month: int) -> dict:
+    """One employee record's month (the record is the person; the account may be missing)."""
     start, end = month_bounds(year, month)
     cache = CalendarCache(db)
-    ctx = cache.context(target)
-    rows = rows_for(db, [target.id], start, end)
+    ctx = cache.context(None, profile)
+    rows = rows_for(db, [profile.id], start, end)
+    cache.prefetch_pending_leave([profile.id])
     days = month_days(cache, ctx, start, end, rows)
     return {
-        "user_id": target.id, "user_name": target.name, "employee_code": ctx.employee_code,
+        "profile_id": profile.id, "user_id": ctx.user_id, "has_login": ctx.user is not None,
+        "login_active": login_active(ctx.user), "user_name": ctx.name, "employee_name": ctx.name, "employee_code": ctx.employee_code,
         "department_name": ctx.department_name, "shift_name": ctx.shift.name if ctx.shift else None,
         "year": year, "month": month, "days": [d.as_dict() for d in days], "counts": summarize(days),
     }
@@ -320,28 +377,30 @@ def _month_payload(db: Session, target: User, year: int, month: int) -> dict:
 @router.get("/me/month")
 async def my_month(year: int | None = Query(None), month: int | None = Query(None), db: Session = Depends(get_db), user: User = Depends(require_me_view)):
     t = today_ist()
-    return _month_payload(db, user, year or t.year, month or t.month)
+    return _month_payload(db, my_record(db, user), year or t.year, month or t.month)
 
 
 # ─────────────────────────────── HR register ───────────────────────────────
 @router.get("/month")
 async def employee_month(
-    user_id: int = Query(...),
+    profile_id: int | None = Query(None),
+    user_id: int | None = Query(None),
     year: int | None = Query(None),
     month: int | None = Query(None),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    target = db.get(User, user_id)
-    if not target:
-        raise HTTPException(status_code=404, detail=f"Employee #{user_id} doesn't exist. Pick the employee again from the list.")
+    profile = _resolve_record(db, profile_id, user_id)
+    account = _account(db, profile)
+    mine = profile.user_id == user.id
+    reports_to_me = _manager_user_id(db, profile, account) == user.id
     # Read-only: also shown on Employees › profile › Attendance and to HR approvers.
-    if target.id != user.id and not is_hr_for(user, ("attendance", "employees", "approvals")) and target.reporting_manager_id != user.id:
+    if not mine and not is_hr_for(user, ("attendance", "employees", "approvals")) and not reports_to_me:
         raise HTTPException(status_code=403, detail="You can see attendance only for yourself and your direct reports. Ask HR for anyone else's.")
-    if target.id != user.id and target.reporting_manager_id != user.id:
-        hr_approvals.ensure_employee_in_scope(db, user, target)
+    if not mine and not reports_to_me:
+        hr_approvals.ensure_record_in_scope(db, user, profile)
     t = today_ist()
-    return _month_payload(db, target, year or t.year, month or t.month)
+    return _month_payload(db, profile, year or t.year, month or t.month)
 
 
 @router.get("/register")
@@ -357,12 +416,12 @@ async def date_register(
     cache = CalendarCache(db)
     branches = _branch_map(db)
     emps = _employees(db, cache, branch_id, department_id, search, viewer=_user)
-    rows = rows_for(db, [c.user.id for c in emps], d, d)
-    cache.prefetch_pending_leave([c.user.id for c in emps])  # "Absent (leave pending)" in one query
+    rows = rows_for(db, [c.pid for c in emps], d, d)
+    cache.prefetch_pending_leave([c.pid for c in emps])  # "Absent (leave pending)" in one query
     today = today_ist()
     items = []
     for ctx in emps:
-        v = day_view(cache, ctx, d, rows.get((ctx.user.id, d)), today)
+        v = day_view(cache, ctx, d, rows.get((ctx.pid, d)), today)
         items.append({**_employee_brief(ctx, branches), **v.as_dict()})
     counts: dict[str, int] = {k: 0 for k in SUMMARY_KEYS}
     for it in items:
@@ -373,21 +432,20 @@ async def date_register(
 
 @router.put("/entries", response_model=HrAttendanceResponse)
 async def mark_attendance(payload: HrAttendanceCreate, db: Session = Depends(get_db), user: User = Depends(require_hr_edit)):
-    target = db.get(User, payload.user_id)
-    if not target:
-        raise HTTPException(status_code=404, detail=f"Employee #{payload.user_id} doesn't exist. Pick the employee again from the list.")
-    if target.id == user.id:
-        raise HTTPException(status_code=403, detail=SELF_ATTENDANCE_MSG)
-    hr_approvals.ensure_employee_in_scope(db, user, target)
+    profile = _resolve_record(db, payload.profile_id, payload.user_id)
+    if not is_admin_user(user) and is_own_record(user, profile):
+        raise HTTPException(status_code=403, detail=OWN_RECORD_MSG)
+    hr_approvals.ensure_record_in_scope(db, user, profile)
+    who = person_name(profile, _account(db, profile))
     if payload.attendance_date > today_ist() and payload.status not in ("on_duty", "work_from_home", "absent"):
         raise HTTPException(
             status_code=400,
             detail=f"{fmt_date(payload.attendance_date)} is in the future. Only On duty, Work from home or Absent can be marked ahead of time; leave goes through a leave request.",
         )
     cache = CalendarCache(db)
-    ctx = cache.context(target)
-    existing = db.query(HrAttendance).filter(HrAttendance.user_id == target.id, HrAttendance.attendance_date == payload.attendance_date).first()
-    _leave_row_guard(existing, target.name, payload.attendance_date)
+    ctx = cache.context(None, profile)
+    existing = db.query(HrAttendance).filter(HrAttendance.profile_id == profile.id, HrAttendance.attendance_date == payload.attendance_date).first()
+    _leave_row_guard(existing, who, payload.attendance_date)
     if payload.status == "on_leave":
         raise HTTPException(
             status_code=400,
@@ -395,8 +453,8 @@ async def mark_attendance(payload: HrAttendanceCreate, db: Session = Depends(get
         )
     ci, co = resolve_check_times(payload.attendance_date, payload.check_in, payload.check_out, ctx.shift)
     row, _ = upsert_attendance(
-        db, user_id=target.id, attendance_date=payload.attendance_date, status=payload.status, source="manual",
-        actor_id=user.id, check_in=ci, check_out=co, remarks=payload.remarks or "",
+        db, profile_id=profile.id, user_id=profile.user_id, attendance_date=payload.attendance_date, status=payload.status,
+        source="manual", actor_id=user.id, check_in=ci, check_out=co, remarks=payload.remarks or "",
         shift_id=ctx.shift.id if ctx.shift else None,
     )
     db.commit()
@@ -409,15 +467,17 @@ async def delete_attendance(entry_id: int, db: Session = Depends(get_db), _user:
     row = db.get(HrAttendance, entry_id)
     if not row:
         raise HTTPException(status_code=404, detail=f"Attendance entry #{entry_id} doesn't exist. Refresh the register — it may already be cleared.")
-    if row.user_id == _user.id:
-        raise HTTPException(status_code=403, detail=SELF_ATTENDANCE_MSG)
-    hr_approvals.ensure_scope_unless_party(db, _user, row)  # HR data access (Organization › Role & Permissions)
+    profile = db.get(HrEmployeeProfile, row.profile_id) if row.profile_id else (profile_of_user(db, row.user_id) if row.user_id else None)
+    if not is_admin_user(_user) and (row.user_id == _user.id or is_own_record(_user, profile)):
+        raise HTTPException(status_code=403, detail=OWN_RECORD_MSG)
+    if profile is None:
+        raise HTTPException(status_code=409, detail=f"Attendance entry #{entry_id} is not attached to an HR employee record, so it can't be checked against your HR data access. Ask an admin to attach it to the right employee record.")
+    hr_approvals.ensure_record_in_scope(db, _user, profile)  # HR data access (Organization › Role & Permissions)
     # Company delete rule: 'delete' on Attendance AND you marked this entry
     # yourself (marked_by_id is the entry's creator; user_id is the employee).
     ensure_can_delete(_user, SimpleNamespace(created_by_id=row.marked_by_id), "hr", "attendance", what="attendance entry")
-    target = db.get(User, row.user_id)
-    _leave_row_guard(row, target.name if target else "This employee", row.attendance_date)
-    period_lock.assert_open(db, row.user_id, row.attendance_date)  # payroll period lock
+    _leave_row_guard(row, person_name(profile, _account(db, profile)), row.attendance_date)
+    period_lock.assert_open(db, profile.id, row.attendance_date)  # payroll period lock
     db.delete(row)
     db.commit()
     return {"ok": True}
@@ -430,37 +490,49 @@ async def bulk_mark(payload: HrAttendanceBulkPayload, db: Session = Depends(get_
     if payload.attendance_date > today_ist() and payload.status not in ("on_duty", "work_from_home", "absent", "holiday", "weekly_off"):
         raise HTTPException(status_code=400, detail=f"{fmt_date(payload.attendance_date)} is in the future, so employees can't be marked {STATUS_LABELS[payload.status]} yet.")
     cache = CalendarCache(db)
-    users = users_by_id(db, payload.user_ids)
-    profiles = profiles_by_user(db, payload.user_ids)
-    existing = rows_for(db, list(users.keys()), payload.attendance_date, payload.attendance_date)
-    scope = hr_approvals.employee_scope_filter(db, user)
-    in_scope = None if scope is None else {r[0] for r in db.query(User.id).filter(scope, User.id.in_(payload.user_ids)).all()}
-    updated = created = 0
+    # Employees are HR records; installed apps may still send account ids (resolved to the attached record).
+    pids: list[int] = list(dict.fromkeys(payload.profile_ids or []))
     skipped: list[dict] = []
-    for uid in payload.user_ids:
-        u = users.get(uid)
-        if not u:
-            skipped.append({"user_id": uid, "user_name": None, "reason": "Employee not found."})
+    for uid in dict.fromkeys(payload.user_ids or []):
+        prof = profile_of_user(db, uid)
+        if prof is None:
+            skipped.append({"profile_id": None, "user_id": uid, "user_name": None, "employee_name": None,
+                            "reason": "This account has no HR employee record. Ask HR to attach it under Organization > Users > Link HR employee."})
+        elif prof.id not in pids:
+            pids.append(prof.id)
+    profiles = {p.id: p for p in db.query(HrEmployeeProfile).filter(HrEmployeeProfile.id.in_(pids or [-1])).all()}
+    accounts = users_by_id(db, [p.user_id for p in profiles.values()])
+    existing = rows_for(db, list(profiles.keys()), payload.attendance_date, payload.attendance_date)
+    scope = hr_approvals.record_scope_filter(db, user)
+    in_scope = None if scope is None else {r[0] for r in db.query(HrEmployeeProfile.id).filter(scope, HrEmployeeProfile.id.in_(pids or [-1])).all()}
+    updated = created = 0
+    for pid in pids:
+        prof = profiles.get(pid)
+        if not prof:
+            skipped.append({"profile_id": pid, "user_id": None, "user_name": None, "employee_name": None, "reason": "Employee record not found. Refresh the register and pick again."})
             continue
-        if in_scope is not None and uid not in in_scope:
-            skipped.append({"user_id": uid, "user_name": u.name, "reason": "Outside your HR data access — ask an admin to widen it in Organization › Role & Permissions."})
+        acc = accounts.get(prof.user_id) if prof.user_id else None
+        name = person_name(prof, acc)
+        base = {"profile_id": pid, "user_id": prof.user_id, "user_name": name, "employee_name": name}
+        if in_scope is not None and pid not in in_scope:
+            skipped.append({**base, "reason": "Outside your HR data access — ask an admin to widen it in Organization › Role & Permissions."})
             continue
-        if uid == user.id:
-            skipped.append({"user_id": uid, "user_name": u.name, "reason": "You can't mark your own attendance. Ask another HR user to do it."})
+        if not is_admin_user(user) and is_own_record(user, prof):
+            skipped.append({**base, "reason": OWN_RECORD_MSG})
             continue
-        row = existing.get((uid, payload.attendance_date))
+        row = existing.get((pid, payload.attendance_date))
         if row is not None and row.source == "leave":
-            skipped.append({"user_id": uid, "user_name": u.name, "reason": f"On approved leave ({row.remarks}). Cancel the leave to change this day."})
+            skipped.append({**base, "reason": f"On approved leave ({row.remarks}). Cancel the leave to change this day."})
             continue
         if row is not None and not payload.overwrite_existing:
-            skipped.append({"user_id": uid, "user_name": u.name, "reason": f"Already marked {STATUS_LABELS.get(row.status, row.status)}."})
+            skipped.append({**base, "reason": f"Already marked {STATUS_LABELS.get(row.status, row.status)}."})
             continue
-        if period_lock.is_locked(db, uid, payload.attendance_date):
-            skipped.append({"user_id": uid, "user_name": u.name, "reason": "This month is locked for payroll for their plant. Ask HR to unlock the period first."})
+        if period_lock.is_locked(db, pid, payload.attendance_date):
+            skipped.append({**base, "reason": "This month is locked for payroll for their plant. Ask HR to unlock the period first."})
             continue
-        ctx = cache.context(u, profiles.get(uid), load_profile=False)
+        ctx = cache.context(acc, prof, load_profile=False)
         _, was_created = upsert_attendance(
-            db, user_id=uid, attendance_date=payload.attendance_date, status=payload.status, source="manual",
+            db, profile_id=pid, user_id=prof.user_id, attendance_date=payload.attendance_date, status=payload.status, source="manual",
             actor_id=user.id, remarks=payload.remarks if payload.remarks is not None else None,
             shift_id=ctx.shift.id if ctx.shift else None, keep_times=True,
         )
@@ -496,17 +568,23 @@ async def import_attendance(
         raise HTTPException(
             status_code=400,
             detail=(
-                f"The CSV header row is {', '.join(headers) or '(empty)'}; it must include 'date', 'status' and either 'email' "
-                "or 'employee_code' (plus optional check_in, check_out, remarks). Download the template and copy your data into it."
+                f"The CSV header row is {', '.join(headers) or '(empty)'}; it must include 'date', 'status' and either 'employee_code' "
+                "(the Employee ID) or 'email' (plus optional check_in, check_out, remarks). Download the template and copy your data into it."
             ),
         )
     if len(rows) > 20000:
         raise HTTPException(status_code=400, detail=f"The CSV has {len(rows)} rows; the limit is 20,000 per import. Split it into smaller files.")
 
-    by_email = {u.email.lower(): u for u in db.query(User).all() if u.email}
-    by_code = {}
-    for p in db.query(HrEmployeeProfile).filter(HrEmployeeProfile.employee_code.isnot(None), HrEmployeeProfile.user_id.isnot(None)).all():
-        by_code[p.employee_code.strip().lower()] = p.user_id
+    # The Employee ID identifies the HR record (with or without a portal login); an e-mail is matched to the
+    # account's e-mail, else the record's work e-mail.
+    profiles = {p.id: p for p in db.query(HrEmployeeProfile).all()}
+    accounts = users_by_id(db, [p.user_id for p in profiles.values()])
+    by_code = {p.employee_code.strip().lower(): p.id for p in profiles.values() if p.employee_code}
+    by_email: dict[str, int] = {p.work_email.strip().lower(): p.id for p in profiles.values() if p.work_email}
+    for p in profiles.values():
+        acc = accounts.get(p.user_id) if p.user_id else None
+        if acc is not None and acc.email:
+            by_email[acc.email.strip().lower()] = p.id
     cache = CalendarCache(db)
     ctx_cache: dict[int, EmployeeContext] = {}
     today = today_ist()
@@ -515,33 +593,33 @@ async def import_attendance(
     seen: set[tuple[int, date]] = set()
     # HR data access (Organization › Role & Permissions): an import may only
     # touch employees the importer could mark one by one.
-    scope = hr_approvals.employee_scope_filter(db, user)
-    in_scope = None if scope is None else {r[0] for r in db.query(User.id).filter(scope).all()}
+    scope = hr_approvals.record_scope_filter(db, user)
+    in_scope = None if scope is None else {r[0] for r in db.query(HrEmployeeProfile.id).filter(scope).all()}
 
     for idx, r in enumerate(rows, start=2):  # row 1 is the header
         ident = r.get("email") or r.get("employee_code") or ""
         def err(msg: str):
             errors.append({"row": idx, "identifier": ident, "message": msg})
-        target: User | None = None
-        if r.get("email"):
-            target = by_email.get(r["email"].lower())
+        target: HrEmployeeProfile | None = None
+        if r.get("employee_code"):
+            target = profiles.get(by_code.get(r["employee_code"].lower()) or 0)
             if not target:
-                err(f"No portal user has the email '{r['email']}'. Check the spelling or use the employee code.")
+                err(f"Employee ID '{r['employee_code']}' is not an HR record (row {idx}). Check it against HR > Employees, or add the employee there first.")
                 continue
-        elif r.get("employee_code"):
-            uid = by_code.get(r["employee_code"].lower())
-            target = db.get(User, uid) if uid else None
+        elif r.get("email"):
+            target = profiles.get(by_email.get(r["email"].lower()) or 0)
             if not target:
-                err(f"No employee has the code '{r['employee_code']}'. Check it against HR → Employees.")
+                err(f"No HR employee record has the email '{r['email']}' (row {idx}). Check the spelling, or use the Employee ID.")
                 continue
         else:
-            err("Both email and employee_code are empty. Fill one of them.")
+            err("Both employee_code and email are empty. Fill the Employee ID.")
             continue
-        if target.id == user.id:
-            err("This row is your own attendance, which you can't import yourself. Remove it and ask another HR user to import it.")
+        tname = person_name(target, accounts.get(target.user_id) if target.user_id else None)
+        if not is_admin_user(user) and is_own_record(user, target):
+            err(OWN_RECORD_MSG + " Remove the row and ask another HR user to import it.")
             continue
         if in_scope is not None and target.id not in in_scope:
-            err(f"{target.name} is outside your HR data access, so you can't import their attendance. Remove the row, or ask an admin to widen your data access in Organization › Role & Permissions.")
+            err(f"{tname} is outside your HR data access, so you can't import their attendance. Remove the row, or ask an admin to widen your data access in Organization › Role & Permissions.")
             continue
         d = parse_date_cell(r.get("date", ""))
         if not d:
@@ -564,29 +642,29 @@ async def import_attendance(
             continue
         key = (target.id, d)
         if key in seen:
-            err(f"{target.name} on {fmt_date(d)} appears more than once in this file. Keep one row per employee per day.")
+            err(f"{tname} on {fmt_date(d)} appears more than once in this file. Keep one row per employee per day.")
             continue
         seen.add(key)
-        ctx = ctx_cache.get(target.id) or cache.context(target)
+        ctx = ctx_cache.get(target.id) or cache.context(None, target)
         ctx_cache[target.id] = ctx
         try:
             ci, co = resolve_check_times(d, ci_t, co_t, ctx.shift)
         except HTTPException as exc:
             err(str(exc.detail))
             continue
-        existing = db.query(HrAttendance).filter(HrAttendance.user_id == target.id, HrAttendance.attendance_date == d).first()
+        existing = db.query(HrAttendance).filter(HrAttendance.profile_id == target.id, HrAttendance.attendance_date == d).first()
         if existing is not None and existing.source == "leave":
-            err(f"{target.name} is on approved leave on {fmt_date(d)} ({existing.remarks}). Cancel the leave to change this day.")
+            err(f"{tname} is on approved leave on {fmt_date(d)} ({existing.remarks}). Cancel the leave to change this day.")
             continue
         if period_lock.is_locked(db, target.id, d):
-            err(f"{fmt_date(d)} is in a month locked for payroll for {target.name}'s plant. Ask HR to unlock the period, or remove the row.")
+            err(f"{fmt_date(d)} is in a month locked for payroll for {tname}'s plant. Ask HR to unlock the period, or remove the row.")
             continue
         if dry_run:
             created += int(existing is None)
             updated += int(existing is not None)
             continue
         _, was_created = upsert_attendance(
-            db, user_id=target.id, attendance_date=d, status=status, source="import", actor_id=user.id,
+            db, profile_id=target.id, user_id=target.user_id, attendance_date=d, status=status, source="import", actor_id=user.id,
             check_in=ci, check_out=co, remarks=r.get("remarks") or "", shift_id=ctx.shift.id if ctx.shift else None,
         )
         created += int(was_created)
@@ -609,8 +687,8 @@ def _summary(db: Session, year: int, month: int, branch_id: int | None, departme
     cache = CalendarCache(db)
     branches = _branch_map(db)
     emps = _employees(db, cache, branch_id, department_id, search, viewer=viewer)
-    rows = rows_for(db, [c.user.id for c in emps], start, end)
-    cache.prefetch_pending_leave([c.user.id for c in emps])
+    rows = rows_for(db, [c.pid for c in emps], start, end)
+    cache.prefetch_pending_leave([c.pid for c in emps])
     items = []
     for ctx in emps:
         days = month_days(cache, ctx, start, end, rows)
@@ -649,7 +727,7 @@ async def export_summary(
     cols = ["present", "absent", "half_day", "on_leave", "on_duty", "work_from_home", "holiday", "weekly_off", "unmarked", "late_days", "present_equivalent"]
     w.writerow(["Employee", "Email", "Employee code", "Department", "Plant", *[STATUS_LABELS.get(c, c.replace("_", " ").title()) for c in cols]])
     for it in data["items"]:
-        w.writerow(safe_row([it["user_name"], it["user_email"], it["employee_code"] or "", it["department_name"] or "", it["branch_name"] or "", *[it[c] for c in cols]]))
+        w.writerow(safe_row([it["user_name"], it["user_email"] or "", it["employee_code"] or "", it["department_name"] or "", it["branch_name"] or "", *[it[c] for c in cols]]))
     fname = f"attendance_summary_{data['year']}_{data['month']:02d}.csv"
     return Response(content=buf.getvalue(), media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
 
@@ -662,31 +740,50 @@ def _reg_can_decide(db: Session, viewer: User, r: HrAttendanceRegularization, ar
         return False
     if r.id in areqs:
         return hr_approvals.can_decide_engine(db, viewer, areqs[r.id])
-    return can_decide(viewer, r.approver_id, r.user_id)
+    return can_decide(viewer, r.approver_id, r.user_id or 0)
+
+
+def _reg_profile_ids(db: Session, rows: list[HrAttendanceRegularization]) -> dict[int, int | None]:
+    """regularization id -> HR record id (rows written before the re-key resolve through their account)."""
+    by_user = {}
+    missing = {r.user_id for r in rows if not r.profile_id and r.user_id}
+    if missing:
+        by_user = {p.user_id: p.id for p in db.query(HrEmployeeProfile).filter(HrEmployeeProfile.user_id.in_(missing)).all()}
+    return {r.id: r.profile_id or by_user.get(r.user_id or 0) for r in rows}
 
 
 def _reg_responses(db: Session, rows: list[HrAttendanceRegularization], viewer: User) -> list[HrAttendanceRegularizationResponse]:
-    users = users_by_id(db, [r.user_id for r in rows] + [r.approver_id for r in rows] + [r.decided_by_id for r in rows])
+    users = users_by_id(db, [r.user_id for r in rows] + [r.approver_id for r in rows] + [r.decided_by_id for r in rows]
+                        + [r.entered_by_id for r in rows])
     areqs = hr_approvals.latest_by_entity(db, REG_ENTITY, [r.id for r in rows])
-    profiles = profiles_by_user(db, [r.user_id for r in rows])
+    pid_of = _reg_profile_ids(db, rows)
+    wanted = {i for i in pid_of.values() if i}
+    profiles = {p.id: p for p in db.query(HrEmployeeProfile).filter(HrEmployeeProfile.id.in_(wanted or {-1})).all()}
     depts = department_names(db)
     current: dict[tuple[int, date], str] = {}
-    if rows:
+    if rows and wanted:
         for a in db.query(HrAttendance).filter(
-            HrAttendance.user_id.in_({r.user_id for r in rows}),
+            HrAttendance.profile_id.in_(wanted),
             HrAttendance.attendance_date.in_({r.attendance_date for r in rows}),
         ).all():
-            current[(a.user_id, a.attendance_date)] = a.status
+            current[(a.profile_id, a.attendance_date)] = a.status
     out = []
     for r in rows:
-        u, p = users.get(r.user_id), profiles.get(r.user_id)
+        u = users.get(r.user_id or 0)
+        p = profiles.get(pid_of.get(r.id) or 0)
+        if u is None and p is not None and p.user_id:
+            u = users.get(p.user_id)
         a, d = users.get(r.approver_id or 0), users.get(r.decided_by_id or 0)
+        e = users.get(r.entered_by_id or 0)
+        name = person_name(p, u) if (p is not None or u is not None) else None
         out.append(HrAttendanceRegularizationResponse.model_validate(r).model_copy(update={
+            "profile_id": p.id if p else r.profile_id,
             "check_in_time": fmt_time(r.check_in), "check_out_time": fmt_time(r.check_out),
-            "user_name": u.name if u else None, "user_email": u.email if u else None,
+            "user_name": name, "employee_name": name, "has_login": u is not None, "login_active": login_active(u),
+            "user_email": (u.email if u else (p.work_email if p else None)), "entered_by_name": e.name if e else None,
             "employee_code": p.employee_code if p else None, "department_name": user_department_name(u, p, depts),
             "approver_name": a.name if a else None, "decided_by_name": d.name if d else None,
-            "current_status": current.get((r.user_id, r.attendance_date)),
+            "current_status": current.get((p.id, r.attendance_date)) if p else None,
             "can_decide": _reg_can_decide(db, viewer, r, areqs),
             "approval_request_id": areqs[r.id].id if r.id in areqs else None,
             "can_cancel": r.status == "pending" and (
@@ -725,7 +822,8 @@ async def request_regularization(payload: HrAttendanceRegularizationCreate, db: 
         )
     if payload.requested_status in ("present", "half_day") and not payload.check_in:
         raise HTTPException(status_code=400, detail="Enter the time you actually checked in so your approver can verify it.")
-    existing = db.query(HrAttendance).filter(HrAttendance.user_id == user.id, HrAttendance.attendance_date == d).first()
+    profile = my_record(db, user)
+    existing = db.query(HrAttendance).filter(HrAttendance.profile_id == profile.id, HrAttendance.attendance_date == d).first()
     if existing is not None and existing.source == "leave" and existing.status == "on_leave":
         raise HTTPException(
             status_code=400,
@@ -742,18 +840,18 @@ async def request_regularization(payload: HrAttendanceRegularizationCreate, db: 
             ),
         )
     dup = db.query(HrAttendanceRegularization).filter(
-        HrAttendanceRegularization.user_id == user.id,
+        HrAttendanceRegularization.profile_id == profile.id,
         HrAttendanceRegularization.attendance_date == d,
         HrAttendanceRegularization.status == "pending",
     ).first()
     if dup:
         raise HTTPException(status_code=409, detail=f"You already have a pending request {dup.request_no} for {fmt_date(d)}. Cancel it first if you want to change the details.")
     cache = CalendarCache(db)
-    ctx = cache.context(user)
+    ctx = cache.context(user, profile)
     ci, co = resolve_check_times(d, payload.check_in, payload.check_out, ctx.shift)
     reg = HrAttendanceRegularization(
         request_no=next_sequential_id(db, prefix=f"AR-{today.year}-", column=HrAttendanceRegularization.request_no),
-        user_id=user.id, attendance_date=d, requested_status=payload.requested_status,
+        user_id=user.id, profile_id=profile.id, attendance_date=d, requested_status=payload.requested_status,
         check_in=ci, check_out=co, reason=payload.reason.strip(), status="pending",
         approver_id=user.reporting_manager_id,
     )
@@ -784,7 +882,7 @@ async def request_regularization(payload: HrAttendanceRegularizationCreate, db: 
 async def my_regularizations(db: Session = Depends(get_db), user: User = Depends(require_me_view)):
     rows = (
         db.query(HrAttendanceRegularization)
-        .filter(HrAttendanceRegularization.user_id == user.id)
+        .filter(HrAttendanceRegularization.profile_id == my_record(db, user).id)
         .order_by(HrAttendanceRegularization.attendance_date.desc(), HrAttendanceRegularization.id.desc())
         .limit(200).all()
     )
@@ -794,7 +892,8 @@ async def my_regularizations(db: Session = Depends(get_db), user: User = Depends
 @router.get("/regularizations/pending-for-me", response_model=list[HrAttendanceRegularizationResponse])
 async def regularizations_pending_for_me(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     q = db.query(HrAttendanceRegularization).filter(
-        HrAttendanceRegularization.status == "pending", HrAttendanceRegularization.user_id != user.id,
+        HrAttendanceRegularization.status == "pending",
+        or_(HrAttendanceRegularization.user_id.is_(None), HrAttendanceRegularization.user_id != user.id),
     )
     # Engine-routed: the engine's inbox. Pre-engine: the captured approver,
     # plus HR for requests with no approver.
@@ -812,16 +911,26 @@ async def regularizations_pending_for_me(db: Session = Depends(get_db), user: Us
 async def list_regularizations(
     status: str | None = Query(None),
     user_id: int | None = Query(None),
+    profile_id: int | None = Query(None),
     date_from: date | None = Query(None),
     date_to: date | None = Query(None),
     db: Session = Depends(get_db),
     user: User = Depends(require_hr),
 ):
-    q = apply_scope(db.query(HrAttendanceRegularization), user, HrAttendanceRegularization)
+    q = db.query(HrAttendanceRegularization)
+    # HR data access by employee record (the signed-in user's own requests and the ones routed to them stay visible).
+    scope = hr_approvals.record_scope_filter(db, user)
+    if scope is not None:
+        q = q.filter(or_(
+            HrAttendanceRegularization.profile_id.in_(select(HrEmployeeProfile.id).where(scope)),
+            HrAttendanceRegularization.user_id == user.id, HrAttendanceRegularization.approver_id == user.id,
+        ))
     if status:
         if status not in REGULARIZATION_STATUSES:
             raise HTTPException(status_code=400, detail=f"Unknown status '{status}'. Use one of: {', '.join(REGULARIZATION_STATUSES)}.")
         q = q.filter(HrAttendanceRegularization.status == status)
+    if profile_id:
+        q = q.filter(HrAttendanceRegularization.profile_id == profile_id)
     if user_id:
         q = q.filter(HrAttendanceRegularization.user_id == user_id)
     if date_from:
@@ -839,26 +948,30 @@ def _reg_pending_or_400(reg: HrAttendanceRegularization, verb: str) -> None:
 
 def _approve_reg(db: Session, reg: HrAttendanceRegularization, user: User, remarks: str | None, notify: bool = True) -> None:
     _reg_pending_or_400(reg, "approved")
-    requester = db.get(User, reg.user_id)
-    existing = db.query(HrAttendance).filter(HrAttendance.user_id == reg.user_id, HrAttendance.attendance_date == reg.attendance_date).first()
+    profile = db.get(HrEmployeeProfile, _reg_profile_ids(db, [reg])[reg.id] or 0)
+    if profile is None:
+        raise HTTPException(status_code=409, detail=f"{reg.request_no} is not attached to an HR employee record, so it can't change attendance. Reject it, and ask the employee to raise it again once HR has linked their account to their record.")
+    requester = db.get(User, reg.user_id) if reg.user_id else None
+    rname = person_name(profile, requester)
+    existing = db.query(HrAttendance).filter(HrAttendance.profile_id == profile.id, HrAttendance.attendance_date == reg.attendance_date).first()
     if existing is not None and existing.source == "leave" and existing.status == "on_leave":
         raise HTTPException(
             status_code=409,
-            detail=f"{requester.name} is on approved leave on {fmt_date(reg.attendance_date)} ({existing.remarks}). Reject this request, or cancel that leave first.",
+            detail=f"{rname} is on approved leave on {fmt_date(reg.attendance_date)} ({existing.remarks}). Reject this request, or cancel that leave first.",
         )
     if existing is not None and existing.source == "leave" and reg.requested_status != "half_day":
         raise HTTPException(
             status_code=409,
             detail=(
-                f"{requester.name} has an approved half-day leave on {fmt_date(reg.attendance_date)} ({existing.remarks}); "
+                f"{rname} has an approved half-day leave on {fmt_date(reg.attendance_date)} ({existing.remarks}); "
                 f"approving this would mark the day {STATUS_LABELS.get(reg.requested_status)} while the half day stays "
                 "deducted from their balance. Reject it, or ask HR to correct the leave first."
             ),
         )
     cache = CalendarCache(db)
-    ctx = cache.context(requester)
+    ctx = cache.context(requester, profile)
     upsert_attendance(
-        db, user_id=reg.user_id, attendance_date=reg.attendance_date, status=reg.requested_status, source="regularization",
+        db, profile_id=profile.id, user_id=profile.user_id, attendance_date=reg.attendance_date, status=reg.requested_status, source="regularization",
         actor_id=user.id, check_in=reg.check_in, check_out=reg.check_out, remarks=f"Regularized {reg.request_no}: {reg.reason or ''}".strip(),
         shift_id=ctx.shift.id if ctx.shift else None,
     )
@@ -868,10 +981,10 @@ def _approve_reg(db: Session, reg: HrAttendanceRegularization, user: User, remar
     reg.decision_remarks = (remarks or "").strip() or None
     record_audit(
         db, entity_type=REG_ENTITY, entity_id=reg.id, action="approved", module_key="hr",
-        summary=f"Approved {reg.request_no} for {requester.name} ({fmt_date(reg.attendance_date)} → {STATUS_LABELS.get(reg.requested_status)})",
+        summary=f"Approved {reg.request_no} for {rname} ({fmt_date(reg.attendance_date)} → {STATUS_LABELS.get(reg.requested_status)})",
         user_id=user.id,
     )
-    if notify:
+    if notify and reg.user_id:
         notify_user(
             db, reg.user_id, "Attendance correction approved",
             f"{user.name} approved {reg.request_no}: {fmt_date(reg.attendance_date)} is now {STATUS_LABELS.get(reg.requested_status)}."
@@ -888,7 +1001,7 @@ def _reject_reg(db: Session, reg: HrAttendanceRegularization, user: User, remark
     # No draft to edit: "returned for changes" ends it like a rejection; the employee raises a new request.
     reg.decision_remarks = f"Returned for changes: {remarks}" if returned else remarks
     record_audit(db, entity_type=REG_ENTITY, entity_id=reg.id, action="rejected", module_key="hr", summary=f"{'Returned' if returned else 'Rejected'} {reg.request_no}: {remarks}", user_id=user.id)
-    if notify:
+    if notify and reg.user_id:
         notify_user(db, reg.user_id, "Attendance correction rejected", f"{user.name} rejected {reg.request_no} for {fmt_date(reg.attendance_date)}. Reason: {remarks}", NOTIFY_TYPE, REG_ENTITY, reg.id)
 
 

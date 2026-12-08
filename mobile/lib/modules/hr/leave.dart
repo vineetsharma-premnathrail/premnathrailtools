@@ -22,9 +22,11 @@ String leaveDates(Json r) {
 }
 
 /// Apply-for-leave form with the server's live day count / balance / approver.
-/// Returns the new request no. or null. `userId` = HR applying on behalf.
+/// Returns the new request no. or null. `profileId` = HR applying on behalf
+/// of that HR record; with [enterApproved] (record without a portal login) it
+/// goes to POST /hr/leave/requests/for-employee and is saved approved at once.
 Future<String?> showLeaveApplyForm(BuildContext context,
-    {required List<Json> types, int? userId, String title = 'Apply for leave'}) async {
+    {required List<Json> types, int? profileId, bool enterApproved = false, String title = 'Apply for leave'}) async {
   if (types.isEmpty) {
     showMessage(context, 'No leave types', 'No active leave types are set up yet — HR adds them under HR › Masters › Leave Types.', danger: true);
     return null;
@@ -46,7 +48,7 @@ Future<String?> showLeaveApplyForm(BuildContext context,
   final saved = await showFormSheet(
     context,
     title: title,
-    saveLabel: 'Submit request',
+    saveLabel: enterApproved ? 'Save leave' : 'Submit request',
     builder: (ctx, setS) {
       final lt = typeOf(typeId);
       final single = from != null && (to == null || apiDate(to!) == apiDate(from!));
@@ -62,7 +64,10 @@ Future<String?> showLeaveApplyForm(BuildContext context,
         if (halfOk) const Option('first_half', 'Till first half'),
       ];
       return [
-        const HintText('Weekly offs and plant holidays are not counted. The request goes to the approver shown below.'),
+        HintText(enterApproved
+            ? 'Weekly offs and plant holidays are not counted. This employee has no active portal login, so the leave is saved as approved at once: '
+                'the days come off the balance, the attendance days show On leave and their supervisor is told.'
+            : 'Weekly offs and plant holidays are not counted. The request goes to the approver shown below.'),
         AppSelect<int>(
           label: 'Leave type',
           required: true,
@@ -112,8 +117,9 @@ Future<String?> showLeaveApplyForm(BuildContext context,
                     'from_session': fromSession,
                     'to_session': (to == null || apiDate(to!) == apiDate(from!)) ? fromSession : toSession,
                     'has_attachment': file != null,
-                    'user_id': userId,
+                    'profile_id': ?profileId,
                   },
+            showApprover: !enterApproved,
             onResult: (p) => preview = p,
           ),
         ]),
@@ -157,13 +163,13 @@ Future<String?> showLeaveApplyForm(BuildContext context,
         'from_session': fromSession,
         'to_session': sameDay ? fromSession : toSession,
         'reason': reason.text.trim(),
-        'user_id': ?userId?.toString(),
+        'profile_id': ?profileId?.toString(),
       };
       final c = contact.text.trim();
       if (c.isNotEmpty) fields['contact_during_leave'] = c;
       final form = FormData.fromMap(fields);
       if (file != null) form.files.add(MapEntry('attachment', file!));
-      final res = mapOf(await Api.post('/hr/leave/requests', data: form));
+      final res = mapOf(await Api.post(enterApproved ? '/hr/leave/requests/for-employee' : '/hr/leave/requests', data: form));
       requestNo = str(res['request_no']);
     },
   );
@@ -172,8 +178,9 @@ Future<String?> showLeaveApplyForm(BuildContext context,
 
 /// Live preview from POST /hr/leave/requests/preview.
 class _LeavePreview extends StatefulWidget {
-  const _LeavePreview({super.key, required this.payload, required this.onResult});
+  const _LeavePreview({super.key, required this.payload, required this.onResult, this.showApprover = true});
   final Json? payload;
+  final bool showApprover;
   final ValueChanged<Json?> onResult;
 
   @override
@@ -230,8 +237,9 @@ class _LeavePreviewState extends State<_LeavePreview> {
         if (p['balance_checked'] == true && p['balance_available'] != null)
           Text('Balance ${daysTxt(p['balance_available'])}${toNum(p['balance_pending']) > 0 ? ' (${daysTxt(p['balance_pending'])} in pending requests)' : ''}'),
         if (p['balance_checked'] != true) const Text('No balance needed (unpaid leave)'),
-        Text('Approver: ${str(p['approver_name']).isEmpty ? 'HR (no reporting manager set)' : p['approver_name']}',
-            style: const TextStyle(color: Brand.muted)),
+        if (widget.showApprover)
+          Text('Approver: ${str(p['approver_name']).isEmpty ? 'HR (no reporting manager set)' : p['approver_name']}',
+              style: const TextStyle(color: Brand.muted)),
         if (skipped.isNotEmpty) ...[
           const SizedBox(height: 6),
           Wrap(spacing: 6, runSpacing: 4, children: [
@@ -267,6 +275,10 @@ class _MyLeavePageState extends State<MyLeavePage> {
   String? _notice;
   Object? _balError;
 
+  /// Server: "No HR employee record is attached to your account…" - shown as
+  /// the empty state of this page, not as an error.
+  String? _noRecord;
+
   @override
   void initState() {
     super.initState();
@@ -277,9 +289,10 @@ class _MyLeavePageState extends State<MyLeavePage> {
     try {
       final t = (await Api.list('/hr/leave/types')).rows;
       final b = (await Api.list('/hr/leave/balances/me', query: {'year': _year})).rows;
-      if (mounted) setState(() { _types = t; _balances = b; _balError = null; });
+      if (mounted) setState(() { _types = t; _balances = b; _balError = null; _noRecord = null; });
     } catch (e) {
-      if (mounted) setState(() => _balError = e);
+      final none = noHrRecordText(e);
+      if (mounted) setState(() { _noRecord = none; _balError = none == null ? e : null; });
     }
   }
 
@@ -312,6 +325,7 @@ class _MyLeavePageState extends State<MyLeavePage> {
   }
 
   Widget _balanceTiles() {
+    if (_noRecord != null) return const SizedBox.shrink();
     if (_balError != null) return padded(ErrorBanner(ApiClient.describe(_balError!)));
     final shown = [
       for (final t in _types)
@@ -338,11 +352,20 @@ class _MyLeavePageState extends State<MyLeavePage> {
 
   @override
   Widget build(BuildContext context) {
-    final canCreate = Perm.can('hr', 'me', 'create');
+    final canCreate = Perm.can('hr', 'me', 'create') && _noRecord == null;
     return ApiListView(
       key: _list,
-      load: (page, _) => Api.list('/hr/leave/requests/me', query: {'year': _year, 'status': _status}),
-      emptyText: 'No leave requests in $_year${canCreate ? ' — use + Apply Leave to request time off' : ''}.',
+      load: (page, _) async {
+        try {
+          return await Api.list('/hr/leave/requests/me', query: {'year': _year, 'status': _status});
+        } catch (e) {
+          final none = noHrRecordText(e);
+          if (none == null) rethrow;
+          if (mounted && _noRecord == null) setState(() => _noRecord = none);
+          return ApiPage(const []);
+        }
+      },
+      emptyText: _noRecord ?? 'No leave requests in $_year${canCreate ? ' — use + Apply Leave to request time off' : ''}.',
       header: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

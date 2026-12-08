@@ -68,11 +68,8 @@ class _HrAttendancePageState extends State<HrAttendancePage> {
 
   void _refresh([String? msg]) => setState(() { _rev++; if (msg != null) _notice = msg; });
 
-  List<Option<int>> get _employeeOpts => [
-        for (final e in rowsOf(_lookups?['employees']))
-          Option(asInt(e['user_id']) ?? 0, '${e['user_name']}${str(e['employee_code']).isEmpty ? '' : ' (${e['employee_code']})'}',
-              subtitle: str(e['department_name']).isEmpty ? str(e['user_email']) : str(e['department_name'])),
-      ];
+  /// Every HR record (with or without a portal login); value = profile_id.
+  List<Option<int>> get _employeeOpts => hrRecordOptions(_lookups?['employees']);
 
   /// Plant / department filters behind one funnel button; [lead] sits on the
   /// left of the same row (date field, export…).
@@ -113,7 +110,8 @@ class _HrAttendancePageState extends State<HrAttendancePage> {
     );
   }
 
-  Future<void> _edit(int userId, String userName, Json day) async {
+  Future<void> _edit(int? profileId, String userName, Json day) async {
+    if (profileId == null) return;
     if (!_canMark) return;
     final computed = day['computed'] == true;
     var status = !computed && _markable.contains(day['status']) ? str(day['status']) : 'present';
@@ -152,7 +150,7 @@ class _HrAttendancePageState extends State<HrAttendancePage> {
             ],
         onSave: () async {
           await Api.put('/hr/attendance/entries', data: {
-            'user_id': userId, 'attendance_date': day['date'], 'status': status,
+            'profile_id': profileId, 'attendance_date': day['date'], 'status': status,
             'check_in': inT, 'check_out': outT, 'remarks': textOrNull(remarks.text),
           });
         });
@@ -172,13 +170,13 @@ class _HrAttendancePageState extends State<HrAttendancePage> {
               HintText('For ${fmtDate(_date)}.'),
             ],
         onSave: () async {
-          res = mapOf(await Api.put('/hr/attendance/register/bulk', data: {'attendance_date': apiDate(_date), 'user_ids': _selected.toList(), 'status': status}));
+          res = mapOf(await Api.put('/hr/attendance/register/bulk', data: {'attendance_date': apiDate(_date), 'profile_ids': _selected.toList(), 'status': status}));
         });
     if (!ok || res == null || !mounted) return;
     final skipped = rowsOf(res!['skipped']);
     _selected.clear();
     _refresh('${numTxt(toNum(res!['created']) + toNum(res!['updated']))} marked ${attLabels[status]} for ${fmtDate(_date)}.'
-        '${skipped.isEmpty ? '' : ' Skipped ${skipped.length}: ${skipped.map((s) => '${s['user_name']} — ${s['reason']}').join('; ')}'}');
+        '${skipped.isEmpty ? '' : ' Skipped ${skipped.length}: ${skipped.map((s) => '${s['employee_name'] ?? s['user_name'] ?? 'Employee'} — ${s['reason']}').join('; ')}'}');
   }
 
   Widget _register() => ApiLoader<Json>(
@@ -187,7 +185,7 @@ class _HrAttendancePageState extends State<HrAttendancePage> {
         builder: (ctx, reg, reload) {
           final rows = rowsOf(reg['items']).where((r) => _statusF.isEmpty || r['status'] == _statusF).toList();
           final counts = mapOf(reg['counts']);
-          final allSel = rows.isNotEmpty && rows.every((r) => _selected.contains(r['user_id']));
+          final allSel = rows.isNotEmpty && rows.every((r) => _selected.contains(asInt(r['profile_id'])));
           return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
             _head(),
             _filters(
@@ -214,7 +212,7 @@ class _HrAttendancePageState extends State<HrAttendancePage> {
                         if (allSel) {
                           _selected.clear();
                         } else {
-                          _selected.addAll(rows.map((r) => asInt(r['user_id']) ?? 0));
+                          _selected.addAll(rows.map((r) => asInt(r['profile_id'])).whereType<int>());
                         }
                       })),
                 ),
@@ -222,15 +220,17 @@ class _HrAttendancePageState extends State<HrAttendancePage> {
             WebTable<Json>(
               rows: rows,
               emptyText: 'No employees match these filters.',
-              onRowTap: _canMark ? (r) { if (r['source'] != 'leave') _edit(asInt(r['user_id']) ?? 0, str(r['user_name']), r); } : null,
+              onRowTap: _canMark ? (r) { if (r['source'] != 'leave') _edit(asInt(r['profile_id']), str(r['user_name']), r); } : null,
               columns: [
                 if (_canMark)
                   WebColumn<Json>('', width: 48, cell: (r) => Checkbox(
-                        value: _selected.contains(r['user_id']),
-                        onChanged: (v) => setState(() => v == true ? _selected.add(asInt(r['user_id']) ?? 0) : _selected.remove(r['user_id'])),
+                        value: _selected.contains(asInt(r['profile_id'])),
+                        onChanged: asInt(r['profile_id']) == null
+                            ? null
+                            : (v) => setState(() => v == true ? _selected.add(asInt(r['profile_id'])!) : _selected.remove(asInt(r['profile_id']))),
                       )),
                 WebColumn<Json>('Employee', minWidth: 200, flex: 2, cell: (r) {
-                  final sub = joinNonEmpty([str(r['employee_code']).isEmpty ? r['user_email'] : r['employee_code'], r['department_name'], r['branch_name']]);
+                  final sub = hrRecordSub(r, [r['department_name'], r['branch_name']]);
                   return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
                     Text(str(r['user_name']), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Brand.heading)),
                     if (sub.isNotEmpty) Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Brand.muted)),
@@ -259,7 +259,7 @@ class _HrAttendancePageState extends State<HrAttendancePage> {
         else
           ApiLoader<Json>(
             key: ValueKey('m_${_monthUser}_${_y}_${_m}_$_rev'),
-            load: () async => mapOf(await Api.get('/hr/attendance/month', query: {'user_id': _monthUser, 'year': _y, 'month': _m})),
+            load: () async => mapOf(await Api.get('/hr/attendance/month', query: {'profile_id': _monthUser, 'year': _y, 'month': _m})),
             builder: (ctx, d, reload) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               padded(Text(
                   '${d['user_name']}${str(d['employee_code']).isEmpty ? '' : ' (${d['employee_code']})'} · ${str(d['department_name']).isEmpty ? '—' : d['department_name']} · ${str(d['shift_name']).isEmpty ? 'no shift' : d['shift_name']}',
@@ -269,7 +269,7 @@ class _HrAttendancePageState extends State<HrAttendancePage> {
                 padding: EdgeInsets.zero,
                 child: AttendanceCalendar(
                   year: _y, month: _m, days: rowsOf(d['days']),
-                  onDayTap: (day) { if (_canMark && day['source'] != 'leave') _edit(asInt(d['user_id']) ?? 0, str(d['user_name']), day); },
+                  onDayTap: (day) { if (_canMark && day['source'] != 'leave') _edit(asInt(d['profile_id']) ?? _monthUser, str(d['user_name']), day); },
                 ),
               ),
             ]),
@@ -294,9 +294,9 @@ class _HrAttendancePageState extends State<HrAttendancePage> {
             WebTable<Json>(
               rows: rows,
               emptyText: 'No employees match these filters.',
-              onRowTap: (s) => setState(() { _monthUser = asInt(s['user_id']); _monthUserName = str(s['user_name']); _tab = 1; }),
+              onRowTap: (s) => setState(() { _monthUser = asInt(s['profile_id']); _monthUserName = personLabel(s['user_name'], s['employee_code']); _tab = 1; }),
               columns: [
-                WebColumn<Json>('Employee', minWidth: 200, flex: 2, cell: (s) => joinNonEmpty([s['user_name'], str(s['employee_code']).isEmpty ? s['user_email'] : s['employee_code']])),
+                WebColumn<Json>('Employee', minWidth: 200, flex: 2, cell: (s) => joinNonEmpty([s['user_name'], hrRecordSub(s)])),
                 WebColumn<Json>('Department', minWidth: 120, cell: (s) => s['department_name']),
                 for (final c in const [('Present', 'present'), ('Half day', 'half_day'), ('Absent', 'absent'), ('Leave', 'on_leave'), ('On duty', 'on_duty'),
                     ('WFH', 'work_from_home'), ('Holiday', 'holiday'), ('Weekly off', 'weekly_off'), ('Not marked', 'unmarked'), ('Late', 'late_days')])
@@ -387,7 +387,8 @@ class _HrAttendancePageState extends State<HrAttendancePage> {
         ]),
         columns: [
           WebColumn<Json>('Request', cell: (r) => r['request_no'], link: true, width: 130),
-          WebColumn<Json>('Employee', minWidth: 160, cell: (r) => r['user_name']),
+          WebColumn<Json>('Employee', minWidth: 160, cell: (r) => joinNonEmpty([r['employee_name'] ?? r['user_name'],
+              if (str(r['entered_by_name']).isNotEmpty) 'Entered by ${r['entered_by_name']}'])),
           WebColumn<Json>('Date', width: 110, cell: (r) => fmtDate(r['attendance_date'])),
           WebColumn<Json>('Currently', width: 120, cell: (r) => str(r['current_status']).isEmpty ? 'Not marked' : labelOf(attLabels, r['current_status'])),
           WebColumn<Json>('Asked for', width: 120, cell: (r) => labelOf(attLabels, r['requested_status'])),
@@ -416,7 +417,7 @@ class _HrAttendancePageState extends State<HrAttendancePage> {
             _head(),
             const BlockTitle('All machine punches'),
             padded(const HintText(
-                "Every punch the biometric machines sent for the chosen day, as recorded on the machine. A punch counts in attendance only when its User ID is an employee's Employee ID.")),
+                "Every punch the biometric machines sent for the chosen day, as recorded on the machine. A punch counts in attendance only when its User ID is an employee's Attendance ID for that machine.")),
             padded(Align(alignment: Alignment.centerLeft, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 240), child: DateField(
                 label: 'Date',
                 required: true,
@@ -438,7 +439,7 @@ class _HrAttendancePageState extends State<HrAttendancePage> {
                 WebColumn<Json>('Time', width: 90, cell: (r) => r['time']),
                 WebColumn<Json>('Employee', minWidth: 200, flex: 2, cell: (r) => r['employee'] is Map
                     ? '${mapOf(r['employee'])['name']}${str(mapOf(r['employee'])['employee_code']).isEmpty ? '' : ' · ${mapOf(r['employee'])['employee_code']}'}'
-                    : 'Not linked — no employee has Employee ID ${r['code']}'),
+                    : 'Not linked — no employee has Attendance ID ${r['code']} on this machine'),
                 WebColumn<Json>('User ID on machine', width: 140, cell: (r) => r['code']),
                 WebColumn<Json>('Name on machine', minWidth: 140, cell: (r) => r['name_on_machine']),
                 WebColumn<Json>('Machine', minWidth: 130, cell: (r) => r['machine_name']),

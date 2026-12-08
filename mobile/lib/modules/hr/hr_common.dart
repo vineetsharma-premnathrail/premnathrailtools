@@ -588,6 +588,34 @@ Future<List<Option<int>>> directoryOptions(String search) async {
   ];
 }
 
+/// Second line under an HR record's name: Employee ID / department, and
+/// "No login" for records without a portal account (never an email for them).
+String hrRecordSub(Json e, [List<Object?> more = const []]) => joinNonEmpty([
+      e['employee_code'],
+      ...more,
+      if (e['has_login'] == false) 'No login' else if (str(e['employee_code']).isEmpty) e['user_email'],
+    ]);
+
+/// Employee pickers (attendance lookups `employees`): every HR record, with or
+/// without a login; value = `profile_id` (the HR record).
+List<Option<int>> hrRecordOptions(Object? employees) => [
+      for (final e in rowsOf(employees))
+        if (asInt(e['profile_id']) != null)
+          Option(asInt(e['profile_id'])!, personLabel(e['user_name'] ?? e['employee_name'], e['employee_code']),
+              subtitle: textOrNull(e['has_login'] == false
+                  ? joinNonEmpty([e['department_name'], 'No login'])
+                  : (str(e['department_name']).isEmpty ? str(e['user_email']) : str(e['department_name'])))),
+    ];
+
+/// The server's 404 "No HR employee record is attached to your account…" on
+/// the /me/* endpoints - shown as an empty state, not as an error. Null for
+/// any other error.
+String? noHrRecordText(Object? error) {
+  if (error == null || error is String) return null;
+  final text = ApiClient.describe(error);
+  return text.startsWith('No HR employee record') ? text : null;
+}
+
 /// Filters a fixed option list by the search text (for `loadOptions`).
 List<Option<T>> filterOptions<T>(List<Option<T>> all, String search) {
   final q = search.trim().toLowerCase();

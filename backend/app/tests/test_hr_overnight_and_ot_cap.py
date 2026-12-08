@@ -16,13 +16,13 @@ from app.tests.test_hr_safety_time_eval import TE, _freeze_more, _punch, org  # 
 
 
 def _gate(db, user, when):
-    db.add(HrPunch(user_id=user.id, punched_at=when, direction=None, source="biometric", status="verified"))
+    db.add(HrPunch(user_id=user.id, profile_id=pid(db, user), punched_at=when, direction=None, source="biometric", status="verified"))
     db.commit()
 
 
 def _row(db, user, d):
     db.expire_all()
-    return db.query(HrAttendance).filter_by(user_id=user.id, attendance_date=d).first()
+    return db.query(HrAttendance).filter_by(profile_id=pid(db, user), attendance_date=d).first()
 
 
 def _settings(monkeypatch, **values):
@@ -43,7 +43,7 @@ def test_overnight_out_belongs_to_the_day_it_started(db, with_shift):
     _gate(db, emp, datetime(2026, 10, 7, 4, 0, tzinfo=IST))   # worked through the night
     _gate(db, emp, datetime(2026, 10, 7, 9, 5, tzinfo=IST))   # next day starts
     _gate(db, emp, datetime(2026, 10, 7, 18, 0, tzinfo=IST))
-    svc.derive_days(db, {(emp.id, d1), (emp.id, d2)}, None)
+    svc.derive_days(db, {(pid(db, emp), d1), (pid(db, emp), d2)}, None)
     db.commit()
     a, b = _row(db, emp, d1), _row(db, emp, d2)
     assert a.check_in.astimezone(IST) == datetime(2026, 10, 6, 9, 0, tzinfo=IST)
@@ -56,12 +56,12 @@ def test_stale_next_day_entry_from_an_overnight_out_is_removed(db):
     emp = make_user(db, "stale.overnight@premnathrail.com")
     make_profile(db, emp, employee_code="1320")
     d1, d2 = date(2026, 10, 10), date(2026, 10, 11)  # Saturday, then a Sunday with no work
-    db.add(HrAttendance(user_id=emp.id, attendance_date=d2, status="present", source="import",
+    db.add(HrAttendance(user_id=emp.id, profile_id=pid(db, emp), attendance_date=d2, status="present", source="import",
                         check_in=datetime(2026, 10, 11, 3, 30, tzinfo=IST)))
     db.commit()
     _gate(db, emp, datetime(2026, 10, 10, 9, 0, tzinfo=IST))
     _gate(db, emp, datetime(2026, 10, 11, 3, 30, tzinfo=IST))
-    svc.derive_days(db, {(emp.id, d1), (emp.id, d2)}, None)
+    svc.derive_days(db, {(pid(db, emp), d1), (pid(db, emp), d2)}, None)
     db.commit()
     assert _row(db, emp, d1).check_out.astimezone(IST).strftime("%H:%M") == "03:30"
     assert _row(db, emp, d2) is None
@@ -72,7 +72,7 @@ def test_day_longer_than_the_limit_is_flagged(db):
     make_profile(db, emp, employee_code="1330")
     _gate(db, emp, datetime(2026, 10, 6, 5, 10, tzinfo=IST))
     _gate(db, emp, datetime(2026, 10, 7, 4, 50, tzinfo=IST))
-    svc.derive_days(db, {(emp.id, date(2026, 10, 6))}, None)
+    svc.derive_days(db, {(pid(db, emp), date(2026, 10, 6))}, None)
     db.commit()
     assert "OUT punch is probably missing" in (_row(db, emp, date(2026, 10, 6)).remarks or "")
 
@@ -90,7 +90,7 @@ def test_quarter_cap_blocks_claim_and_approval(client, db, org, monkeypatch):
     _settings(monkeypatch, ot_quarter_cap_minutes=200, ot_quarter_cap_action="block")
     emp, mgr = org["emp"], org["mgr"]
     # 100 minutes already approved this quarter (Oct–Dec).
-    db.add(HrOvertime(request_no="OT-2026-9001", user_id=emp.id, work_date=date(2026, 10, 1), computed_minutes=100,
+    db.add(HrOvertime(request_no="OT-2026-9001", user_id=emp.id, profile_id=pid(db, emp), work_date=date(2026, 10, 1), computed_minutes=100,
                       claimed_minutes=100, approved_minutes=100, status="approved", source="self"))
     db.commit()
     _punch(db, emp, date(2026, 10, 5), time(8, 0), time(20, 0))   # 150 OT

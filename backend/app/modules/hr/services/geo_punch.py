@@ -32,6 +32,7 @@ from app.modules.hr.models.attendance import HrAttendance
 from app.modules.hr.models.masters import HrWorkSite
 from app.modules.hr.models.punch import HrPunch
 from app.modules.hr.services import approvals as hr_approvals
+from app.modules.hr.services.attendance import my_record
 from app.modules.hr.services.calendar import IST
 from app.modules.main.models.user import User
 
@@ -166,15 +167,17 @@ def record_punch(db: Session, user: User, direction: str, now: datetime, *, lati
                  accuracy_m: float | None, reason: str | None, client: str = "Phone",
                  is_mocked: bool | None = None) -> tuple[HrPunch, dict]:
     """Store the punch (verified or pending) and, when pending, send it for
-    approval. Returns (punch, position check)."""
+    approval. Returns (punch, position check). A phone punch needs a portal login
+    (the phone only knows the account); it is stored on the account's HR record."""
     ensure_phone(client, is_mocked)
     validate_fix(latitude, longitude, accuracy_m)
+    profile = my_record(db, user)  # 404 with the fix when no HR record is attached to the account
     chk = check_position(db, latitude, longitude)
     reason = (reason or "").strip() or None
     if not chk["inside"] and not reason:
         raise HTTPException(status_code=422, detail=outside_message(chk) + " The reason is required.")
     p = HrPunch(
-        user_id=user.id, punched_at=now.replace(microsecond=0), direction=direction, source="gps",
+        profile_id=profile.id, user_id=user.id, punched_at=now.replace(microsecond=0), direction=direction, source="gps",
         status="verified" if chk["inside"] else "pending", created_by_id=user.id,
         latitude=_as_dec(latitude, "0.0000001"), longitude=_as_dec(longitude, "0.0000001"),
         accuracy_m=_as_dec(accuracy_m, "0.1"), location_id=chk["location_id"], distance_m=chk["distance_m"],
@@ -199,7 +202,8 @@ def apply_verified(db: Session, p: HrPunch, actor: User) -> None:
     from app.modules.hr.services.punches import derive_days
 
     d = day_of(p)
-    row = db.query(HrAttendance).filter(HrAttendance.user_id == p.user_id, HrAttendance.attendance_date == d).first()
+    pid = p.profile_id
+    row = db.query(HrAttendance).filter(HrAttendance.profile_id == pid, HrAttendance.attendance_date == d).first()
     if row is not None and row.source in ("leave", "self"):
         # Half-day leave row (status stays) or a check-in saved before phone
         # punches existed: record the time on the row itself.
@@ -211,13 +215,14 @@ def apply_verified(db: Session, p: HrPunch, actor: User) -> None:
         return
     # Any early-morning punch may be the previous day's last punch (overnight
     # work / night shift), whatever direction was tapped.
-    derive_days(db, {(p.user_id, d), (p.user_id, d - timedelta(days=1))}, actor)
+    derive_days(db, {(pid, d), (pid, d - timedelta(days=1))}, actor)
 
 
-def day_punches(db: Session, user_id: int, d: date) -> list[HrPunch]:
+def day_punches(db: Session, profile_id: int, d: date) -> list[HrPunch]:
+    """The HR record's punches of calendar day `d` (IST)."""
     start = datetime.combine(d, datetime.min.time()).replace(tzinfo=IST)
     return (db.query(HrPunch)
-            .filter(HrPunch.user_id == user_id, HrPunch.punched_at >= start, HrPunch.punched_at < start + timedelta(days=1))
+            .filter(HrPunch.profile_id == profile_id, HrPunch.punched_at >= start, HrPunch.punched_at < start + timedelta(days=1))
             .order_by(HrPunch.punched_at.asc()).all())
 
 

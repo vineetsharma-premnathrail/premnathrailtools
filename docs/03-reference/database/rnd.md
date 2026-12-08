@@ -1,6 +1,6 @@
 # Database dictionary: rnd
 
-> **GENERATED FILE. Do not edit by hand.** Source: SQLAlchemy metadata (`app.db.base.Base`). Generated on 2026-12-07 from commit 95038938. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: SQLAlchemy metadata (`app.db.base.Base`). Generated on 2026-12-08 from commit 9d964419 plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
 23 tables. Type names are the SQLAlchemy types; `PK` primary key, `FK` foreign key, `NN` not null, `U` unique.
@@ -180,6 +180,7 @@ Model: `RndProjectTask`. Work a project lead hands to a project team member — 
 | `pm_project_id` | INTEGER |  |  | pm_projects.id |
 | `machine_id` | INTEGER |  |  | erp_projects.id |
 | `parent_task_id` | INTEGER |  |  | rnd_project_tasks.id |
+| `share_main_details` | BOOLEAN | NN | False |  |
 | `title` | VARCHAR(200) | NN |  |  |
 | `remarks` | TEXT |  |  |  |
 | `assigned_to_id` | INTEGER | NN |  | users.id |
@@ -354,6 +355,7 @@ Model: `RndRequirementTask`. A piece of work the R&D head assigns on a requireme
 | `source` | VARCHAR(20) | NN |  |  |
 | `record_id` | INTEGER | NN |  |  |
 | `parent_task_id` | INTEGER |  |  | rnd_requirement_tasks.id |
+| `share_main_details` | BOOLEAN | NN | False |  |
 | `title` | VARCHAR(200) | NN |  |  |
 | `remarks` | TEXT |  |  |  |
 | `assigned_to_id` | INTEGER | NN |  | users.id |

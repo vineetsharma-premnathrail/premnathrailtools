@@ -338,6 +338,7 @@ def build_worker_response(db: Session, profile: HrEmployeeProfile) -> HrEmployee
         "reporting_manager_id": profile.reporting_manager_id, "reporting_profile_id": profile.reporting_profile_id,
         "date_of_joining": profile.date_of_joining,
         "lock_version": getattr(profile, "lock_version", None),
+        "created_by_id": profile.created_by_id,
     }
     data.update(_form_fields(db, profile, None))
     for col in (
@@ -754,6 +755,104 @@ def get_worker(db: Session, profile_id: int) -> HrEmployeeProfile:
             detail="This employee has a portal account, so their record is managed from their account page. Open them from the Employees list.",
         )
     return profile
+
+
+def worker_delete_blockers(db: Session, profile: HrEmployeeProfile) -> list[str]:
+    """What keeps an HR record from being deleted: history that must stay.
+    Delete is for a record added by mistake (wrong import row, duplicate);
+    someone who really worked here is marked Exited instead.
+    Biometric codes and documents go with the record; audit lines stay."""
+    from app.modules.hr.models.lifecycle import HrLifecycleEvent
+    from app.modules.hr.models.org_structure import HrReportingChange
+
+    blockers: list[str] = []
+    team = (
+        db.query(HrEmployeeProfile)
+        .filter(HrEmployeeProfile.reporting_profile_id == profile.id, HrEmployeeProfile.id != profile.id)
+        .order_by(HrEmployeeProfile.full_name)
+        .all()
+    )
+    if team:
+        names = ", ".join(p.full_name or p.employee_code or f"#{p.id}" for p in team[:5])
+        more = f" and {len(team) - 5} more" if len(team) > 5 else ""
+        blockers.append(f"they are the supervisor of {names}{more} — pick another supervisor on those records first")
+    n = db.query(HrLifecycleEvent).filter(HrLifecycleEvent.profile_id == profile.id).count()
+    if n:
+        blockers.append(f"they have {n} lifecycle event{'s' if n != 1 else ''} (joining / transfer / exit)")
+    n = db.query(HrReportingChange).filter(HrReportingChange.subject_profile_id == profile.id).count()
+    if n:
+        blockers.append(f"they have {n} supervisor change request{'s' if n != 1 else ''}")
+    # Attendance, punches, leave and overtime belong to the record (2026-12-08).
+    from app.modules.hr.models.attendance import HrAttendance, HrAttendanceRegularization
+    from app.modules.hr.models.leave import HrLeaveRequest
+    from app.modules.hr.models.overtime import HrOvertime
+    from app.modules.hr.models.punch import HrPunch
+    from app.modules.hr.models.roster import HrShiftRoster
+
+    for model, what in ((HrAttendance, "attendance day"), (HrPunch, "punch"), (HrLeaveRequest, "leave request"),
+                        (HrOvertime, "overtime entry"), (HrAttendanceRegularization, "attendance correction"),
+                        (HrShiftRoster, "roster day")):
+        n = db.query(model).filter(model.profile_id == profile.id).count()
+        if n:
+            blockers.append(f"they have {n} {what}{'s' if n != 1 else ''}")
+    return blockers
+
+
+def claim_account_rows(db: Session, profile: HrEmployeeProfile, account: User) -> dict[str, int]:
+    """When an account is attached to a record, its earlier attendance / punches /
+    leave / overtime / roster rows that belong to no record (written before it had
+    one) move onto the record (spec AC-44). A day already present on the record
+    refuses the attach with the clashing dates, so nothing is overwritten."""
+    from app.modules.hr.models.attendance import HrAttendance, HrAttendanceRegularization
+    from app.modules.hr.models.leave import HrLeaveBalance, HrLeaveRequest
+    from app.modules.hr.models.overtime import HrOvertime
+    from app.modules.hr.models.punch import HrPunch
+    from app.modules.hr.models.roster import HrShiftRoster
+
+    keyed = ((HrAttendance, "attendance_date", "attendance day"), (HrPunch, "punched_at", "punch"),
+             (HrShiftRoster, "roster_date", "roster day"))
+    clashes: list[str] = []
+    for model, col, what in keyed:
+        mine = {getattr(r, col) for r in db.query(model).filter(model.profile_id == profile.id).all()}
+        theirs = [getattr(r, col) for r in db.query(model).filter(model.user_id == account.id, model.profile_id.is_(None)).all()]
+        hit = sorted(v for v in theirs if v in mine)
+        if hit:
+            shown = ", ".join(f"{v:%d-%m-%Y}" for v in hit[:5]) + (f" and {len(hit) - 5} more" if len(hit) > 5 else "")
+            clashes.append(f"{len(hit)} {what}{'s' if len(hit) != 1 else ''} ({shown})")
+    old_bal = db.query(HrLeaveBalance).filter(HrLeaveBalance.user_id == account.id, HrLeaveBalance.profile_id.is_(None)).all()
+    have = {(b.leave_type_id, b.year) for b in db.query(HrLeaveBalance).filter(HrLeaveBalance.profile_id == profile.id).all()}
+    hit_bal = [b for b in old_bal if (b.leave_type_id, b.year) in have]
+    if hit_bal:
+        clashes.append(f"{len(hit_bal)} leave balance{'s' if len(hit_bal) != 1 else ''} ({', '.join(str(b.year) for b in hit_bal[:5])})")
+    if clashes:
+        raise HTTPException(
+            status_code=409,
+            detail=f"{account.email} has attendance from before it had an HR record that clashes with this record: {'; '.join(clashes)}. "
+                   "Nothing was attached. Correct or clear those days on one side (HR > Attendance), then attach again.",
+        )
+    counts: dict[str, int] = {}
+    for model in (HrAttendance, HrPunch, HrShiftRoster, HrLeaveBalance, HrLeaveRequest, HrOvertime, HrAttendanceRegularization):
+        n = (db.query(model).filter(model.user_id == account.id, model.profile_id.is_(None))
+             .update({model.profile_id: profile.id}, synchronize_session=False))
+        if n:
+            counts[model.__tablename__] = n
+        # Rows HR wrote for the record while it had no login now carry the account too.
+        db.query(model).filter(model.profile_id == profile.id, model.user_id.is_(None)).update(
+            {model.user_id: account.id}, synchronize_session=False)
+    return counts
+
+
+def delete_unused_balances(db: Session, profile: HrEmployeeProfile) -> list[str]:
+    """Leave balances allotted to a record that is being deleted (allotment covers
+    every record). Only unused ones exist here — a used day means a leave request,
+    which blocks the delete. Returns a line per balance for the audit note."""
+    from app.modules.hr.models.leave import HrLeaveBalance
+
+    out = []
+    for b in db.query(HrLeaveBalance).filter(HrLeaveBalance.profile_id == profile.id).all():
+        out.append(f"leave type #{b.leave_type_id} {b.year}")
+        db.delete(b)
+    return out
 
 
 NO_ACCOUNT_LINK = "HR employee records are not linked to Microsoft (portal) accounts any more. Add the person with HR > Employees > Add Employee; their portal login, if any, stays separate."

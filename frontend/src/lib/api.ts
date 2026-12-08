@@ -4161,6 +4161,10 @@ export const hrApi = {
     const { data } = await apiClient.patch(`/hr/employees/workers/${profileId}`, payload)
     return data
   },
+  /** Delete an HR record added by mistake; refused (409, with the reason) when it has history or a portal account. */
+  deleteWorker: async (profileId: number): Promise<void> => {
+    await apiClient.delete(`/hr/employees/workers/${profileId}`)
+  },
   /** Admin only (Organization › Users › user): the HR record linked to an account, or null. */
   hrRecordOfAccount: async (userId: number): Promise<HrLinkableRecord | null> => {
     const { data } = await apiClient.get(`/hr/employees/by-account/${userId}/record`)
@@ -4431,6 +4435,14 @@ export const hrApi = {
     const { data } = await apiClient.post('/hr/leave/requests', formData, { headers: { 'Content-Type': 'multipart/form-data' } })
     return data
   },
+  /** HR enters leave for an HR record with no portal login (same fields as applyLeave + profile_id); saved approved at once. A record with a login answers 409 (they apply themselves). */
+  enterLeaveForEmployee: async (payload: Record<string, string | number | null | undefined>, attachment?: File | null) => {
+    const formData = new FormData()
+    Object.entries(payload).forEach(([k, v]) => { if (v !== null && v !== undefined && v !== '') formData.append(k, String(v)) })
+    if (attachment) formData.append('attachment', attachment)
+    const { data } = await apiClient.post('/hr/leave/requests/for-employee', formData, { headers: { 'Content-Type': 'multipart/form-data' } })
+    return data
+  },
   uploadLeaveAttachment: async (id: number, file: File) => {
     const formData = new FormData()
     formData.append('attachment', file)
@@ -4457,6 +4469,8 @@ export const hrApi = {
   updatePunchLocation: async (id: number, payload: Record<string, unknown>): Promise<import('@/types').HrPunchLocation> => { const { data } = await apiClient.patch(`/hr/masters/punch-locations/${id}`, payload); return data },
   getMyAttendanceMonth: async (year: number, month: number) => { const { data } = await apiClient.get('/hr/attendance/me/month', { params: { year, month } }); return data },
   getEmployeeAttendanceMonth: async (userId: number, year: number, month: number) => { const { data } = await apiClient.get('/hr/attendance/month', { params: { user_id: userId, year, month } }); return data },
+  /** One HR record's attendance month (the record id, with or without a portal login). */
+  getRecordAttendanceMonth: async (profileId: number, year: number, month: number) => { const { data } = await apiClient.get('/hr/attendance/month', { params: { profile_id: profileId, year, month } }); return data },
   getAttendanceRegister: async (params: Record<string, unknown> = {}) => { const { data } = await apiClient.get('/hr/attendance/register', { params }); return data },
   markAttendance: async (payload: Record<string, unknown>) => { const { data } = await apiClient.put('/hr/attendance/entries', payload); return data },
   deleteAttendance: async (id: number) => { const { data } = await apiClient.delete(`/hr/attendance/entries/${id}`); return data },
@@ -4597,6 +4611,10 @@ export const hrTimeApi = {
   me: async (params: Record<string, unknown> = {}) => { const { data } = await apiClient.get('/hr/time-evaluation/me', { params }); return data },
   month: async (params: Record<string, unknown> = {}) => { const { data } = await apiClient.get('/hr/time-evaluation/month', { params }); return data },
   employee: async (userId: number, params: Record<string, unknown> = {}) => { const { data } = await apiClient.get(`/hr/time-evaluation/employee/${userId}`, { params }); return data },
+  /** One HR record's days for a month (record id; works for people with no portal login). */
+  record: async (profileId: number, params: Record<string, unknown> = {}) => { const { data } = await apiClient.get(`/hr/time-evaluation/record/${profileId}`, { params }); return data },
+  /** HR enters overtime for a record with no portal login: {profile_id, work_date, claimed_minutes, reason}; saved approved at once. A record with a login answers 409. */
+  overtimeForEmployee: async (payload: Record<string, unknown>) => { const { data } = await apiClient.post('/hr/time-evaluation/overtime/for-employee', payload); return data },
   exportMonth: async (params: Record<string, unknown> = {}) => { const { data } = await apiClient.get('/hr/time-evaluation/export', { params, responseType: 'blob' }); return data as Blob },
   claimOvertime: async (payload: Record<string, unknown>) => { const { data } = await apiClient.post('/hr/time-evaluation/overtime/me', payload); return data },
   generateOvertime: async (payload: Record<string, unknown>) => { const { data } = await apiClient.post('/hr/time-evaluation/overtime/generate', payload); return data },

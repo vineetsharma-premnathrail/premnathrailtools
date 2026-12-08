@@ -42,10 +42,13 @@ class HrShiftPattern(Base, TimestampMixin):
 
 class HrShiftRoster(Base, TimestampMixin):
     __tablename__ = "hr_shift_roster"
-    __table_args__ = (UniqueConstraint("user_id", "roster_date", name="uq_hr_shift_roster_user_date"),)
+    __table_args__ = (UniqueConstraint("profile_id", "roster_date", name="uq_hr_shift_roster_profile_date"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True, nullable=False)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), index=True, nullable=True)
+    # The person (HR record): every read and write keys on this (owner, 2026-12-08: attendance needs no portal login).
+    # user_id is the account attached at the time the row was written - informational, empty for no-login people.
+    profile_id: Mapped[int | None] = mapped_column(ForeignKey("hr_employee_profiles.id", ondelete="RESTRICT"), index=True, nullable=True)
     roster_date: Mapped[date] = mapped_column(Date, index=True, nullable=False)
     shift_id: Mapped[int | None] = mapped_column(ForeignKey("hr_shifts.id"), nullable=True)
     is_weekly_off: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)

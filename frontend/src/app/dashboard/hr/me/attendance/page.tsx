@@ -17,6 +17,7 @@ import ConfirmDialog from '@/components/erp/ConfirmDialog'
 import MyTimeEvaluation from '@/components/hr/time/MyTimeEvaluation'
 import DateField from '@/components/erp/DateField'
 import { extractErrorMessages } from '@/lib/validation'
+import NoHrRecordNotice, { noHrRecordMessage } from '@/components/hr/NoHrRecordNotice'
 
 // Nothing to listen to: whether this is the Windows app never changes while the page is open.
 const noSubscribe = () => () => {}
@@ -143,6 +144,8 @@ export default function MyAttendancePage() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string[]>([])
   const [notice, setNotice] = useState('')
+  // The account has no HR employee record: a calm empty state instead of an error banner.
+  const [noRecord, setNoRecord] = useState<string | null>(null)
   const [showReg, setShowReg] = useState(false)
   const [regDate, setRegDate] = useState('')
   const [regStatus, setRegStatus] = useState('present')
@@ -173,7 +176,11 @@ export default function MyAttendancePage() {
     if (!user) return
     setLoading(true)
     Promise.all([loadToday(), loadMonth(), loadRegs()])
-      .catch((err) => setError(extractErrorMessages(err, 'Could not load your attendance.')))
+      .catch((err) => {
+        const nr = noHrRecordMessage(err)
+        if (nr) setNoRecord(nr)
+        else setError(extractErrorMessages(err, 'Could not load your attendance.'))
+      })
       .finally(() => setLoading(false))
   }, [user, loadToday, loadMonth, loadRegs])
 
@@ -288,6 +295,15 @@ export default function MyAttendancePage() {
   }
 
   if (isLoading || !user) return null
+
+  if (noRecord) return (
+    <div>
+      <HrNav />
+      <MyHrTabs />
+      <h1 style={{ fontSize: 24, fontWeight: 700, color: TEXT.heading, margin: '0 0 14px' }}>My Attendance</h1>
+      <NoHrRecordNotice message={noRecord} />
+    </div>
+  )
 
   const td0 = today?.day
   const todayIso = today?.date || ''
@@ -494,8 +510,7 @@ export default function MyAttendancePage() {
                         <p style={{ fontSize: 13, color: TEXT.muted, margin: 0 }}>No punches on this day.</p>
                         {dayOpen <= todayIso && (
                           <p style={{ fontSize: 12.5, color: TEXT.muted, margin: '6px 0 0' }}>
-                            Punched on the biometric machine but nothing shows? The machine&apos;s User ID for you must be exactly your Employee ID
-                            {monthData?.employee_code ? <> (<b>{monthData.employee_code}</b>)</> : ' (none is set on your employee record yet)'}. Ask HR to match them; your punches are kept and appear here once they do.
+                            Punched on the biometric machine but nothing shows? Your User ID on that machine must be linked to you as your Attendance ID for that machine. Ask HR to link it (HR › Attendance › Biometric punches); your punches are kept and appear here once they do.
                           </p>
                         )}
                       </>

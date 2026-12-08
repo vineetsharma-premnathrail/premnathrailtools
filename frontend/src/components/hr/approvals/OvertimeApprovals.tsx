@@ -75,7 +75,7 @@ export default function OvertimeApprovals() {
               {items.map((o) => (
                 <tr key={o.id}>
                   <td style={td}>
-                    <div style={{ fontWeight: 600, color: TEXT.heading }}>{o.user_name}</div>
+                    <div style={{ fontWeight: 600, color: TEXT.heading }}>{o.employee_name || o.user_name}</div>
                     <div style={{ fontSize: 11.5, color: TEXT.muted }}>{[o.request_no, o.employee_code].filter(Boolean).join(' · ')}</div>
                   </td>
                   <td style={td}>{dmy(o.work_date)}</td>
@@ -111,7 +111,7 @@ export default function OvertimeApprovals() {
       <PromptDialog
         open={!!dialog}
         title={dialog?.kind === 'approve' ? `Approve ${dialog.ot.request_no}?` : `Reject ${dialog?.ot.request_no}?`}
-        message={dialog ? `${dialog.ot.user_name} · ${dmy(dialog.ot.work_date)}. ${dialog.kind === 'approve' ? 'Approving fewer minutes than claimed needs a reason.' : 'A reason is required.'}` : ''}
+        message={dialog ? `${dialog.ot.employee_name || dialog.ot.user_name} · ${dmy(dialog.ot.work_date)}. ${dialog.kind === 'approve' ? 'Approving fewer minutes than claimed needs a reason.' : 'A reason is required.'}` : ''}
         placeholder={dialog?.kind === 'approve' ? 'Remarks…' : 'Reason for rejecting (required)…'}
         confirmLabel={dialog?.kind === 'approve' ? 'Approve' : 'Reject'}
         danger={dialog?.kind === 'reject'}

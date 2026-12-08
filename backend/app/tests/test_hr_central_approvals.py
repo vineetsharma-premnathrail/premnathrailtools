@@ -10,6 +10,7 @@ from app.modules.main.models.role import Role
 from app.modules.organization.models.approval import ApprovalRequest
 from app.modules.organization.services import approval_engine as engine
 from app.tests.test_cov_hr_support import *  # noqa: F401,F403
+from app.tests.test_hr_time_on_record_leave import make_profile, make_user  # noqa: F401  (every account has an HR record)
 
 L = f"{HR}/leave"
 
@@ -101,7 +102,7 @@ def test_requester_without_any_approver_gets_the_engine_reason(client, db):
 
 def test_inflight_pre_engine_leave_still_decided_the_old_way(client, db):
     o = _org(db)
-    legacy = HrLeaveRequest(request_no="LV-2026-0900", user_id=o["emp"].id, leave_type_id=o["cl"].id,
+    legacy = HrLeaveRequest(request_no="LV-2026-0900", user_id=o["emp"].id, profile_id=pid(db, o["emp"]), leave_type_id=o["cl"].id,
                             from_date=date(2026, 11, 2), to_date=date(2026, 11, 2), days=Decimal("1"),
                             status="pending", approver_id=o["mgr"].id)
     db.add(legacy)
@@ -149,9 +150,9 @@ def test_hr_data_scope_limits_lists_but_not_my_hr(client, db):
     other = make_user(db, "ca.other@premnathrail.com", apps=("hr",))
     make_balance(db, other, o["cl"], 2026, allotted=5)
     db.add_all([
-        HrLeaveRequest(request_no="LV-2026-0950", user_id=o["emp"].id, leave_type_id=o["cl"].id, from_date=date(2026, 11, 2),
+        HrLeaveRequest(request_no="LV-2026-0950", user_id=o["emp"].id, profile_id=pid(db, o["emp"]), leave_type_id=o["cl"].id, from_date=date(2026, 11, 2),
                        to_date=date(2026, 11, 2), days=Decimal("1"), status="approved"),
-        HrLeaveRequest(request_no="LV-2026-0951", user_id=other.id, leave_type_id=o["cl"].id, from_date=date(2026, 11, 3),
+        HrLeaveRequest(request_no="LV-2026-0951", user_id=other.id, profile_id=pid(db, other), leave_type_id=o["cl"].id, from_date=date(2026, 11, 3),
                        to_date=date(2026, 11, 3), days=Decimal("1"), status="approved"),
     ])
     clerk = make_user(db, "ca.clerk@premnathrail.com", apps=())
@@ -178,9 +179,9 @@ def test_hr_lists_and_employee_record_under_department_scope(client, db):
         u.department = dept
     outsider = make_user(db, "ca.outsider@premnathrail.com", apps=("hr",), department="Sales", branch_id=o["plant"].id)
     db.add_all([
-        HrLeaveRequest(request_no="LV-2026-0960", user_id=o["emp"].id, leave_type_id=o["cl"].id, from_date=date(2026, 10, 7),
+        HrLeaveRequest(request_no="LV-2026-0960", user_id=o["emp"].id, profile_id=pid(db, o["emp"]), leave_type_id=o["cl"].id, from_date=date(2026, 10, 7),
                        to_date=date(2026, 10, 7), days=Decimal("1"), status="approved"),
-        HrLeaveRequest(request_no="LV-2026-0961", user_id=outsider.id, leave_type_id=o["cl"].id, from_date=date(2026, 10, 7),
+        HrLeaveRequest(request_no="LV-2026-0961", user_id=outsider.id, profile_id=pid(db, outsider), leave_type_id=o["cl"].id, from_date=date(2026, 10, 7),
                        to_date=date(2026, 10, 7), days=Decimal("1"), status="approved"),
     ])
     head = make_user(db, "ca.storeshead@premnathrail.com", apps=(), department="Stores", branch_id=o["plant"].id)

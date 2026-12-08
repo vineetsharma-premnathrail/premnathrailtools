@@ -29,6 +29,11 @@ class _HrLeavePageState extends State<HrLeavePage> {
   int? _balType;
   List<Json> _types = [];
   List<Option<int>> _employees = [];
+
+  /// profile_id → has a working portal login (from attendance lookups). False
+  /// for no login or a deactivated account (missing login_active = active):
+  /// HR then enters the leave for them.
+  Map<int, bool> _hasLogin = {};
   String? _notice;
 
   bool get _canAllot => Perm.canFeature('hr', 'leave', 'balance_admin', 'create');
@@ -47,10 +52,11 @@ class _HrLeavePageState extends State<HrLeavePage> {
       if (!mounted) return;
       setState(() {
         _types = t;
-        _employees = [
+        _employees = hrRecordOptions(l['employees']);
+        _hasLogin = {
           for (final e in rowsOf(l['employees']))
-            Option(asInt(e['user_id']) ?? 0, '${e['user_name']}${str(e['employee_code']).isEmpty ? '' : ' (${e['employee_code']})'}', subtitle: str(e['user_email'])),
-        ];
+            if (asInt(e['profile_id']) != null) asInt(e['profile_id'])!: e['has_login'] != false && e['login_active'] != false,
+        };
       });
     } catch (e) {
       if (mounted) setState(() => _notice = null);
@@ -61,21 +67,33 @@ class _HrLeavePageState extends State<HrLeavePage> {
   List<Json> get _active => _types.where((t) => t['is_active'] != false).toList();
   void _refresh(String msg) => setState(() { _notice = msg; _rev++; });
 
+  /// HR picks an HR record. With a portal login: a request on their behalf
+  /// that goes to their approver. Without a login: leave entered for them,
+  /// saved approved at once (POST /hr/leave/requests/for-employee).
   Future<void> _applyOnBehalf() async {
-    int? uid;
+    int? pid;
+    String? name;
     final picked = await showFormSheet(context,
-        title: 'Apply leave on behalf',
+        title: 'Leave for an employee',
         saveLabel: 'Next',
         builder: (ctx, setS) => [
-              const HintText('Pick the employee to apply leave for. It still goes to their reporting manager for approval.'),
-              AppSelect<int>(label: 'Employee', required: true, value: uid, loadOptions: (q) async => filterOptions(_employees, q), onChanged: (o) => setS(() => uid = o?.value)),
+              const HintText('Pick the employee. For someone with a portal login the request still goes to their reporting manager for approval; '
+                  'for someone without a login (No login) or whose account is deactivated, the leave is saved as approved at once.'),
+              AppSelect<int>(label: 'Employee', required: true, value: pid, valueLabel: name,
+                  loadOptions: (q) async => filterOptions(_employees, q), onChanged: (o) => setS(() { pid = o?.value; name = o?.label; })),
             ],
         onSave: () async {
-          if (uid == null) throw 'Pick the employee.';
+          if (pid == null) throw 'Pick the employee.';
         });
-    if (!picked || uid == null || !mounted) return;
-    final no = await showLeaveApplyForm(context, types: _active, userId: uid, title: 'Apply leave on behalf');
-    if (no != null && mounted) _refresh("$no was submitted and sent to the employee's approver.");
+    if (!picked || pid == null || !mounted) return;
+    final noLogin = _hasLogin[pid] == false;
+    final no = await showLeaveApplyForm(context, types: _active, profileId: pid, enterApproved: noLogin,
+        title: noLogin ? 'Enter leave for ${name ?? 'employee'}' : 'Apply leave on behalf');
+    if (no != null && mounted) {
+      _refresh(noLogin
+          ? '$no was saved as approved for ${name ?? 'the employee'}; the balance and attendance are updated and their supervisor is told.'
+          : "$no was submitted and sent to the employee's approver.");
+    }
   }
 
   Future<void> _decide(String kind, Json r) async {
@@ -128,7 +146,7 @@ class _HrLeavePageState extends State<HrLeavePage> {
   }
 
   Future<void> _adjust([Json? b]) async {
-    int? uid = asInt(b?['user_id']);
+    int? pid = asInt(b?['profile_id']);
     int? typeId = asInt(b?['leave_type_id']) ?? (_active.isEmpty ? null : asInt(_active.first['id']));
     final year = asInt(b?['year']) ?? _year;
     final delta = TextEditingController();
@@ -141,8 +159,8 @@ class _HrLeavePageState extends State<HrLeavePage> {
               HintText(b != null
                   ? '${b['user_name']} · ${b['leave_type_name']} · ${b['year']} (available ${numTxt(b['available'])})'
                   : "Add or take away days on one employee's balance."),
-              AppSelect<int>(label: 'Employee', required: true, value: uid, valueLabel: str(b?['user_name']),
-                  loadOptions: (q) async => filterOptions(_employees, q), onChanged: (o) => setS(() => uid = o?.value)),
+              AppSelect<int>(label: 'Employee', required: true, value: pid, valueLabel: str(b?['user_name']),
+                  loadOptions: (q) async => filterOptions(_employees, q), onChanged: (o) => setS(() => pid = o?.value)),
               AppSelect<int>(label: 'Leave type', required: true, value: typeId,
                   options: [for (final t in _active) Option(asInt(t['id']) ?? 0, '${t['name']} (${t['code']})')], onChanged: (o) => setS(() => typeId = o?.value)),
               AppTextField(label: 'Days (+ add / − deduct)', controller: delta, required: true, keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true), hint: 'e.g. 1 or -0.5'),
@@ -150,7 +168,7 @@ class _HrLeavePageState extends State<HrLeavePage> {
             ],
         onSave: () async {
           final p = <String>[];
-          if (uid == null) p.add('Pick the employee.');
+          if (pid == null) p.add('Pick the employee.');
           if (typeId == null) p.add('Pick the leave type.');
           final d = num.tryParse(delta.text.trim());
           if (d == null || d == 0) {
@@ -161,7 +179,7 @@ class _HrLeavePageState extends State<HrLeavePage> {
           if (reason.text.trim().length < 3) p.add('Give a reason — it is kept in the audit log and shown to the employee.');
           if (p.isNotEmpty) throw p.join(' ');
           res = mapOf(await Api.post('/hr/leave/balances/adjust',
-              data: {'user_id': uid, 'leave_type_id': typeId, 'year': year, 'delta': d, 'reason': reason.text.trim()}));
+              data: {'profile_id': pid, 'leave_type_id': typeId, 'year': year, 'delta': d, 'reason': reason.text.trim()}));
         });
     if (ok && res != null && mounted) _refresh("${res!['user_name']}'s ${res!['leave_type_name']} for ${res!['year']} is now ${numTxt(res!['available'])} days.");
   }
@@ -175,7 +193,7 @@ class _HrLeavePageState extends State<HrLeavePage> {
   Widget build(BuildContext context) {
     final header = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       PageHeader('Leave', eyebrow: 'HR & Administration', subtitle: 'All leave requests and employee leave balances.', actions: [
-        if (_tab == 0 && Perm.can('hr', 'leave', 'create')) headerButton('+ Apply on behalf', _applyOnBehalf),
+        if (_tab == 0 && Perm.can('hr', 'leave', 'create')) headerButton('+ Leave for employee', _applyOnBehalf),
         if (_tab == 1 && _canAdjust) headerButton('Adjust balance', () => _adjust(), primary: false),
         if (_tab == 1 && _canAllot) headerButton('Allot year', _allot, icon: Icons.event_available_rounded),
       ]),
@@ -209,7 +227,7 @@ class _HrLeavePageState extends State<HrLeavePage> {
           )),
         ]),
         columns: [
-          WebColumn<Json>('Employee', minWidth: 200, flex: 2, cell: (b) => _two(str(b['user_name']), joinNonEmpty([b['employee_code'], b['department_name']]))),
+          WebColumn<Json>('Employee', minWidth: 200, flex: 2, cell: (b) => _two(str(b['user_name'] ?? b['employee_name']), hrRecordSub(b, [b['department_name']]))),
           WebColumn<Json>('Leave type', minWidth: 140, cell: (b) => '${b['leave_type_name']} ${str(b['leave_type_code'])}'),
           WebColumn<Json>('Carried', width: 90, numeric: true, cell: (b) => numTxt(b['opening'])),
           WebColumn<Json>('Allotted', width: 90, numeric: true, cell: (b) => numTxt(b['allotted'])),
@@ -253,7 +271,8 @@ class _HrLeavePageState extends State<HrLeavePage> {
       ]),
       columns: [
         WebColumn<Json>('Request', width: 130, cell: (r) => _two(str(r['request_no']), fmtDate(r['created_at']))),
-        WebColumn<Json>('Employee', minWidth: 180, cell: (r) => _two(str(r['user_name']), joinNonEmpty([r['employee_code'], r['department_name']]))),
+        WebColumn<Json>('Employee', minWidth: 180, cell: (r) => _two(str(r['employee_name'] ?? r['user_name']),
+            joinNonEmpty([hrRecordSub(r, [r['department_name']]), if (str(r['entered_by_name']).isNotEmpty) 'Entered by ${r['entered_by_name']}']))),
         WebColumn<Json>('Leave', minWidth: 150, cell: (r) => _two(str(r['leave_type_name']), str(r['reason']))),
         WebColumn<Json>('Dates', minWidth: 150, cell: (r) => leaveDates(r)),
         WebColumn<Json>('Days', width: 70, numeric: true, cell: (r) => numTxt(r['days'])),

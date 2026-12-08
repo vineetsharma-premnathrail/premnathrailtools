@@ -51,7 +51,8 @@ class _AssignmentHistoryState extends State<AssignmentHistory> {
       final lk = mapOf(await Api.get('/hr/attendance/lookups'));
       depts = [for (final d in rowsOf(lk['departments'])) Option(asInt(d['id']) ?? 0, str(d['name']))];
       plants = [for (final b in rowsOf(lk['branches'])) Option(asInt(b['id']) ?? 0, str(b['name']))];
-      people = [for (final e in rowsOf(lk['employees'])) if (asInt(e['user_id']) != widget.userId) Option(asInt(e['user_id']) ?? 0, str(e['user_name']))];
+      // Reporting manager = a portal account: records without a login are not offered.
+      people = [for (final e in rowsOf(lk['employees'])) if (asInt(e['user_id']) != null && asInt(e['user_id']) != widget.userId) Option(asInt(e['user_id'])!, str(e['user_name']))];
       desigs = [for (final d in (await Api.list('/hr/masters/designations')).rows) if (d['is_active'] != false) Option(asInt(d['id']) ?? 0, str(d['name']))];
       grades = [for (final g in (await Api.list('/hr/masters/grades')).rows) if (g['is_active'] != false) Option(asInt(g['id']) ?? 0, '${g['code']} — ${g['name']}')];
       ccs = [
@@ -184,10 +185,16 @@ class EmployeeLifecycleTab extends StatelessWidget {
       );
 }
 
-/// Leave balances + requests of one employee for a year.
+/// Query that names one employee: the HR record (`profile_id`) when known,
+/// else the portal account (`user_id`, resolved to its record by the server).
+Map<String, dynamic> _who(int? profileId, int? userId) => profileId != null ? {'profile_id': profileId} : {'user_id': userId};
+
+/// Leave balances + requests of one employee for a year. Give [profileId]
+/// (HR record - works for people without a login) or [userId].
 class EmployeeLeaveTab extends StatefulWidget {
-  const EmployeeLeaveTab({super.key, required this.userId});
-  final int userId;
+  const EmployeeLeaveTab({super.key, this.userId, this.profileId}) : assert(userId != null || profileId != null);
+  final int? userId;
+  final int? profileId;
 
   @override
   State<EmployeeLeaveTab> createState() => _EmployeeLeaveTabState();
@@ -200,8 +207,8 @@ class _EmployeeLeaveTabState extends State<EmployeeLeaveTab> {
   Widget build(BuildContext context) => ApiLoader<(List<Json>, List<Json>)>(
         key: ValueKey(_year),
         load: () async {
-          final b = (await Api.list('/hr/leave/balances', query: {'year': _year, 'user_id': widget.userId})).rows;
-          final r = (await Api.list('/hr/leave/requests', query: {'user_id': widget.userId, 'date_from': '$_year-01-01', 'date_to': '$_year-12-31'})).rows;
+          final b = (await Api.list('/hr/leave/balances', query: {'year': _year, ..._who(widget.profileId, widget.userId)})).rows;
+          final r = (await Api.list('/hr/leave/requests', query: {..._who(widget.profileId, widget.userId), 'date_from': '$_year-01-01', 'date_to': '$_year-12-31'})).rows;
           return (b, r);
         },
         builder: (ctx, d, reload) {
@@ -227,17 +234,19 @@ class _EmployeeLeaveTabState extends State<EmployeeLeaveTab> {
                 code: str(r['request_no']),
                 title: str(r['leave_type_name']),
                 trailing: statusPill(r['status'], requestStatusLabels, requestStatusHex),
-                meta: [('Dates', leaveDates(r)), ('Days', numTxt(r['days'])), ('Decided by', str(r['decided_by_name']).isEmpty ? '—' : str(r['decided_by_name']))],
+                meta: [('Dates', leaveDates(r)), ('Days', numTxt(r['days'])), ('Decided by', str(r['decided_by_name']).isEmpty ? '—' : str(r['decided_by_name'])),
+                  if (str(r['entered_by_name']).isNotEmpty) ('Entered by', '${r['entered_by_name']} for the employee')],
               ),
           ]);
         },
       );
 }
 
-/// Month calendar of one employee.
+/// Month calendar of one employee ([profileId] = HR record, or [userId]).
 class EmployeeAttendanceTab extends StatefulWidget {
-  const EmployeeAttendanceTab({super.key, required this.userId});
-  final int userId;
+  const EmployeeAttendanceTab({super.key, this.userId, this.profileId}) : assert(userId != null || profileId != null);
+  final int? userId;
+  final int? profileId;
 
   @override
   State<EmployeeAttendanceTab> createState() => _EmployeeAttendanceTabState();
@@ -250,7 +259,7 @@ class _EmployeeAttendanceTabState extends State<EmployeeAttendanceTab> {
   @override
   Widget build(BuildContext context) => ApiLoader<Json>(
         key: ValueKey('$_y-$_m'),
-        load: () async => mapOf(await Api.get('/hr/attendance/month', query: {'user_id': widget.userId, 'year': _y, 'month': _m})),
+        load: () async => mapOf(await Api.get('/hr/attendance/month', query: {..._who(widget.profileId, widget.userId), 'year': _y, 'month': _m})),
         builder: (ctx, d, reload) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           const BlockTitle('Attendance'),
           Center(child: MonthBar(year: _y, month: _m, onChanged: (y, m) => setState(() { _y = y; _m = m; }))),

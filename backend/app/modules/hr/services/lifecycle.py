@@ -302,6 +302,13 @@ _KIND_ENTITY = {
 }
 
 
+def _of_person(model, profile: HrEmployeeProfile | None, user_id: int | None):
+    """Filter for the rows of one person in a time table: by HR record when there is one, else by the account."""
+    if profile is not None:
+        return model.profile_id == profile.id
+    return model.user_id == user_id
+
+
 def _pending_hr_approval_queries(db: Session, user_id: int):
     return [
         ("leave", "Leave request", db.query(HrLeaveRequest).filter(HrLeaveRequest.approver_id == user_id, HrLeaveRequest.status == "pending")),
@@ -436,9 +443,12 @@ def compute_impact(db: Session, event: HrLifecycleEvent) -> dict[str, Any]:
     templates = db.query(HrChecklistTemplate).filter(HrChecklistTemplate.default_owner_user_id == uid).all()
 
     own = []
-    for row in db.query(HrLeaveRequest).filter(HrLeaveRequest.user_id == uid, HrLeaveRequest.status == "pending").all():
+    # Leave and corrections belong to the person's HR record (owner, 2026-12-08); the account is only the fallback
+    # for an old row that has no record.
+    leaver = get_profile(db, uid)
+    for row in db.query(HrLeaveRequest).filter(_of_person(HrLeaveRequest, leaver, uid), HrLeaveRequest.status == "pending").all():
         own.append({"kind": "leave", "label": "Leave request", "id": row.id, "ref": row.request_no, "status": row.status, "action": "cancel"})
-    for row in db.query(HrAttendanceRegularization).filter(HrAttendanceRegularization.user_id == uid, HrAttendanceRegularization.status == "pending").all():
+    for row in db.query(HrAttendanceRegularization).filter(_of_person(HrAttendanceRegularization, leaver, uid), HrAttendanceRegularization.status == "pending").all():
         own.append({"kind": "regularization", "label": "Attendance regularization", "id": row.id, "ref": row.request_no, "status": row.status, "action": "cancel"})
     for row in db.query(HrTravelRequest).filter(HrTravelRequest.user_id == uid, HrTravelRequest.status.in_(("pending", "approved"))).all():
         own.append({
@@ -1030,6 +1040,28 @@ def complete_move(db: Session, event: HrLifecycleEvent, payload, actor: User) ->
     return {"changes": changes, "conflicts": conflicts}
 
 
+def _cancel_leave_after(db: Session, person_filter, lwd: date, actor: User, event: HrLifecycleEvent, now: datetime) -> list[str]:
+    """Approved leave that starts after the last working day can never be taken: cancel it and give the days
+    back (balance + attendance), the same as the employee cancelling it before it started. `person_filter`
+    selects the leaver's leave rows (by HR record). Returns the cancelled references."""
+    from decimal import Decimal
+
+    from app.modules.hr.services.leave import get_or_create_balance, remove_leave_attendance
+
+    out: list[str] = []
+    for row in db.query(HrLeaveRequest).filter(person_filter, HrLeaveRequest.status == "approved", HrLeaveRequest.from_date > lwd).all():
+        if row.profile_id:
+            bal = get_or_create_balance(db, row.profile_id, row.leave_type_id, row.from_date.year, actor.id, lock=True)
+            bal.used = max(Decimal("0"), Decimal(bal.used) - Decimal(row.days))
+            bal.updated_by_id = actor.id
+        remove_leave_attendance(db, row)
+        row.status = "cancelled"
+        row.cancelled_at = now
+        row.decision_remarks = f"Cancelled automatically — starts after the last working day of exit {event.event_no}; balance restored."
+        out.append(f"Approved leave {row.request_no} (after last working day)")
+    return out
+
+
 def complete_worker_exit(db: Session, event: HrLifecycleEvent, payload, actor: User) -> dict:
     """Exit of an HR record without a portal login: no account, approvals or
     assets to deal with — close the record and the person's other open events."""
@@ -1050,7 +1082,7 @@ def complete_worker_exit(db: Session, event: HrLifecycleEvent, payload, actor: U
     profile.exit_reason = event.exit_reason or event.exit_type
     profile.updated_by_id = actor.id
     changes = [f"Employee record marked exited on {exit_date.strftime('%d-%m-%Y')} (was '{old_status}')"]
-    cancelled = []
+    cancelled = _cancel_leave_after(db, HrLeaveRequest.profile_id == profile.id, exit_date, actor, event, _now())
     for other in db.query(HrLifecycleEvent).filter(
         HrLifecycleEvent.profile_id == profile.id, HrLifecycleEvent.id != event.id,
         HrLifecycleEvent.status.in_(("draft", "in_progress", "scheduled")),
@@ -1243,7 +1275,8 @@ def complete_exit(db: Session, event: HrLifecycleEvent, payload, actor: User) ->
     now = _now()
     cancelled = []
     exit_note = f"Employee exited ({event.event_no})"
-    for row in db.query(HrLeaveRequest).filter(HrLeaveRequest.user_id == user.id, HrLeaveRequest.status == "pending").all():
+    leaver = get_profile(db, user.id)
+    for row in db.query(HrLeaveRequest).filter(_of_person(HrLeaveRequest, leaver, user.id), HrLeaveRequest.status == "pending").all():
         hr_approvals_svc.withdraw(db, hr_approvals_svc.LEAVE_ENTITY, row.id, actor, exit_note)
         row.status = "cancelled"
         row.cancelled_at = now
@@ -1254,22 +1287,8 @@ def complete_exit(db: Session, event: HrLifecycleEvent, payload, actor: User) ->
     #    same as the employee cancelling it before it started.
     lwd = event.last_working_day or event.effective_date
     if lwd:
-        from decimal import Decimal
-
-        from app.modules.hr.services.leave import get_or_create_balance, remove_leave_attendance
-
-        for row in db.query(HrLeaveRequest).filter(
-            HrLeaveRequest.user_id == user.id, HrLeaveRequest.status == "approved", HrLeaveRequest.from_date > lwd,
-        ).all():
-            bal = get_or_create_balance(db, row.user_id, row.leave_type_id, row.from_date.year, actor.id, lock=True)
-            bal.used = max(Decimal("0"), Decimal(bal.used) - Decimal(row.days))
-            bal.updated_by_id = actor.id
-            remove_leave_attendance(db, row)
-            row.status = "cancelled"
-            row.cancelled_at = now
-            row.decision_remarks = f"Cancelled automatically — starts after the last working day of exit {event.event_no}; balance restored."
-            cancelled.append(f"Approved leave {row.request_no} (after last working day)")
-    for row in db.query(HrAttendanceRegularization).filter(HrAttendanceRegularization.user_id == user.id, HrAttendanceRegularization.status == "pending").all():
+        cancelled += _cancel_leave_after(db, _of_person(HrLeaveRequest, leaver, user.id), lwd, actor, event, now)
+    for row in db.query(HrAttendanceRegularization).filter(_of_person(HrAttendanceRegularization, leaver, user.id), HrAttendanceRegularization.status == "pending").all():
         hr_approvals_svc.withdraw(db, hr_approvals_svc.REGULARIZATION_ENTITY, row.id, actor, exit_note)
         row.status = "cancelled"
         row.decision_remarks = f"Cancelled automatically — employee exited ({event.event_no})."

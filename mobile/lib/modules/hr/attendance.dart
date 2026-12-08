@@ -663,6 +663,21 @@ class _MyAttendancePageState extends State<MyAttendancePage> {
   Widget build(BuildContext context) {
     final canCreate = Perm.can('hr', 'me', 'create');
     final todayIso0 = str(_today?['date']);
+    // No HR record attached to this account: the server's message (what to
+    // ask HR) is the page's empty state, not an error.
+    final noRecord = noHrRecordText(_error);
+    if (noRecord != null) {
+      return RefreshIndicator(
+        onRefresh: () async {
+          setState(() => _error = null);
+          await _loadAll();
+        },
+        child: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
+          const PageHeader('My Attendance', subtitle: 'Check in and out, see your month, and ask for a correction if a day is wrong.'),
+          EmptyView(noRecord, title: 'No HR employee record'),
+        ]),
+      );
+    }
     return RefreshIndicator(
       onRefresh: _loadAll,
       child: ListView(

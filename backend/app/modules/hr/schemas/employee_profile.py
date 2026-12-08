@@ -502,6 +502,7 @@ class HrEmployeeProfileResponse(BaseModel):
     has_profile: bool
     has_login: bool = True
     profile_id: int | None = None
+    created_by_id: int | None = None  # who added the record (delete rule: own records only, admin any)
     worker_type: str = "office"
     worker_type_other: str | None = None
     contractor_name: str | None = None

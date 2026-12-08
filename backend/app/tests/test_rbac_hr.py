@@ -76,6 +76,7 @@ def test_asset_delete_only_own_records(client, db):
 def test_me_only_employee_applies_and_withdraws_own_leave(client, db, plant):
     mgr = rbac_user(db, "me.mgr@premnathrail.com", ["hr:me:view"], branch_id=plant.id)
     emp = rbac_user(db, "me.emp@premnathrail.com", ME_ALL, branch_id=plant.id, reporting_manager_id=mgr.id)
+    make_profile(db, emp, branch_id=plant.id)
     cl = make_leave_type(db, "CL", "Casual Leave", 12)
     make_balance(db, emp, cl, 2026, allotted=10)
     he = hdr(emp)
@@ -98,7 +99,7 @@ def test_me_only_employee_applies_and_withdraws_own_leave(client, db, plant):
 # (d) the routed approver (reporting manager) decides on routing alone ─────
 
 def _pending(db, emp, cl, approver, no):
-    req = HrLeaveRequest(request_no=no, user_id=emp.id, leave_type_id=cl.id, from_date=date(2026, 11, 2),
+    req = HrLeaveRequest(request_no=no, user_id=emp.id, profile_id=pid(db, emp), leave_type_id=cl.id, from_date=date(2026, 11, 2),
                          to_date=date(2026, 11, 2), days=Decimal("1"), reason="x", status="pending",
                          approver_id=approver.id if approver else None)
     db.add(req)
@@ -110,6 +111,7 @@ def _pending(db, emp, cl, approver, no):
 def test_reporting_manager_with_only_me_view_approves_reportee_leave(client, db, plant):
     mgr = rbac_user(db, "route.mgr@premnathrail.com", ["hr:me:view"], branch_id=plant.id)
     emp = rbac_user(db, "route.emp@premnathrail.com", ME_ALL, branch_id=plant.id, reporting_manager_id=mgr.id)
+    make_profile(db, emp, branch_id=plant.id)
     cl = make_leave_type(db, "CL", "Casual Leave", 12)
     make_balance(db, emp, cl, 2026, allotted=10)
     req = _pending(db, emp, cl, mgr, "LV-2026-0950")

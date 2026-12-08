@@ -1,7 +1,7 @@
 import { TourConfig } from '../types'
 
 // The "Apply for leave" form — shown as a popup on My Leave after "+ Apply Leave",
-// and on HR's Leave page after "+ Apply on behalf" + picking the employee.
+// and on HR's Leave page after "+ Leave for employee" + picking the employee.
 const config: TourConfig = {
   id: 'hr-leave-apply-form',
   pageTitle: 'Apply for Leave',

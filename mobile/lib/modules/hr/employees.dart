@@ -345,9 +345,12 @@ class _EmployeeDetailScreenState extends State<EmployeeDetailScreen> {
       if (!_worker) ...[
         for (final t in const [('assignment', 'Assignment history'), ('documents', 'Documents'), ('lifecycle', 'Lifecycle'), ('leave', 'Leave'), ('attendance', 'Attendance'), ('assets', 'Assets')])
           if (Perm.canFeature('hr', 'employees', t.$1, 'view')) t,
-      ] else if (Perm.canFeature('hr', 'employees', 'documents', 'view'))
-        ('documents', 'Documents'),
+      ] else
+        // No-login record: documents, leave and attendance live on the HR record.
+        for (final t in const [('documents', 'Documents'), ('leave', 'Leave'), ('attendance', 'Attendance')])
+          if (Perm.canFeature('hr', 'employees', t.$1, 'view')) t,
     ];
+    final pid = asInt(p['profile_id']) ?? widget.profileId;
     if (_tab >= tabs.length) _tab = 0;
     final key = tabs[_tab].$1;
     final hasProfile = p['has_profile'] == true || _worker;
@@ -361,9 +364,9 @@ class _EmployeeDetailScreenState extends State<EmployeeDetailScreen> {
       case 'lifecycle':
         body = EmployeeLifecycleTab(userId: widget.userId!, userName: str(p['name']));
       case 'leave':
-        body = EmployeeLeaveTab(userId: widget.userId!);
+        body = EmployeeLeaveTab(profileId: pid, userId: widget.userId);
       case 'attendance':
-        body = EmployeeAttendanceTab(userId: widget.userId!);
+        body = EmployeeAttendanceTab(profileId: pid, userId: widget.userId);
       case 'assets':
         body = EmployeeAssetsTab(userId: widget.userId!);
       default:

@@ -57,7 +57,7 @@ export const sampleLeavePreview: HrLeavePreview = {
 }
 
 const request = (i: number, extra: Partial<HrLeaveRequest>): HrLeaveRequest => ({
-  id: -i, request_no: `LV-2026-00${i}`, user_id: -i, leave_type_id: -1, from_date: '2026-11-10', to_date: '2026-11-11',
+  id: -i, request_no: `LV-2026-00${i}`, profile_id: -i, user_id: -i, leave_type_id: -1, from_date: '2026-11-10', to_date: '2026-11-11',
   from_session: 'full', to_session: 'full', days: 2, reason: 'Sample reason — family function', contact_during_leave: null,
   attachment_url: null, attachment_path: null, attachment_name: null, status: 'pending', approver_id: -9, decided_by_id: null,
   decided_at: null, decision_remarks: null, cancelled_at: null, created_at: '2026-11-02T09:00:00', user_name: `Sample Employee ${i}`,
@@ -72,7 +72,7 @@ export const sampleLeaveRequests: HrLeaveRequest[] = [
 ]
 
 export const sampleLeaveBalances: HrLeaveBalance[] = [1, 2, 3].map((i) => ({
-  id: -i, user_id: -i, leave_type_id: -1, year: 2026, opening: 2, allotted: 12, adjusted: i === 2 ? -1 : 0, used: i * 2, available: 14 - i * 2 - (i === 2 ? 1 : 0),
+  id: -i, profile_id: -i, user_id: -i, leave_type_id: -1, year: 2026, opening: 2, allotted: 12, adjusted: i === 2 ? -1 : 0, used: i * 2, available: 14 - i * 2 - (i === 2 ? 1 : 0),
   pending: i === 1 ? 2 : 0, updated_at: null, user_name: `Sample Employee ${i}`, user_email: `sample.${i}@example.invalid`,
   employee_code: `WF-0000${i}`, department_name: 'Production', leave_type_code: 'CL', leave_type_name: 'Casual Leave', is_paid: true,
 }))

@@ -516,6 +516,59 @@ async def update_worker(profile_id: int, payload: HrWorkerUpdate, db: Session = 
     return _record_response(db, profile, user)
 
 
+@router.delete("/workers/{profile_id}")
+async def delete_worker(profile_id: int, db: Session = Depends(get_db), user: User = Depends(require_hr)):
+    """Delete an HR record added by mistake (wrong import row, duplicate).
+    Needs 'Delete' on HR › Employees (own records only, admin any). Refused
+    when the record has history or a portal account — those are marked
+    Exited instead, so attendance, approvals and audit keep their person."""
+    # Locked so a machine punch arriving meanwhile can't slip past the history check.
+    profile = db.query(HrEmployeeProfile).filter(HrEmployeeProfile.id == profile_id).with_for_update().first()
+    if profile is None:
+        raise HTTPException(status_code=404, detail=f"Employee record #{profile_id} does not exist. It may already have been deleted — go back to the Employees list and refresh.")
+    ensure_worker_in_scope(db, user, profile)
+    ensure_can_delete(user, profile, "hr", "employees", what="employee record")
+    name = profile.full_name or profile.employee_code or f"record #{profile_id}"
+    if profile.user_id is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=f"'{name}' can't be deleted because a portal account is linked to this record, and their attendance and approvals belong to it. "
+                   "If they have left, edit the record and set Employment status to Exited.",
+        )
+    blockers = svc.worker_delete_blockers(db, profile)
+    if blockers:
+        raise HTTPException(
+            status_code=409,
+            detail=f"'{name}' can't be deleted because {'; '.join(blockers)}. "
+                   "If they have left, edit the record and set Employment status to Exited instead.",
+        )
+    documents = db.query(UserDocument).filter(UserDocument.hr_profile_id == profile_id).all()
+    files = [d.sharepoint_path for d in documents if d.sharepoint_path]
+    balances = svc.delete_unused_balances(db, profile)
+    record_audit(
+        db, entity_type="hr_employee_profile", entity_id=profile_id, action="delete", module_key="hr",
+        summary=f"Deleted employee record {name}" + (f" with {len(documents)} document(s)" if documents else ""),
+        old_value={"employee_code": profile.employee_code, "full_name": profile.full_name, "worker_type": profile.worker_type,
+                   "department_id": profile.department_id, "branch_id": profile.branch_id,
+                   "employment_status": profile.employment_status, "documents": [d.document_name for d in documents],
+                   "leave_balances": balances},
+        user_id=user.id,
+    )
+    for document in documents:
+        db.delete(document)
+    db.flush()
+    db.delete(profile)
+    db.commit()
+    # Files go only after the record is really gone, so a failed delete never leaves a record without its files.
+    if files and settings.SHAREPOINT_SITE_ID:
+        for path in files:
+            try:
+                await delete_file_from_sharepoint(settings.SHAREPOINT_SITE_ID, path)
+            except HTTPException:
+                pass  # already gone in SharePoint
+    return {"ok": True}
+
+
 # =================================================================== admin: attach a portal account to an HR record
 # Owner, 2026-12-05 (reverses the 2026-12-04 "never linked" rule): only a portal
 # admin attaches a Microsoft account to an HR record, by hand. Never automatic,
@@ -588,10 +641,15 @@ async def attach_account(profile_id: int, payload: AttachAccountIn, db: Session 
         other_code = f" ({other.employee_code})" if other.employee_code else ""
         raise HTTPException(status_code=409, detail=f"{account.email} already has its own HR record: {other.full_name or account.name}{other_code}. "
                                                     "One account belongs to one employee. Use that record, or remove the duplicate first.")
+    claimed = svc.claim_account_rows(db, profile, account)  # 409 on clashing days, before anything changes
     workforce_link.link(db, profile, account, role=None, actor=user, give_role=False)
     record_audit(db, entity_type="hr_employee_profile", entity_id=profile.id, action="account_attached", module_key="hr",
                  summary=f"Portal account {account.email} attached to HR record {name}{code} by {user.name}",
                  old_value={"user_id": None}, new_value={"user_id": account.id}, user_id=user.id)
+    if claimed:
+        record_audit(db, entity_type="hr_employee_profile", entity_id=profile.id, action="old_rows_claimed", module_key="hr",
+                     summary=f"Attendance and leave rows of {account.email} from before it had an HR record moved to {name}{code}",
+                     new_value=claimed, user_id=user.id)
     db.commit()
     return {"profile_id": profile.id, "user_id": account.id, "user_name": account.name, "user_email": account.email}
 

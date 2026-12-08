@@ -6,9 +6,10 @@ import { extractErrorMessages } from '@/lib/validation'
 import { primaryBtnStyle, secondaryBtnStyle, RowCount } from '@/components/shared/ui'
 import DateField from '@/components/erp/DateField'
 import { personLabel } from '@/components/hr/masters/masterUi'
+import NoLoginTag from '@/components/hr/attendance/NoLoginTag'
 import { Banner, ErrorRows, Pill, addDays, dmy, downloadBlob, h3, hint, inputStyle, labelStyle, localIso, sectionStyle, tableWrap, td, th } from '@/components/hr/hcmUi'
 
-type DayOut = { user_id: number; user_name: string | null; employee_code?: string | null; date: string; action: string; status: string | null; exceptions: string[] }
+type DayOut = { profile_id?: number; user_id: number | null; has_login?: boolean; login_active?: boolean; user_name: string | null; employee_code?: string | null; date: string; action: string; status: string | null; exceptions: string[] }
 type Result = { dry_run: boolean; total_rows: number; inserted: number; duplicates: number; errors: { row: number; identifier: string; message: string }[]; days: DayOut[]; exceptions: DayOut[]; note?: string | null }
 
 const ACTION_HEX: Record<string, string> = { created: '#16A34A', updated: '#2563EB', skipped: '#F59E0B' }
@@ -43,7 +44,7 @@ export default function PunchImportPanel() {
       <Banner errors={error} ok={result && !error.length ? `${result.dry_run ? 'Check only — ' : ''}${result.inserted} punch(es) ${result.dry_run ? 'would be loaded' : 'loaded'}, ${result.duplicates} duplicate(s) skipped, ${result.errors.length} row error(s)${result.dry_run ? '' : `, ${result.days.filter((d) => d.action !== 'skipped').length} day(s) evaluated`}.${result.note ? ` ${result.note}` : ''}` : ''} />
       <div style={sectionStyle}>
         <h3 style={h3}>Import biometric punch log</h3>
-        <p style={hint}>Columns: employee_code (= biometric enrolment no.) or email, timestamp (YYYY-MM-DD HH:MM or DD-MM-YYYY HH:MM), direction (in/out, optional), device_id. The first IN and last OUT inside the shift window become check-in / check-out. Leave, regularized and HR-marked days are never overwritten; locked payroll months are skipped.</p>
+        <p style={hint}>Columns: employee_code (the Employee ID on the HR record) or email, timestamp (YYYY-MM-DD HH:MM or DD-MM-YYYY HH:MM), direction (in/out, optional), device_id. The first IN and last OUT inside the shift window become check-in / check-out. Leave, regularized and HR-marked days are never overwritten; locked payroll months are skipped.</p>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
           <input type="file" accept=".csv,.xlsx,.txt" onChange={(e) => setFile(e.target.files?.[0] || null)} style={{ ...inputStyle, maxWidth: 320 }} />
           <button type="button" style={secondaryBtnStyle} onClick={async () => downloadBlob(await hrPunchApi.template(), 'punch_log_template.csv')}>Template</button>
@@ -68,7 +69,7 @@ export default function PunchImportPanel() {
             {!list.length && <tr><td style={td} colSpan={4}>No exceptions — every evaluated day had a clean IN and OUT.</td></tr>}
             {list.map((d, i) => (
               <tr key={i}>
-                <td style={td}>{personLabel(d.user_name, d.employee_code, `#${d.user_id}`)}</td>
+                <td style={td}>{personLabel(d.user_name, d.employee_code, `#${d.profile_id ?? d.user_id ?? ''}`)}<NoLoginTag who={d} /></td>
                 <td style={td}>{dmy(d.date)}</td>
                 <td style={td}><Pill label={`${d.action}${d.status ? ` · ${d.status.replace('_', ' ')}` : ''}`} hex={ACTION_HEX[d.action] || '#64748B'} /></td>
                 <td style={td}>{d.exceptions.join(' ')}</td>

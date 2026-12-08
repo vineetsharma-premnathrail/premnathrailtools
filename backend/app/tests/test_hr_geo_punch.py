@@ -148,7 +148,7 @@ def test_rejected_outside_punch_never_counts(client, db, org):
 def test_pending_leave_shows_absent_leave_pending(client, db, org):
     emp = org["emp"]
     lt = make_leave_type(db, "CL", "Casual Leave", 12)
-    db.add(HrLeaveRequest(request_no="LV-2026-0099", user_id=emp.id, leave_type_id=lt.id, from_date=date(2026, 10, 5),
+    db.add(HrLeaveRequest(request_no="LV-2026-0099", user_id=emp.id, profile_id=pid(db, emp), leave_type_id=lt.id, from_date=date(2026, 10, 5),
                           to_date=date(2026, 10, 6), days=Decimal("2"), status="pending"))
     db.commit()
     r = client.get(f"{A}/me/month", params={"year": 2026, "month": 10}, headers=hdr(emp))

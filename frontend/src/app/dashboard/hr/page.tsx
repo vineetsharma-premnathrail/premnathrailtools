@@ -47,6 +47,13 @@ function toneStyle(tone: Tone) {
   return { background: GLASS.card, border: `1px solid ${GLASS.border}`, color: TEXT.heading }
 }
 
+/** A person row opens their record: HR records with no portal login open by profile id, the rest by account. */
+function personHref(p: { user_id?: number | null; profile_id?: number | null; has_login?: boolean }): string {
+  return p.has_login === false || !p.user_id
+    ? recordPath('/dashboard/hr/employees/workers', p, 'profile_id')
+    : recordPath('/dashboard/hr/employees', p, 'user_id')
+}
+
 function fmtDate(iso?: string | null) {
   if (!iso) return '—'
   const [y, m, d] = iso.slice(0, 10).split('-')
@@ -292,7 +299,7 @@ export default function HrDashboardPage() {
             <Card tour="hr-dash-card-on-leave" title="On leave today" action={<Link href="/dashboard/hr/leave" style={linkStyle}>Leave →</Link>}>
               <MiniTable head={['Employee', 'Type', 'From', 'To']} colSpan={4} count={d.on_leave_today.length} empty={d.on_leave_today.length ? null : 'Nobody is on approved leave today.'}>
                 {d.on_leave_today.map((l) => (
-                  <tr key={l.request_id} onClick={() => router.push(recordPath('/dashboard/hr/employees', l, 'user_id'))} style={{ cursor: 'pointer' }}>
+                  <tr key={l.request_id} onClick={() => router.push(personHref(l))} style={{ cursor: 'pointer' }}>
                     <td style={tdStyle}>{personLabel(l.name, l.employee_code)}{l.half_day && <span style={{ color: TEXT.muted }}> (half day)</span>}</td>
                     <td style={tdStyle} title={l.leave_type_name}>{l.leave_type}</td>
                     <td style={tdStyle}>{fmtDate(l.from_date)}</td>
@@ -341,7 +348,7 @@ export default function HrDashboardPage() {
                   ...d.joiners_this_month.map((p) => ({ ...p, kind: 'join' as const })),
                   ...d.exits_this_month.map((p) => ({ ...p, kind: 'exit' as const })),
                 ].map((p, i) => {
-                  const href = p.event_id ? recordPath('/dashboard/hr/lifecycle', p, 'event_id') : p.user_id ? recordPath('/dashboard/hr/employees', p, 'user_id') : undefined
+                  const href = p.event_id ? recordPath('/dashboard/hr/lifecycle', p, 'event_id') : (p.user_id || p.profile_id) ? personHref(p) : undefined
                   const label = p.kind === 'join' ? (p.pending ? 'Joining (pending)' : 'Joined') : (p.status === 'scheduled' ? 'Exit scheduled' : 'Exited')
                   return (
                     <tr key={`${p.kind}-${p.user_id ?? 'c'}-${p.event_id ?? i}`} onClick={() => href && router.push(href)} style={{ cursor: href ? 'pointer' : 'default' }}>
@@ -380,7 +387,7 @@ export default function HrDashboardPage() {
             <Card tour="hr-dash-card-probation" title="Probation ending (30 days)">
               <MiniTable head={['Employee', 'Ends', 'When']} colSpan={3} count={d.probation.count} empty={d.probation.items.length ? null : 'No probation periods end in the next 30 days.'}>
                 {d.probation.items.map((p) => (
-                  <tr key={p.user_id} onClick={() => router.push(recordPath('/dashboard/hr/employees', p, 'user_id'))} style={{ cursor: 'pointer' }}>
+                  <tr key={p.profile_id ?? p.user_id} onClick={() => router.push(personHref(p))} style={{ cursor: 'pointer' }}>
                     <td style={tdStyle}>{personLabel(p.name, p.employee_code)}</td>
                     <td style={tdStyle}>{fmtDate(p.probation_end_date)}</td>
                     <td style={{ ...tdStyle, color: p.days_left < 0 ? DANGER.primary : p.days_left <= 7 ? WARNING.hover : TEXT.body, fontWeight: p.days_left <= 7 ? 700 : 400 }}>{daysLabel(p.days_left)}</td>

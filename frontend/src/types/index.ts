@@ -6070,6 +6070,8 @@ export interface HrEmployeeProfile {
   has_profile: boolean
   has_login?: boolean
   profile_id?: number | null
+  /** Who added the record — the delete rule (own records only, admin any). */
+  created_by_id?: number | null
   worker_type?: string
   /** Worker category 'Other': what HR typed. */
   worker_type_other?: string | null
@@ -6602,7 +6604,12 @@ export interface HrLeaveType {
 
 export interface HrLeaveBalance {
   id: number
-  user_id: number
+  /** The HR record (the person). user_id is the account attached to it, null for people with no portal login. */
+  profile_id: number
+  user_id: number | null
+  has_login?: boolean
+  /** false = the attached account is deactivated: HR enters things for the person, like for no-login records. */
+  login_active?: boolean
   leave_type_id: number
   year: number
   opening: string | number
@@ -6626,7 +6633,15 @@ export type HrLeaveSession = 'full' | 'first_half' | 'second_half'
 export interface HrLeaveRequest {
   id: number
   request_no: string
-  user_id: number
+  /** The HR record (the person). user_id is the account attached to it, null for people with no portal login. */
+  profile_id: number
+  user_id: number | null
+  has_login?: boolean
+  /** false = the attached account is deactivated: HR enters things for the person, like for no-login records. */
+  login_active?: boolean
+  employee_name?: string | null
+  /** Set only when HR entered the request for the employee (people with no login). */
+  entered_by_name?: string | null
   leave_type_id: number
   from_date: string
   to_date: string
@@ -6788,7 +6803,11 @@ export interface HrAttendanceCounts {
 }
 
 export interface HrAttendanceMonth {
-  user_id: number
+  profile_id: number
+  user_id: number | null
+  has_login?: boolean
+  /** false = the attached account is deactivated: HR enters things for the person, like for no-login records. */
+  login_active?: boolean
   user_name: string
   employee_code: string | null
   department_name: string | null
@@ -6827,9 +6846,15 @@ export interface HrAttendanceDayDetail {
 }
 
 export interface HrAttendanceEmployee {
-  user_id: number
+  /** The HR record (the person) — the key for every per-person call. */
+  profile_id: number
+  /** Attached account; null for people with no portal login. */
+  user_id: number | null
+  has_login?: boolean
+  /** false = the attached account is deactivated: HR enters things for the person, like for no-login records. */
+  login_active?: boolean
   user_name: string
-  user_email: string
+  user_email: string | null
   employee_code: string | null
   department_name: string | null
   branch_id: number | null
@@ -6866,7 +6891,14 @@ export interface HrAttendanceImportResult {
 export interface HrAttendanceRegularization {
   id: number
   request_no: string
-  user_id: number
+  profile_id: number
+  user_id: number | null
+  has_login?: boolean
+  /** false = the attached account is deactivated: HR enters things for the person, like for no-login records. */
+  login_active?: boolean
+  employee_name?: string | null
+  /** Set only when HR entered the correction for the employee (people with no login). */
+  entered_by_name?: string | null
   attendance_date: string
   requested_status: HrAttendanceStatus
   check_in: string | null
@@ -7131,6 +7163,8 @@ export interface HrLinkableTrip {
 export interface HrDashboardCount { label: string; count: number }
 export interface HrDashboardPerson {
   user_id?: number | null
+  profile_id?: number | null
+  has_login?: boolean
   name: string
   employee_code?: string | null
   date?: string | null
@@ -7142,7 +7176,9 @@ export interface HrDashboardPerson {
 }
 export interface HrDashboardOnLeave {
   request_id: number
-  user_id: number
+  user_id: number | null
+  profile_id?: number | null
+  has_login?: boolean
   name: string
   employee_code?: string | null
   leave_type: string
@@ -7174,7 +7210,9 @@ export interface HrDashboardVisitor {
   number_of_persons?: number | null
 }
 export interface HrDashboardProbationItem {
-  user_id: number
+  user_id: number | null
+  profile_id?: number | null
+  has_login?: boolean
   name: string
   employee_code?: string | null
   probation_end_date: string

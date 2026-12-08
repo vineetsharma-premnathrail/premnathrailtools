@@ -1,6 +1,6 @@
 # Configuration reference (environment variables)
 
-> **GENERATED FILE. Do not edit by hand.** Source: `app/core/config.py` `Settings`. Generated on 2026-12-07 from commit 95038938. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: `app/core/config.py` `Settings`. Generated on 2026-12-08 from commit 9d964419 plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
 Names, types and public defaults only. **Values are never written here.** Anything marked secret must come from the server environment (Dokploy), never from a file in git.
@@ -37,3 +37,5 @@ Names, types and public defaults only. **Values are never written here.** Anythi
 | `APP_BASE_URL` | str | http://localhost:8000 | no |
 | `GSTINAPI_KEY` | str | (secret, not shown) | yes |
 | `GSTINAPI_BASE_URL` | str | https://www.gstinapi.in | no |
+| `AI_SERVICE_URL` | str |  | no |
+| `AI_SERVICE_TOKEN` | str | (secret, not shown) | yes |

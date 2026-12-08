@@ -6,12 +6,13 @@ import { extractErrorMessages } from '@/lib/validation'
 import { secondaryBtnStyle, RowCount } from '@/components/shared/ui'
 import DateField from '@/components/erp/DateField'
 import { TEXT } from '@/lib/theme'
+import NoLoginTag from '@/components/hr/attendance/NoLoginTag'
 import { Banner, Pill, h3, hint, sectionStyle, tableWrap, td, th } from '@/components/hr/hcmUi'
 
 type Row = {
   time: string; punched_at: string; code: string; machine_serial: string; machine_name: string
   state: string | null; verified_by: string | null; name_on_machine: string | null
-  employee: { user_id: number | null; name: string; employee_code: string | null } | null
+  employee: { profile_id?: number; user_id: number | null; has_login?: boolean; login_active?: boolean; name: string; employee_code: string | null } | null
   counts?: boolean
 }
 type Result = { date: string; total: number; not_linked: number; items: Row[] }
@@ -101,7 +102,8 @@ export default function MachinePunchesList() {
                   <td style={td}>
                     {r.employee
                       ? <>{r.employee.name}{r.employee.employee_code ? <span style={{ color: TEXT.muted }}> · {r.employee.employee_code}</span> : null}
-                          {r.counts === false && <span style={{ color: '#B45309' }}> — no portal login yet, not in attendance</span>}</>
+                          <NoLoginTag who={r.employee} />
+                          {r.counts === false && <span style={{ color: '#B45309' }}> — not counted in attendance</span>}</>
                       : <span style={{ color: '#B45309' }}>Not linked — {r.code} is nobody&apos;s Attendance ID on {r.machine_name}</span>}
                   </td>
                   <td style={td}>{r.state || '—'}</td>

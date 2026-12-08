@@ -1,9 +1,9 @@
 # Migration history
 
-> **GENERATED FILE. Do not edit by hand.** Source: `backend/alembic/versions`. Generated on 2026-12-07 from commit 95038938. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: `backend/alembic/versions`. Generated on 2026-12-08 from commit 9d964419 plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
-**374 migrations.** Heads found: **1** (d7a3e5b9c1f4). The release rule is exactly one head and a linear chain.
+**377 migrations.** Heads found: **2** (a7c4e2f9b1d3, f3b8c2d6a9e1). The release rule is exactly one head and a linear chain.
 
 | Created | Revision | Previous | Description | File |
 |---|---|---|---|---|
@@ -34,6 +34,7 @@
 |  | `a6c2e8f4b1d7` | `f3b7d1a9c5e2` | Procurement: emailed RFQs — vendors invited by email with a quote-by date, | `a6c2e8f4b1d7_rfq_vendor_email_invites.py` |
 |  | `a7c2e4f6b8d1` | `f2b4d6f8a0c3` | HR employee record: Father's name (owner, 2026-12-03) | `a7c2e4f6b8d1_hr_profile_father_name.py` |
 |  | `a7c3e91f2b40` | `9e4b2c7a1d38` | App lock: app password on users (hash, lockout, emailed temporary | `a7c3e91f2b40_app_password_lock.py` |
+|  | `a7c4e2f9b1d3` | `e0014b8d8be4` | R&D sub-tasks: the person who splits a task decides whether the sub-task's | `a7c4e2f9b1d3_rnd_subtask_share_main_details.py` |
 |  | `a7c9e1b3d5f2` | `f3c5e7a9b1d4` | Partner signatures: one signature image per Partner, stamped on the documents they approve (first: the Tally P | `a7c9e1b3d5f2_partner_signatures.py` |
 |  | `a7c9e1f3b5d8` | `41292e2c20ef` | Rental sales orders get their own hire terms (owner, 2026-10-28). | `a7c9e1f3b5d8_sales_order_rental_hire_terms.py` |
 |  | `a7c9e2f4b6d1` | `a1c5e8d3f7b2` | add PO approval roles and fields | `a7c9e2f4b6d1_add_po_approval_roles.py` |
@@ -101,6 +102,7 @@
 |  | `d8a4f6b2c0e7` | `c4e8a2f6b1d3` | HR Org Chart: positions, position holders, reporting changes, org change log, snapshots | `d8a4f6b2c0e7_hr_org_chart_positions_snapshots.py` |
 |  | `d8f0b2c4e6a8` | `c6e8a0b2d4f7` | Stored labels: "buyer" is now called "purchaser" (owner, 2026-12-02) | `d8f0b2c4e6a8_buyer_labels_to_purchaser.py` |
 |  | `ddd3283b1071` | `574fa59bee73` | MM: GRN gate entry + vendor document fields, blind receipt (invoice qty), | `ddd3283b1071_mm_grn_gate_entry_serials_bins.py` |
+|  | `e0014b8d8be4` | `d7a3e5b9c1f4` | HR: Attendance ID per biometric machine (owner, 2026-12-08). | `e0014b8d8be4_hr_biometric_codes.py` |
 |  | `e1a3c5e7f9b1` | `d8f0b2c4e6a8` | RFQ vendor email as edited on the RFQ form: rfqs.mail_subject, rfqs.mail_intro (owner, 2026-12-03) | `e1a3c5e7f9b1_rfq_mail_subject_intro.py` |
 |  | `e2a7c5b9d1f3` | `d1f6b4a8c3e5` | Milestones on an R&D requirement. | `e2a7c5b9d1f3_rnd_requirement_milestones.py` |
 |  | `e2b4d6f8a0c3` | `d1f3a5c7e9b2` | Purchase orders: the two terms pages sent behind the Tally PO, and when the PO was mailed to the vendor | `e2b4d6f8a0c3_po_terms_pages.py` |
@@ -133,6 +135,7 @@
 |  | `f3a8c1d5e7b2` | `b7d3f1a9c2e4` | Organization: users.department_id — department membership by key (2026-10-13). | `f3a8c1d5e7b2_user_department_fk.py` |
 |  | `f3b5d7e9a1c2` | `e2a4c6e8f0b1` | add p2p_request_po_approvers (PO approvers picked per PR) | `f3b5d7e9a1c2_add_p2p_request_po_approvers.py` |
 |  | `f3b7d1a9c5e2` | `e5a1c9d3f7b2` | Finance: supporting documents (voucher proof) on purchase invoices, debit / | `f3b7d1a9c5e2_finance_attachments.py` |
+|  | `f3b8c2d6a9e1` | `e0014b8d8be4` | HR: attendance, punches, corrections, overtime, roster and leave belong to the | `f3b8c2d6a9e1_hr_time_on_record.py` |
 |  | `f3b8d6c1a9e4` | `e2a7c5b9d1f3` | Customer scope (Domestic / International) and international tax fields. | `f3b8d6c1a9e4_crm_org_scope.py` |
 |  | `f3c5e7a9b1d4` | `e2b4d6f8a0c3` | CRM documents: R&D files shared with the BD team | `f3c5e7a9b1d4_crm_doc_shared_with_bd.py` |
 |  | `f4b92c6a05de` | `5750cffe0886` | MM standards (2026-10-13): PO item categories, service entry sheets, GRN | `f4b92c6a05de_mm_item_categories_service_entries_line_match.py` |

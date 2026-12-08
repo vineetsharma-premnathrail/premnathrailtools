@@ -20,6 +20,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy.orm import Session
 
 from app.modules.hr.models.biometric import HrAdmsRequest, HrBiometricDevice
+from app.modules.hr.models.employee_profile import HrEmployeeProfile
 from app.modules.hr.models.punch import HrPunch
 from app.modules.hr.services.punches import derive_days, parse_timestamp
 
@@ -36,14 +37,14 @@ class IngestResult:
     lines: int = 0
     added: int = 0
     duplicates: int = 0
-    unlinked: dict[str, int] = field(default_factory=dict)  # machine User ID -> punches
+    unlinked: dict[str, int] = field(default_factory=dict)  # machine User ID -> punches (days hold (HR record id, date))
     bad_lines: int = 0
     days: set = field(default_factory=set)
 
 
 def code_map(db: Session) -> dict[tuple[str, str], int]:
-    """(machine serial, User ID upper-case) -> portal user id, from the Attendance IDs set per
-    machine (services/biometric_codes.py). The Employee ID is not a machine code (owner, 2026-12-08)."""
+    """(machine serial, User ID upper-case) -> HR employee record id (with or without a portal login), from
+    the Attendance IDs set per machine (services/biometric_codes.py). The Employee ID is not a machine code (owner, 2026-12-08)."""
     from app.modules.hr.services.biometric_codes import code_map as _codes
 
     return _codes(db)
@@ -66,27 +67,29 @@ def ingest_attlog(db: Session, device: HrBiometricDevice, body: str, codes: dict
         if not code or ts is None:
             res.bad_lines += 1
             continue
-        uid = codes.get((device.serial_no, code.upper()))
-        if uid is None:
+        pid = codes.get((device.serial_no, code.upper()))
+        if pid is None:
             res.unlinked[code] = res.unlinked.get(code, 0) + 1
             continue
         ts = ts.replace(second=0, microsecond=0)
-        key = (uid, ts)
-        if key in seen or db.query(HrPunch.id).filter(HrPunch.user_id == uid, HrPunch.punched_at == ts).first():
+        key = (pid, ts)
+        if key in seen or db.query(HrPunch.id).filter(HrPunch.profile_id == pid, HrPunch.punched_at == ts).first():
             res.duplicates += 1
             continue
         seen.add(key)
-        db.add(HrPunch(user_id=uid, punched_at=ts, direction=direction, device_id=device.serial_no,
+        prof = db.get(HrEmployeeProfile, pid)
+        db.add(HrPunch(profile_id=pid, user_id=prof.user_id if prof is not None else None, punched_at=ts,
+                       direction=direction, device_id=device.serial_no,
                        source="biometric", import_batch=f"ADMS-{device.serial_no}"[:40]))
         res.added += 1
-        res.days.add((uid, ts.date()))
-        res.days.add((uid, ts.date() - timedelta(days=1)))  # may close a night shift begun the day before
+        res.days.add((pid, ts.date()))
+        res.days.add((pid, ts.date() - timedelta(days=1)))  # may close a night shift begun the day before
     db.flush()
     return res
 
 
 def evaluate(db: Session, days: set) -> int:
-    """Re-build attendance for the touched employee-days; returns days changed."""
+    """Re-build attendance for the touched (HR record id, date) days; returns days changed."""
     if not days:
         return 0
     return sum(1 for r in derive_days(db, days, None) if r.action in ("created", "updated"))

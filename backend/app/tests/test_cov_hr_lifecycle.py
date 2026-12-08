@@ -16,6 +16,7 @@ from app.modules.main.models.user import User
 from app.modules.main.models.user_session import UserSession
 from app.modules.organization.models.department import Department
 from app.tests.test_cov_hr_support import *  # noqa: F401,F403
+from app.tests.test_hr_time_on_record_leave import make_profile, make_user  # noqa: F401  (every account has an HR record)
 
 LC = f"{HR}/lifecycle"
 
@@ -105,7 +106,7 @@ def test_joining_never_links_a_portal_account(client, db, masters):
     """Owner, 2026-12-04: no HR employee is linked from Azure. A joining can't be raised for a portal account
     without an HR record, and 'link user' is retired."""
     hr = masters["hr"]
-    u = make_user(db, "asha.rao@premnathrail.com")
+    u = make_user(db, "asha.rao@premnathrail.com", with_record=False)
     r = client.post(f"{LC}/events", json={"event_type": "joining", "user_id": u.id}, headers=hdr(hr))
     assert r.status_code == 400 and "not made an HR employee" in r.json()["detail"]
     ev = create_event(client, hr, event_type="joining", candidate_name="Asha Rao", candidate_email="asha.rao@premnathrail.com",
@@ -244,10 +245,10 @@ def leaver_world(db, masters):
     dept = db.get(Department, m["eng"].id)
     dept.head_user_id = leaver.id
     lt = make_leave_type(db, "CL", "Casual Leave", 12)
-    waiting = HrLeaveRequest(request_no="LV-2026-0100", user_id=reportee.id, leave_type_id=lt.id,
+    waiting = HrLeaveRequest(request_no="LV-2026-0100", user_id=reportee.id, profile_id=pid(db, reportee), leave_type_id=lt.id,
                              from_date=date(2026, 11, 2), to_date=date(2026, 11, 2), days=Decimal("1"),
                              status="pending", approver_id=leaver.id)
-    own = HrLeaveRequest(request_no="LV-2026-0101", user_id=leaver.id, leave_type_id=lt.id,
+    own = HrLeaveRequest(request_no="LV-2026-0101", user_id=leaver.id, profile_id=pid(db, leaver), leave_type_id=lt.id,
                          from_date=date(2026, 11, 3), to_date=date(2026, 11, 3), days=Decimal("1"), status="pending")
     own_claim = HrExpenseClaim(claim_no="EXP-2026-0100", user_id=leaver.id, title="Taxi", claim_date=date(2026, 10, 1),
                                status="draft")

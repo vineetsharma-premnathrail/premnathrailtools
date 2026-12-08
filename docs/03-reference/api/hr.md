@@ -1,9 +1,9 @@
 # API reference: hr
 
-> **GENERATED FILE. Do not edit by hand.** Source: FastAPI route table (`app.main.app.routes`). Generated on 2026-12-07 from commit 95038938. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: FastAPI route table (`app.main.app.routes`). Generated on 2026-12-08 from commit 9d964419 plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
-262 operations. **Access** shows the permission guards found on the route (module, tab, action taken from the guard); `login` means any signed-in user; `none declared` means the guard sits inside the handler.
+267 operations. **Access** shows the permission guards found on the route (module, tab, action taken from the guard); `login` means any signed-in user; `none declared` means the guard sits inside the handler.
 
 | Method | Path | Handler | Summary | Access | Request body | Response |
 |---|---|---|---|---|---|---|
@@ -52,13 +52,14 @@
 | GET | `/api/v1/hr/attendance/summary` | `monthly_summary` |  | require_hr_module; login; require_hr_tab(tabs=attendance); require_hr |  |  |
 | GET | `/api/v1/hr/attendance/summary/export` | `export_summary` |  | require_hr_module; login; require_hr_tab(action=export, tabs=attendance); require_hr |  |  |
 | GET | `/api/v1/hr/biometric/adms-log` | `adms_log` |  | require_hr_module; login; require_feature_action(module=hr, tab=attendance, feature=punches, action=import) |  |  |
-| GET | `/api/v1/hr/biometric/codes` | `machine_codes` | Every User ID the machines have sent (punches or user records) and the employee | require_hr_module; login; require_feature_action(module=hr, tab=attendance, feature=punches, action=import) |  |  |
+| GET | `/api/v1/hr/biometric/codes` | `machine_codes` | Every User ID each machine has sent (punches or user records, with the name stored on the | require_hr_module; login; require_feature_action(module=hr, tab=attendance, feature=punches, action=import) |  |  |
+| POST | `/api/v1/hr/biometric/codes/link` | `link_machine_code` | Give a machine User ID to an employee record as their Attendance ID on that machine, | require_hr_module; login; require_feature_action(module=hr, tab=attendance, feature=punches, action=import) | CodeLink |  |
 | GET | `/api/v1/hr/biometric/devices` | `list_devices` |  | require_hr_module; login; require_feature_action(module=hr, tab=attendance, feature=punches, action=import) |  |  |
 | PATCH | `/api/v1/hr/biometric/devices/{device_id}` | `update_device` |  | require_hr_module; login; require_feature_action(module=hr, tab=attendance, feature=punches, action=import) | DevicePatch |  |
-| POST | `/api/v1/hr/biometric/devices/{device_id}/approve` | `approve_device` | Accept a new machine once; the punches it already sent go into attendance now. | require_hr_module; login; require_feature_action(module=hr, tab=attendance, feature=punches, action=import) |  |  |
+| POST | `/api/v1/hr/biometric/devices/{device_id}/approve` | `approve_device` | Accept a new machine once. Its punches were refused until now (kept in the machine), so it | require_hr_module; login; require_feature_action(module=hr, tab=attendance, feature=punches, action=import) |  |  |
 | POST | `/api/v1/hr/biometric/devices/{device_id}/test` | `test_connection` | Queue a harmless INFO command; the machine answers on its next heartbeat (about 10 s). | require_hr_module; login; require_feature_action(module=hr, tab=attendance, feature=punches, action=import) |  |  |
 | GET | `/api/v1/hr/biometric/punches` | `machine_punches` | Every punch the machines sent for one day, read from the raw uploads - linked to an | require_hr_module; login; require_feature_action(module=hr, tab=attendance, feature=punches, action=import) |  |  |
-| POST | `/api/v1/hr/biometric/reprocess` | `reprocess` | Read every stored machine punch again - after fixing Employee IDs, or if a batch failed t… | require_hr_module; login; require_feature_action(module=hr, tab=attendance, feature=punches, action=import) |  |  |
+| POST | `/api/v1/hr/biometric/reprocess` | `reprocess` | Read every stored machine punch again - after fixing Attendance IDs, or if a batch failed… | require_hr_module; login; require_feature_action(module=hr, tab=attendance, feature=punches, action=import) |  |  |
 | GET | `/api/v1/hr/biometric/status` | `receiver_status` | Set-up checklist + every machine's live state, for the Biometric machines panel. | require_hr_module; login; require_feature_action(module=hr, tab=attendance, feature=punches, action=import) |  |  |
 | GET | `/api/v1/hr/dashboard` | `get_hr_dashboard` | Headcount, joiners/exits this month, leave and attendance today, | require_hr_module; login; require_hr_tab(tabs=dashboard); require_hr |  | HrDashboardResponse |
 | GET | `/api/v1/hr/employees` | `list_employees` | Every portal user (paged, no fixed cap) left-joined with their HR | require_hr_module; login; require_hr_tab(tabs=employees); require_hr |  | HrEmployeeListResponse |
@@ -77,6 +78,7 @@
 | GET | `/api/v1/hr/employees/profiles/{profile_id}/history` | `employee_record_history` | Every change to one employee record, newest first: record edits | require_hr_module; login; require_hr_tab(tabs=employees); require_hr |  |  |
 | GET | `/api/v1/hr/employees/profiles/{profile_id}/induction-certificate.pdf` | `induction_certificate_pdf` | The company Induction certificate as a PDF — the Word document of record | require_hr_module; login; require_hr_tab(tabs=employees); require_hr |  |  |
 | POST | `/api/v1/hr/employees/workers` | `create_worker` | Add someone who works for us but has no work email / portal login — | require_hr_module; login; require_hr_tab(tabs=employees); require_hr | HrWorkerCreate | HrEmployeeProfileResponse |
+| DELETE | `/api/v1/hr/employees/workers/{profile_id}` | `delete_worker` | Delete an HR record added by mistake (wrong import row, duplicate). | require_hr_module; login; require_hr_tab(tabs=employees); require_hr |  |  |
 | GET | `/api/v1/hr/employees/workers/{profile_id}` | `get_worker` |  | require_hr_module; login; require_hr_tab(tabs=employees); require_hr |  | HrEmployeeProfileResponse |
 | PATCH | `/api/v1/hr/employees/workers/{profile_id}` | `update_worker` |  | require_hr_module; login; require_hr_tab(tabs=employees); require_hr | HrWorkerUpdate | HrEmployeeProfileResponse |
 | POST | `/api/v1/hr/employees/workers/{profile_id}/account` | `attach_account` | Attach a Microsoft account to an HR record that has none (admin only). | require_hr_module; login; require_hr_tab(tabs=employees); require_hr | AttachAccountIn |  |
@@ -126,6 +128,7 @@
 | GET | `/api/v1/hr/leave/balances/me` | `my_balances` |  | require_hr_module; login; require_tab_action(module=hr, subtab=me, action=view) |  | list |
 | GET | `/api/v1/hr/leave/requests` | `list_requests` |  | require_hr_module; login; require_hr_tab(tabs=leave\|employees); require_hr |  | list |
 | POST | `/api/v1/hr/leave/requests` | `apply_leave` |  | require_hr_module; login | Union, date, int, str | HrLeaveRequestResponse |
+| POST | `/api/v1/hr/leave/requests/for-employee` | `enter_leave_for_employee` | HR enters leave for an employee who has no portal login (owner, 2026-12-08). There is nob… | require_hr_module; login; require_hr_tab(action=create, tabs=leave); require_hr | Union, date, int, str | HrLeaveRequestResponse |
 | GET | `/api/v1/hr/leave/requests/me` | `my_requests` |  | require_hr_module; login; require_tab_action(module=hr, subtab=me, action=view) |  | list |
 | GET | `/api/v1/hr/leave/requests/pending-for-me` | `pending_for_me` |  | require_hr_module; login |  | list |
 | POST | `/api/v1/hr/leave/requests/preview` | `preview_request` |  | require_hr_module; login | HrLeaveRequestPreviewPayload | HrLeaveRequestPreviewResponse |
@@ -232,18 +235,20 @@
 | GET | `/api/v1/hr/safety/register/export` | `export_register` |  | require_hr_module; login |  |  |
 | GET | `/api/v1/hr/safety/stats` | `safety_stats` |  | require_hr_module; login |  |  |
 | POST | `/api/v1/hr/settings/sandwich-scenario` | `sandwich_scenario` |  | require_hr_module; login; require_hr_tab(tabs=settings); require_hr | ScenarioIn |  |
-| GET | `/api/v1/hr/time-evaluation/employee/{user_id}` | `employee_time_evaluation` |  | require_hr_module; login; require_hr_tab(tabs=attendance); require_hr; require_feature_action(module=hr, tab=attendance, feature=time_evaluation, act… |  |  |
+| GET | `/api/v1/hr/time-evaluation/employee/{user_id}` | `employee_time_evaluation` | Kept for installed apps: the account is resolved to its HR record. | require_hr_module; login; require_hr_tab(tabs=attendance); require_hr; require_feature_action(module=hr, tab=attendance, feature=time_evaluation, act… |  |  |
 | GET | `/api/v1/hr/time-evaluation/export` | `export_time_evaluation` |  | require_hr_module; login; require_hr_tab(action=export, tabs=attendance); require_hr; require_feature_action(module=hr, tab=attendance, feature=time_… |  |  |
 | GET | `/api/v1/hr/time-evaluation/me` | `my_time_evaluation` |  | require_hr_module; login; require_tab_action(module=hr, subtab=me, action=view) |  |  |
 | GET | `/api/v1/hr/time-evaluation/month` | `month_time_evaluation` |  | require_hr_module; login; require_hr_tab(tabs=attendance); require_hr; require_feature_action(module=hr, tab=attendance, feature=time_evaluation, act… |  |  |
 | GET | `/api/v1/hr/time-evaluation/overtime` | `list_overtime` |  | require_hr_module; login; require_hr_tab(tabs=attendance); require_hr; require_feature_action(module=hr, tab=attendance, feature=time_evaluation, act… |  | list |
-| POST | `/api/v1/hr/time-evaluation/overtime/generate` | `generate_overtime` | Raise an OT approval for every day of the month whose computed OT has | require_hr_module; login; require_hr_tab(action=edit, tabs=attendance); require_hr; require_feature_action(module=hr, tab=attendance, feature=time_ev… | HrOvertimeGeneratePayload |  |
+| POST | `/api/v1/hr/time-evaluation/overtime/for-employee` | `enter_overtime_for_employee` | HR enters overtime for an employee record that has NO portal login. It is saved approved | require_hr_module; login; require_hr_tab(action=edit, tabs=attendance); require_hr; require_feature_action(module=hr, tab=attendance, feature=time_ev… | HrOvertimeForEmployee | HrOvertimeResponse |
+| POST | `/api/v1/hr/time-evaluation/overtime/generate` | `generate_overtime` | Raise an OT approval for every day of the month whose computed OT has no live request, fo… | require_hr_module; login; require_hr_tab(action=edit, tabs=attendance); require_hr; require_feature_action(module=hr, tab=attendance, feature=time_ev… | HrOvertimeGeneratePayload |  |
 | GET | `/api/v1/hr/time-evaluation/overtime/me` | `my_overtime` |  | require_hr_module; login; require_tab_action(module=hr, subtab=me, action=view) |  | list |
 | POST | `/api/v1/hr/time-evaluation/overtime/me` | `claim_overtime` |  | require_hr_module; login; require_tab_action(module=hr, subtab=me, action=create) | HrOvertimeCreate | HrOvertimeResponse |
 | GET | `/api/v1/hr/time-evaluation/overtime/pending-for-me` | `overtime_pending_for_me` |  | require_hr_module; login |  | list |
 | POST | `/api/v1/hr/time-evaluation/overtime/{ot_id}/approve` | `approve_overtime` |  | require_hr_module; login | Union | HrOvertimeResponse |
 | POST | `/api/v1/hr/time-evaluation/overtime/{ot_id}/cancel` | `cancel_overtime` |  | require_hr_module; login |  | HrOvertimeResponse |
 | POST | `/api/v1/hr/time-evaluation/overtime/{ot_id}/reject` | `reject_overtime` |  | require_hr_module; login | HrOvertimeDecisionPayload | HrOvertimeResponse |
+| GET | `/api/v1/hr/time-evaluation/record/{profile_id}` | `record_time_evaluation` | One employee's month by HR record — also for people with no portal login. | require_hr_module; login; require_hr_tab(tabs=attendance); require_hr; require_feature_action(module=hr, tab=attendance, feature=time_evaluation, act… |  |  |
 | GET | `/api/v1/hr/travel` | `list_travel_requests` |  | require_hr_module; login; require_hr_tab(tabs=travel); require_hr |  | list |
 | POST | `/api/v1/hr/travel` | `create_travel_request` |  | require_hr_module; login; require_tab_action(module=hr, subtab=me, action=create) | HrTravelRequestCreate | HrTravelRequestResponse |
 | GET | `/api/v1/hr/travel/approvals` | `list_travel_approvals` | Pending requests waiting for the signed-in user: the engine's inbox for | require_hr_module; login |  | list |

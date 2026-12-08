@@ -44,7 +44,7 @@ def _user(db, email, perms, **kw):
 
 
 def _punch(db, user, d, ci, co, status="present"):
-    row = HrAttendance(user_id=user.id, attendance_date=d, status=status, source="manual",
+    row = HrAttendance(user_id=user.id, profile_id=pid(db, user), attendance_date=d, status=status, source="manual",
                        check_in=datetime.combine(d, ci).replace(tzinfo=IST),
                        check_out=datetime.combine(d, co).replace(tzinfo=IST) if co else None)
     db.add(row)

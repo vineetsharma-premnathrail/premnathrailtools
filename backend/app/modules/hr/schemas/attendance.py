@@ -1,7 +1,7 @@
 from datetime import date, datetime, time
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 AttendanceStatus = Literal["present", "absent", "half_day", "on_leave", "holiday", "weekly_off", "on_duty", "work_from_home"]
 RegularizableStatus = Literal["present", "half_day", "on_duty", "work_from_home"]
@@ -9,22 +9,37 @@ RegularizableStatus = Literal["present", "half_day", "on_duty", "work_from_home"
 
 # ── Attendance rows ──────────────────────────────────────────────────────
 class HrAttendanceCreate(BaseModel):
-    """Upsert one employee's attendance for one date (HR)."""
+    """Upsert one employee's attendance for one date (HR). The employee is the HR record
+    (`profile_id`); `user_id` (the attached account) is still accepted for installed apps."""
 
-    user_id: int
+    profile_id: int | None = None
+    user_id: int | None = None
     attendance_date: date
     status: AttendanceStatus
     check_in: time | None = None
     check_out: time | None = None
     remarks: str | None = Field(None, max_length=1000)
 
+    @model_validator(mode="after")
+    def _needs_employee(self):
+        if not self.profile_id and not self.user_id:
+            raise ValueError("Say which employee to mark: send profile_id (the HR employee record). Pick the employee from the list again.")
+        return self
+
 
 class HrAttendanceBulkPayload(BaseModel):
     attendance_date: date
-    user_ids: list[int] = Field(..., min_length=1, max_length=2000)
+    profile_ids: list[int] | None = Field(None, max_length=2000)   # HR employee records (preferred)
+    user_ids: list[int] | None = Field(None, max_length=2000)      # still accepted: resolved to the attached record
     status: AttendanceStatus
     remarks: str | None = Field(None, max_length=1000)
     overwrite_existing: bool = True
+
+    @model_validator(mode="after")
+    def _needs_employees(self):
+        if not self.profile_ids and not self.user_ids:
+            raise ValueError("Pick at least one employee: send profile_ids (the HR employee records) for the day.")
+        return self
 
 
 class HrAttendanceCheckPayload(BaseModel):
@@ -44,7 +59,8 @@ class HrAttendanceResponse(BaseModel):
     model_config = {"from_attributes": True}
 
     id: int
-    user_id: int
+    user_id: int | None = None
+    profile_id: int | None = None
     attendance_date: date
     status: str
     check_in: datetime | None = None
@@ -78,7 +94,8 @@ class HrAttendanceRegularizationResponse(BaseModel):
 
     id: int
     request_no: str
-    user_id: int
+    user_id: int | None = None
+    profile_id: int | None = None
     attendance_date: date
     requested_status: str
     check_in: datetime | None = None
@@ -95,6 +112,10 @@ class HrAttendanceRegularizationResponse(BaseModel):
     check_out_time: str | None = None
     user_name: str | None = None
     user_email: str | None = None
+    employee_name: str | None = None      # person_name(): the account's name, else the record's
+    has_login: bool = True
+    login_active: bool = True             # an attached account that can sign in (has_login = an account is attached)
+    entered_by_name: str | None = None    # set only when HR entered it for the employee
     employee_code: str | None = None
     department_name: str | None = None
     approver_name: str | None = None

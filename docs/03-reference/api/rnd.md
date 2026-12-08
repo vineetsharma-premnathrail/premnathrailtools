@@ -1,9 +1,9 @@
 # API reference: rnd
 
-> **GENERATED FILE. Do not edit by hand.** Source: FastAPI route table (`app.main.app.routes`). Generated on 2026-12-07 from commit 95038938. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
+> **GENERATED FILE. Do not edit by hand.** Source: FastAPI route table (`app.main.app.routes`). Generated on 2026-12-08 from commit 9d964419 plus uncommitted changes in the working tree. Regenerate with `python docs/_tools/refresh.py`. To change this file, change the code or the generator.
 
 
-126 operations. **Access** shows the permission guards found on the route (module, tab, action taken from the guard); `login` means any signed-in user; `none declared` means the guard sits inside the handler.
+127 operations. **Access** shows the permission guards found on the route (module, tab, action taken from the guard); `login` means any signed-in user; `none declared` means the guard sits inside the handler.
 
 | Method | Path | Handler | Summary | Access | Request body | Response |
 |---|---|---|---|---|---|---|
@@ -40,7 +40,7 @@
 | POST | `/api/v1/rnd/project-tasks/{task_id}/extend` | `extend_task` |  | require_app_access(app_name=rnd); login; _task_screen_access | str |  |
 | POST | `/api/v1/rnd/project-tasks/{task_id}/progress` | `task_progress` | Tick / untick a checklist step or change the work status of an open task — | require_app_access(app_name=rnd); login; _task_screen_access | TaskProgressPayload |  |
 | POST | `/api/v1/rnd/project-tasks/{task_id}/reopen` | `reopen_task` |  | require_app_access(app_name=rnd); login; _task_screen_access | ReviewPayload |  |
-| POST | `/api/v1/rnd/project-tasks/{task_id}/subtasks` | `create_subtask` | The assignee of an open task hands part of it to someone on the project team. `document_i… | require_app_access(app_name=rnd); login; _task_screen_access | Union, int, str |  |
+| POST | `/api/v1/rnd/project-tasks/{task_id}/subtasks` | `create_subtask` | The assignee of an open task hands part of it to someone on the project team. `document_i… | require_app_access(app_name=rnd); login; _task_screen_access | Union, bool, int, str |  |
 | POST | `/api/v1/rnd/project-tasks/{task_id}/update` | `add_task_update` | Post a note and / or share files on an open task; the task stays open. The assignee's fil… | require_app_access(app_name=rnd); login; _task_screen_access | Union, str |  |
 | GET | `/api/v1/rnd/projects` | `list_projects` |  | require_app_access(app_name=rnd); login; require_tab_access(module=rnd, subtab=projects) |  | list |
 | POST | `/api/v1/rnd/projects` | `create_project` |  | require_app_access(app_name=rnd); login; require_tab_access(module=rnd, subtab=projects); require_tab_action(module=rnd, subtab=projects, action=crea… | RndProjectCreate | RndProjectResponse |
@@ -64,6 +64,7 @@
 | GET | `/api/v1/rnd/requirement-work/documents/{document_id}/content` | `document_content` |  | _require_requirement_side; login |  |  |
 | GET | `/api/v1/rnd/requirement-work/documents/{document_id}/download-url` | `document_download_url` |  | _require_requirement_side; login |  |  |
 | GET | `/api/v1/rnd/requirement-work/documents/{document_id}/preview` | `document_preview` | Short-lived Microsoft-viewer link for the in-portal viewer (Word, Excel, PowerPoint, ...), | _require_requirement_side; login |  |  |
+| POST | `/api/v1/rnd/requirement-work/documents/{document_id}/replace` | `replace_requirement_document` | Replace from the requirement's Documents tab: same row, same category and | _require_requirement_side; login | UploadFile |  |
 | DELETE | `/api/v1/rnd/requirement-work/documents/{document_id}/share-with-bd` | `unshare_document_with_bd` | Take a one-click share back (the person who shared it, or the R&D head). Files sent as | _require_requirement_side; login |  |  |
 | POST | `/api/v1/rnd/requirement-work/documents/{document_id}/share-with-bd` | `share_document_with_bd` | One click: list this R&D file under the inquiry's / tender's Internal Documents in CRM, f… | _require_requirement_side; login |  |  |
 | DELETE | `/api/v1/rnd/requirement-work/task-documents/{document_id}` | `delete_task_document` | Remove a file from a task. The SharePoint file is kept (task files may be shared | _require_requirement_side; login |  |  |
@@ -78,7 +79,7 @@
 | POST | `/api/v1/rnd/requirement-work/tasks/{task_id}/extend` | `extend_task` | Assignee: why it isn't done, and the new completion date (= new due date). | _require_requirement_side; login | str |  |
 | POST | `/api/v1/rnd/requirement-work/tasks/{task_id}/progress` | `task_progress` | Tick / untick a checklist step, change the work status or enter the progress | _require_requirement_side; login | TaskProgressPayload |  |
 | POST | `/api/v1/rnd/requirement-work/tasks/{task_id}/reopen` | `reopen_task` |  | _require_requirement_side; login | ReviewPayload |  |
-| POST | `/api/v1/rnd/requirement-work/tasks/{task_id}/subtasks` | `create_subtask` | The assignee of an open task hands part of it to someone in R&D or an | _require_requirement_side; login | Union, int, str |  |
+| POST | `/api/v1/rnd/requirement-work/tasks/{task_id}/subtasks` | `create_subtask` | The assignee of an open task hands part of it to someone in R&D or an | _require_requirement_side; login | Union, bool, int, str |  |
 | POST | `/api/v1/rnd/requirement-work/tasks/{task_id}/update` | `add_task_update` | Post a note and / or share files on an open task; the task stays open. The assignee's fil… | _require_requirement_side; login | Union, str |  |
 | DELETE | `/api/v1/rnd/requirement-work/technical-offers/{offer_id}` | `delete_technical_offer` | Delete an upload that was not released yet (pending or returned). | _require_requirement_side; login |  |  |
 | PATCH | `/api/v1/rnd/requirement-work/technical-offers/{offer_id}` | `update_technical_offer` | Change the title, offer date or notes — only while the offer isn't released. | _require_requirement_side; login | TechnicalOfferUpdate |  |
