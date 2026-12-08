@@ -53,6 +53,10 @@ register_features(
              "Not given by No access / View only / Contributor / Full access — tick it on purpose."),
     _feature("documents", "Documents", "subtab", {"view": "view", "create": "view", "export": "view"},
              "Documents sub-tab: list the requirement's files by category, upload (create, one category per file) and open / download (export)."),
+    # Explicit-only (None), like offer_team: never inherited and never given by a preset (owner 2026-12-08).
+    _feature("share_bd", "Share with BD", "action", {"view": None, "submit": None},
+             "Tick Submit to allow it. Submit = the 'Share with BD' button on the Documents tab: show an R&D file to the BD team in CRM (Internal Documents). "
+             "The R&D head can always share. Not given by No access / View only / Contributor / Full access — tick it on purpose."),
     # The R&D Settings gear (next to the bell) used to ride silently on Requirements › view.
     _feature("settings", "R&D Settings (gear)", "subtab", {"view": "view"},
              "The R&D Settings page behind the gear next to the bell: who heads R&D and where the Technical Offer team is given. Read-only."),

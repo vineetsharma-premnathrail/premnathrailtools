@@ -148,6 +148,7 @@ class _DesignMyWorkTabState extends State<DesignMyWorkTab> {
       onRefresh: _load,
       child: ListView(padding: const EdgeInsets.only(bottom: 32), children: [
         PageHeader('My Work',
+            eyebrow: 'Design Module',
             subtitle: total > 0 ? '$total review/approval item${total == 1 ? '' : 's'} need your action.' : 'No reviews or approvals waiting on you.'),
         DetailSection('My project tasks (${work.length})', children: [
           const Text('Tasks assigned to you in Project Management — link the drawings and BOMs that deliver each one.',
@@ -188,7 +189,7 @@ class _DesignMyWorkTabState extends State<DesignMyWorkTab> {
       padding: const EdgeInsets.only(top: 10),
       decoration: const BoxDecoration(border: Border(top: BorderSide(color: Color(0x140F172A)))),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(str(t['project_label']).isEmpty ? 'Project #${t['project_id']}' : str(t['project_label']),
+        Text(str(t['project_label']).isEmpty ? 'Project' : str(t['project_label']),
             style: const TextStyle(fontWeight: FontWeight.w600, color: Brand.heading)),
         if (str(t['milestone_title']).isNotEmpty) Text(str(t['milestone_title']), style: const TextStyle(fontSize: 11.5, color: Brand.muted)),
         const SizedBox(height: 4),

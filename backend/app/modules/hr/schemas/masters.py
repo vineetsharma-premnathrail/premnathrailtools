@@ -195,6 +195,8 @@ class HrLookupsResponse(BaseModel):
     users: list[HrLookupUser]
     work_sites: list[HrLookupOption] = []  # branch_id = the plant the site is under
     people: list["HrLookupPerson"] = []  # HR's employee records (supervisor picker)
+    # Approved biometric machines (code = serial no.): one Attendance ID box each on the employee form.
+    biometric_devices: list[HrLookupOption] = []
 
 
 class HrLookupPerson(BaseModel):

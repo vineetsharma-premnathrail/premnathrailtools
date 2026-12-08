@@ -259,6 +259,7 @@ class _LifecyclePageState extends State<LifecyclePage> {
           : 'No open lifecycle events. Use + New Event to start a joining, transfer or exit.',
       header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         PageHeader('Lifecycle',
+            eyebrow: 'HR & Administration',
             subtitle: 'Joining, confirmation, transfer, promotion and exit events with their checklists.',
             actions: [
               if (Perm.can('hr', 'lifecycle', 'create'))
@@ -285,30 +286,57 @@ class _LifecyclePageState extends State<LifecyclePage> {
           BlockTitle('Your onboarding / offboarding tasks (${_tasks.length} pending)'),
           for (final t in _tasks) checklistTaskCard(context, t, _refresh),
         ],
-        ChipRow([for (final s in statusOpts) CountChip(s.$2, null, selected: _status == s.$1, onTap: () => setState(() => _status = s.$1))]),
+        padded(Align(
+          alignment: Alignment.centerLeft,
+          child: HrFilterButton(
+            active: _status == 'open' ? 0 : 1,
+            apply: setState,
+            onClear: () => _status = 'open',
+            fields: (set) => [
+              AppSelect<String>(
+                label: 'Status',
+                value: _status,
+                clearable: false,
+                options: [for (final s in statusOpts) Option(s.$1, s.$2)],
+                onChanged: (o) => set(() => _status = o?.value ?? 'open'),
+              ),
+            ],
+          ),
+        )),
       ]),
-      itemBuilder: (ctx, e, reload) {
-        final total = toNum(e['items_total']).toInt();
-        final done = total - toNum(e['items_pending']).toInt();
-        return RecordCard(
-          code: str(e['event_no']),
-          title: str(e['subject_name']).isEmpty ? '—' : str(e['subject_name']),
-          subtitle: joinNonEmpty([e['employee_code'], e['subject_email'], if (e['event_type'] == 'joining' && e['user_id'] == null) 'not linked yet']),
-          trailing: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-            statusPill(e['event_type'], lcTypeLabels, lcTypeHex),
-            const SizedBox(height: 4),
-            statusPill(e['status'], lcStatusLabels, lcStatusHex),
-          ]),
-          meta: [
-            ('Effective', fmtDate(e['event_type'] == 'exit' ? (e['last_working_day'] ?? e['effective_date']) : e['effective_date'])),
-            ('Checklist', total > 0 ? '$done / $total done' : 'No items'),
-            ('Raised', '${fmtDate(e['created_at'])} ${str(e['created_by_name'])}'),
-          ],
-          onTap: () async {
-            await Navigator.of(context).push(MaterialPageRoute(builder: (_) => LifecycleDetailScreen(eventId: asInt(e['id']) ?? 0)));
-            reload();
-          },
-        );
+      columns: [
+        WebColumn<Json>('Event No', cell: (e) => e['event_no'], link: true, width: 130),
+        WebColumn<Json>('Type', width: 120, cell: (e) => statusPill(e['event_type'], lcTypeLabels, lcTypeHex)),
+        WebColumn<Json>('Employee / Candidate', minWidth: 200, flex: 2, cell: (e) {
+          final sub = joinNonEmpty([e['employee_code'], e['subject_email'], if (e['event_type'] == 'joining' && e['user_id'] == null) 'not linked yet']);
+          return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            Text(str(e['subject_name']).isEmpty ? '—' : str(e['subject_name']),
+                maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Brand.heading)),
+            if (sub.isNotEmpty) Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Brand.muted)),
+          ]);
+        }),
+        WebColumn<Json>('Effective', width: 110,
+            cell: (e) => fmtDate(e['event_type'] == 'exit' ? (e['last_working_day'] ?? e['effective_date']) : e['effective_date'])),
+        WebColumn<Json>('Checklist', width: 140, cell: (e) {
+          final total = toNum(e['items_total']).toInt();
+          final done = total - toNum(e['items_pending']).toInt();
+          if (total == 0) return 'No items';
+          return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(99),
+              child: LinearProgressIndicator(
+                  value: done / total, minHeight: 6, backgroundColor: const Color(0xFFE2E8F0), color: const Color(0xFF16A34A)),
+            ),
+            const SizedBox(height: 3),
+            Text('$done / $total done', style: const TextStyle(fontSize: 11.5, color: Brand.muted)),
+          ]);
+        }),
+        WebColumn<Json>('Status', width: 120, cell: (e) => statusPill(e['status'], lcStatusLabels, lcStatusHex)),
+        WebColumn<Json>('Raised', minWidth: 140, cell: (e) => joinNonEmpty([fmtDate(e['created_at']), e['created_by_name']], ' ')),
+      ],
+      onRowTap: (e, reload) async {
+        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => LifecycleDetailScreen(eventId: asInt(e['id']) ?? 0)));
+        reload();
       },
     );
   }

@@ -504,6 +504,40 @@ class LinkRow extends StatelessWidget {
       );
 }
 
+/// A picked value with an X to take it out again (portal multi-select chip).
+class RemovableChip extends StatelessWidget {
+  const RemovableChip(this.label, {super.key, required this.onRemove});
+  final String label;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.only(left: 10, right: 4),
+        height: 28,
+        decoration: BoxDecoration(
+          color: Brand.primarySoft,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: Brand.primary.withValues(alpha: 0.35)),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Flexible(
+            child: Text(label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Brand.primaryActive)),
+          ),
+          InkWell(
+            borderRadius: BorderRadius.circular(999),
+            onTap: onRemove,
+            child: const Padding(
+              padding: EdgeInsets.all(4),
+              child: Icon(Icons.close_rounded, size: 14, color: Brand.primaryActive),
+            ),
+          ),
+        ]),
+      );
+}
+
 /// Small stat card used on dashboards and report summaries.
 class StatTile extends StatelessWidget {
   const StatTile(this.label, this.value, {super.key, this.color, this.onTap, this.hint});
@@ -748,3 +782,8 @@ Future<Json> uploadRevisionFiles(int revisionId, List<MultipartFile> files, Stri
       data: fd, options: Options(sendTimeout: const Duration(minutes: 10), receiveTimeout: const Duration(minutes: 10)));
   return jsonMap(res.data);
 }
+
+/// Card fields without the empty ones: a card hides a field it has no value
+/// for (the "—" placeholder is for table cells only).
+List<(String, String)> cardMeta(List<(String, String)> meta) =>
+    [for (final m in meta) if (m.$2.trim().isNotEmpty && m.$2.trim() != '—') m];

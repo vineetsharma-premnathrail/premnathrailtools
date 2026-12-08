@@ -6,6 +6,7 @@ import '../../theme.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/perms.dart';
+import '../../ui/web_kit.dart' show AutoGrid;
 import '../../ui/widgets.dart';
 import 'hr_common.dart';
 
@@ -252,11 +253,12 @@ class _VisitorsPageState extends State<VisitorsPage> {
   @override
   Widget build(BuildContext context) {
     final header = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      PageHeader(_isHr ? 'Visitors' : 'My Visitors',
+      PageHeader(_isHr ? 'Visitors' : 'My Visitors', eyebrow: 'HR & Administration',
           subtitle: _isHr
               ? 'Gate register — who is expected, who is inside right now, and who has left.'
               : 'Visitors you are hosting. Pre-register them so reception can check them in quickly.',
           actions: [
+            if (_isHr && _tab == 0) headerButton('Refresh', () async => setState(() => _rev++), primary: false),
             if (_hrCreate || Perm.can('hr', 'me', 'create')) headerButton(_hrCreate ? '+ Register Visitor' : '+ Pre-register Visitor', _register),
           ]),
       if (_notice != null) padded(NoticeBanner(_notice!)),
@@ -270,7 +272,7 @@ class _VisitorsPageState extends State<VisitorsPage> {
         builder: (ctx, b, reload) {
           Widget col(String title, String key, String hex) {
             final rows = rowsOf(b[key]);
-            return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
               BlockTitle(title, trailing: Text('${rows.length}', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: hexColor(hex)))),
               if (rows.isEmpty) padded(const HintText('None.')),
               for (final v in rows) _card(v),
@@ -281,17 +283,23 @@ class _VisitorsPageState extends State<VisitorsPage> {
             header,
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
-              child: Column(children: [
-                DateField(label: 'Date', required: true, value: _boardDate, onChanged: (d) { if (d != null) setState(() => _boardDate = d); }),
-                const SizedBox(height: 8),
-                AppSelect<int>(label: 'All plants', value: _boardBranch, options: _branchOpts, onChanged: (o) => setState(() => _boardBranch = o?.value)),
+              child: Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.end, children: [
+                SizedBox(
+                  width: 220,
+                  child: DateField(label: 'Date', required: true, value: _boardDate, onChanged: (d) { if (d != null) setState(() => _boardDate = d); }),
+                ),
+                SizedBox(
+                  width: 260,
+                  child: AppSelect<int>(label: 'Plant', hint: 'All plants', value: _boardBranch, options: _branchOpts, onChanged: (o) => setState(() => _boardBranch = o?.value)),
+                ),
+                if (apiDate(_boardDate) != todayIso()) LinkAction('Back to today', () => setState(() => _boardDate = DateTime.now())),
               ]),
             ),
-            if (apiDate(_boardDate) != todayIso())
-              Align(alignment: Alignment.centerLeft, child: Padding(padding: const EdgeInsets.only(left: 8), child: LinkAction('Back to today', () => setState(() => _boardDate = DateTime.now())))),
-            col('Expected', 'expected', visitorStatusHex['expected']!),
-            col('Inside now', 'inside', visitorStatusHex['checked_in']!),
-            col('Checked out', 'checked_out', visitorStatusHex['checked_out']!),
+            AutoGrid(minWidth: (_) => 340, children: [
+              col('Expected', 'expected', visitorStatusHex['expected']!),
+              col('Inside now', 'inside', visitorStatusHex['checked_in']!),
+              col('Checked out', 'checked_out', visitorStatusHex['checked_out']!),
+            ]),
           ]);
         },
       );
@@ -308,27 +316,52 @@ class _VisitorsPageState extends State<VisitorsPage> {
       emptyText: _isHr ? 'No visits match these filters.' : 'You have no visitors yet. Use “+ Pre-register Visitor” before someone comes to meet you.',
       header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         header,
-        if (_isHr)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Column(children: [
-              Row(children: [
-                Expanded(child: DateField(label: 'From', value: _from, onChanged: (d) => setState(() => _from = d))),
-                const SizedBox(width: 8),
-                Expanded(child: DateField(label: 'To', value: _to, onChanged: (d) => setState(() => _to = d))),
-              ]),
-              const SizedBox(height: 8),
-              AppSelect<int>(label: 'Any host', value: _host, valueLabel: _hostName, loadOptions: directoryOptions,
-                  onChanged: (o) => setState(() { _host = o?.value; _hostName = o?.label; })),
-            ]),
+        padded(Align(
+          alignment: Alignment.centerLeft,
+          child: HrFilterButton(
+            active: [_from, _to, _host].where((x) => x != null).length + (_status.isEmpty ? 0 : 1),
+            apply: setState,
+            onClear: () {
+              _status = '';
+              _from = null;
+              _to = null;
+              _host = null;
+              _hostName = null;
+            },
+            fields: (set) => [
+              AppSelect<String>(label: 'Status', hint: 'All statuses', value: _status.isEmpty ? null : _status,
+                  options: optionsOf(visitorStatusLabels), onChanged: (o) => set(() => _status = o?.value ?? '')),
+              if (_isHr) ...[
+                DateField(label: 'From', value: _from, onChanged: (d) => set(() => _from = d)),
+                DateField(label: 'To', value: _to, onChanged: (d) => set(() => _to = d)),
+                AppSelect<int>(label: 'Host', hint: 'Any host', value: _host, valueLabel: _hostName, loadOptions: directoryOptions,
+                    onChanged: (o) => set(() { _host = o?.value; _hostName = o?.label; })),
+              ],
+            ],
           ),
-        ChipRow([
-          CountChip('All statuses', null, selected: _status.isEmpty, onTap: () => setState(() => _status = '')),
-          for (final e in visitorStatusLabels.entries)
-            CountChip(e.value, null, selected: _status == e.key, onTap: () => setState(() => _status = _status == e.key ? '' : e.key)),
-        ]),
+        )),
       ]),
-      itemBuilder: (ctx, v, reload) => _card(v),
+      columns: [
+        WebColumn<Json>('Visit', cell: (v) => v['visit_no'], link: true, width: 120),
+        WebColumn<Json>('Visitor', minWidth: 190, flex: 2, cell: (v) {
+          final sub = joinNonEmpty([v['visitor_company'], v['visitor_phone']]);
+          return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            Text('${v['visitor_name']}${toNum(v['number_of_persons']) > 1 ? ' +${toNum(v['number_of_persons']).toInt() - 1}' : ''}',
+                maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Brand.heading)),
+            if (sub.isNotEmpty) Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Brand.muted)),
+          ]);
+        }),
+        WebColumn<Json>('Host', minWidth: 150, cell: (v) => joinNonEmpty([v['host_name'], v['host_department']])),
+        WebColumn<Json>('Purpose', minWidth: 140, cell: (v) => v['purpose']),
+        WebColumn<Json>('Expected / In', width: 150, cell: (v) => str(v['check_in_at']).isNotEmpty
+            ? fmtDateTime(v['check_in_at'])
+            : (str(v['expected_at']).isEmpty ? null : fmtDateTime(v['expected_at']))),
+        WebColumn<Json>('Out', width: 90, cell: (v) => str(v['check_out_at']).isEmpty ? null : _time(v['check_out_at'])),
+        WebColumn<Json>('Badge / Vehicle', minWidth: 130, cell: (v) => joinNonEmpty([v['badge_no'], v['vehicle_no']], ' / ')),
+        WebColumn<Json>('Plant', minWidth: 120, cell: (v) => v['branch_name']),
+        WebColumn<Json>('Status', width: 110, cell: (v) => statusPill(v['status'], visitorStatusLabels, visitorStatusHex)),
+      ],
+      onRowTap: (v, reload) => _menu(v),
     );
   }
 }

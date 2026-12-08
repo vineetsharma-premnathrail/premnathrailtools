@@ -52,6 +52,26 @@ def test_rnd_shares_file_with_bd_and_takes_it_back(client, db, tor_env):
     assert rnd_file.shared_with_bd_at is None
 
 
+def test_share_with_bd_needs_the_explicit_tick(client, db, tor_env):
+    """2026-12-08: Share with BD is an explicit-only permission — an R&D engineer without the
+    tick can't share (button hidden, server refuses); the head always can."""
+    from app.core.permission_registry import can_feature
+    bd = make_user(db, "share3.bd@premnathrail.com", apps=("crm",))
+    head = make_user(db, "share3.head@premnathrail.com")
+    engineer = make_user(db, "share3.eng@premnathrail.com")
+    make_rnd_heads(db, head)
+    inq = make_inquiry(db, bd, uid="INQ-20261208-0001")
+    assert send_tor(client, inq.id, bd).status_code == 200
+    rnd_file = _doc(db, inq, folder_type="rnd", related_sub_module="rnd_requirement", doc_category="rnd_document", file_name="calc3.pdf")
+
+    assert not can_feature(engineer, "rnd", "requirements", "share_bd", "submit")
+    r = client.post(f"{WORK}/documents/{rnd_file.id}/share-with-bd", headers=auth(engineer))
+    assert r.status_code == 403
+    db.refresh(rnd_file)
+    assert rnd_file.shared_with_bd_at is None
+    assert client.post(f"{WORK}/documents/{rnd_file.id}/share-with-bd", headers=auth(head)).status_code == 200
+
+
 def test_bd_shares_file_with_rnd_any_time_after_send(client, db, tor_env):
     bd = make_user(db, "share2.bd@premnathrail.com", apps=("crm",))
     head = make_user(db, "share2.head@premnathrail.com")

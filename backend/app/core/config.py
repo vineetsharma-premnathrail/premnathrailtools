@@ -170,6 +170,10 @@ class Settings(BaseSettings):
     GSTINAPI_KEY: str = ""
     GSTINAPI_BASE_URL: str = "https://www.gstinapi.in"
 
+    # Local AI assistant service (guide/how-to answers only). Empty URL = assistant off.
+    AI_SERVICE_URL: str = ""
+    AI_SERVICE_TOKEN: str = ""
+
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     @model_validator(mode="after")

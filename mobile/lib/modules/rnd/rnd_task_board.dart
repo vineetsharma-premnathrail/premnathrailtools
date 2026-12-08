@@ -365,9 +365,9 @@ class _TasksBoardState extends State<TasksBoard> {
         children: [
           if (widget.createDisabledHint != null) RndNote(widget.createDisabledHint!, color: const Color(0xFFD97706)),
           if (_error != null)
-            Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 12), child: ErrorBanner(ApiClient.describe(_error!))),
+            Padding(padding: const EdgeInsets.only(bottom: 12), child: ErrorBanner(ApiClient.describe(_error!))),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            padding: const EdgeInsets.only(bottom: 8),
             child: Row(
               children: [
                 const Icon(Icons.checklist_rounded, color: Color(0xFF2563EB), size: 20),
@@ -379,12 +379,7 @@ class _TasksBoardState extends State<TasksBoard> {
                   ),
                 ),
                 if (widget.canCreate)
-                  FilledButton.icon(
-                    style: FilledButton.styleFrom(minimumSize: const Size(0, Control.heightSm)),
-                    onPressed: _canCreate ? _create : null,
-                    icon: const Icon(Icons.add_rounded, size: 18),
-                    label: const Text('Add Task'),
-                  ),
+                  WebButton('+ Add Task', kind: WebButtonKind.primary, onPressed: _canCreate ? _create : null),
               ],
             ),
           ),
@@ -392,7 +387,7 @@ class _TasksBoardState extends State<TasksBoard> {
             EmptyView(_canCreate ? widget.labels.emptyManager : widget.labels.emptyOther, icon: Icons.checklist_rounded)
           else ...[
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+              padding: const EdgeInsets.only(bottom: 4),
               child: SearchField(hint: 'Search task, person, status or date…', onChanged: (v) => setState(() => _query = v)),
             ),
             ChipBar(
@@ -460,7 +455,7 @@ class TaskRowCard extends StatelessWidget {
       if (boolOf(t['pending_approval'])) 'Approval waiting',
     ];
     return Padding(
-      padding: EdgeInsets.fromLTRB(16 + depth * 20.0, 0, 16, 10),
+      padding: EdgeInsets.fromLTRB(depth * 20.0, 0, 0, 10),
       child: Card(
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -565,24 +560,26 @@ class ExistingFilePicker extends StatelessWidget {
                 Padding(padding: const EdgeInsets.fromLTRB(12, 8, 12, 2), child: Caps(title)),
                 for (final d in docs)
                   if (intOf(d['id']) != null)
-                    CheckboxListTile(
-                      dense: true,
-                      controlAffinity: ListTileControlAffinity.leading,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-                      value: picked.contains(intOf(d['id'])),
-                      onChanged: (v) {
-                        final id = intOf(d['id'])!;
-                        onChanged(v == true ? [...picked, id] : (picked.where((x) => x != id).toList()));
-                      },
-                      title: Text(
-                        str(d, 'name') ?? 'Document',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 13),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          CheckField(
+                            label: str(d, 'name') ?? 'Document',
+                            value: picked.contains(intOf(d['id'])),
+                            onChanged: (v) {
+                              final id = intOf(d['id'])!;
+                              onChanged(v ? [...picked, id] : (picked.where((x) => x != id).toList()));
+                            },
+                          ),
+                          if (d['uploaded_by'] != null)
+                            Padding(
+                              padding: const EdgeInsets.only(left: 32, bottom: 4),
+                              child: Text(txt(d['uploaded_by']), style: const TextStyle(fontSize: 11.5, color: Brand.muted)),
+                            ),
+                        ],
                       ),
-                      subtitle: d['uploaded_by'] != null
-                          ? Text(txt(d['uploaded_by']), style: const TextStyle(fontSize: 11.5))
-                          : null,
                     ),
               ],
             ],

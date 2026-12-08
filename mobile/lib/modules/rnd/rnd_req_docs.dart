@@ -147,7 +147,9 @@ class _RequirementDocumentsTabState extends State<RequirementDocumentsTab> {
     final ok = await runAction(
       context,
       () => shared ? Api.delete(path) : Api.post(path),
-      success: shared ? 'Stopped sharing with the BD team.' : 'Shared with the BD team - it shows in CRM under Internal Documents.',
+      success: shared
+          ? 'Stopped sharing with the BD team.'
+          : 'Shared with the BD team - it shows in CRM under Internal Documents.',
     );
     if (mounted) setState(() => _sharing.remove(d['id']));
     if (ok) await _load();
@@ -159,15 +161,12 @@ class _RequirementDocumentsTabState extends State<RequirementDocumentsTab> {
     if (shared && !boolOf(d['can_unshare_bd'])) return const Pill('Shared with BD', Color(0xFF15803D));
     return Align(
       alignment: Alignment.centerLeft,
-      child: OutlinedButton.icon(
-        style: OutlinedButton.styleFrom(
-          minimumSize: const Size(0, Control.heightSm),
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          foregroundColor: shared ? const Color(0xFF15803D) : null,
-        ),
+      child: WebButton(
+        shared ? 'Shared with BD - $tapWord to stop' : 'Share with BD',
+        small: true,
+        busy: busy,
+        icon: shared ? Icons.check_rounded : Icons.send_outlined,
         onPressed: busy ? null : () => _toggleShare(d),
-        icon: Icon(shared ? Icons.check_rounded : Icons.send_outlined, size: 16),
-        label: Text(busy ? (shared ? 'Updating…' : 'Sharing…') : (shared ? 'Shared with BD - tap to stop' : 'Share with BD')),
       ),
     );
   }
@@ -197,21 +196,25 @@ class _RequirementDocumentsTabState extends State<RequirementDocumentsTab> {
         children: [
           const RndNote(
             'Everything on this requirement in one place — files from the business team, task files and the documents R&D '
-            'uploaded. Each uploaded file has one category. R&D files stay in R&D until you tap Share with BD - you can share '
+            'uploaded. Each uploaded file has one category. R&D files stay in R&D until you choose Share with BD - you can share '
             'at any time, before or after the response.',
             color: Brand.muted,
           ),
           if (widget.canUpload)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-              child: FilledButton.icon(
-                onPressed: _upload,
-                icon: const Icon(Icons.upload_file_rounded),
-                label: const Text('Upload documents'),
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: WebButton(
+                  'Upload documents',
+                  kind: WebButtonKind.primary,
+                  icon: Icons.upload_file_rounded,
+                  onPressed: _upload,
+                ),
               ),
             ),
           if (_error != null)
-            Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 12), child: ErrorBanner(ApiClient.describe(_error!))),
+            Padding(padding: const EdgeInsets.only(bottom: 12), child: ErrorBanner(ApiClient.describe(_error!))),
           SearchWithFilter(
             hint: 'Search file name, uploaded by, task…',
             onChanged: (v) => setState(() => _search = v),
@@ -249,52 +252,66 @@ class _RequirementDocumentsTabState extends State<RequirementDocumentsTab> {
             ),
           for (final d in shown)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Card(
-                child: ListTile(
-                  onTap: widget.canDownload ? () => openWorkDocument(context, d) : null,
-                  title: Text(
-                    str(d, 'name') ?? '',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w600,
-                      color: widget.canDownload ? const Color(0xFF2563EB) : Brand.body,
+              padding: const EdgeInsets.only(bottom: 8),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: widget.canDownload ? () => openWorkDocument(context, d) : null,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Brand.border),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                str(d, 'name') ?? '',
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: widget.canDownload ? const Color(0xFF2563EB) : Brand.body,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 4,
+                                children: [
+                                  Pill(_groupLabels[d['group']] ?? 'R&D', hexColor(_groupHex[d['group'] ?? 'rnd'] ?? '#78716c')),
+                                  if (d['category'] != null || d['category_label'] != null)
+                                    Pill(str(d, 'category_label') ?? categoryLabel(d['category']), const Color(0xFF475569)),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                [
+                                  str(d, 'context'),
+                                  d['file_size'] != null ? fmtSize(d['file_size']) : null,
+                                  str(d, 'uploaded_by'),
+                                  fmtDateTime(d['uploaded_at']),
+                                ].whereType<String>().join(' · '),
+                                style: const TextStyle(fontSize: 11.5, color: Brand.muted),
+                              ),
+                              if (d['group'] != 'crm' && widget.canDownload) ...[const SizedBox(height: 8), _shareButton(d)],
+                            ],
+                          ),
+                        ),
+                        if (boolOf(d['can_change_category']))
+                          IconButton(
+                            tooltip: 'Change category',
+                            onPressed: () => _changeCategory(d),
+                            icon: const Icon(Icons.label_outline),
+                          ),
+                      ],
                     ),
                   ),
-                  subtitle: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const SizedBox(height: 4),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        children: [
-                          Pill(_groupLabels[d['group']] ?? 'R&D', hexColor(_groupHex[d['group'] ?? 'rnd'] ?? '#78716c')),
-                          if (d['category'] != null || d['category_label'] != null)
-                            Pill(str(d, 'category_label') ?? categoryLabel(d['category']), const Color(0xFF475569)),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        [
-                          str(d, 'context'),
-                          d['file_size'] != null ? fmtSize(d['file_size']) : null,
-                          '${d['uploaded_by'] ?? '—'} · ${fmtDateTime(d['uploaded_at'])}',
-                        ].whereType<String>().join(' · '),
-                        style: const TextStyle(fontSize: 11.5),
-                      ),
-                      if (d['group'] != 'crm' && widget.canDownload) ...[
-                        const SizedBox(height: 8),
-                        _shareButton(d),
-                      ],
-                    ],
-                  ),
-                  trailing: boolOf(d['can_change_category'])
-                      ? IconButton(
-                          tooltip: 'Change category',
-                          onPressed: () => _changeCategory(d),
-                          icon: const Icon(Icons.label_outline),
-                        )
-                      : null,
                 ),
               ),
             ),

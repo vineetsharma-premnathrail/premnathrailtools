@@ -248,7 +248,7 @@ class _LifecycleDetailScreenState extends State<LifecycleDetailScreen> {
       title: str(e['event_no']),
       body: RefreshIndicator(
         onRefresh: _load,
-        child: ListView(padding: const EdgeInsets.only(top: 12, bottom: 40), children: [
+        child: ListView(padding: const EdgeInsets.only(bottom: 40), children: [
           DetailSection(str(e['subject_name']).isEmpty ? '—' : str(e['subject_name']),
               action: Wrap(spacing: 4, children: [statusPill(t, lcTypeLabels, lcTypeHex), statusPill(e['status'], lcStatusLabels, lcStatusHex)]),
               children: [

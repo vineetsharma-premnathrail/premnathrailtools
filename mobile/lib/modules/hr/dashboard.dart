@@ -36,6 +36,25 @@ class HrDashboardPage extends StatefulWidget {
 class _HrDashboardPageState extends State<HrDashboardPage> {
   bool _more = false;
 
+  // Portal rowLink: 13 px title, muted second line, hover tint; replaces ListTile.
+  Widget _rowLink(String title, String sub, VoidCallback onTap, {Widget? trailing}) => InkWell(
+        borderRadius: BorderRadius.circular(8),
+        hoverColor: const Color(0x0FFF7A45),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 4),
+          child: Row(children: [
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(title, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Brand.heading)),
+                if (sub.isNotEmpty) Text(sub, style: const TextStyle(fontSize: 12, color: Brand.muted)),
+              ]),
+            ),
+            ?trailing,
+          ]),
+        ),
+      );
+
   Widget _bars(List<Json> rows, {Map<String, String>? labels, int max = 8}) {
     if (rows.isEmpty) return const HintText('No data yet.');
     final top = rows.map((r) => toNum(r['count'])).fold<num>(1, (a, b) => b > a ? b : a);
@@ -78,10 +97,19 @@ class _HrDashboardPageState extends State<HrDashboardPage> {
           final amber = hexColor('#B45309');
           return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
             PageHeader('HR Dashboard',
-                subtitle: 'As of ${fmtDate(d['today'])} (IST). Headcount, joiners and leavers, leave and attendance today, pending approvals.',
-                actions: [IconButton(tooltip: 'Refresh', icon: const Icon(Icons.refresh_rounded), onPressed: reload)]),
+                eyebrow: 'HR & Administration',
+                subtitle: 'As of ${fmtDate(d['today'])} (IST). Headcount, joiners and leavers, leave and attendance today, pending approvals.'
+                    ' Last updated ${TimeOfDay.now().format(context)}.',
+                actions: [
+                  if (toNum(att['not_marked']) > 0) headerButton('Mark attendance', () => widget.goTo('Attendance')),
+                  headerButton('Refresh', reload, primary: false),
+                ]),
             if (toNum(d['missing_profiles']) > 0)
-              padded(WarnBanner('${numTxt(d['missing_profiles'])} of ${numTxt(head['total'])} employees have no HR profile yet, so their department, plant, shift and probation are not tracked. Create them under Employees.')),
+              padded(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                WarnBanner('${numTxt(d['missing_profiles'])} of ${numTxt(head['total'])} employees have no HR profile yet, so their department, plant, shift and probation are not tracked.'),
+                const SizedBox(height: 8),
+                headerButton('Create profiles', () => widget.goTo('Employees'), primary: false),
+              ])),
             TileGrid([
               StatTile(label: 'Pending approvals', value: '$pending', sub: awaitingHr > 0 ? '$awaitingHr have no manager — HR decides' : null,
                   color: pending > 0 ? amber : null, onTap: () => widget.goTo('Approvals')),
@@ -95,7 +123,7 @@ class _HrDashboardPageState extends State<HrDashboardPage> {
             ]),
             Align(
               alignment: Alignment.centerLeft,
-              child: Padding(padding: const EdgeInsets.only(left: 8), child: LinkAction(_more ? '▾ Hide more numbers' : '▸ More numbers', () => setState(() => _more = !_more))),
+              child: Padding(padding: EdgeInsets.zero, child: LinkAction(_more ? '▾ Hide more numbers' : '▸ More numbers', () => setState(() => _more = !_more))),
             ),
             if (_more)
               TileGrid([
@@ -113,13 +141,9 @@ class _HrDashboardPageState extends State<HrDashboardPage> {
             DetailSection('On leave today', children: [
               if (onLeave.isEmpty) const HintText('Nobody is on approved leave today.'),
               for (final l in onLeave)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
-                  title: Text('${personLabel(l['name'], l['employee_code'])}${l['half_day'] == true ? ' (half day)' : ''}'),
-                  subtitle: Text('${l['leave_type']} · ${fmtDate(l['from_date'])} – ${fmtDate(l['to_date'])}'),
-                  onTap: () => openScreen(context, EmployeeDetailScreen(userId: asInt(l['user_id']))),
-                ),
+                _rowLink('${personLabel(l['name'], l['employee_code'])}${l['half_day'] == true ? ' (half day)' : ''}',
+                    '${l['leave_type']} · ${fmtDate(l['from_date'])} – ${fmtDate(l['to_date'])}',
+                    () => openScreen(context, EmployeeDetailScreen(userId: asInt(l['user_id'])))),
             ]),
             DetailSection('Attendance — ${fmtDate(att['date'])}', children: [
               if (att['holidays_today'] is List && (att['holidays_today'] as List).isNotEmpty)
@@ -129,14 +153,10 @@ class _HrDashboardPageState extends State<HrDashboardPage> {
             DetailSection('Open lifecycle events', children: [
               if (rowsOf(lc['events']).isEmpty) const HintText('No open joining, transfer, promotion, confirmation or exit events.'),
               for (final e in rowsOf(lc['events']))
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
-                  title: Text('${e['event_no']} · ${str(e['name']).isEmpty ? '—' : e['name']}'),
-                  subtitle: Text('Due ${fmtDate(e['due_date'])}${toNum(e['items_total']) > 0 ? ' · checklist ${numTxt(e['items_done'])}/${numTxt(e['items_total'])}' : ''}'),
-                  trailing: statusPill(e['event_type'], lcTypeLabels, lcTypeHex),
-                  onTap: () => openScreen(context, LifecycleDetailScreen(eventId: asInt(e['id']) ?? 0)),
-                ),
+                _rowLink('${e['event_no']}${str(e['name']).isEmpty ? '' : ' · ${e['name']}'}',
+                    'Due ${fmtDate(e['due_date'])}${toNum(e['items_total']) > 0 ? ' · checklist ${numTxt(e['items_done'])}/${numTxt(e['items_total'])}' : ''}',
+                    () => openScreen(context, LifecycleDetailScreen(eventId: asInt(e['id']) ?? 0)),
+                    trailing: statusPill(e['event_type'], lcTypeLabels, lcTypeHex)),
             ]),
             DetailSection('Joiners and exits this month', children: [
               if (rowsOf(d['joiners_this_month']).isEmpty && rowsOf(d['exits_this_month']).isEmpty) const HintText('No joiners or exits dated this month.'),

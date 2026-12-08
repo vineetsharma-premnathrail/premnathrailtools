@@ -234,21 +234,17 @@ class _OrgAccessReviewsTabState extends State<OrgAccessReviewsTab> {
       child: ListView(
         padding: const EdgeInsets.only(bottom: 32),
         children: [
-          const PageHeader('Access Reviews',
+          const PageHeader('Access Reviews', eyebrow: 'Organization',
               subtitle:
                   'Periodic recertification: each manager confirms the access their team still needs. A revoke removes the role at once.'),
           if (_error.isNotEmpty) Padding(padding: const EdgeInsets.only(bottom: 12), child: ErrorBanner(_error)),
           _card('Waiting for my decision (${pending.length})', [
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(children: [
-                CountChip('All', mine.length,
-                    selected: _mineFilter == 'all', onTap: () => setState(() => _mineFilter = 'all')),
-                CountChip('Pending', pending.length,
-                    selected: _mineFilter == 'pending',
-                    onTap: () => setState(() => _mineFilter = _mineFilter == 'pending' ? 'all' : 'pending')),
-              ]),
-            ),
+            ChipWrap(children: [
+              StatChip('All', mine.length, active: _mineFilter == 'all', onTap: () => setState(() => _mineFilter = 'all')),
+              StatChip('Pending', pending.length,
+                  active: _mineFilter == 'pending',
+                  onTap: () => setState(() => _mineFilter = _mineFilter == 'pending' ? 'all' : 'pending')),
+            ]),
             const SizedBox(height: 8),
             if (_mine == null)
               const LoadingView()

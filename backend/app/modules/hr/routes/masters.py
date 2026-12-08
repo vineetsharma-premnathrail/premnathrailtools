@@ -90,7 +90,17 @@ async def get_lookups(
         work_sites=[HrLookupOption(id=w.id, name=w.name, branch_id=w.branch_id, is_active=w.is_active)
                     for w in db.query(HrWorkSite).order_by(HrWorkSite.name).all()],
         people=_people(db, include_inactive),
+        biometric_devices=_machines(db),
     )
+
+
+def _machines(db: Session) -> list[HrLookupOption]:
+    """Machines HR approved (HR › Masters › Biometric Machines), oldest first: each gets an
+    Attendance ID box on the employee form. A machine waiting for approval is not offered."""
+    from app.modules.hr.models.biometric import HrBiometricDevice as D
+
+    rows = db.query(D).filter(D.approved_at.isnot(None)).order_by(D.first_seen_at.asc().nullslast(), D.id.asc()).all()
+    return [HrLookupOption(id=d.id, name=d.name or d.serial_no, code=d.serial_no, is_active=d.is_active) for d in rows]
 
 
 def _people(db: Session, include_inactive: bool) -> list[HrLookupPerson]:

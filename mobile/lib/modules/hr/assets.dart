@@ -181,6 +181,7 @@ class _HrAssetsPageState extends State<HrAssetsPage> {
       emptyText: filtered || _status.isNotEmpty ? 'No assets match these filters.' : 'No assets registered yet. Use “+ Add Asset” to register the first one.',
       header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         PageHeader('Assets',
+            eyebrow: 'HR & Administration',
             subtitle: 'Company asset register — laptops, phones, SIMs, ID and access cards, vehicles. Issue to employees and record returns.',
             actions: [
               if (Perm.can('hr', 'assets', 'create'))
@@ -200,38 +201,44 @@ class _HrAssetsPageState extends State<HrAssetsPage> {
           StatTile(label: 'Under repair', value: '${count('under_repair')}', color: hexColor(assetStatusHex['under_repair']!), selected: _status == 'under_repair', onTap: () => _toggle('under_repair')),
           StatTile(label: 'Lost / retired', value: '${count('lost') + count('retired')}', color: hexColor(assetStatusHex['lost']!), selected: _status == 'lost_retired', onTap: () => _toggle('lost_retired')),
         ]),
-        Padding(
-          padding: const EdgeInsets.only(bottom: 8),
-          child: Column(children: [
-            AppSelect<String>(label: 'All categories', value: _category, options: optionsOf(assetCategoryLabels),
-                onChanged: (o) { setState(() => _category = o?.value); _reload(); }),
-            const SizedBox(height: 8),
-            AppSelect<int>(label: 'All plants', value: _branch, options: _branches, onChanged: (o) { setState(() => _branch = o?.value); _reload(); }),
-            const SizedBox(height: 8),
-            AppSelect<int>(label: 'Any holder', value: _holder, valueLabel: _holderName, loadOptions: directoryOptions,
-                onChanged: (o) { setState(() { _holder = o?.value; _holderName = o?.label; }); _reload(); }),
-          ]),
-        ),
+        padded(Align(
+          alignment: Alignment.centerLeft,
+          child: HrFilterButton(
+            active: [_category, _branch, _holder].where((v) => v != null).length,
+            apply: setState,
+            onClear: () {
+              _category = null;
+              _branch = null;
+              _holder = null;
+              _holderName = null;
+              _reload();
+            },
+            fields: (set) => [
+              AppSelect<String>(label: 'Category', hint: 'All categories', value: _category, options: optionsOf(assetCategoryLabels),
+                  onChanged: (o) { set(() => _category = o?.value); _reload(); }),
+              AppSelect<int>(label: 'Plant', hint: 'All plants', value: _branch, options: _branches, onChanged: (o) { set(() => _branch = o?.value); _reload(); }),
+              AppSelect<int>(label: 'Holder', hint: 'Any holder', value: _holder, valueLabel: _holderName, loadOptions: directoryOptions,
+                  onChanged: (o) { set(() { _holder = o?.value; _holderName = o?.label; }); _reload(); }),
+            ],
+          ),
+        )),
       ]),
-      itemBuilder: (ctx, a, reload) => RecordCard(
-        code: str(a['asset_code']),
-        title: str(a['name']),
-        subtitle: joinNonEmpty([a['make'], a['model']], ' '),
-        trailing: statusPill(a['status'], assetStatusLabels, assetStatusHex),
-        meta: [
-          ('Category', labelOf(assetCategoryLabels, a['category'])),
-          ('Serial', str(a['serial_number']).isEmpty ? '—' : str(a['serial_number'])),
-          ('Plant', str(a['branch_name']).isEmpty ? '—' : str(a['branch_name'])),
-          ('Held by', str(a['current_holder_name']).isEmpty
-              ? '—'
-              : '${a['current_holder_name']} since ${fmtDate(a['issued_on'])}${str(a['expected_return_on']).isNotEmpty && str(a['expected_return_on']).compareTo(todayIso()) < 0 ? ' · return overdue' : ''}'),
-          ('Condition', str(a['condition']).isEmpty ? '—' : labelOf(assetConditionLabels, a['condition'])),
-        ],
-        onTap: () async {
-          await Navigator.of(context).push(MaterialPageRoute(builder: (_) => AssetDetailScreen(assetId: asInt(a['id']) ?? 0)));
-          reload();
-        },
-      ),
+      columns: [
+        WebColumn<Json>('Code', cell: (a) => a['asset_code'], link: true, width: 120),
+        WebColumn<Json>('Asset', minWidth: 180, cell: (a) => joinNonEmpty([a['name'], joinNonEmpty([a['make'], a['model']], ' ')])),
+        WebColumn<Json>('Category', cell: (a) => labelOf(assetCategoryLabels, a['category'])),
+        WebColumn<Json>('Serial', cell: (a) => a['serial_number']),
+        WebColumn<Json>('Plant', cell: (a) => a['branch_name']),
+        WebColumn<Json>('Status', width: 120, cell: (a) => statusPill(a['status'], assetStatusLabels, assetStatusHex)),
+        WebColumn<Json>('Held by', minWidth: 160, cell: (a) => str(a['current_holder_name']).isEmpty
+            ? null
+            : '${a['current_holder_name']} since ${fmtDate(a['issued_on'])}${str(a['expected_return_on']).isNotEmpty && str(a['expected_return_on']).compareTo(todayIso()) < 0 ? ' · return overdue' : ''}'),
+        WebColumn<Json>('Condition', width: 110, cell: (a) => str(a['condition']).isEmpty ? null : labelOf(assetConditionLabels, a['condition'])),
+      ],
+      onRowTap: (a, reload) async {
+        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => AssetDetailScreen(assetId: asInt(a['id']) ?? 0)));
+        reload();
+      },
     );
   }
 }
@@ -374,7 +381,7 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
       title: 'Asset ${a['asset_code']}',
       body: RefreshIndicator(
         onRefresh: _load,
-        child: ListView(padding: const EdgeInsets.only(top: 12, bottom: 40), children: [
+        child: ListView(padding: const EdgeInsets.only(bottom: 40), children: [
           if (_notice != null) padded(NoticeBanner(_notice!)),
           DetailSection(str(a['name']), action: statusPill(st, assetStatusLabels, assetStatusHex), children: [
             Text(st == 'issued'

@@ -422,11 +422,11 @@ class _DesignLibraryTabState extends State<DesignLibraryTab> {
         code: '${s['body']} · ${s['code']}${str(s['version']).isEmpty ? '' : ' : ${s['version']}'}',
         title: str(s['title']),
         status: s['is_current'] == true ? 'Current' : 'Not current',
-        meta: [
+        meta: cardMeta([
           ('Cited by', '${s['drawing_count'] ?? 0} drawing(s)'),
           ('File', str(s['file_name']).isEmpty ? '—' : '${s['file_name']} · ${formatBytes(s['file_size'])}'),
           if (str(s['remarks']).isNotEmpty) ('Remarks', str(s['remarks'])),
-        ],
+        ]),
         trailing: _menu([
           if (str(s['file_name']).isNotEmpty)
             ('Open file', () => openApiFile(context, '/design/library/standards/${s['id']}/file', str(s['file_name']), query: {'download': true}), false),
@@ -464,13 +464,13 @@ class _DesignLibraryTabState extends State<DesignLibraryTab> {
             ),
         ]),
       ]),
-      meta: [
+      meta: cardMeta([
         ('Discipline', labelOf(disciplineLabels, p['discipline'])),
         ('Drawing', str(p['doc_number']).isEmpty ? '—' : '${p['doc_number']} ${str(p['released_revision_label'])}'),
         ('Standard', txt(p['standard_label'])),
         ('Approved makes', strList(p['approved_makes']).isEmpty ? '—' : strList(p['approved_makes']).join(', ')),
         if (str(p['notes']).isNotEmpty) ('Notes', str(p['notes'])),
-      ],
+      ]),
     );
   }
 
@@ -494,11 +494,11 @@ class _DesignLibraryTabState extends State<DesignLibraryTab> {
             ),
         ]),
       ]),
-      meta: [
+      meta: cardMeta([
         ('Part no.', txt(m['part_number'])),
         ('Approved by', '${txt(m['approved_by_name'])} · ${fmtDate(m['updated_at'])}'),
         if (str(m['remarks']).isNotEmpty) ('Remarks', str(m['remarks'])),
-      ],
+      ]),
     );
   }
 
@@ -506,10 +506,10 @@ class _DesignLibraryTabState extends State<DesignLibraryTab> {
         code: labelOf(templateKindLabels, t['kind']),
         title: str(t['name']),
         subtitle: nullIfEmpty(str(t['description'])),
-        meta: [
+        meta: cardMeta([
           ('File', '${t['file_name']} · ${formatBytes(t['file_size'])}'),
           ('Uploaded by', '${txt(t['created_by_name'])} · ${fmtDate(t['created_at'])}'),
-        ],
+        ]),
         onTap: () => openApiFile(context, '/design/library/templates/${t['id']}/file', str(t['file_name'])),
         trailing: _menu([
           ('Open', () => openApiFile(context, '/design/library/templates/${t['id']}/file', str(t['file_name'])), false),

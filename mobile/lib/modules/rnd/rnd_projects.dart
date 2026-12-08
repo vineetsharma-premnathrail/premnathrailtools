@@ -52,49 +52,29 @@ class _ProjectsListState extends State<ProjectsList> {
 
   int get _activeFilters => [_stage, _status, _priority, _origin].whereType<String>().length;
 
-  Future<void> _filters() async {
-    var stage = _stage, status = _status, priority = _priority, origin = _origin;
-    final ok = await showFormSheet(
-      context,
-      title: 'Filters',
-      saveLabel: 'Apply',
-      builder: (ctx, setS) => [
-        const Hint('Narrow the R&D project list, then press Apply.'),
-        AppSelect<String>(
-          label: 'Stage',
-          value: stage,
-          options: [for (final e in stageLabels.entries) Option(e.key, e.value)],
-          onChanged: (o) => setS(() => stage = o?.value),
-        ),
-        AppSelect<String>(
-          label: 'Status',
-          value: status,
-          options: [for (final e in projectStatusLabels.entries) Option(e.key, e.value)],
-          onChanged: (o) => setS(() => status = o?.value),
-        ),
-        AppSelect<String>(
-          label: 'Priority',
-          value: priority,
-          options: priorityOptions,
-          onChanged: (o) => setS(() => priority = o?.value),
-        ),
-        AppSelect<String>(
-          label: 'Origin',
-          value: origin,
-          options: [for (final e in originLabels.entries) Option(e.key, e.value)],
-          onChanged: (o) => setS(() => origin = o?.value),
-        ),
-      ],
-      onSave: () async {},
-    );
-    if (!ok) return;
-    setState(() {
-      _stage = stage;
-      _status = status;
-      _priority = priority;
-      _origin = origin;
-    });
+  void _set(VoidCallback f) {
+    setState(f);
     _list.currentState?.reload();
+  }
+
+  /// The funnel's fields (portal: one Filter button); each change applies at once.
+  List<Widget> _filterFields(StateSetter setS) {
+    AppSelect<String> pick(String label, String? value, List<Option<String>> options, void Function(String?) set) =>
+        AppSelect<String>(
+          label: label,
+          value: value,
+          options: options,
+          onChanged: (o) {
+            _set(() => set(o?.value));
+            setS(() {});
+          },
+        );
+    return [
+      pick('Stage', _stage, [for (final e in stageLabels.entries) Option(e.key, e.value)], (v) => _stage = v),
+      pick('Status', _status, [for (final e in projectStatusLabels.entries) Option(e.key, e.value)], (v) => _status = v),
+      pick('Priority', _priority, priorityOptions, (v) => _priority = v),
+      pick('Origin', _origin, [for (final e in originLabels.entries) Option(e.key, e.value)], (v) => _origin = v),
+    ];
   }
 
   Future<void> _create() async {
@@ -108,63 +88,79 @@ class _ProjectsListState extends State<ProjectsList> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      floatingActionButton: RndPerm.can('projects', 'create') ? CreateFab(label: 'New R&D Project', onPressed: _create) : null,
-      body: ApiListView(
-        key: _list,
-        searchHint: 'Search by project number, title, or objective…',
-        emptyText: 'No R&D projects found.',
-        header: ChipBar(
-          children: [
-            CountChip(
-              _activeFilters > 0 ? 'Filters ($_activeFilters)' : 'Filters',
-              null,
-              selected: _activeFilters > 0,
-              onTap: _filters,
-            ),
-            if (_activeFilters > 0)
-              CountChip(
-                'Clear',
-                null,
-                onTap: () {
-                  setState(() => _stage = _status = _priority = _origin = null);
-                  _list.currentState?.reload();
-                },
-              ),
-          ],
-        ),
-        load: (page, search) async {
-          final rows = jsonList(
-            await Api.get(
-              '/rnd/projects',
-              query: {'stage': _stage, 'status': _status, 'priority': _priority, 'origin': _origin, 'search': search},
-            ),
-          );
-          rows.sort((a, b) => (str(a, 'project_number') ?? '').compareTo(str(b, 'project_number') ?? ''));
-          return ApiPage(rows);
-        },
-        itemBuilder: (ctx, p, reload) {
-          final o = normalizeOrigin(p['origin']);
-          return RecordCard(
-            code: str(p, 'project_number'),
-            title: str(p, 'title') ?? '',
-            trailing: Padding(
-              padding: const EdgeInsets.only(left: 6),
-              child: Pill(
-                projectStatusLabels[p['status']] ?? txt(p['status']),
-                hexColor(projectStatusHex[p['status']] ?? '#78716c'),
-              ),
-            ),
-            meta: [
-              ('Origin', o.isEmpty ? 'Not recorded' : originLabels[o]!),
-              ('Priority', priorityLabel(p['priority'])),
-              ('Lead', txt(p['lead_name'])),
-              ('Target End', p['target_end_date'] == null ? 'Not decided' : fmtDate(p['target_end_date'])),
+    final wide = !webNarrow(context);
+    String origin(Json p) {
+      final o = normalizeOrigin(p['origin']);
+      return o.isEmpty ? 'Not recorded' : originLabels[o]!;
+    }
+
+    Widget status(Json p) => Pill(
+      projectStatusLabels[p['status']] ?? txt(p['status']),
+      hexColor(projectStatusHex[p['status']] ?? '#78716c'),
+    );
+    return ApiListView(
+      key: _list,
+      searchHint: 'Search by project number, title, or objective…',
+      emptyText: _activeFilters > 0 ? 'No R&D projects match these filters.' : 'No R&D projects yet.',
+      header: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          PageHeader(
+            'Prototype / Research',
+            subtitle: 'R&D projects for new prototypes, research and improvements — members, tasks, documents and budget.',
+            actions: [
+              if (RndPerm.can('projects', 'create')) HeaderButton('+ New R&D Project', onPressed: _create),
             ],
-            onTap: () => openThen(ctx, ProjectDetailScreen(projectId: intOf(p['id']) ?? 0), reload),
-          );
-        },
+          ),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: FilterFunnel(
+                active: _activeFilters,
+                onClear: () => _set(() => _stage = _status = _priority = _origin = null),
+                builder: (ctx, setS) => _filterFields(setS),
+              ),
+            ),
+          ),
+        ],
+      ),
+      load: (page, search) async {
+        final rows = jsonList(
+          await Api.get(
+            '/rnd/projects',
+            query: {'stage': _stage, 'status': _status, 'priority': _priority, 'origin': _origin, 'search': search},
+          ),
+        );
+        rows.sort((a, b) => (str(a, 'project_number') ?? '').compareTo(str(b, 'project_number') ?? ''));
+        return ApiPage(rows);
+      },
+      columns: wide
+          ? [
+              WebColumn<Json>('ID', cell: (p) => p['project_number'], width: 130, link: true),
+              WebColumn<Json>('Title', cell: (p) => p['title'], flex: 2, minWidth: 200),
+              WebColumn<Json>('Origin', cell: origin, minWidth: 150),
+              WebColumn<Json>('Priority', cell: (p) => Align(
+                alignment: Alignment.centerLeft,
+                child: Pill(priorityLabel(p['priority']), priorityColor(p['priority'])),
+              ), width: 110),
+              WebColumn<Json>('Status', cell: (p) => Align(alignment: Alignment.centerLeft, child: status(p)), width: 120),
+              WebColumn<Json>('Lead', cell: (p) => p['lead_name'], minWidth: 140),
+              WebColumn<Json>('Target End', cell: (p) => p['target_end_date'] == null ? 'Not decided' : fmtDate(p['target_end_date']), width: 120),
+            ]
+          : null,
+      onRowTap: (p, reload) => openThen(context, ProjectDetailScreen(projectId: intOf(p['id']) ?? 0), reload),
+      itemBuilder: (ctx, p, reload) => RecordCard(
+        code: str(p, 'project_number'),
+        title: str(p, 'title') ?? '',
+        trailing: Padding(padding: const EdgeInsets.only(left: 6), child: status(p)),
+        meta: [
+          ('Origin', origin(p)),
+          ('Priority', priorityLabel(p['priority'])),
+          ('Lead', txt(p['lead_name'])),
+          ('Target End', p['target_end_date'] == null ? 'Not decided' : fmtDate(p['target_end_date'])),
+        ],
+        onTap: () => openThen(ctx, ProjectDetailScreen(projectId: intOf(p['id']) ?? 0), reload),
       ),
     );
   }
@@ -288,19 +284,13 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
     return SubPage(
       title: str(p, 'project_number') ?? 'R&D Project',
       actions: [
-        if (canEdit) IconButton(tooltip: 'Edit', onPressed: _edit, icon: const Icon(Icons.edit_outlined)),
-        if (canDelete)
-          IconButton(
-            tooltip: 'Delete',
-            onPressed: _delete,
-            icon: const Icon(Icons.delete_outline, color: Brand.danger),
-          ),
+        if (canEdit) HeaderButton('Edit', primary: false, onPressed: _edit),
+        if (canDelete) HeaderButton('Delete', danger: true, primary: false, onPressed: _delete),
       ],
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           SubTabs(tabs: tabs, current: tab, onTap: (t) => setState(() => _tab = t)),
-          const Divider(height: 1),
           Expanded(
             child: KeyedSubtree(
               key: ValueKey('$tab-$_key'),
@@ -336,7 +326,10 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
           DetailSection(
             str(p, 'title') ?? '',
             children: [
-              Text(str(p, 'objective') ?? '—', style: const TextStyle(fontSize: 14, color: Brand.body)),
+              Text(
+                str(p, 'objective') ?? 'No objective recorded.',
+                style: TextStyle(fontSize: 14, color: p['objective'] == null ? Brand.muted : Brand.body),
+              ),
               const SizedBox(height: 8),
               Text(
                 '${priorityLabel(p['priority'])} · ${fmtDate(p['start_date'])} → '
@@ -370,7 +363,7 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
                           style: const TextStyle(color: Brand.muted),
                         ),
                       ),
-                      if (canEdit && _isManager) OutlinedButton(onPressed: _edit, child: const Text('Set origin')),
+                      if (canEdit && _isManager) WebButton('Set origin', small: true, onPressed: _edit),
                     ],
                   ),
                 ),
@@ -387,7 +380,7 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
             children: [_OverviewAttachments(projectId: widget.projectId)],
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            padding: const EdgeInsets.only(bottom: 12),
             child: Text('Created ${fmtDate(p['created_at'])}', style: const TextStyle(fontSize: 12, color: Brand.muted)),
           ),
           _BudgetCard(projectId: widget.projectId, canEdit: canEdit),
@@ -408,9 +401,9 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
     ];
     String nameOf(int id) {
       for (final m in [...jsonList(p['leads']), ...jsonList(p['team_members']), ..._users]) {
-        if (intOf(m['id']) == id) return str(m, 'name') ?? 'User #$id';
+        if (intOf(m['id']) == id) return str(m, 'name') ?? 'Name not set';
       }
-      return 'User #$id';
+      return 'Former user';
     }
 
     Json? user(int id) {
@@ -429,11 +422,10 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
         ),
         if (canEdit)
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-            child: OutlinedButton.icon(
-              onPressed: _editMembers,
-              icon: const Icon(Icons.group_outlined),
-              label: const Text('Edit members'),
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: WebButton('Edit members', icon: Icons.group_outlined, onPressed: _editMembers),
             ),
           ),
         if (rows.isEmpty)
@@ -578,7 +570,9 @@ class _BudgetCard extends StatelessWidget {
               for (final l in lines)
                 KeyRow(
                   fmtDate(l['posting_date']),
-                  '${l['entry_number']} · ${l['party_name'] ?? l['description'] ?? '—'} · ${fmtMoney(numOf(l['debit_amount']) - numOf(l['credit_amount']))}',
+                  [str(l, 'entry_number'), str(l, 'party_name') ?? str(l, 'description'), fmtMoney(numOf(l['debit_amount']) - numOf(l['credit_amount']))]
+                      .whereType<String>()
+                      .join(' · '),
                 ),
             ],
           ],
@@ -688,11 +682,10 @@ class _ProjectDocumentsPanelState extends State<ProjectDocumentsPanel> {
       emptyText: 'No documents yet — specs, drawings and test reports uploaded here stay with the R&D record.',
       header: _canUpload
           ? Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-              child: FilledButton.icon(
-                onPressed: _upload,
-                icon: const Icon(Icons.upload_file_rounded),
-                label: const Text('Upload Document'),
+              padding: const EdgeInsets.only(top: 12, bottom: 12),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: WebButton('Upload Document', kind: WebButtonKind.primary, icon: Icons.upload_file_rounded, onPressed: _upload),
               ),
             )
           : const SizedBox(height: 12),
@@ -702,49 +695,31 @@ class _ProjectDocumentsPanelState extends State<ProjectDocumentsPanel> {
         subtitle: '${d['file_name'] ?? ''}${d['file_size'] != null ? ' · ${fmtSize(d['file_size'])}' : ''}',
         trailing: Padding(
           padding: const EdgeInsets.only(left: 6),
-          child: Pill(docTypeLabels[d['doc_type']] ?? txt(d['doc_type']), hexColor(_docTypeHex[d['doc_type']] ?? '#78716c')),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Pill(docTypeLabels[d['doc_type']] ?? txt(d['doc_type']), hexColor(_docTypeHex[d['doc_type']] ?? '#78716c')),
+              if (mayDelete) ...[
+                const SizedBox(height: 6),
+                WebButton('Delete', small: true, kind: WebButtonKind.danger, onPressed: () => _delete(d)),
+              ],
+            ],
+          ),
         ),
         meta: [
-          ('Uploaded by', '${d['uploaded_by_name'] ?? '—'}${d['created_at'] != null ? ' · ${fmtDate(d['created_at'])}' : ''}'),
+          (
+            'Uploaded by',
+            [str(d, 'uploaded_by_name'), if (d['created_at'] != null) fmtDate(d['created_at'])].whereType<String>().join(' · ').ifEmptyNotRecorded,
+          ),
         ],
-        onTap: () => _actions(ctx, d, mayDelete),
+        onTap: () => openProjectDocument(ctx, d),
       ),
     );
   }
+}
 
-  void _actions(BuildContext ctx, Json d, bool mayDelete) {
-    if (!mayDelete) {
-      openProjectDocument(ctx, d);
-      return;
-    }
-    showModalBottomSheet<void>(
-      context: ctx,
-      backgroundColor: Colors.white,
-      builder: (s) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.visibility_outlined),
-              title: const Text('View'),
-              onTap: () {
-                Navigator.pop(s);
-                openProjectDocument(ctx, d);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.delete_outline, color: Brand.danger),
-              title: const Text('Delete', style: TextStyle(color: Brand.danger)),
-              onTap: () {
-                Navigator.pop(s);
-                _delete(d);
-              },
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+extension on String {
+  String get ifEmptyNotRecorded => isEmpty ? 'Not recorded' : this;
 }
 
 /// R&D tasks on a Project Management (All Projects) project
@@ -769,15 +744,14 @@ class PmProjectTasksScreen extends StatelessWidget {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Container(
-                color: Colors.white,
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '${p['project_code'] ?? ''} — ${p['name'] ?? ''}',
-                      style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: Brand.heading),
+                      [str(p, 'project_code'), str(p, 'name')].whereType<String>().join(' — '),
+                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Brand.heading),
                     ),
                     Text(
                       sub.isEmpty ? 'Project Management › All Projects' : sub,

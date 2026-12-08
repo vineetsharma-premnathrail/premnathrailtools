@@ -221,6 +221,12 @@ class _PersonalFields(BaseModel):
         return [m.model_dump(mode="json") for m in v] if v is not None else None
 
 
+class HrAttendanceCodeIn(BaseModel):
+    """Attendance ID: the person's User ID on one biometric machine (blank = remove)."""
+    device_id: int
+    code: str | None = Field(default=None, max_length=20)
+
+
 class HrEmployeeProfileUpdate(_PersonalFields):
     """HR create-or-update payload (PATCH /hr/employees/{user_id}); partial —
     only the fields sent are changed. `reporting_manager_id` and
@@ -228,6 +234,8 @@ class HrEmployeeProfileUpdate(_PersonalFields):
 
     employee_code: str | None = Field(default=None, max_length=30)
     biometric_code: str | None = Field(default=None, max_length=20)
+    # Machine-wise Attendance IDs, sent whole (the record's codes become this list).
+    attendance_codes: list[HrAttendanceCodeIn] | None = None
     department_id: int | None = None
     designation_id: int | None = None
     grade_id: int | None = None
@@ -582,6 +590,8 @@ class HrEmployeeProfileResponse(BaseModel):
     work_email: str | None = None
     attendance_policy: str | None = None
     biometric_code: str | None = None
+    # [{device_id, device_name, serial_no, code}] - the User ID on each biometric machine.
+    attendance_codes: list[dict] = []
     weekly_off: str | None = None
     ot_eligible: bool | None = None
     pf_applicable: bool | None = None

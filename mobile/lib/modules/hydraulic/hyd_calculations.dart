@@ -136,12 +136,12 @@ class _HydCalculationsListState extends State<HydCalculationsList> {
         subtitle: txt(c['calc_type_label'] ?? c['calc_type']),
         trailing: Padding(
             padding: const EdgeInsets.only(left: 8), child: pill(systemTypeLabels, systemTypeHex, c['system_type'])),
-        meta: [
+        meta: cardMeta([
           ('System', txt(c['system_number'])),
           ('Key Result', keyResultText(c['results'] is Map ? (c['results'] as Map)['results'] : null)),
           ('By', txt(c['created_by_name'])),
           ('Date', fmtDate(c['created_at'])),
-        ],
+        ]),
         onTap: () async {
           await pushPage(ctx, HydCalculationDetail(id: toInt(c['id'])!));
           reload();

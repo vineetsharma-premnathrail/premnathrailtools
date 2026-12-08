@@ -234,9 +234,11 @@ class _WorkstationDetailState extends State<WorkstationDetail> {
   Widget build(BuildContext context) {
     final ws = _ws;
     final actions = _actions(ws);
+    final inHeader = actionsInHeader(context);
     return SubPage(
       title: ws == null ? 'Workstation' : '${ws['code']} — ${ws['name']}',
-      bottom: actions.isEmpty ? null : BottomActions(actions),
+      actions: inHeader ? headerActionsOf(actions) : const [],
+      bottom: actions.isEmpty || inHeader ? null : BottomActions(actions),
       body: DetailBody(
         loading: _loading,
         error: _error,

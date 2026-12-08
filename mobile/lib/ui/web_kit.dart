@@ -1,6 +1,7 @@
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 
 import 'ph_icons.dart';
@@ -446,16 +447,12 @@ class AutoGrid extends StatelessWidget {
       final rows = <Widget>[];
       for (var i = 0; i < children.length; i += cols) {
         final slice = children.skip(i).take(cols).toList();
-        rows.add(IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (var j = 0; j < cols; j++) ...[
-                if (j > 0) SizedBox(width: gap),
-                SizedBox(width: tile, child: j < slice.length ? slice[j] : null),
-              ],
-            ],
-          ),
+        // Equal-height row without IntrinsicHeight: IntrinsicHeight throws on
+        // any child that holds a LayoutBuilder (tables, responsive fields).
+        rows.add(_EqualHeightRow(
+          tile: tile,
+          gap: gap,
+          children: [for (var j = 0; j < cols; j++) j < slice.length ? slice[j] : const SizedBox.shrink()],
         ));
       }
       return Column(
@@ -468,5 +465,104 @@ class AutoGrid extends StatelessWidget {
         ],
       );
     });
+  }
+}
+
+
+/// Lays the tiles out at their natural height, then again at the tallest
+/// one's height, so every card in a row ends level (CSS grid stretch).
+class _EqualHeightRow extends MultiChildRenderObjectWidget {
+  const _EqualHeightRow({required this.tile, required this.gap, required super.children});
+  final double tile;
+  final double gap;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderEqualHeightRow(tile, gap);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderEqualHeightRow renderObject) {
+    renderObject
+      ..tile = tile
+      ..gap = gap;
+  }
+}
+
+class _EqualRowData extends ContainerBoxParentData<RenderBox> {}
+
+class _RenderEqualHeightRow extends RenderBox
+    with ContainerRenderObjectMixin<RenderBox, _EqualRowData>, RenderBoxContainerDefaultsMixin<RenderBox, _EqualRowData> {
+  _RenderEqualHeightRow(this._tile, this._gap);
+
+  double _tile;
+  set tile(double v) {
+    if (v == _tile) return;
+    _tile = v;
+    markNeedsLayout();
+  }
+
+  double _gap;
+  set gap(double v) {
+    if (v == _gap) return;
+    _gap = v;
+    markNeedsLayout();
+  }
+
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _EqualRowData) child.parentData = _EqualRowData();
+  }
+
+  @override
+  void performLayout() {
+    var tallest = 0.0;
+    var child = firstChild;
+    while (child != null) {
+      child.layout(BoxConstraints(minWidth: _tile, maxWidth: _tile), parentUsesSize: true);
+      if (child.size.height > tallest) tallest = child.size.height;
+      child = childAfter(child);
+    }
+    var x = 0.0;
+    child = firstChild;
+    while (child != null) {
+      child.layout(BoxConstraints.tight(Size(_tile, tallest)), parentUsesSize: true);
+      (child.parentData! as _EqualRowData).offset = Offset(x, 0);
+      x += _tile + _gap;
+      child = childAfter(child);
+    }
+    final width = childCount == 0 ? 0.0 : childCount * _tile + (childCount - 1) * _gap;
+    size = constraints.constrain(Size(width, tallest));
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) => defaultPaint(context, offset);
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
+      defaultHitTestChildren(result, position: position);
+}
+
+/// Scrollbars like a browser's: on a wide desktop window the vertical
+/// scrollbar sits in its own 12 px gutter at the right edge, instead of being
+/// painted on top of the cards (Flutter's default overlays the content).
+class WebScrollBehavior extends MaterialScrollBehavior {
+  const WebScrollBehavior();
+
+  @override
+  Widget buildScrollbar(BuildContext context, Widget child, ScrollableDetails details) {
+    final desktop = switch (getPlatform(context)) {
+      TargetPlatform.windows || TargetPlatform.macOS || TargetPlatform.linux => true,
+      _ => false,
+    };
+    if (!desktop || axisDirectionToAxis(details.direction) != Axis.vertical) {
+      return super.buildScrollbar(context, child, details);
+    }
+    // Only page-wide areas get the gutter: narrow panels (the sidebar menu,
+    // dropdowns, popovers) keep their full width, so names are not cut.
+    return LayoutBuilder(
+      builder: (context, box) => Scrollbar(
+        controller: details.controller,
+        child: box.maxWidth >= 480 ? Padding(padding: const EdgeInsets.only(right: 12), child: child) : child,
+      ),
+    );
   }
 }

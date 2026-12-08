@@ -84,7 +84,7 @@ class _DesignMyTasksState extends State<DesignMyTasks> {
                     onTap: () => setState(() => _group = group == e.$1.$1 ? null : e.$1.$1)),
             ]),
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+              padding: const EdgeInsets.only(bottom: 4),
               child: Text(
                   total == 0
                       ? 'No reviews or approvals waiting on you.'
@@ -96,7 +96,7 @@ class _DesignMyTasksState extends State<DesignMyTasks> {
               if (group == null || group == e.$1.$1) ...[
                 GroupHeading('${e.$1.$2} (${e.$2.length})', color: e.$1.$4),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                  padding: const EdgeInsets.only(bottom: 6),
                   child: Text(e.$1.$3, style: const TextStyle(fontSize: 12, color: Brand.muted)),
                 ),
                 for (final t in e.$2)
@@ -130,32 +130,28 @@ class _DesignItemScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = item;
     final link = _href(t);
+    final days = asInt(t['days_waiting']);
     return SubPage(
-      title: _ref(t),
+      title: txt(t['title']),
+      actions: [
+        if (link != null)
+          HeaderButton('Open in portal', primary: false, onPressed: () => runAction(context, () => Files.openInPortal(link))),
+      ],
       body: ListView(
-        padding: const EdgeInsets.only(top: 12, bottom: 32),
+        padding: const EdgeInsets.only(bottom: 32),
         children: [
           DetailSection(group, children: [
             FieldRow('Number', _ref(t)),
-            FieldRow('Title', t['title']),
             FieldRow('Status', StatusBadge(t['status'])),
             if (t['author_name'] != null) FieldRow('By', t['author_name']),
             if (t['since'] != null) FieldRow('Since', fmtDate(t['since'])),
-            FieldRow('Waiting', '${asInt(t['days_waiting'])} day(s)'),
+            FieldRow('Waiting', days == 0 ? 'today' : '$days ${days == 1 ? 'day' : 'days'}'),
             if (t['comment'] != null) FieldRow('Comment', t['comment']),
           ]),
-          const HintCard('Checking, approving and releasing drawings and BOMs is done on the record in the '
-              'Design module. Open it in the portal to act.'),
+          const HintCard('This item opens in the web portal only: checking, approving and releasing drawings and BOMs '
+              'is done on the record in the Design module there.'),
         ],
       ),
-      bottom: link == null
-          ? null
-          : OutlinedButton.icon(
-              style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-              icon: const Icon(Icons.open_in_new_rounded),
-              label: const Text('Open in portal'),
-              onPressed: () => runAction(context, () => Files.openInPortal(link)),
-            ),
     );
   }
 }

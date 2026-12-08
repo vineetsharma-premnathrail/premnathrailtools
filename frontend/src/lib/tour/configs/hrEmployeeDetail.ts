@@ -88,7 +88,7 @@ const config: TourConfig = {
       target: 'hr-doc-type',
       title: 'Document Type',
       required: true,
-      purpose: 'What kind of document this is — ID Proof, Address Proof, PAN Card, Aadhaar Card, Passport, Driving Licence, Offer / Appointment / Confirmation / Relieving / Experience / Increment letters, Educational or Medical Certificate, Bank Details, Photograph, Warning / Disciplinary, Other.',
+      purpose: 'What kind of document this is — ID Proof, PAN Card, Aadhaar Card, Passport, Driving Licence, Offer / Appointment / Confirmation / Relieving / Experience / Increment letters, Educational Certificate, Bank Details, Photograph, Warning / Disciplinary, Other.',
       why: 'Lets HR find all PAN cards or all appointment letters quickly during an audit.',
     },
     {

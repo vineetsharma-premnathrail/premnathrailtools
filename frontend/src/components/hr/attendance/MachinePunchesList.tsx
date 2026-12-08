@@ -11,7 +11,8 @@ import { Banner, Pill, h3, hint, sectionStyle, tableWrap, td, th } from '@/compo
 type Row = {
   time: string; punched_at: string; code: string; machine_serial: string; machine_name: string
   state: string | null; verified_by: string | null; name_on_machine: string | null
-  employee: { user_id: number; name: string; employee_code: string | null } | null
+  employee: { user_id: number | null; name: string; employee_code: string | null } | null
+  counts?: boolean
 }
 type Result = { date: string; total: number; not_linked: number; items: Row[] }
 
@@ -62,7 +63,7 @@ export default function MachinePunchesList() {
         <div style={{ width: 160 }}><DateField value={day} onChange={(v) => { setOnlyUnlinked(false); setError([]); setDay(v) }} /></div>
         <button type="button" style={secondaryBtnStyle} disabled={loading || !day} onClick={refresh}>Refresh</button>
       </div>
-      <p style={hint}>Every punch the biometric machines sent for the chosen day, as recorded on the machine. A punch counts in attendance only when its User ID is an employee&apos;s Employee ID.</p>
+      <p style={hint}>Every punch the biometric machines sent for the chosen day, as recorded on the machine. A punch counts in attendance only when its User ID is an employee&apos;s Attendance ID on that machine.</p>
       <Banner errors={error} />
 
       {shown && (
@@ -99,8 +100,9 @@ export default function MachinePunchesList() {
                   <td style={td}>{r.name_on_machine || '—'}</td>
                   <td style={td}>
                     {r.employee
-                      ? <>{r.employee.name}{r.employee.employee_code ? <span style={{ color: TEXT.muted }}> · {r.employee.employee_code}</span> : null}</>
-                      : <span style={{ color: '#B45309' }}>Not linked — no employee has Employee ID {r.code}</span>}
+                      ? <>{r.employee.name}{r.employee.employee_code ? <span style={{ color: TEXT.muted }}> · {r.employee.employee_code}</span> : null}
+                          {r.counts === false && <span style={{ color: '#B45309' }}> — no portal login yet, not in attendance</span>}</>
+                      : <span style={{ color: '#B45309' }}>Not linked — {r.code} is nobody&apos;s Attendance ID on {r.machine_name}</span>}
                   </td>
                   <td style={td}>{r.state || '—'}</td>
                   <td style={td}>{r.verified_by || '—'}</td>

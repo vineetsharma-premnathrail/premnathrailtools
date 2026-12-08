@@ -100,12 +100,12 @@ class _HydBomListState extends State<HydBomList> {
           title: txt(b['title']),
           trailing:
               Padding(padding: const EdgeInsets.only(left: 8), child: pill(bomStatusLabels, bomStatusHex, b['status'])),
-          meta: [
+          meta: cardMeta([
             ('System', b['system_number'] != null ? '${b['system_number']} — ${b['system_name'] ?? ''}' : '—'),
             ('Circuit', b['circuit_number'] != null ? '${b['circuit_number']} Rev ${b['circuit_revision'] ?? '?'}' : '—'),
             ('Lines', txt(b['line_count'])),
             if (seeCosts) ('Total Cost', inr(b['total_cost'])),
-          ],
+          ]),
           onTap: () async {
             await pushPage(ctx, HydBomDetail(id: toInt(b['id'])!));
             reload();

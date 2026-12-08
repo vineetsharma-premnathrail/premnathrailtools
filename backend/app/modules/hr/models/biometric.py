@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -54,6 +54,28 @@ class HrBiometricDevice(Base, TimestampMixin):
     test_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     test_answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     test_reply: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class HrBiometricCode(Base, TimestampMixin):
+    """Attendance ID: the User ID / PIN a person has on one machine (owner, 2026-12-08).
+
+    The Employee ID is HR's own number and is NOT the machine code; every machine
+    numbers its users itself, so one employee can be 45 on one machine and 112 on
+    another. A punch is linked through (machine, code) only. Codes are stored
+    upper-case and trimmed."""
+    __tablename__ = "hr_biometric_codes"
+    __table_args__ = (
+        UniqueConstraint("device_id", "code", name="uq_hr_biometric_code_device_code"),
+        UniqueConstraint("profile_id", "device_id", name="uq_hr_biometric_code_profile_device"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    profile_id: Mapped[int] = mapped_column(ForeignKey("hr_employee_profiles.id", ondelete="CASCADE"), index=True,
+                                            nullable=False)
+    device_id: Mapped[int] = mapped_column(ForeignKey("hr_biometric_devices.id", ondelete="CASCADE"), index=True,
+                                           nullable=False)
+    code: Mapped[str] = mapped_column(String(20), nullable=False)
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
 
 
 class HrAdmsRequest(Base):

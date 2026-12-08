@@ -34,15 +34,14 @@ class MachineTasksScreen extends StatelessWidget {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Container(
-                color: Colors.white,
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
                       title.isEmpty ? serial : '$serial — $title',
-                      style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: Brand.heading),
+                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Brand.heading),
                     ),
                     Text(
                       sub.isEmpty ? 'Project Management › All Projects' : sub,

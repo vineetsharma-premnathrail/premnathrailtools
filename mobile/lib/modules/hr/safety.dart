@@ -210,7 +210,12 @@ class _SafetyPageState extends State<SafetyPage> {
           subtitle: _ehs
               ? 'Accidents, near misses, dangerous occurrences and first-aid cases: investigation, CAPA, Form 18 to the Inspector (Factories Act s.88 / 88A) and closure approval.'
               : 'Report an accident, near miss or unsafe occurrence. Incidents you reported or are involved in, and safety actions assigned to you, are listed here.',
-          actions: [headerButton('+ Report incident', _report)]),
+          eyebrow: 'HR & Administration',
+          actions: [
+            if (_ehs && _view == 1 && Perm.can('hr', 'safety', 'export'))
+              headerButton('Export CSV', () => openApiFile(context, '/hr/safety/register/export', 'accident_register.csv'), primary: false),
+            headerButton('+ Report incident', _report),
+          ]),
       if (_actions.isNotEmpty) ...[
         BlockTitle('Safety actions assigned to you · ${_actions.length}'),
         for (final a in _actions)
@@ -237,15 +242,27 @@ class _SafetyPageState extends State<SafetyPage> {
         ]),
       if (_ehs) SubTabs(labels: const ['Incidents', 'Accident register'], index: _view, onChanged: (i) => setState(() => _view = i)),
       if (_ehs && _view == 0)
-        ChipRow([
-          CountChip('Open (not closed)', null, selected: _status == 'open', onTap: () => setState(() => _status = 'open')),
-          CountChip('All statuses', null, selected: _status.isEmpty, onTap: () => setState(() => _status = '')),
-          for (final e in _statusLabels.entries) CountChip(e.value, null, selected: _status == e.key, onTap: () => setState(() => _status = e.key)),
-        ]),
-      if (_ehs && _view == 0)
-        padded(AppSelect<String>(label: 'All types', value: _type, options: optionsOf(_typeLabels), onChanged: (o) => setState(() => _type = o?.value))),
-      if (_ehs && _view == 1 && Perm.can('hr', 'safety', 'export'))
-        padded(Align(alignment: Alignment.centerLeft, child: headerButton('Export CSV', () => openApiFile(context, '/hr/safety/register/export', 'accident_register.csv'), primary: false))),
+        padded(Align(
+          alignment: Alignment.centerLeft,
+          child: HrFilterButton(
+            active: (_status == 'open' ? 0 : 1) + (_type == null ? 0 : 1),
+            apply: setState,
+            onClear: () {
+              _status = 'open';
+              _type = null;
+            },
+            fields: (set) => [
+              AppSelect<String>(
+                label: 'Status',
+                value: _status,
+                clearable: false,
+                options: [const Option('open', 'Open (not closed)'), const Option('', 'All statuses'), ...optionsOf(_statusLabels)],
+                onChanged: (o) => set(() => _status = o?.value ?? 'open'),
+              ),
+              AppSelect<String>(label: 'Type', hint: 'All types', value: _type, options: optionsOf(_typeLabels), onChanged: (o) => set(() => _type = o?.value)),
+            ],
+          ),
+        )),
     ]);
   }
 
@@ -257,47 +274,48 @@ class _SafetyPageState extends State<SafetyPage> {
         load: (_, _) async => ApiPage(rowsOf(mapOf(await Api.get('/hr/safety/register'))['items'])),
         emptyText: 'No incidents in the register.',
         header: _header(),
-        itemBuilder: (ctx, r, reload) => RecordCard(
-          code: str(r['incident_no']),
-          title: labelOf(_typeLabels, r['incident_type']),
-          trailing: statusPill(r['status'], _statusLabels, _statusHex),
-          meta: [
-            ('Date & time', fmtDateTime(r['occurred_at'])),
-            ('Plant / place', joinNonEmpty([r['branch_name'], r['location_text']])),
-            if (str(r['persons_injured']).isNotEmpty) ('Persons injured', str(r['persons_injured'])),
-            if (str(r['injury']).isNotEmpty) ('Injury', str(r['injury'])),
-            ('Days lost', numTxt(r['lost_days'])),
-            ('Form 18', r['reportable'] == true ? (str(r['form18_submitted_on']).isEmpty ? 'Due' : 'Sent ${fmtDate(r['form18_submitted_on'])}') : 'Not reportable'),
-          ],
-          onTap: () => openScreen(context, IncidentDetailScreen(id: asInt(r['id']) ?? 0)),
-        ),
+        columns: [
+          WebColumn<Json>('Incident', cell: (r) => r['incident_no'], link: true, width: 130),
+          WebColumn<Json>('Type', minWidth: 130, cell: (r) => labelOf(_typeLabels, r['incident_type'])),
+          WebColumn<Json>('Date & time', width: 150, cell: (r) => fmtDateTime(r['occurred_at'])),
+          WebColumn<Json>('Plant / place', minWidth: 150, cell: (r) => joinNonEmpty([r['branch_name'], r['location_text']])),
+          WebColumn<Json>('Persons injured', minWidth: 140, cell: (r) => r['persons_injured']),
+          WebColumn<Json>('Injury', minWidth: 130, cell: (r) => r['injury']),
+          WebColumn<Json>('Days lost', width: 90, numeric: true, cell: (r) => numTxt(r['lost_days'])),
+          WebColumn<Json>('Form 18', width: 130, cell: (r) => r['reportable'] == true ? (str(r['form18_submitted_on']).isEmpty ? 'Due' : 'Sent ${fmtDate(r['form18_submitted_on'])}') : 'Not reportable'),
+          WebColumn<Json>('Status', width: 110, cell: (r) => statusPill(r['status'], _statusLabels, _statusHex)),
+        ],
+        onRowTap: (r, reload) => openScreen(context, IncidentDetailScreen(id: asInt(r['id']) ?? 0)),
       );
     }
     return ApiListView(
       key: ValueKey('inc_${_status}_${_type}_$_rev'),
-      searchHint: _ehs ? 'Search no., title, place…' : null,
+      searchHint: _ehs ? 'Search number, title or place…' : null,
       load: (_, q) => _ehs
           ? Api.list('/hr/safety/incidents', query: {'status': _status == 'open' ? null : _status, if (_status == 'open') 'open_only': true, 'incident_type': _type, 'search': q})
           : Api.list('/hr/safety/incidents/mine'),
       emptyText: _ehs ? 'No incidents match these filters.' : 'You have not reported or been involved in any incident.',
       header: _header(),
-      itemBuilder: (ctx, r, reload) => RecordCard(
-        code: str(r['incident_no']),
-        title: str(r['title']),
-        subtitle: joinNonEmpty([r['branch_name'], r['location_text']]),
-        trailing: statusPill(r['status'], _statusLabels, _statusHex),
-        meta: [
-          ('Type', '${labelOf(_typeLabels, r['incident_type'])}${r['reportable'] == true ? (str(r['form18_submitted_on']).isEmpty ? ' · Form 18 due' : ' · Form 18 sent') : ''}'),
-          ('Severity', labelOf(_sevLabels, r['severity'])),
-          ('Happened', fmtDateTime(r['occurred_at'])),
-          ('Injured / lost days', '${numTxt(r['injured_count'])} / ${numTxt(r['lost_days'])}'),
-          ('CAPA', '${numTxt(r['open_actions'])} open${toNum(r['overdue_actions']) > 0 ? ' · ${numTxt(r['overdue_actions'])} overdue' : ''}'),
-        ],
-        onTap: () async {
-          await openScreen(context, IncidentDetailScreen(id: asInt(r['id']) ?? 0));
-          reload();
-        },
-      ),
+      columns: [
+        WebColumn<Json>('Incident', cell: (r) => r['incident_no'], link: true, width: 130),
+        WebColumn<Json>('Title', minWidth: 200, flex: 2, cell: (r) {
+          final place = joinNonEmpty([r['branch_name'], r['location_text']]);
+          return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            Text(str(r['title']), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Brand.heading)),
+            if (place.isNotEmpty) Text(place, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Brand.muted)),
+          ]);
+        }),
+        WebColumn<Json>('Type', minWidth: 150, cell: (r) => '${labelOf(_typeLabels, r['incident_type'])}${r['reportable'] == true ? (str(r['form18_submitted_on']).isEmpty ? ' · Form 18 due' : ' · Form 18 sent') : ''}'),
+        WebColumn<Json>('Severity', width: 110, cell: (r) => labelOf(_sevLabels, r['severity'])),
+        WebColumn<Json>('Happened', width: 150, cell: (r) => fmtDateTime(r['occurred_at'])),
+        WebColumn<Json>('Injured / lost days', width: 140, cell: (r) => '${numTxt(r['injured_count'])} / ${numTxt(r['lost_days'])}'),
+        WebColumn<Json>('CAPA', minWidth: 120, cell: (r) => '${numTxt(r['open_actions'])} open${toNum(r['overdue_actions']) > 0 ? ' · ${numTxt(r['overdue_actions'])} overdue' : ''}'),
+        WebColumn<Json>('Status', width: 110, cell: (r) => statusPill(r['status'], _statusLabels, _statusHex)),
+      ],
+      onRowTap: (r, reload) async {
+        await openScreen(context, IncidentDetailScreen(id: asInt(r['id']) ?? 0));
+        reload();
+      },
     );
   }
 }
@@ -354,7 +372,7 @@ class _IncidentDetailScreenState extends State<IncidentDetailScreen> {
       title: str(i['incident_no']),
       body: RefreshIndicator(
         onRefresh: _load,
-        child: ListView(padding: const EdgeInsets.only(top: 12, bottom: 40), children: [
+        child: ListView(padding: const EdgeInsets.only(bottom: 40), children: [
           DetailSection(str(i['title']), action: statusPill(i['status'], _statusLabels, _statusHex), children: [
             Wrap(spacing: 6, children: [HrPill(labelOf(_typeLabels, i['incident_type']), '#475569'), statusPill(i['severity'], _sevLabels, _sevHex)]),
             FieldRow('Happened', fmtDateTime(i['occurred_at'])),
@@ -390,12 +408,22 @@ class _IncidentDetailScreenState extends State<IncidentDetailScreen> {
           DetailSection('Attachments', action: LinkAction('+ Upload', _upload), children: [
             if (rowsOf(i['attachments']).isEmpty) const HintText('No photos or documents yet.'),
             for (final f in rowsOf(i['attachments']))
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.attach_file_rounded),
-                title: Text(str(f['filename'])),
-                subtitle: Text(joinNonEmpty([f['uploaded_by_name'], fmtDate(f['created_at'])])),
+              InkWell(
+                borderRadius: BorderRadius.circular(8),
                 onTap: () => openApiFile(context, '/hr/safety/incidents/${widget.id}/attachments/${f['id']}', str(f['filename'])),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 7),
+                  child: Row(children: [
+                    const Icon(Icons.attach_file_rounded, size: 16, color: Brand.muted),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text(str(f['filename']), style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFFC2410C))),
+                        Text(joinNonEmpty([f['uploaded_by_name'], fmtDate(f['created_at'])]), style: const TextStyle(fontSize: 12, color: Brand.muted)),
+                      ]),
+                    ),
+                  ]),
+                ),
               ),
           ]),
           if (i['can_print'] == true)

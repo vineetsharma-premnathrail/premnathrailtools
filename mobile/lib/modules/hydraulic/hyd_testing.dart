@@ -131,7 +131,7 @@ class _HydTestsListState extends State<HydTestsList> {
               pill(resultLabels, resultHex, t['result']),
             ]),
           ),
-          meta: [
+          meta: cardMeta([
             if (_vis.showColumn('tests', 'test_type')) ('Test Type', lbl(testTypeLabels, t['test_type'])),
             if (_vis.showColumn('tests', 'subject'))
               (
@@ -141,7 +141,7 @@ class _HydTestsListState extends State<HydTestsList> {
             if (_vis.showColumn('tests', 'date')) ('Date', fmtDate(t['test_date'])),
             if (_vis.showColumn('tests', 'test_pressure')) ('Test Pressure', withUnit(t['test_pressure_bar'], 'bar')),
             if (_vis.showColumn('tests', 'failed_readings')) ('Failed Readings', failed > 0 ? '$failed' : '—'),
-          ],
+          ]),
           onTap: () async {
             await pushPage(ctx, HydTestDetail(id: toInt(t['id'])!));
             reload();

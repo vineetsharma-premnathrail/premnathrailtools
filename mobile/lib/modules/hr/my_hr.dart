@@ -40,7 +40,6 @@ class _MyHrPageState extends State<MyHrPage> {
     };
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       SubTabs(labels: _labels, index: _tab, onChanged: (i) => setState(() => _tab = i)),
-      const Divider(height: 1),
       Expanded(child: KeyedSubtree(key: ValueKey(_tab), child: page)),
     ]);
   }
@@ -143,9 +142,11 @@ class _MyProfilePageState extends State<MyProfilePage> {
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
+        // Portal profile page: the name as the page title, then the summary card.
+        PageHeader(str(me['name']).isEmpty ? 'My Profile' : str(me['name']),
+            eyebrow: 'My HR',
+            actions: [if (Perm.can('hr', 'me', 'edit')) headerButton('Edit My Details', _edit, primary: false)]),
         employeeHeader(me),
-        if (Perm.can('hr', 'me', 'edit'))
-          padded(Align(alignment: Alignment.centerLeft, child: headerButton('Edit My Details', _edit, icon: Icons.edit_outlined))),
         if (_notice != null) padded(NoticeBanner(_notice!)),
         if (me['has_profile'] != true)
           padded(const WarnBanner(

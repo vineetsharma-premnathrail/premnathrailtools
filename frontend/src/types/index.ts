@@ -961,6 +961,8 @@ export interface RndMyAccess {
   is_head: boolean
   /** Head, or R&D › Requirements › Technical Offer team › Create (Role & Permissions). */
   create_technical_offer?: boolean
+  /** Head, admin, or R&D › Requirements › Share with BD › Submit (ticked on purpose). */
+  share_bd?: boolean
   /** Which of the requirement's departments I belong to — "My department" (R&D and/or a shared department). */
   departments?: RndWorkDepartment[]
 }
@@ -6071,6 +6073,8 @@ export interface HrEmployeeProfile {
   work_email?: string | null
   attendance_policy?: string | null
   biometric_code?: string | null
+  /** Attendance ID: the person's User ID on each biometric machine (punches are linked through it, not the Employee ID). */
+  attendance_codes?: { device_id: number; device_name: string; serial_no: string; code: string }[]
   weekly_off?: string | null
   ot_eligible?: boolean | null
   pf_applicable?: boolean | null
@@ -6352,6 +6356,8 @@ export interface HrLookups {
   work_sites?: HrLookupOption[]
   /** HR's own employee records, with or without a portal login (supervisor picker). */
   people?: HrLookupPerson[]
+  /** Approved biometric machines (code = serial no.): one Attendance ID box each on the employee form. */
+  biometric_devices?: HrLookupOption[]
 }
 
 /** One line of an employee record's History section (GET /hr/employees/profiles/{id}/history). */
@@ -11309,4 +11315,21 @@ export interface P2PPurposeMeta {
   charged_required: boolean
   line_project_mode: 'inherit' | 'inhouse'
   inhouse_only: boolean
+}
+
+/** Local AI assistant (GET /ai/status, POST /ai/chat). */
+export interface AiStatus { enabled: boolean }
+export interface AiChatReply { reply: string; intent: string; confidence: number; status: 'ok' | 'clarify' }
+/** Text read from a picture: one entry per line, each line split into cells (table columns). */
+export interface AiOcrReply {
+  lines: string[][]
+  text: string
+  ms: number | null
+  /** Pieces left out because they did not read as printed text (stamps, signatures, logos). */
+  skipped: number
+  /** False when most of the picture is not printed text (slide, diagram, photo of a thing). */
+  document: boolean
+  /** picture = OCR; pdf_text = the PDF's own text (exact); pdf_mixed = some PDF pages were scans read by OCR. */
+  source: 'picture' | 'pdf_text' | 'pdf_mixed'
+  pages: number
 }

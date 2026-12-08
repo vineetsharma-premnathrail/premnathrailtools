@@ -347,62 +347,59 @@ class _MyLeavePageState extends State<MyLeavePage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           PageHeader('My Leave',
+              eyebrow: 'HR & Administration',
               subtitle: 'Apply for leave, see your balances and track your requests.',
               actions: [if (canCreate) headerButton('+ Apply Leave', _apply)]),
           Padding(
-            padding: EdgeInsets.zero,
-            child: AppSelect<int>(
-              label: 'Year',
-              value: _year,
-              options: yearOptions(),
-              clearable: false,
-              onChanged: (o) {
-                setState(() => _year = o?.value ?? _year);
-                _reload();
-              },
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 240),
+                child: AppSelect<int>(
+                  label: 'Year',
+                  value: _year,
+                  options: yearOptions(),
+                  clearable: false,
+                  onChanged: (o) {
+                    setState(() => _year = o?.value ?? _year);
+                    _reload();
+                  },
+                ),
+              ),
             ),
           ),
-          const SizedBox(height: 8),
           if (_notice != null) padded(NoticeBanner(_notice!)),
           _balanceTiles(),
           const BlockTitle('My requests'),
-          ChipRow([
-            CountChip('All statuses', null, selected: _status.isEmpty, onTap: () {
-              setState(() => _status = '');
-              _list.currentState?.reload();
-            }),
-            for (final e in requestStatusLabels.entries)
-              CountChip(e.value, null, selected: _status == e.key, onTap: () {
-                setState(() => _status = _status == e.key ? '' : e.key);
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: SegmentPills(
+              labels: ['All statuses', ...requestStatusLabels.values],
+              index: _status.isEmpty ? 0 : requestStatusLabels.keys.toList().indexOf(_status) + 1,
+              onChanged: (i) {
+                setState(() => _status = i == 0 ? '' : requestStatusLabels.keys.elementAt(i - 1));
                 _list.currentState?.reload();
-              }),
-          ]),
+              },
+            ),
+          ),
         ],
       ),
-      itemBuilder: (ctx, r, reload) => RecordCard(
-        code: str(r['request_no']),
-        title: str(r['leave_type_name']),
-        subtitle: str(r['reason']),
-        trailing: statusPill(r['status'], requestStatusLabels, requestStatusHex),
-        meta: [
-          ('Dates', leaveDates(r)),
-          ('Days', numTxt(r['days'])),
-          ('Approver / decision',
-              '${r['status'] == 'pending' ? (str(r['approver_name']).isEmpty ? 'HR' : r['approver_name']) : (str(r['decided_by_name']).isEmpty ? '—' : r['decided_by_name'])}'
-              '${str(r['decision_remarks']).isEmpty ? '' : ' “${r['decision_remarks']}”'}'),
-        ],
-        onTap: () => _actions(r),
-      ),
+      columns: [
+        WebColumn<Json>('Request', cell: (r) => r['request_no'], link: true, width: 130),
+        WebColumn<Json>('Leave', minWidth: 160, cell: (r) => joinNonEmpty([r['leave_type_name'], r['reason']], ' — ')),
+        WebColumn<Json>('Dates', minWidth: 150, cell: (r) => leaveDates(r)),
+        WebColumn<Json>('Days', width: 70, numeric: true, cell: (r) => numTxt(r['days'])),
+        WebColumn<Json>('Status', width: 110, cell: (r) => statusPill(r['status'], requestStatusLabels, requestStatusHex)),
+        WebColumn<Json>('Approver / decision', minWidth: 170, cell: (r) =>
+            '${r['status'] == 'pending' ? (str(r['approver_name']).isEmpty ? 'HR' : r['approver_name']) : (str(r['decided_by_name']).isEmpty ? '—' : r['decided_by_name'])}'
+            '${str(r['decision_remarks']).isEmpty ? '' : ' “${r['decision_remarks']}”'}'),
+        WebColumn<Json>('', minWidth: 160, cell: (r) => Wrap(spacing: 6, runSpacing: 4, children: [
+              if (str(r['attachment_path']).isNotEmpty)
+                WebButton('Attachment', small: true, onPressed: () => openApiFile(context, '/hr/leave/requests/${r['id']}/attachment', '${r['request_no']}_attachment')),
+              if (r['can_cancel'] == true) WebButton('Cancel', small: true, kind: WebButtonKind.danger, onPressed: () => _cancel(r)),
+            ])),
+      ],
     );
-  }
-
-  void _actions(Json r) {
-    final acts = <Widget>[
-      if (str(r['attachment_path']).isNotEmpty)
-        LinkAction('Attachment', () => openApiFile(context, '/hr/leave/requests/${r['id']}/attachment', '${r['request_no']}_attachment')),
-      if (r['can_cancel'] == true) LinkAction('Cancel', () { Navigator.pop(context); _cancel(r); }, color: Brand.danger),
-    ];
-    if (acts.isEmpty) return;
-    showRowActions(context, (_) => acts);
   }
 }

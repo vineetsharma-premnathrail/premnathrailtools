@@ -120,13 +120,14 @@ class _DesignReportsTabState extends State<DesignReportsTab> {
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(padding: const EdgeInsets.only(bottom: 32), children: [
-        const PageHeader('Design Reports', subtitle: 'Design Module'),
+        const PageHeader('Design Reports', eyebrow: 'Design Module'),
         for (final e in _errors) Padding(padding: const EdgeInsets.only(top: 0, bottom: 8), child: ErrorBanner(e)),
         DetailSection('Master Document List (ISO 9001 §7.5)', children: [
           const Text(
               'Every controlled document with its current revision, who checked and approved it, and any revision in progress — as a CSV for audits and customer submissions.',
               style: TextStyle(fontSize: 13, color: Brand.muted)),
           const SizedBox(height: 10),
+          FormRow(children: [
           AppSelect<String>(
               label: 'Documents',
               clearable: false,
@@ -138,16 +139,17 @@ class _DesignReportsTabState extends State<DesignReportsTab> {
                 Option('', 'Everything, incl. obsolete'),
               ],
               onChanged: (o) => setState(() => _status = o?.value ?? _status)),
-          const SizedBox(height: 8),
           AppSelect<String>(label: 'All types', value: _type, options: optionsOf(docTypeLabels), onChanged: (o) => setState(() => _type = o?.value)),
-          const SizedBox(height: 8),
           AppSelect<String>(
               label: 'All disciplines', value: _discipline, options: optionsOf(disciplineLabels), onChanged: (o) => setState(() => _discipline = o?.value)),
+          ]),
           if (canExport) ...[
             const SizedBox(height: 10),
-            FilledButton.icon(
-              icon: const Icon(Icons.download_rounded),
-              label: const Text('Export CSV'),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: WebButton('Export CSV',
+              kind: WebButtonKind.primary,
+              icon: Icons.download_rounded,
               onPressed: () => openApiFile(context, '/design/reports/master-document-list',
                   'master-document-list-${apiDate(today)}.csv',
                   query: {
@@ -155,7 +157,7 @@ class _DesignReportsTabState extends State<DesignReportsTab> {
                     'document_type': _type,
                     'discipline': _discipline,
                   }..removeWhere((k, v) => v == null)),
-            ),
+            )),
           ],
         ]),
         if (d == null && _errors.isEmpty) const LoadingView(),
@@ -196,7 +198,11 @@ class _DesignReportsTabState extends State<DesignReportsTab> {
         if (_milestones != null) _milestoneSection(_milestones!),
         if (_workload != null) _workloadSection(_workload!),
         DetailSection('Revision history per drawing', children: [
-          AppSelect<int>(
+          Align(
+            alignment: Alignment.centerLeft,
+            child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: AppSelect<int>(
             label: 'Pick a drawing',
             value: _docId,
             valueLabel: _docL,
@@ -205,7 +211,7 @@ class _DesignReportsTabState extends State<DesignReportsTab> {
               setState(() => (_docId = o?.value, _docL = o?.label, _history = null));
               if (o != null) _loadHistory(o.value);
             },
-          ),
+          ))),
           const SizedBox(height: 8),
           if (_docId == null)
             const Text('Pick a drawing to see every revision — who authored, checked and approved it, how often it was sent back, and how long each took.',
@@ -326,7 +332,7 @@ class _DesignReportsTabState extends State<DesignReportsTab> {
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 5),
             child: Text.rich(TextSpan(style: const TextStyle(fontSize: 12.5), children: [
-              TextSpan(text: '${str(x['name']).isEmpty ? 'User #${x['user_id']}' : x['name']} (${labelOf(teamRoleLabels, x['role'])})\n',
+              TextSpan(text: '${str(x['name']).isEmpty ? 'Unnamed user' : x['name']} (${labelOf(teamRoleLabels, x['role'])})\n',
                   style: const TextStyle(fontWeight: FontWeight.w600)),
               TextSpan(text: 'Open ${x['open']} · '),
               TextSpan(text: 'Overdue ${x['overdue']}', style: TextStyle(color: (asInt(x['overdue']) ?? 0) > 0 ? Brand.danger : null)),

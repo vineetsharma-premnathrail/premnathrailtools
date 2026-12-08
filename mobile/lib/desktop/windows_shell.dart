@@ -319,16 +319,15 @@ class WindowsShell with WindowListener, TrayListener {
   Future<void> _rememberCurrent() async {
     try {
       final res = await ApiClient.dio.get('/notifications');
-      if (res.data is List) {
-        _shownIds.addAll((res.data as List).whereType<Map>().map((n) => '${n['id']}'));
-      }
+      _shownIds.addAll(ApiPage.from(res.data).rows.map((n) => '${n['id']}'));
     } catch (_) {}
   }
 
   Future<void> _showCount(int count) async {
-    final label = count > 0 ? '$_appName ($count)' : _appName;
+    // The title stays plain (owner, 2026-12-07); the count shows on the bell
+    // and in the tray icon's tooltip only.
     try {
-      await windowManager.setTitle(label);
+      await windowManager.setTitle(_appName);
       await trayManager.setToolTip(count > 0 ? '$_appName - $count unread alert${count == 1 ? '' : 's'}' : _appName);
     } catch (_) {}
   }

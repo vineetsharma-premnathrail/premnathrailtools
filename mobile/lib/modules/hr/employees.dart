@@ -376,6 +376,7 @@ class _EmployeeDetailScreenState extends State<EmployeeDetailScreen> {
     }
     return SubPage(
       title: str(p['name']),
+      eyebrow: 'HR & Administration · Employee',
       actions: [
         if (canEdit)
           headerButton(hasProfile ? 'Edit Profile' : 'Create HR Profile', () async {

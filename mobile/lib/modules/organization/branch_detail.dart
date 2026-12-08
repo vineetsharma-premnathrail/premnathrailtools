@@ -102,7 +102,8 @@ class _BranchDetailScreenState extends State<BranchDetailScreen> {
   @override
   Widget build(BuildContext context) {
     return SubPage(
-      title: 'Branch Details',
+      title: widget.name.isEmpty ? 'Branch Details' : widget.name,
+      eyebrow: 'Organization › Branches',
       body: FutureBuilder<_BranchData>(
         future: _future,
         builder: (ctx, s) {
@@ -158,10 +159,8 @@ class _BranchDetailScreenState extends State<BranchDetailScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // The page title already shows the branch name.
-                  const Caps('Organization › Branches'),
+                  // The page title shows the branch name; summary only here.
                   if (str(b['description']).isNotEmpty || place.isNotEmpty) ...[
-                    const SizedBox(height: 4),
                     Text(str(b['description']).isNotEmpty ? str(b['description']) : place,
                         style: const TextStyle(fontSize: 13, color: Brand.muted)),
                   ],

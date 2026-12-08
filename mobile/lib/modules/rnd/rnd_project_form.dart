@@ -6,6 +6,7 @@ import '../../theme.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/perms.dart';
+import '../../ui/widgets.dart' show showMessage;
 import 'rnd_common.dart';
 
 /// New / Edit Prototype / Research project (portal: projects/new + the
@@ -37,7 +38,7 @@ String normalizeOrigin(Object? v) {
   return (v == 'existing_projects' || v == 'product_improvement') ? 'existing_projects' : 'new_project';
 }
 
-String _inr(Object? v) => v is num ? fmtMoney(v) : '—';
+String _inr(Object? v) => v is num ? fmtMoney(v) : 'not set';
 
 /// Shows the project form; returns the saved project (create) or true-ish
 /// edited project. [project] = edit mode.
@@ -104,14 +105,7 @@ Future<Json?> showProjectForm(BuildContext context, {Json? project}) async {
     },
   );
   if (ok && uploadProblem != null && context.mounted) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(uploadProblem!),
-        backgroundColor: Brand.danger,
-        duration: const Duration(seconds: 10),
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+    await showMessage(context, 'Some attachments did not upload', uploadProblem!, danger: true);
   }
   return ok ? saved : null;
 }

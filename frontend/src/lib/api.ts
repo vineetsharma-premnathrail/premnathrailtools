@@ -3702,6 +3702,13 @@ export const rndApi = {
     const { data } = await apiClient.post(`/rnd/requirement-work/task-documents/${id}/replace`, fd, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 300000 })
     return data
   },
+  /** Any file on a requirement's Documents tab (R&D documents and task files): put a new file in its place. */
+  replaceRequirementDocument: async (id: number, file: File) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    const { data } = await apiClient.post(`/rnd/requirement-work/documents/${id}/replace`, fd, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 300000 })
+    return data
+  },
   // Tasks
   listTasks: async (source: string, id: number): Promise<import('@/types').RndTask[]> => { const { data } = await apiClient.get(`/rnd/requirement-work/${source}/${id}/tasks`); return data },
   myTasks: async (includeDone = false): Promise<import('@/types').RndTask[]> => { const { data } = await apiClient.get('/rnd/requirement-work/tasks/mine', { params: includeDone ? { include_done: true } : undefined }); return data },
@@ -4642,6 +4649,7 @@ export const hrPunchApi = {
 export const hrBiometricApi = {
   status: async () => { const { data } = await apiClient.get('/hr/biometric/status'); return data },
   codes: async () => { const { data } = await apiClient.get('/hr/biometric/codes'); return data },
+  linkCode: async (payload: { device_id: number; code: string; profile_id: number }) => { const { data } = await apiClient.post('/hr/biometric/codes/link', payload); return data },
   punches: async (date: string) => { const { data } = await apiClient.get('/hr/biometric/punches', { params: { date } }); return data },
   approveDevice: async (id: number) => { const { data } = await apiClient.post(`/hr/biometric/devices/${id}/approve`); return data },
   testConnection: async (id: number) => { const { data } = await apiClient.post(`/hr/biometric/devices/${id}/test`); return data },
@@ -5341,4 +5349,17 @@ export const securityApi = {
   /** Plants a "Multiple plants" scope covers besides the person's own branch (Data Access tab). */
   userDataPlants: async (userId: number): Promise<{ home_branch_id: number | null; plant_ids: number[] }> => { const { data } = await apiClient.get(`/users/${userId}/data-plants`); return data },
   saveUserDataPlants: async (userId: number, plantIds: number[]): Promise<{ home_branch_id: number | null; plant_ids: number[] }> => { const { data } = await apiClient.put(`/users/${userId}/data-plants`, { plant_ids: plantIds }); return data },
+}
+
+/** Local AI assistant: status + one-shot chat (answers from the ERP guides, no live data). */
+export const aiApi = {
+  status: async (): Promise<import('@/types').AiStatus> => { const { data } = await apiClient.get('/ai/status'); return data },
+  chat: async (message: string): Promise<import('@/types').AiChatReply> => { const { data } = await apiClient.post('/ai/chat', { message }); return data },
+  /** Read the printed text on a PNG/JPEG picture. The server reads it in memory and stores nothing. */
+  ocr: async (file: File): Promise<import('@/types').AiOcrReply> => {
+    const formData = new FormData()
+    formData.append('file', file)
+    const { data } = await apiClient.post('/ai/ocr', formData, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 70000 })
+    return data
+  },
 }

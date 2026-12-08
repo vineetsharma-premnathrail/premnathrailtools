@@ -28,6 +28,7 @@ class _AlertsScreenState extends State<AlertsScreen> {
   int _unread = 0;
   bool _onlyUnread = false;
   bool _savingPref = false;
+  final _list = GlobalKey<LoadedState<List<Json>>>();
 
   bool get _enabled => Perm.user['notifications_enabled'] != false;
 
@@ -112,6 +113,7 @@ class _AlertsScreenState extends State<AlertsScreen> {
   Widget build(BuildContext context) {
     return SubPage(
       title: 'Notifications',
+      onRefresh: () async => _list.currentState?.reload(),
       actions: [
         if (_unread > 0) WebButton('Mark all read', kind: WebButtonKind.ghost, onPressed: _markAllRead),
         Semantics(
@@ -127,6 +129,7 @@ class _AlertsScreenState extends State<AlertsScreen> {
         ),
       ],
       body: Loaded<List<Json>>(
+        key: _list,
         load: _load,
         builder: (ctx, _, _) {
           final shown = _onlyUnread ? _rows.where((n) => n['is_read'] != true).toList() : _rows;

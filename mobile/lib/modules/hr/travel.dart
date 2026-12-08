@@ -225,7 +225,7 @@ class _TravelDetailScreenState extends State<TravelDetailScreen> {
     return SubPage(
       title: str(t['request_no']),
       bottom: acts.isEmpty ? null : Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.end, children: acts),
-      body: ListView(padding: const EdgeInsets.only(top: 12, bottom: 24), children: [
+      body: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
         padded(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('${t['from_city']} → ${t['to_city']}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: Brand.heading)),
           if (str(t['user_name']).isNotEmpty)
@@ -385,40 +385,47 @@ class _MyTravelPageState extends State<MyTravelPage> {
       emptyText: _status.isNotEmpty ? 'No travel requests with this status.' : 'You have not raised any travel requests yet.',
       header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         PageHeader('My Travel',
-            subtitle: 'Request approval for business trips and keep the tickets, bookings and approval letters with the request.'),
-        if (canCreate)
-          padded(Align(alignment: Alignment.centerLeft, child: headerButton('+ New Travel Request', () => _form()))),
+            subtitle: 'Request approval for business trips and keep the tickets, bookings and approval letters with the request.',
+            actions: [if (canCreate) headerButton('+ New Travel Request', () => _form())]),
         if (_uploadNote != null) padded(ErrorBanner(_uploadNote!)),
         if (_notice != null) padded(NoticeBanner(_notice!)),
-        ChipRow([
-          CountChip('All statuses', null, selected: _status.isEmpty, onTap: () { setState(() => _status = ''); _list.currentState?.reload(); }),
-          for (final e in travelStatusLabels.entries)
-            CountChip(e.value, null, selected: _status == e.key, onTap: () {
-              setState(() => _status = _status == e.key ? '' : e.key);
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: SegmentPills(
+            labels: ['All statuses', ...travelStatusLabels.values],
+            index: _status.isEmpty ? 0 : travelStatusLabels.keys.toList().indexOf(_status) + 1,
+            onChanged: (i) {
+              setState(() => _status = i == 0 ? '' : travelStatusLabels.keys.elementAt(i - 1));
               _list.currentState?.reload();
-            }),
-        ]),
+            },
+          ),
+        ),
       ]),
-      itemBuilder: (ctx, t, reload) {
-        final n = rowsOf(t['attachments']).length;
-        return RecordCard(
-          code: str(t['request_no']),
-          title: '${t['from_city']} → ${t['to_city']}',
-          subtitle: str(t['purpose']),
-          trailing: statusPill(t['status'], travelStatusLabels, travelStatusHex),
-          meta: [
-            ('Dates', travelDates(t)),
-            ('Mode', labelOf(travelModeLabels, t['travel_mode'])),
-            ('Est. cost', '${fmtMoney(t['estimated_cost'])}${toNum(t['advance_required']) > 0 ? ' · Advance ${fmtMoney(t['advance_required'])}' : ''}'),
-            ('Approver', '${str(t['decided_by_name']).isNotEmpty ? t['decided_by_name'] : str(t['approver_name']).isNotEmpty ? t['approver_name'] : (t['status'] == 'pending' ? 'HR' : '—')}'
-                '${str(t['decision_remarks']).isEmpty ? '' : ' “${t['decision_remarks']}”'}'),
-            if (n > 0) ('Files', '$n file${n == 1 ? '' : 's'}'),
-          ],
-          onTap: () => _open(t),
-        );
-      },
+      columns: [
+        WebColumn<Json>('Request', cell: (t) => t['request_no'], link: true, width: 130),
+        WebColumn<Json>('Trip', minWidth: 200, flex: 2, cell: (t) => _trip(t)),
+        WebColumn<Json>('Dates', minWidth: 150, cell: (t) => travelDates(t)),
+        WebColumn<Json>('Mode', width: 120, cell: (t) => labelOf(travelModeLabels, t['travel_mode'])),
+        WebColumn<Json>('Est. cost', minWidth: 140, cell: (t) => '${fmtMoney(t['estimated_cost'])}${toNum(t['advance_required']) > 0 ? ' · Advance ${fmtMoney(t['advance_required'])}' : ''}'),
+        WebColumn<Json>('Approver', minWidth: 150, cell: (t) =>
+            '${str(t['decided_by_name']).isNotEmpty ? t['decided_by_name'] : str(t['approver_name']).isNotEmpty ? t['approver_name'] : (t['status'] == 'pending' ? 'HR' : '—')}'
+            '${str(t['decision_remarks']).isEmpty ? '' : ' “${t['decision_remarks']}”'}'),
+        WebColumn<Json>('Status', width: 110, cell: (t) => statusPill(t['status'], travelStatusLabels, travelStatusHex)),
+      ],
+      onRowTap: (t, reload) => _open(t),
     );
   }
+}
+
+/// Route + purpose (+ file count) cell for the travel tables.
+Widget _trip(Json t) {
+  final n = rowsOf(t['attachments']).length;
+  final sub = joinNonEmpty([t['purpose'], if (n > 0) '$n file${n == 1 ? '' : 's'}']);
+  return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+    Text('${t['from_city']} → ${t['to_city']}', maxLines: 1, overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Brand.heading)),
+    if (sub.isNotEmpty) Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Brand.muted)),
+  ]);
 }
 
 /// HR › Travel (every employee's trips).
@@ -496,7 +503,10 @@ class _HrTravelPageState extends State<HrTravelPage> {
       load: (_, q) => Api.list('/hr/travel', query: {..._common, 'search': q, 'status': _travelStatus}),
       emptyText: 'No travel requests match these filters.',
       header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        const PageHeader('Travel', subtitle: "Every employee's travel requests. Approvals for your own reports also appear under Approvals."),
+        const PageHeader('Travel',
+            eyebrow: 'HR & Administration',
+            subtitle: "Every employee's travel requests. Approvals for your own reports also appear under Approvals. "
+                'Open a request to see its details and files.'),
         if (_notice != null) padded(NoticeBanner(_notice!)),
         Padding(
           padding: const EdgeInsets.only(bottom: 4),
@@ -508,39 +518,30 @@ class _HrTravelPageState extends State<HrTravelPage> {
               ),
             ),
             HrFilterButton(
-              active: dates,
+              active: dates + (_travelStatus.isEmpty ? 0 : 1),
               apply: setState,
-              onClear: () { _from = null; _to = null; },
+              onClear: () { _from = null; _to = null; _travelStatus = ''; },
               fields: (set) => [
+                AppSelect<String>(label: 'Status', hint: 'All statuses', value: _travelStatus.isEmpty ? null : _travelStatus,
+                    options: optionsOf(travelStatusLabels), onChanged: (o) => set(() => _travelStatus = o?.value ?? '')),
                 DateField(label: 'From', value: _from, onChanged: (d) => set(() => _from = d)),
                 DateField(label: 'To', value: _to, onChanged: (d) => set(() => _to = d)),
               ],
             ),
           ]),
         ),
-        ChipRow([
-          CountChip('All statuses', null, selected: _travelStatus.isEmpty, onTap: () => setState(() => _travelStatus = '')),
-          for (final e in travelStatusLabels.entries)
-            CountChip(e.value, null, selected: _travelStatus == e.key, onTap: () => setState(() => _travelStatus = _travelStatus == e.key ? '' : e.key)),
-        ]),
       ]),
-      itemBuilder: (ctx, t, reload) {
-        final n = rowsOf(t['attachments']).length;
-        return RecordCard(
-          code: str(t['request_no']),
-          title: '${t['user_name']} · ${t['from_city']} → ${t['to_city']}',
-          subtitle: str(t['purpose']),
-          trailing: statusPill(t['status'], travelStatusLabels, travelStatusHex),
-          meta: [
-            ('Dates', travelDates(t)),
-            ('Mode', labelOf(travelModeLabels, t['travel_mode'])),
-            ('Est. / Advance', '${fmtMoney(t['estimated_cost'])} / ${fmtMoney(t['advance_required'])}'),
-            ('Approver', str(t['decided_by_name']).isNotEmpty ? str(t['decided_by_name']) : (str(t['approver_name']).isEmpty ? 'HR' : str(t['approver_name']))),
-            if (n > 0) ('Files', '$n file${n == 1 ? '' : 's'}'),
-          ],
-          onTap: () => _open(t),
-        );
-      },
+      columns: [
+        WebColumn<Json>('Request', cell: (t) => t['request_no'], link: true, width: 130),
+        WebColumn<Json>('Employee', minWidth: 150, cell: (t) => t['user_name']),
+        WebColumn<Json>('Trip', minWidth: 200, flex: 2, cell: (t) => _trip(t)),
+        WebColumn<Json>('Dates', minWidth: 150, cell: (t) => travelDates(t)),
+        WebColumn<Json>('Mode', width: 120, cell: (t) => labelOf(travelModeLabels, t['travel_mode'])),
+        WebColumn<Json>('Est. / Advance', minWidth: 150, cell: (t) => '${fmtMoney(t['estimated_cost'])} / ${fmtMoney(t['advance_required'])}'),
+        WebColumn<Json>('Approver', minWidth: 140, cell: (t) => str(t['decided_by_name']).isNotEmpty ? str(t['decided_by_name']) : (str(t['approver_name']).isEmpty ? 'HR' : str(t['approver_name']))),
+        WebColumn<Json>('Status', width: 110, cell: (t) => statusPill(t['status'], travelStatusLabels, travelStatusHex)),
+      ],
+      onRowTap: (t, reload) => _open(t),
     );
   }
 }

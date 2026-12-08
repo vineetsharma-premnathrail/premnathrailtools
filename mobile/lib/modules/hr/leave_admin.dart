@@ -166,52 +166,59 @@ class _HrLeavePageState extends State<HrLeavePage> {
     if (ok && res != null && mounted) _refresh("${res!['user_name']}'s ${res!['leave_type_name']} for ${res!['year']} is now ${numTxt(res!['available'])} days.");
   }
 
+  Widget _two(String a, String b) => Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+        Text(a, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Brand.heading)),
+        if (b.isNotEmpty) Text(b, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Brand.muted)),
+      ]);
+
   @override
   Widget build(BuildContext context) {
     final header = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      PageHeader('Leave', subtitle: 'All leave requests and employee leave balances.', actions: [
+      PageHeader('Leave', eyebrow: 'HR & Administration', subtitle: 'All leave requests and employee leave balances.', actions: [
         if (_tab == 0 && Perm.can('hr', 'leave', 'create')) headerButton('+ Apply on behalf', _applyOnBehalf),
+        if (_tab == 1 && _canAdjust) headerButton('Adjust balance', () => _adjust(), primary: false),
+        if (_tab == 1 && _canAllot) headerButton('Allot year', _allot, icon: Icons.event_available_rounded),
       ]),
-      if (_tab == 1 && (_canAllot || _canAdjust))
-        padded(Wrap(spacing: 8, children: [
-          if (_canAdjust) headerButton('Adjust balance', () => _adjust(), primary: false),
-          if (_canAllot) headerButton('Allot year', _allot, icon: Icons.event_available_rounded),
-        ])),
       SubTabs(labels: const ['Requests', 'Balances'], index: _tab, onChanged: (i) => setState(() => _tab = i)),
       if (_notice != null) padded(NoticeBanner(_notice!)),
     ]);
     final typeOpts = [for (final t in _types) Option(asInt(t['id']) ?? 0, str(t['name']))];
+    final thisYear = DateTime.now().year;
     if (_tab == 1) {
       return ApiListView(
         key: ValueKey('bal_${_year}_${_balType}_$_rev'),
         searchHint: 'Search employee…',
         load: (_, q) => Api.list('/hr/leave/balances', query: {'year': _year, 'leave_type_id': _balType, 'search': q}),
         emptyText: 'No balances for $_year yet. Use “Allot year” to give every active employee their annual quota.',
-        header: Column(children: [
+        header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           header,
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Row(children: [
-              Expanded(child: AppSelect<int>(label: 'Year', value: _year, clearable: false, options: yearOptions(), onChanged: (o) => setState(() => _year = o?.value ?? _year))),
-              const SizedBox(width: 8),
-              Expanded(child: AppSelect<int>(label: 'All leave types', value: _balType, options: typeOpts, onChanged: (o) => setState(() => _balType = o?.value))),
-            ]),
-          ),
+          padded(Align(
+            alignment: Alignment.centerLeft,
+            child: HrFilterButton(
+              active: (_year != thisYear ? 1 : 0) + (_balType != null ? 1 : 0),
+              apply: setState,
+              onClear: () {
+                _year = thisYear;
+                _balType = null;
+              },
+              fields: (set) => [
+                AppSelect<int>(label: 'Year', value: _year, clearable: false, options: yearOptions(), onChanged: (o) => set(() => _year = o?.value ?? _year)),
+                AppSelect<int>(label: 'Leave type', hint: 'All leave types', value: _balType, options: typeOpts, onChanged: (o) => set(() => _balType = o?.value)),
+              ],
+            ),
+          )),
         ]),
-        itemBuilder: (ctx, b, reload) => RecordCard(
-          title: str(b['user_name']),
-          subtitle: joinNonEmpty([b['employee_code'], b['department_name']]),
-          trailing: Text(b['is_paid'] == false ? '—' : numTxt(b['available']), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Brand.heading)),
-          meta: [
-            ('Leave type', '${b['leave_type_name']} ${str(b['leave_type_code'])}'),
-            ('Carried', numTxt(b['opening'])),
-            ('Allotted', numTxt(b['allotted'])),
-            ('Adjusted', '${toNum(b['adjusted']) > 0 ? '+' : ''}${numTxt(b['adjusted'])}'),
-            ('Used', numTxt(b['used'])),
-            ('Pending', numTxt(b['pending'])),
-          ],
-          onTap: _canAdjust ? () => _adjust(b) : null,
-        ),
+        columns: [
+          WebColumn<Json>('Employee', minWidth: 200, flex: 2, cell: (b) => _two(str(b['user_name']), joinNonEmpty([b['employee_code'], b['department_name']]))),
+          WebColumn<Json>('Leave type', minWidth: 140, cell: (b) => '${b['leave_type_name']} ${str(b['leave_type_code'])}'),
+          WebColumn<Json>('Carried', width: 90, numeric: true, cell: (b) => numTxt(b['opening'])),
+          WebColumn<Json>('Allotted', width: 90, numeric: true, cell: (b) => numTxt(b['allotted'])),
+          WebColumn<Json>('Adjusted', width: 90, numeric: true, cell: (b) => '${toNum(b['adjusted']) > 0 ? '+' : ''}${numTxt(b['adjusted'])}'),
+          WebColumn<Json>('Used', width: 80, numeric: true, cell: (b) => numTxt(b['used'])),
+          WebColumn<Json>('Pending', width: 90, numeric: true, cell: (b) => numTxt(b['pending'])),
+          WebColumn<Json>('Available', width: 100, numeric: true, cell: (b) => b['is_paid'] == false ? null : numTxt(b['available'])),
+        ],
+        onRowTap: _canAdjust ? (b, reload) => _adjust(b) : null,
       );
     }
     return ApiListView(
@@ -221,51 +228,47 @@ class _HrLeavePageState extends State<HrLeavePage> {
         'limit': 2000, 'status': _status, 'leave_type_id': _type, 'search': q, 'date_from': isoOrNull(_from), 'date_to': isoOrNull(_to),
       }),
       emptyText: 'No leave requests match these filters.',
-      header: Column(children: [
+      header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         header,
-        ChipRow([
-          CountChip('All statuses', null, selected: _status.isEmpty, onTap: () => setState(() => _status = '')),
-          for (final e in requestStatusLabels.entries)
-            CountChip(e.value, null, selected: _status == e.key, onTap: () => setState(() => _status = _status == e.key ? '' : e.key)),
-        ]),
-        Padding(
-          padding: const EdgeInsets.only(bottom: 8),
-          child: Column(children: [
-            AppSelect<int>(label: 'All leave types', value: _type, options: typeOpts, onChanged: (o) => setState(() => _type = o?.value)),
-            const SizedBox(height: 8),
-            Row(children: [
-              Expanded(child: DateField(label: 'From', value: _from, onChanged: (d) => setState(() => _from = d))),
-              const SizedBox(width: 8),
-              Expanded(child: DateField(label: 'To', value: _to, onChanged: (d) => setState(() => _to = d))),
-            ]),
-          ]),
-        ),
+        padded(Align(
+          alignment: Alignment.centerLeft,
+          child: HrFilterButton(
+            active: [_type, _from, _to].where((v) => v != null).length + (_status.isEmpty ? 0 : 1),
+            apply: setState,
+            onClear: () {
+              _status = '';
+              _type = null;
+              _from = null;
+              _to = null;
+            },
+            fields: (set) => [
+              AppSelect<String>(label: 'Status', hint: 'All statuses', value: _status.isEmpty ? null : _status,
+                  options: optionsOf(requestStatusLabels), onChanged: (o) => set(() => _status = o?.value ?? '')),
+              AppSelect<int>(label: 'Leave type', hint: 'All leave types', value: _type, options: typeOpts, onChanged: (o) => set(() => _type = o?.value)),
+              DateField(label: 'From', value: _from, onChanged: (d) => set(() => _from = d)),
+              DateField(label: 'To', value: _to, onChanged: (d) => set(() => _to = d)),
+            ],
+          ),
+        )),
       ]),
-      itemBuilder: (ctx, r, reload) => RecordCard(
-        code: str(r['request_no']),
-        title: '${r['user_name']} · ${r['leave_type_name']}',
-        subtitle: joinNonEmpty([r['employee_code'], r['department_name'], r['reason']]),
-        trailing: statusPill(r['status'], requestStatusLabels, requestStatusHex),
-        meta: [
-          ('Dates', leaveDates(r)),
-          ('Days', numTxt(r['days'])),
-          ('Approver / decision',
-              '${r['status'] == 'pending' ? (str(r['approver_name']).isEmpty ? 'HR (no manager)' : r['approver_name']) : (str(r['decided_by_name']).isEmpty ? '—' : r['decided_by_name'])}'
-              '${str(r['decision_remarks']).isEmpty ? '' : ' “${r['decision_remarks']}”'}'),
-          ('Applied', fmtDate(r['created_at'])),
-        ],
-        onTap: () {
-          final acts = <Widget>[
-            if (str(r['attachment_path']).isNotEmpty)
-              LinkAction('File', () { Navigator.pop(context); openApiFile(context, '/hr/leave/requests/${r['id']}/attachment', '${r['request_no']}_attachment'); }),
-            if (r['can_decide'] == true) LinkAction('Approve', () { Navigator.pop(context); _decide('approve', r); }, color: Brand.success),
-            if (r['can_decide'] == true) LinkAction('Reject', () { Navigator.pop(context); _decide('reject', r); }, color: Brand.danger),
-            if (r['can_cancel'] == true) LinkAction('Cancel', () { Navigator.pop(context); _decide('cancel', r); }, color: Brand.muted),
-          ];
-          if (acts.isEmpty) return;
-          showRowActions(context, (_) => acts);
-        },
-      ),
+      columns: [
+        WebColumn<Json>('Request', width: 130, cell: (r) => _two(str(r['request_no']), fmtDate(r['created_at']))),
+        WebColumn<Json>('Employee', minWidth: 180, cell: (r) => _two(str(r['user_name']), joinNonEmpty([r['employee_code'], r['department_name']]))),
+        WebColumn<Json>('Leave', minWidth: 150, cell: (r) => _two(str(r['leave_type_name']), str(r['reason']))),
+        WebColumn<Json>('Dates', minWidth: 150, cell: (r) => leaveDates(r)),
+        WebColumn<Json>('Days', width: 70, numeric: true, cell: (r) => numTxt(r['days'])),
+        WebColumn<Json>('Status', width: 110, cell: (r) => statusPill(r['status'], requestStatusLabels, requestStatusHex)),
+        WebColumn<Json>('Approver / decision', minWidth: 170, cell: (r) =>
+            '${r['status'] == 'pending' ? (str(r['approver_name']).isEmpty ? 'HR (no manager)' : r['approver_name']) : (str(r['decided_by_name']).isEmpty ? '—' : r['decided_by_name'])}'
+            '${str(r['decision_remarks']).isEmpty ? '' : ' “${r['decision_remarks']}”'}'),
+        WebColumn<Json>('', minWidth: 200, cell: (r) => Wrap(spacing: 6, runSpacing: 4, children: [
+              if (str(r['attachment_path']).isNotEmpty)
+                WebButton('File', small: true, onPressed: () => openApiFile(context, '/hr/leave/requests/${r['id']}/attachment', '${r['request_no']}_attachment')),
+              if (r['can_decide'] == true) WebButton('Approve', small: true, kind: WebButtonKind.primary, onPressed: () => _decide('approve', r)),
+              if (r['can_decide'] == true) WebButton('Reject', small: true, kind: WebButtonKind.danger, onPressed: () => _decide('reject', r)),
+              if (r['can_cancel'] == true) WebButton('Cancel', small: true, onPressed: () => _decide('cancel', r)),
+            ])),
+      ],
     );
   }
 }

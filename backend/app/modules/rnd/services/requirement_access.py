@@ -99,6 +99,12 @@ def can_create_technical_offer(db: Session, user: User) -> bool:
     return is_head(db, user) or can_feature(user, "rnd", "requirements", "offer_team", "create")
 
 
+def can_share_with_bd(db: Session, user: User) -> bool:
+    """'Share with BD' on the Documents tab: the R&D head, admin, or R&D › Requirements ›
+    Share with BD › Submit ticked on purpose (Organization › Role & Permissions)."""
+    return user.role == "admin" or is_head(db, user) or can_feature(user, "rnd", "requirements", "share_bd", "submit")
+
+
 def can_view_technical_offer(db: Session, user: User) -> bool:
     """Creators, plus Technical Offer team › View — they see every requirement
     and its offers but can't create or change them."""
@@ -267,6 +273,7 @@ def access_for(db: Session, user: User, source: str, record_id: int) -> dict:
         "view": False, "download": False, "upload": False, "respond": False,
         "is_head": head, "is_rnd_side": rnd_side, "can_review": can_accept(db, user),
         "create_technical_offer": can_create_technical_offer(db, user),
+        "share_bd": can_share_with_bd(db, user),
         # False = the Tasks tab lists only the user's own tasks (held / given) and their sub-tasks.
         "sees_all": sees_all,
     }

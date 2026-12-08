@@ -13,8 +13,8 @@ import 'hr_common.dart';
 // Portal: components/hr/employee/EmployeeDocumentsTab.tsx
 
 const _docTypes = [
-  'ID Proof', 'Address Proof', 'PAN Card', 'Aadhaar Card', 'Passport', 'Driving Licence', 'Offer Letter', 'Appointment Letter',
-  'Educational Certificate', 'Experience Letter', 'Relieving Letter', 'Medical Certificate', 'Bank Details', 'Photograph',
+  'ID Proof', 'PAN Card', 'Aadhaar Card', 'Passport', 'Driving Licence', 'Offer Letter', 'Appointment Letter',
+  'Educational Certificate', 'Experience Letter', 'Relieving Letter', 'Bank Details', 'Photograph',
   'Confirmation Letter', 'Increment / Promotion Letter', 'Warning / Disciplinary', 'Other',
 ];
 const _confidentiality = ['Confidential', 'Internal', 'HR Only'];

@@ -8,6 +8,9 @@ GET	/api/v1/accounts/receivables/meta	GAP-FIXED	was get_current_user only; now _
 GET	/api/v1/accounts/settings	OK-INTERNAL	module access (p2p/crm/hr override to tab View); values are the module's own limits/defaults that its forms read (Finance proof rules, Service approval banner); editing is separately gated. Owner decision open: tightening accounts/erp reads to Settings tab View would hide those values from the module forms
 PUT	/api/v1/accounts/settings	OK-INTERNAL	write gate is the settings_editor dependency: module access, then admin or explicit <module>:settings:edit grant (moved from the body into a dependency in phase 5)
 POST	/api/v1/accounts/settings/reset/{key}	OK-INTERNAL	write gate is the settings_editor dependency: module access, then admin or explicit <module>:settings:edit grant (moved from the body into a dependency in phase 5)
+GET	/api/v1/ai/status	SELF-SERVICE	any signed-in active user; only says whether the assistant is switched on (no ERP data)
+POST	/api/v1/ai/chat	SELF-SERVICE	any signed-in active user; forwards the question to the local assistant service, which has no ERP data access and cannot write; question/reply never logged or stored; 20 questions per user per minute
+POST	/api/v1/ai/ocr	SELF-SERVICE	any signed-in active user; reads a PNG/JPEG or PDF (max 8 MB, 10 pages) in memory: PDF pages use their own text, pictures and scanned pages go to the local assistant service; file and text never logged or stored; 5 files per user per minute
 GET	/api/v1/analytics/cockpit	OK-INTERNAL	body: admin, Partner or organization:cockpit:view; KPIs of modules the caller cannot open are restricted
 GET	/api/v1/approvals/decided	SELF-SERVICE	engine.decided_by_me: caller's own decisions
 GET	/api/v1/approvals/email	PUBLIC	email approval link: signed 72 h approval_mail token, confirm page, never GET-approve

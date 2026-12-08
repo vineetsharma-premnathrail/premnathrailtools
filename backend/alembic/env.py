@@ -257,7 +257,7 @@ from app.modules.hr.models.roster import HrShiftPattern, HrShiftRoster
 from app.modules.hr.models.punch import HrPunch
 from app.modules.hr.models.attendance_period import HrAttendancePeriod
 from app.modules.hr.models.statutory_register import HrStatutoryRegister
-from app.modules.hr.models.biometric import HrBiometricDevice, HrAdmsRequest
+from app.modules.hr.models.biometric import HrBiometricDevice, HrAdmsRequest, HrBiometricCode
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.

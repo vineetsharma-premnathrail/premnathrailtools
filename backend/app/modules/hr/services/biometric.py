@@ -1,8 +1,8 @@
 """eSSL / ZKTeco machines (ADMS push) — punches into attendance, connection state.
 
 ATTLOG lines arrive tab-separated: "<User ID>\t<YYYY-MM-DD HH:MM:SS>\t<status>\t<verify>...".
-The User ID is the employee's Employee ID (or an older Biometric Code); the
-time is the machine clock (IST). A punch becomes an hr_punches row with
+The User ID is the person's Attendance ID on that machine (each machine has its
+own codes, set on the employee record); the time is the machine clock (IST). A punch becomes an hr_punches row with
 source 'biometric' and device_id = machine serial; the same employee + minute
 already stored is a duplicate and skipped, so re-reading the raw log is safe.
 
@@ -20,7 +20,6 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy.orm import Session
 
 from app.modules.hr.models.biometric import HrAdmsRequest, HrBiometricDevice
-from app.modules.hr.models.employee_profile import HrEmployeeProfile
 from app.modules.hr.models.punch import HrPunch
 from app.modules.hr.services.punches import derive_days, parse_timestamp
 
@@ -42,18 +41,15 @@ class IngestResult:
     days: set = field(default_factory=set)
 
 
-def code_map(db: Session) -> dict[str, int]:
-    """Machine User ID (upper-case) -> portal user id. Employee ID wins over an old Biometric Code."""
-    P = HrEmployeeProfile
-    out: dict[str, int] = {}
-    for code, uid in db.query(P.biometric_code, P.user_id).filter(P.biometric_code.isnot(None), P.user_id.isnot(None)).all():
-        out[code.strip().upper()] = uid
-    for code, uid in db.query(P.employee_code, P.user_id).filter(P.employee_code.isnot(None), P.user_id.isnot(None)).all():
-        out[code.strip().upper()] = uid
-    return out
+def code_map(db: Session) -> dict[tuple[str, str], int]:
+    """(machine serial, User ID upper-case) -> portal user id, from the Attendance IDs set per
+    machine (services/biometric_codes.py). The Employee ID is not a machine code (owner, 2026-12-08)."""
+    from app.modules.hr.services.biometric_codes import code_map as _codes
+
+    return _codes(db)
 
 
-def ingest_attlog(db: Session, device: HrBiometricDevice, body: str, codes: dict[str, int] | None = None,
+def ingest_attlog(db: Session, device: HrBiometricDevice, body: str, codes: dict[tuple[str, str], int] | None = None,
                   seen: set | None = None) -> IngestResult:
     """Store an ATTLOG batch as punches (flush only; the caller commits)."""
     codes = code_map(db) if codes is None else codes
@@ -70,7 +66,7 @@ def ingest_attlog(db: Session, device: HrBiometricDevice, body: str, codes: dict
         if not code or ts is None:
             res.bad_lines += 1
             continue
-        uid = codes.get(code.upper())
+        uid = codes.get((device.serial_no, code.upper()))
         if uid is None:
             res.unlinked[code] = res.unlinked.get(code, 0) + 1
             continue

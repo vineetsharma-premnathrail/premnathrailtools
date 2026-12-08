@@ -115,7 +115,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
         });
       }
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) await showMessage(context, 'Could not refresh the tasks', ApiClient.describe(e), danger: true);
     }
   }
 
@@ -130,7 +130,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     try {
       _replace(await widget.api.progress(_id, body));
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) await showMessage(context, 'Progress not saved', ApiClient.describe(e), danger: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -649,26 +649,24 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
           if (checklist.isEmpty)
             Text('No checklist steps.${canEdit ? ' Add them with Edit.' : ''}', style: const TextStyle(color: Brand.muted)),
           for (final c in checklist)
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              dense: true,
-              controlAffinity: ListTileControlAffinity.leading,
-              value: boolOf(c['done']),
-              onChanged: isOpen && canProgress && !_busy ? (v) => _progress({'item_id': c['id'], 'done': v == true}) : null,
-              title: Text(
-                str(c, 'text') ?? '',
-                style: TextStyle(
-                  fontSize: 13.5,
-                  color: boolOf(c['done']) ? Brand.muted : Brand.heading,
-                  decoration: boolOf(c['done']) ? TextDecoration.lineThrough : null,
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                CheckField(
+                  label: str(c, 'text') ?? '',
+                  value: boolOf(c['done']),
+                  enabled: isOpen && canProgress && !_busy,
+                  onChanged: (v) => _progress({'item_id': c['id'], 'done': v}),
                 ),
-              ),
-              subtitle: boolOf(c['done']) && c['done_by'] != null
-                  ? Text(
+                if (boolOf(c['done']) && c['done_by'] != null)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 32, bottom: 4),
+                    child: Text(
                       '${c['done_by']}${c['done_at'] != null ? ' · ${fmtDateTime(c['done_at'])}' : ''}',
-                      style: const TextStyle(fontSize: 11),
-                    )
-                  : null,
+                      style: const TextStyle(fontSize: 11.5, color: Brand.muted),
+                    ),
+                  ),
+              ],
             ),
         ],
       ),
@@ -711,19 +709,19 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
               children: [
                 SizedBox(
                   width: 110,
-                  child: TextField(
+                  child: AppTextField(
                     controller: _pct,
+                    label: 'Progress %',
                     keyboardType: TextInputType.number,
                     onChanged: (_) => setState(() {}),
-                    decoration: fieldDecoration('Progress %'),
                   ),
                 ),
                 const SizedBox(width: 8),
-                OutlinedButton(
+                WebButton(
+                  'Save progress',
                   onPressed: _busy || !pctValid || int.parse(pctText) == (intOf(t['progress_percent']) ?? 0)
                       ? null
                       : () => _progress({'progress_percent': int.parse(pctText)}),
-                  child: const Text('Save progress'),
                 ),
               ],
             ),
@@ -778,8 +776,11 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     ),
     if (canSplit)
       Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-        child: FilledButton.icon(onPressed: _subtask, icon: const Icon(Icons.add_rounded), label: const Text('Add Sub-task')),
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: WebButton('+ Add Sub-task', kind: WebButtonKind.primary, onPressed: _subtask),
+        ),
       ),
     if (subs.isEmpty) const EmptyView('No sub-tasks yet.', icon: Icons.checklist_rounded),
     for (final s in subs) TaskRowCard(task: s, depth: 0, all: _all, me: _me, onTap: () => _openTask(tid(s))),
@@ -795,11 +796,10 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
       const RndNote("Files given with the task, the assignee's work, and files sent with approval requests.", color: Brand.muted),
       if (canUpload)
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-          child: FilledButton.icon(
-            onPressed: _update,
-            icon: const Icon(Icons.upload_file_rounded),
-            label: const Text('Upload files'),
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: WebButton('Upload files', kind: WebButtonKind.primary, icon: Icons.upload_file_rounded, onPressed: _update),
           ),
         ),
       if (docCount(t) == 0)
@@ -825,18 +825,22 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
       ),
       if (canAsk && !boolOf(t['pending_approval']))
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-          child: FilledButton.icon(
-            onPressed: _approval,
-            icon: const Icon(Icons.verified_user_outlined),
-            label: const Text('Ask for approval'),
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: WebButton('Ask for approval', kind: WebButtonKind.primary, onPressed: _approval),
           ),
         ),
       if (approvals.isEmpty) const EmptyView('No approval requests.', icon: Icons.verified_user_outlined),
       for (final a in approvals)
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-          child: Card(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Brand.border),
+            ),
             child: Padding(
               padding: const EdgeInsets.all(12),
               child: Column(
@@ -846,7 +850,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                     children: [
                       Expanded(
                         child: Text(
-                          '${a['requested_by'] ?? '—'}${intOf(a['requested_by_id']) == _me ? ' (you)' : ''} · ${fmtDateTime(a['requested_at'])}',
+                          '${a['requested_by'] ?? 'Someone'}${intOf(a['requested_by_id']) == _me ? ' (you)' : ''} · ${fmtDateTime(a['requested_at'])}',
                           style: const TextStyle(fontSize: 12, color: Brand.muted),
                         ),
                       ),
@@ -860,7 +864,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                     Padding(
                       padding: const EdgeInsets.only(top: 6),
                       child: Text(
-                        '${a['status'] == 'approved' ? 'Approved' : 'Rejected'} by ${a['decided_by'] ?? '—'} · ${fmtDateTime(a['decided_at'])}'
+                        '${a['status'] == 'approved' ? 'Approved' : 'Rejected'}${a['decided_by'] != null ? ' by ${a['decided_by']}' : ''} · ${fmtDateTime(a['decided_at'])}'
                         '${a['decision_remarks'] != null ? ' — ${a['decision_remarks']}' : ''}',
                         style: const TextStyle(fontSize: 12.5, color: Brand.muted),
                       ),
@@ -868,30 +872,19 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                   if (a['status'] == 'pending' && canDecide)
                     Padding(
                       padding: const EdgeInsets.only(top: 8),
-                      child: Row(
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
                         children: [
-                          Expanded(
-                            child: OutlinedButton(
-                              style: OutlinedButton.styleFrom(foregroundColor: Brand.success),
-                              onPressed: () => _decide(a, true),
-                              child: const Text('Approve'),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: OutlinedButton(
-                              style: OutlinedButton.styleFrom(foregroundColor: Brand.danger),
-                              onPressed: () => _decide(a, false),
-                              child: const Text('Reject'),
-                            ),
-                          ),
+                          WebButton('Approve', kind: WebButtonKind.primary, onPressed: () => _decide(a, true)),
+                          WebButton('Reject', kind: WebButtonKind.danger, onPressed: () => _decide(a, false)),
                         ],
                       ),
                     ),
                   if (a['status'] == 'pending' && !canDecide && intOf(a['requested_by_id']) == _me)
                     Padding(
                       padding: const EdgeInsets.only(top: 8),
-                      child: OutlinedButton(onPressed: () => _withdraw(a), child: const Text('Withdraw request')),
+                      child: WebButton('Withdraw request', onPressed: () => _withdraw(a)),
                     ),
                 ],
               ),
@@ -964,7 +957,7 @@ class EventTile extends StatelessWidget {
     final action = str(e, 'action') ?? '';
     final meta = _eventMeta[action] ?? (action, '#78716c', '');
     final color = hexColor(meta.$2);
-    final by = str(e, 'by') ?? '—';
+    final by = str(e, 'by') ?? 'System';
     final body = Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1035,6 +1028,6 @@ class EventTile extends StatelessWidget {
         ),
       ],
     );
-    return padded ? Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 14), child: body) : body;
+    return padded ? Padding(padding: const EdgeInsets.only(bottom: 14), child: body) : body;
   }
 }

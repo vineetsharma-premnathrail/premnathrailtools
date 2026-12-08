@@ -229,12 +229,12 @@ class _OrgChartPageState extends State<OrgChartPage> {
             runSpacing: 10,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              SizedBox(
-                width: 360,
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 360),
                 child: SearchField(hint: 'Find a person, designation or department…', onChanged: (v) => setState(() => _q = v)),
               ),
-              SizedBox(
-                width: 240,
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 240),
                 child: AppSelect<String>(
                     label: '',
                     hint: 'All departments',
@@ -243,8 +243,8 @@ class _OrgChartPageState extends State<OrgChartPage> {
                     onChanged: (o) => setState(() => _dept = o?.value)),
               ),
               if (!filtering) ...[
-                OutlinedButton(onPressed: () => setState(() => _open.addAll(children.keys)), child: const Text('Expand all')),
-                OutlinedButton(onPressed: () => setState(_open.clear), child: const Text('Collapse all')),
+                WebButton('Expand all', onPressed: () => setState(() => _open.addAll(children.keys))),
+                WebButton('Collapse all', onPressed: () => setState(_open.clear)),
               ] else
                 HintText('${matches.length} match${matches.length == 1 ? '' : 'es'}'),
             ],

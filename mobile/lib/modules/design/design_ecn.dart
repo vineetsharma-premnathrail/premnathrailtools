@@ -129,7 +129,7 @@ Future<int?> showEcnForm(BuildContext context, {Json? existing}) async {
   ];
   final boms = [
     for (final b in jsonList(e?['boms']))
-      _Affected(asInt(b['bom_id'])!, '${str(b['bom_number']).isEmpty ? 'BOM #${b['bom_id']}' : b['bom_number']} — ${str(b['title'])}', str(b['change_description'])),
+      _Affected(asInt(b['bom_id'])!, '${str(b['bom_number']).isEmpty ? 'BOM' : b['bom_number']} — ${str(b['title'])}', str(b['change_description'])),
   ];
   final eff = EcnEffectivity(e);
   int? id;

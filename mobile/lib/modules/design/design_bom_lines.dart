@@ -31,7 +31,7 @@ class BomLineDraft {
         position: str(l['position']),
         isNew: l['store_item_id'] == null,
         itemId: asInt(l['store_item_id']),
-        itemLabel: l['store_item_id'] == null ? null : '${str(l['item_code']).isEmpty ? '#${l['store_item_id']}' : l['item_code']} — ${str(l['item_name'])}',
+        itemLabel: l['store_item_id'] == null ? null : str(l['item_code']).isEmpty ? str(l['item_name']) : '${l['item_code']} — ${str(l['item_name'])}',
         newName: str(l['new_item_name']),
         newSpec: str(l['new_item_spec']),
         quantity: _qty(l['quantity']),

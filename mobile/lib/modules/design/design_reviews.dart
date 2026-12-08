@@ -193,7 +193,7 @@ class _DesignReviewsTabState extends State<DesignReviewsTab> {
         title: str(s['customer_name']),
         subtitle: nullIfEmpty(str(s['pm_project_label'] ?? s['erp_project_label'])),
         trailing: Padding(padding: const EdgeInsets.only(left: 8), child: subStatusBadge(s['status'])),
-        meta: [
+        meta: cardMeta([
           ('Drawings', '${jsonList(s['lines']).length}'),
           ('Sent', fmtDate(s['sent_date'])),
           ('Due', '${fmtDate(s['response_due_date'])}${s['is_overdue'] == true ? ' · overdue' : ''}'),
@@ -201,7 +201,7 @@ class _DesignReviewsTabState extends State<DesignReviewsTab> {
           ('Response', fmtDate(s['response_date'])),
           if (s['turnaround_days'] != null) ('Turnaround', '${s['turnaround_days']} days'),
           ('Open comments', '${s['open_comments'] ?? 0}'),
-        ],
+        ]),
         onTap: () async {
           await Navigator.of(ctx).push(MaterialPageRoute(builder: (_) => DesignSubmissionDetail(id: asInt(s['id'])!)));
           reload();
@@ -255,7 +255,7 @@ Future<int?> showSubmissionForm(BuildContext context, {Json? existing}) async {
       const Caps('Drawings to send *'),
       Wrap(spacing: 6, runSpacing: 6, children: [
         for (final en in selected.entries)
-          InputChip(label: Text(en.value), onDeleted: () => setS(() => selected.remove(en.key))),
+          RemovableChip(en.value, onRemove: () => setS(() => selected.remove(en.key))),
       ]),
       AppSelect<int>(
         key: ValueKey('aw$customerId${selected.length}'),

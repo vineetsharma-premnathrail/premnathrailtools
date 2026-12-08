@@ -160,12 +160,45 @@ class _DesignDocumentsTabState extends State<DesignDocumentsTab> {
         'discipline': _discipline,
         'search': search,
       }),
+      columns: webNarrow(context)
+          ? null
+          : [
+              WebColumn<Json>('Doc Number',
+                  cell: (d) => str(d['doc_number']) + (str(d['legacy_number']).isEmpty ? '' : '\nold: ${d['legacy_number']}'),
+                  width: 140,
+                  link: true),
+              WebColumn<Json>('Title', cell: (d) => str(d['title']), flex: 2, minWidth: 180),
+              WebColumn<Json>('Type', cell: (d) => labelOf(docTypeLabels, d['document_type']), minWidth: 120),
+              WebColumn<Json>('Discipline', cell: (d) => labelOf(disciplineLabels, d['discipline']), minWidth: 110),
+              WebColumn<Json>('Customer',
+                  cell: (d) => str(d['customer_name']).isEmpty
+                      ? '—'
+                      : '${d['customer_name']}${d['customer_approval_required'] == true ? ' · approval required' : ''}',
+                  minWidth: 140),
+              WebColumn<Json>('Controlled Rev',
+                  cell: (d) => str(d['released_revision_label']).isEmpty
+                      ? 'Not released'
+                      : '${d['released_revision_label']} · ${fmtDate(d['released_at'])}',
+                  minWidth: 140),
+              WebColumn<Json>('Work in Progress',
+                  cell: (d) => str(d['open_revision_label']).isEmpty
+                      ? '—'
+                      : '${d['open_revision_label']} ${_openRevLabels[str(d['open_revision_status'])] ?? ''}'
+                          '${str(d['pending_with_name']).isEmpty ? '' : ' · with ${d['pending_with_name']}'}',
+                  minWidth: 160),
+              WebColumn<Json>('Owner', cell: (d) => txt(d['owner_name']), minWidth: 120),
+              WebColumn<Json>('Status', cell: (d) => docStatusBadge(d['display_status']), width: 140),
+            ],
+      onRowTap: (d, reload) async {
+        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => DesignDocumentDetail(id: asInt(d['id'])!)));
+        reload();
+      },
       itemBuilder: (ctx, d, reload) => RecordCard(
         code: str(d['doc_number']) + (str(d['legacy_number']).isEmpty ? '' : '  (old: ${d['legacy_number']})'),
         title: str(d['title']),
         subtitle: nullIfEmpty(str(d['pm_project_label'] ?? d['erp_project_label'])),
         trailing: Padding(padding: const EdgeInsets.only(left: 8), child: docStatusBadge(d['display_status'])),
-        meta: [
+        meta: cardMeta([
           ('Type', labelOf(docTypeLabels, d['document_type'])),
           ('Discipline', labelOf(disciplineLabels, d['discipline'])),
           if (str(d['customer_name']).isNotEmpty)
@@ -183,7 +216,7 @@ class _DesignDocumentsTabState extends State<DesignDocumentsTab> {
                   '${str(d['pending_with_name']).isEmpty ? '' : ' · with ${d['pending_with_name']}'}'
             ),
           ('Owner', txt(d['owner_name'])),
-        ],
+        ]),
         onTap: () async {
           await Navigator.of(ctx).push(MaterialPageRoute(builder: (_) => DesignDocumentDetail(id: asInt(d['id'])!)));
           reload();
@@ -649,15 +682,13 @@ class _DesignDocumentDetailState extends State<DesignDocumentDetail> {
           Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text('${i + 1}. ${items[i]['text']}', style: const TextStyle(fontSize: 14, color: Brand.heading)),
             const SizedBox(height: 6),
-            Wrap(spacing: 6, children: [
-              for (final res in const ['ok', 'not_ok', 'na'])
-                ChoiceChip(
-                  label: Text(_resultLabels[res]!),
-                  selected: answers[asInt(items[i]['id'])] == res,
-                  selectedColor: _resultColors[res]!.withValues(alpha: 0.2),
-                  onSelected: (_) => setS(() => answers[asInt(items[i]['id'])!] = res),
-                ),
-            ]),
+            ChoicePills<String>(
+              label: '',
+              options: [for (final res in const ['ok', 'not_ok', 'na']) Option(res, _resultLabels[res]!)],
+              value: answers[asInt(items[i]['id'])],
+              colors: _resultColors,
+              onChanged: (res) => setS(() => answers[asInt(items[i]['id'])!] = res),
+            ),
             const SizedBox(height: 6),
             AppTextField(
                 label: answers[asInt(items[i]['id'])] == 'not_ok' ? 'What is wrong…' : 'Remark (optional)',
@@ -1089,7 +1120,7 @@ class _DesignDocumentDetailState extends State<DesignDocumentDetail> {
             'Design request',
             d['design_request_id'] == null
                 ? null
-                : _link(d['request_number'] ?? 'Request #${d['design_request_id']}',
+                : _link(d['request_number'] ?? 'Design request',
                     () => openScreen(context, DesignRequestDetail(id: asInt(d['design_request_id'])!)))),
         if (jsonList(d['open_ecns']).isNotEmpty)
           FieldRow(
@@ -1123,15 +1154,11 @@ class _DesignDocumentDetailState extends State<DesignDocumentDetail> {
         ),
       // Revision panel
       DetailSection('Revision', children: [
-        Wrap(spacing: 6, runSpacing: 6, children: [
-          for (final r in revs)
-            ChoiceChip(
-              label: Text(str(r['revision_label'])),
-              selected: asInt(r['id']) == _selectedRevId,
-              labelStyle: TextStyle(color: asInt(r['id']) == _selectedRevId ? null : docStatusColors[str(r['status'])]),
-              onSelected: (_) => setState(() => _selectedRevId = asInt(r['id'])),
-            ),
-        ]),
+        SegmentPills(
+          labels: [for (final r in revs) str(r['revision_label'])],
+          index: revs.indexWhere((r) => asInt(r['id']) == _selectedRevId),
+          onChanged: (i) => setState(() => _selectedRevId = asInt(revs[i]['id'])),
+        ),
         if (selected != null) ...[
           const SizedBox(height: 10),
           if (str(selected['status']) == 'superseded')

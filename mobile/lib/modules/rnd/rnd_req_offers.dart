@@ -161,10 +161,11 @@ class _TechnicalOffersTabState extends State<TechnicalOffersTab> {
     );
     if (reason == null || !mounted) return;
     if (reason.length < 10) {
-      showSnack(
+      await showMessage(
         context,
-        'Enter what must be corrected (at least 10 characters) — the uploader sees it on the offer.',
-        error: true,
+        'Reason too short',
+        'Enter what must be corrected (at least 10 characters) — the uploader sees it on the offer. Press Return again and add more detail.',
+        danger: true,
       );
       return;
     }
@@ -204,16 +205,20 @@ class _TechnicalOffersTabState extends State<TechnicalOffersTab> {
           ),
           if (_canPrepare)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-              child: FilledButton.icon(
-                onPressed: _canUpload ? () => _upload(null) : null,
-                icon: const Icon(Icons.upload_file_rounded),
-                label: const Text('Upload Technical Offer'),
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: WebButton(
+                  'Upload Technical Offer',
+                  kind: WebButtonKind.primary,
+                  icon: Icons.upload_file_rounded,
+                  onPressed: _canUpload ? () => _upload(null) : null,
+                ),
               ),
             ),
           if (widget.acceptedHint != null) RndNote(widget.acceptedHint!, color: const Color(0xFFD97706)),
           if (_error != null)
-            Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 12), child: ErrorBanner(ApiClient.describe(_error!))),
+            Padding(padding: const EdgeInsets.only(bottom: 12), child: ErrorBanner(ApiClient.describe(_error!))),
           if (offers.isEmpty)
             EmptyView(
               'No Technical Offer uploaded yet.'
@@ -231,8 +236,13 @@ class _TechnicalOffersTabState extends State<TechnicalOffersTab> {
     final canReplace = _canUpload && const ['draft', 'submitted', 'released'].contains(status);
     final quoted = (o['quoted_in'] is List) ? (o['quoted_in'] as List).join(', ') : '';
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-      child: Card(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: Brand.border),
+        ),
         child: Padding(
           padding: const EdgeInsets.all(12),
           child: Column(
@@ -254,7 +264,7 @@ class _TechnicalOffersTabState extends State<TechnicalOffersTab> {
               const SizedBox(height: 4),
               Text(str(o, 'title') ?? '', style: const TextStyle(fontSize: 13.5, color: Brand.body)),
               Text(
-                'Dated ${fmtDate(o['offer_date'])} · by ${o['created_by'] ?? '—'}${o['created_at'] != null ? ' · ${fmtDateTime(o['created_at'])}' : ''}',
+                'Dated ${fmtDate(o['offer_date'])}${o['created_by'] != null ? ' · by ${o['created_by']}' : ''}${o['created_at'] != null ? ' · ${fmtDateTime(o['created_at'])}' : ''}',
                 style: const TextStyle(fontSize: 11.5, color: Brand.muted),
               ),
               const SizedBox(height: 4),
@@ -282,7 +292,9 @@ class _TechnicalOffersTabState extends State<TechnicalOffersTab> {
                 runSpacing: 6,
                 children: [
                   if (o['file_name'] != null)
-                    OutlinedButton(
+                    WebButton(
+                      'Download',
+                      small: true,
                       onPressed: () => runAction(
                         context,
                         () => Files.downloadAndOpen(
@@ -290,27 +302,19 @@ class _TechnicalOffersTabState extends State<TechnicalOffersTab> {
                           str(o, 'file_name') ?? '${o['offer_number']}.docx',
                         ),
                       ),
-                      child: const Text('Download'),
                     ),
                   if (status == 'submitted' && _canApprove) ...[
-                    FilledButton(
-                      style: FilledButton.styleFrom(minimumSize: const Size(0, Control.heightSm)),
-                      onPressed: () => _release(o),
-                      child: const Text('Release to BD'),
-                    ),
-                    OutlinedButton(onPressed: () => _return(o), child: const Text('Return for changes')),
+                    WebButton('Release to BD', small: true, kind: WebButtonKind.primary, onPressed: () => _release(o)),
+                    WebButton('Return for changes', small: true, onPressed: () => _return(o)),
                   ],
                   if (canReplace)
-                    OutlinedButton(
+                    WebButton(
+                      status == 'released' ? 'Upload revision' : 'Upload corrected file',
+                      small: true,
                       onPressed: () => _upload(o),
-                      child: Text(status == 'released' ? 'Upload revision' : 'Upload corrected file'),
                     ),
                   if (status == 'draft' && _canDeleteDraft)
-                    OutlinedButton(
-                      style: OutlinedButton.styleFrom(foregroundColor: Brand.danger),
-                      onPressed: () => _delete(o),
-                      child: const Text('Delete'),
-                    ),
+                    WebButton('Delete', small: true, kind: WebButtonKind.danger, onPressed: () => _delete(o)),
                 ],
               ),
             ],

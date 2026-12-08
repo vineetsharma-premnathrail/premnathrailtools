@@ -301,6 +301,15 @@ class MiniField extends StatelessWidget {
   final String label;
   final Object? value;
 
+  /// No value ('—' placeholders count as none): [MiniGrid] leaves the pair out.
+  bool get isEmpty {
+    final v = value;
+    if (v == null) return true;
+    if (v is Widget) return false;
+    final t = '$v'.trim();
+    return t.isEmpty || t == '—';
+  }
+
   @override
   Widget build(BuildContext context) => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -332,7 +341,10 @@ class MiniGrid extends StatelessWidget {
           return Wrap(
             spacing: 12,
             runSpacing: 10,
-            children: [for (final f in fields) SizedBox(width: w, child: f)],
+            children: [
+              for (final f in fields)
+                if (!(f is MiniField && f.isEmpty)) SizedBox(width: w, child: f),
+            ],
           );
         },
       );

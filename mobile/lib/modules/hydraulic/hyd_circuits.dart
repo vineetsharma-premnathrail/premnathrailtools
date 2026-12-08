@@ -117,7 +117,7 @@ class _HydCircuitsListState extends State<HydCircuitsList> {
           title: txt(c['title']),
           trailing: Padding(
               padding: const EdgeInsets.only(left: 8), child: pill(circuitStatusLabels, circuitStatusHex, c['status'])),
-          meta: [
+          meta: cardMeta([
             ('System', c['system_number'] != null ? '${c['system_number']} — ${c['system_name'] ?? ''}' : '—'),
             ('Type', lbl(systemTypeLabels, c['system_type'])),
             ('Files', (toInt(c['document_count']) ?? 0) > 0 ? '${c['document_count']}' : '—'),
@@ -127,7 +127,7 @@ class _HydCircuitsListState extends State<HydCircuitsList> {
                   ? '${fmtDate(c['approved_at'])}${c['approved_by_name'] != null ? ' · ${c['approved_by_name']}' : ''}'
                   : '—'
             ),
-          ],
+          ]),
           onTap: () async {
             await pushPage(ctx, HydCircuitDetail(id: toInt(c['id'])!));
             reload();

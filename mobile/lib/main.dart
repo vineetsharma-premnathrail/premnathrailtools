@@ -52,6 +52,8 @@ class PremnathApp extends StatelessWidget {
       title: 'Premnath ERP',
       debugShowCheckedModeBanner: false,
       theme: buildTheme(),
+      // Desktop scrollbar in its own gutter, not over the cards.
+      scrollBehavior: const WebScrollBehavior(),
       home: const _AuthGate(),
       // Every tap counts as activity for the app lock; while the session is
       // locked the lock screen covers whatever screen is open (the person

@@ -1,4 +1,5 @@
-"""HR biometric machines - ADMS push receiver, Phase 0 (owner, 2026-12-04).
+"""HR biometric machines - ADMS push receiver, Phase 0 (owner, 2026-12-04); punches linked by
+machine-wise Attendance ID, not Employee ID (owner, 2026-12-08).
 
 eSSL MB20 machines push to /iclock/*. They cannot sign in; any machine that
 has the portal's address is accepted from any network (no office-IP list), and
@@ -163,11 +164,22 @@ def test_biometric_code_unique_names_the_owner(db):
     assert e.value.status_code == 409 and "Ramesh Kumar (PEW001)" in e.value.detail
 
 
+def _code(db, profile_id, code, serial=SN):
+    """Attendance ID: the person's User ID on one machine (owner, 2026-12-08)."""
+    from app.modules.hr.models.biometric import HrBiometricCode
+
+    dev = db.query(HrBiometricDevice).filter_by(serial_no=serial).one()
+    db.add(HrBiometricCode(profile_id=profile_id, device_id=dev.id, code=code))
+    db.commit()
+
+
 def test_codes_view_links_machine_ids_to_employees(client, db, approved):
     from app.modules.hr.models.employee_profile import HrEmployeeProfile
 
-    db.add(HrEmployeeProfile(full_name="Ramesh Kumar", employee_code="1001"))  # Employee ID = machine User ID
+    p = HrEmployeeProfile(full_name="Ramesh Kumar", employee_code="PEW001")
+    db.add(p)
     db.commit()
+    _code(db, p.id, "1001")
     client.post(f"/iclock/cdata?SN={SN}&table=ATTLOG", content=ATTLOG, headers={"Content-Type": "text/plain"})
     client.post(f"/iclock/cdata?SN={SN}&table=OPERLOG", content="USER PIN=1002\tName=Suresh\tPri=0\tPasswd=\tCard=\tGrp=1\n",
                 headers={"Content-Type": "text/plain"})
@@ -178,27 +190,79 @@ def test_codes_view_links_machine_ids_to_employees(client, db, approved):
     assert [i["code"] for i in body["items"]] == ["1001", "1002"] and body["not_linked"] == 1
     first, second = body["items"]
     assert first["employee"]["name"] == "Ramesh Kumar" and first["punches"] == 1
-    assert first["last_punch"] == "2026-12-04 09:15:00" and first["machines"] == [SN]
+    assert first["last_punch"] == "2026-12-04 09:15:00" and first["serial_no"] == SN and first["device_id"] == approved.id
     assert second["employee"] is None and second["machine_name"] == "Suresh"
+
+
+def test_employee_id_alone_does_not_link_a_machine_code(client, db, approved):
+    """The Employee ID is HR's own number, not the machine code (owner, 2026-12-08)."""
+    from app.modules.hr.models.punch import HrPunch
+
+    _employee(db, "1001", "notmachine@example.com", serial=None)  # Employee ID 1001, no Attendance ID
+    client.post(f"/iclock/cdata?SN={SN}&table=ATTLOG", content=ATTLOG, headers={"Content-Type": "text/plain"})
+    assert db.query(HrPunch).count() == 0
+
+
+def test_same_code_on_two_machines_is_two_people(client, db, approved):
+    from app.modules.hr.models.punch import HrPunch
+
+    db.add(HrBiometricDevice(serial_no="MB20TEST002", approved_at=datetime.now(timezone.utc)))
+    db.commit()
+    a = _employee(db, "PEW010", "a@example.com", code="1001")
+    b = _employee(db, "PEW011", "b@example.com", code="1001", serial="MB20TEST002")
+    line = "1001\t2026-12-04 09:15:00\t0\t1\t0\t0\n"
+    client.post(f"/iclock/cdata?SN={SN}&table=ATTLOG", content=line, headers={"Content-Type": "text/plain"})
+    client.post("/iclock/cdata?SN=MB20TEST002&table=ATTLOG", content=line.replace("09:15", "09:20"),
+                headers={"Content-Type": "text/plain"})
+    got = sorted((p.user_id, p.device_id) for p in db.query(HrPunch).all())
+    assert got == sorted([(a.id, SN), (b.id, "MB20TEST002")])
+
+
+def test_link_from_machine_list_reads_earlier_punches(client, db, approved):
+    from app.modules.hr.models.employee_profile import HrEmployeeProfile
+    from app.modules.hr.models.punch import HrPunch
+
+    u = _employee(db, "PEW020", "late@example.com", serial=None)
+    client.post(f"/iclock/cdata?SN={SN}&table=ATTLOG", content=ATTLOG, headers={"Content-Type": "text/plain"})
+    assert db.query(HrPunch).count() == 0
+    pid = db.query(HrEmployeeProfile).filter_by(user_id=u.id).one().id
+    admin = _user(db, "hradmin7@example.com", role="admin")
+    r = client.post("/api/v1/hr/biometric/codes/link", json={"device_id": approved.id, "code": "1002", "profile_id": pid},
+                    headers=_auth(admin))
+    assert r.status_code == 200, r.text
+    assert r.json()["added"] == 1 and db.query(HrPunch).filter_by(user_id=u.id).count() == 1
+    # the same User ID on that machine cannot go to a second person
+    other = _employee(db, "PEW021", "other@example.com", serial=None)
+    opid = db.query(HrEmployeeProfile).filter_by(user_id=other.id).one().id
+    r = client.post("/api/v1/hr/biometric/codes/link", json={"device_id": approved.id, "code": "1002", "profile_id": opid},
+                    headers=_auth(admin))
+    assert r.status_code == 409 and "already belongs to" in r.json()["detail"]
+    plain = _user(db, "plain7@example.com")
+    assert client.post("/api/v1/hr/biometric/codes/link", json={"device_id": approved.id, "code": "1001", "profile_id": opid},
+                       headers=_auth(plain)).status_code == 403
 
 
 # ---- Punches into attendance + connection check (owner, 2026-12-04) ----
 
-def _employee(db, code, email):
+def _employee(db, emp_id, email, code=None, serial=SN):
+    """Employee with a login; Attendance ID `code` (default: same digits as emp_id) on machine `serial`."""
     from app.modules.hr.models.employee_profile import HrEmployeeProfile
 
     u = _user(db, email)
-    db.add(HrEmployeeProfile(full_name=u.name, employee_code=code, user_id=u.id))
+    p = HrEmployeeProfile(full_name=u.name, employee_code=emp_id, user_id=u.id)
+    db.add(p)
     db.commit()
+    if serial:
+        _code(db, p.id, code or emp_id, serial)
     return u
 
 
 def test_attlog_becomes_punches_and_unknown_ids_wait(client, db, office_ip):
     from app.modules.hr.models.punch import HrPunch
 
-    u = _employee(db, "1001", "ramesh@example.com")
     admin = _user(db, "hradmin3@example.com", role="admin")
     client.get(f"/iclock/cdata?SN={SN}&options=all")
+    u = _employee(db, "PEW001", "ramesh@example.com", code="1001")
     dev_id = client.get("/api/v1/hr/biometric/devices", headers=_auth(admin)).json()[0]["id"]
     assert client.post(f"/api/v1/hr/biometric/devices/{dev_id}/approve", headers=_auth(admin)).status_code == 200
     assert client.post(f"/api/v1/hr/biometric/devices/{dev_id}/approve", headers=_auth(admin)).status_code == 409
@@ -209,8 +273,8 @@ def test_attlog_becomes_punches_and_unknown_ids_wait(client, db, office_ip):
     # same batch again (machine retry) -> no duplicate
     client.post(f"/iclock/cdata?SN={SN}&table=ATTLOG", content=ATTLOG, headers={"Content-Type": "text/plain"})
     assert db.query(HrPunch).count() == 1
-    # 1002 gets an Employee ID later -> Re-read picks the stored punch up
-    u2 = _employee(db, "1002", "suresh@example.com")
+    # 1002 gets an Attendance ID later -> Re-read picks the stored punch up
+    u2 = _employee(db, "PEW002", "suresh@example.com", code="1002")
     res = client.post("/api/v1/hr/biometric/reprocess", headers=_auth(admin)).json()
     assert res["added"] == 1 and res["unlinked_punches"] == 0
     assert db.query(HrPunch).filter_by(user_id=u2.id).count() == 1
@@ -240,7 +304,7 @@ def test_connection_check_round_trip(client, db, office_ip):
 
 def test_day_punch_list_shows_linked_and_unlinked(client, db, approved):
     """HR › Attendance › Biometric punches › All machine punches: every punch of one day."""
-    _employee(db, "1001", "ramesh@example.com")
+    _employee(db, "PEW001", "ramesh@example.com", code="1001")
     other_day = "1001\t2026-12-03 18:00:00\t1\t1\t0\t0\n"
     client.post(f"/iclock/cdata?SN={SN}&table=ATTLOG", content=ATTLOG + other_day, headers={"Content-Type": "text/plain"})
     client.post(f"/iclock/cdata?SN={SN}&table=ATTLOG", content=ATTLOG, headers={"Content-Type": "text/plain"})  # resent
@@ -253,7 +317,7 @@ def test_day_punch_list_shows_linked_and_unlinked(client, db, approved):
     assert body["total"] == 2 and body["not_linked"] == 1  # resent batch counted once; 12-03 left out
     first, second = body["items"]
     assert (first["time"], first["code"], first["state"], first["verified_by"]) == ("09:15", "1001", "In", "Face")
-    assert first["employee"]["employee_code"] == "1001" and first["machine_name"] == SN
+    assert first["employee"]["employee_code"] == "PEW001" and first["machine_name"] == SN and first["counts"] is True
     assert second["employee"] is None and second["name_on_machine"] == "Suresh"
     plain = _user(db, "plain5@example.com")
     assert client.get("/api/v1/hr/biometric/punches?date=2026-12-04", headers=_auth(plain)).status_code == 403
@@ -275,9 +339,9 @@ def test_large_first_upload_passes_request_filter(client, db, approved):
 def test_punches_refused_before_approval_arrive_after_it(client, db):
     from app.modules.hr.models.punch import HrPunch
 
-    u = _employee(db, "1001", "early@example.com")
     r = client.post(f"/iclock/cdata?SN={SN}&table=ATTLOG", content=ATTLOG, headers={"Content-Type": "text/plain"})
     assert r.status_code == 403 and db.query(HrPunch).count() == 0
+    u = _employee(db, "PEW001", "early@example.com", code="1001")
     admin = _user(db, "hradmin6@example.com", role="admin")
     dev_id = client.get("/api/v1/hr/biometric/devices", headers=_auth(admin)).json()[0]["id"]
     r = client.post(f"/api/v1/hr/biometric/devices/{dev_id}/approve", headers=_auth(admin))
@@ -300,3 +364,27 @@ def test_device_settings_and_never_seen_state(client, db, office_ip):
     r = client.patch(f"/api/v1/hr/biometric/devices/{dev_id}", json={"is_active": False}, headers=_auth(admin))
     assert r.json()["state"] == "switched_off"
     assert client.post(f"/api/v1/hr/biometric/devices/{dev_id}/test", headers=_auth(admin)).status_code == 409
+
+
+def test_attendance_ids_saved_from_the_employee_form(client, db, approved):
+    """Section 1 of the employee form: one Attendance ID per approved machine."""
+    from app.tests.test_cov_hr_support import hdr, make_user
+    from app.tests.test_hr_family_aadhaar import WORKERS, _create
+
+    hr = make_user(db, "hr.attid@premnathrail.com", apps=("hr",))
+    lk = client.get("/api/v1/hr/masters/lookups", headers=hdr(hr)).json()
+    assert [m["code"] for m in lk["biometric_devices"]] == [SN]
+    r = _create(client, hr, full_name="Form Worker", employee_code="PEW050",
+                attendance_codes=[{"device_id": approved.id, "code": " 45 "}])
+    assert r.status_code == 201, r.text
+    pid = r.json()["profile_id"]
+    assert [(c["device_id"], c["code"]) for c in r.json()["attendance_codes"]] == [(approved.id, "45")]
+    # the same code on that machine for another person is refused, naming the owner
+    r2 = _create(client, hr, full_name="Second Worker", employee_code="PEW051",
+                 attendance_codes=[{"device_id": approved.id, "code": "45"}])
+    assert r2.status_code == 409 and "Form Worker (PEW050)" in r2.json()["detail"]
+    r3 = _create(client, hr, full_name="Third Worker", attendance_codes=[{"device_id": approved.id, "code": "4-5"}])
+    assert r3.status_code == 422 and "only letters and digits" in r3.text
+    # blank removes it
+    r = client.patch(f"{WORKERS}/{pid}", json={"attendance_codes": [{"device_id": approved.id, "code": ""}]}, headers=hdr(hr))
+    assert r.status_code == 200 and r.json()["attendance_codes"] == []

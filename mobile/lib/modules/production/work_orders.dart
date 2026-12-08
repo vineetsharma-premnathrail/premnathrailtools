@@ -794,9 +794,11 @@ class _WorkOrderDetailState extends State<WorkOrderDetail> {
   Widget build(BuildContext context) {
     final wo = _wo;
     final actions = wo == null ? const <BarAction>[] : _actions(wo);
+    final inHeader = actionsInHeader(context);
     return SubPage(
       title: wo == null ? 'Work Order' : txt(wo['wo_number']),
-      bottom: actions.isEmpty ? null : BottomActions(actions, busy: _busy),
+      actions: inHeader ? headerActionsOf(actions, busy: _busy) : const [],
+      bottom: actions.isEmpty || inHeader ? null : BottomActions(actions, busy: _busy),
       body: DetailBody(
         loading: _loading,
         error: _error,
@@ -861,7 +863,7 @@ class _WorkOrderDetailState extends State<WorkOrderDetail> {
                 InkWell(
                   onTap: () => openScreen(context, RrvBuildDetail(id: idOf(wo['rrv_build_id'])!)),
                   child: Text(
-                      '${wo['rrv_build_number'] ?? '#${wo['rrv_build_id']}'} · ${wo['build_role'] == 'main' ? 'main assembly' : 'sub-assembly'} →',
+                      '${wo['rrv_build_number'] ?? 'RRV build'} · ${wo['build_role'] == 'main' ? 'main assembly' : 'sub-assembly'} →',
                       style: const TextStyle(color: cBlue, fontWeight: FontWeight.w600)),
                 )),
           if (wo['order_project_number'] != null) FieldRow('Project', projectUnitText(wo)),
@@ -871,7 +873,7 @@ class _WorkOrderDetailState extends State<WorkOrderDetail> {
                 'Parent Work Order',
                 InkWell(
                   onTap: () => openScreen(context, WorkOrderDetail(id: idOf(wo['parent_work_order_id'])!)),
-                  child: Text('${wo['parent_wo_number'] ?? '#${wo['parent_work_order_id']}'} →',
+                  child: Text('${wo['parent_wo_number'] ?? 'Parent work order'} →',
                       style: const TextStyle(color: cBlue, fontWeight: FontWeight.w600)),
                 )),
         ]),
@@ -930,7 +932,7 @@ class _WorkOrderDetailState extends State<WorkOrderDetail> {
                         confirmLabel: 'Clear Flag');
                     if (text == null) return;
                     if (text.length < 3) {
-                      if (mounted) showSnack(context, 'Write a short resolution (at least 3 characters).', error: true);
+                      if (mounted) showMessage(context, 'Resolution too short', 'Write a short resolution (at least 3 characters).', danger: true);
                       return;
                     }
                     await _act(() => Api.post('/production/work-orders/$_id/clear-change-flag', data: {'resolution': text}));

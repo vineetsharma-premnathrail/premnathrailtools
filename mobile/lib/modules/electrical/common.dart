@@ -462,7 +462,7 @@ class MetaWrap extends StatelessWidget {
           spacing: 16,
           runSpacing: 6,
           children: [
-            for (final (l, v) in pairs)
+            for (final (l, v) in cardMeta(pairs))
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
@@ -513,3 +513,8 @@ Widget segment(String label, bool selected, VoidCallback onTap) => Padding(
 /// Runs a mutation with the server's reason on failure; true when it worked.
 Future<bool> mutate(BuildContext context, Future<void> Function() fn, {String? success}) =>
     runAction(context, fn, success: success);
+
+/// Card fields without the empty ones: a card hides a field it has no value
+/// for (the "—" placeholder is for table cells only).
+List<(String, String)> cardMeta(List<(String, String)> meta) =>
+    [for (final m in meta) if (m.$2.trim().isNotEmpty && m.$2.trim() != '—') m];

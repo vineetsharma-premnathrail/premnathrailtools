@@ -126,13 +126,13 @@ class _HydComponentsListState extends State<HydComponentsList> {
           title: txt(c['name']),
           subtitle: lbl(componentCategoryLabels, c['category']),
           trailing: Padding(padding: const EdgeInsets.only(left: 8), child: pill(_statusLabels, _statusHex, c['status'])),
-          meta: [
+          meta: cardMeta([
             ('Medium', lbl(mediaTypeLabels, c['system_type'])),
             ('Make / Model', _makeModel(c)),
             ('Rating', _ratingSummary(c)),
             if (seeCosts) ('Unit Cost', inr(c['unit_cost'])),
             ('Used In', used > 0 ? '$used BOM${used > 1 ? 's' : ''}' : '—'),
-          ],
+          ]),
           onTap: () async {
             await pushPage(ctx, HydComponentDetail(id: toInt(c['id'])!));
             reload();

@@ -184,47 +184,60 @@ class _HolidaysPageState extends State<HolidaysPage> {
       builder: (ctx, rows, reload) {
         final today = todayIso();
         final next = rows.where((h) => h['is_active'] == true && str(h['holiday_date']).compareTo(today) >= 0).firstOrNull;
-        final months = <int, List<Json>>{};
-        for (final h in rows) {
-          months.putIfAbsent(int.tryParse(str(h['holiday_date']).substring(5, 7)) ?? 1, () => []).add(h);
-        }
+        final canCreate = _isHr && Perm.can('hr', 'holidays', 'create');
+        final thisYear = DateTime.now().year;
         return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
           PageHeader('Holiday Calendar',
+              eyebrow: 'HR & Administration',
               subtitle: 'National and festival holidays are days off for the plant. Restricted and optional holidays are taken as leave.',
-              actions: [if (_isHr && Perm.can('hr', 'holidays', 'create')) headerButton('+ Add Holiday', () => _form())]),
-          if (_isHr && Perm.can('hr', 'holidays', 'create'))
-            padded(Wrap(spacing: 8, children: [headerButton('Copy year', _copy, primary: false), headerButton('Bulk add', _bulk, primary: false)])),
-          if (_notice != null) padded(NoticeBanner(_notice!)),
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Column(children: [
-              Row(children: [
-                Expanded(child: AppSelect<int>(label: 'Year', value: _year, clearable: false, options: yearOptions(), onChanged: (o) => setState(() => _year = o?.value ?? _year))),
-                const SizedBox(width: 8),
-                Expanded(child: AppSelect<String>(label: 'All types', value: _type, options: optionsOf(_typeLabels), onChanged: (o) => setState(() => _type = o?.value))),
+              actions: [
+                if (canCreate) headerButton('Copy year', _copy, primary: false),
+                if (canCreate) headerButton('Bulk add', _bulk, primary: false),
+                if (canCreate) headerButton('+ Add Holiday', () => _form()),
               ]),
-              const SizedBox(height: 8),
-              AppSelect<String>(label: 'Plant', value: _branch, clearable: false, options: branchOpts, onChanged: (o) => setState(() => _branch = o?.value ?? 'mine')),
-              if (_isHr) CheckField(label: 'Show inactive', value: _inactive, onChanged: (v) => setState(() => _inactive = v)),
-            ]),
+          if (_notice != null) padded(NoticeBanner(_notice!)),
+          padded(Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            HrFilterButton(
+              active: (_year != thisYear ? 1 : 0) + (_type != null ? 1 : 0) + (_branch != (_isHr ? '' : 'mine') ? 1 : 0) + (_inactive ? 1 : 0),
+              apply: setState,
+              onClear: () {
+                _year = thisYear;
+                _type = null;
+                _branch = _isHr ? '' : 'mine';
+                _inactive = false;
+              },
+              fields: (set) => [
+                AppSelect<int>(label: 'Year', value: _year, clearable: false, options: yearOptions(), onChanged: (o) => set(() => _year = o?.value ?? _year)),
+                AppSelect<String>(label: 'Type', hint: 'All types', value: _type, options: optionsOf(_typeLabels), onChanged: (o) => set(() => _type = o?.value)),
+                AppSelect<String>(label: 'Plant', value: _branch, clearable: false, options: branchOpts, onChanged: (o) => set(() => _branch = o?.value ?? 'mine')),
+                if (_isHr) CheckField(label: 'Show inactive', value: _inactive, onChanged: (v) => set(() => _inactive = v)),
+              ],
+            ),
+            if (next != null) Text('Next: ${next['name']} · ${fmtDate(next['holiday_date'])} (${next['weekday']})', style: const TextStyle(color: Brand.body)),
+          ])),
+          WebTable<Json>(
+            rows: rows,
+            emptyText: 'No holidays for $_year${_isHr ? ' yet. Add them one by one, use Bulk add, or copy last year’s calendar.' : '. HR hasn’t published this year’s calendar yet.'}',
+            onRowTap: _isHr ? _menu : null,
+            columns: [
+              WebColumn<Json>('Date', width: 110, cell: (h) => fmtDate(h['holiday_date'])),
+              WebColumn<Json>('Day', width: 100, cell: (h) => h['weekday']),
+              WebColumn<Json>('Holiday', minWidth: 200, flex: 2, cell: (h) {
+                final past = str(h['holiday_date']).compareTo(today) < 0;
+                return Opacity(
+                  opacity: h['is_active'] != true ? 0.45 : (past ? 0.7 : 1),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                    Text('${h['name']}${h['is_active'] != true ? ' (inactive)' : ''}',
+                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Brand.heading)),
+                    if (str(h['description']).isNotEmpty)
+                      Text(str(h['description']), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Brand.muted)),
+                  ]),
+                );
+              }),
+              WebColumn<Json>('Type', width: 130, cell: (h) => HrPill(labelOf(_typeLabels, h['holiday_type']), _typeHex[str(h['holiday_type'])] ?? '#64748B')),
+              WebColumn<Json>('Plant', minWidth: 140, cell: (h) => str(h['branch_name']).isEmpty ? 'All plants' : str(h['branch_name'])),
+            ],
           ),
-          if (next != null) padded(Text('Next: ${next['name']} · ${fmtDate(next['holiday_date'])} (${next['weekday']})', style: const TextStyle(color: Brand.body))),
-          if (rows.isEmpty)
-            EmptyView('No holidays for $_year${_isHr ? ' yet. Add them one by one, use Bulk add, or copy last year’s calendar.' : '. HR hasn’t published this year’s calendar yet.'}'),
-          for (final m in (months.keys.toList()..sort())) ...[
-            padded(Caps(monthNames[m - 1])),
-            for (final h in months[m]!)
-              Opacity(
-                opacity: h['is_active'] != true ? 0.45 : (str(h['holiday_date']).compareTo(today) < 0 ? 0.7 : 1),
-                child: RecordCard(
-                  title: '${h['name']}${h['is_active'] != true ? ' (inactive)' : ''}',
-                  subtitle: str(h['description']),
-                  trailing: HrPill(labelOf(_typeLabels, h['holiday_type']), _typeHex[str(h['holiday_type'])] ?? '#64748B'),
-                  meta: [('Date', fmtDate(h['holiday_date'])), ('Day', str(h['weekday'])), ('Plant', str(h['branch_name']).isEmpty ? 'All plants' : str(h['branch_name']))],
-                  onTap: _isHr ? () => _menu(h) : null,
-                ),
-              ),
-          ],
         ]);
       },
     );

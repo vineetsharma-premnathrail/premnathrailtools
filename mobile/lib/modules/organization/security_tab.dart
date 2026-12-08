@@ -250,7 +250,7 @@ class _OrgSecurityTabState extends State<OrgSecurityTab> {
       child: ListView(
         padding: const EdgeInsets.only(bottom: 40),
         children: [
-          const PageHeader('Security & Sessions'),
+          const PageHeader('Security & Sessions', eyebrow: 'Organization'),
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
             child: Container(

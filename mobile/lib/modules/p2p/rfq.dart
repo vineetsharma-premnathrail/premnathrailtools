@@ -1047,7 +1047,7 @@ class _RfqDetailScreenState extends State<RfqDetailScreen> {
                   InnerCard(children: [
                     Caps('$tier Vendor'),
                     Text(jStr(a, 'vendor_name') ?? '—', style: const TextStyle(fontWeight: FontWeight.w600)),
-                    Hint(jStr(a, 'vendor_contact') ?? '—'),
+                    if (jStr(a, 'vendor_contact') != null) Hint('${a['vendor_contact']}'),
                     linkBtn('${a['filename']}', () => openApiFile(context, '/p2p/rfqs/${widget.rfqId}/attachments/${a['id']}/content', '${a['filename']}')),
                   ]),
             ]),

@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 
 import '../../api/api.dart';
 import '../../theme.dart';
-import '../../ui/app_frame.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/widgets.dart';
@@ -17,10 +16,13 @@ import 'rnd_task_board.dart';
 /// TaskCreateSheet): tiles, By task / By person / By project views, filters,
 /// Create Task by type.
 class RndTasksTab extends StatefulWidget {
-  const RndTasksTab({super.key, this.initial = const {}});
+  const RndTasksTab({super.key, this.initial = const {}, this.showTitle = true});
 
   /// Opened from a dashboard chip (e.g. my overdue tasks).
   final Map<String, String> initial;
+
+  /// False when pushed inside a SubPage that already shows the title.
+  final bool showTitle;
 
   @override
   State<RndTasksTab> createState() => _RndTasksTabState();
@@ -182,76 +184,60 @@ class _RndTasksTabState extends State<RndTasksTab> {
     _reloadAll();
   }
 
-  Future<void> _filters() async {
-    final d = {..._f};
-    DateTime? from = parseDate(d['due_from']), to = parseDate(d['due_to']);
+  /// The funnel's fields (portal: one Filter button); each change applies at once.
+  List<Widget> _filterFields(StateSetter setS) {
     final departments = _users.map((u) => str(u, 'department')).whereType<String>().toSet().toList()..sort();
-    final ok = await showFormSheet(
-      context,
-      title: 'Filters',
-      saveLabel: 'Apply',
-      builder: (ctx, setS) {
-        void set(String k, String? v) => setS(() => v == null || v.isEmpty ? d.remove(k) : d[k] = v);
-        return [
-          const Hint('Narrow the tasks, tiles and grouped views together, then press Apply.'),
-          AppSelect<String>(
-            label: 'Project / requirement',
-            value: d['parent'],
-            options: _parents,
-            onChanged: (o) => set('parent', o?.value),
-          ),
-          AppSelect<String>(
-            label: 'Assigned user',
-            value: d['assigned_to_id'],
-            options: [for (final u in _users) Option('${u['id']}', str(u, 'name') ?? '', subtitle: str(u, 'department'))],
-            onChanged: (o) => set('assigned_to_id', o?.value),
-          ),
-          AppSelect<String>(
-            label: 'Department',
-            value: d['department'],
-            options: [for (final x in departments) Option(x, x)],
-            onChanged: (o) => set('department', o?.value),
-          ),
-          AppSelect<String>(label: 'Type', value: d['type'], options: _typeOptions, onChanged: (o) => set('type', o?.value)),
-          AppSelect<String>(
-            label: 'Status',
-            value: d['status'],
-            options: _statusOptions,
-            onChanged: (o) => set('status', o?.value),
-          ),
-          AppSelect<String>(
-            label: 'Priority',
-            value: d['priority'],
-            options: priorityOptions,
-            onChanged: (o) => set('priority', o?.value),
-          ),
-          DateField(
-            label: 'Due from',
-            value: from,
-            onChanged: (v) => setS(() {
-              from = v;
-              set('due_from', v == null ? null : apiDate(v));
-            }),
-          ),
-          DateField(
-            label: 'Due to',
-            value: to,
-            onChanged: (v) => setS(() {
-              to = v;
-              set('due_to', v == null ? null : apiDate(v));
-            }),
-          ),
-          AppSelect<String>(
-            label: 'Completion progress',
-            value: d['progress_band'],
-            options: _bandOptions,
-            onChanged: (o) => set('progress_band', o?.value),
-          ),
-        ];
-      },
-      onSave: () async {},
-    );
-    if (ok) _apply(d);
+    void set(String k, String? v) {
+      final d = {..._f};
+      v == null || v.isEmpty ? d.remove(k) : d[k] = v;
+      _apply(d);
+      setS(() {});
+    }
+
+    return [
+      AppSelect<String>(
+        label: 'Project / requirement',
+        value: _f['parent'],
+        options: _parents,
+        onChanged: (o) => set('parent', o?.value),
+      ),
+      AppSelect<String>(
+        label: 'Assigned user',
+        value: _f['assigned_to_id'],
+        options: [for (final u in _users) Option('${u['id']}', str(u, 'name') ?? '', subtitle: str(u, 'department'))],
+        onChanged: (o) => set('assigned_to_id', o?.value),
+      ),
+      AppSelect<String>(
+        label: 'Department',
+        value: _f['department'],
+        options: [for (final x in departments) Option(x, x)],
+        onChanged: (o) => set('department', o?.value),
+      ),
+      AppSelect<String>(label: 'Type', value: _f['type'], options: _typeOptions, onChanged: (o) => set('type', o?.value)),
+      AppSelect<String>(label: 'Status', value: _f['status'], options: _statusOptions, onChanged: (o) => set('status', o?.value)),
+      AppSelect<String>(
+        label: 'Priority',
+        value: _f['priority'],
+        options: priorityOptions,
+        onChanged: (o) => set('priority', o?.value),
+      ),
+      DateField(
+        label: 'Due from',
+        value: parseDate(_f['due_from']),
+        onChanged: (v) => set('due_from', v == null ? null : apiDate(v)),
+      ),
+      DateField(
+        label: 'Due to',
+        value: parseDate(_f['due_to']),
+        onChanged: (v) => set('due_to', v == null ? null : apiDate(v)),
+      ),
+      AppSelect<String>(
+        label: 'Completion progress',
+        value: _f['progress_band'],
+        options: _bandOptions,
+        onChanged: (o) => set('progress_band', o?.value),
+      ),
+    ];
   }
 
   void _openParent(Json parent, VoidCallback reload) {
@@ -280,47 +266,75 @@ class _RndTasksTabState extends State<RndTasksTab> {
 
   @override
   Widget build(BuildContext context) {
+    final wide = !webNarrow(context);
     final t = jsonMap(_analytics?['totals']);
     final seesAll = RndPerm.feature('tasks', 'analytics', 'view');
+    final canCreate = RndPerm.can('tasks', 'create');
     final active = _f.length - (_f.containsKey('status') ? 1 : 0);
     Widget tile(String label, String? status, Object? value) => CountChip(
       label,
-      value ?? '—',
+      value,
       selected: status != null && _f['status'] == status,
       onTap: status == null
           ? () => _apply({..._f}..remove('status'))
           : () => _apply(_f['status'] == status ? ({..._f}..remove('status')) : {..._f, 'status': status}),
     );
+    int? tabCount(String k) {
+      final v = switch (k) {
+        'open' when t.isNotEmpty => numOf(t['pending']) + numOf(t['overdue']),
+        'completed' when t.isNotEmpty && _tab != 'given' => t['completed'],
+        'given' => _givenCount,
+        _ => null,
+      };
+      return v is num ? v.toInt() : null;
+    }
+
+    const views = [('task', 'By task'), ('person', 'By person'), ('project', 'By project / requirement')];
+    final create = canCreate ? HeaderButton('+ Create Task', onPressed: _create) : null;
     final header = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        PageHeader(
-          'R&D Tasks',
-          subtitle:
-              'Tasks on requirements, on prototype / research projects and on projects from Project Management — '
-              'create, track and see progress.'
-              '${seesAll ? '' : ' You see the tasks assigned to you or created by you; R&D heads and people with “All R&D tasks & analytics” see every task.'}',
-        ),
-        ChipBar(
-          children: [
-            for (final (k, l) in _listTabs)
-              CountChip(
-                l,
-                switch (k) {
-                  'open' when t.isNotEmpty => numOf(t['pending']) + numOf(t['overdue']),
-                  'completed' when t.isNotEmpty && _tab != 'given' => t['completed'],
-                  'given' => _givenCount,
-                  _ => null,
-                },
-                selected: _tab == k,
-                color: const Color(0xFF7C3AED),
-                onTap: () {
+        if (widget.showTitle)
+          PageHeader(
+            'R&D Tasks',
+            subtitle:
+                'Tasks on requirements, on prototype / research projects and on projects from Project Management — '
+                'create, track and see progress.'
+                '${seesAll ? '' : ' You see the tasks assigned to you or created by you; R&D heads and people with “All R&D tasks & analytics” see every task.'}',
+            actions: [?create],
+          ),
+        // Toolbar: list tab pills, the one Filter button, the grouping pills.
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (!widget.showTitle) ?create,
+              SegmentPills(
+                labels: [for (final x in _listTabs) x.$2],
+                counts: [for (final x in _listTabs) tabCount(x.$1)],
+                index: _listTabs.indexWhere((x) => x.$1 == _tab),
+                onChanged: (i) {
+                  final k = _listTabs[i].$1;
                   if (_tab == k) return;
                   setState(() => _tab = k);
                   _reloadAll();
                 },
               ),
-          ],
+              FilterFunnel(
+                active: active,
+                onClear: () => _apply(_f.containsKey('status') ? {'status': _f['status']!} : {}),
+                builder: (ctx, setS) => _filterFields(setS),
+              ),
+              SegmentPills(
+                labels: [for (final v in views) v.$2],
+                index: views.indexWhere((v) => v.$1 == _view),
+                onChanged: (i) => setState(() => _view = views[i].$1),
+              ),
+            ],
+          ),
         ),
         ChipBar(
           children: [
@@ -328,47 +342,58 @@ class _RndTasksTabState extends State<RndTasksTab> {
             tile('Pending', 'pending', t['pending']),
             tile('Completed', 'completed', t['completed']),
             tile('Overdue', 'overdue', t['overdue']),
-            CountChip('Average progress', t['avg_progress'] is num ? '${(t['avg_progress'] as num).round()}%' : '—'),
-          ],
-        ),
-        ChipBar(
-          children: [
-            CountChip(active > 0 ? 'Filters ($active)' : 'Filters', null, selected: active > 0, onTap: _filters),
-            if (_f.isNotEmpty) CountChip('Clear', null, onTap: () => _apply({})),
-          ],
-        ),
-        ChipBar(
-          children: [
-            for (final (k, l) in const [('task', 'By task'), ('person', 'By person'), ('project', 'By project / requirement')])
-              CountChip(l, null, selected: _view == k, onTap: () => setState(() => _view = k)),
+            if (t['avg_progress'] is num) CountChip('Average progress', '${(t['avg_progress'] as num).round()}%'),
           ],
         ),
       ],
     );
 
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      floatingActionButton: RndPerm.can('tasks', 'create') ? CreateFab(label: 'Create Task', onPressed: _create) : null,
-      body: _view == 'task'
-          ? ApiListView(
-              key: _list,
-              paged: true,
-              pageSize: _pageSize,
-              searchHint: 'Search task, R&D ID, project or person…',
-              header: header,
-              emptyText: 'No tasks match these filters.',
-              load: _load,
-              itemBuilder: (ctx, r, reload) => _taskCard(r, reload),
-            )
-          : RefreshIndicator(
-              onRefresh: () async => _reloadAll(),
-              child: ListView(
-                padding: const EdgeInsets.only(bottom: 88),
-                children: [header, if (_analytics == null) const LoadingView(), ..._groups()],
-              ),
-            ),
+    if (_view != 'task') {
+      return RefreshIndicator(
+        onRefresh: () async => _reloadAll(),
+        child: ListView(
+          padding: const EdgeInsets.only(bottom: 32),
+          children: [header, if (_analytics == null) const LoadingView(), ..._groups()],
+        ),
+      );
+    }
+    return ApiListView(
+      key: _list,
+      paged: true,
+      pageSize: _pageSize,
+      searchHint: 'Search task, R&D ID, project or person…',
+      header: header,
+      emptyText: 'No tasks match these filters.',
+      load: _load,
+      columns: wide
+          ? [
+              WebColumn<Json>('Project / Requirement', cell: (r) {
+                final p = jsonMap(r['parent']);
+                return '${p['ref'] ?? ''}${p['title'] != null ? ' — ${p['title']}' : ''}';
+              }, minWidth: 180),
+              WebColumn<Json>('Task Name', cell: (r) => r['title'], flex: 2, minWidth: 200),
+              WebColumn<Json>('Type', cell: (r) => _typeLabel(str(r, 'type')), width: 110),
+              WebColumn<Json>('Assignee', cell: (r) => jsonMap(r['assignee'])['name'], minWidth: 140),
+              WebColumn<Json>('Priority', cell: (r) => priorityLabel(r['priority']), width: 100),
+              WebColumn<Json>('Due Date', cell: (r) => fmtDate(r['due_date']), width: 120),
+              WebColumn<Json>('Status', cell: (r) {
+                final (st, color) = _rowState(r);
+                return Align(alignment: Alignment.centerLeft, child: Pill(st, color));
+              }, width: 130),
+              WebColumn<Json>('Progress', cell: (r) => '${numOf(r['progress_percent']).round()}%', width: 90, numeric: true),
+            ]
+          : null,
+      rowEdge: (r) => r['status'] == 'open' && numOf(r['days_overdue']) > 0 ? const Color(0xFFDC2626) : null,
+      onRowTap: (r, reload) => _openParent(jsonMap(r['parent']), reload),
+      itemBuilder: (ctx, r, reload) => _taskCard(r, reload),
     );
   }
+
+  String _typeLabel(String? type) => type == 'requirement'
+      ? 'Requirement'
+      : type == 'project'
+      ? 'Project'
+      : 'Prototype';
 
   (String, Color) _rowState(Json r) {
     if (r['status'] == 'cancelled') return ('Cancelled', const Color(0xFF78716C));

@@ -246,6 +246,9 @@ def _form_fields(db: Session, profile: HrEmployeeProfile, user: User | None) -> 
     uploaded = uploaded_documents(db, [owner])[owner]
     data["documents_received"] = sorted(k for k, v in uploaded.items() if v == "verified")
     data["record_status"], data["missing_fields"] = rules.record_status(profile, user is not None, user, uploaded)
+    from app.modules.hr.services.biometric_codes import codes_of
+
+    data["attendance_codes"] = codes_of(db, profile.id)
     data["login_status"] = ("linked" if user is not None else "pending_first_sign_in" if profile.portal_access and profile.work_email
                             else "not_required" if not profile.portal_access else "not_provisioned")
     if profile.portal_role_id:
@@ -564,6 +567,7 @@ def prefill_new_profile(db: Session, user: User, profile: HrEmployeeProfile) -> 
 def upsert_profile(db: Session, target: User, payload: HrEmployeeProfileUpdate, actor: User) -> HrEmployeeProfile:
     """Create or partially update `target`'s HR profile. Does not commit."""
     data = payload.model_dump(exclude_unset=True)
+    attendance_codes = data.pop("attendance_codes", None)
     # Portal access / work email only provision records without an account; this one has one.
     for key in ("portal_access", "work_email", "full_name", "portal_role_id", "link_user_id"):
         data.pop(key, None)
@@ -676,7 +680,20 @@ def upsert_profile(db: Session, target: User, payload: HrEmployeeProfileUpdate, 
 
     db.flush()
     apply_org_fields(db, target, profile)
+    _apply_attendance_codes(db, profile, attendance_codes, actor)
     return profile
+
+
+def _apply_attendance_codes(db: Session, profile: HrEmployeeProfile, items: list[dict] | None, actor: User) -> None:
+    """Save the machine-wise Attendance IDs sent with the form and re-read the punches of
+    the machines whose code changed, so earlier punches enter attendance at once."""
+    if items is None:
+        return
+    from app.modules.hr.services import biometric_codes as bc
+
+    changed = bc.save_codes(db, profile, items, actor)
+    if changed and profile.user_id:
+        bc.reread(db, changed)
 
 
 def _enforce_required(profile: HrEmployeeProfile | None, user: User | None) -> bool:
@@ -760,6 +777,7 @@ def upsert_worker(db: Session, profile: HrEmployeeProfile | None, payload, actor
     save (the Excel import leaves e.g. Shift for HR to set on the record). Unlike account holders, exits are recorded
     here directly — there is no account to deactivate or approvals to hand over."""
     data = payload.model_dump(exclude_unset=True)
+    attendance_codes = data.pop("attendance_codes", None)
     # HR records are never linked to / provisioned as Microsoft accounts (owner, 2026-12-04).
     if data.pop("link_user_id", None):
         raise HTTPException(status_code=422, detail=NO_ACCOUNT_LINK)
@@ -843,6 +861,7 @@ def upsert_worker(db: Session, profile: HrEmployeeProfile | None, payload, actor
             )
     finalize_record(db, profile, profile.full_name, enforce=enforce, skip_required=skip_required)
     db.flush()
+    _apply_attendance_codes(db, profile, attendance_codes, actor)
     # Portal provisioning: link to the account now if it exists, else at its first sign-in.
     if profile.portal_access and not profile.is_draft:
         from app.modules.hr.services.workforce_link import check_role, link, validate_work_email

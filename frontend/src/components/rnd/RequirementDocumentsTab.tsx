@@ -35,7 +35,7 @@ const sectionStyle: React.CSSProperties = {
 const inputStyle: React.CSSProperties = { ...sharedInputStyle, background: 'rgba(255,255,255,.7)' }
 
 type Group = 'all' | 'crm' | 'task' | 'rnd'
-type Doc = RndWorkDocument & { category_label?: string | null; can_change_category?: boolean }
+type Doc = RndWorkDocument & { category_label?: string | null; can_change_category?: boolean; can_replace?: boolean }
 const GROUP_LABELS: Record<string, string> = { crm: 'Business team (CRM)', task: 'Tasks', rnd: 'R&D' }
 const GROUP_HEX: Record<string, string> = { crm: '#2563EB', task: '#7C3AED', rnd: '#16A34A' }
 
@@ -50,6 +50,7 @@ export default function RequirementDocumentsTab({ source, recordId, access }: { 
   const [categoryFilter, setCategoryFilter] = useState('')
   const [changing, setChanging] = useState<number | null>(null)
   const [sharing, setSharing] = useState<number | null>(null)
+  const [replacing, setReplacing] = useState<number | null>(null)
   const [uploadOpen, setUploadOpen] = useState(false)
   const [files, setFiles] = useState<File[]>([])
   const [category, setCategory] = useState('')
@@ -110,6 +111,19 @@ export default function RequirementDocumentsTab({ source, recordId, access }: { 
     }
   }
 
+  const replaceFile = async (d: Doc, file: File) => {
+    setReplacing(d.id)
+    setError('')
+    try {
+      await rndApi.replaceRequirementDocument(d.id, file)
+      await load()
+    } catch (err) {
+      setError(extractErrorMessages(err, `Could not replace "${d.name}". Check the file and try again.`))
+    } finally {
+      setReplacing(null)
+    }
+  }
+
   const all = docs || []
   const q = search.trim().toLowerCase()
   const shown = all.filter((d) =>
@@ -130,7 +144,9 @@ export default function RequirementDocumentsTab({ source, recordId, access }: { 
         )}
       </div>
       <p style={{ fontSize: 12.5, color: TEXT.muted, margin: '0 0 14px' }}>
-        Everything on this requirement in one place — files from the business team, task files and the documents R&amp;D uploaded. Each uploaded file has one category. R&amp;D files stay in R&amp;D until you click <strong>Share with BD</strong> — you can share at any time, before or after the response.
+        Everything on this requirement in one place — files from the business team, task files and the documents R&amp;D uploaded. Each uploaded file has one category. {access.share_bd
+          ? <>R&amp;D files stay in R&amp;D until you click <strong>Share with BD</strong> — you can share at any time, before or after the response.</>
+          : <>R&amp;D files stay in R&amp;D until the R&amp;D head (or someone given <strong>Share with BD</strong>) shares them with the BD team.</>}
       </p>
       {error && (
         <div style={{ padding: '10px 14px', marginBottom: 12, borderRadius: 10, background: 'rgba(220,38,38,0.08)', border: '1px solid rgba(220,38,38,0.2)', color: '#b91c1c', fontSize: 13 }}>
@@ -196,13 +212,25 @@ export default function RequirementDocumentsTab({ source, recordId, access }: { 
                       <SheetIcon name="check" size={14} />{sharing === d.id ? 'Updating…' : 'Shared with BD'}
                     </button>
                   ) : <span style={pillStyle('#15803d')} title="Visible to the BD team in CRM (Internal Documents)">Shared with BD</span>
-                ) : (
+                ) : access.share_bd && (
                   <button data-tour="rnd-req-doc-share-bd" type="button" disabled={sharing === d.id} onClick={() => toggleShare(d)}
                     title="Show this file to the BD team in CRM (Internal Documents)"
                     style={{ ...secondaryBtnStyle, ...(sharing === d.id ? { opacity: 0.6, cursor: 'wait' } : {}) }}>
                     <SheetIcon name="send" size={14} />{sharing === d.id ? 'Sharing…' : 'Share with BD'}
                   </button>
                 ))}
+                {d.can_replace && (d.group === 'task' || access.upload) && (
+                  <label data-tour="rnd-req-doc-replace" title="Put a new file in place of this one — category and Share with BD stay as they are"
+                    aria-disabled={replacing === d.id}
+                    style={{ ...secondaryBtnStyle, ...(replacing === d.id ? { opacity: 0.6, cursor: 'wait' } : { cursor: 'pointer' }) }}>
+                    <SheetIcon name="upload" size={14} />{replacing === d.id ? 'Replacing…' : 'Replace'}
+                    <input type="file" hidden disabled={replacing === d.id} onChange={(e) => {
+                      const f = e.target.files?.[0]
+                      e.target.value = ''
+                      if (f) replaceFile(d, f)
+                    }} />
+                  </label>
+                )}
                 {access.download && (
                   <FileViewDownload hideName file={{ id: d.id, filename: d.name, size: d.file_size }}
                     getBlob={() => rndApi.getWorkDocumentBlob(d.id)} getPreviewUrl={() => rndApi.previewWorkDocument(d.id)} />

@@ -66,8 +66,8 @@ HR = "HR (Employees: create / edit)"
 FIELDS: list[dict] = [
     # ── 1. workforce information
     dict(key="employee_code", label="Employee ID", section="classification", required=None,
-         why="Unique ID on punch cards, rosters and statutory registers - and the User ID on the biometric machines. HR types it (no automatic number).",
-         used_by="Biometric machine punches, punch / roster CSV import, registers, search."),
+         why="HR's own unique ID for the person, on rosters and statutory registers. HR types it (no automatic number). It is not the biometric machine code - that is the Attendance ID beside it.",
+         used_by="Punch / roster CSV import, registers, search."),
     # The form asks the name in three parts (form_only: not separate Excel-import columns — the import's
     # Full Name is split into them). full_name is composed from the parts on save.
     dict(key="first_name", label="First Name", section="classification", visible=[NO_LOGIN], required=[NO_LOGIN], form_only=True,
@@ -127,7 +127,7 @@ FIELDS: list[dict] = [
     dict(key="shift_id", label="Shift", section="organization", required=[{"worker_type": SHOP_FLOOR}],
          why="Shop-floor attendance is judged against a shift (late-coming, overtime after shift hours).",
          used_by="Time evaluation, rosters, overtime."),
-    dict(key="biometric_code", label="Biometric Code", section="organization", visible=NEVER,  # 2026-12-04: Employee ID is the machine User ID
+    dict(key="biometric_code", label="Biometric Code", section="organization", visible=NEVER,  # replaced 2026-12-08 by machine-wise Attendance IDs (hr_biometric_codes)
          why="This person's User ID on the eSSL biometric machines - the machine sends only this code with each punch.",
          used_by="Linking machine punches to the employee (Attendance › Biometric punches)."),
     dict(key="work_email", label="Work Email", section="organization", visible=[NO_LOGIN],  # moved from Contact (owner, 2026-12-04)
@@ -252,11 +252,13 @@ for _f in FIELDS:
 FIELDS_BY_KEY = {f["key"]: f for f in FIELDS}
 
 # Document types (user_documents.checklist_key). Several files per type are allowed.
+# Address Proof and Medical Fitness Certificate removed from the list (owner, 2026-12-08): files
+# uploaded under them earlier stay on the record and show with their stored document type.
 DOCUMENTS = {
-    "photo": "Employee Photo", "aadhaar": "Aadhaar Card", "identity_proof": "Identity Proof", "address_proof": "Address Proof", "resume": "Resume / CV",
+    "photo": "Employee Photo", "aadhaar": "Aadhaar Card", "identity_proof": "Identity Proof", "resume": "Resume / CV",
     "appointment_letter": "Appointment Letter", "employment_contract": "Signed Employment Contract",
     "education": "Education Certificates", "pan": "PAN Document", "uan_pf": "UAN / PF Documents", "esic": "ESIC Documents",
-    "medical": "Medical Fitness Certificate", "safety_training": "Safety Training Certificate", "police": "Police Verification",
+    "safety_training": "Safety Training Certificate", "police": "Police Verification",
     "bank": "Bank Details",
     "previous_employment": "Previous Employment Documents", "other": "Other Documents",
 }

@@ -259,7 +259,7 @@ from app.modules.hr.models.roster import HrShiftPattern, HrShiftRoster
 from app.modules.hr.models.punch import HrPunch
 from app.modules.hr.models.attendance_period import HrAttendancePeriod
 from app.modules.hr.models.statutory_register import HrStatutoryRegister
-from app.modules.hr.models.biometric import HrBiometricDevice, HrAdmsRequest
+from app.modules.hr.models.biometric import HrBiometricDevice, HrAdmsRequest, HrBiometricCode
 from app.modules.main.routes import auth as auth_routes
 from app.modules.main.routes import app_lock as app_lock_routes
 from app.modules.main.routes import users as users_routes
@@ -531,6 +531,7 @@ from app.modules.hr.routes import registers as hr_registers_routes
 from app.modules.hr.routes import expense_posting as hr_expense_posting_routes
 from app.modules.hr.routes import adms as hr_adms_routes
 from app.modules.typing_assist.routes import router as typing_assist_router
+from app.modules.ai_assistant.routes import router as ai_assistant_router
 from app.middleware.error_handler import setup_error_handlers, LoggingMiddleware
 from app.middleware.owasp import OWASPMiddleware
 from app.core.audit_context import AuditContextMiddleware
@@ -898,6 +899,8 @@ app.include_router(hr_adms_routes.router, prefix="/api/v1", dependencies=[_Depen
 app.include_router(hr_adms_routes.device_router)
 # Typing assist: word suggestions + "did you mean" / similar-record lookups (read-only).
 app.include_router(typing_assist_router, prefix="/api/v1")
+# Local AI assistant proxy (any signed-in user; answers carry no ERP data; off unless AI_SERVICE_URL is set).
+app.include_router(ai_assistant_router, prefix="/api/v1")
 
 
 @app.get("/health")

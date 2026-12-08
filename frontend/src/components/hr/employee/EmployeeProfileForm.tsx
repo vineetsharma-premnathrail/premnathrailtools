@@ -116,6 +116,7 @@ const applies = (cond: HrRuleCondition, ctx: Record<string, unknown>) => cond ==
  *  - `user`: a portal account's HR record (create or edit), /hr/employees/[ref]/edit
  *  - `new-worker`: add an employee, /hr/employees/workers/new (with or without portal access)
  *  - `worker`: edit an employee without a portal account, /hr/employees/workers/[ref]/edit */
+const ATT_ID_HELP = "Why: each biometric machine sends only the person's User ID on that machine with every punch, and every machine numbers its users itself — so the same person can be 45 on one machine and 112 on another.\nUsed by: linking machine punches to this employee (Attendance › Biometric punches). The Employee ID is not used for this.\nEdited by: HR"
 /** Field rows: an even 4-column grid inside the form (2 columns when narrow, 1 on a phone), so rows use the full width. */
 const FORM_GRID_CSS = `
 .hrp-body{container-type:inline-size}
@@ -156,6 +157,9 @@ export default function EmployeeProfileForm({ mode }: { mode: 'user' | 'worker' 
   const [showAadhaar, setShowAadhaar] = useState(false)
   // Bumped when the photo at the top uploads, so the Documents list below reloads.
   const [docsTick, setDocsTick] = useState(0)
+  // Attendance ID per biometric machine (machine id -> User ID on that machine), now / as loaded.
+  const [attCodes, setAttCodes] = useState<Record<string, string>>({})
+  const [attInitial, setAttInitial] = useState<Record<string, string>>({})
 
   const viewHref = isNewWorker ? '/dashboard/hr/employees' : `/dashboard/hr/employees/${isWorker ? 'workers/' : ''}${params?.id}`
 
@@ -197,6 +201,9 @@ export default function EmployeeProfileForm({ mode }: { mode: 'user' | 'worker' 
         const fam = toFamilyRows(p.family_members)
         setFamily(fam)
         setFamilyInitial(fam)
+        const ac = Object.fromEntries((p.attendance_codes || []).map((c) => [String(c.device_id), c.code]))
+        setAttCodes(ac)
+        setAttInitial(ac)
       })
       .catch((err) => setLoadError(extractErrorMessages(err, "Couldn't load this employee.")))
   }, [isAuthorized, id, isWorker, isNewWorker, allowedWorkerKey])
@@ -265,7 +272,15 @@ export default function EmployeeProfileForm({ mode }: { mode: 'user' | 'worker' 
     (d: Record<string, unknown>) => setForm((f) => (f ? { ...f, ...d } as FormState : f)),
   )
   const familyChanged = JSON.stringify(toFamilyPayload(family)) !== JSON.stringify(toFamilyPayload(familyInitial))
-  const dirty = !!form && !!initial && (JSON.stringify(form) !== JSON.stringify(initial) || staged.length > 0 || familyChanged)
+  // Machines with an Attendance ID box: every approved machine, plus one this record already has a code on.
+  const machines = useMemo(() => {
+    const list = (lookups?.biometric_devices || []).map((m) => ({ id: m.id, name: m.name, serial: m.code || '', on: m.is_active }))
+    for (const c of emp?.attendance_codes || []) if (!list.some((m) => m.id === c.device_id)) list.push({ id: c.device_id, name: c.device_name, serial: c.serial_no, on: false })
+    return list
+  }, [lookups, emp])
+  const attPayload = (codes: Record<string, string>) => machines.map((m) => ({ device_id: m.id, code: (codes[String(m.id)] || '').trim() || null }))
+  const attChanged = JSON.stringify(attPayload(attCodes)) !== JSON.stringify(attPayload(attInitial))
+  const dirty = !!form && !!initial && (JSON.stringify(form) !== JSON.stringify(initial) || staged.length > 0 || familyChanged || attChanged)
   const onFamilyChange = (rows: FamilyRow[]) => setFamily(rows)
 
   // A new record takes the worker category's starting values (employment type, induction / medical status…).
@@ -370,6 +385,10 @@ export default function EmployeeProfileForm({ mode }: { mode: 'user' | 'worker' 
       if (f.date_of_joining && f[k] && f[k] < f.date_of_joining) p.push(`${label} is before the date of joining.`)
     }
     if (f.date_of_birth && f.date_of_birth >= todayIso()) p.push('Date of birth must be in the past.')
+    for (const m of machines) {
+      const c = (attCodes[String(m.id)] || '').trim()
+      if (c && !/^[A-Za-z0-9]{1,20}$/.test(c)) p.push(`Attendance ID on ${m.name} can have only letters and digits — type the User ID exactly as the machine shows it (e.g. 45).`)
+    }
     return p
   }
 
@@ -405,6 +424,7 @@ export default function EmployeeProfileForm({ mode }: { mode: 'user' | 'worker' 
       if (/^contract(or)?_/.test(k) && !visible(k) && (initial[k] || form[k])) payload[k] = null
     }
     if (!payload.link_user_id) delete payload.link_user_id
+    if (attChanged) payload.attendance_codes = attPayload(attCodes)
     if (!featureHidden.has('family_members') && (familyChanged || (!hasProfile && family.length))) payload.family_members = toFamilyPayload(family)
     if (!isWorker && (!hasProfile || form.org_fields_locked !== initial.org_fields_locked)) payload.org_fields_locked = form.org_fields_locked
     if (!payload.employment_status && !hasProfile) payload.employment_status = form.employment_status || 'active'
@@ -430,6 +450,8 @@ export default function EmployeeProfileForm({ mode }: { mode: 'user' | 'worker' 
         setStaged([])
         setFamily([])
         setFamilyInitial([])
+        setAttCodes({})
+        setAttInitial({})
         setNotice(`Added ${res.name} (${res.employee_code || 'no ID'})${failed.length ? ` — but these documents didn't upload: ${failed.join(', ')}. Open the record to upload them again.` : '.'} The form is ready for the next employee.`)
         window.scrollTo({ top: 0, behavior: 'smooth' })
         return
@@ -577,12 +599,35 @@ export default function EmployeeProfileForm({ mode }: { mode: 'user' | 'worker' 
             <div className="hrp-body" style={{ flex: '1 1 560px', minWidth: 0 }}>
             <div className="hrp-row">
               {field('employee_code', <input style={sheetInput} {...inp('employee_code')} onChange={(e) => set('employee_code')(e.target.value.toUpperCase())} placeholder="e.g. 1001" autoFocus={isNewWorker} />, nameCol)}
-              {/* One row: ID + name parts (the ⓘ on Employee ID says it is the biometric machine User ID). */}
+              {/* One row: ID + name parts. Employee ID is HR's own number; the machine codes are the Attendance IDs below. */}
               {isWorker && <>
                 {field('first_name', <input style={sheetInput} {...inp('first_name')} placeholder="As on Aadhaar" maxLength={60} />, nameCol)}
                 {field('middle_name', <input style={sheetInput} {...inp('middle_name')} placeholder="If any" maxLength={60} />, nameCol)}
                 {field('last_name', <input style={sheetInput} {...inp('last_name')} placeholder="Surname" maxLength={60} />, nameCol)}
               </>}
+            </div>
+            {/* Attendance ID: each machine numbers its users itself, so one box per machine (owner, 2026-12-08). */}
+            <div className="hrp-row" data-tour="hr-prof-attendance-ids">
+              {machines.length === 0 ? (
+                <div style={{ minWidth: 0, gridColumn: 'span 2' }}>
+                  <label style={{ ...sheetLabel, display: 'flex', alignItems: 'center', gap: 5 }}>
+                    <span>Attendance ID</span>
+                    <span title={ATT_ID_HELP} style={{ cursor: 'help', color: SHEET.MUTED, fontWeight: 400 }}>ⓘ</span>
+                  </label>
+                  <p style={{ ...sheetHint, marginTop: 8 }}>No biometric machine is approved yet. Once HR approves a machine (HR › Masters › Biometric Machines), a box for its User ID shows here.</p>
+                </div>
+              ) : machines.map((m) => (
+                <div key={m.id} style={{ minWidth: 0 }}>
+                  <label style={{ ...sheetLabel, display: 'flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={`${m.name}${m.serial && m.serial !== m.name ? ` (${m.serial})` : ''}`}>Attendance ID · {m.name}</span>
+                    <span title={ATT_ID_HELP} style={{ cursor: 'help', color: SHEET.MUTED, fontWeight: 400, flexShrink: 0 }}>ⓘ</span>
+                  </label>
+                  <input style={sheetInput} value={attCodes[String(m.id)] || ''} maxLength={20} placeholder="User ID on this machine, e.g. 45"
+                    aria-label={`Attendance ID on machine ${m.name}`}
+                    onChange={(e) => { const v = e.target.value.toUpperCase(); setAttCodes((a) => ({ ...a, [String(m.id)]: v })) }} />
+                  {!m.on && <p style={sheetHint}>This machine is switched off in the portal.</p>}
+                </div>
+              ))}
             </div>
             <div className="hrp-row">
               {field('worker_type', (

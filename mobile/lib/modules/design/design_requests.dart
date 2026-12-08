@@ -180,6 +180,45 @@ class _DesignRequestsTabState extends State<DesignRequestsTab> {
         'mine': _mine ? true : null,
         'search': search,
       }),
+      columns: webNarrow(context)
+          ? null
+          : [
+              WebColumn<Json>('Request', cell: (r) => str(r['request_number']), width: 130, link: true),
+              WebColumn<Json>('Title', cell: (r) => str(r['title']), flex: 2, minWidth: 180),
+              WebColumn<Json>('Source', cell: (r) => labelOf(requestSourceLabels, r['source']), width: 110),
+              WebColumn<Json>('Customer / CRM',
+                  cell: (r) => [str(r['customer_name']), str(r['crm_reference'])].where((s) => s.isNotEmpty).join(' · ').ifEmpty('—'),
+                  minWidth: 140),
+              WebColumn<Json>('Project / WBS',
+                  cell: (r) => [
+                        str(r['order_project_display'] ?? r['order_project_number']),
+                        str(r['pm_project_label'] ?? r['erp_project_label']),
+                        str(r['pm_milestone_label']),
+                      ].where((s) => s.isNotEmpty).join(' · ').ifEmpty('—'),
+                  minWidth: 160),
+              WebColumn<Json>('Lead Designer',
+                  cell: (r) => str(r['lead_designer_name']).isEmpty ? 'Not assigned' : str(r['lead_designer_name']), minWidth: 120),
+              WebColumn<Json>('Due', cell: (r) {
+                final d = fmtDate(r['due_date']);
+                if (r['is_overdue'] != true) return d;
+                return Text('$d · overdue', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Brand.danger));
+              }, width: 130),
+              WebColumn<Json>('Waiting On', cell: (r) {
+                final active = const ['open', 'accepted', 'in_progress', 'on_hold'].contains(str(r['status']));
+                if (!active) return '—';
+                return str(r['waiting_on']) == 'design' ? 'Design' : 'Requester';
+              }, width: 110),
+              WebColumn<Json>('Status', cell: (r) => reqStatusBadge(r['status']), width: 130),
+              WebColumn<Json>('Deliverables',
+                  cell: (r) => (asInt(r['document_count']) ?? 0) > 0
+                      ? '${r['released_count']} / ${r['document_count']} released'
+                      : 'none yet',
+                  width: 140),
+            ],
+      onRowTap: (r, reload) async {
+        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => DesignRequestDetail(id: asInt(r['id'])!)));
+        reload();
+      },
       itemBuilder: (ctx, r, reload) {
         final active = const ['open', 'accepted', 'in_progress', 'on_hold'].contains(str(r['status']));
         return RecordCard(
@@ -190,7 +229,7 @@ class _DesignRequestsTabState extends State<DesignRequestsTab> {
             if (str(r['crm_reference']).isNotEmpty) str(r['crm_reference']),
           ].join(' · '),
           trailing: Padding(padding: const EdgeInsets.only(left: 8), child: reqStatusBadge(r['status'])),
-          meta: [
+          meta: cardMeta([
             ('Priority', priorityLabel(r['priority'])),
             ('Source', labelOf(requestSourceLabels, r['source'])),
             ('Customer', txt(r['customer_name'])),
@@ -209,7 +248,7 @@ class _DesignRequestsTabState extends State<DesignRequestsTab> {
               'Drawings',
               (asInt(r['document_count']) ?? 0) > 0 ? '${r['released_count']} / ${r['document_count']} released' : 'none yet'
             ),
-          ],
+          ]),
           onTap: () async {
             await Navigator.of(ctx).push(MaterialPageRoute(builder: (_) => DesignRequestDetail(id: asInt(r['id'])!)));
             reload();

@@ -190,7 +190,7 @@ class _ElecJobsPageState extends State<ElecJobsPage> {
           title: str(j['title']),
           subtitle: [str(j['rrv_model']), str(j['vehicle_number'])].where((s) => s.isNotEmpty).join(' · ').ifEmpty('—'),
           trailing: Padding(padding: const EdgeInsets.only(left: 8), child: pill(j['status'], jobStatusLabels, jobStatusHex)),
-          meta: [
+          meta: cardMeta([
             if (col('customer')) ('Customer', txt(j['customer_name'])),
             if (col('lead_engineer')) ('Lead Engineer', txt(j['lead_engineer_name'])),
             if (col('current_stage'))
@@ -199,7 +199,7 @@ class _ElecJobsPageState extends State<ElecJobsPage> {
             if (col('target_handover'))
               ('Target Handover', '${j['target_handover_date'] == null ? '—' : fmtDate(j['target_handover_date'])}${overdue ? ' · Overdue' : ''}'),
             if (col('priority')) ('Priority', priorityLabel(j['priority'])),
-          ],
+          ]),
           onTap: () async {
             await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ElectricalJobScreen(jobId: asInt(j['id'])!)));
             reload();
@@ -239,7 +239,7 @@ class _ElecDrawingsPageState extends State<ElecDrawingsPage> {
     }, onError: (Object e) {
       if (mounted) {
         setState(() => _lookupError = "Couldn't load the drawing type list for the Type filter — the register below still works "
-            'unfiltered; pull down to try again. ${ApiClient.describe(e)}');
+            'unfiltered; refresh to try again. ${ApiClient.describe(e)}');
       }
     });
   }
@@ -327,12 +327,12 @@ class _ElecDrawingsPageState extends State<ElecDrawingsPage> {
           padding: const EdgeInsets.only(left: 8),
           child: pill(d['latest_revision_status'], revisionStatusLabels, revisionStatusHex),
         ),
-        meta: [
+        meta: cardMeta([
           ('Type', _types[str(d['drawing_type'])] ?? str(d['drawing_type']).replaceAll('_', ' ')),
           ('Latest Rev', txt(d['latest_revision_label'])),
           ('Approved Rev', txt(d['approved_revision_label'])),
           ('As-built', asBool(d['is_as_built']) ? 'As-built' : 'No'),
-        ],
+        ]),
         onTap: () => openElectricalJob(context, d['job_id'], tab: 'drawings'),
       ),
     );
@@ -476,7 +476,7 @@ class _ElecPurchasePageState extends State<ElecPurchasePage> {
           padding: const EdgeInsets.only(left: 8),
           child: pill(r['procurement_status'], procurementLabels, procurementHex),
         ),
-        meta: [
+        meta: cardMeta([
           if (str(r['job_title']).isNotEmpty) ('Job', str(r['job_title'])),
           ('Category', _cats[str(r['category'])] ?? str(r['category']).replaceAll('_', ' ')),
           ('Qty', '${fmtNumber(r['quantity'])} ${str(r['uom'])}'),
@@ -484,7 +484,7 @@ class _ElecPurchasePageState extends State<ElecPurchasePage> {
           ('PR', str(r['p2p_number']).isEmpty
               ? '—'
               : '${r['p2p_number']}${str(r['p2p_status']).isNotEmpty ? ' · ${humanizeKey(str(r['p2p_status']))}' : ''}'),
-        ],
+        ]),
         onTap: () => openElectricalJob(context, r['job_id'], tab: 'bom'),
       ),
     );
@@ -629,7 +629,7 @@ class _ElecTestingPageState extends State<ElecTestingPage> {
               if (asBool(t['needs_retest'])) ...[const SizedBox(height: 4), tagPill('Needs retest', cRed)],
             ]),
           ),
-          meta: [
+          meta: cardMeta([
             if (col('job')) ('Job', [str(t['job_number']), str(t['job_title'])].where((s) => s.isNotEmpty).join(' · ').ifEmpty('—')),
             if (col('phase')) ('Phase', testPhaseLabels[str(t['phase'])] ?? str(t['phase'])),
             if (col('circuit')) ('Circuit', [str(t['circuit']), links].where((s) => s.isNotEmpty).join(' · ').ifEmpty('—')),
@@ -637,7 +637,7 @@ class _ElecTestingPageState extends State<ElecTestingPage> {
               ('Measured', str(t['measured_value']).isEmpty ? '—' : '${t['measured_value']}${str(t['unit']).isNotEmpty ? ' ${t['unit']}' : ''}'),
             if (col('date')) ('Date', fmtDate(t['test_date'])),
             if (col('tested_by')) ('Tested by', txt(t['tested_by_name'])),
-          ],
+          ]),
           onTap: () => openElectricalJob(context, t['job_id'], tab: 'tests'),
         );
       },
@@ -787,11 +787,11 @@ class _ElecTroubleshootingPageState extends State<ElecTroubleshootingPage> {
               pill(i['severity'], severityLabels, severityHex),
             ]),
           ),
-          meta: [
+          meta: cardMeta([
             ('Linked', links.isEmpty ? '—' : links),
             ('Assigned to', str(i['assigned_to_name']).isEmpty ? 'Unassigned' : str(i['assigned_to_name'])),
             ('Reported', '${fmtDate(i['created_at'])}${str(i['reported_by_name']).isNotEmpty ? ' · ${i['reported_by_name']}' : ''}'),
-          ],
+          ]),
           onTap: () => openElectricalJob(context, i['job_id'], tab: 'issues'),
         );
       },

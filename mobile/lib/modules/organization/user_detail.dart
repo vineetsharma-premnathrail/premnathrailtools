@@ -129,7 +129,7 @@ class _UserDetailScreenState extends State<UserDetailScreen> {
         ),
       );
     }
-    return SubPage(title: u == null ? widget.name : str(u['name']), body: body);
+    return SubPage(title: u == null ? widget.name : str(u['name']), eyebrow: 'Organization › Users', body: body);
   }
 
   Widget _tabBody(Json u) {

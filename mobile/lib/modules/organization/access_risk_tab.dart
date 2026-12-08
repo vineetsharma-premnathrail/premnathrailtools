@@ -109,7 +109,7 @@ class _OrgAccessRiskTabState extends State<OrgAccessRiskTab> {
       child: ListView(
         padding: const EdgeInsets.only(bottom: 32),
         children: [
-          PageHeader('Access Risk (Segregation of Duties)',
+          PageHeader('Access Risk (Segregation of Duties)', eyebrow: 'Organization',
               subtitle: 'Who holds two duties that should be split between people. Assigning a high-risk conflict on '
                   'the Users page needs a mitigation reason.'
                   '${_report != null ? ' ${_report!['admins_excluded'] ?? 0} admin account(s) hold everything by design and are not listed.' : ''}'),
@@ -127,18 +127,15 @@ class _OrgAccessRiskTabState extends State<OrgAccessRiskTab> {
               ],
             ),
           ),
-          SizedBox(
-            height: 44,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              padding: EdgeInsets.zero,
-              children: [
-                for (final (k, label) in _tabs)
-                  CountChip(label, k == _tab ? count : null, selected: _tab == k, onTap: () => _go(k, false)),
-              ],
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: SegmentPills(
+              labels: [for (final (_, label) in _tabs) label],
+              counts: [for (final (k, _) in _tabs) k == _tab ? count : null],
+              index: _tabs.indexWhere((t) => t.$1 == _tab).clamp(0, _tabs.length - 1),
+              onChanged: (i) => _go(_tabs[i].$1, false),
             ),
           ),
-          const SizedBox(height: 8),
           if (_report == null && _error.isEmpty) const LoadingView(),
           ..._body(users, roles),
         ],

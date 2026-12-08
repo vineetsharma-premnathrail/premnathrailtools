@@ -17,8 +17,8 @@ import { extractErrorMessages } from '@/lib/validation'
 import { sectionStyle, linkActionStyle, dangerActionStyle, ErrorBanner, formatDate } from '@/components/hr/masters/masterUi'
 
 const DOCUMENT_TYPES = [
-  'ID Proof', 'Address Proof', 'PAN Card', 'Aadhaar Card', 'Passport', 'Driving Licence', 'Offer Letter', 'Appointment Letter',
-  'Educational Certificate', 'Experience Letter', 'Relieving Letter', 'Previous Employment', 'Medical Certificate', 'Bank Details', 'Photograph',
+  'ID Proof', 'PAN Card', 'Aadhaar Card', 'Passport', 'Driving Licence', 'Offer Letter', 'Appointment Letter',
+  'Educational Certificate', 'Experience Letter', 'Relieving Letter', 'Previous Employment', 'Bank Details', 'Photograph',
   'Confirmation Letter', 'Increment / Promotion Letter', 'Warning / Disciplinary', 'Other',
 ]
 // Papers from the employee's past employers (backend PREVIOUS_EMPLOYMENT_TYPE): company name required, period optional.

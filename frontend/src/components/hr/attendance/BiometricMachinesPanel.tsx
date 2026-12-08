@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Select from '@/components/shared/Select'
-import { hrBiometricApi } from '@/lib/api'
+import { hrApi, hrBiometricApi } from '@/lib/api'
+import SearchableSelect from '@/components/erp/SearchableSelect'
 import { extractErrorMessages } from '@/lib/validation'
 import { secondaryBtnStyle, primaryBtnStyle, RowCount } from '@/components/shared/ui'
 import { SheetSection, SheetIcon, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
@@ -16,7 +17,11 @@ type Device = {
   state: 'online' | 'offline' | 'never' | 'switched_off'; seconds_since_seen: number | null; test: Test
 }
 type Status = { server_address: string; online_window_seconds: number; test_timeout_seconds: number; devices: Device[] }
-type Code = { code: string; machine_name: string | null; punches: number; last_punch: string | null; employee: { name: string; employee_code: string | null } | null }
+type Code = {
+  code: string; serial_no: string; device_id: number | null; device_name: string; machine_name: string | null; punches: number; last_punch: string | null
+  employee: { name: string; employee_code: string | null } | null
+}
+type Person = { profile_id: number; user_id?: number | null; employee_code?: string | null; name: string; is_active: boolean }
 
 const STATE: Record<Device['state'], { label: string; hex: string }> = {
   online: { label: 'Connected', hex: '#16A34A' },
@@ -64,6 +69,9 @@ export default function BiometricMachinesPanel({ mode }: { mode: 'connection' | 
   const [edit, setEdit] = useState<{ d: Device; name: string; direction: Device['direction']; is_active: boolean } | null>(null)
   const [codes, setCodes] = useState<{ not_linked: number; items: Code[] } | null>(null)
   const [showCodes, setShowCodes] = useState(false)
+  // Linking a machine User ID to an employee (their Attendance ID on that machine).
+  const [linking, setLinking] = useState<{ c: Code; profileId: string } | null>(null)
+  const [people, setPeople] = useState<Person[] | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const load = useCallback(async () => {
@@ -114,9 +122,27 @@ export default function BiometricMachinesPanel({ mode }: { mode: 'connection' | 
     try {
       const r = await hrBiometricApi.reprocess()
       setOk(`Machine punches re-read: ${r.added} new punch(es) added, ${r.duplicates} already there, ${r.days_evaluated} day(s) updated.`
-        + (r.unlinked_punches ? ` ${r.unlinked_punches} punch(es) still have a User ID that matches no Employee ID (${r.unlinked_codes.slice(0, 10).join(', ')}).` : ''))
+        + (r.unlinked_punches ? ` ${r.unlinked_punches} punch(es) still have a User ID that is nobody's Attendance ID on that machine (${r.unlinked_codes.slice(0, 10).join(', ')}).` : ''))
       setError([]); await loadCodes()
     } catch (err) { setError(extractErrorMessages(err, "Couldn't re-read the machine punches.")) }
+    finally { setBusy(false) }
+  }
+
+  const openLink = async (c: Code) => {
+    setLinking({ c, profileId: '' })
+    if (people) return
+    try { setPeople(((await hrApi.getLookups({ include_inactive: false })).people || []) as Person[]) }
+    catch (err) { setLinking(null); setError(extractErrorMessages(err, "Couldn't load the employee list.")) }
+  }
+  const saveLink = async () => {
+    if (!linking?.profileId || linking.c.device_id == null) return
+    setBusy(true); setOk('')
+    try {
+      const r = await hrBiometricApi.linkCode({ device_id: linking.c.device_id, code: linking.c.code, profile_id: Number(linking.profileId) })
+      setOk(`User ID ${linking.c.code} on ${linking.c.device_name} is now ${r.employee.name}'s Attendance ID.`
+        + (r.has_login ? ` ${r.added} stored punch(es) moved into attendance.` : ' This record has no portal login yet, so its punches are kept and counted once it gets one.'))
+      setLinking(null); setError([]); await loadCodes()
+    } catch (err) { setError(extractErrorMessages(err, `Couldn't link User ID ${linking.c.code}.`)) }
     finally { setBusy(false) }
   }
 
@@ -134,7 +160,7 @@ export default function BiometricMachinesPanel({ mode }: { mode: 'connection' | 
         <p style={hint}>
           {connection
             ? <>Machines send punches to the portal by themselves. Connected = the machine contacted the portal in the last {Math.round((status?.online_window_seconds ?? 180) / 60)} minutes. Punches go straight into attendance.</>
-            : <>Punches from the biometric machines arrive here by themselves. A machine&apos;s User ID must be the person&apos;s Employee ID. Machines are added and checked in HR › Masters › Biometric Machines.</>}
+            : <>Punches from the biometric machines arrive here by themselves. Each machine numbers its users itself: a punch counts for the employee whose Attendance ID on that machine is the User ID (set on the employee record, next to Employee ID, or with Link below). Machines are added and checked in HR › Masters › Biometric Machines.</>}
         </p>
 
         {connection && status && !devices.length && (
@@ -189,13 +215,19 @@ export default function BiometricMachinesPanel({ mode }: { mode: 'connection' | 
         )}
         {!connection && showCodes && notLinked.length > 0 && (
           <>
-            <p style={{ ...hint, marginTop: 10 }}>These punches are kept but not in attendance. Give the person this number as Employee ID (HR › Employees), or change the User ID on the machine, then press Re-read machine punches.</p>
+            <p style={{ ...hint, marginTop: 10 }}>These punches are kept but not in attendance. Press Link and pick the employee: the User ID becomes their Attendance ID on that machine and their stored punches move into attendance.</p>
             <div style={{ ...tableWrap, maxHeight: 280 }}>
               <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 480 }}>
-                <thead><tr><th style={th}>User ID on machine <RowCount count={notLinked.length} /></th><th style={th}>Name on machine</th><th style={th}>Punches</th><th style={th}>Last punch</th></tr></thead>
+                <thead><tr><th style={th}>User ID on machine <RowCount count={notLinked.length} /></th><th style={th}>Machine</th><th style={th}>Name on machine</th><th style={th}>Punches</th><th style={th}>Last punch</th><th style={th} /></tr></thead>
                 <tbody>
                   {notLinked.map((c) => (
-                    <tr key={c.code}><td style={td}>{c.code}</td><td style={td}>{c.machine_name || '—'}</td><td style={td}>{c.punches}</td><td style={td}>{c.last_punch || '—'}</td></tr>
+                    <tr key={`${c.serial_no}-${c.code}`}>
+                      <td style={td}>{c.code}</td><td style={td}>{c.device_name}</td><td style={td}>{c.machine_name || '—'}</td>
+                      <td style={td}>{c.punches}</td><td style={td}>{c.last_punch || '—'}</td>
+                      <td style={{ ...td, textAlign: 'right' }}>
+                        {c.device_id != null && <button type="button" style={secondaryBtnStyle} disabled={busy} onClick={() => openLink(c)}>Link</button>}
+                      </td>
+                    </tr>
                   ))}
                 </tbody>
               </table>
@@ -203,6 +235,24 @@ export default function BiometricMachinesPanel({ mode }: { mode: 'connection' | 
           </>
         )}
       </div>
+
+      <PortalModal open={!!linking} icon="user" title={linking ? `Link User ID ${linking.c.code}` : ''}
+        subtitle={linking ? `Machine ${linking.c.device_name}${linking.c.machine_name ? ` · name on machine: ${linking.c.machine_name}` : ''}` : ''}
+        onClose={() => setLinking(null)} busy={busy}
+        footer={<>
+          <button type="button" style={sheetBtn('secondary', SHEET.INK)} onClick={() => setLinking(null)}>Cancel</button>
+          <button type="button" style={sheetBtn('primary', SHEET.BLUE)} disabled={busy || !linking?.profileId} onClick={saveLink}><SheetIcon name="check" size={16} />Link</button>
+        </>}>
+        {linking && (
+          <SheetSection icon="user" title="Employee">
+            <label style={sheetLabel}>Whose User ID is this?</label>
+            <SearchableSelect typeIn value={linking.profileId} onChange={(v) => setLinking({ ...linking, profileId: v })}
+              placeholder={people ? '— Select employee —' : 'Loading…'}
+              options={(people || []).map((p) => ({ value: String(p.profile_id), label: `${p.name}${p.employee_code ? ` · ${p.employee_code}` : ''}` }))} />
+            <p style={sheetHint}>The User ID becomes this employee&apos;s Attendance ID on {linking.c.device_name}. It can be changed later on the employee record, next to Employee ID.</p>
+          </SheetSection>
+        )}
+      </PortalModal>
 
       <PortalModal open={!!edit} icon="edit" title={edit ? `Machine ${edit.d.serial_no}` : ''} subtitle="Name it after where it is, and say whether it is for coming in, going out, or both."
         onClose={() => setEdit(null)} busy={busy}

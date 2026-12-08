@@ -507,13 +507,18 @@ def _with_bd(d: CrmDocument) -> bool:
 async def share_document_with_bd(document_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """One click: list this R&D file under the inquiry's / tender's Internal Documents in CRM, for
     everyone who can see that record there. Open at any time (before or after R&D responds);
-    anyone who can open the file on this requirement may share it."""
+    who can open the file on this requirement AND has Share with BD (head / admin / ticked) may share it."""
     doc = db.query(CrmDocument).filter(CrmDocument.id == document_id, CrmDocument.is_deleted == False).first()  # noqa: E712
     if not doc:
         raise HTTPException(status_code=404, detail="This document was deleted — refresh the page.")
     if doc.related_sub_module not in _SHAREABLE_WITH_BD:
         raise HTTPException(status_code=409, detail=f"\"{doc.file_name}\" came from the BD team, so it is already in CRM — nothing to share.")
     _ensure_can_open(db, user, doc)
+    if not ra.can_share_with_bd(db, user):
+        raise HTTPException(status_code=403, detail=(
+            "You don't have the 'Share with BD' permission, so R&D files can't be sent to the BD team from your account. "
+            "Ask the R&D head to share it, or ask an admin to tick R&D › Requirements › Share with BD on your role "
+            "(Organization › Role & Permissions)."))
     if _with_bd(doc):
         raise HTTPException(status_code=409, detail=f"\"{doc.file_name}\" is already shared with the BD team — refresh the page.")
     record = _record(db, doc.related_module, doc.related_id)
@@ -567,10 +572,12 @@ async def all_documents(source: Source, record_id: int, category: str | None = N
     ).order_by(CrmDocument.id.desc()).all()
     task_ids = {d.related_sub_id for d in docs if d.related_sub_module == TASK_DOC and d.related_sub_id}
     tasks = {t.id: t for t in db.query(RndRequirementTask).filter(RndRequirementTask.id.in_(task_ids)).all()} if task_ids else {}
+    parent_ids = {t.parent_task_id for t in tasks.values() if t.parent_task_id} - set(tasks)
+    mains = {**tasks, **({t.id: t for t in db.query(RndRequirementTask).filter(RndRequirementTask.id.in_(parent_ids)).all()} if parent_ids else {})}
     cats = _categories(db, docs)
     out = []
     for d in docs:
-        sub, context = d.related_sub_module, None
+        sub, context, can_replace = d.related_sub_module, None, False
         if sub == TASK_DOC:
             t = tasks.get(d.related_sub_id)
             if not t or not (head or t.assigned_to_id == user.id or t.created_by_id == user.id):
@@ -578,9 +585,14 @@ async def all_documents(source: Source, record_id: int, category: str | None = N
             group = "task"
             context = f"Task: {t.title}" + (" · from the person who gave it" if d.doc_category == TASK_BRIEF else " · work / update")
             row = {**_doc_dict(d), "category": "other", "category_label": DOC_CATEGORIES["other"], "can_change_category": False}
+            # Same rule as replace_task_document: uploader, the person who gave the task (or its main task), the head.
+            main = mains.get(t.parent_task_id) if t.parent_task_id else None
+            givers = {t.created_by_id} | ({main.created_by_id, main.assigned_to_id} if main else set())
+            can_replace = head or d.created_by_id == user.id or user.id in givers
         elif sub == REQ_DOC:
             row = _req_doc_dict(d, cats.get(d.id), _can_change_category(user, d, head))
             group, context = "rnd", "R&D document"
+            can_replace = _can_change_category(user, d, head)
         elif sub == OFFER_DOC:
             group, context = "rnd", "Technical Offer"
             row = {**_doc_dict(d), "category": "technical_offer", "category_label": DOC_CATEGORIES["technical_offer"], "can_change_category": False}
@@ -598,6 +610,7 @@ async def all_documents(source: Source, record_id: int, category: str | None = N
             continue
         row["shared_with_bd"] = group != "crm" and _with_bd(d)
         row["can_unshare_bd"] = d.shared_with_bd_at is not None and (head or d.shared_with_bd_by_id == user.id)
+        row["can_replace"] = can_replace
         out.append({**row, "group": group, "context": context, "_key": d.sharepoint_path or f"id:{d.id}",
                     "_alt": ((d.file_name or "").lower(), d.file_size), "_task": tasks[d.related_sub_id].title if sub == TASK_DOC else None})
     # One file = one row. A file shared from the main task onto sub-tasks is the same file (same
@@ -701,16 +714,74 @@ def _task_doc_for_change(db: Session, user: User, document_id: int, verb: str) -
         raise HTTPException(status_code=400, detail=f"'{doc.file_name}' isn't a task file. Requirement documents are managed on the requirement's Documents tab.")
     _ensure_can_open(db, user, doc)
     task = db.query(RndRequirementTask).filter(RndRequirementTask.id == doc.related_sub_id).first()
-    givers = {task.created_by_id} if task else set()
-    if task and task.parent_task_id:
-        main = db.query(RndRequirementTask).filter(RndRequirementTask.id == task.parent_task_id).first()
-        if main:
-            givers |= {main.created_by_id, main.assigned_to_id}
+    givers = _task_givers(db, task)
     if not (doc.created_by_id == user.id or user.id in givers or ra.is_head(db, user)):
         raise HTTPException(status_code=403, detail=(
             f"You can {verb} only the task files you uploaded — '{doc.file_name}' was added by {doc.uploaded_by_name or 'someone else'}. "
             f"Ask them, the person who gave the task or the R&D head to {verb} it."))
     return doc, task
+
+
+async def _swap_file(db: Session, user: User, doc: CrmDocument, file: UploadFile, *, folder: str, category: str) -> str:
+    """Upload `file` and point the existing row (same id, category, share state) at it.
+    Returns the old file name."""
+    if not file or not file.filename:
+        raise HTTPException(status_code=422, detail="Choose the new file to put in place of the old one.")
+    record = _record(db, doc.related_module, doc.related_id)
+    new = await _store_files(db, source=doc.related_module, record=record, files=[file], sub_module=doc.related_sub_module,
+                             sub_id=doc.related_sub_id, category=category, user=user, folder=folder)
+    if not new:
+        raise HTTPException(status_code=422, detail="Choose the new file to put in place of the old one.")
+    n, old_name = new[0], doc.file_name
+    # Keep the row (and its id) — swap the file it points at.
+    doc.file_name, doc.file_path, doc.sharepoint_path, doc.sharepoint_url = n.file_name, n.file_path, n.sharepoint_path, n.sharepoint_url
+    doc.file_size, doc.mime_type, doc.uploaded_by_name, doc.created_by_id = n.file_size, n.mime_type, n.uploaded_by_name, user.id
+    db.delete(n)
+    return old_name
+
+
+def _task_givers(db: Session, task: RndRequirementTask | None) -> set[int]:
+    givers = {task.created_by_id} if task else set()
+    if task and task.parent_task_id:
+        main = db.query(RndRequirementTask).filter(RndRequirementTask.id == task.parent_task_id).first()
+        if main:
+            givers |= {main.created_by_id, main.assigned_to_id}
+    return givers
+
+
+@router.post("/documents/{document_id}/replace")
+async def replace_requirement_document(document_id: int, file: UploadFile = File(...), db: Session = Depends(get_db),
+                                       user: User = Depends(get_current_user)):
+    """Replace from the requirement's Documents tab: same row, same category and
+    'Shared with BD' state, new file. R&D documents: the uploader or the R&D head
+    (same rule as changing the category). Task files: the task-file rule. Technical
+    Offers are replaced on their own tab; files from the BD team and R&D's response
+    files already sent to CRM are not replaced here."""
+    doc = db.query(CrmDocument).filter(CrmDocument.id == document_id, CrmDocument.is_deleted == False).first()  # noqa: E712
+    if not doc:
+        raise HTTPException(status_code=404, detail="This file was deleted — refresh the page.")
+    if doc.related_sub_module == TASK_DOC:
+        return await replace_task_document(document_id, file, db, user)
+    if doc.related_sub_module == OFFER_DOC:
+        raise HTTPException(status_code=409, detail=f"\"{doc.file_name}\" is a Technical Offer — replace it on the Technical Offers tab, "
+                                                    "where its status and revision are kept.")
+    if doc.related_sub_module != REQ_DOC:
+        raise HTTPException(status_code=409, detail=f"\"{doc.file_name}\" can't be replaced here — files from the BD team are changed in CRM, "
+                                                    "and R&D's response files already sent to CRM stay as sent.")
+    _ensure_can_open(db, user, doc)
+    ra.ensure(db, user, doc.related_module, doc.related_id, "upload")
+    if ra.is_rnd_side(user):
+        ensure_feature_action(user, "rnd", "requirements", "documents", "create")
+    if doc.created_by_id != user.id and not ra.is_head(db, user):
+        raise HTTPException(status_code=403, detail=(
+            f"You can replace only the files you uploaded — \"{doc.file_name}\" was added by {doc.uploaded_by_name or 'someone else'}. "
+            "Ask them or the R&D head to replace it."))
+    old_name = await _swap_file(db, user, doc, file, folder="rnd-documents", category=doc.doc_category or "rnd_document")
+    shared = " It stays shared with the BD team." if doc.shared_with_bd_at else ""
+    db.add(AuditLog(entity_type=f"rnd_req_{doc.related_module}", entity_id=doc.related_id, action="document_replaced", module_key="rnd",
+                    summary=f"{_name(user)} replaced \"{old_name}\" with \"{doc.file_name}\".{shared}", performed_by_id=user.id))
+    db.commit()
+    return _doc_dict(doc)
 
 
 @router.delete("/task-documents/{document_id}")
@@ -732,18 +803,7 @@ async def replace_task_document(document_id: int, file: UploadFile = File(...), 
                                 user: User = Depends(get_current_user)):
     """Put a new file in place of a task file: same task, same place in the list."""
     doc, task = _task_doc_for_change(db, user, document_id, "replace")
-    if not file or not file.filename:
-        raise HTTPException(status_code=422, detail="Choose the new file to put in place of the old one.")
-    record = _record(db, doc.related_module, doc.related_id)
-    new = await _store_files(db, source=doc.related_module, record=record, files=[file], sub_module=TASK_DOC, sub_id=doc.related_sub_id,
-                             category=doc.doc_category or "rnd_task", user=user, folder=f"rnd-tasks/{doc.related_sub_id}")
-    if not new:
-        raise HTTPException(status_code=422, detail="Choose the new file to put in place of the old one.")
-    n, old_name = new[0], doc.file_name
-    # Keep the row (and its id) — swap the file it points at.
-    doc.file_name, doc.file_path, doc.sharepoint_path, doc.sharepoint_url = n.file_name, n.file_path, n.sharepoint_path, n.sharepoint_url
-    doc.file_size, doc.mime_type, doc.uploaded_by_name, doc.created_by_id = n.file_size, n.mime_type, n.uploaded_by_name, user.id
-    db.delete(n)
+    old_name = await _swap_file(db, user, doc, file, folder=f"rnd-tasks/{doc.related_sub_id}", category=doc.doc_category or "rnd_task")
     if task is not None:
         _event(db, task, "edited", user, f"Replaced file \"{old_name}\" with \"{doc.file_name}\".")
     db.add(AuditLog(entity_type=f"rnd_req_{doc.related_module}", entity_id=doc.related_id, action="task_document_replaced", module_key="rnd",

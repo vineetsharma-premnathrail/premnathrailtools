@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../../api/api.dart';
-import '../../theme.dart';
 import '../../ui/files.dart';
 import '../../ui/format.dart';
 import '../../ui/widgets.dart';
@@ -88,9 +87,10 @@ class _HrApprovalsPageState extends State<HrApprovalsPage> {
     }
   }
 
-  Widget _decideButtons(void Function(String kind) on) => Wrap(spacing: 8, children: [
-        LinkAction('Approve', () => on('approve'), color: Brand.success),
-        LinkAction('Reject', () => on('reject'), color: Brand.danger),
+  // Real small buttons (portal primary / danger), not text links.
+  Widget _decideButtons(void Function(String kind) on) => Wrap(spacing: 6, runSpacing: 6, children: [
+        WebButton('Approve', small: true, kind: WebButtonKind.primary, onPressed: () => on('approve')),
+        WebButton('Reject', small: true, kind: WebButtonKind.danger, onPressed: () => on('reject')),
       ]);
 
   List<Widget> _section(String title, List<Json>? rows, Widget Function(Json r) card, {String? footer}) {
@@ -110,6 +110,7 @@ class _HrApprovalsPageState extends State<HrApprovalsPage> {
       onRefresh: _load,
       child: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
         const PageHeader('Approvals',
+            eyebrow: 'HR & Administration',
             subtitle: 'Leave, attendance corrections and travel requests waiting for your decision, plus lifecycle checklist tasks assigned to you. Sections with nothing pending are hidden.'),
         padded(const HintText(
             "Who approves is set in Organization › Approval Workflows (default: the employee's reporting manager, plus HR approvers). Delegations and the approval trail of every module are in My Approvals.")),

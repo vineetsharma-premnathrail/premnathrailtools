@@ -67,8 +67,11 @@ class _RndTimelineState extends State<RndTimeline> {
         }).toList();
         final children = <Widget>[
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-            child: SearchField(hint: 'Search the timeline…', onChanged: (v) => setState(() => _search = v)),
+            padding: const EdgeInsets.only(top: 12, bottom: 4),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 520),
+              child: SearchField(hint: 'Search the timeline…', onChanged: (v) => setState(() => _search = v)),
+            ),
           ),
           if (kindsPresent.length > 1)
             ChipBar(
@@ -93,7 +96,7 @@ class _RndTimelineState extends State<RndTimeline> {
           final day = local == null ? '' : apiDate(local);
           if (day != lastDay) {
             lastDay = day;
-            children.add(Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 6), child: Caps(_dayLabel(day))));
+            children.add(Padding(padding: const EdgeInsets.only(top: 12, bottom: 6), child: Caps(_dayLabel(day))));
           }
           children.add(_entry(e));
         }
@@ -107,8 +110,13 @@ class _RndTimelineState extends State<RndTimeline> {
     final at = fmtDateTime(e['performed_at']);
     final time = at.contains(', ') ? at.split(', ').last : '';
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-      child: Card(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: Brand.border),
+        ),
         child: Padding(
           padding: const EdgeInsets.all(12),
           child: Column(
@@ -118,7 +126,7 @@ class _RndTimelineState extends State<RndTimeline> {
                 children: [
                   Expanded(
                     child: Text(
-                      str(e, 'performed_by') ?? '—',
+                      str(e, 'performed_by') ?? 'System',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Brand.heading),

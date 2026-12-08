@@ -53,6 +53,9 @@ class _MyApprovalsScreenState extends State<MyApprovalsScreen> {
   int? _inboxCount;
   final _delegations = GlobalKey<LoadedState<List<Json>>>();
 
+  /// Bumped by Refresh / F5: rebuilds (and so reloads) the open tab.
+  int _refreshTick = 0;
+
   void _setTab(_Tab t) {
     if (t != _tab) setState(() => _tab = t);
   }
@@ -61,6 +64,7 @@ class _MyApprovalsScreenState extends State<MyApprovalsScreen> {
   Widget build(BuildContext context) {
     return SubPage(
       title: 'My Approvals',
+      onRefresh: () async => setState(() => _refreshTick++),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -78,7 +82,7 @@ class _MyApprovalsScreenState extends State<MyApprovalsScreen> {
           ),
           Expanded(
             child: KeyedSubtree(
-              key: ValueKey(_tab),
+              key: ValueKey('$_tab$_refreshTick'),
               child: _tab == _Tab.delegations
                   ? _DelegationsTab(
                       listKey: _delegations,

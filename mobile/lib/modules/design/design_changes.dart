@@ -183,7 +183,7 @@ class _DesignChangesTabState extends State<DesignChangesTab> {
         code: str(r['ecr_number']),
         title: str(r['title']),
         trailing: Padding(padding: const EdgeInsets.only(left: 8), child: ecrStatusBadge(r['status'])),
-        meta: [
+        meta: cardMeta([
           ('Source', labelOf(ecrSourceLabels, r['source'])),
           ('Urgency', labelOf(ecrUrgencyLabels, r['urgency'])),
           ('Items', '${jsonList(r['items']).length}'),
@@ -191,7 +191,7 @@ class _DesignChangesTabState extends State<DesignChangesTab> {
           if ((asInt(r['votes_needed']) ?? 0) > 0) ('Votes', '${r['votes_cast']} / ${r['votes_needed']}'),
           if (const ['open', 'impact_checked'].contains(str(r['status']))) ('Days open', '${r['days_open']}'),
           if (str(r['ecn_number']).isNotEmpty) ('ECN', str(r['ecn_number'])),
-        ],
+        ]),
         onTap: () async {
           await Navigator.of(ctx).push(MaterialPageRoute(builder: (_) => DesignChangeRequestDetail(id: asInt(r['id'])!)));
           reload();
@@ -205,7 +205,7 @@ class _DesignChangesTabState extends State<DesignChangesTab> {
       code: str(e['ecn_number']),
       title: str(e['title']),
       trailing: Padding(padding: const EdgeInsets.only(left: 8), child: ecnStatusBadge(e['status'])),
-      meta: [
+      meta: cardMeta([
         if (str(e['ecr_number']).isNotEmpty) ('ECR', str(e['ecr_number'])),
         ('Reason', labelOf(ecnReasonLabels, e['reason'])),
         ('Priority', priorityLabel(e['priority'])),
@@ -213,7 +213,7 @@ class _DesignChangesTabState extends State<DesignChangesTab> {
         ('Raised by', txt(e['created_by_name'])),
         ('Target', fmtDate(e['target_date'])),
         ('Acknowledged', acks > 0 ? '${e['acknowledged_count']} / $acks' : '—'),
-      ],
+      ]),
       onTap: () async {
         await Navigator.of(ctx).push(MaterialPageRoute(builder: (_) => DesignChangeNoticeDetail(id: asInt(e['id'])!)));
         reload();
@@ -518,7 +518,7 @@ class _DesignChangeRequestDetailState extends State<DesignChangeRequestDetail> {
     final cost = TextEditingController(text: r['impact_cost'] == null ? '' : '${r['impact_cost']}');
     final days = TextEditingController(text: r['impact_delivery_days'] == null ? '' : '${r['impact_delivery_days']}');
     final board = <int, String>{
-      for (final b in jsonList(r['board_members'])) asInt(b['user_id'])!: str(b['name']).isEmpty ? 'User #${b['user_id']}' : str(b['name']),
+      for (final b in jsonList(r['board_members'])) asInt(b['user_id'])!: str(b['name']).isEmpty ? 'Unnamed user' : str(b['name']),
     };
     var touched = false;
     final seeCost = designFeature('change_notices', 'cost_impact', 'view');
@@ -534,9 +534,9 @@ class _DesignChangeRequestDetailState extends State<DesignChangeRequestDetail> {
           const Caps('Change board — who votes'),
           Wrap(spacing: 6, runSpacing: 6, children: [
             for (final en in board.entries)
-              InputChip(
-                  label: Text(en.value),
-                  onDeleted: () => setS(() {
+              RemovableChip(
+                  en.value,
+                  onRemove: () => setS(() {
                         board.remove(en.key);
                         touched = true;
                       })),
@@ -734,7 +734,7 @@ class _DesignChangeRequestDetailState extends State<DesignChangeRequestDetail> {
             for (final b in board)
               Chip(
                 label: Text(
-                    '${str(b['name']).isEmpty ? 'User #${b['user_id']}' : b['name']} · ${b['vote'] == null ? 'not voted' : labelOf(_voteLabels, b['vote'])}'),
+                    '${str(b['name']).isEmpty ? 'Unnamed user' : b['name']} · ${b['vote'] == null ? 'not voted' : labelOf(_voteLabels, b['vote'])}'),
                 side: BorderSide(color: _voteColors[str(b['vote'])] ?? Brand.border),
               ),
           ]),

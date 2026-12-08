@@ -106,13 +106,13 @@ class _HydSystemsListState extends State<HydSystemsList> {
         trailing: Padding(
             padding: const EdgeInsets.only(left: 8),
             child: pill(systemStatusLabels, systemStatusHex, s['status'])),
-        meta: [
+        meta: cardMeta([
           if (_vis.showColumn('systems', 'type')) ('Type', lbl(systemTypeLabels, s['system_type'])),
           if (_vis.showColumn('systems', 'application')) ('Application', txt(s['application'])),
           if (_vis.showColumn('systems', 'project')) ('Project', txt(s['project_label'])),
           if (_vis.showColumn('systems', 'working_pressure'))
             ('Working Pressure', withUnit(s['working_pressure_bar'], 'bar')),
-        ],
+        ]),
         onTap: () => open(s, reload),
       ),
     );

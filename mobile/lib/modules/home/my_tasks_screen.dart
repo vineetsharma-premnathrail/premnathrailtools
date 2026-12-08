@@ -33,6 +33,9 @@ enum _Source { projects, rnd, design }
 class _MyTasksScreenState extends State<MyTasksScreen> {
   _Source _source = _Source.projects;
 
+  /// Bumped by Refresh / F5: rebuilds (and so reloads) the open source.
+  int _refreshTick = 0;
+
   @override
   Widget build(BuildContext context) {
     final sources = [
@@ -44,6 +47,7 @@ class _MyTasksScreenState extends State<MyTasksScreen> {
     const labels = {_Source.projects: 'Projects', _Source.rnd: 'R&D', _Source.design: 'Design'};
     return SubPage(
       title: 'My Tasks',
+      onRefresh: () async => setState(() => _refreshTick++),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -57,7 +61,7 @@ class _MyTasksScreenState extends State<MyTasksScreen> {
             ),
           Expanded(
             child: KeyedSubtree(
-              key: ValueKey(_source),
+              key: ValueKey('$_source$_refreshTick'),
               child: switch (_source) {
                 _Source.projects => const PmMyTasks(),
                 _Source.rnd => const RndMyTasks(),

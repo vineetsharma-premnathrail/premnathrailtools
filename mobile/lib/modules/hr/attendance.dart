@@ -88,7 +88,7 @@ class MyAttendanceDayScreen extends StatelessWidget {
         final label = d['leave_pending'] == true
             ? 'Absent (leave pending)'
             : (str(d['status']).isEmpty ? 'Upcoming' : labelOf(attLabels, d['status']));
-        final body = ListView(padding: const EdgeInsets.only(top: 12, bottom: 24), children: [
+        final body = ListView(padding: const EdgeInsets.only(bottom: 24), children: [
           padded(HintText(shift != null
               ? '${shift['name']}: ${shift['start_time']}–${shift['end_time']} (${shift['grace_minutes']} min grace)'
               : 'No shift on this day')),

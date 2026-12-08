@@ -73,7 +73,7 @@ class _ElectricalJobScreenState extends State<ElectricalJobScreen> {
           setState(() {
             _meta = ElecMeta(const {});
             _lookupError = "Couldn't load the electrical stage and category lists — stage and category names may show blank; "
-                'pull down to try again. (${ApiClient.describe(e)})';
+                'refresh to try again. (${ApiClient.describe(e)})';
           });
         }
       });
@@ -200,6 +200,7 @@ class _ElectricalJobScreenState extends State<ElectricalJobScreen> {
     final active = _tabVisible(_tab) ? _tab : (visibleTabs.isEmpty ? 'details' : visibleTabs.first);
 
     return SubPage(
+      eyebrow: 'Electrical Module · RRV Electrical Job',
       title: jobNo.isEmpty ? 'Electrical Job' : jobNo,
       // Portal: Close / Resume / Hold / Cancel / Delete sit in the header row.
       actions: actions,

@@ -87,8 +87,8 @@ class _HrAttendancePageState extends State<HrAttendancePage> {
     final on = [if (_branch != null) nameOf('branches', _branch), if (_dept != null) nameOf('departments', _dept)].whereType<String>();
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
-      child: Row(children: [
-        Expanded(child: lead ?? Text(on.isEmpty ? 'All plants and departments' : on.join(' · '),
+      child: Row(crossAxisAlignment: lead == null ? CrossAxisAlignment.center : CrossAxisAlignment.end, children: [
+        Expanded(child: lead != null ? Align(alignment: Alignment.centerLeft, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 240), child: lead)) : Text(on.isEmpty ? 'All plants and departments' : on.join(' · '),
             maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, color: Brand.muted))),
         const SizedBox(width: 8),
         HrFilterButton(
@@ -97,11 +97,11 @@ class _HrAttendancePageState extends State<HrAttendancePage> {
           onClear: () { _branch = null; _dept = null; },
           fields: (set) => [
             AppSelect<int>(
-                label: 'All plants', value: _branch,
+                label: 'Plant', hint: 'All plants', value: _branch,
                 options: [for (final b in rowsOf(_lookups?['branches'])) Option(asInt(b['id']) ?? 0, str(b['name']))],
                 onChanged: (o) => set(() { _branch = o?.value; _dept = null; })),
             AppSelect<int>(
-                label: 'All departments', value: _dept,
+                label: 'Department', hint: 'All departments', value: _dept,
                 options: [
                   for (final d in rowsOf(_lookups?['departments']))
                     if (_branch == null || d['branch_id'] == null || d['branch_id'] == _branch) Option(asInt(d['id']) ?? 0, str(d['name'])),
@@ -192,13 +192,13 @@ class _HrAttendancePageState extends State<HrAttendancePage> {
             _head(),
             _filters(
                 lead: DateField(label: 'Date', required: true, value: _date, onChanged: (d) { if (d != null) setState(() { _date = d; _selected.clear(); }); })),
-            ChipRow([
-              CountChip('${numTxt(reg['total'])} employees', null, selected: _statusF.isEmpty, onTap: () => setState(() => _statusF = '')),
+            padded(ChipWrap(children: [
+              StatChip('employees', toNum(reg['total']), active: _statusF.isEmpty, onTap: () => setState(() => _statusF = '')),
               for (final e in counts.entries)
                 if (toNum(e.value) > 0)
-                  CountChip(labelOf(attLabels, e.key), numTxt(e.value), selected: _statusF == e.key, color: hexColor(attHex[e.key] ?? '#64748B'),
+                  StatChip(labelOf(attLabels, e.key), toNum(e.value), active: _statusF == e.key, color: hexColor(attHex[e.key] ?? '#64748B'),
                       onTap: () => setState(() => _statusF = _statusF == e.key ? '' : e.key)),
-            ]),
+            ])),
             if (_selected.isNotEmpty && _canMark)
               padded(Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
                 Text('${_selected.length} selected', style: const TextStyle(fontWeight: FontWeight.w700)),
@@ -209,7 +209,7 @@ class _HrAttendancePageState extends State<HrAttendancePage> {
               Align(
                 alignment: Alignment.centerLeft,
                 child: Padding(
-                  padding: const EdgeInsets.only(left: 8),
+                  padding: EdgeInsets.zero,
                   child: LinkAction(allSel ? 'Unselect all' : 'Select all', () => setState(() {
                         if (allSel) {
                           _selected.clear();
@@ -219,28 +219,31 @@ class _HrAttendancePageState extends State<HrAttendancePage> {
                       })),
                 ),
               ),
-            if (rows.isEmpty) const EmptyView('No employees match these filters.'),
-            for (final r in rows)
-              RecordCard(
-                title: str(r['user_name']),
-                subtitle: joinNonEmpty([str(r['employee_code']).isEmpty ? r['user_email'] : r['employee_code'], r['department_name'], r['branch_name']]),
-                trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                  str(r['status']).isEmpty ? const Text('—') : HrPill(labelOf(attLabels, r['status']), attHex[str(r['status'])] ?? '#64748B'),
-                  if (_canMark)
-                    Checkbox(
-                      value: _selected.contains(r['user_id']),
-                      onChanged: (v) => setState(() => v == true ? _selected.add(asInt(r['user_id']) ?? 0) : _selected.remove(r['user_id'])),
-                    ),
-                ]),
-                meta: [
-                  ('Shift', str(r['shift_name']).isEmpty ? '—' : str(r['shift_name'])),
-                  ('In', '${str(r['check_in_time']).isEmpty ? '—' : r['check_in_time']}${toNum(r['late_minutes']) > 0 ? ' (late ${numTxt(r['late_minutes'])}m)' : ''}'),
-                  ('Out', str(r['check_out_time']).isEmpty ? '—' : str(r['check_out_time'])),
-                  ('Source', str(r['source']).isEmpty ? (r['computed'] == true ? 'Calendar' : '—') : labelOf(_sourceLabels, r['source'])),
-                  if (str(r['holiday_name']).isNotEmpty) ('Holiday', str(r['holiday_name'])),
-                ],
-                onTap: _canMark && r['source'] != 'leave' ? () => _edit(asInt(r['user_id']) ?? 0, str(r['user_name']), r) : null,
-              ),
+            WebTable<Json>(
+              rows: rows,
+              emptyText: 'No employees match these filters.',
+              onRowTap: _canMark ? (r) { if (r['source'] != 'leave') _edit(asInt(r['user_id']) ?? 0, str(r['user_name']), r); } : null,
+              columns: [
+                if (_canMark)
+                  WebColumn<Json>('', width: 48, cell: (r) => Checkbox(
+                        value: _selected.contains(r['user_id']),
+                        onChanged: (v) => setState(() => v == true ? _selected.add(asInt(r['user_id']) ?? 0) : _selected.remove(r['user_id'])),
+                      )),
+                WebColumn<Json>('Employee', minWidth: 200, flex: 2, cell: (r) {
+                  final sub = joinNonEmpty([str(r['employee_code']).isEmpty ? r['user_email'] : r['employee_code'], r['department_name'], r['branch_name']]);
+                  return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                    Text(str(r['user_name']), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Brand.heading)),
+                    if (sub.isNotEmpty) Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Brand.muted)),
+                  ]);
+                }),
+                WebColumn<Json>('Shift', minWidth: 110, cell: (r) => r['shift_name']),
+                WebColumn<Json>('Status', width: 130, cell: (r) => str(r['status']).isEmpty ? null : HrPill(labelOf(attLabels, r['status']), attHex[str(r['status'])] ?? '#64748B')),
+                WebColumn<Json>('In', width: 120, cell: (r) => str(r['check_in_time']).isEmpty ? null : '${r['check_in_time']}${toNum(r['late_minutes']) > 0 ? ' (late ${numTxt(r['late_minutes'])}m)' : ''}'),
+                WebColumn<Json>('Out', width: 90, cell: (r) => r['check_out_time']),
+                WebColumn<Json>('Source', width: 120, cell: (r) => str(r['source']).isEmpty ? (r['computed'] == true ? 'Calendar' : null) : labelOf(_sourceLabels, r['source'])),
+                WebColumn<Json>('Holiday', minWidth: 110, cell: (r) => r['holiday_name']),
+              ],
+            ),
           ]);
         },
       );
@@ -288,22 +291,21 @@ class _HrAttendancePageState extends State<HrAttendancePage> {
                 child: headerButton('Export CSV', () => openApiFile(context, '/hr/attendance/summary/export', 'attendance_summary_${_y}_${_m.toString().padLeft(2, '0')}.csv',
                     query: {'year': _y, 'month': _m, 'branch_id': ?_branch, 'department_id': ?_dept}), primary: false),
               )),
-            if (rows.isEmpty) const EmptyView('No employees match these filters.'),
-            for (final s in rows)
-              RecordCard(
-                title: str(s['user_name']),
-                subtitle: joinNonEmpty([str(s['employee_code']).isEmpty ? s['user_email'] : s['employee_code'], s['department_name']]),
-                trailing: Text(numTxt(s['present_equivalent']), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-                meta: [
-                  ('Present', numTxt(s['present'])), ('Half day', numTxt(s['half_day'])), ('Absent', numTxt(s['absent'])),
-                  ('Leave', numTxt(s['on_leave'])), ('On duty', numTxt(s['on_duty'])), ('WFH', numTxt(s['work_from_home'])),
-                  ('Holiday', numTxt(s['holiday'])), ('Weekly off', numTxt(s['weekly_off'])), ('Not marked', numTxt(s['unmarked'])),
-                  ('Late', numTxt(s['late_days'])),
-                ],
-                onTap: () => setState(() { _monthUser = asInt(s['user_id']); _monthUserName = str(s['user_name']); _tab = 1; }),
-              ),
+            WebTable<Json>(
+              rows: rows,
+              emptyText: 'No employees match these filters.',
+              onRowTap: (s) => setState(() { _monthUser = asInt(s['user_id']); _monthUserName = str(s['user_name']); _tab = 1; }),
+              columns: [
+                WebColumn<Json>('Employee', minWidth: 200, flex: 2, cell: (s) => joinNonEmpty([s['user_name'], str(s['employee_code']).isEmpty ? s['user_email'] : s['employee_code']])),
+                WebColumn<Json>('Department', minWidth: 120, cell: (s) => s['department_name']),
+                for (final c in const [('Present', 'present'), ('Half day', 'half_day'), ('Absent', 'absent'), ('Leave', 'on_leave'), ('On duty', 'on_duty'),
+                    ('WFH', 'work_from_home'), ('Holiday', 'holiday'), ('Weekly off', 'weekly_off'), ('Not marked', 'unmarked'), ('Late', 'late_days')])
+                  WebColumn<Json>(c.$1, width: 90, numeric: true, cell: (s) => numTxt(s[c.$2])),
+                WebColumn<Json>('Present eq.', width: 110, numeric: true, cell: (s) => numTxt(s['present_equivalent'])),
+              ],
+            ),
             padded(HintText(
-                '${monthNames[_m - 1]} $_y. “Present eq.” (the number on the right) = present + on duty + WFH + half of half days — share it with ADP for payroll; salaries are not calculated here.')),
+                '${monthNames[_m - 1]} $_y. “Present eq.” = present + on duty + WFH + half of half days — share it with ADP for payroll; salaries are not calculated here.')),
           ]);
         },
       );
@@ -374,30 +376,31 @@ class _HrAttendancePageState extends State<HrAttendancePage> {
         emptyText: 'No correction requests with this status.',
         header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           _head(),
-          ChipRow([
-            CountChip('All', null, selected: _regStatus.isEmpty, onTap: () => setState(() => _regStatus = '')),
-            for (final e in requestStatusLabels.entries)
-              CountChip(e.value, null, selected: _regStatus == e.key, onTap: () => setState(() => _regStatus = e.key)),
-          ]),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: SegmentPills(
+              labels: ['All', ...requestStatusLabels.values],
+              index: _regStatus.isEmpty ? 0 : requestStatusLabels.keys.toList().indexOf(_regStatus) + 1,
+              onChanged: (i) => setState(() => _regStatus = i == 0 ? '' : requestStatusLabels.keys.elementAt(i - 1)),
+            ),
+          ),
         ]),
-        itemBuilder: (ctx, r, reload) => RecordCard(
-          code: str(r['request_no']),
-          title: str(r['user_name']),
-          subtitle: str(r['reason']),
-          trailing: statusPill(r['status'], requestStatusLabels, requestStatusHex),
-          meta: [
-            ('Date', fmtDate(r['attendance_date'])),
-            ('Currently', str(r['current_status']).isEmpty ? 'Not marked' : labelOf(attLabels, r['current_status'])),
-            ('Asked for', labelOf(attLabels, r['requested_status'])),
-            ('Times', '${str(r['check_in_time']).isEmpty ? '--' : r['check_in_time']} – ${str(r['check_out_time']).isEmpty ? '--' : r['check_out_time']}'),
-          ],
-          onTap: r['can_decide'] == true
-              ? () => showRowActions(context, (ctx) => [
-                    LinkAction('Approve', () { Navigator.pop(ctx); _decideReg('approve', r); }, color: Brand.success),
-                    LinkAction('Reject', () { Navigator.pop(ctx); _decideReg('reject', r); }, color: Brand.danger),
-                  ])
-              : null,
-        ),
+        columns: [
+          WebColumn<Json>('Request', cell: (r) => r['request_no'], link: true, width: 130),
+          WebColumn<Json>('Employee', minWidth: 160, cell: (r) => r['user_name']),
+          WebColumn<Json>('Date', width: 110, cell: (r) => fmtDate(r['attendance_date'])),
+          WebColumn<Json>('Currently', width: 120, cell: (r) => str(r['current_status']).isEmpty ? 'Not marked' : labelOf(attLabels, r['current_status'])),
+          WebColumn<Json>('Asked for', width: 120, cell: (r) => labelOf(attLabels, r['requested_status'])),
+          WebColumn<Json>('Times', width: 120, cell: (r) => '${str(r['check_in_time']).isEmpty ? '--' : r['check_in_time']} – ${str(r['check_out_time']).isEmpty ? '--' : r['check_out_time']}'),
+          WebColumn<Json>('Reason', minWidth: 160, cell: (r) => r['reason']),
+          WebColumn<Json>('Status', width: 110, cell: (r) => statusPill(r['status'], requestStatusLabels, requestStatusHex)),
+          WebColumn<Json>('', width: 170, cell: (r) => r['can_decide'] == true
+              ? Wrap(spacing: 6, children: [
+                  WebButton('Approve', small: true, kind: WebButtonKind.primary, onPressed: () => _decideReg('approve', r)),
+                  WebButton('Reject', small: true, kind: WebButtonKind.danger, onPressed: () => _decideReg('reject', r)),
+                ])
+              : const SizedBox.shrink()),
+        ],
       );
 
   /// Biometric punches › All machine punches (portal MachinePunchesList):
@@ -414,34 +417,35 @@ class _HrAttendancePageState extends State<HrAttendancePage> {
             const BlockTitle('All machine punches'),
             padded(const HintText(
                 "Every punch the biometric machines sent for the chosen day, as recorded on the machine. A punch counts in attendance only when its User ID is an employee's Employee ID.")),
-            padded(DateField(
+            padded(Align(alignment: Alignment.centerLeft, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 240), child: DateField(
                 label: 'Date',
                 required: true,
                 value: _punchDay,
                 lastDate: DateTime.now(),
                 onChanged: (v) {
                   if (v != null) setState(() { _punchDay = v; _onlyUnlinked = false; });
-                })),
-            ChipRow([
-              CountChip('All', numTxt(d['total']), selected: !_onlyUnlinked, onTap: () => setState(() => _onlyUnlinked = false)),
+                })))),
+            padded(ChipWrap(children: [
+              StatChip('All', toNum(d['total']), active: !_onlyUnlinked, onTap: () => setState(() => _onlyUnlinked = false)),
               if (notLinked > 0)
-                CountChip('Not linked to an employee', numTxt(notLinked),
-                    selected: _onlyUnlinked, color: Brand.danger, onTap: () => setState(() => _onlyUnlinked = !_onlyUnlinked)),
-            ]),
-            if (all.isEmpty) const EmptyView('No punches arrived from a machine for this day.'),
-            for (final r in rows)
-              RecordCard(
-                title: r['employee'] is Map
+                StatChip('Not linked to an employee', notLinked,
+                    active: _onlyUnlinked, color: Brand.danger, onTap: () => setState(() => _onlyUnlinked = !_onlyUnlinked)),
+            ])),
+            WebTable<Json>(
+              rows: rows,
+              emptyText: 'No punches arrived from a machine for this day.',
+              columns: [
+                WebColumn<Json>('Time', width: 90, cell: (r) => r['time']),
+                WebColumn<Json>('Employee', minWidth: 200, flex: 2, cell: (r) => r['employee'] is Map
                     ? '${mapOf(r['employee'])['name']}${str(mapOf(r['employee'])['employee_code']).isEmpty ? '' : ' · ${mapOf(r['employee'])['employee_code']}'}'
-                    : 'Not linked — no employee has Employee ID ${r['code']}',
-                subtitle: '${r['time']} · ${str(r['machine_name'])}',
-                trailing: str(r['state']).isEmpty ? null : HrPill(str(r['state']), '#2563EB'),
-                meta: [
-                  ('User ID on machine', str(r['code'])),
-                  ('Name on machine', str(r['name_on_machine']).isEmpty ? '—' : str(r['name_on_machine'])),
-                  ('Verified by', str(r['verified_by']).isEmpty ? '—' : str(r['verified_by'])),
-                ],
-              ),
+                    : 'Not linked — no employee has Employee ID ${r['code']}'),
+                WebColumn<Json>('User ID on machine', width: 140, cell: (r) => r['code']),
+                WebColumn<Json>('Name on machine', minWidth: 140, cell: (r) => r['name_on_machine']),
+                WebColumn<Json>('Machine', minWidth: 130, cell: (r) => r['machine_name']),
+                WebColumn<Json>('State', width: 100, cell: (r) => str(r['state']).isEmpty ? null : HrPill(str(r['state']), '#2563EB')),
+                WebColumn<Json>('Verified by', width: 110, cell: (r) => r['verified_by']),
+              ],
+            ),
             padded(Padding(
               padding: const EdgeInsets.only(top: 8),
               child: LinkAction('Unmatched User IDs, re-read stored punches and punch file import →',
@@ -453,7 +457,8 @@ class _HrAttendancePageState extends State<HrAttendancePage> {
 
   Widget _head() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         const PageHeader('Attendance',
-            subtitle: 'Mark and correct attendance, import biometric exports and pull the monthly summary. Lighter days are worked out from the calendar — nothing is stored for those days.'),
+            eyebrow: 'HR & Administration',
+            subtitle: 'Mark and correct attendance, import biometric exports and pull the monthly summary. Dashed / lighter days are worked out from the calendar — nothing is stored for those days.'),
         SubTabs(labels: [for (final t in _tabs) t.$2], index: _tab, onChanged: (i) => setState(() => _tab = i)),
         if (_notice != null) padded(NoticeBanner(_notice!)),
         if (Perm.canFeature('hr', 'attendance', 'time_evaluation', 'view'))

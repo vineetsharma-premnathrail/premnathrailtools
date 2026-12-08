@@ -180,8 +180,7 @@ class _DesignSourcesPanelState extends State<_DesignSourcesPanel> {
     final visible = _all ? _rows : pending;
     return DetailSection(
       'Released Design BOMs (${_loading ? '…' : pending.length} to take into production)',
-      action: IconButton(
-          icon: Icon(_open ? Icons.expand_less_rounded : Icons.expand_more_rounded), onPressed: () => setState(() => _open = !_open)),
+      action: WebButton(_open ? 'Hide' : 'Show', kind: WebButtonKind.ghost, small: true, onPressed: () => setState(() => _open = !_open)),
       children: [
         if (_open) ...[
           const Hint(
@@ -189,11 +188,16 @@ class _DesignSourcesPanelState extends State<_DesignSourcesPanel> {
           const SizedBox(height: 8),
           SearchField(
               hint: 'Search Design BOM / product…',
+              maxWidth: 360,
               onChanged: (v) {
                 _search = v.trim();
                 _load();
               }),
-          TextButton(onPressed: () => setState(() => _all = !_all), child: Text(_all ? 'Show to-do only' : 'Show all (${_rows.length})')),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: WebButton(_all ? 'Show to-do only' : 'Show all (${_rows.length})',
+                kind: WebButtonKind.ghost, small: true, onPressed: () => setState(() => _all = !_all)),
+          ),
           if (_error != null) errorLine(_error!),
           if (!_loading && visible.isEmpty)
             emptyLine(_rows.isEmpty ? 'No released Design BOMs yet.' : 'Every released Design BOM is already in production.'),
@@ -643,7 +647,7 @@ class _BomDetailState extends State<BomDetail> {
       final r = await fn();
       if (r is Map && r['id'] != null && mounted) setState(() => _bom = mapOf(r));
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) showMessage(context, 'Action failed', ApiClient.describe(e), danger: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -655,7 +659,7 @@ class _BomDetailState extends State<BomDetail> {
       final created = mapOf(await Api.post('/production/boms/${widget.id}/new-version'));
       if (mounted) Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => BomDetail(id: idOf(created['id'])!)));
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) showMessage(context, 'Action failed', ApiClient.describe(e), danger: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -707,9 +711,11 @@ class _BomDetailState extends State<BomDetail> {
   Widget build(BuildContext context) {
     final b = _bom;
     final actions = b == null ? const <BarAction>[] : _actions(b);
+    final inHeader = actionsInHeader(context);
     return SubPage(
       title: b == null ? 'BOM' : '${b['bom_number']} · v${b['version']}',
-      bottom: actions.isEmpty ? null : BottomActions(actions, busy: _busy),
+      actions: inHeader ? headerActionsOf(actions, busy: _busy) : const [],
+      bottom: actions.isEmpty || inHeader ? null : BottomActions(actions, busy: _busy),
       body: DetailBody(loading: _loading, error: _error, onRefresh: _load, children: b == null ? const [] : _body(b)),
     );
   }
@@ -780,7 +786,7 @@ class _BomDetailState extends State<BomDetail> {
               title: i['item_category'] == 'text'
                   ? txt(i['line_text'])
                   : (i['item_category'] == 'document'
-                      ? '${i['document_number'] ?? 'Document #${i['document_id']}'}'
+                      ? '${i['document_number'] ?? 'Document'}'
                       : '${txt(i['item_code'])} — ${txt(i['item_name'])}'),
               subtitle: '${i['has_bom'] == true ? 'SUB-ASSEMBLY' : ''}${i['source_tag'] != null ? '${i['has_bom'] == true ? ' · ' : ''}${i['source_tag']}' : ''}',
               trailing: Text('${fq(i['quantity'])} ${_vis.column(ct, 'uom') ? (i['uom'] ?? '') : ''}', style: const TextStyle(fontWeight: FontWeight.w700)),
@@ -1020,7 +1026,7 @@ class _MergeSectionState extends State<_MergeSection> {
                           try {
                             widget.onChanged(mapOf(await Api.delete('/production/boms/${b['id']}/discipline-merges/${m['id']}')));
                           } catch (e) {
-                            if (context.mounted) showSnack(context, ApiClient.describe(e), error: true);
+                            if (context.mounted) showMessage(context, 'Action failed', ApiClient.describe(e), danger: true);
                           } finally {
                             if (mounted) setState(() => _busy = false);
                           }

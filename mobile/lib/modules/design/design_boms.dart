@@ -132,7 +132,7 @@ class _DesignBomsTabState extends State<DesignBomsTab> {
         title: str(b['title']),
         subtitle: '${txt(b['product_item_code'])}${str(b['product_item_name']).isEmpty ? '' : ' — ${b['product_item_name']}'}',
         trailing: Padding(padding: const EdgeInsets.only(left: 8), child: bomStatusBadge(b['display_status'])),
-        meta: [
+        meta: cardMeta([
           ('Project', txt(b['order_project_display'] ?? b['pm_project_label'] ?? b['erp_project_label'])),
           ('Released Rev', str(b['released_revision_label']).isEmpty ? 'Not released' : '${b['released_revision_label']} · ${fmtDate(b['released_at'])}'),
           if (str(b['open_revision_label']).isNotEmpty)
@@ -143,7 +143,7 @@ class _DesignBomsTabState extends State<DesignBomsTab> {
             ),
           ('Lines', '${b['line_count'] ?? 0}'),
           ('Owner', txt(b['owner_name'])),
-        ],
+        ]),
         onTap: () async {
           await Navigator.of(ctx).push(MaterialPageRoute(builder: (_) => DesignBomDetail(id: asInt(b['id'])!)));
           reload();
@@ -164,7 +164,7 @@ class _NewItemRequests extends StatelessWidget {
           code: '${r['bom_number']} ${r['revision_label']}',
           title: str(r['new_item_name']),
           subtitle: nullIfEmpty(str(r['new_item_spec'])),
-          meta: [('UOM', txt(r['uom'])), ('Requested by', txt(r['requested_by_name'])), ('Requested', fmtDate(r['requested_at']))],
+          meta: cardMeta([('UOM', txt(r['uom'])), ('Requested by', txt(r['requested_by_name'])), ('Requested', fmtDate(r['requested_at']))]),
           onTap: () => openScreen(ctx, DesignBomDetail(id: asInt(r['bom_id'])!)),
         ),
       );
@@ -585,13 +585,12 @@ class _DesignBomDetailState extends State<DesignBomDetail> {
           for (var i = 0; i < items.length; i++)
             Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text('${i + 1}. ${items[i]['text']}'),
-              Wrap(spacing: 6, children: [
-                for (final res in const ['ok', 'not_ok', 'na'])
-                  ChoiceChip(
-                      label: Text(_resultLabels[res]!),
-                      selected: answers[asInt(items[i]['id'])] == res,
-                      onSelected: (_) => setS(() => answers[asInt(items[i]['id'])!] = res)),
-              ]),
+              ChoicePills<String>(
+                label: '',
+                options: [for (final res in const ['ok', 'not_ok', 'na']) Option(res, _resultLabels[res]!)],
+                value: answers[asInt(items[i]['id'])],
+                onChanged: (res) => setS(() => answers[asInt(items[i]['id'])!] = res),
+              ),
               AppTextField(label: 'Remark', controller: remarks[asInt(items[i]['id'])], hint: 'Optional'),
             ]),
           const Caps('Remarks'),
@@ -907,14 +906,11 @@ class _DesignBomDetailState extends State<DesignBomDetail> {
         DesignApprovalPanel(
             key: ValueKey('ap$_approvalKey'), entityType: 'design_bom', entityId: asInt(b['id'])!, title: 'Check & release approval', onChanged: _load),
       DetailSection('Revision', children: [
-        Wrap(spacing: 6, runSpacing: 6, children: [
-          for (final r in revs)
-            ChoiceChip(
-              label: Text(str(r['revision_label'])),
-              selected: asInt(r['id']) == _selectedRevId,
-              onSelected: (_) => setState(() => (_selectedRevId = asInt(r['id']), _explosion = null, _explosionOpen = false)),
-            ),
-        ]),
+        SegmentPills(
+          labels: [for (final r in revs) str(r['revision_label'])],
+          index: revs.indexWhere((r) => asInt(r['id']) == _selectedRevId),
+          onChanged: (i) => setState(() => (_selectedRevId = asInt(revs[i]['id']), _explosion = null, _explosionOpen = false)),
+        ),
         if (selected != null) ...[
           const SizedBox(height: 8),
           Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [

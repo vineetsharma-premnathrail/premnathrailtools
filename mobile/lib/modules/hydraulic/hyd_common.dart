@@ -624,3 +624,8 @@ class ListSubPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SubPage(title: title, body: child);
 }
+
+/// Card fields without the empty ones: a card hides a field it has no value
+/// for (the "—" placeholder is for table cells only).
+List<(String, String)> cardMeta(List<(String, String)> meta) =>
+    [for (final m in meta) if (m.$2.trim().isNotEmpty && m.$2.trim() != '—') m];

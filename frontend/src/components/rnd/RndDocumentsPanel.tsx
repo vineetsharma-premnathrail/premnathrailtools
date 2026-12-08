@@ -151,6 +151,20 @@ export default function RndDocumentsPanel({
     }
   }
 
+  const [replacingId, setReplacingId] = useState<number | null>(null)
+  const handleReplace = async (doc: RndDocument, file: File) => {
+    setReplacingId(doc.id)
+    setError('')
+    try {
+      await rndApi.replaceDocument(doc.id, file)
+      setReloadKey((k) => k + 1)
+    } catch (err) {
+      setError(extractErrorMessages(err, `Could not replace the file of "${doc.title}". Check the file and try again.`))
+    } finally {
+      setReplacingId(null)
+    }
+  }
+
   const confirmDelete = async () => {
     if (!deletingDoc) return
     const doc = deletingDoc
@@ -274,6 +288,17 @@ export default function RndDocumentsPanel({
                 </span>
                 <span style={{ display: 'flex', gap: 12, flex: 'none' }}>
                   <span onClick={() => handleView(d)} style={{ fontSize: 12, fontWeight: 600, color: '#FF6A2A', cursor: 'pointer' }}>View</span>
+                  {mayDelete && (
+                    <label title="Put a new file in place of this one — title, type and version stay" aria-disabled={replacingId === d.id}
+                      style={{ fontSize: 12, fontWeight: 600, color: TEXT.secondary, cursor: replacingId === d.id ? 'wait' : 'pointer' }}>
+                      {replacingId === d.id ? 'Replacing…' : 'Replace'}
+                      <input type="file" hidden disabled={replacingId === d.id} onChange={(e) => {
+                        const f = e.target.files?.[0]
+                        e.target.value = ''
+                        if (f) handleReplace(d, f)
+                      }} />
+                    </label>
+                  )}
                   {mayDelete && (
                     <span onClick={() => setDeletingDoc(d)} style={{ fontSize: 12, fontWeight: 600, color: '#b91c1c', cursor: 'pointer' }}>Delete</span>
                   )}

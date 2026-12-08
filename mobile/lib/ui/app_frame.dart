@@ -505,7 +505,12 @@ class SubPage extends StatelessWidget {
     this.fab,
     this.bottom,
     this.onRefresh,
+    this.eyebrow,
   });
+
+  /// Small uppercase line above the title (e.g. "Incoming lot"); defaults to
+  /// the module name.
+  final String? eyebrow;
   final String title;
   final Widget body;
   final List<Widget> actions;
@@ -528,11 +533,11 @@ class SubPage extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (module != null)
+        if (eyebrow != null || module != null)
           Padding(
             padding: const EdgeInsets.only(bottom: 4),
             child: Text(
-              module.title.toUpperCase(),
+              (eyebrow ?? module!.title).toUpperCase(),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(

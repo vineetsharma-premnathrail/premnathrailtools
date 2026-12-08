@@ -151,7 +151,7 @@ class _DesignSettingsScreenState extends State<DesignSettingsScreen> {
     final ids = <int, String>{for (final r in current) asInt(r['user_id'] ?? r['id'])!: _nameIn(current, asInt(r['user_id'] ?? r['id'])!)};
     final ok = await showFormSheet(context, title: title, builder: (ctx, setS) => [
           Wrap(spacing: 6, runSpacing: 6, children: [
-            for (final e in ids.entries) InputChip(label: Text(e.value), onDeleted: () => setS(() => ids.remove(e.key))),
+            for (final e in ids.entries) RemovableChip(e.value, onRemove: () => setS(() => ids.remove(e.key))),
           ]),
           AppSelect<int>(
             key: ValueKey(ids.length),
@@ -210,7 +210,7 @@ class _DesignSettingsScreenState extends State<DesignSettingsScreen> {
         if (team.isEmpty) const Text('No team set up — role checks are off.', style: TextStyle(fontSize: 13, color: Brand.muted)),
         for (final t in team)
           LinkRow(
-            title: Text(str(t['name']).isEmpty ? 'User #${t['user_id']}' : str(t['name'])),
+            title: Text(str(t['name']).isEmpty ? 'Unnamed user' : str(t['name'])),
             subtitle: Text([str(t['email']), if (t['has_design_app'] == false) 'does not hold the Design app'].where((x) => x.isNotEmpty).join(' · ')),
             trailing: StatusBadge(labelOf(teamRoleLabels, t['role']), color: _roleColors[str(t['role'])]),
           ),

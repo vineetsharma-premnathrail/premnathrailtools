@@ -558,7 +558,7 @@ class _PrDetailScreenState extends State<PrDetailScreen> {
         MiniField('UOM', jStr(it, 'unit')),
         MiniField('Qty', fmtQty(it['quantity'])),
         MiniField('Project / Inhouse',
-            '${jStr(it, 'project_inhouse') ?? '—'}${jStr(it, 'order_project_number') != null ? '\n${it['order_project_display'] ?? it['order_project_number']}' : ''}'),
+            '${jStr(it, 'project_inhouse') ?? ''}${jStr(it, 'order_project_number') != null ? '\n${it['order_project_display'] ?? it['order_project_number']}' : ''}'),
         MiniField('Category', jStr(it, 'category')),
         MiniField('Purchaser', jStr(it, 'buyer_name') ?? jStr(pr, 'assigned_buyer_name')),
         MiniField('Ship To', jStr(it, 'ship_to')),
@@ -611,7 +611,7 @@ class _PrDetailScreenState extends State<PrDetailScreen> {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       MiniGrid([
         MiniField('Matched Store Item', '${c['store_item_code']} — ${c['store_item_name']}'),
-        MiniField('At Ship-To (${jStr(it, 'ship_to') ?? '—'})',
+        MiniField(jStr(it, 'ship_to') != null ? 'At Ship-To (${it['ship_to']})' : 'At Ship-To',
             shipTo != null ? '${fmtQty(shipTo['available_qty'])} available' : (jStr(it, 'ship_to') != null ? 'Not a store — pick one below' : 'Not set — pick a store below')),
         MiniField('Total (All Locations)', '${fmtQty(asJson(c['total_across_locations'])['available_qty'] ?? 0)} available'),
         MiniField('Requested Qty', fmtQty(requested)),
@@ -757,7 +757,7 @@ class _PrDetailScreenState extends State<PrDetailScreen> {
                 ? '${r['invite_count']} asked${(jInt(r, 'awarded_line_count') ?? 0) > 0 ? ' · ${r['awarded_line_count']} line${r['awarded_line_count'] == 1 ? '' : 's'} awarded' : ''}'
                 : jList(r, 'attachments').isNotEmpty
                     ? '${jList(r, 'attachments').length} quotation file(s)'
-                    : '—'),
+                    : 'No quotes yet'),
         if (awarded.isNotEmpty) Hint('Awarded: ${awarded.join(', ')}'),
       ],
       const SizedBox(height: 6),

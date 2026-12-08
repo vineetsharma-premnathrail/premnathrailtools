@@ -454,7 +454,7 @@ class _RrvBuildDetailState extends State<RrvBuildDetail> {
       if (_tab == 'work_orders') _loadWoTab();
       return true;
     } catch (e) {
-      if (mounted) showSnack(context, ApiClient.describe(e), error: true);
+      if (mounted) showMessage(context, 'Action failed', ApiClient.describe(e), danger: true);
       return false;
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -466,7 +466,7 @@ class _RrvBuildDetailState extends State<RrvBuildDetail> {
     final v = await promptDialog(context, title: title, message: message, label: field, required: need != null, confirmLabel: confirm);
     if (v == null) return null;
     if (need != null && v.length < 3) {
-      if (mounted) showSnack(context, need, error: true);
+      if (mounted) showMessage(context, 'Reason too short', need, danger: true);
       return null;
     }
     return v;
@@ -589,9 +589,11 @@ class _RrvBuildDetailState extends State<RrvBuildDetail> {
   Widget build(BuildContext context) {
     final b = _b;
     final actions = b == null ? const <BarAction>[] : _actions(b);
+    final inHeader = actionsInHeader(context);
     return SubPage(
       title: b == null ? 'RRV Build' : '${b['build_number']} — ${b['rrv_model']}',
-      bottom: actions.isEmpty ? null : BottomActions(actions, busy: _busy),
+      actions: inHeader ? headerActionsOf(actions, busy: _busy) : const [],
+      bottom: actions.isEmpty || inHeader ? null : BottomActions(actions, busy: _busy),
       body: DetailBody(loading: _loading, error: _error, onRefresh: _load, children: b == null ? const [] : _body(b)),
     );
   }

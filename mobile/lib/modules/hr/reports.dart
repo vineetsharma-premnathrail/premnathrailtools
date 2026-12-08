@@ -86,14 +86,20 @@ class _HrReportsPageState extends State<HrReportsPage> {
       emptyText: 'No register generated yet.',
       header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         PageHeader('Statutory registers & reports',
+            eyebrow: 'HR & Administration',
             subtitle: 'Factories Act registers per plant, built from attendance, leave and approved overtime. The Word document is the register of record.',
             actions: [if (Perm.can('hr', 'reports', 'print')) headerButton('Generate', _generate)]),
         if (_notice != null) padded(NoticeBanner(_notice!)),
         DetailSection('Headcount on a date', children: [
           const HintText('From the assignment history (who was in which department on that day).'),
           const SizedBox(height: 8),
-          Row(children: [
-            Expanded(child: DateField(label: 'As on', required: true, value: _asOf, onChanged: (d) { if (d != null) setState(() => _asOf = d); })),
+          Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            Flexible(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 240),
+                child: DateField(label: 'As on', required: true, value: _asOf, onChanged: (d) { if (d != null) setState(() => _asOf = d); }),
+              ),
+            ),
             const SizedBox(width: 8),
             headerButton('Show', _loadHeadcount, primary: false),
           ]),
@@ -106,22 +112,23 @@ class _HrReportsPageState extends State<HrReportsPage> {
         ]),
         const BlockTitle('Registers'),
       ]),
-      itemBuilder: (ctx, r, reload) => RecordCard(
-        title: '${r['register_label']}${toNum(r['revision']) > 0 ? ' (rev ${r['revision']})' : ''}',
-        subtitle: '${r['branch_name']} · ${r['period']}',
-        meta: [('Generated', '${str(r['generated_by_name']).isEmpty ? '—' : r['generated_by_name']}${str(r['generated_at']).isEmpty ? '' : ' · ${fmtDate(r['generated_at'])}'}')],
-        onTap: () => showRowActions(context, title: 'Open register', (ctx) => [
-                LinkAction('Word document', () {
-                  Navigator.pop(ctx);
-                  openPortal(context, '/dashboard/hr/reports');
-                }),
-                if (canExport)
-                  LinkAction('Excel', () {
-                    Navigator.pop(ctx);
-                    openApiFile(context, '/hr/registers/${r['id']}/xlsx', '${r['register_type']}_${r['branch_name']}_${r['year']}${toNum(r['month']) > 0 ? '_${r['month']}' : ''}.xlsx');
-                  }),
-              ]),
-      ),
+      columns: [
+        WebColumn<Json>('Register', minWidth: 220, flex: 2, cell: (r) => '${r['register_label']}${toNum(r['revision']) > 0 ? ' (rev ${r['revision']})' : ''}'),
+        WebColumn<Json>('Plant', minWidth: 140, cell: (r) => r['branch_name']),
+        WebColumn<Json>('Period', minWidth: 120, cell: (r) => r['period']),
+        WebColumn<Json>('Generated', minWidth: 170, cell: (r) => joinNonEmpty([r['generated_by_name'], str(r['generated_at']).isEmpty ? null : fmtDate(r['generated_at'])])),
+      ],
+      onRowTap: (r, reload) => showRowActions(context, title: 'Open register', (ctx) => [
+            LinkAction('Word document', () {
+              Navigator.pop(ctx);
+              openPortal(context, '/dashboard/hr/reports');
+            }),
+            if (canExport)
+              LinkAction('Excel', () {
+                Navigator.pop(ctx);
+                openApiFile(context, '/hr/registers/${r['id']}/xlsx', '${r['register_type']}_${r['branch_name']}_${r['year']}${toNum(r['month']) > 0 ? '_${r['month']}' : ''}.xlsx');
+              }),
+          ]),
     );
   }
 }
