@@ -6,13 +6,13 @@ rnd_requirement_tasks. Existing sub-tasks keep false (nothing they could not
 see before becomes visible). Idempotent.
 
 Revision ID: a7c4e2f9b1d3
-Revises: e0014b8d8be4
+Revises: f3b8c2d6a9e1
 """
 import sqlalchemy as sa
 from alembic import op
 
 revision = "a7c4e2f9b1d3"
-down_revision = "e0014b8d8be4"
+down_revision = "f3b8c2d6a9e1"
 branch_labels = None
 depends_on = None
 
