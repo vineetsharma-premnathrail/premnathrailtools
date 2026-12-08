@@ -22,7 +22,7 @@
 import Select from '@/components/shared/Select'
 import { useEffect, useState } from 'react'
 import { ArrowCounterClockwise, Calendar, ChatCenteredText, Check, Clock, PencilSimple, Plus, ShieldCheck, X } from '@phosphor-icons/react'
-import { RndPerson, RndTask, RndTaskApproval, RndTaskCreateInput, RndTaskEditInput, RndTaskWorkStatus, RndWorkDocument } from '@/types'
+import { RndPerson, RndTask, RndTaskApproval, RndTaskChecklistItem, RndTaskCreateInput, RndTaskEditInput, RndTaskWorkStatus, RndWorkDocument } from '@/types'
 import { PRIORITY_OPTIONS, normalizePriority, priorityTone, type Priority } from '@/lib/priority'
 import { TEXT, BORDER } from '@/lib/theme'
 import { formatDate, formatDateTime } from '@/lib/format'
@@ -423,8 +423,10 @@ function ExistingFilePicker({ groups, picked, onChange }: { groups: PickGroup[];
 
 /** One popup form for a new task, a new sub-task and editing a task (no files when editing) — same layout as PM's Create Task. */
 function TaskForm({
-  mode, people, labels, onSubmit, onCancel, initial, maxDue, parentTitle, draftId, filesOnEdit = false, pickGroups = [],
+  mode, people, labels, onSubmit, onCancel, initial, maxDue, parentTitle, draftId, filesOnEdit = false, pickGroups = [], mainChecklist = [],
 }: {
+  /** Add Sub-task: the main task's checklist — the giver picks which steps the sub-task takes over. */
+  mainChecklist?: RndTaskChecklistItem[]
   /** Sub-task / edit: files already in the portal the user can pick instead of uploading. */
   pickGroups?: PickGroup[]
   /** Edit mode: also offer Attachments — new files are shared on the task when saving. */
@@ -436,7 +438,7 @@ function TaskForm({
   labels: TaskLabels
   onSubmit: (p: TaskInput) => Promise<void>
   onCancel: () => void
-  initial?: Pick<RndTask, 'title' | 'assigned_to_id' | 'assigned_to' | 'due_date' | 'remarks' | 'priority' | 'start_date' | 'work_status' | 'checklist' | 'parent_task_id'>
+  initial?: Pick<RndTask, 'title' | 'assigned_to_id' | 'assigned_to' | 'due_date' | 'remarks' | 'priority' | 'start_date' | 'work_status' | 'checklist' | 'parent_task_id' | 'share_main_details'>
   maxDue?: string
   /** Sub-task: the main task it belongs to. */
   parentTitle?: string
@@ -451,6 +453,19 @@ function TaskForm({
   const [steps, setSteps] = useState<DraftStep[]>(() => (initial?.checklist || []).map((c) => ({ id: c.id, text: c.text, done: c.done })))
   const [files, setFiles] = useState<File[]>([])
   const [picked, setPicked] = useState<number[]>([])
+  // Sub-task: show the main task's details to the assignee, and which of its checklist steps are handed on.
+  const [shareMain, setShareMain] = useState<boolean>(!!initial?.share_main_details)
+  const [passed, setPassed] = useState<string[]>([])
+  const togglePassed = (item: RndTaskChecklistItem) => {
+    if (passed.includes(item.id)) {
+      setPassed(passed.filter((x) => x !== item.id))
+      const at = steps.findIndex((st) => !st.id && st.text === item.text)
+      if (at >= 0) setSteps(steps.filter((_, i) => i !== at))
+    } else {
+      setPassed([...passed, item.id])
+      setSteps([...steps, { text: item.text }])
+    }
+  }
   const [error, setError] = useState<string | string[]>('')
   const [saving, setSaving] = useState(false)
   const draft = useFormDraft(mode === 'create' && !initial && draftId ? draftId : null,
@@ -474,6 +489,7 @@ function TaskForm({
       await onSubmit({
         title: title.trim(), assigned_to_id: Number(assignee), due_date: due, remarks: remarks.trim() || undefined,
         priority, start_date: start || undefined, work_status: workStatus, checklist, files, document_ids: picked,
+        ...(mode === 'subtask' || initial?.parent_task_id ? { share_main_details: shareMain } : {}),
       })
       draft.clear()
     } catch (err) {
@@ -542,6 +558,31 @@ function TaskForm({
           </SheetSection>
         </>}
         right={<>
+          {isSub && (
+            <SheetSection icon="link" title="From the Main Task" extra={<Optional />}>
+              <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10, cursor: 'pointer', fontSize: 13, color: SHEET.INK }}>
+                <input type="checkbox" checked={shareMain} onChange={(e) => setShareMain(e.target.checked)}
+                  style={{ width: 16, height: 16, marginTop: 2, flexShrink: 0 }} />
+                <span>Show the main task&apos;s details to the assignee
+                  <span style={{ display: 'block', fontSize: 11.5, color: SHEET.MUTED, marginTop: 2 }}>Name, description, dates and priority — read-only. Files go only if you pick them under Attachments.</span>
+                </span>
+              </label>
+              {mode === 'subtask' && mainChecklist.length > 0 && (
+                <div style={{ marginTop: 14 }}>
+                  <div style={{ fontSize: 12.5, fontWeight: 600, color: SHEET.INK, marginBottom: 4 }}>Hand on checklist steps</div>
+                  <p style={{ ...sheetHint, margin: '0 0 6px' }}>Ticked steps are added to this sub-task&apos;s checklist below.</p>
+                  {mainChecklist.map((c) => (
+                    <label key={c.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '6px 2px', borderTop: `1px solid ${SHEET.LINE}`, cursor: 'pointer', fontSize: 13, color: SHEET.BODY }}>
+                      <input type="checkbox" checked={passed.includes(c.id)} onChange={() => togglePassed(c)} aria-label={`Hand on ${c.text}`}
+                        style={{ width: 16, height: 16, flexShrink: 0 }} />
+                      <span style={{ minWidth: 0, wordBreak: 'break-word' }}>{c.text}</span>
+                      {c.done && <span style={{ marginLeft: 'auto', fontSize: 11.5, color: SHEET.MUTED, whiteSpace: 'nowrap' }}>done on main task</span>}
+                    </label>
+                  ))}
+                </div>
+              )}
+            </SheetSection>
+          )}
           <SheetSection icon="list" title="Checklist" extra={<Optional />}>
             <ChecklistEditor steps={steps} onChange={setSteps} />
             <p style={{ fontSize: 11.5, color: SHEET.MUTED, margin: '6px 0 0' }}>Steps the assignee ticks off — all must be ticked to complete the task.</p>
@@ -669,6 +710,8 @@ export function TaskView({
   const mine = task.assigned_to_id === userId
   const isSub = !!task.parent_task_id
   const parent = isSub ? all.find((t) => t.id === task.parent_task_id) : undefined
+  // The giver shared the main task's details, but this user can't open the main task itself.
+  const mainInfo = isSub && !parent ? task.main_task || null : null
   const subtasks = all.filter((t) => t.parent_task_id === task.id)
   // The creator reviews their task (a sub-task's creator is the main task's assignee); managers review every task.
   const canReview = canManage || task.created_by_id === userId
@@ -806,6 +849,7 @@ export function TaskView({
               <SheetIcon name="left" size={13} /> Sub-task of “{parent.title}”
             </button>
           )}
+          {mainInfo && <div style={{ fontSize: 12, fontWeight: 600, color: '#7C3AED', marginBottom: 2 }}>Sub-task of “{mainInfo.title}”</div>}
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <h3 style={{ fontSize: 19, fontWeight: 700, color: INK, margin: 0, wordBreak: 'break-word' }}>{task.title}</h3>
             <Chip text={state.text} c={state.c} bg={state.bg} />
@@ -891,6 +935,19 @@ export function TaskView({
               <Box icon="list" title="Description" color={BLUE}>
                 <div style={{ fontSize: 13, color: task.remarks ? BODY : MUTED, whiteSpace: 'pre-wrap', background: SOFT, borderRadius: 10, padding: '10px 12px' }}>{task.remarks || 'No description.'}</div>
               </Box>
+              {mainInfo && (
+                <Box icon="link" title="Main Task" color="#7C3AED" extra={<span style={{ marginLeft: 'auto', fontSize: 11.5, color: MUTED }}>Shared by {task.created_by} · read-only</span>}>
+                  <div style={{ fontSize: 14, fontWeight: 600, color: INK, marginBottom: 6, wordBreak: 'break-word' }}>{mainInfo.title}</div>
+                  <div style={{ fontSize: 13, color: mainInfo.remarks ? BODY : MUTED, whiteSpace: 'pre-wrap', background: SOFT, borderRadius: 10, padding: '10px 12px', marginBottom: 6 }}>{mainInfo.remarks || 'No description.'}</div>
+                  <InfoRows rows={[
+                    ['Given by', mainInfo.created_by],
+                    ['Assignee', mainInfo.assigned_to],
+                    ['Priority', PRIORITY_OPTIONS.find((o) => o.value === normalizePriority(mainInfo.priority))?.label || mainInfo.priority],
+                    ...(mainInfo.start_date ? [['Start date', formatDate(mainInfo.start_date)] as [string, React.ReactNode]] : []),
+                    [labels.dueDate, formatDate(mainInfo.due_date)],
+                  ]} />
+                </Box>
+              )}
               <div data-tour="rnd-task-checklist">
                 <Box icon="check" title={`Checklist (${checklist.length})`} color="#16a34a"
                   extra={checklist.length > 0 ? <span style={{ marginLeft: 'auto', fontSize: 12, color: MUTED }}>{task.checklist_done} / {checklist.length} completed</span> : undefined}>
@@ -950,6 +1007,8 @@ export function TaskView({
                 <InfoRows rows={[
                   ...(task.requirement_ref ? [['Requirement', `${task.requirement_ref}${task.requirement_title ? ` — ${task.requirement_title}` : ''}`] as [string, React.ReactNode]] : []),
                   ...(parent ? [['Main task', <button key="pt" type="button" onClick={() => onOpen(parent.id)} style={{ ...sheetBtn('ghost', BLUE), padding: 0 }}>{parent.title}</button>] as [string, React.ReactNode]] : []),
+                  ...(mainInfo ? [['Main task', mainInfo.title] as [string, React.ReactNode]] : []),
+                  ...(isSub && parent ? [['Main task details', task.share_main_details ? 'Shown to the assignee' : 'Not shown to the assignee'] as [string, React.ReactNode]] : []),
                   ...(!isSub ? [['Sub-tasks', subtasks.length ? `${subtasks.filter(isDoneTask).length} of ${subtasks.length} completed` : 'None'] as [string, React.ReactNode]] : []),
                   ['Files', String(docCount(task))],
                   ['Approvals', approvals.length ? `${approvals.length}${task.pending_approval ? ' · 1 waiting' : ''}` : 'None'],
@@ -1039,6 +1098,7 @@ export function TaskView({
             const t = await api.edit!(task.id, {
               title: p.title, remarks: p.remarks || null, due_date: p.due_date, assigned_to_id: p.assigned_to_id,
               priority: p.priority, start_date: p.start_date || null, work_status: p.work_status, checklist: p.checklist,
+              ...(isSub ? { share_main_details: !!p.share_main_details } : {}),
             })
             // New attachments go on the task as shared files (giver's files with the brief, assignee's as work).
             const withFiles = canShare && (p.files.length || p.document_ids?.length)
@@ -1050,7 +1110,7 @@ export function TaskView({
       )}
       {panel === 'subtask' && (
         <TaskForm
-          mode="subtask" parentTitle={task.title} labels={labels} people={team} maxDue={task.due_date}
+          mode="subtask" parentTitle={task.title} labels={labels} people={team} maxDue={task.due_date} mainChecklist={checklist}
           pickGroups={[{ title: `Main task “${task.title}”`, docs: taskFiles(task) }, documentsGroup]}
           onCancel={() => setPanel('')}
           onSubmit={async (p) => { await api.create(p, task.id); setPanel(''); setTab('subtasks'); onCreated() }}

@@ -1190,6 +1190,22 @@ export interface RndTask {
   progress_from_checklist?: boolean
   /** BD re-sent the requirement after this task was created. */
   requirement_changed?: boolean
+  /** Sub-task: the person who split the task lets the assignee see the main task's details. */
+  share_main_details?: boolean
+  /** Sub-task with share_main_details: a read-only summary of the main task (no files / checklist / history). */
+  main_task?: RndMainTaskSummary | null
+}
+
+export interface RndMainTaskSummary {
+  id: number
+  title: string
+  remarks: string | null
+  priority: RndTaskPriority
+  start_date: string | null
+  due_date: string
+  status: 'open' | 'submitted' | 'closed' | 'cancelled'
+  assigned_to: string
+  created_by: string
 }
 
 export type RndTaskPriority = import('@/lib/priority').Priority
@@ -1216,6 +1232,8 @@ export interface RndTaskCreateInput {
   files: File[]
   /** Sub-tasks: files picked from the main task or the requirement / project documents (copied by the server). */
   document_ids?: number[]
+  /** Sub-tasks: let the assignee see the main task's details (read-only). */
+  share_main_details?: boolean
   /** Requirement tasks: the assignee's department. */
   department?: RndWorkDepartment
   /** Project and requirement tasks: the milestone it goes into. */
@@ -1297,6 +1315,8 @@ export interface RndTaskEditInput {
   checklist?: { id?: string; text: string; done?: boolean }[]
   /** Project tasks: move a main task into another milestone. */
   milestone_id?: number
+  /** Sub-tasks: show / hide the main task's details to the assignee. */
+  share_main_details?: boolean
 }
 
 export interface QuotationLineItem {

@@ -3558,6 +3558,7 @@ function appendTaskPlanning(form: FormData, p: import('@/types').RndTaskCreateIn
   if (p.work_status) form.append('work_status', p.work_status)
   if (p.checklist?.length) form.append('checklist', JSON.stringify(p.checklist))
   if (p.document_ids?.length) form.append('document_ids', p.document_ids.join(','))
+  if (p.share_main_details) form.append('share_main_details', 'true')
 }
 
 

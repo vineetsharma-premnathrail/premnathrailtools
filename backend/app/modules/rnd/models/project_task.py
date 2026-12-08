@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
-from sqlalchemy import JSON, CheckConstraint, Date, DateTime, ForeignKey, Integer, SmallInteger, String, Text
+from sqlalchemy import JSON, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Integer, SmallInteger, String, Text, false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -41,6 +41,9 @@ class RndProjectTask(Base, TimestampMixin):
     # Sub-task: the parent's assignee split their work and handed this part on.
     # The sub-task's creator reviews it, like a lead reviews a top-level task.
     parent_task_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("rnd_project_tasks.id", ondelete="CASCADE"), index=True, nullable=True)
+    # Sub-task only: the person who split the task let its assignee see the main task's
+    # details (name, description, dates, priority) read-only. Off = they see only the sub-task.
+    share_main_details: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
     assigned_to_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"), index=True, nullable=False)

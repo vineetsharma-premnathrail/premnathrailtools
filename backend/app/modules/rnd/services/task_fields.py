@@ -213,7 +213,41 @@ def apply_edit(task, data: dict, actor_name: str, user) -> list[str]:
             changes.append(f"Checklist updated ({len(new)} step{'s' if len(new) != 1 else ''})")
         task.checklist = new
         sync_progress(task)
+    if "share_main_details" in data and data["share_main_details"] is not None and task.parent_task_id:
+        share = bool(data["share_main_details"])
+        if share != bool(task.share_main_details):
+            changes.append("Main task details: now shown to the assignee" if share else "Main task details: no longer shown to the assignee")
+            task.share_main_details = share
     return changes
+
+
+def main_task_details(db, model, tasks: list, name_of) -> dict[int, dict]:
+    """Sub-task id → a read-only summary of its main task, for the sub-tasks whose giver chose
+    to share it (`share_main_details`). Only name, description, dates, priority and who holds it
+    — never the main task's files, checklist, approvals or history."""
+    wanted = {t.parent_task_id for t in tasks if t.parent_task_id and t.share_main_details}
+    if not wanted:
+        return {}
+    from app.modules.main.models.user import User
+
+    mains = {m.id: m for m in db.query(model).filter(model.id.in_(wanted)).all()}
+    uids = {m.assigned_to_id for m in mains.values()} | {m.created_by_id for m in mains.values()}
+    users = {u.id: u for u in db.query(User).filter(User.id.in_(uids)).all()} if uids else {}
+    out: dict[int, dict] = {}
+    for t in tasks:
+        m = mains.get(t.parent_task_id) if t.share_main_details else None
+        if m is None:
+            continue
+        out[t.id] = {
+            "id": m.id, "title": m.title, "remarks": m.remarks,
+            "priority": map_legacy_priority(m.priority),
+            "start_date": m.start_date.isoformat() if m.start_date else None,
+            "due_date": m.due_date.isoformat(),
+            "status": m.status,
+            "assigned_to": name_of(users.get(m.assigned_to_id)),
+            "created_by": name_of(users.get(m.created_by_id)),
+        }
+    return out
 
 
 def apply_progress(task, *, work_status: str | None, item_id: str | None, done: bool | None, actor_name: str,

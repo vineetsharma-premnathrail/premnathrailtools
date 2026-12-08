@@ -460,6 +460,7 @@ def _serialize(db: Session, tasks: list[RndProjectTask]) -> list[dict]:
         doc_dicts[d.id] = dd
         doc_by.setdefault(d.task_id, []).append(dd)
     approvals = task_approvals.serialize(db, KIND, ids, doc_dicts)
+    mains = task_fields.main_task_details(db, RndProjectTask, tasks, _name)
     return [
         {
             "id": t.id, "source": "project" if t.project_id else "machine" if t.machine_id else "pm_project",
@@ -479,6 +480,8 @@ def _serialize(db: Session, tasks: list[RndProjectTask]) -> list[dict]:
             "work_documents": [d for d in doc_by.get(t.id, []) if d["category"] == WORK],
             "approvals": approvals.get(t.id, []),
             "pending_approval": any(a["status"] == "pending" for a in approvals.get(t.id, [])),
+            "share_main_details": bool(t.share_main_details),
+            "main_task": mains.get(t.id),
             **task_fields.fields_out(t),
         }
         for t in tasks
@@ -760,12 +763,14 @@ async def create_subtask(
     remarks: str | None = Form(None), files: list[UploadFile] | None = File(None),
     priority: str | None = Form(None), start_date: str | None = Form(None),
     work_status: str | None = Form(None), checklist: str | None = Form(None),
-    document_ids: str | None = Form(None),
+    document_ids: str | None = Form(None), share_main_details: bool = Form(False),
     background_tasks: BackgroundTasks = None,
     db: Session = Depends(get_db), user: User = Depends(get_current_user),
 ):
     """The assignee of an open task hands part of it to someone on the project team. `document_ids`:
-    files of the main task or of the project's documents to give with it (copied, no re-upload)."""
+    files of the main task or of the project's documents to give with it (copied, no re-upload).
+    `share_main_details`: the assignee also sees the main task's details (read-only). Main-task
+    checklist steps the giver picked arrive inside `checklist` as the sub-task's own steps."""
     parent = _task(db, task_id)
     project = _parent_of(db, parent, user)
     _ensure_assignee(parent, user, "split it into sub-tasks")
@@ -790,6 +795,7 @@ async def create_subtask(
     task = RndProjectTask(
         **project.fk(), parent_task_id=parent.id, title=title, remarks=(remarks or "").strip() or None,
         assigned_to_id=assignee.id, created_by_id=user.id, original_due_date=due, due_date=due, status="open",
+        share_main_details=bool(share_main_details),
     )
     task_fields.apply_create(task, priority=priority, start_date=start_date, work_status=work_status, checklist=checklist, user=user)
     db.add(task)
@@ -821,6 +827,8 @@ class TaskEditPayload(BaseModel):
     work_status: str | None = None
     # [{id?, text, done?}] — the whole list; items keep their id / who ticked them.
     checklist: list[dict] | None = None
+    # Sub-task only: show the main task's details to the assignee.
+    share_main_details: bool | None = None
 
 
 class TaskProgressPayload(BaseModel):
