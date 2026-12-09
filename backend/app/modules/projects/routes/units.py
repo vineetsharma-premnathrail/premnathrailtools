@@ -19,6 +19,7 @@ from app.db.session import get_db
 from app.modules.erp.models.project import Project as Machine
 from app.modules.main.models.user import User
 from app.modules.projects import so_projects as op_core
+from app.modules.projects.main_guard import assert_workable_project, only_workable
 from app.modules.projects.models.element import PmProjectElement
 from app.modules.projects.models.project import PmProject
 from app.modules.projects.schemas.units import (
@@ -68,6 +69,7 @@ async def lookup_units(
         raise HTTPException(status_code=422, detail=f"kind '{kind}' is unknown — use vehicle or lot.")
     base = (db.query(PmProject, SalesOrder.so_number)
             .outerjoin(SalesOrder, SalesOrder.id == PmProject.sales_order_id))  # historic display only
+    base = only_workable(base)  # a main project carries no work: never offered in a picker
     if not any_status:
         base = base.filter(PmProject.status.in_(op_core.PICKABLE_PROJECT_STATUSES))
     cap = 500 if any_status else 30
@@ -139,6 +141,7 @@ async def project_units(
         raise HTTPException(status_code=404, detail=f"Project #{project_id} not found — it may have been deleted. "
                                                     f"Go back to Project Management › All Projects.")
     ensure_in_scope(db, user, project)
+    assert_workable_project(db, project_id, "units")
     resp = ProjectUnitsResponse()
     so = db.get(SalesOrder, project.sales_order_id) if project.sales_order_id else None
     if so is not None and so.is_deleted:

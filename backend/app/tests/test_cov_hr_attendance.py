@@ -417,6 +417,22 @@ def test_monthly_summary_counts(client, db, org):
     assert (row["present"], row["absent"], row["half_day"], row["holiday"], row["weekly_off"]) == (1, 1, 1, 1, 4)
     assert row["unmarked"] == 2            # Sat 3rd and today (Wed 7th)
     assert row["present_equivalent"] == 1.5
+    assert (row["ot_minutes"], row["ot_approved_minutes"], row["ot_pending_minutes"]) == (0, 0, 0)  # no times, no OT
+
+
+def test_monthly_summary_shows_overtime(client, db, org):
+    """2026-12-09 owner: the monthly summary shows the month's overtime."""
+    r = client.put(f"{A}/entries", json={"user_id": org["emp"].id, "attendance_date": "2026-10-01", "status": "present",
+                                         "check_in": "08:00", "check_out": "22:00"}, headers=hdr(org["hr"]))
+    assert r.status_code == 200, r.text
+    r = client.get(f"{A}/summary", params={"year": 2026, "month": 10}, headers=hdr(org["hr"]))
+    assert r.status_code == 200, r.text
+    row = next(i for i in r.json()["items"] if i["user_id"] == org["emp"].id)
+    assert row["ot_minutes"] > 0 and row["ot_approved_minutes"] == 0
+    r = client.get(f"{A}/summary/export", params={"year": 2026, "month": 10, "search": "fitter"}, headers=hdr(org["hr"]))
+    rows = list(csv.reader(io.StringIO(r.text)))
+    assert "OT computed (h:mm)" in rows[0]
+    assert dict(zip(rows[0], rows[1]))["OT computed (h:mm)"] != "0:00"
 
 
 def test_monthly_summary_csv_export(client, db, org):

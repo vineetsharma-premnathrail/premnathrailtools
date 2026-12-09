@@ -34,6 +34,7 @@ from app.modules.production.models.work_order import ProductionWorkOrder
 from app.modules.projects.models.project import PmProject
 from app.modules.production import order_project_links  # registers the project hooks / provider
 from app.modules.projects import so_projects as op_core
+from app.modules.projects.main_guard import assert_workable_project
 from app.modules.projects.models.element import PmProjectElement
 from app.modules.production.reports.rrv_handover_pdf import build_rrv_handover_pdf
 from app.modules.production.reports.rrv_handover_docx import build_rrv_handover_docx
@@ -144,6 +145,7 @@ def _validate(db: Session, data: dict, user: User, build: ProductionRrvBuild | N
             assignee_rules.ensure_allowed(db, user, MANAGER_RULE, manager)
     if data.get("order_project_id"):
         project = op_core.resolve_project(db, data["order_project_id"])
+        assert_workable_project(db, project.id, "an RRV build")  # a main project only groups sub projects
         if op_core.project_has_units(db, project.id):
             raise HTTPException(status_code=422, detail=(
                 f"{project.project_code} was created from a sales order and has units (vehicles / lots), so its builds follow "

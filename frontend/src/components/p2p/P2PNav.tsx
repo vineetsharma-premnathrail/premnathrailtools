@@ -6,6 +6,7 @@ import { usePathname } from 'next/navigation'
 import { useAuth } from '@/hooks/useAuth'
 import { canFeature } from '@/lib/permissions'
 import { canViewTab } from '@/lib/tabAccess'
+import type { User as AuthUser } from '@/types'
 import NotificationBell from '@/components/erp/NotificationBell'
 import TourButton from '@/components/tour/TourButton'
 import NavSettingsGear from '@/components/shared/NavSettingsGear'
@@ -52,10 +53,8 @@ function TabIcon({ name }: { name: string }) {
   return Cmp ? <Cmp size={15} /> : null
 }
 
-export default function P2PNav() {
-  const pathname = usePathname()
-  const { user } = useAuth()
-  const allowedTabs = TABS.filter((tab) => {
+function p2pAllowedTabs(user: AuthUser | null | undefined) {
+  return TABS.filter((tab) => {
     // Vendors: its own tab, or Finance (one shared vendor master).
     if (tab.href === '/dashboard/p2p/vendors') return canViewTab('p2p', 'vendors', user) || !!user?.apps?.includes('accounts')
     // My Lines: Purchase Requisitions › My Lines tab › View.
@@ -66,6 +65,21 @@ export default function P2PNav() {
     if (tab.href === '/dashboard/p2p/purchase-orders') return canViewTab('p2p', 'purchase_orders', user)
     return canViewTab('p2p', tab.subtabKey, user)
   })
+}
+
+/**
+ * Where "Procurement" takes `user`: its landing tab when the role may view it, else
+ * the first tab they may open (owner, 2026-12-09: a role without the landing
+ * tab's View hit a "You don't have access" banner). Same rule as crmHomeHref.
+ */
+export function p2pHomeHref(user: AuthUser | null | undefined): string | undefined {
+  return p2pAllowedTabs(user)[0]?.href
+}
+
+export default function P2PNav() {
+  const pathname = usePathname()
+  const { user } = useAuth()
+  const allowedTabs = p2pAllowedTabs(user)
   // Settings sits as a gear next to the bell, not in the tab row (same as R&D).
   const visibleTabs = allowedTabs.filter((t) => t.icon !== 'gear')
   const settingsTab = allowedTabs.find((t) => t.icon === 'gear')

@@ -204,8 +204,8 @@ const modules = [
 ]
 
 // Card order + live/upcoming split — keep in step with the sidebar (Sidebar.tsx `upcoming: true`).
-const LIVE_APPS = ['erp', 'rnd', 'crm', 'p2p', 'store', 'quality', 'projects', 'accounts']
-const UPCOMING_APPS = ['production', 'maintenance', 'electrical', 'hydraulic', 'hr', 'design']
+const LIVE_APPS = ['erp', 'rnd', 'crm', 'p2p', 'store', 'quality', 'projects', 'accounts', 'hr']
+const UPCOMING_APPS = ['production', 'maintenance', 'electrical', 'hydraulic', 'design']
 
 const HrIcon = <IdentificationCard size={20} />
 
@@ -332,7 +332,9 @@ export default function DashboardPage() {
   const actionApprovals = (approvals ?? []).slice(0, ACTION_ROWS)
   const actionTasks = openTasks.slice(0, ACTION_ROWS)
 
+  // HR's card is kept apart (hrModule) but is listed like any other app.
   const byApp = (app: string) => {
+    if (app === 'hr') return user?.apps?.includes('hr') ? hrModule : undefined
     return modules.find((m) => m.app === app && user?.apps?.includes(app))
   }
   const canSeeOrganization = user?.role === 'admin' || !!user?.permissions?.some((p) => p.startsWith('organization:') && p.endsWith(':view'))
@@ -344,7 +346,7 @@ export default function DashboardPage() {
   ].filter((m) => !!m)
   const [showUpcoming, setShowUpcoming] = useState(false)
   const upcomingModules = UPCOMING_APPS
-    .map((app) => (app === 'hr' ? (user?.apps?.includes('hr') ? hrModule : undefined) : byApp(app)))
+    .map(byApp)
     .filter((m) => !!m)
 
   return (

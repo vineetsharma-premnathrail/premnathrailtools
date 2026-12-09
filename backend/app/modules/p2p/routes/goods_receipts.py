@@ -71,6 +71,15 @@ def _po_purchaser_name(db: Session, po: P2PPurchaseOrder) -> str:
     return (buyer.name or buyer.email) if buyer is not None else "the purchaser"
 
 
+def _over_receipt_unlimited(db: Session) -> bool:
+    """Procurement settings › Goods receipt: any extra quantity allowed (no % limit, reason optional)."""
+    from app.modules.p2p.settings import get_setting
+    try:
+        return bool(get_setting(db, "grn_extra_no_limit"))
+    except Exception:  # noqa: BLE001 — settings unavailable: keep the % rule
+        return False
+
+
 def _over_receipt_pct(db: Session) -> float:
     """Procurement settings › Goods receipt: how far above the ordered quantity a GRN line may be received (with a reason)."""
     from app.modules.p2p.settings import get_setting
@@ -479,6 +488,7 @@ async def list_pending_purchase_orders(
     ).order_by(P2PPurchaseOrder.po_date.desc()).all()
     # One query each instead of one per PO: requisitions, their requesters, Before-PO receipts (+ lots), projects.
     extra_pct = _over_receipt_pct(db)
+    no_limit = _over_receipt_unlimited(db)
     po_ids = [po.id for po in pos]
     prs = {p.id: p for p in db.query(P2PRequest).filter(P2PRequest.id.in_({po.p2p_request_id for po in pos if po.p2p_request_id} or {-1})).all()}
     requesters = {u.id: u for u in db.query(User).filter(User.id.in_({p.requested_by_id for p in prs.values() if p.requested_by_id} or {-1})).all()}
@@ -570,6 +580,7 @@ async def list_pending_purchase_orders(
             "has_po_document": bool(po.document_sharepoint_path),
             # How far above the ordered quantity a line may be received (with a reason), % of the ordered quantity.
             "grn_extra_tolerance_pct": extra_pct,
+            "grn_extra_no_limit": no_limit,
             "items": [
                 {"id": i.id, "item_name": i.item_name, "unit": i.unit, "quantity": i.quantity,
                  "received_quantity": received.get(i.id, 0), "pending_quantity": max(0.0, i.quantity - received.get(i.id, 0)),
@@ -886,6 +897,7 @@ async def create_goods_receipt(
     # Receiving more than the PO has pending (owner, 2026-12-09): allowed up to the Procurement setting's % of the ordered
     # quantity, and only with the store's reason on that line. No Before-PO receipt is made for it.
     extra_pct = _over_receipt_pct(db)
+    no_limit = _over_receipt_unlimited(db)
     over_lines: list[str] = []
     for item_payload in payload.items:
         po_item = po_items_by_id.get(item_payload.po_item_id)
@@ -931,7 +943,7 @@ async def create_goods_receipt(
             remaining = max(0.0, po_item.quantity - prior)
             cap = po_item.quantity * (1 + extra_pct / 100.0)
             unit = f" {po_item.unit}" if po_item.unit else ""
-            if prior + item_payload.received_quantity > cap + 1e-9:
+            if not no_limit and prior + item_payload.received_quantity > cap + 1e-9:
                 raise HTTPException(status_code=409, detail=(
                     f"'{po_item.item_name}': {item_payload.received_quantity:g}{unit} is more than this PO allows. {remaining:g}{unit} is "
                     f"still pending, and at most {extra_pct:g}% over the ordered {po_item.quantity:g}{unit} may be received "
@@ -940,12 +952,12 @@ async def create_goods_receipt(
                     f"'{po_item.item_name}': {item_payload.received_quantity:g}{unit} is more than the {remaining:g}{unit} still pending "
                     "on the PO, and receiving extra is switched off (Procurement settings › Goods receipt). Receive the pending "
                     "quantity and return the rest, or ask Purchase to raise the PO quantity first."))
-            if not (item_payload.over_receipt_reason or "").strip():
+            if not no_limit and not (item_payload.over_receipt_reason or "").strip():
                 raise HTTPException(status_code=422, detail=(
                     f"'{po_item.item_name}': you are receiving {item_payload.received_quantity:g}{unit}, more than the "
                     f"{remaining:g}{unit} pending on the PO - write the reason for the extra quantity on that line."))
             over_lines.append(f"{po_item.item_name}: {item_payload.received_quantity:g}{unit} received, {remaining:g}{unit} was "
-                              f"pending - reason: {item_payload.over_receipt_reason.strip()}")
+                              f"pending - reason: {(item_payload.over_receipt_reason or '').strip() or 'not given'}")
 
     # A Before-PO receipt that already put its goods into stock: up to its unsettled quantity of each item the
     # GRN only SETTLES it (no stock posted again, no new inspection lot); only the excess posts.

@@ -7,7 +7,7 @@ import { useRequireApp } from '@/hooks/useAuth'
 import { useCan } from '@/lib/permissions'
 import { hrApi } from '@/lib/api'
 import {
-  HrAttendanceImportResult, HrAttendanceLookups, HrAttendanceMonth, HrAttendanceRegister, HrAttendanceRegisterRow,
+  HrAttendanceLookups, HrAttendanceMonth, HrAttendanceRegister, HrAttendanceRegisterRow,
   HrAttendanceRegularization, HrAttendanceSummaryRow,
 } from '@/types'
 import { TEXT, GLASS, SHADOWS, BORDER } from '@/lib/theme'
@@ -20,7 +20,6 @@ import PromptDialog from '@/components/erp/PromptDialog'
 import DateField from '@/components/erp/DateField'
 import SearchableSelect from '@/components/erp/SearchableSelect'
 import { extractErrorMessages } from '@/lib/validation'
-import RosterPanel from '@/components/hr/attendance/RosterPanel'
 import PunchImportPanel from '@/components/hr/attendance/PunchImportPanel'
 import BiometricMachinesPanel from '@/components/hr/attendance/BiometricMachinesPanel'
 import MachinePunchesList from '@/components/hr/attendance/MachinePunchesList'
@@ -55,6 +54,10 @@ const linkBtn = (color: string): React.CSSProperties => ({ background: 'none', b
 function dmy(iso: string | null) {
   return iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : '—'
 }
+/** minutes → h:mm (0 → —). */
+function hm(min: number | undefined) {
+  return min ? `${Math.floor(min / 60)}:${String(min % 60).padStart(2, '0')}` : '—'
+}
 function localIso(d = new Date()) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
@@ -85,9 +88,7 @@ const TABS = [
   { key: 'register', label: 'Daily register' },
   { key: 'month', label: 'Employee month' },
   { key: 'summary', label: 'Monthly summary' },
-  { key: 'import', label: 'Import' },
   { key: 'corrections', label: 'Corrections' },
-  { key: 'roster', label: 'Shift roster' },
   { key: 'punches', label: 'Biometric punches' },
   { key: 'periods', label: 'Payroll periods' },
 ] as const
@@ -102,9 +103,8 @@ export default function HrAttendancePage() {
   // Marking / correcting the register is 'edit' on HR › Attendance.
   const canMark = can('hr', 'attendance', 'edit')
   // Sub-tabs behind HR › Attendance features (Organization › Role & Permissions).
-  const tabOk = (k: string) => k === 'import' ? can('hr', 'attendance', 'import')
-    : k === 'punches' ? canFeature('hr', 'attendance', 'punches', 'import')
-    : k === 'roster' ? canFeature('hr', 'attendance', 'roster', 'view')
+  // Shift roster and CSV Import tabs removed (owner, 2026-12-09).
+  const tabOk = (k: string) => k === 'punches' ? canFeature('hr', 'attendance', 'punches', 'import')
     : k === 'periods' ? canFeature('hr', 'attendance', 'periods', 'view')
     : true
   const now = new Date()
@@ -134,11 +134,6 @@ export default function HrAttendancePage() {
   // summary
   const [summary, setSummary] = useState<HrAttendanceSummaryRow[]>([])
   const [sumLoading, setSumLoading] = useState(false)
-
-  // import
-  const [importFile, setImportFile] = useState<File | null>(null)
-  const [importResult, setImportResult] = useState<HrAttendanceImportResult | null>(null)
-  const [importing, setImporting] = useState(false)
 
   // corrections
   const [regs, setRegs] = useState<HrAttendanceRegularization[]>([])
@@ -276,20 +271,6 @@ export default function HrAttendancePage() {
     }
   }
 
-  const runImport = async (dryRun: boolean) => {
-    if (!importFile) { setError(['Choose the CSV file to import first.']); return }
-    setImporting(true); setError([]); setNotice('')
-    try {
-      const res: HrAttendanceImportResult = await hrApi.importAttendance(importFile, dryRun)
-      setImportResult(res)
-      if (!dryRun) setNotice(`Imported ${res.created} new and ${res.updated} updated attendance rows${res.errors.length ? `; ${res.errors.length} row(s) were skipped — see below` : ''}.`)
-    } catch (err) {
-      setError(extractErrorMessages(err, 'The import failed.'))
-    } finally {
-      setImporting(false)
-    }
-  }
-
   const decideReg = async (value: string) => {
     if (!regDecision) return
     const { kind, reg } = regDecision
@@ -333,7 +314,7 @@ export default function HrAttendancePage() {
         </p>
         <h1 style={{ fontSize: 24, fontWeight: 700, color: TEXT.heading, margin: '0 0 4px' }}>Attendance</h1>
         <p style={{ fontSize: 13.5, color: TEXT.muted, margin: 0 }}>
-          Mark and correct attendance for every employee record (with or without a portal login), import biometric exports and pull the monthly summary. Dashed badges are worked out from the calendar — nothing is stored for those days.
+          Mark and correct attendance for every employee record (with or without a portal login) and pull the monthly summary with overtime. The check-out is the day's last punch, shown once the day is over. Dashed badges are worked out from the calendar — nothing is stored for those days.
         </p>
         {canFeature('hr', 'attendance', 'time_evaluation', 'view') && <Link href="/dashboard/hr/attendance/time-evaluation" style={{ display: 'inline-block', marginTop: 6, fontSize: 13, fontWeight: 600, color: '#FF6A2A' }}>Time evaluation &amp; overtime (worked hours, OT approvals, ADP export) →</Link>}
       </div>
@@ -486,13 +467,13 @@ export default function HrAttendancePage() {
           <div data-tour="hr-att-summary-table" style={tableWrap}>
             <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 1100 }}>
               <thead>
-                <tr>{['Employee', 'Department', 'Present', 'Half day', 'Absent', 'Leave', 'Holiday', 'Weekly off', 'Not marked', 'Late', 'Present eq.'].map((h, i) => <th key={h} style={th}>{h}{i === 0 && <RowCount count={summary.length} />}</th>)}</tr>
+                <tr>{['Employee', 'Department', 'Present', 'Half day', 'Absent', 'Leave', 'Holiday', 'Weekly off', 'Not marked', 'Late', 'Present eq.', 'OT (h)', 'OT approved (h)'].map((h, i) => <th key={h} style={th}>{h}{i === 0 && <RowCount count={summary.length} />}</th>)}</tr>
               </thead>
               <tbody>
                 {sumLoading ? (
-                  <tr><td colSpan={11} style={{ padding: 20, textAlign: 'center', fontSize: 13, color: TEXT.muted }}>Loading…</td></tr>
+                  <tr><td colSpan={13} style={{ padding: 20, textAlign: 'center', fontSize: 13, color: TEXT.muted }}>Loading…</td></tr>
                 ) : summary.length === 0 ? (
-                  <tr><td colSpan={11} style={{ padding: 20, textAlign: 'center', fontSize: 13, color: TEXT.muted }}>No employees match these filters.</td></tr>
+                  <tr><td colSpan={13} style={{ padding: 20, textAlign: 'center', fontSize: 13, color: TEXT.muted }}>No employees match these filters.</td></tr>
                 ) : summary.map((s) => (
                   <tr key={s.profile_id} onClick={() => { setMonthUser(String(s.profile_id)); setTab('month') }} style={{ cursor: 'pointer' }}>
                     <td style={td}><div style={{ fontWeight: 600, color: TEXT.heading }}>{s.user_name}<NoLoginTag who={s} /></div><div style={{ fontSize: 11.5, color: TEXT.muted }}>{s.employee_code || s.user_email || '—'}</div></td>
@@ -506,66 +487,22 @@ export default function HrAttendancePage() {
                     <td style={{ ...td, color: s.unmarked ? '#B45309' : TEXT.muted }}>{s.unmarked}</td>
                     <td style={{ ...td, color: s.late_days ? '#DC2626' : TEXT.muted }}>{s.late_days}</td>
                     <td style={{ ...td, fontWeight: 700 }}>{s.present_equivalent}</td>
+                    <td style={{ ...td, color: s.ot_minutes ? '#2563EB' : TEXT.muted, fontWeight: s.ot_minutes ? 700 : 400 }}>{hm(s.ot_minutes)}</td>
+                    <td style={{ ...td, color: s.ot_approved_minutes ? '#16A34A' : TEXT.muted, fontWeight: s.ot_approved_minutes ? 700 : 400 }}>
+                      {hm(s.ot_approved_minutes)}
+                      {s.ot_pending_minutes > 0 && <div style={{ fontSize: 11, color: '#B45309', fontWeight: 600 }}>{hm(s.ot_pending_minutes)} waiting</div>}
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
           <p style={{ fontSize: 12, color: TEXT.muted, marginTop: 8 }}>
-            {MONTH_NAMES[month - 1]} {year}. “Present eq.” = present + on duty + WFH + half of half days — share it with ADP for payroll; salaries are not calculated here.
+            {MONTH_NAMES[month - 1]} {year}. “Present eq.” = present + on duty + WFH + half of half days. “OT (h)” = overtime worked out from check-in / check-out by the time-evaluation rules; “OT approved” = approved overtime requests. Share it with ADP for payroll; salaries are not calculated here.
           </p>
         </>
       )}
 
-      {tab === 'import' && (
-        <div style={sectionStyle}>
-          <h3 style={{ fontSize: 15, fontWeight: 700, color: TEXT.heading, margin: '0 0 6px' }}>Import attendance from CSV</h3>
-          <p style={{ fontSize: 13, color: TEXT.muted, margin: '0 0 14px' }}>
-            Columns: <code>employee_code</code> (the Employee ID of the HR record — people with no portal login are included), <code>date</code> (YYYY-MM-DD or DD-MM-YYYY), <code>status</code> (present / absent / half_day / on_duty / work_from_home / holiday / weekly_off, or P, A, HD, OD, WFH, H, WO), optional <code>check_in</code>, <code>check_out</code> (HH:MM) and <code>remarks</code>. Existing days are overwritten; days on approved leave are never changed. Validate first to see problems without saving anything.
-          </p>
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', marginBottom: 14 }}>
-            <button
-              type="button"
-              data-tour="hr-att-import-template-btn"
-              style={secondaryBtnStyle}
-              onClick={async () => {
-                try { downloadBlob(await hrApi.getAttendanceImportTemplate(), 'attendance_import_template.csv') } catch (err) { setError(extractErrorMessages(err, 'The template could not be downloaded.')) }
-              }}
-            >
-              Download template
-            </button>
-            <input type="file" accept=".csv,text/csv" onChange={(e) => { setImportFile(e.target.files?.[0] || null); setImportResult(null) }} style={{ ...inputStyle, width: 'auto', flex: '1 1 260px', maxWidth: 380 }} />
-            <button type="button" data-tour="hr-att-validate-btn" style={secondaryBtnStyle} disabled={importing} onClick={() => runImport(true)}>{importing ? 'Checking…' : 'Validate'}</button>
-            <button type="button" data-tour="hr-att-import-btn" style={{ ...primaryBtnStyle, opacity: importing ? 0.7 : 1 }} disabled={importing} onClick={() => runImport(false)}>{importing ? 'Importing…' : 'Import'}</button>
-          </div>
-          {importResult && (
-            <>
-              <p style={{ fontSize: 13.5, color: TEXT.body, margin: '0 0 10px' }}>
-                {importResult.dry_run ? 'Validation only — nothing saved. ' : ''}
-                {importResult.total_rows} row(s) read: <strong>{importResult.created}</strong> {importResult.dry_run ? 'would be created' : 'created'}, <strong>{importResult.updated}</strong> {importResult.dry_run ? 'would be updated' : 'updated'}, <strong style={{ color: importResult.errors.length ? '#DC2626' : TEXT.body }}>{importResult.errors.length}</strong> with errors.
-              </p>
-              {importResult.errors.length > 0 && (
-                <div style={{ ...tableWrap, maxHeight: 360 }}>
-                  <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 640 }}>
-                    <thead><tr>{['Row', 'Employee', 'Problem'].map((h, i) => <th key={h} style={th}>{h}{i === 0 && <RowCount count={importResult.errors.length} />}</th>)}</tr></thead>
-                    <tbody>
-                      {importResult.errors.map((e) => (
-                        <tr key={`${e.row}-${e.message}`}>
-                          <td style={{ ...td, width: 60, fontWeight: 700 }}>{e.row}</td>
-                          <td style={{ ...td, width: 220 }}>{e.identifier || '—'}</td>
-                          <td style={{ ...td, color: '#b91c1c' }}>{e.message}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </>
-          )}
-        </div>
-      )}
-
-      {tab === 'roster' && tabOk('roster') && <RosterPanel />}
       {tab === 'punches' && tabOk('punches') && <><MachinePunchesList /><BiometricMachinesPanel mode="punch_ids" /><PunchImportPanel /></>}
       {tab === 'periods' && tabOk('periods') && <PeriodsPanel />}
       {tab === 'corrections' && (

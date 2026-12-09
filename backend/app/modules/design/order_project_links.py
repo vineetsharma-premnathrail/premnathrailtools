@@ -44,6 +44,7 @@ from app.modules.design.models.submission import DesignCustomerSubmission, Desig
 from app.modules.design.service import add_event, released_revision
 from app.modules.main.models.user import User
 from app.modules.projects import so_projects as op_core
+from app.modules.projects.main_guard import assert_workable_project
 from app.modules.sales.models.order import SalesOrder, SalesOrderLine
 from app.modules.projects.models.element import PmProjectElement
 from app.modules.projects.models.project import PmProject
@@ -58,7 +59,7 @@ _APPROVED = ("approved", "approved_with_comments")
 # ---------------------------------------------------------------- link helpers
 
 def clean_op_link(db: Session, data: dict, *, current_project_id: int | None = None,
-                  current_element_id: int | None = None) -> None:
+                  current_element_id: int | None = None, what: str = "a design record") -> None:
     """Validate the project and unit fields in `data` (a create payload, or the
     changed fields of an update) and normalise them in place. An element
     alone fills its project; a different project clears an element of the
@@ -72,6 +73,9 @@ def clean_op_link(db: Session, data: dict, *, current_project_id: int | None = N
     else:
         eid = current_element_id if (pid or None) == (current_project_id or None) else None
     pid, eid = pid or None, eid or None
+    if pid and pid != current_project_id:
+        # A main project only groups sub projects and carries no work (owner, 2026-12-09).
+        assert_workable_project(db, pid, what)
     if eid:
         unchanged = eid == current_element_id
         project, _el = op_core.resolve_element(db, eid, project_id=pid, allow_cancelled=unchanged)

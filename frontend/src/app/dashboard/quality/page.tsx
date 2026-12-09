@@ -2,11 +2,11 @@
 
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { useRequireApp } from '@/hooks/useAuth'
+import { useRequireLandingTab } from '@/hooks/useRequireLandingTab'
 import { qualityApi } from '@/lib/api'
 import { QualityDashboardKpis } from '@/types'
 import { TEXT, GLASS, SHADOWS, DANGER, WARNING } from '@/lib/theme'
-import QualityNav from '@/components/quality/QualityNav'
+import QualityNav, { qualityHomeHref } from '@/components/quality/QualityNav'
 import { extractErrorMessages } from '@/lib/validation'
 import { useCan } from '@/lib/permissions'
 import ScopeNote from '@/components/shared/ScopeNote'
@@ -33,7 +33,7 @@ function cardTone(tone: KpiTone) {
 }
 
 export default function QualityDashboardPage() {
-  const { isAuthorized, isLoading, user } = useRequireApp('quality')
+  const { isAuthorized, isLoading, user } = useRequireLandingTab('quality', 'dashboard', qualityHomeHref)
   const router = useRouter()
   // Quality › Dashboard is its own matrix tab (the KPI API checks it too).
   const { can } = useCan()

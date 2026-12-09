@@ -36,6 +36,7 @@ from sqlalchemy.orm import Session
 from app.modules.projects import so_projects as op_core
 from app.modules.projects.models.element import PmProjectElement
 from app.modules.projects.models.project import PmProject
+from app.modules.projects.main_guard import assert_workable_project
 
 logger = logging.getLogger("production")
 
@@ -342,6 +343,7 @@ def apply_wo_element(db: Session, data: dict, product_item_id: int) -> None:
 
     if project_id:
         project, _none = op_core.resolve_link(db, project_id, None, what="work order")
+        assert_workable_project(db, project.id, "a work order")  # a main project only groups sub projects
         so_id = data.get("sales_order_id")
         if so_id and project.sales_order_id and so_id != project.sales_order_id:
             raise HTTPException(status_code=422, detail=(

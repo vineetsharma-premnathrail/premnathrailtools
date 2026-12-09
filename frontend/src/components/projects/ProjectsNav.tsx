@@ -5,6 +5,7 @@ import { navScrollRef } from '@/components/shared/navScroll'
 import { usePathname } from 'next/navigation'
 import { useAuth } from '@/hooks/useAuth'
 import { filterTabsByAccess } from '@/lib/tabAccess'
+import type { User as AuthUser } from '@/types'
 import NotificationBell from '@/components/erp/NotificationBell'
 import TourButton from '@/components/tour/TourButton'
 import { useMarkPmOrigin } from '@/components/projects/work/pmOrigin'
@@ -38,6 +39,16 @@ const TAB_ICONS: Record<string, Icon> = {
 function TabIcon({ name }: { name: string }) {
   const Cmp = TAB_ICONS[name]
   return Cmp ? <Cmp size={15} /> : null
+}
+
+/**
+ * Where "Project Management" takes `user`: its landing tab when the role may view it, else
+ * the first tab they may open (owner, 2026-12-09: a role without the landing
+ * tab's View hit a "You don't have access" banner). Same rule as crmHomeHref.
+ */
+export function projectsHomeHref(user: AuthUser | null | undefined): string | undefined {
+  const hasPm = !!user?.apps?.includes('projects')
+  return filterTabsByAccess('projects', TABS, user).filter((t) => hasPm || !t.pmOnly)[0]?.href
 }
 
 export default function ProjectsNav() {

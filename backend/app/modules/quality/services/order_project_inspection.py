@@ -31,6 +31,7 @@ from app.modules.quality.models.inspection_call import QualityInspectionCall
 from app.modules.sales.models.order import SalesOrder
 from app.modules.projects.models.element import PmProjectElement
 from app.modules.projects.models.project import PmProject
+from app.modules.projects.main_guard import assert_workable_project
 
 logger = logging.getLogger("quality")
 
@@ -65,7 +66,9 @@ def resolve_link(db: Session, project_id: int | None, element_id: int | None, *,
     try:
         if element_id:
             return op_core.resolve_element(db, element_id, project_id=project_id, allow_cancelled=allow_cancelled)
-        return op_core.resolve_project(db, project_id, allow_closed=allow_cancelled), None
+        project = op_core.resolve_project(db, project_id, allow_closed=allow_cancelled)
+        assert_workable_project(db, project.id, "an inspection")  # a main project only groups sub projects
+        return project, None
     except HTTPException as e:
         raise LinkError(str(e.detail), e.status_code)
 

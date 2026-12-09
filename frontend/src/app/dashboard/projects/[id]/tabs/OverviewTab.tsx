@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from 'react'
 import { projectsApi } from '@/lib/api'
-import { PmProject } from '@/types'
+import { PmProjectX as PmProject } from '@/components/projects/main/types'
+import RecordLink from '@/components/projects/RecordLink'
 import { formatDate } from '@/lib/format'
 import { useCan } from '@/lib/permissions'
 import { useVisibility } from '@/lib/visibility'
@@ -125,6 +126,11 @@ export default function OverviewTab({ project, onProjectUpdate }: { project: PmP
 
         <VisSection vis={vis} k="detail_record">
         <DetailGroup title="Record" last>
+          {project.parent_project_id && (
+            <DetailRow label="Main project">
+              <RecordLink base="/dashboard/projects" row={project} idKey="parent_project_id" title="Open the main project">{project.parent_project_code} {project.parent_project_name}</RecordLink>
+            </DetailRow>
+          )}
           {project.customer_po_ref && <DetailRow label="Customer PO">{project.customer_po_ref}</DetailRow>}
           {project.sales_order_ref && <DetailRow label="Sales order">{project.sales_order_ref}</DetailRow>}
           <DetailRow label="Finance budget">{project.internal_order_code ? `${project.internal_order_code} — ${project.internal_order_name || ''}` : (canEdit ? 'Not linked — use Edit to link a budget Finance created.' : null)}</DetailRow>

@@ -6,6 +6,22 @@ const config: TourConfig = {
   id: 'projects-new-form',
   pageTitle: 'New Project',
   steps: [
+    // Step 1 of the page (2026-12-09): normal project or main project.
+    {
+      target: 'pm-new-kind',
+      title: 'Normal project or main project',
+      purpose: 'A normal project is where the work happens (WBS, tasks, purchase, store). A main project only groups several sub projects of one big contract and adds up their progress, dates and budget; it carries no work itself.',
+    },
+    {
+      target: 'pm-new-parent',
+      title: 'Part of main project',
+      purpose: 'Optional. Pick the main project this new project belongs to; its customer is filled in for you. Leave it empty for a stand-alone project.',
+    },
+    {
+      target: 'pm-new-continue',
+      title: 'Continue',
+      purpose: 'Opens the project form (or the main project form).',
+    },
     {
       target: 'erp-pf-page',
       title: 'New project form',

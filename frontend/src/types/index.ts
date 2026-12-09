@@ -4561,6 +4561,8 @@ export interface P2PReceivablePurchaseOrder {
   has_po_document?: boolean
   /** Extra above pending a GRN may receive (reason required): % of each line's ordered quantity (Procurement settings). */
   grn_extra_tolerance_pct?: number
+  // Procurement setting: any extra quantity may be received, reason optional.
+  grn_extra_no_limit?: boolean
   status: string
   po_date?: string | null
   expected_delivery?: string | null
@@ -6877,7 +6879,12 @@ export interface HrAttendanceRegister {
   total: number
 }
 
-export interface HrAttendanceSummaryRow extends HrAttendanceEmployee, HrAttendanceCounts {}
+export interface HrAttendanceSummaryRow extends HrAttendanceEmployee, HrAttendanceCounts {
+  /** Overtime of the month in minutes: computed from check-in/out, approved, and waiting for approval. */
+  ot_minutes: number
+  ot_approved_minutes: number
+  ot_pending_minutes: number
+}
 
 export interface HrAttendanceLookups {
   branches: { id: number; name: string }[]

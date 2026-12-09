@@ -8,6 +8,7 @@ import '../../ui/files.dart';
 import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/widgets.dart';
+import 'main_project_screen.dart' show mainProjectOptions;
 import 'pm_common.dart';
 
 /// The machine form (frontend/src/components/erp/ProjectForm.tsx) on a phone:
@@ -64,13 +65,16 @@ bool _gstOk(String v) =>
     v.isEmpty || RegExp(r'^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$').hasMatch(v.trim().toUpperCase());
 
 /// New project (project + machine). Returns the created project, or null.
-Future<Json?> openNewProjectForm(BuildContext context) => _openMachineForm(context, initial: null, projectMode: true);
+/// [parent] = the main project it is created under (Add sub project): the
+/// "Part of main project" field is preset and the customer is taken from it.
+Future<Json?> openNewProjectForm(BuildContext context, {Json? parent}) =>
+    _openMachineForm(context, initial: null, projectMode: true, parent: parent);
 
 /// Edit a machine record. True when saved.
 Future<bool> openEditMachineForm(BuildContext context, Json machine) async =>
     (await _openMachineForm(context, initial: machine, projectMode: false)) != null;
 
-Future<Json?> _openMachineForm(BuildContext context, {required Json? initial, required bool projectMode}) async {
+Future<Json?> _openMachineForm(BuildContext context, {required Json? initial, required bool projectMode, Json? parent}) async {
   final vis = PmVis('projects:all_projects');
   final edit = initial != null;
   final f = <String, String>{for (final k in _textKeys) k: s(initial?[k]) ?? ''};
@@ -101,6 +105,10 @@ Future<Json?> _openMachineForm(BuildContext context, {required Json? initial, re
   var warrantyStatus = s(initial?['warranty_start_date']) != null ? 'active' : 'none';
   var projectName = '';
   var isPrivate = false;
+  // Main project this new project is part of (optional; sub projects only).
+  int? parentId = i(parent?['id']);
+  String? parentLabel = parent == null ? null : '${parent['project_code']} — ${parent['name']}';
+  if (projectMode && parent != null && s(parent['client_name']) != null) f['client_company'] = s(parent['client_name'])!;
   final files = <MultipartFile>[];
   final names = <String>[];
   Json? created;
@@ -152,6 +160,20 @@ Future<Json?> _openMachineForm(BuildContext context, {required Json? initial, re
             hint: 'e.g. CAM Injection Car for IRCON MAHSR-T2',
             onChanged: (v) => projectName = v,
           ),
+        if (projectMode) ...[
+          AppSelect<int>(
+            label: 'Part of main project',
+            value: parentId,
+            valueLabel: parentLabel,
+            hint: 'None — a normal project',
+            loadOptions: (q) => mainProjectOptions(q).catchError((Object _) => <Option<int>>[]),
+            onChanged: (o) => setS(() {
+              parentId = o?.value;
+              parentLabel = o?.label;
+            }),
+          ),
+          const Hint('Optional. Pick it when this project is one part of a bigger customer program.'),
+        ],
         text('serial_number', 'Serial Number', req: true, hint: projectMode ? 'e.g. PEW-53' : 'e.g. PNR-RR-2026-88'),
         if (projectMode) const Hint('PEW-<number>; a repeat: PEW-40-A or PEW-40-1. It is also the project number.'),
         text('model_name', 'Model Name', hint: 'e.g. Catenary Track Car Pro'),
@@ -352,7 +374,8 @@ Future<Json?> _openMachineForm(BuildContext context, {required Json? initial, re
       }
       final extra = isPrivate ? <String, dynamic>{'is_private': 'true'} : <String, dynamic>{};
       if (projectMode) {
-        final res = obj(await Api.post('/projects/with-machine', data: {'name': projectName.trim(), 'machine': payload}));
+        final res = obj(await Api.post('/projects/with-machine',
+            data: {'name': projectName.trim(), 'parent_project_id': ?parentId, 'machine': payload}));
         final out = res ?? <String, dynamic>{};
         created = out;
         final mid = i(out['machine_id']);

@@ -30,6 +30,7 @@ from app.modules.crm.schemas.library import (
 from app.modules.crm.services import library as lib
 from app.modules.main.models.user import User
 from app.modules.products.models.product import FinishedProduct
+from app.modules.projects.main_guard import only_workable
 from app.modules.projects.models.project import PmProject
 from app.utils.notifications import notify_user
 from app.utils.sharepoint import (
@@ -646,7 +647,7 @@ async def picker_products(q: str | None = None, limit: int = Query(30, ge=1, le=
 @router.get("/pickers/projects", response_model=list[LibraryPickerItem])
 async def picker_projects(q: str | None = None, limit: int = Query(30, ge=1, le=50),
                           db: Session = Depends(get_db), user: User = Depends(_VIEW)):
-    query = _words(db.query(PmProject).filter(PmProject.status != "cancelled"), q, PmProject.project_code, PmProject.name)
+    query = _words(only_workable(db.query(PmProject)).filter(PmProject.status != "cancelled"), q, PmProject.project_code, PmProject.name)
     return [{"id": r.id, "code": r.project_code, "name": r.name} for r in query.order_by(PmProject.project_code).limit(limit).all()]
 
 

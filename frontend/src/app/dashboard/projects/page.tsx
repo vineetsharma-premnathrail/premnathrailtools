@@ -3,13 +3,13 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useRequireApp } from '@/hooks/useAuth'
+import { useRequireLandingTab } from '@/hooks/useRequireLandingTab'
 import { projectsApi } from '@/lib/api'
 import { PmDashboard } from '@/types'
 import { TEXT } from '@/lib/theme'
 import { formatDate } from '@/lib/format'
 import { extractErrorMessages } from '@/lib/validation'
-import ProjectsNav from '@/components/projects/ProjectsNav'
+import ProjectsNav, { projectsHomeHref } from '@/components/projects/ProjectsNav'
 import { recordPath } from '@/lib/recordRef'
 import { ErrorBanner, PROJECT_HEX, PROJECT_LABELS, Pill, sectionStyle, tdStyle, thStyle, todayIso } from '@/components/projects/work/pmUi'
 import { RowCount } from '@/components/shared/ui'
@@ -17,7 +17,7 @@ import { RowCount } from '@/components/shared/ui'
 // Management view: every live project and which handovers are due or late.
 // WBS elements are no longer used, so nothing here is WBS-based.
 export default function ProjectsDashboardPage() {
-  const { isAuthorized, isLoading } = useRequireApp('projects')
+  const { isAuthorized, isLoading } = useRequireLandingTab('projects', 'dashboard', projectsHomeHref)
   const router = useRouter()
   const [data, setData] = useState<PmDashboard | null>(null)
   const [error, setError] = useState<string | string[]>('')

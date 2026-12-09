@@ -2,18 +2,26 @@
 
 import { useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { PmProject, PmProjectAction } from '@/types'
+import { PmProjectAction } from '@/types'
 import { projectsApi } from '@/lib/api'
 import { TEXT } from '@/lib/theme'
 import { formatDate } from '@/lib/format'
-import { secondaryBtnStyle } from '@/components/shared/ui'
+import { recordHref } from '@/lib/recordRef'
+import { Pill, secondaryBtnStyle } from '@/components/shared/ui'
+import RecordLink from '@/components/projects/RecordLink'
+import { isMainProject, PmProjectX } from '@/components/projects/main/types'
+import { mainApi } from '@/components/projects/main/mainApi'
+import { useMainSubs } from '@/components/projects/main/useMainSubs'
+import MainOverview from '@/components/projects/main/MainOverview'
+import MainTimeline from '@/components/projects/main/MainTimeline'
+import AttachProjectDialog from '@/components/projects/main/AttachProjectDialog'
 import { useCan } from '@/lib/permissions'
 import { useVisibility } from '@/lib/visibility'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
 import PromptDialog from '@/components/erp/PromptDialog'
 import { extractErrorMessages } from '@/lib/validation'
 import {
-  ErrorBanner, Notice, StagePills, actionBtn, sectionStyle,
+  ErrorBanner, Notice, PROJECT_HEX, PROJECT_LABELS, StagePills, actionBtn, sectionStyle,
 } from '@/components/projects/work/pmUi'
 import OverviewTab from './tabs/OverviewTab'
 import DocumentsTab from './tabs/DocumentsTab'
@@ -28,28 +36,52 @@ import { PurchasesHistory, StoreIssuesHistory, TaskHistory, projectHistoryApi } 
 // Units = department 360 view: per vehicle / lot on old sales-order projects, one "Whole project" row otherwise.
 // Store Issues / Purchases / Tasks = what was issued, bought and done for the project (features of History:
 // projects:project_history.store_issues / purchases / task_history).
-const TABS = ['Overview', 'Milestones', 'Units', 'Store Issues', 'Purchases', 'Tasks', 'Documents', 'History'] as const
+// A main project (groups sub projects, carries no work) has only Overview, Timeline, Documents and Activity.
+const TABS = ['Overview', 'Milestones', 'Units', 'Store Issues', 'Purchases', 'Tasks', 'Documents', 'History', 'Timeline', 'Activity'] as const
+const MAIN_TABS: readonly typeof TABS[number][] = ['Overview', 'Timeline', 'Documents', 'Activity']
 const TAB_KEYS: Record<typeof TABS[number], string> = {
   Overview: 'overview', Milestones: 'overview', Units: 'overview', 'Store Issues': 'project_history', Purchases: 'project_history', Tasks: 'project_history',
-  Documents: 'documents', History: 'project_history',
+  Documents: 'documents', History: 'project_history', Timeline: 'overview', Activity: 'project_history',
 }
 const HISTORY_FEATURES: Partial<Record<typeof TABS[number], string>> = { 'Store Issues': 'store_issues', Purchases: 'purchases', Tasks: 'task_history' }
 
 // Lifecycle buttons per status — management / the project manager only.
 // Projects close from the closure panel on Overview. Resume / Release stay
 // only for older projects left On hold or in Planning with WBS elements.
-type ActionDef = { action: PmProjectAction; label: string; kind: 'primary' | 'secondary' | 'danger'; prompt?: string; confirm: string }
+type ActionDef = { action: PmProjectAction; label: string; kind: 'primary' | 'secondary' | 'danger'; prompt?: string; confirm: string; disabledReason?: string }
 const ACTIONS: Record<string, ActionDef[]> = {
   on_hold: [
     { action: 'resume', label: 'Resume', kind: 'primary', confirm: 'Resume the project? Departments can work on their tasks again.' },
   ],
 }
+// Lifecycle buttons of a main project. Hold / Close / Cancel need text: the server checks the sub projects (Close and Cancel
+// are refused while one is still open, and the answer names them). Hold puts every active sub project on hold with it.
+const MAIN_ACTIONS: Record<string, ActionDef[]> = {
+  planning: [
+    { action: 'activate', label: 'Activate', kind: 'primary', confirm: 'Activate the main project? It also activates by itself when the first sub project is released.' },
+    { action: 'cancel', label: 'Cancel project', kind: 'danger', prompt: 'Why is this main project cancelled? Only possible when no sub project is still open.', confirm: '' },
+  ],
+  active: [
+    { action: 'hold', label: 'Hold', kind: 'secondary', prompt: 'Why is the whole programme put on hold? Every active sub project goes on hold with it, and everyone sees this reason.', confirm: '' },
+    { action: 'close', label: 'Close', kind: 'primary', prompt: 'Write a short closure note (final billing, anything still owed to the customer). By closing you confirm the documents of the main project are filed. Only possible when every sub project is closed or cancelled.', confirm: '' },
+    { action: 'cancel', label: 'Cancel project', kind: 'danger', prompt: 'Why is this main project cancelled? Only possible when no sub project is still open.', confirm: '' },
+  ],
+  on_hold: [
+    { action: 'resume', label: 'Resume', kind: 'primary', confirm: 'Resume the main project? Sub projects that were put on hold with it become active again; a sub project you held yourself stays on hold.' },
+    { action: 'cancel', label: 'Cancel project', kind: 'danger', prompt: 'Why is this main project cancelled? Only possible when no sub project is still open.', confirm: '' },
+  ],
+  technically_complete: [
+    { action: 'close', label: 'Close', kind: 'primary', prompt: 'Write a short closure note (final billing, anything still owed to the customer). By closing you confirm the documents of the main project are filed.', confirm: '' },
+  ],
+}
 
-export default function ProjectWorkspace({ project, onProjectUpdate, onDeleted }: {
-  project: PmProject
+export default function ProjectWorkspace({ project: loaded, onProjectUpdate, onDeleted }: {
+  project: PmProjectX
   onProjectUpdate: () => void
   onDeleted: () => void
 }) {
+  const project = loaded
+  const isMain = isMainProject(project)
   const router = useRouter()
   const params = useSearchParams()
   const asked = params.get('tab')
@@ -58,13 +90,20 @@ export default function ProjectWorkspace({ project, onProjectUpdate, onDeleted }
   // Role editor "Preview & choose" (lib/visibility.ts): a sample project, Overview tab only, no Back / actions.
   const vis = useVisibility('projects:all_projects')
   // Milestones is a feature of Overview (core/features/projects.py: projects:overview.milestones).
-  const visibleTabs = vis.preview ? (['Overview'] as typeof TABS[number][]) : TABS.filter((t) => HISTORY_FEATURES[t] ? canFeature('projects', TAB_KEYS[t], HISTORY_FEATURES[t]!, 'view') : t === 'Units' ? canFeature('projects', 'overview', 'units', 'view') : (t === 'Milestones' ? canFeature('projects', 'overview', 'milestones', 'view') : can('projects', TAB_KEYS[t], 'view')))
+  const canSeeTab = (t: typeof TABS[number]) => HISTORY_FEATURES[t] ? canFeature('projects', TAB_KEYS[t], HISTORY_FEATURES[t]!, 'view') : t === 'Units' ? canFeature('projects', 'overview', 'units', 'view') : (t === 'Milestones' ? canFeature('projects', 'overview', 'milestones', 'view') : can('projects', TAB_KEYS[t], 'view'))
+  const visibleTabs = vis.preview ? (['Overview'] as typeof TABS[number][])
+    : isMain ? MAIN_TABS.filter(canSeeTab)
+    : TABS.filter((t) => t !== 'Timeline' && t !== 'Activity' && canSeeTab(t))
   const [chosen, setTab] = useState<typeof TABS[number]>(TABS.includes(initial) ? initial : 'Overview')
   const tab = visibleTabs.includes(chosen) ? chosen : visibleTabs[0]
   const [pending, setPending] = useState<ActionDef | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | string[]>('')
+  const [attaching, setAttaching] = useState(false)
+  const [detaching, setDetaching] = useState(false)
+  // Sub projects + roll-up of a main; reloaded whenever the main itself reloads.
+  const mainSubs = useMainSubs(project.id, isMain ? `${project.status}-${project.sub_count ?? 0}-${project.progress_percent}` : 'none', isMain)
 
   const run = async (def: ActionDef, text?: string) => {
     setPending(null)
@@ -73,7 +112,9 @@ export default function ProjectWorkspace({ project, onProjectUpdate, onDeleted }
     try {
       await projectsApi.transition(project.id, {
         action: def.action,
-        reason: text || undefined,
+        reason: def.action === 'close' && isMain ? undefined : text || undefined,
+        // Closing a main: the note is the closure note; the dialog text says the documents are filed.
+        ...(def.action === 'close' && isMain ? { closure_note: text || undefined, documents_archived: true } : {}),
       })
       onProjectUpdate()
     } catch (err) {
@@ -99,9 +140,33 @@ export default function ProjectWorkspace({ project, onProjectUpdate, onDeleted }
   const legacyRelease: ActionDef[] = project.status === 'planning' && project.milestones_total > 0
     ? [{ action: 'activate', label: 'Release project', kind: 'primary', confirm: 'Release the project? Every department milestone is sent to its department head, who can then create and assign tasks.' }]
     : []
-  const actions = project.can_manage && can('projects', 'overview', 'edit') ? [...legacyRelease, ...(ACTIONS[project.status] || [])] : []
+  // A sub project that is on hold only because its main is on hold cannot be resumed on its own (the server refuses too).
+  const heldByMain = !isMain && !!project.held_by_parent
+  const baseActions = isMain ? (MAIN_ACTIONS[project.status] || []) : [...legacyRelease, ...(ACTIONS[project.status] || [])]
+  const guarded = baseActions.map((a) => (heldByMain && a.action === 'resume'
+    ? { ...a, disabledReason: `On hold because main project ${project.parent_project_code || ''} is on hold. Resume the main project first.` } : a))
+  const mayManage = project.can_manage && can('projects', 'overview', 'edit')
+  const actions = mayManage ? guarded : []
   const mayDelete = project.can_manage && canDelete('projects', 'all_projects', project.created_by_id ?? null)
-  const showDelete = mayDelete && project.status === 'planning' && project.milestones_total === 0
+  const showDelete = mayDelete && (isMain ? (project.sub_count ?? 0) === 0 && project.status === 'planning' : project.status === 'planning' && project.milestones_total === 0)
+  // Sub projects are added or attached only while the main is Open or Active (the server refuses on hold / closed).
+  const mainOpen = isMain && (project.status === 'planning' || project.status === 'active')
+  const showAddSub = mainOpen && mayManage && can('projects', 'all_projects', 'create')
+  const showAttach = mainOpen && mayManage
+  const showDetach = !isMain && !!project.parent_project_id && mayManage
+  const detach = async (reason: string) => {
+    setDetaching(false)
+    setBusy(true)
+    setError('')
+    try {
+      await mainApi.detach(project.id, reason)
+      onProjectUpdate()
+    } catch (err) {
+      setError(extractErrorMessages(err, `Could not detach ${project.project_code} from its main project. You need to manage this project and its main project.`))
+    } finally {
+      setBusy(false)
+    }
+  }
 
   return (
     <div>
@@ -111,9 +176,23 @@ export default function ProjectWorkspace({ project, onProjectUpdate, onDeleted }
             <p style={{ fontSize: 11.5, fontWeight: 600, letterSpacing: '.05em', textTransform: 'uppercase', color: TEXT.muted, margin: '0 0 4px' }}>Project Management</p>
             <div data-tour="pm-proj-badges" style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
               <h1 style={{ fontSize: 22, fontWeight: 700, color: TEXT.heading, margin: 0 }}>{project.project_code}</h1>
-              {/* The lifecycle stage is the badge; On hold / Cancelled show as an extra pill. */}
-              <StagePills stage={project.lifecycle_stage} label={project.lifecycle_stage_label} status={project.status} />
+              {/* The lifecycle stage is the badge; On hold / Cancelled show as an extra pill.
+                  A main has no stage of its own: its badge is the status plus "2 of 5 delivered". */}
+              {isMain ? (
+                <span style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <Pill label="Main project" hex="#6366f1" />
+                  <Pill label={PROJECT_LABELS[project.status] || project.status} hex={PROJECT_HEX[project.status] || '#64748b'} />
+                  {project.lifecycle_stage_label && <Pill label={project.lifecycle_stage_label} hex="#475569" title="Sub projects delivered" />}
+                </span>
+              ) : <StagePills stage={project.lifecycle_stage} label={project.lifecycle_stage_label} status={project.status} />}
             </div>
+            {!isMain && project.parent_project_id && (
+              <p data-tour="pm-proj-main-link" style={{ fontSize: 13, margin: '6px 0 0' }}>
+                <RecordLink base="/dashboard/projects" row={project} idKey="parent_project_id" title="Open the main project">
+                  Main: {project.parent_project_code} {project.parent_project_name} ›
+                </RecordLink>
+              </p>
+            )}
             {/* Overview shows the name, client, dates and PM in its summary; the other
                 tabs keep one line of context here. */}
             {tab !== 'Overview' && (
@@ -124,17 +203,36 @@ export default function ProjectWorkspace({ project, onProjectUpdate, onDeleted }
           </div>
           {!vis.preview && <button data-tour="pm-proj-back" type="button" onClick={() => router.push('/dashboard/projects/all')} style={secondaryBtnStyle}>← Back</button>}
         </div>
-        {(actions.length > 0 || showDelete) && !vis.preview && (
+        {(actions.length > 0 || showDelete || showAddSub || showAttach || showDetach) && !vis.preview && (
           <div style={{ display: 'flex', gap: 8, marginTop: 14, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+            {showAddSub && (
+              <button data-tour="pm-main-add-sub" type="button" disabled={busy} onClick={() => router.push(recordHref('/dashboard/projects/new', project, 'id', undefined, 'parent'))} style={actionBtn('primary', busy)}>+ Add sub project</button>
+            )}
+            {showAttach && (
+              <button data-tour="pm-main-attach" type="button" disabled={busy} onClick={() => setAttaching(true)} style={actionBtn('secondary', busy)}>Attach existing project</button>
+            )}
+            {showDetach && (
+              <button data-tour="pm-proj-detach" type="button" disabled={busy} onClick={() => setDetaching(true)} style={actionBtn('secondary', busy)}>Detach from main</button>
+            )}
             {actions.map((a) => (
-              <button key={a.action} data-tour={`pm-proj-action-${a.action}`} type="button" disabled={busy} onClick={() => setPending(a)} style={actionBtn(a.kind, busy)}>{a.label}</button>
+              <button key={a.action} data-tour={`pm-proj-action-${a.action}`} type="button" disabled={busy || !!a.disabledReason} title={a.disabledReason} onClick={() => setPending(a)} style={actionBtn(a.kind, busy || !!a.disabledReason)}>{a.label}</button>
             ))}
             {showDelete && (
               <button data-tour="pm-proj-delete" type="button" onClick={() => setConfirmDelete(true)} style={actionBtn('danger')}>Delete</button>
             )}
           </div>
         )}
-        {project.status === 'technically_complete' && (
+        {heldByMain && project.status === 'on_hold' && (
+          <div style={{ marginTop: 12 }}>
+            <Notice tone="warn">On hold because main project {project.parent_project_code} is on hold. Resume the main project first; this project then continues by itself.</Notice>
+          </div>
+        )}
+        {isMain && project.status === 'technically_complete' && (
+          <div style={{ marginTop: 12 }}>
+            <Notice tone="info">Every sub project is finished. {project.can_manage ? 'Close the main project when the programme is fully handed over.' : 'The program manager closes the main project.'} Adding or re-opening a sub project makes it Active again.</Notice>
+          </div>
+        )}
+        {!isMain && project.status === 'technically_complete' && (
           <div style={{ marginTop: 12 }}>
             <Notice tone="info">
               Every milestone is achieved. {project.can_manage ? 'Finish the closure checklist and the Final Project Report' : 'The project manager is closing the project'} — see Project closure on the{' '}
@@ -156,7 +254,11 @@ export default function ProjectWorkspace({ project, onProjectUpdate, onDeleted }
         ))}
       </div>
 
-      {tab === 'Overview' && <OverviewTab project={project} onProjectUpdate={onProjectUpdate} />}
+      {tab === 'Overview' && (isMain
+        ? <MainOverview project={project} subs={mainSubs.data} subsError={mainSubs.error} subsLoading={mainSubs.loading} onProjectUpdate={onProjectUpdate} />
+        : <OverviewTab project={project} onProjectUpdate={onProjectUpdate} />)}
+      {tab === 'Timeline' && isMain && <MainTimeline subs={mainSubs.data} loading={mainSubs.loading} error={mainSubs.error} />}
+      {tab === 'Activity' && isMain && <ProjectHistoryTab projectId={project.id} />}
       {tab === 'Milestones' && <TasksTab project={project} />}
       {tab === 'Units' && <UnitsTab project={project} />}
       {tab === 'Store Issues' && <StoreIssuesHistory reloadKey={project.id} load={() => projectHistoryApi.storeIssues('project', project.id)} />}
@@ -164,7 +266,7 @@ export default function ProjectWorkspace({ project, onProjectUpdate, onDeleted }
       {tab === 'Tasks' && <TaskHistory reloadKey={project.id} load={() => projectHistoryApi.tasks('project', project.id)} />}
       {tab === 'Documents' && <DocumentsTab project={project} />}
       {tab === 'History' && <ProjectHistoryTab projectId={project.id} />}
-      {!tab && <Notice tone="warn">You can see this project&apos;s header, but none of its tabs (Overview, Milestones, Units, Store Issues, Purchases, Tasks, Documents, History). Ask an admin to add &apos;View&apos; on them to one of your roles in Organization › Role &amp; Permissions.</Notice>}
+      {!tab && <Notice tone="warn">You can see this project&apos;s header, but none of its tabs ({isMain ? 'Overview, Timeline, Documents, Activity' : 'Overview, Milestones, Units, Store Issues, Purchases, Tasks, Documents, History'}). Ask an admin to add &apos;View&apos; on them to one of your roles in Organization › Role &amp; Permissions.</Notice>}
 
       <ConfirmDialog
         open={!!pending && !pending.prompt}
@@ -187,12 +289,23 @@ export default function ProjectWorkspace({ project, onProjectUpdate, onDeleted }
       />
       <ConfirmDialog
         open={confirmDelete}
-        title="Delete this project?"
-        message={`Delete ${project.project_code}? It has no milestones yet, so nothing else is lost.`}
+        title={isMain ? 'Delete this main project?' : 'Delete this project?'}
+        message={isMain ? `Delete ${project.project_code}? It has no sub projects, so nothing else is lost.` : `Delete ${project.project_code}? It has no milestones yet, so nothing else is lost.`}
         confirmLabel="Delete"
         onConfirm={remove}
         onCancel={() => setConfirmDelete(false)}
       />
+      <PromptDialog
+        open={detaching}
+        title={`Detach ${project.project_code} from its main project?`}
+        message={`${project.project_code} becomes a normal project again and no longer counts in ${project.parent_project_code || 'the main project'}. It keeps its own status; if it was on hold with the main, it stays on hold until you resume it. Say why — the reason is saved in the history of both projects.`}
+        placeholder="Why is it detached?"
+        confirmLabel="Detach"
+        requireValue
+        onConfirm={detach}
+        onCancel={() => setDetaching(false)}
+      />
+      {attaching && <AttachProjectDialog main={project} onClose={() => setAttaching(false)} onDone={() => { setAttaching(false); onProjectUpdate(); mainSubs.reload() }} />}
     </div>
   )
 }

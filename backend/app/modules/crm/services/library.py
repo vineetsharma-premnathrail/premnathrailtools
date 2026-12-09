@@ -17,6 +17,7 @@ from app.modules.crm.models.library import (
 from app.modules.crm.models.organization import Organization
 from app.modules.main.models.user import User
 from app.modules.products.models.product import FinishedProduct
+from app.modules.projects.main_guard import assert_workable_project
 from app.modules.projects.models.project import PmProject
 
 MODULE = "crm"
@@ -240,6 +241,9 @@ def validate_links(db: Session, links, user: User | None = None,
         ok = _link_exists(db, link.link_type, link.link_id)
         if ok and link.link_type == "organization" and user is not None and key not in (keep or set()):
             ok = in_scope(db, user, db.get(Organization, link.link_id))
+        if ok and link.link_type == "project" and key not in (keep or set()):
+            # A main project only groups sub projects and carries no work (owner, 2026-12-09).
+            assert_workable_project(db, link.link_id, "a library document")
         if not ok:
             raise HTTPException(status_code=422, detail=(
                 f"{_LINK_LABEL[link.link_type]} #{link.link_id} was not found, or it is outside your access — it may have "

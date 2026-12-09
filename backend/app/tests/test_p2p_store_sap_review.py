@@ -30,6 +30,9 @@ def _approved_po(client, db, tag, qty=10):
 
 def test_grn_cannot_over_receive_by_repeating_a_po_line(client, db):
     buyer, po, loc = _approved_po(client, db, "SAP1", qty=10)
+    # The % rule applies only with the "no limit" switch off (default ON since 2026-12-09).
+    from app.modules.main.models.module_setting import ModuleSetting
+    db.add(ModuleSetting(module_key="p2p", key="grn_extra_no_limit", value=False)); db.commit()
     line = po["items"][0]["id"]
     r = client.post(GRN, json={"purchase_order_id": po["id"], "store_location_id": loc.id, "items": [
         {"po_item_id": line, "received_quantity": 8}, {"po_item_id": line, "received_quantity": 8}]}, headers=auth_header(buyer))

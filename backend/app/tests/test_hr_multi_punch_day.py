@@ -58,6 +58,8 @@ def test_short_day_not_absent_while_running_then_judged_after(db, monkeypatch):
     db.commit()
     row = _day(db, emp, d)
     assert row.status == "present" and "in progress" in (row.remarks or "")
+    # 2026-12-09 owner: the last punch is the check-out only after the day ends.
+    assert row.check_in.astimezone(IST).strftime("%H:%M") == "14:52" and row.check_out is None
 
     # Next day: the hourly job judges the finished day.
     _Clock.now_value = datetime(2026, 10, 7, 5, 20, tzinfo=IST)  # the day ends at 05:00 (day-start hour)

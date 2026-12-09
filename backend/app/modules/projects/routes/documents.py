@@ -88,7 +88,7 @@ def _project_or_404(db: Session, project_id: int, user: User | None = None) -> P
     if not project:
         raise HTTPException(status_code=404, detail=f"Project #{project_id} not found")
     if user is not None:
-        ensure_in_scope(db, user, project)
+        ensure_in_scope(db, user, project)  # a main project's documents follow the main's own scope
     return project
 
 

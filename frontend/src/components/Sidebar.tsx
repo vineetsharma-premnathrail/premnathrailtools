@@ -96,6 +96,8 @@ export default function Sidebar({ user, onNavigate }: { user: User | null; onNav
     { href: '/dashboard/quality', label: 'Quality', icon: 'quality', visible: !!user?.apps?.includes('quality') },
     { href: '/dashboard/projects', label: 'Project Management', icon: 'projects', visible: !!user?.apps?.includes('projects') },
     { href: '/dashboard/finance', label: 'Finance & Accounts', icon: 'finance', visible: !!user?.apps?.includes('accounts') },
+    // Live since 2026-12-09 (owner). My HR is self-service; HR-only tabs are gated inside HrNav.
+    { href: '/dashboard/hr', label: 'HR & Admin', icon: 'hr', visible: !!user?.apps?.includes('hr') },
     // Organization isn't an "app": shown to anyone who can view at least one of
     // its tabs (organization:<tab>:view), admins always.
     {
@@ -113,9 +115,6 @@ export default function Sidebar({ user, onNavigate }: { user: User | null; onNav
     },
     { href: '/dashboard/electrical', label: 'Electrical', icon: 'electrical', upcoming: true, visible: !!user?.apps?.includes('electrical') },
     { href: '/dashboard/hydraulic', label: 'Hydraulic & Pneumatic', icon: 'hydraulic', upcoming: true, visible: !!user?.apps?.includes('hydraulic') },
-    // Visible to every logged-in user: My HR (leave, attendance, travel,
-    // claims, assets) is self-service; HR-only tabs are gated inside HrNav.
-    { href: '/dashboard/hr', label: 'HR & Admin', icon: 'hr', upcoming: true, visible: !!user?.apps?.includes('hr') },
     { href: '/dashboard/design', label: 'Design', icon: 'design', upcoming: true, visible: !!user?.apps?.includes('design') },
   ].filter((link) => link.visible)
 

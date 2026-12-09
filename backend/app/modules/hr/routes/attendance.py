@@ -687,12 +687,32 @@ def _summary(db: Session, year: int, month: int, branch_id: int | None, departme
     cache = CalendarCache(db)
     branches = _branch_map(db)
     emps = _employees(db, cache, branch_id, department_id, search, viewer=viewer)
-    rows = rows_for(db, [c.pid for c in emps], start, end)
-    cache.prefetch_pending_leave([c.pid for c in emps])
+    from app.modules.hr.models.overtime import HrOvertime
+    from app.modules.hr.services.time_evaluation import TimeRules, attach_overtime, evaluate_range, evaluation_rows, totals
+
+    pids = [c.pid for c in emps]
+    rows = rows_for(db, pids, start, end)
+    cache.prefetch_pending_leave(pids)
+    # Overtime of the month (owner, 2026-12-09): computed from check-in/out by the
+    # time-evaluation rules, plus what is approved / waiting in OT requests.
+    trules = TimeRules.load(db)
+    ev_rows = evaluation_rows(db, pids, start, end)  # from the Monday of the first week (weekly OT limit)
+    ot_reqs: dict[int, dict[date, HrOvertime]] = {}
+    if pids:
+        for r in (db.query(HrOvertime)
+                  .filter(HrOvertime.profile_id.in_(pids), HrOvertime.work_date >= start, HrOvertime.work_date <= end,
+                          HrOvertime.status.in_(("pending", "approved")))
+                  .order_by(HrOvertime.id.asc()).all()):
+            ot_reqs.setdefault(r.profile_id, {})[r.work_date] = r
     items = []
     for ctx in emps:
         days = month_days(cache, ctx, start, end, rows)
-        items.append({**_employee_brief(ctx, branches), **summarize(days)})
+        evs = evaluate_range(cache, ctx, start, end, ev_rows, trules)
+        attach_overtime(evs, ot_reqs.get(ctx.pid, {}))
+        t = totals(evs)
+        ot = {"ot_minutes": t["ot_minutes"], "ot_approved_minutes": t["ot_approved_minutes"],
+              "ot_pending_minutes": t["ot_pending_minutes"]}
+        items.append({**_employee_brief(ctx, branches), **summarize(days), **ot})
     return {"year": year, "month": month, "from_date": start, "to_date": end, "items": items}
 
 
@@ -725,9 +745,13 @@ async def export_summary(
     buf = io.StringIO()
     w = csv.writer(buf)
     cols = ["present", "absent", "half_day", "on_leave", "on_duty", "work_from_home", "holiday", "weekly_off", "unmarked", "late_days", "present_equivalent"]
-    w.writerow(["Employee", "Email", "Employee code", "Department", "Plant", *[STATUS_LABELS.get(c, c.replace("_", " ").title()) for c in cols]])
+    def hrs(m: int) -> str:
+        return f"{m // 60}:{m % 60:02d}"
+    w.writerow(["Employee", "Email", "Employee code", "Department", "Plant", *[STATUS_LABELS.get(c, c.replace("_", " ").title()) for c in cols],
+                "OT computed (h:mm)", "OT approved (h:mm)", "OT pending (h:mm)"])
     for it in data["items"]:
-        w.writerow(safe_row([it["user_name"], it["user_email"] or "", it["employee_code"] or "", it["department_name"] or "", it["branch_name"] or "", *[it[c] for c in cols]]))
+        w.writerow(safe_row([it["user_name"], it["user_email"] or "", it["employee_code"] or "", it["department_name"] or "", it["branch_name"] or "", *[it[c] for c in cols],
+                             hrs(it["ot_minutes"]), hrs(it["ot_approved_minutes"]), hrs(it["ot_pending_minutes"])]))
     fname = f"attendance_summary_{data['year']}_{data['month']:02d}.csv"
     return Response(content=buf.getvalue(), media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
 

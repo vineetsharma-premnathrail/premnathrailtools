@@ -254,6 +254,9 @@ def resolve_issue_project(db: Session, issue_type: str | None, payload) -> dict:
             f"{derived_project.project_code}, or correct the {source.split(' ')[0]} / work order no."))
     header_el = picked_el or derived_el
     project = (header_el.project if header_el is not None else None) or picked_project or derived_project
+    if project is not None:
+        from app.modules.projects.main_guard import assert_workable_project
+        assert_workable_project(db, project.id, "a material issue")  # a main project only groups sub projects
     has_units = project is not None and project_has_units(db, project.id)
 
     # Lines: a dispatch line ships a delivery row → that row's element.

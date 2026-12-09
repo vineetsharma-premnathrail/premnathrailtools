@@ -29,6 +29,7 @@ from app.modules.main.models.user import User
 from app.modules.main.routes.auth import get_current_user
 from app.modules.erp.models.project import Project as ErpMachine
 from app.modules.projects import workflow as pm_wf
+from app.modules.projects.main_guard import only_workable
 from app.modules.projects.models.project import PmProject
 from app.modules.rnd.models.project import RndProject
 from app.modules.rnd.models.requirement import RndRequirement, RndRequirementRevision
@@ -154,7 +155,7 @@ async def pm_project_options(q: str | None = None, db: Session = Depends(get_db)
     (PEW-2 before PEW-10). The customer PO number is never shown."""
     term = (q or "").strip()
     like = f"%{like_escape(term)}%" if term else None
-    query = db.query(PmProject).filter(PmProject.status.notin_(("closed", "cancelled")))
+    query = only_workable(db.query(PmProject)).filter(PmProject.status.notin_(("closed", "cancelled")))  # a main project carries no work
     if like:
         query = query.filter(PmProject.project_code.ilike(like, escape="\\") | PmProject.name.ilike(like, escape="\\") | PmProject.client_name.ilike(like, escape="\\"))
     # Narrow in SQL before any cap: admins / R&D heads see every running project; others
@@ -184,7 +185,7 @@ async def pm_project_options_empty_reason(db: Session = Depends(get_db), user: U
     "no_projects" = All Projects has no running project and no past machine at all (nobody
     could pick one); "no_rights" = there are some, but none this user may give R&D tasks on.
     Only counts are used; no project is revealed."""
-    running = db.query(PmProject.id).filter(PmProject.status.notin_(("closed", "cancelled"))).first() is not None
+    running = only_workable(db.query(PmProject.id)).filter(PmProject.status.notin_(("closed", "cancelled"))).first() is not None
     machines = db.query(ErpMachine.id).filter(ErpMachine.is_deleted == False, ErpMachine.pm_project_id.is_(None)).first() is not None  # noqa: E712
     return {"reason": "no_projects" if not (running or machines) else "no_rights"}
 

@@ -243,7 +243,7 @@ async def create_job(
     # not offer is refused with the reason (the form's default Standard is checked too).
     visibility.ensure_option_allowed(user, VISIBILITY_KEY, "priority", parse_priority(data.get("priority")))  # blank = Standard
     _ensure_assignee_rule(db, user, LEAD_RULE, data.get("lead_engineer_id"))
-    clean_op_link(db, data)
+    clean_op_link(db, data, what="an electrical job")
     if data.get("order_project_id"):
         _prefill_from_order_project(db, data)
     if data.get("erp_project_id"):
@@ -329,7 +329,7 @@ async def update_job(
         "planned_start_date": job.planned_start_date, "target_handover_date": job.target_handover_date, **updates,
     }
     _validate(db, merged)
-    clean_op_link(db, updates, current_project_id=job.order_project_id, current_element_id=job.order_project_element_id)
+    clean_op_link(db, updates, current_project_id=job.order_project_id, current_element_id=job.order_project_element_id, what="an electrical job")
     new_lead = updates.get("lead_engineer_id")
     lead_changed = "lead_engineer_id" in updates and new_lead and new_lead != job.lead_engineer_id
     if lead_changed:

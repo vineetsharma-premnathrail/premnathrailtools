@@ -82,12 +82,12 @@ def w(db):
     hr2 = _u(db, "hr.two@premnathrail.com", EDITOR)
     ptn1 = _u(db, "partner.one@premnathrail.com", ["hr:org_chart:view"], is_partner=True)
     ptn2 = _u(db, "partner.two@premnathrail.com", ["hr:org_chart:view"], is_partner=True)
-    emp_only = _u(db, "plain.employee@premnathrail.com", ["hr:me:view"])
-    ceo = _u(db, "ceo.boss@premnathrail.com", ["hr:me:view"])
-    m1 = _u(db, "manager.one@premnathrail.com", ["hr:me:view"], reporting_manager_id=ceo.id)
-    m2 = _u(db, "manager.two@premnathrail.com", ["hr:me:view"], reporting_manager_id=ceo.id)
-    e1 = _u(db, "emp.one@premnathrail.com", ["hr:me:view"], reporting_manager_id=m1.id, profile_photo_url="https://x/photo.png")
-    e2 = _u(db, "emp.two@premnathrail.com", ["hr:me:view"], reporting_manager_id=m1.id)
+    emp_only = _u(db, "plain.employee@premnathrail.com", ["hr:me:view", "hr:org_chart:view"])
+    ceo = _u(db, "ceo.boss@premnathrail.com", ["hr:me:view", "hr:org_chart:view"])
+    m1 = _u(db, "manager.one@premnathrail.com", ["hr:me:view", "hr:org_chart:view"], reporting_manager_id=ceo.id)
+    m2 = _u(db, "manager.two@premnathrail.com", ["hr:me:view", "hr:org_chart:view"], reporting_manager_id=ceo.id)
+    e1 = _u(db, "emp.one@premnathrail.com", ["hr:me:view", "hr:org_chart:view"], reporting_manager_id=m1.id, profile_photo_url="https://x/photo.png")
+    e2 = _u(db, "emp.two@premnathrail.com", ["hr:me:view", "hr:org_chart:view"], reporting_manager_id=m1.id)
     p = {}
     for key, user, code in (("ceo", ceo, "E001"), ("m1", m1, "E002"), ("m2", m2, "E003"), ("e1", e1, "E004"), ("e2", e2, "E005")):
         p[key] = _prof(db, user, plant, dept, desig, code)
@@ -101,9 +101,9 @@ def w(db):
     contract = HrEmployeeProfile(full_name="Contract Cutter", worker_type="contract", employment_status="active", branch_id=plant.id,
                                  department_id=dept.id, reporting_profile_id=p["m1"].id, reporting_manager_id=m1.id)
     db.add_all([worker, contract])
-    gone = _u(db, "gone.person@premnathrail.com", ["hr:me:view"], reporting_manager_id=m1.id)
+    gone = _u(db, "gone.person@premnathrail.com", ["hr:me:view", "hr:org_chart:view"], reporting_manager_id=m1.id)
     make_profile(db, gone, employment_status="exited", department_id=dept.id)
-    off = _u(db, "off.person@premnathrail.com", ["hr:me:view"], is_active=False, reporting_manager_id=m1.id)
+    off = _u(db, "off.person@premnathrail.com", ["hr:me:view", "hr:org_chart:view"], is_active=False, reporting_manager_id=m1.id)
     db.commit()
     db.refresh(worker)
     db.refresh(contract)
@@ -169,7 +169,7 @@ def test_graph_counts_tree_and_hides_contract_labour(client, db, w):
 
 
 def test_loner_adds_no_level_and_manager_who_left_leaves_a_root(client, db, w):
-    make_profile(db, _u(db, "alone.person@premnathrail.com", ["hr:me:view"]), department_id=w["dept"].id)
+    make_profile(db, _u(db, "alone.person@premnathrail.com", ["hr:me:view", "hr:org_chart:view"]), department_id=w["dept"].id)
     w["e2"].reporting_manager_id = w["gone"].id  # manager has exited
     db.commit()
     g = _graph(client, w["emp_only"])
@@ -222,6 +222,9 @@ def test_graph_access_refusals(client, db, w):
     leave_only = _u(db, "leave.only@premnathrail.com", ["hr:leave:view"])
     r = client.get(f"{OC}/graph", headers=hdr(leave_only))
     assert r.status_code == 403 and "Org Chart" in r.json()["detail"] and "Ask an admin" in r.json()["detail"]
+    # 2026-12-09 owner, tick decides: My HR alone no longer opens the Org Chart.
+    me_only = _u(db, "me.only@premnathrail.com", ["hr:me:view", "hr:me:create"])
+    assert client.get(f"{OC}/graph", headers=hdr(me_only)).status_code == 403
 
 
 def test_reading_the_chart_never_writes(client, db, w):
@@ -272,7 +275,7 @@ def test_the_old_flat_org_chart_endpoint_is_unchanged(client, db, w):
 
 
 def test_manager_without_hr_record_is_looked_through_and_flagged(client, db, w):
-    boss = _u(db, "nohr.boss@premnathrail.com", ["hr:me:view"], reporting_manager_id=w["ceo"].id)  # active, no HR record
+    boss = _u(db, "nohr.boss@premnathrail.com", ["hr:me:view", "hr:org_chart:view"], reporting_manager_id=w["ceo"].id)  # active, no HR record
     w["e2"].reporting_manager_id = boss.id
     db.commit()
     g = _graph(client, w["emp_only"])

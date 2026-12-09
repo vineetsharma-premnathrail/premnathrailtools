@@ -29,6 +29,11 @@ _SPECS = [
                      "tomorrow. When the date passes, the purchaser is told how many quotes came in."),
     # Extra quantity on a GRN (owner, 2026-12-09): a line may be received above the PO's pending quantity, with the store's
     # reason on that line, up to this % of the PO line's ordered quantity. 0 = never more than pending.
+    # Owner, 2026-12-09 ("koi rule nahi abhi, sab allow"): ON = any extra quantity may be received, reason optional;
+    # OFF = the % limit below applies again, with the reason required.
+    SettingSpec("grn_extra_no_limit", "goods_receipt", "Receive any extra quantity on a goods receipt (no limit)", "bool", True,
+                help="On: the store may receive more than the PO has pending, any amount; a reason for the extra is optional. "
+                     "Off: the extra is limited to the percentage below and the reason is required."),
     SettingSpec("grn_extra_tolerance_pct", "goods_receipt", "Extra quantity allowed on a goods receipt (%)", "decimal", 10,
                 min=0, max=100,
                 help="When the vendor sends more than the PO still has pending, the store may receive the extra on the GRN "

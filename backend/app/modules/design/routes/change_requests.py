@@ -336,7 +336,7 @@ async def create_change_request(payload: DesignChangeRequestCreate, background_t
     # offer is refused with the reason (the form's defaults are checked too).
     visibility.ensure_option_allowed(user, VISIBILITY_KEY, "source", payload.source)
     visibility.ensure_option_allowed(user, VISIBILITY_KEY, "urgency", payload.urgency)
-    validate_links(db, pm_project_id=payload.pm_project_id, erp_project_id=payload.erp_project_id)
+    validate_links(db, pm_project_id=payload.pm_project_id, erp_project_id=payload.erp_project_id, what="an ECR")
     if not payload.items:
         raise HTTPException(status_code=400, detail="List at least one released drawing or BOM this change affects.")
     ecr = DesignChangeRequest(
@@ -381,7 +381,7 @@ async def update_change_request(ecr_id: int, payload: DesignChangeRequestUpdate,
         if changes.get(key) and changes[key] != getattr(ecr, key):
             # Only a CHANGED value is checked: an ECR already holding one this role may not pick keeps it.
             visibility.ensure_option_allowed(user, VISIBILITY_KEY, key, changes[key])
-    validate_links(db, **{k: v for k, v in changes.items() if k in ("pm_project_id", "erp_project_id")})
+    validate_links(db, what="an ECR", **{k: v for k, v in changes.items() if k in ("pm_project_id", "erp_project_id")})
     for key in ("title", "reason", "proposed_change", "source", "urgency"):
         if key in changes and not changes[key]:
             raise HTTPException(status_code=400, detail=f"{key.replace('_', ' ').capitalize()} can't be empty.")

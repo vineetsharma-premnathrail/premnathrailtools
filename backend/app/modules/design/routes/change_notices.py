@@ -357,7 +357,7 @@ async def create_change_notice(
     # Design app could open drawings for revision without the change board.
     require_team(db, user, "raise an ECN directly — raise an ECR (change request) instead so the change board can review it")
     _validate_fields(payload.model_dump())
-    validate_links(db, pm_project_id=payload.pm_project_id, erp_project_id=payload.erp_project_id)
+    validate_links(db, pm_project_id=payload.pm_project_id, erp_project_id=payload.erp_project_id, what="an ECN")
     if payload.approver_id:
         if payload.approver_id == user.id:
             raise HTTPException(status_code=400, detail="You can't approve an ECN you're raising — pick someone else as approver.")
@@ -409,7 +409,7 @@ async def update_change_notice(
     for key in ("reason", "priority"):
         if key in changes and changes[key] is None:
             raise HTTPException(status_code=400, detail=f"{key.title()} can't be empty.")
-    validate_links(db, **{k: v for k, v in changes.items() if k in ("pm_project_id", "erp_project_id")})
+    validate_links(db, what="an ECN", **{k: v for k, v in changes.items() if k in ("pm_project_id", "erp_project_id")})
     if changes.get("approver_id"):
         if changes["approver_id"] == ecn.created_by_id:
             raise HTTPException(status_code=400, detail=f"The person who raised {ecn.ecn_number} can't also approve it — pick someone else.")

@@ -113,6 +113,15 @@ final erpModules = <ErpModule>[
     color: Color(0xFFD97706),
     visibleFor: _app('accounts'),
   ),
+  ErpModule(
+    key: 'hr',
+    menuLabel: 'HR & Admin',
+    title: 'HR & Administration',
+    description: 'My HR self-service, approvals, employees, lifecycle, leave, attendance, assets, visitors, travel.',
+    icon: Icons.badge_outlined,
+    color: Color(0xFFDB2777),
+    visibleFor: _app('hr'),
+  ),
   // Not an app: admins and anyone who can view one of its tabs.
   ErpModule(
     key: 'organization',
@@ -164,16 +173,6 @@ final erpModules = <ErpModule>[
     icon: Icons.water_drop_outlined,
     color: Color(0xFF0369A1),
     visibleFor: _app('hydraulic'),
-    upcoming: true,
-  ),
-  ErpModule(
-    key: 'hr',
-    menuLabel: 'HR & Admin',
-    title: 'HR & Administration',
-    description: 'My HR self-service, approvals, employees, lifecycle, leave, attendance, assets, visitors, travel.',
-    icon: Icons.badge_outlined,
-    color: Color(0xFFDB2777),
-    visibleFor: _app('hr'),
     upcoming: true,
   ),
   ErpModule(

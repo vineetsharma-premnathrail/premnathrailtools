@@ -20,7 +20,7 @@ from app.modules.projects.schemas.task import (
     PmMessageResponse, PmMilestoneWorkspaceResponse, PmProjectTaskResponse, PmSubtaskResponse, PmTaskDetailResponse,
     PmTaskUpdateResponse, PmTimeLogResponse,
 )
-from app.modules.projects import workflow as wf
+from app.modules.projects import main_projects, workflow as wf
 
 
 class _Names:
@@ -34,6 +34,29 @@ class _Names:
         self._projects: dict[int, PmProject | None] = {}
         self._milestones: dict[int, PmProjectMilestone | None] = {}
         self._machines: dict[int, tuple[int, str] | None] = {}
+        self._rollups: dict[int, dict] = {}
+        self._subs: dict[int, list[PmProject]] = {}
+
+    def rollup(self, project: PmProject) -> dict:
+        """wf.project_rollup, once per project per request (a main's numbers reuse its subs' rollups)."""
+        if project.id not in self._rollups:
+            self._rollups[project.id] = wf.project_rollup(self.db, project)
+        return self._rollups[project.id]
+
+    def preload_subs(self, main_ids) -> None:
+        """One query for the sub projects of many main projects (lists)."""
+        ids = [i for i in set(main_ids) if i not in self._subs]
+        if not ids:
+            return
+        found: dict[int, list[PmProject]] = {i: [] for i in ids}
+        for sub in self.db.query(PmProject).filter(PmProject.parent_project_id.in_(ids)).order_by(PmProject.project_code).all():
+            found[sub.parent_project_id].append(sub)
+        self._subs.update(found)
+
+    def subs(self, main_id: int) -> list[PmProject]:
+        if main_id not in self._subs:
+            self.preload_subs([main_id])
+        return self._subs[main_id]
 
     def user(self, uid: int | None) -> str | None:
         if not uid:
@@ -98,8 +121,22 @@ def project_response(db: Session, project: PmProject, user: User | None = None, 
     resp.released_by_name = cache.user(project.released_by_id)
     resp.closed_by_name = cache.user(project.closed_by_id)
     resp.documents_archived_by_name = cache.user(project.documents_archived_by_id)
-    for key, value in wf.project_rollup(db, project).items():
+    for key, value in cache.rollup(project).items():
         setattr(resp, key, value)
+    if project.parent_project_id:
+        parent = cache.project(project.parent_project_id)
+        if parent is not None:
+            resp.parent_project_code, resp.parent_project_name = parent.project_code, parent.name
+    if project.project_kind == "main":
+        # A main carries no work: its progress, dates, health and stage summary come from its subs.
+        subs = cache.subs(project.id)
+        resp.sub_count = len(subs)
+        named = None
+        if user is not None and not main_projects.sees_main_directly(db, user, project):
+            mine = {s.id for s in main_projects.visible_subs(db, user, project.id)}
+            named = [s for s in subs if s.id in mine]  # departments of the subs the viewer can open only
+        for key, value in main_projects.main_values(project, subs, cache.rollup, named).items():
+            setattr(resp, key, value)
     machine = cache.machine(project.id)
     if machine:
         resp.machine_id, resp.machine_serial = machine
@@ -110,7 +147,8 @@ def project_response(db: Session, project: PmProject, user: User | None = None, 
             resp.internal_order_code, resp.internal_order_name = io.code, io.name
     from app.modules.projects import lifecycle
     resp.lifecycle_stage = project.lifecycle_stage or "planned"
-    resp.lifecycle_stage_label = lifecycle.stage_label(resp.lifecycle_stage)
+    if project.project_kind != "main":
+        resp.lifecycle_stage_label = lifecycle.stage_label(resp.lifecycle_stage)
     if project.sales_order_id:
         # Historic sales-order project (Sales Orders were retired 2026-10-30): the order number is display only.
         from app.modules.sales.models.order import SalesOrder

@@ -11,6 +11,7 @@ from app.core.permission_registry import can_perform, is_admin_user
 from app.core.permissions import ensure_tab_action, require_app_access
 from app.db.session import get_db
 from app.modules.main.models.user import User
+from app.modules.projects.main_guard import assert_workable_project
 from app.core.data_scope import ensure_can_change
 from app.modules.rnd.scope import apply_scope, ensure_in_scope
 from app.modules.rnd.models.project import RndProject
@@ -225,6 +226,8 @@ async def upload_documents(
         # (R&D heads, its project manager, management, anyone with a task on it); 404 otherwise.
         from app.modules.rnd.routes.project_tasks import _machine_parent, _pm_parent
         parent = _pm_parent(db, pm_project_id, user) if pm_project_id else _machine_parent(db, machine_id, user)
+        if pm_project_id:
+            assert_workable_project(db, pm_project_id, "an R&D document")  # a main project carries no work (owner, 2026-12-09)
         number, fk = parent.project_number, parent.fk()
     if not settings.SHAREPOINT_SITE_ID:
         raise HTTPException(status_code=503, detail=_STORAGE_NOT_CONFIGURED)

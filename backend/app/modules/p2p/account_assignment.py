@@ -94,6 +94,9 @@ def resolve(db: Session, data: dict, *, required: bool = False) -> dict:
     obj, label = _target(db, kind, int(rid))
     if obj is None:
         raise ValueError(f"The {P2P_ACCOUNT_ASSIGNMENTS[kind].lower()} picked no longer exists — pick it again.")
+    if kind == "order_project":
+        from app.modules.projects.main_guard import assert_workable_project
+        assert_workable_project(db, obj.id, "a purchase request")
     if kind == "rnd_project":
         from app.modules.rnd.internal_order_link import closed_reason
         why = closed_reason(obj)
@@ -173,7 +176,8 @@ def options(db: Session, kind: str, search: str | None = None, limit: int = 50) 
         return [{"id": o.id, "label": o.wo_number} for o in q.order_by(ProductionWorkOrder.id.desc()).limit(limit).all()]
     if kind == "order_project":
         from app.modules.projects.models.project import PmProject
-        q = db.query(PmProject).filter(PmProject.status.notin_(_CLOSED[kind]))
+        from app.modules.projects.main_guard import only_workable
+        q = only_workable(db.query(PmProject)).filter(PmProject.status.notin_(_CLOSED[kind]))  # a main project carries no work
         if search:
             q = q.filter(PmProject.project_code.ilike(like, escape="\\") | PmProject.name.ilike(like, escape="\\") | PmProject.client_name.ilike(like, escape="\\"))
         return [{"id": o.id, "label": f"{o.project_code} — {o.name}"[:255]} for o in q.order_by(PmProject.id.desc()).limit(limit).all()]

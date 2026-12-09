@@ -288,11 +288,13 @@ export default function NewStoreGrnPage() {
     }
 
     // Vendor sent more than pending: allowed up to the % over the ordered quantity, with a reason on the line.
+    // When the setting "no limit" is on, any extra is allowed and the reason is optional.
     const pct = selectedPo?.grn_extra_tolerance_pct ?? 0
+    const noLimit = !!selectedPo?.grn_extra_no_limit
     const overs = items.map((x) => ({ x, line: selectedPo?.items.find((l) => l.id === x.po_item_id) }))
       .filter((o) => o.line && o.x.received_quantity > o.line.pending_quantity + 1e-9)
       .map((o) => ({ ...o, ...extraOf(o.line!, o.x.received_quantity, pct) }))
-    const tooMuch = overs.find((o) => !o.ok)
+    const tooMuch = noLimit ? undefined : overs.find((o) => !o.ok)
     if (tooMuch) {
       const l = tooMuch.line!
       setError(pct <= 0
@@ -300,7 +302,7 @@ export default function NewStoreGrnPage() {
         : `'${l.item_name}': ${fmtQty(tooMuch.x.received_quantity)} is more than this PO allows — at most ${pct}% over the ordered ${fmtQty(l.quantity)} ${l.unit || ''} may be received (up to ${fmtQty(tooMuch.cap)} now). Return the rest to the vendor, or ask Purchase to raise the PO quantity first.`)
       return
     }
-    const noReason = overs.find((o) => !(overReason[o.line!.id] || '').trim())
+    const noReason = noLimit ? undefined : overs.find((o) => !(overReason[o.line!.id] || '').trim())
     if (noReason) {
       const l = noReason.line!
       setError(`'${l.item_name}': you are receiving ${fmtQty(noReason.x.received_quantity)}, more than the ${fmtQty(l.pending_quantity)} pending on the PO — write the reason for the extra quantity on that line.`)
@@ -401,6 +403,8 @@ export default function NewStoreGrnPage() {
           {selectedPo?.p2p_number && (
             <div data-tour="store-grn-form-pr" style={{ order: 10, flex: '1 1 100%', padding: '10px 12px', borderRadius: 10, background: SHEET.SOFT, border: `1px solid ${SHEET.LINE}`, display: 'flex', flexWrap: 'wrap', gap: '6px 22px', fontSize: 12.5, color: TEXT.body }}>
               {([
+                // The Tally PO number leads, as on every PO screen (owner, 2026-12-09); the portal number in brackets.
+                ['Tally PO', selectedPo.tally_po_number ? `${selectedPo.tally_po_number} (${selectedPo.po_number})` : `Not uploaded yet (${selectedPo.po_number})`],
                 ['Purchase Requisition', selectedPo.p2p_number],
                 ['Requested by', [selectedPo.pr_requested_by, selectedPo.pr_department].filter(Boolean).join(' · ')],
                 // Always shown, so "no project" is visible rather than looking like missing data. The project the PR is
@@ -628,11 +632,12 @@ export default function NewStoreGrnPage() {
                       )}
                       {now > it.pending_quantity + 1e-9 && (() => {
                         const pct = selectedPo.grn_extra_tolerance_pct ?? 0
+                        const noLimit = !!selectedPo.grn_extra_no_limit
                         const x = extraOf(it, now, pct)
-                        return x.ok ? (
+                        return noLimit || x.ok ? (
                           <div data-tour="store-grn-line-extra" style={{ marginTop: 4, maxWidth: 240 }}>
-                            <div style={{ fontSize: 11, color: '#b45309', marginBottom: 3 }}>{fmtQty(x.extra)} more than pending — give the reason</div>
-                            <label style={{ fontSize: 11.5, fontWeight: 600, color: TEXT.heading }}>Reason for extra quantity <Req /></label>
+                            <div style={{ fontSize: 11, color: '#b45309', marginBottom: 3 }}>{fmtQty(x.extra)} more than pending{noLimit ? '' : ' — give the reason'}</div>
+                            <label style={{ fontSize: 11.5, fontWeight: 600, color: TEXT.heading }}>Reason for extra quantity {noLimit ? <span style={{ fontWeight: 400, color: TEXT.muted }}>(optional)</span> : <Req />}</label>
                             <input aria-label={`Reason for extra quantity, ${it.item_name}`} maxLength={500} value={overReason[it.id] || ''}
                               onChange={(e) => setOverReason((m) => ({ ...m, [it.id]: e.target.value }))}
                               placeholder="e.g. vendor sent a spare, kept for the build" style={{ ...inputStyle, width: 220, marginTop: 2 }} />

@@ -11,10 +11,10 @@ import { extractErrorMessages } from '@/lib/validation'
 import HrNav from '@/components/hr/HrNav'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
 import { MonthPicker } from '@/components/hr/attendance/AttendanceCalendar'
-import { primaryBtnStyle, secondaryBtnStyle, smallSecondaryBtnStyle, chipBtnStyle, RowCount, pillStyle } from '@/components/shared/ui'
+import { primaryBtnStyle, secondaryBtnStyle, smallSecondaryBtnStyle, RowCount } from '@/components/shared/ui'
 import TimeDaysTable from '@/components/hr/time/TimeDaysTable'
 import { personLabel } from '@/components/hr/masters/masterUi'
-import { OvertimeRequest as OvertimeRequestBase, TimeEmployeeMonth as TimeEmployeeMonthBase, TimeMonthItem as TimeMonthItemBase, TimeRulesInfo, downloadBlob, hhmm } from '@/components/hr/safety/types'
+import { TimeEmployeeMonth as TimeEmployeeMonthBase, TimeMonthItem as TimeMonthItemBase, TimeRulesInfo, downloadBlob, hhmm } from '@/components/hr/safety/types'
 import NoLoginTag from '@/components/hr/attendance/NoLoginTag'
 import EnterOvertimeSheet from '@/components/hr/attendance/EnterOvertimeSheet'
 import { HrAttendanceEmployee } from '@/types'
@@ -22,10 +22,7 @@ import { HrAttendanceEmployee } from '@/types'
 // The person is the HR record (profile_id); people with no portal login have user_id null.
 type TimeMonthItem = Omit<TimeMonthItemBase, 'user_id' | 'user_email'> & { profile_id: number; user_id: number | null; has_login?: boolean; login_active?: boolean; user_email: string | null }
 type TimeEmployeeMonth = Omit<TimeEmployeeMonthBase, 'employee'> & { employee: TimeEmployeeMonthBase['employee'] & { profile_id?: number; has_login?: boolean; login_active?: boolean } }
-type OvertimeRequest = Omit<OvertimeRequestBase, 'user_id'> & { profile_id?: number; user_id: number | null; has_login?: boolean; employee_name?: string | null; entered_by_name?: string | null }
 
-const OT_STATUS_LABELS: Record<string, string> = { pending: 'Pending', approved: 'Approved', rejected: 'Rejected', cancelled: 'Cancelled' }
-const OT_STATUS_HEX: Record<string, string> = { pending: '#F59E0B', approved: '#16A34A', rejected: '#DC2626', cancelled: '#78716C' }
 
 const inputStyle: React.CSSProperties = {
   padding: '9px 12px', borderRadius: 10, border: `1px solid ${BORDER.normal}`, background: 'rgba(255,255,255,.7)',
@@ -47,14 +44,11 @@ export default function TimeEvaluationPage() {
   const seePage = canFeature('hr', 'attendance', 'time_evaluation', 'view')
   const now = new Date()
   const [ym, setYm] = useState({ y: now.getFullYear(), m: now.getMonth() + 1 })
-  const [tab, setTab] = useState<'month' | 'overtime'>('month')
   const [branchId, setBranchId] = useState('')
   const [search, setSearch] = useState('')
   const [branches, setBranches] = useState<{ id: number; name: string }[]>([])
   const [items, setItems] = useState<TimeMonthItem[]>([])
   const [rules, setRules] = useState<TimeRulesInfo | null>(null)
-  const [ots, setOts] = useState<OvertimeRequest[]>([])
-  const [otStatus, setOtStatus] = useState('pending')
   const [detail, setDetail] = useState<TimeEmployeeMonth | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string[]>([])
@@ -82,14 +76,9 @@ export default function TimeEvaluationPage() {
   const load = useCallback(() => {
     setLoading(true)
     setError([])
-    if (tab === 'month') {
-      hrTimeApi.month(params()).then((d) => { setItems(d.items || []); setRules(d.rules) })
-        .catch((err) => setError(extractErrorMessages(err, 'Could not load the time evaluation.'))).finally(() => setLoading(false))
-    } else {
-      hrTimeApi.listOvertime({ year: ym.y, month: ym.m, ...(otStatus ? { status: otStatus } : {}) }).then(setOts)
-        .catch((err) => setError(extractErrorMessages(err, 'Could not load overtime requests.'))).finally(() => setLoading(false))
-    }
-  }, [tab, params, ym, otStatus])
+    hrTimeApi.month(params()).then((d) => { setItems(d.items || []); setRules(d.rules) })
+      .catch((err) => setError(extractErrorMessages(err, 'Could not load the time evaluation.'))).finally(() => setLoading(false))
+  }, [params])
 
   useEffect(() => {
     if (!isAuthorized || !seePage) return
@@ -119,9 +108,6 @@ export default function TimeEvaluationPage() {
     } catch (err) { setError(extractErrorMessages(err, 'Overtime requests could not be raised.')) }
   }
 
-  const cancelOt = async (o: OvertimeRequest) => {
-    try { await hrTimeApi.cancelOvertime(o.id); setNotice(`${o.request_no} cancelled.`); load() } catch (err) { setError(extractErrorMessages(err, `${o.request_no} could not be cancelled.`)) }
-  }
 
   if (isLoading || !isAuthorized) return null
   if (!seePage) return (
@@ -150,38 +136,21 @@ export default function TimeEvaluationPage() {
       </div>
 
       <div style={{ display: 'flex', gap: 8, marginBottom: 14, flexWrap: 'wrap', alignItems: 'center' }}>
-        {(['month', 'overtime'] as const).map((t) => (
-          <button key={t} type="button" onClick={() => { setTab(t); setDetail(null); setNotice('') }} style={chipBtnStyle(tab === t)}>
-            {t === 'month' ? 'Monthly evaluation' : 'Overtime requests'}
-          </button>
-        ))}
         <MonthPicker year={ym.y} month={ym.m} onChange={(y, m) => { setYm({ y, m }); setDetail(null) }} />
-        {tab === 'month' && (
-          <>
-            <Select style={{ ...inputStyle, flex: '0 1 200px' }} value={branchId} onChange={(e) => setBranchId(e.target.value)}>
-              <option value="">All plants</option>
-              {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-            </Select>
-            <input style={{ ...inputStyle, flex: '1 1 200px', maxWidth: 280 }} placeholder="Search employee…" value={search} onChange={(e) => setSearch(e.target.value)} />
-            {can('hr', 'attendance', 'export') && <button type="button" style={secondaryBtnStyle} onClick={exportCsv}>Export for ADP (CSV)</button>}
+        <Select style={{ ...inputStyle, flex: '0 1 200px' }} value={branchId} onChange={(e) => setBranchId(e.target.value)}>
+          <option value="">All plants</option>
+          {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+        </Select>
+        <input style={{ ...inputStyle, flex: '1 1 200px', maxWidth: 280 }} placeholder="Search employee…" value={search} onChange={(e) => setSearch(e.target.value)} />
+        {can('hr', 'attendance', 'export') && <button type="button" style={secondaryBtnStyle} onClick={exportCsv}>Export for ADP (CSV)</button>}
             {can('hr', 'attendance', 'edit') && <button type="button" style={primaryBtnStyle} onClick={() => setConfirmGen(true)}>Raise OT for approval</button>}
-          </>
-        )}
-        {tab === 'overtime' && (
-          <>
-            <Select style={{ ...inputStyle, flex: '0 1 170px' }} value={otStatus} onChange={(e) => setOtStatus(e.target.value)}>
-              <option value="">All statuses</option>
-              {Object.entries(OT_STATUS_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-            </Select>
-            {can('hr', 'attendance', 'edit') && <button type="button" data-tour="hr-enter-overtime-btn" style={primaryBtnStyle} onClick={() => { setEnterInitial(undefined); setEnterOt(true); setNotice('') }}>Enter overtime for employee</button>}
-          </>
-        )}
+            {can('hr', 'attendance', 'edit') && <button type="button" data-tour="hr-enter-overtime-btn" style={secondaryBtnStyle} onClick={() => { setEnterInitial(undefined); setEnterOt(true); setNotice('') }}>Enter overtime for employee</button>}
       </div>
 
       {error.length > 0 && <div style={{ padding: '10px 14px', marginBottom: 16, borderRadius: 10, background: 'rgba(220,38,38,0.08)', border: '1px solid rgba(220,38,38,0.2)', color: '#b91c1c', fontSize: 13 }}>{error.join(' ')}</div>}
       {notice && <div style={{ padding: '10px 14px', marginBottom: 16, borderRadius: 10, background: 'rgba(22,163,74,0.08)', border: '1px solid rgba(22,163,74,0.25)', color: '#166534', fontSize: 13 }}>{notice}</div>}
 
-      {tab === 'month' && noLoginDays.length > 0 && (
+      {noLoginDays.length > 0 && (
         <div style={{ padding: '10px 14px', marginBottom: 16, borderRadius: 10, background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.3)', fontSize: 13, color: TEXT.body }}>
           <div style={{ fontWeight: 700, color: '#92400E', marginBottom: 6 }}>{noLoginDays.length} day(s) of overtime for people with no portal login — not raised</div>
           {noLoginDays.map((d) => (
@@ -193,7 +162,7 @@ export default function TimeEvaluationPage() {
         </div>
       )}
 
-      {tab === 'month' && detail && (
+      {detail && (
         <div style={{ marginBottom: 20 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
             <h3 style={{ fontSize: 15, fontWeight: 700, color: TEXT.heading, margin: 0 }}>
@@ -205,7 +174,7 @@ export default function TimeEvaluationPage() {
         </div>
       )}
 
-      {tab === 'month' ? (
+      {(
         <div style={wrap}>
           <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 1200 }}>
             <thead><tr>{['Employee', 'Plant', 'Present', 'Absent', 'Worked', 'Planned', 'Short', 'Late', 'Early', 'OT worked', 'OT approved', 'OT pending', 'Not claimed', ''].map((h, i) => <th key={h} style={th}>{h}{i === 0 && <RowCount count={items.length} />}</th>)}</tr></thead>
@@ -233,32 +202,6 @@ export default function TimeEvaluationPage() {
             </tbody>
           </table>
         </div>
-      ) : (
-        <div style={wrap}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 1000 }}>
-            <thead><tr>{['Request', 'Employee', 'Date', 'Claimed', 'Approved', 'Now computed', 'Approver', 'Status', ''].map((h, i) => <th key={h} style={th}>{h}{i === 0 && <RowCount count={ots.length} />}</th>)}</tr></thead>
-            <tbody>
-              {loading ? <tr><td colSpan={9} style={{ ...td, textAlign: 'center', color: TEXT.muted }}>Loading…</td></tr>
-                : ots.length === 0 ? <tr><td colSpan={9} style={{ ...td, textAlign: 'center', color: TEXT.muted }}>No overtime requests for this month.</td></tr>
-                  : ots.map((o) => (
-                    <tr key={o.id}>
-                      <td style={{ ...td, fontWeight: 600, color: TEXT.heading }}>{o.request_no}<div style={{ fontSize: 11, color: TEXT.muted, fontWeight: 400 }}>{o.source === 'evaluation' ? 'Raised by HR' : 'Claimed by employee'}</div></td>
-                      <td style={td}>
-                        {personLabel(o.employee_name || o.user_name, o.employee_code)}<NoLoginTag who={o} />
-                        {o.entered_by_name && <div style={{ fontSize: 11, color: TEXT.muted }}>Entered by {o.entered_by_name} for the employee</div>}
-                      </td>
-                      <td style={td}>{dmy(o.work_date)}</td>
-                      <td style={td}>{hhmm(o.claimed_minutes)}</td>
-                      <td style={td}>{o.approved_minutes != null && o.status === 'approved' ? hhmm(o.approved_minutes) : '—'}</td>
-                      <td style={{ ...td, color: o.current_ot_minutes !== o.claimed_minutes ? '#B45309' : TEXT.body }}>{o.current_ot_minutes != null ? hhmm(o.current_ot_minutes) : '—'}</td>
-                      <td style={td}>{o.decided_by_name || o.approver_name || '—'}</td>
-                      <td style={td}><span style={pillStyle(OT_STATUS_HEX[o.status])}>{OT_STATUS_LABELS[o.status] || o.status}</span>{o.decision_remarks && <div style={{ fontSize: 11, color: TEXT.muted, whiteSpace: 'normal', maxWidth: 200 }}>{o.decision_remarks}</div>}</td>
-                      <td style={td}>{o.can_cancel && <span onClick={() => cancelOt(o)} style={{ fontSize: 12, fontWeight: 600, color: '#DC2626', cursor: 'pointer' }}>Cancel</span>}</td>
-                    </tr>
-                  ))}
-            </tbody>
-          </table>
-        </div>
       )}
 
       {enterOt && (
@@ -267,7 +210,7 @@ export default function TimeEvaluationPage() {
           initial={enterInitial}
           onClose={() => setEnterOt(false)}
           onSaved={(msg, pid) => {
-            setEnterOt(false); setNotice(msg); setTab('overtime'); setOtStatus('')
+            setEnterOt(false); setNotice(msg)
             if (enterInitial) setNoLoginDays((l) => l.filter((x) => !(x.profile_id === pid && x.work_date === enterInitial.workDate)))
             load()
           }}

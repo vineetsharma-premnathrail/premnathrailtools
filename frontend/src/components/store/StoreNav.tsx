@@ -9,6 +9,7 @@ import NotificationBell from '@/components/erp/NotificationBell'
 import TourButton from '@/components/tour/TourButton'
 import { useAuthStore } from '@/store/authStore'
 import { filterTabsByAccess } from '@/lib/tabAccess'
+import type { User as AuthUser } from '@/types'
 import { canFeature } from '@/lib/permissions'
 import NavSettingsGear from '@/components/shared/NavSettingsGear'
 
@@ -93,10 +94,8 @@ function TabIcon({ name }: { name: string }) {
   return Glyph ? <Glyph size={15} /> : null
 }
 
-export default function StoreNav() {
-  const pathname = usePathname()
-  const user = useAuthStore((s) => s.user)
-  const groups = GROUPS
+function storeGroups(user: AuthUser | null | undefined) {
+  return GROUPS
     .map((g) => ({
       ...g,
       // A page that is a feature of its tab (Batches, Serial Nos., Reorder, Physical Count, Before PO, Job Work)
@@ -110,6 +109,21 @@ export default function StoreNav() {
       })(),
     }))
     .filter((g) => g.visible.length > 0)
+}
+
+/**
+ * Where "Store & Inventory" takes `user`: its landing tab when the role may view it, else
+ * the first tab they may open (owner, 2026-12-09: a role without the landing
+ * tab's View hit a "You don't have access" banner). Same rule as crmHomeHref.
+ */
+export function storeHomeHref(user: AuthUser | null | undefined): string | undefined {
+  return storeGroups(user)[0]?.visible[0]?.href
+}
+
+export default function StoreNav() {
+  const pathname = usePathname()
+  const user = useAuthStore((s) => s.user)
+  const groups = storeGroups(user)
 
   const activeGroup = groups.find((g) => groupMatches(g, pathname))
     ?? (pathname.startsWith(ITEMS_HOME) ? groups.find((g) => g.key === 'items') : undefined)

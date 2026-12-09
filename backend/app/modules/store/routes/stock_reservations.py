@@ -99,6 +99,8 @@ async def create_stock_reservation(
         # needs its vehicle / lot (so_projects.resolve_link).
         from app.modules.projects.so_projects import resolve_link
         project, element = resolve_link(db, payload.order_project_id, payload.order_project_element_id, what="stock reservation")
+        from app.modules.projects.main_guard import assert_workable_project
+        assert_workable_project(db, project.id, "a stock reservation")
         project_id, element_id = project.id, element.id if element is not None else None
 
     try:
@@ -160,6 +162,8 @@ async def create_stock_reservations_bulk(
     if payload.order_project_element_id or payload.order_project_id:
         from app.modules.projects.so_projects import resolve_link
         project, element = resolve_link(db, payload.order_project_id, payload.order_project_element_id, what="stock reservation")
+        from app.modules.projects.main_guard import assert_workable_project
+        assert_workable_project(db, project.id, "a stock reservation")
         project_id, element_id = project.id, element.id if element is not None else None
 
     created = []

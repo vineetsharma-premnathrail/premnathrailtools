@@ -28,9 +28,10 @@ from app.modules.erp.notify import broadcast_except, fire_event, role_event
 from app.modules.erp import access as erp_access
 from app.core.data_scope import apply_scope, ensure_in_scope, in_scope, scope_filter, user_scope
 from app.core import visibility
-from app.core.pew_numbers import link_machine_to_project, normalise_serial
+from app.core.pew_numbers import link_machine_to_project, normalise_serial, pm_project_for_serial
 from app.modules.projects import lifecycle
 from app.modules.projects.lifecycle import SERVICEABLE_STAGES
+from app.modules.projects.main_guard import assert_workable_project
 from app.modules.organization.services import approval_engine as engine
 from app.modules.erp.reports.letter import build_letter_pdf, build_letter_docx
 from app.modules.organization.models.company import Company
@@ -500,6 +501,10 @@ def register_machine(db: Session, background_tasks: BackgroundTasks, values: dic
     Project Management project and its machine in one transaction.
     `values` are Project columns (may include pm_project_id)."""
     values["serial_number"] = normalise_serial(values["serial_number"])
+    # A main project only groups sub projects and carries no machine (owner, 2026-12-09).
+    explicit_pm = values.get("pm_project_id")
+    by_number = None if explicit_pm else pm_project_for_serial(db, values["serial_number"])  # linked by number further down
+    assert_workable_project(db, explicit_pm or (by_number.id if by_number else None), f"machine {values['serial_number']}")
     # Role-wise visibility (core/features/projects.py): an operational status the role does not
     # offer on the machine form is refused here too (the schema default, Active, is checked as a value).
     visibility.ensure_option_allowed(user, MACHINE_VISIBILITY_KEY, "status", values.get("status"))

@@ -87,6 +87,10 @@ def link_machine_to_project(db: Session, machine) -> bool:
     pm = pm_project_for_serial(db, machine.serial_number)
     if pm is None:
         return False
+    # A main project only groups sub projects and carries no work (owner, 2026-12-09): a serial that
+    # continues a main's code (MP-2026-01-A) must never link the machine to it - refused with the reason.
+    from app.modules.projects.main_guard import assert_workable_project
+    assert_workable_project(db, pm.id, f"machine {machine.serial_number}")
     machine.pm_project_id = pm.id
     return True
 

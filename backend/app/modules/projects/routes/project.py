@@ -19,7 +19,7 @@ from app.modules.projects.models.milestone import PmProjectMilestone
 from app.modules.projects.models.task import PmProjectTask, PM_TASK_OPEN_STATUSES
 from app.modules.projects.schemas.project import (
     PmProjectCreate, PmProjectUpdate, PmProjectTransitionPayload, PmStagePayload, PmProjectResponse, PmClosureResponse,
-    PmProjectWithMachineCreate, _clean_ref,
+    PmProjectWithMachineCreate, PmMainProjectCreate, PmMainOption, PmAttachPayload, PmDetachPayload, PmSubsResponse, _clean_ref,
 )
 from app.modules.erp.models.project import Project as MachineProject
 from app.modules.projects.schemas.task import PmCommItem, PmProjectTaskResponse
@@ -27,8 +27,10 @@ from app.modules.projects import views, workflow as wf
 from app.modules.projects import access as pm_access
 from app.modules.projects import closure
 from app.modules.projects import lifecycle
+from app.modules.projects import main_projects
+from app.modules.projects.main_guard import assert_workable_project, only_workable
 from app.modules.projects.events import pm_event
-from app.core.data_scope import apply_scope, ensure_in_scope
+from app.core.data_scope import apply_scope
 import re
 
 from app.core.pew_numbers import next_pew_number, normalise_serial, pew_base, pew_number_taken
@@ -50,7 +52,8 @@ def _get_or_404(db: Session, project_id: int, user: User | None = None) -> PmPro
     if not project:
         raise HTTPException(status_code=404, detail=f"Project #{project_id} not found — it may have been deleted. Go back to All Projects.")
     if user is not None:
-        ensure_in_scope(db, user, project)
+        # A main project is also open to anyone who can open one of its sub projects.
+        main_projects.ensure_visible(db, user, project)
     return project
 
 
@@ -58,6 +61,9 @@ def _check_code(db: Session, code: str, exclude_id: int | None = None) -> str:
     code = (code or "").strip().upper()
     if not code:
         raise HTTPException(status_code=422, detail="Project number is required — leave it blank for the next PEW number.")
+    if code.startswith(main_projects.MAIN_PREFIX):
+        raise HTTPException(status_code=422, detail=f"{code} looks like a main project number - MP- numbers are reserved for main projects. "
+                                                    f"Type a PEW number, or leave it blank for the next free one ({next_pew_number(db)}).")
     # One PEW series with the Order Projects (core/pew_numbers.py): clash with either.
     other = pew_number_taken(db, code, exclude_pm_id=exclude_id)
     if other:
@@ -124,10 +130,19 @@ async def list_projects(
     priority: str | None = None,
     health: str | None = None,
     search: str | None = None,
+    kind: str | None = Query(None, description="main = main projects only, project = normal projects (incl. subs) only; blank = both"),
+    parent_id: int | None = Query(None, description="Only the sub projects of this main project"),
     db: Session = Depends(get_db),
     user: User = Depends(require_tab_access("projects", "all_projects")),
 ):
-    query = apply_scope(db.query(PmProject), user, PmProject)
+    if kind not in (None, "", "main", "project"):
+        raise HTTPException(status_code=422, detail=f"kind '{kind}' is not known - use main (main projects) or project (normal projects), or leave it out for both.")
+    # A main project is listed for anyone who can open one of its sub projects.
+    query = main_projects.scoped(db, db.query(PmProject), user)
+    if kind:
+        query = query.filter(PmProject.project_kind == kind)
+    if parent_id is not None:
+        query = query.filter(PmProject.parent_project_id == parent_id)
     if status_filter:
         query = query.filter(PmProject.status == status_filter)
     if stage:
@@ -143,6 +158,7 @@ async def list_projects(
     cache = views.names(db)
     projects = query.order_by(PmProject.created_at.desc()).all()
     cache.preload_machines(p.id for p in projects)
+    cache.preload_subs(p.id for p in projects if p.project_kind == "main")
     rows = [views.project_response(db, p, user, cache) for p in projects]
     if health:
         rows = [r for r in rows if r.health == health]
@@ -155,7 +171,8 @@ async def projects_dashboard(db: Session = Depends(get_db), user: User = Depends
     department, WBS elements waiting for acceptance, and blocked tasks."""
     cache = views.names(db)
     today = date.today()
-    projects = apply_scope(db.query(PmProject).filter(PmProject.status.in_(_LIVE_STATUSES)), user, PmProject).order_by(PmProject.target_handover_date).all()
+    # Main projects carry no work (no WBS / tasks): their subs are counted instead.
+    projects = apply_scope(only_workable(db.query(PmProject)).filter(PmProject.status.in_(_LIVE_STATUSES)), user, PmProject).order_by(PmProject.target_handover_date).all()
     cache.preload_machines(p.id for p in projects)
     summaries = [views.project_response(db, p, user, cache) for p in projects]
     counts = {s: 0 for s in ("planning", "active", "on_hold", "technically_complete", "on_track", "at_risk", "delayed")}
@@ -200,7 +217,7 @@ async def department_board(db: Session = Depends(get_db), user: User = Depends(r
     """Projects × departments grid: each cell lists that department's
     WBS elements on the project with their status."""
     cache = views.names(db)
-    projects = apply_scope(db.query(PmProject).filter(PmProject.status.in_(_LIVE_STATUSES)), user, PmProject).order_by(PmProject.project_code).all()
+    projects = apply_scope(only_workable(db.query(PmProject)).filter(PmProject.status.in_(_LIVE_STATUSES)), user, PmProject).order_by(PmProject.project_code).all()
     pids = [p.id for p in projects]
     milestones = db.query(PmProjectMilestone).filter(
         PmProjectMilestone.project_id.in_(pids), PmProjectMilestone.status != "cancelled"
@@ -242,15 +259,16 @@ async def budget_options(
         project = _get_or_404(db, project_id, user)
         wf.require_manage(project, user, "link a Finance budget")
         wf.require_management(user, "link or change a project's Finance budget")
+        assert_workable_project(db, project.id, "a Finance budget")
         keep = project.internal_order_id
     else:
         wf.require_management(user, "link a Finance budget to a new project")
     return project_budget.budget_options(db, keep_id=keep)
 
 
-def _linkable_budget(db: Session, internal_order_id: int, keep_id: int | None = None):
+def _linkable_budget(db: Session, internal_order_id: int, keep_id: int | None = None, project_id: int | None = None):
     try:
-        return project_budget.check_linkable(db, internal_order_id, keep_id=keep_id)
+        return project_budget.check_linkable(db, internal_order_id, keep_id=keep_id, project_id=project_id)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
 
@@ -307,6 +325,8 @@ def _add_project(db: Session, user: User, payload) -> PmProject:
     pm_id = payload.project_manager_id or user.id
     _check_user(db, pm_id, "project manager")
     source_kind, source_id, source_number = _check_crm_source(db, getattr(payload, "source_kind", None), getattr(payload, "source_id", None))
+    # Optional: the new project is a sub project of a main project (must be open, and the user must manage it).
+    parent = main_projects.check_parent_for_new_sub(db, user, getattr(payload, "parent_project_id", None))
 
     project = PmProject(
         project_code=code, name=payload.name.strip(), client_name=payload.client_name.strip(),
@@ -324,6 +344,8 @@ def _add_project(db: Session, user: User, payload) -> PmProject:
     wf.notify_many(db, [project.project_manager_id], user, "You are project manager",
                    f"{wf.user_label(user)} made you project manager of {project.project_code} {project.name}.",
                    "pm_project_manager", "pm_project", project.id)
+    if parent is not None:
+        main_projects.link_new_sub(db, user, project, parent)
     # No existing machine can carry this number: _check_code refuses a number held by a machine
     # serial (PEW-34 or PEW-34-A1), and a blank number is highest-used + 1. Machines created later
     # join by number from the machine side (link_machine_by_number).
@@ -344,6 +366,10 @@ async def create_project_with_machine(
     wf.require_management(user, "create projects")
     m = payload.machine
     client = (payload.client_name or m.client_company or "").strip()
+    if not client and payload.parent_project_id:
+        # A new sub defaults to the customer of its main project (editable afterwards).
+        parent = db.get(PmProject, payload.parent_project_id)
+        client = ((parent.client_name if parent is not None and parent.project_kind == "main" else "") or "").strip()
     if not client:
         raise HTTPException(status_code=422, detail="Client company is required — enter it on the Client & Site tab.")
     # The serial number is typed on the form and is also the project number; nothing is
@@ -370,6 +396,7 @@ async def create_project_with_machine(
         sales_order_ref=so, description=payload.description, project_manager_id=payload.project_manager_id,
         start_date=payload.start_date, target_handover_date=payload.target_handover_date, priority=payload.priority,
         internal_order_id=payload.internal_order_id, source_kind=payload.source_kind, source_id=payload.source_id,
+        parent_project_id=payload.parent_project_id,
     )
     try:
         project = _add_project(db, user, pm_payload)
@@ -389,6 +416,60 @@ async def create_project_with_machine(
         raise
     db.refresh(project)
     return views.project_response(db, project, user)
+
+
+@router.post("/main", response_model=PmProjectResponse)
+async def create_main_project(
+    payload: PmMainProjectCreate,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_tab_access("projects", "all_projects")),
+):
+    """Creates a main project (MP-<year>-NN): an umbrella over sub projects. It carries no work of its
+    own - no WBS, tasks, units, machine or budget - and its status, progress and dates follow its subs."""
+    wf.require_management(user, "create main projects")
+    main = main_projects.create_main(db, user, payload)
+    db.commit()
+    db.refresh(main)
+    return views.project_response(db, main, user)
+
+
+@router.get("/attachable")
+async def attachable_projects(
+    search: str | None = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_tab_access("projects", "all_projects")),
+):
+    """Normal projects (Open / Active, not yet under a main project) the user may attach to a main project:
+    management, or the project's own manager. For the 'Attach existing project' picker."""
+    query = apply_scope(db.query(PmProject), user, PmProject).filter(
+        PmProject.project_kind == "project", PmProject.parent_project_id.is_(None),
+        PmProject.status.in_(main_projects.ATTACHABLE_SUB_STATUSES))
+    if not wf.is_management(user):
+        query = query.filter(PmProject.project_manager_id == user.id)
+    if search and search.strip():
+        like = f"%{search.strip()}%"
+        query = query.filter(PmProject.name.ilike(like) | PmProject.project_code.ilike(like) | PmProject.client_name.ilike(like))
+    return [{"id": p.id, "project_code": p.project_code, "name": p.name, "client_name": p.client_name, "status": p.status}
+            for p in query.order_by(PmProject.project_code).limit(100).all()]
+
+
+@router.get("/main-options", response_model=list[PmMainOption])
+async def main_project_options(
+    search: str | None = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_tab_access("projects", "all_projects")),
+):
+    """Main projects (Planning / Active) the user may put a project under: management, or the program manager."""
+    query = main_projects.scoped(db, db.query(PmProject), user).filter(
+        PmProject.project_kind == "main", PmProject.status.in_(main_projects.ATTACHABLE_MAIN_STATUSES))
+    if not wf.is_management(user):
+        query = query.filter(PmProject.project_manager_id == user.id)
+    if search and search.strip():
+        like = f"%{search.strip()}%"
+        query = query.filter(PmProject.name.ilike(like) | PmProject.project_code.ilike(like) | PmProject.client_name.ilike(like))
+    return [PmMainOption(id=p.id, project_code=p.project_code, name=p.name, client_name=p.client_name,
+                         customer_id=p.customer_id, status=p.status)
+            for p in query.order_by(PmProject.project_code).limit(100).all()]
 
 
 # The project page opens for anyone who can view one of its tabs (owner,
@@ -412,6 +493,58 @@ async def get_project(project_id: int, db: Session = Depends(get_db), user: User
     return views.project_response(db, _get_or_404(db, project_id, user), user)
 
 
+@router.get("/{project_id}/subs", response_model=PmSubsResponse)
+async def project_subs(project_id: int, db: Session = Depends(get_db), user: User = Depends(_workspace_reader)):
+    """The sub projects of a main project the user can open (code order), how many they can't, and the
+    numbers rolled up from ALL its subs (budget and spend only from the ones the user can open)."""
+    main = _get_or_404(db, project_id, user)
+    if main.project_kind != "main":
+        raise HTTPException(status_code=422, detail=f"{main.project_code} {main.name} is a normal project, not a main project - only a main project has sub projects. "
+                                                    f"Open the main project it belongs to instead.")
+    cache = views.names(db)
+    subs = main_projects.subs_of(db, main.id)
+    visible = main_projects.visible_subs(db, user, main.id)
+    cache.preload_machines(s.id for s in visible)
+    visible_ids = {s.id for s in visible}
+    return PmSubsResponse(
+        subs=[views.project_response(db, s, user, cache) for s in visible],
+        hidden_sub_count=len(subs) - len(visible),
+        rollup=main_projects.subs_rollup(db, main, subs, cache.rollup, visible_ids,
+                                         show_budget=can_view_tab(user, "projects", "overview"),
+                                         direct=main_projects.sees_main_directly(db, user, main)),
+    )
+
+
+@router.post("/{project_id}/attach", response_model=PmProjectResponse)
+async def attach_project(
+    project_id: int,
+    payload: PmAttachPayload,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_tab_action("projects", "overview", "edit")),
+):
+    """Puts an existing project (Planning or Active) under a main project (Planning or Active)."""
+    sub = _get_or_404(db, project_id, user)
+    main_projects.attach_sub(db, user, sub, payload.parent_project_id)
+    db.commit()
+    db.refresh(sub)
+    return views.project_response(db, sub, user)
+
+
+@router.post("/{project_id}/detach", response_model=PmProjectResponse)
+async def detach_project(
+    project_id: int,
+    payload: PmDetachPayload,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_tab_action("projects", "overview", "edit")),
+):
+    """Takes a sub project out of its main project (reason required; written in both histories)."""
+    sub = _get_or_404(db, project_id, user)
+    main_projects.detach_sub(db, user, sub, payload.reason)
+    db.commit()
+    db.refresh(sub)
+    return views.project_response(db, sub, user)
+
+
 @router.patch("/{project_id}", response_model=PmProjectResponse)
 async def update_project(
     project_id: int,
@@ -430,8 +563,11 @@ async def update_project(
     if "project_code" in updates:
         if project.status != "planning" and (updates["project_code"] or "").strip().upper() != project.project_code:
             raise HTTPException(status_code=409, detail=f"The project code can only change while the project is in Planning — departments already know it as {project.project_code}.")
-        updates["project_code"] = _check_code(db, updates["project_code"], exclude_id=project.id)
-        if updates["project_code"] != project.project_code:
+        if project.project_kind == "main":
+            updates["project_code"] = main_projects.check_main_code(db, updates["project_code"], exclude_id=project.id)
+        else:
+            updates["project_code"] = _check_code(db, updates["project_code"], exclude_id=project.id)
+        if project.project_kind != "main" and updates["project_code"] != project.project_code:
             # The machine registered with the project carries the project number as its
             # serial: it follows the new number (409 if an RRV build froze the serial).
             linked = db.query(MachineProject).filter(
@@ -448,11 +584,11 @@ async def update_project(
         updates["priority"] = parse_priority(updates["priority"])
     if "project_manager_id" in updates:
         if not updates["project_manager_id"]:
-            raise HTTPException(status_code=422, detail="A project must have a project manager.")
-        _check_user(db, updates["project_manager_id"], "project manager")
+            raise HTTPException(status_code=422, detail=f"A {'main project must have a program manager' if project.project_kind == 'main' else 'project must have a project manager'}.")
+        _check_user(db, updates["project_manager_id"], "program manager" if project.project_kind == "main" else "project manager")
     start = updates.get("start_date", project.start_date)
     end = updates.get("target_handover_date", project.target_handover_date)
-    if ("start_date" in updates and not start) or ("target_handover_date" in updates and not end):
+    if project.project_kind != "main" and (("start_date" in updates and not start) or ("target_handover_date" in updates and not end)):
         raise HTTPException(status_code=422, detail="Start date and target handover date are required.")
     if start and end and end < start:
         raise HTTPException(status_code=422, detail=f"Target handover date {end:%d-%m-%Y} is before the start date {start:%d-%m-%Y}. Fix one of the dates.")
@@ -466,8 +602,10 @@ async def update_project(
     # Linked separately (validated + its own audit line), never through the loop below.
     new_io_id = updates.pop("internal_order_id", project.internal_order_id)
     if new_io_id != project.internal_order_id:
+        if new_io_id:
+            assert_workable_project(db, project.id, "a Finance budget")
         wf.require_management(user, "link or change a project's Finance budget")
-        new_io = _linkable_budget(db, new_io_id, keep_id=project.internal_order_id) if new_io_id else None
+        new_io = _linkable_budget(db, new_io_id, keep_id=project.internal_order_id, project_id=project.id) if new_io_id else None
         from app.modules.accounts.models.internal_order import InternalOrder
         old_io = db.get(InternalOrder, project.internal_order_id) if project.internal_order_id else None
         if old_io is not None:
@@ -491,8 +629,9 @@ async def update_project(
                      old_value=str(old_val) if old_val is not None else None, new_value=str(val) if val is not None else None)
         setattr(project, field, val)
     if project.project_manager_id != old_pm:
-        wf.notify_many(db, [project.project_manager_id], user, "You are project manager",
-                       f"{wf.user_label(user)} made you project manager of {project.project_code} {project.name}.",
+        role = "program manager" if project.project_kind == "main" else "project manager"
+        wf.notify_many(db, [project.project_manager_id], user, f"You are {role}",
+                       f"{wf.user_label(user)} made you {role} of {project.project_code} {project.name}.",
                        "pm_project_manager", "pm_project", project.id)
     db.commit()
     db.refresh(project)
@@ -521,6 +660,7 @@ async def move_project_stage(
     management, with a reason."""
     project = _get_or_404(db, project_id, user)
     wf.require_manage(project, user, "move the project stage")
+    assert_workable_project(db, project_id, "a lifecycle stage")
     if project.status in ("closed", "cancelled"):
         raise HTTPException(status_code=409, detail=f"Project {project.project_code} is {wf.PROJECT_STATUS_LABELS[project.status]} — its stage can't change. Reopen it first if work continues.")
     if lifecycle.validate_stage(payload.stage) == "cancelled":
@@ -559,6 +699,12 @@ async def transition_project(
     label = wf.PROJECT_STATUS_LABELS.get(status, status)
     actor = wf.user_label(user)
     wf.require_manage(project, user, f"{action} the project")
+    if project.project_kind == "main":
+        # Main projects have their own rules (hold cascades to the subs, close needs every sub closed ...).
+        main_projects.transition_main(db, background_tasks, project, payload, user)
+        db.commit()
+        db.refresh(project)
+        return views.project_response(db, project, user)
 
     def wrong_state(allowed: str):
         raise HTTPException(status_code=409, detail=f"Can't {action} project {project.project_code}: it is {label}, and this needs it to be {allowed}.")
@@ -569,6 +715,7 @@ async def transition_project(
     if action == "activate":
         if status != "planning":
             wrong_state("Planning")
+        main_projects.require_parent_not_on_hold(db, project, "release")
         if not milestones:
             raise HTTPException(status_code=422, detail="Add at least one department WBS before releasing the project — releasing is what sends WBS elements to the departments.")
         leadless = [m.title for m in milestones if not m.lead_user_id]
@@ -593,10 +740,15 @@ async def transition_project(
             wrong_state("Active")
         if not reason:
             raise HTTPException(status_code=422, detail="Give a reason for putting the project on hold — every department will see it.")
-        project.status, project.hold_reason = "on_hold", reason
+        project.status, project.hold_reason, project.held_by_parent = "on_hold", reason, False
     elif action == "resume":
         if status != "on_hold":
             wrong_state("On hold")
+        if project.held_by_parent:
+            parent = db.get(PmProject, project.parent_project_id) if project.parent_project_id else None
+            code = parent.project_code if parent else "its main project"
+            raise HTTPException(status_code=409, detail=f"{project.project_code} is on hold because its main project {code} was put on hold. "
+                                                        f"Resume {code} first - this sub project then resumes with it.")
         project.status, project.hold_reason = "active", None
     elif action == "complete":
         if status != "active":
@@ -620,6 +772,7 @@ async def transition_project(
         if not payload.documents_archived:
             raise HTTPException(status_code=422, detail="Confirm that every project document (drawings, reports, certificates) is filed in the Documents tab before closing.")
         project.status = "closed"
+        project.held_by_parent = False
         project.closure_date = date.today()
         project.closed_by_id = user.id
         project.closure_note = note
@@ -630,7 +783,7 @@ async def transition_project(
             wrong_state("Planning, Active or On hold")
         if not reason:
             raise HTTPException(status_code=422, detail="Give a reason for cancelling the project.")
-        project.status, project.cancel_reason = "cancelled", reason
+        project.status, project.cancel_reason, project.held_by_parent = "cancelled", reason, False
         project.closure_date, project.closed_by_id = date.today(), user.id
         # Close out open work so milestones and tasks record why they stopped.
         closing_note = f"Project cancelled: {reason}"
@@ -666,6 +819,11 @@ async def transition_project(
     wf.audit(db, project.id, user, "status_changed",
              f"Project {project.project_code}: {label} → {wf.PROJECT_STATUS_LABELS[project.status]} by {actor}." + (f" Reason: {reason}" if reason else ""),
              subtab_key="overview", field_name="status", old_value=status, new_value=project.status)
+    if action == "hold":
+        main_projects.notify_sub_on_hold(db, project, user, reason)
+    # A sub project's main follows its subs (Planning -> Active, Technically complete, ...).
+    db.flush()
+    main_projects.rollup_for_sub(db, project, user)
     db.commit()
     db.refresh(project)
     return views.project_response(db, project, user)
@@ -682,6 +840,9 @@ async def project_budget_spend(project_id: int, db: Session = Depends(get_db), u
 async def project_closure(project_id: int, db: Session = Depends(get_db), user: User = Depends(require_tab_access("projects", "overview"))):
     """Closure checklist: what still stands between this project and Closed."""
     project = _get_or_404(db, project_id, user)
+    if project.project_kind == "main":
+        checks = main_projects.closure_checks(db, project, user)
+        return {"status": project.status, "can_close": project.status in ("planning", "active", "technically_complete") and all(c["ok"] for c in checks), "checks": checks}
     checks = closure.checklist(db, project)
     ready = project.status in ("planning", "active", "technically_complete") and all(
         c["ok"] for c in checks if c.get("required", True) and c["key"] != "documents_archived")
@@ -693,6 +854,11 @@ async def delete_project(project_id: int, db: Session = Depends(get_db), user: U
     project = _get_or_404(db, project_id, user)
     ensure_can_delete(user, project, "projects", "all_projects", what="project")
     wf.require_manage(project, user, "delete the project", grant=("all_projects", "delete"))
+    if project.project_kind == "main":
+        subs = main_projects.subs_of(db, project.id)
+        if subs:
+            raise HTTPException(status_code=409, detail=f"Main project {project.project_code} has {len(subs)} sub project(s): {', '.join(x.project_code for x in subs[:6])}"
+                                                        f"{' ...' if len(subs) > 6 else ''}. Detach or delete them first, or cancel the main project instead so its history is kept.")
     if project.status != "planning":
         raise HTTPException(status_code=409, detail=f"Project {project.project_code} is {wf.PROJECT_STATUS_LABELS.get(project.status, project.status)}. Only projects still in Planning can be deleted; cancel it instead so its history is kept.")
     machine = db.query(MachineProject.serial_number).filter(
@@ -756,8 +922,13 @@ async def project_communications(project_id: int, db: Session = Depends(get_db),
 
 @router.get("/{project_id}/audit")
 async def get_project_audit(project_id: int, db: Session = Depends(get_db), _user: User = Depends(require_tab_access("projects", "project_history"))):
-    _get_or_404(db, project_id, _user)
+    project = _get_or_404(db, project_id, _user)
     logs = db.query(AuditLog).filter(AuditLog.entity_type == "pm_project", AuditLog.entity_id == project_id).order_by(AuditLog.performed_at.desc()).all()
+    if project.project_kind == "main" and not main_projects.sees_main_directly(db, _user, project):
+        # Seen through some subs only: rows that name other subs (attached / detached / hold and resume cascades /
+        # roll-up moves) are left out - they would reveal sub projects the viewer can't open.
+        logs = [log for log in logs if log.action not in ("sub_added", "sub_removed")
+                and "sub project" not in (log.summary or "").lower()]
     user_map: dict[int, str] = {}
     ids = {log.performed_by_id for log in logs if log.performed_by_id}
     if ids:

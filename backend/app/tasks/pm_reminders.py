@@ -33,6 +33,7 @@ from app.db.session import SessionLocal
 from app.modules.main.models.notification import Notification
 from app.modules.projects.models.milestone import PmProjectMilestone
 from app.modules.projects.models.project import PmProject
+from app.modules.projects.main_guard import only_workable
 from app.modules.organization.models.department import Department
 from app.modules.projects.models.task import PmProjectTask, PmTaskSubtask, PM_TASK_OPEN_STATUSES
 from app.modules.projects import workflow as wf
@@ -51,6 +52,8 @@ MILESTONE_AWAITING_ACCEPTANCE = "pm_milestone_awaiting_acceptance"
 GOAL_DUE_SOON = "pm_goal_due_soon"
 GOAL_DUE_TODAY = "pm_goal_due_today"
 GOAL_OVERDUE = "pm_goal_overdue"
+# Bell to the program manager of a main project when one of its sub projects runs late.
+SUB_UPDATE = "pm_sub_project_update"
 OVERDUE_EVERY_DAYS = 3
 
 
@@ -76,9 +79,10 @@ def _send(db: Session, user_ids, ntype: str, entity_type: str, entity_id: int, s
 
 
 def run_pm_reminders(db: Session, today: date) -> int:
-    projects = {p.id: p for p in db.query(PmProject).filter(PmProject.status == "active").all()}
+    # Main projects carry no work (no WBS / tasks) - nothing to remind on them; their program manager hears about late subs below.
+    projects = {p.id: p for p in only_workable(db.query(PmProject)).filter(PmProject.status == "active").all()}
     if not projects:
-        return _milestone_reminders(db, today)
+        return _milestone_reminders(db, today) + _sub_project_late(db, today)
     management = wf.management_ids(db)
     milestones = {
         m.id: m for m in db.query(PmProjectMilestone).filter(
@@ -137,7 +141,7 @@ def run_pm_reminders(db: Session, today: date) -> int:
             sent += _send(db, [*heads, p.project_manager_id], MILESTONE_AT_RISK, "pm_milestone", m.id, today - timedelta(days=6),
                           "WBS at risk",
                           f"{p.project_code} — '{m.title}' (due {m.target_date:%d-%m-%Y}) has blocked or overdue tasks.")
-    return sent + _milestone_reminders(db, today)
+    return sent + _milestone_reminders(db, today) + _sub_project_late(db, today)
 
 
 def _due_messages(db: Session, kind: str, p: PmProject, title: str, due: date, today: date, owner: int | None) -> tuple[str, str, str, date] | None:
@@ -157,7 +161,7 @@ def _due_messages(db: Session, kind: str, p: PmProject, title: str, due: date, t
 
 def _milestone_reminders(db: Session, today: date) -> int:
     """Project milestones (one owner each) and their sub-tasks."""
-    projects = {p.id: p for p in db.query(PmProject).filter(PmProject.status.in_(("planning", "active"))).all()}
+    projects = {p.id: p for p in only_workable(db.query(PmProject)).filter(PmProject.status.in_(("planning", "active"))).all()}
     if not projects:
         return 0
     sent = 0
@@ -194,6 +198,42 @@ def _milestone_reminders(db: Session, today: date) -> int:
         ntype, title, text, since = msg
         to = [st.assignee_id] if ntype == GOAL_DUE_SOON else [st.assignee_id, st.created_by_id]
         sent += _send(db, to, ntype, "pm_subtask", st.id, since, title, text)
+    return sent
+
+
+def _sub_project_late(db: Session, today: date) -> int:
+    """Sub projects of a main project: a WBS past its date or a handover date that has passed -> bell to the
+    main project's program manager, at most every OVERDUE_EVERY_DAYS days per sub project."""
+    subs = db.query(PmProject).filter(PmProject.parent_project_id.isnot(None), PmProject.status == "active").all()
+    if not subs:
+        return 0
+    mains = {m.id: m for m in db.query(PmProject).filter(PmProject.id.in_({s.parent_project_id for s in subs})).all()}
+    late_ms: dict[int, PmProjectMilestone] = {}
+    for m in db.query(PmProjectMilestone).filter(
+        PmProjectMilestone.project_id.in_([s.id for s in subs]), PmProjectMilestone.status.notin_(("achieved", "cancelled")),
+        PmProjectMilestone.target_date < today,
+    ).order_by(PmProjectMilestone.target_date).all():
+        late_ms.setdefault(m.project_id, m)  # the oldest overdue WBS speaks for the sub project
+    since = today - timedelta(days=OVERDUE_EVERY_DAYS - 1)
+    sent = 0
+    for s in subs:
+        main = mains.get(s.parent_project_id)
+        if main is None or not main.project_manager_id:
+            continue
+        ms = late_ms.get(s.id)
+        if ms is not None:
+            what = f"WBS '{ms.title}' was due {ms.target_date:%d-%m-%Y} ({(today - ms.target_date).days} day(s) ago) and is not accepted yet"
+        elif s.target_handover_date and s.target_handover_date < today:
+            what = f"its handover date {s.target_handover_date:%d-%m-%Y} has passed ({(today - s.target_handover_date).days} day(s) ago)"
+        else:
+            continue
+        # Bell only: a late sub is information for the program manager, not an approval or a reminder to act on.
+        if _sent_since(db, main.project_manager_id, "pm_project", s.id, SUB_UPDATE, since):
+            continue
+        notify_user(db, user_id=main.project_manager_id, title="Sub project running late",
+                    message=f"{s.project_code} {s.name} (a sub project of {main.project_code} {main.name}): {what}.",
+                    notification_type=SUB_UPDATE, entity_type="pm_project", entity_id=s.id, teams=False)
+        sent += 1
     return sent
 
 

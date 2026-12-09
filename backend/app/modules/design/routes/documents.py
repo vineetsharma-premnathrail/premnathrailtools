@@ -46,6 +46,7 @@ from app.modules.design.service import (
 from app.modules.erp.models.project import Project
 from app.modules.main.models.user import User
 from app.modules.organization.models.department import Department
+from app.modules.projects.main_guard import assert_workable_project
 from app.modules.projects.models.project import PmProject
 from app.modules.store.models.item import StoreItem
 from app.utils.sharepoint import delete_file_from_sharepoint
@@ -281,7 +282,7 @@ def _require_choice(value: str, choices, field: str) -> None:
 
 def validate_links(
     db: Session, *, pm_project_id=None, erp_project_id=None, store_item_id=None, department_id=None,
-    customer_id=None, standard_id=None, design_request_id=None,
+    customer_id=None, standard_id=None, design_request_id=None, what: str = "a Design record",
 ) -> None:
     if customer_id and not db.query(Organization.id).filter(Organization.id == customer_id, Organization.is_deleted == False).first():  # noqa: E712
         raise HTTPException(status_code=400, detail=f"Customer #{customer_id} wasn't found in CRM organizations. Pick another customer or leave it blank.")
@@ -291,6 +292,8 @@ def validate_links(
         raise HTTPException(status_code=400, detail=f"Design request #{design_request_id} wasn't found — it may have been deleted. Pick another request or leave it blank.")
     if pm_project_id and not db.query(PmProject.id).filter(PmProject.id == pm_project_id).first():
         raise HTTPException(status_code=400, detail=f"Project #{pm_project_id} wasn't found — it may have been deleted. Pick another project or leave it blank.")
+    # A main project only groups sub projects and carries no work (owner, 2026-12-09).
+    assert_workable_project(db, pm_project_id, what)
     if erp_project_id and not db.query(Project.id).filter(Project.id == erp_project_id, Project.is_deleted == False).first():  # noqa: E712
         raise HTTPException(status_code=400, detail=f"Machine #{erp_project_id} wasn't found — it may have been deleted. Pick another machine or leave it blank.")
     if store_item_id and not db.query(StoreItem.id).filter(StoreItem.id == store_item_id).first():
@@ -404,7 +407,7 @@ async def create_document(
     validate_links(
         db, pm_project_id=payload.pm_project_id, erp_project_id=payload.erp_project_id,
         store_item_id=payload.store_item_id, department_id=payload.department_id, customer_id=payload.customer_id,
-        standard_id=payload.standard_id, design_request_id=payload.design_request_id,
+        standard_id=payload.standard_id, design_request_id=payload.design_request_id, what="a design document",
     )
     owner_id = payload.owner_id or user.id
     if owner_id != user.id:
@@ -489,7 +492,7 @@ async def update_document(
             raise HTTPException(status_code=400, detail=f"{doc.doc_number} must have an owner — pick the engineer responsible for it.")
         get_workflow_user(db, changes["owner_id"], "owner")
         ensure_assignee_rule(db, user, OWNER_RULE, changes["owner_id"], doc.owner_id)
-    validate_links(db, **{k: v for k, v in changes.items() if k in (
+    validate_links(db, what="a design document", **{k: v for k, v in changes.items() if k in (
         "pm_project_id", "erp_project_id", "store_item_id", "department_id", "customer_id", "standard_id", "design_request_id",
     )})
     if "customer_approval_required" in changes and changes["customer_approval_required"] is None:

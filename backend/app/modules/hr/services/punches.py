@@ -290,11 +290,14 @@ def derive_day(db: Session, cache: CalendarCache, profile: HrEmployeeProfile, d:
     # People punch several times a day (owner, 2026-12-05): the FIRST punch of
     # the day is the check-in and the LAST punch is the check-out, whatever
     # direction the machine or phone gave them.
-    ci_t = as_ist(kept[0].punched_at)
-    co_t = as_ist(kept[-1].punched_at) if len(kept) > 1 else None
     # A day is judged (Absent / Half day / missing OUT) only once its window is
     # over; until then a short day is just "in progress", never Absent.
     day_open = datetime.now(IST) < w_end
+    ci_t = as_ist(kept[0].punched_at)
+    # The check-out is the day's LAST punch, so it is known only once the day is
+    # over (owner, 2026-12-09): while the day is open only the check-in shows;
+    # the hourly close job (close_finished_days) then sets the last punch as OUT.
+    co_t = as_ist(kept[-1].punched_at) if len(kept) > 1 and not day_open else None
     if not co_t and not day_open:
         res.exceptions.append("Missing OUT punch — only one punch was recorded. Regularize the day or add the punch.")
     if co_t and (co_t - ci_t) > timedelta(minutes=rules.max_day):
@@ -316,6 +319,8 @@ def derive_day(db: Session, cache: CalendarCache, profile: HrEmployeeProfile, d:
     worked = worked_minutes(ci_t, co_t, trules) if ci_t and co_t else None
     if worked is None:
         status = "present"  # one punch: present, flagged; time evaluation reports the missing punch
+        if day_open:
+            res.exceptions.append("Day in progress — the last punch becomes the check-out after the day ends.")
     elif kind != "working":
         status = "present"
     elif day_open:

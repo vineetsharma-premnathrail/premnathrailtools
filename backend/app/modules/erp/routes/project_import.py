@@ -19,7 +19,7 @@ from app.core.permissions import ensure_tab_action, require_any_app_access, requ
 from app.core import visibility
 from app.core.data_scope import apply_scope
 from app.core.permission_registry import can_view_tab
-from app.core.pew_numbers import normalise_serial
+from app.core.pew_numbers import normalise_serial, pm_project_for_serial
 from app.core.import_limits import read_import_upload
 from app.db.session import get_db
 from app.modules.erp.importing import (
@@ -192,6 +192,14 @@ async def import_projects(
 
         values = payload.model_dump()
         values["serial_number"] = normalise_serial(values["serial_number"])  # 'pew-90 ' -> 'PEW-90'
+        # A main project carries no work (owner, 2026-12-09): a serial that continues a main's number
+        # would link the machine to it - refuse this row with the reason, the other rows still import.
+        main_hit = pm_project_for_serial(db, values["serial_number"])
+        if main_hit is not None and main_hit.project_kind == "main":
+            errors.append({"row": idx, "key": serial, "reason": (
+                f"Serial {values['serial_number']} continues the number of main project {main_hit.project_code} {main_hit.name}. "
+                f"A main project only groups sub projects and carries no machine - use the number of one of its sub projects as the serial.")})
+            continue
         project = Project(**values)
         db.add(project)
         db.flush()

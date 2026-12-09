@@ -59,8 +59,13 @@ def budget_options(db: Session, *, keep_id: int | None = None) -> list[dict]:
     return rows
 
 
-def check_linkable(db: Session, internal_order_id: int, *, keep_id: int | None = None) -> InternalOrder:
-    """The budget to link, or ValueError with the reason and the fix."""
+def check_linkable(db: Session, internal_order_id: int, *, keep_id: int | None = None,
+                   project_id: int | None = None) -> InternalOrder:
+    """The budget to link, or ValueError with the reason and the fix. Pass `project_id` (the PM project
+    being linked) so a main project - which only groups sub projects - is refused with a 422."""
+    if project_id:
+        from app.modules.projects.main_guard import assert_workable_project
+        assert_workable_project(db, project_id, "a Finance budget")
     io = db.get(InternalOrder, internal_order_id)
     if io is None:
         raise ValueError(f"Finance budget #{internal_order_id} doesn't exist — it may have been deleted. Pick the budget again from the list.")

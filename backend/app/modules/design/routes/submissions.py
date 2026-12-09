@@ -282,7 +282,7 @@ async def list_submissions(
 async def create_submission(payload: DesignCustomerSubmissionCreate, db: Session = Depends(get_db), user: User = Depends(require_app_access("design"))):
     require_team(db, user, "prepare customer submissions")
     ensure_design_feature(user, "reviews", "customer_submissions", "create")
-    validate_links(db, pm_project_id=payload.pm_project_id, erp_project_id=payload.erp_project_id)
+    validate_links(db, pm_project_id=payload.pm_project_id, erp_project_id=payload.erp_project_id, what="a customer submission")
     sub = DesignCustomerSubmission(
         submission_number=next_number(db, DesignCustomerSubmission.submission_number, year_prefix("TRN")),
         customer_id=payload.customer_id, customer_name=_customer_name(db, payload.customer_id, payload.customer_name),
@@ -312,7 +312,7 @@ async def update_submission(submission_id: int, payload: DesignCustomerSubmissio
     ensure(check_edit(user, sub, is_head(db, user)))
     changes = payload.model_dump(exclude_unset=True)
     lines = changes.pop("lines", None)
-    validate_links(db, **{k: v for k, v in changes.items() if k in ("pm_project_id", "erp_project_id")})
+    validate_links(db, what="a customer submission", **{k: v for k, v in changes.items() if k in ("pm_project_id", "erp_project_id")})
     if "customer_id" in changes or "customer_name" in changes:
         cid = changes.get("customer_id", sub.customer_id)
         changes["customer_name"] = _customer_name(db, cid, changes.get("customer_name", sub.customer_name))

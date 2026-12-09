@@ -11,10 +11,10 @@ import 'dashboard_kit.dart';
 
 /// Portal order of the live cards (page.tsx LIVE_APPS; "accounts" = our
 /// `finance` key); Organization follows when the user may see it.
-const dashLiveKeys = ['erp', 'rnd', 'crm', 'p2p', 'store', 'quality', 'projects', 'finance'];
+const dashLiveKeys = ['erp', 'rnd', 'crm', 'p2p', 'store', 'quality', 'projects', 'finance', 'hr'];
 
 /// The planned roll-out, under "Coming soon" (page.tsx UPCOMING_APPS).
-const dashUpcomingKeys = ['production', 'maintenance', 'electrical', 'hydraulic', 'hr', 'design'];
+const dashUpcomingKeys = ['production', 'maintenance', 'electrical', 'hydraulic', 'design'];
 
 /// One line per module for the compact cards (page.tsx SHORT).
 const _short = {

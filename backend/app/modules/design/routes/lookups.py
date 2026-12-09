@@ -26,6 +26,7 @@ from app.modules.design.service import DESIGN_APP
 from app.modules.erp.models.project import Project
 from app.modules.main.models.user import User
 from app.modules.organization.models.department import Department
+from app.modules.projects.main_guard import only_workable
 from app.modules.projects.models.project import PmProject
 from app.modules.store.models.item import StoreItem
 
@@ -48,7 +49,7 @@ async def lookup_users(db: Session = Depends(get_db)):
 
 @router.get("/projects", response_model=list[DesignLookupOption])
 async def lookup_projects(search: str | None = None, db: Session = Depends(get_db)):
-    query = db.query(PmProject)
+    query = only_workable(db.query(PmProject))  # a main project carries no work: never offered
     if search:
         like = f"%{like_escape(search)}%"
         query = query.filter(PmProject.project_code.ilike(like, escape="\\") | PmProject.name.ilike(like, escape="\\"))

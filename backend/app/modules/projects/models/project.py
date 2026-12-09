@@ -1,7 +1,8 @@
 from __future__ import annotations
 from datetime import date, datetime
 from typing import TYPE_CHECKING
-from sqlalchemy import String, Integer, Text, Date, DateTime, ForeignKey, Index
+from sqlalchemy import Boolean, CheckConstraint, String, Integer, Text, Date, DateTime, ForeignKey, Index
+from sqlalchemy.sql.expression import false as sa_false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base
 from app.db.mixins import TimestampMixin
@@ -15,6 +16,11 @@ if TYPE_CHECKING:
 # through POST /projects/{id}/transition, never a plain PATCH.
 PM_PROJECT_STATUSES = ("planning", "active", "on_hold", "technically_complete", "closed", "cancelled")
 PM_PROJECT_PRIORITIES = ("standard", "urgent")
+# 'project' = a normal project where the work happens; 'main' = an umbrella over
+# sub projects (owner, 2026-12-09). A main project carries no work of its own
+# (no WBS, tasks, budget, machine, units, PR/PO/issue): its status, progress,
+# budget and dates are rolled up from its subs. One level only.
+PM_PROJECT_KINDS = ("project", "main")
 
 
 class PmProject(Base, TimestampMixin):
@@ -23,7 +29,13 @@ class PmProject(Base, TimestampMixin):
     (table `erp_projects`, the machine registry used by Service)."""
 
     __tablename__ = "pm_projects"
-    __table_args__ = (Index("ix_pm_projects_source", "source_kind", "source_id"),)
+    __table_args__ = (
+        Index("ix_pm_projects_source", "source_kind", "source_id"),
+        CheckConstraint("project_kind IN ('project', 'main')", name="ck_pm_projects_kind"),
+        # A main project is never itself a sub (one level only).
+        CheckConstraint("NOT (project_kind = 'main' AND parent_project_id IS NOT NULL)", name="ck_pm_projects_main_no_parent"),
+        CheckConstraint("parent_project_id IS NULL OR parent_project_id <> id", name="ck_pm_projects_not_own_parent"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     # Typed by management — the ID every department knows the order by (PEW-39).
@@ -76,6 +88,15 @@ class PmProject(Base, TimestampMixin):
     # delete guard (the record cannot be deleted while a project points at it). Does not freeze the record.
     source_kind: Mapped[str | None] = mapped_column(String(20), nullable=True)
     source_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    # Main / sub projects (owner, 2026-12-09). See PM_PROJECT_KINDS.
+    project_kind: Mapped[str] = mapped_column(String(10), default="project", server_default="project", nullable=False, index=True)
+    # Set on a sub project: the main project it belongs to (one level; the parent is always kind 'main').
+    parent_project_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("pm_projects.id", ondelete="RESTRICT", name="fk_pm_projects_parent_project_id"), nullable=True, index=True)
+    # True while this sub is on hold only because its main project was put on hold:
+    # resuming the main resumes exactly these subs (a sub held for its own reason stays held).
+    held_by_parent: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false(), nullable=False)
 
     # Units (vehicles / lots) of a project made from a sales order.
     elements: Mapped[list["PmProjectElement"]] = relationship(

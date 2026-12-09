@@ -31,6 +31,7 @@ from app.modules.main.routes.auth import get_current_user
 from app.modules.organization.models.department import Department
 from app.modules.projects import views, workflow as wf
 from app.modules.projects.events import pm_event
+from app.modules.projects.main_guard import assert_workable_project
 from app.modules.projects.models.milestone import PmProjectMilestone
 from app.modules.projects.models.project import PmProject
 from sqlalchemy import func, or_
@@ -706,6 +707,7 @@ async def create_task(project_id: int, payload: DeptTaskCreate, background_tasks
                       user: User = Depends(require_feature_action("projects", "overview", "milestones", "create"))):
     project = _project_or_404(db, project_id, user)
     wf.require_manage(project, user, "add milestones", grant=("overview.milestones", "create"))
+    assert_workable_project(db, project_id, "a milestone")
     _require_open(project)
     title = payload.title.strip()
     if not title:

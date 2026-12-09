@@ -2,14 +2,14 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { useRequireApp } from '@/hooks/useAuth'
+import { useRequireLandingTab } from '@/hooks/useRequireLandingTab'
 import { storeApi } from '@/lib/api'
 import { StoreItem, StoreItemCategory } from '@/types'
 import { TEXT, BRAND, GLASS, SHADOWS, SUCCESS } from '@/lib/theme'
 import { primaryBtnStyle, secondaryBtnStyle, inputStyle, RowCount, Pill, StatChip } from '@/components/shared/ui'
 import ItemImportDialog from '@/components/store/ItemImportDialog'
 import ItemDuplicatesDialog from '@/components/store/ItemDuplicatesDialog'
-import StoreNav from '@/components/store/StoreNav'
+import StoreNav, { storeHomeHref } from '@/components/store/StoreNav'
 import FilterMenu from '@/components/shared/FilterMenu'
 import { recordPath } from '@/lib/recordRef'
 import { useItemTypes } from '@/components/store/itemTypes'
@@ -24,7 +24,7 @@ import { sampleItems } from '@/lib/storePreviewSamples'
 const HIDEABLE: Record<string, string> = { Type: 'type', Category: 'category', Subcategory: 'subcategory', UOM: 'uom', 'Technical Specification': 'description' }
 
 export default function StoreItemsPage() {
-  const { isAuthorized, isLoading } = useRequireApp('store')
+  const { isAuthorized, isLoading } = useRequireLandingTab('store', 'items', storeHomeHref)
   const router = useRouter()
   const { can } = useCan()
   const vis = useVisibility('store:items')

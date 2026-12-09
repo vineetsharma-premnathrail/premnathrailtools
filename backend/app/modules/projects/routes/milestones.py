@@ -20,6 +20,8 @@ from app.modules.projects.schemas.milestone import (
 )
 from app.modules.projects import views, workflow as wf
 from app.modules.projects import access as pm_access
+from app.modules.projects import main_projects
+from app.modules.projects.main_guard import assert_workable_project
 from app.modules.organization.services import approval_engine as engine
 from app.core.data_scope import apply_scope, ensure_in_scope
 from app.utils.value_diff import changed as value_changed
@@ -144,7 +146,11 @@ async def create_milestone(project_id: int, payload: PmMilestoneCreate, db: Sess
     project = _project_or_404(db, project_id, user)
     _ensure_milestone_action(project, user, "create")
     wf.require_manage(project, user, "add WBS elements", grant=("milestones", "create"))
+    assert_workable_project(db, project_id, "a WBS element")
     _require_editable_project(project)
+    if project.status == "planning":
+        # The first WBS releases the project - not while its main project is on hold.
+        main_projects.require_parent_not_on_hold(db, project, "release")
     if not payload.title.strip():
         raise HTTPException(status_code=422, detail="WBS name is required.")
     if not (payload.deliverable or "").strip():
@@ -173,6 +179,7 @@ async def create_milestone(project_id: int, payload: PmMilestoneCreate, db: Sess
         wf.audit(db, project_id, user, "status_changed",
                  f"Project released automatically when its first WBS '{m.title}' was added by {wf.user_label(user)}.",
                  subtab_key="overview", field_name="status", old_value="planning", new_value="active")
+        main_projects.rollup_for_sub(db, project, user)
     if project.status == "active":
         wf.notify_department_heads(db, m, user, "New WBS for your department",
                                    f"{project.project_code} {project.name}: step {m.sequence} '{m.title}' is due {m.target_date:%d-%m-%Y}. You are on it — plan its tasks.",

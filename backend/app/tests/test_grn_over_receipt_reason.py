@@ -13,7 +13,10 @@ from app.tests.test_p2p_requests import (  # noqa: F401 - _sqlite_number_series 
 )
 
 
-def _setup(client, db, tag, pct=None):
+def _setup(client, db, tag, pct=None, no_limit=False):
+    # The "no limit" switch is ON by default since 2026-12-09; these tests check the % rule, so they turn it off.
+    db.add(ModuleSetting(module_key="p2p", key="grn_extra_no_limit", value=no_limit))
+    db.commit()
     if pct is not None:
         db.add(ModuleSetting(module_key="p2p", key="grn_extra_tolerance_pct", value=pct))
         db.commit()
@@ -69,3 +72,13 @@ def test_zero_percent_never_takes_extra(client, db):
     _item, loc, po, admin, _pr = _setup(client, db, "D", pct=0)
     r = _grn(client, admin, po, loc, 5.2, over_receipt_reason="Sent extra")
     assert r.status_code == 409 and "switched off" in r.json()["detail"]
+
+
+def test_no_limit_switch_takes_any_extra_without_a_reason(client, db):
+    # Owner, 2026-12-09: "koi rule nahi abhi, sab allow" - the default setting.
+    item, loc, po, admin, _pr = _setup(client, db, "E", no_limit=True)
+    r = _grn(client, admin, po, loc, 12)  # 12 on a PO of 5, far above 10%, no reason
+    assert r.status_code == 200, r.text
+    assert r.json()["items"][0]["received_quantity"] == 12
+    db.expire_all()
+    assert db.query(StoreStockBalance).filter_by(item_id=item.id, location_id=loc.id).one().on_hand_qty == 12

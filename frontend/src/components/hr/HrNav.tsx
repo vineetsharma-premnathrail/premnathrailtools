@@ -6,36 +6,51 @@ import Link from 'next/link'
 import { navScrollRef } from '@/components/shared/navScroll'
 import { usePathname } from 'next/navigation'
 import { useAuth } from '@/hooks/useAuth'
-import { filterTabsByAccess } from '@/lib/tabAccess'
+import { canViewTab, filterTabsByAccess, firstViewableTab } from '@/lib/tabAccess'
+import type { User as AuthUser } from '@/types'
 import NotificationBell from '@/components/erp/NotificationBell'
 import NavSettingsGear from '@/components/shared/NavSettingsGear'
 import TourButton from '@/components/tour/TourButton'
 
 // `hrOnly` tabs are HR-management screens and are hidden from users without
-// the `hr` app. The rest (My HR, Approvals, Org Chart, Holidays) are
-// self-service and shown to every logged-in user. Keep subtabKey in sync with
+// the `hr` app. Every tab shows ONLY when its own View is ticked in Role &
+// Permissions (owner, 2026-12-09: "tick decides" — My HR no longer brings
+// Approvals, Org Chart, Holidays or Safety along). Keep subtabKey in sync with
 // MODULES["hr"] in backend/app/core/permission_registry.py.
 const TABS = [
   { href: '/dashboard/hr', label: 'Dashboard', icon: 'dashboard', subtabKey: 'dashboard', hrOnly: true },
   { href: '/dashboard/hr/me', label: 'My HR', icon: 'user', subtabKey: 'me', hrOnly: false },
-  // Approvals also shows for My HR users: a reporting manager is the routed
-  // approver of their reportees' requests without holding hr:approvals:*.
-  { href: '/dashboard/hr/approvals', label: 'Approvals', icon: 'check', subtabKey: 'approvals', subtabKeys: ['approvals', 'me'], hrOnly: false },
+  // A reporting manager without the Approvals tick still reaches the page from
+  // the approval e-mail / bell / My Approvals (it lists only what waits for them).
+  { href: '/dashboard/hr/approvals', label: 'Approvals', icon: 'check', subtabKey: 'approvals', hrOnly: false },
   { href: '/dashboard/hr/employees', label: 'Employees', icon: 'users', subtabKey: 'employees', hrOnly: true },
-  { href: '/dashboard/hr/org-chart', label: 'Org Chart', icon: 'tree', subtabKey: 'org_chart', subtabKeys: ['org_chart', 'me'], hrOnly: false },
+  { href: '/dashboard/hr/org-chart', label: 'Org Chart', icon: 'tree', subtabKey: 'org_chart', hrOnly: false },
   { href: '/dashboard/hr/lifecycle', label: 'Lifecycle', icon: 'cycle', subtabKey: 'lifecycle', hrOnly: true },
   { href: '/dashboard/hr/leave', label: 'Leave', icon: 'leave', subtabKey: 'leave', hrOnly: true },
   { href: '/dashboard/hr/attendance', label: 'Attendance', icon: 'clock', subtabKey: 'attendance', hrOnly: true },
-  { href: '/dashboard/hr/holidays', label: 'Holidays', icon: 'calendar', subtabKey: 'holidays', subtabKeys: ['holidays', 'me'], hrOnly: false },
+  { href: '/dashboard/hr/holidays', label: 'Holidays', icon: 'calendar', subtabKey: 'holidays', hrOnly: false },
   { href: '/dashboard/hr/assets', label: 'Assets', icon: 'laptop', subtabKey: 'assets', hrOnly: true },
   { href: '/dashboard/hr/visitors', label: 'Visitors', icon: 'badge', subtabKey: 'visitors', hrOnly: true },
   { href: '/dashboard/hr/travel', label: 'Travel', icon: 'plane', subtabKey: 'travel', hrOnly: true },
-  // Safety: every employee can report an incident (My HR); the register needs HR › Safety.
-  { href: '/dashboard/hr/safety', label: 'Safety', icon: 'shield', subtabKey: 'safety', subtabKeys: ['safety', 'me'], hrOnly: false },
+  { href: '/dashboard/hr/safety', label: 'Safety', icon: 'shield', subtabKey: 'safety', hrOnly: false },
   { href: '/dashboard/hr/reports', label: 'Reports', icon: 'report', subtabKey: 'reports', hrOnly: true },
   { href: '/dashboard/hr/masters', label: 'Masters', icon: 'settings', subtabKey: 'masters', hrOnly: true },
   { href: '/dashboard/hr/settings', label: 'Settings', icon: 'cog', subtabKey: 'settings', hrOnly: true },
 ] as const
+
+/**
+ * Where "HR & Admin" takes `user`: the Dashboard when their role may view it,
+ * else the first HR tab they may open (owner, 2026-12-09: a role with only
+ * My HR landed on the Dashboard's "You don't have access" banner). Same rule
+ * as crmHomeHref. Undefined when no HR tab is viewable.
+ */
+export function hrHomeHref(user: AuthUser | null | undefined): string | undefined {
+  const isHr = !!user?.apps?.includes('hr')
+  if (isHr && canViewTab('hr', 'dashboard', user)) return '/dashboard/hr'
+  const rest = TABS.filter((t) => t.subtabKey !== 'dashboard' && t.subtabKey !== 'settings' && (isHr || !t.hrOnly))
+  return firstViewableTab('hr', rest, user)?.href
+    ?? (isHr && canViewTab('hr', 'settings', user) ? '/dashboard/hr/settings' : undefined)
+}
 
 const TAB_ICONS: Record<string, Icon> = {
   dashboard: SquaresFour,

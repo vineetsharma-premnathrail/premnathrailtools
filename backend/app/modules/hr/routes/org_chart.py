@@ -20,7 +20,7 @@ from app.modules.main.models.user import User
 router = APIRouter(prefix="/hr/org-chart", tags=["HR Org Chart"], dependencies=[Depends(require_hr_module)])
 
 # The chart is for everybody with HR › Org Chart or My HR.
-require_chart = require_hr_tab(("org_chart", "me"))
+require_chart = require_hr_tab("org_chart")  # tick decides (owner, 2026-12-09): My HR no longer opens it
 require_export = require_hr_tab("org_chart", "export")
 
 

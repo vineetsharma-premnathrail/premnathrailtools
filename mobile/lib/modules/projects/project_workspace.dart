@@ -10,6 +10,7 @@ import '../../ui/widgets.dart';
 import 'history_tabs.dart';
 import 'machine_form.dart';
 import 'machine_screen.dart';
+import 'main_project_screen.dart';
 import 'pm_common.dart';
 import 'project_plan.dart';
 import '../../ui/po_no.dart';
@@ -102,6 +103,10 @@ class _ProjectWorkspaceScreenState extends State<ProjectWorkspaceScreen> {
   @override
   Widget build(BuildContext context) {
     final p = _p;
+    // A main project has its own screen (Overview with the sub projects, Documents, History).
+    if (p != null && s(p['project_kind']) == 'main') {
+      return MainProjectScreen(key: ValueKey('main-$_reloadKey'), projectId: widget.projectId, title: widget.title, initial: p);
+    }
     return SubPage(
       title: p == null ? (widget.title ?? 'Project') : txt(p['project_code']),
       // Portal header: stage pill, lifecycle buttons and Delete on the right.
@@ -120,7 +125,9 @@ class _ProjectWorkspaceScreenState extends State<ProjectWorkspaceScreen> {
         if (status == 'planning' && (i(p['milestones_total']) ?? 0) > 0)
           ('activate', 'Release project',
               'Release the project? Every department milestone is sent to its department head, who can then create and assign tasks.'),
-        if (status == 'on_hold') ('resume', 'Resume', 'Resume the project? Departments can work on their tasks again.'),
+        // Held only because its main project is on hold: the main project's Resume brings it back.
+        if (status == 'on_hold' && !b(p['held_by_parent']))
+          ('resume', 'Resume', 'Resume the project? Departments can work on their tasks again.'),
       ],
     ];
     final showDelete = canManage &&
@@ -143,6 +150,7 @@ class _ProjectWorkspaceScreenState extends State<ProjectWorkspaceScreen> {
       Padding(
         padding: const EdgeInsets.only(bottom: 4),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          MainProjectLink(project: p, onChanged: _load),
           if (tab != 'Overview')
             Padding(
               padding: const EdgeInsets.only(bottom: 10),
@@ -153,7 +161,13 @@ class _ProjectWorkspaceScreenState extends State<ProjectWorkspaceScreen> {
           if (status == 'technically_complete')
             Notice(
                 'Every milestone is achieved. ${canManage ? 'Finish the closure checklist and the Final Project Report' : 'The project manager is closing the project'} — see Project closure on the Overview tab.'),
-          if (status == 'on_hold' && s(p['hold_reason']) != null) Notice('On hold: ${p['hold_reason']}', tone: 'warn'),
+          if (status == 'on_hold' && b(p['held_by_parent']))
+            Notice(
+                'On hold because main project ${s(p['parent_project_code']) ?? ''} is on hold. It becomes active again when the main project is resumed.'
+                '${s(p['hold_reason']) != null ? ' (${p['hold_reason']})' : ''}',
+                tone: 'warn')
+          else if (status == 'on_hold' && s(p['hold_reason']) != null)
+            Notice('On hold: ${p['hold_reason']}', tone: 'warn'),
           if (status == 'cancelled' && s(p['cancel_reason']) != null) Notice('Cancelled: ${p['cancel_reason']}', tone: 'bad'),
         ]),
       ),
@@ -189,9 +203,23 @@ class _ProjectWorkspaceScreenState extends State<ProjectWorkspaceScreen> {
       case 'Tasks':
         return TaskHistory(base: '/projects/$id');
       case 'Documents':
-        return _DocumentsTab(projectId: id);
+        return ProjectDocumentsTab(projectId: id);
       case 'History':
-        return PmBlock<List<Json>>(
+        return ProjectHistoryList(projectId: id);
+    }
+    return const SizedBox.shrink();
+  }
+}
+
+/// A project's History (audit) list - also used by the main project screen.
+class ProjectHistoryList extends StatelessWidget {
+  const ProjectHistoryList({super.key, required this.projectId});
+  final int projectId;
+
+  @override
+  Widget build(BuildContext context) {
+    final id = projectId;
+    return PmBlock<List<Json>>(
           load: () async => rowsOf(await Api.get('/projects/$id/audit')),
           builder: (ctx, rows, _) => rows.isEmpty
               ? const MutedText('No history yet.')
@@ -211,8 +239,6 @@ class _ProjectWorkspaceScreenState extends State<ProjectWorkspaceScreen> {
                     }),
                 ]),
         );
-    }
-    return const SizedBox.shrink();
   }
 }
 
@@ -280,6 +306,16 @@ class _OverviewTab extends StatelessWidget {
         ]),
       if (vis.showSection('detail_record'))
         DetailSection('Record', children: [
+          if (s(p['project_kind']) != 'main' && i(p['parent_project_id']) == null && canEdit &&
+              (s(p['status']) == 'planning' || s(p['status']) == 'active'))
+            FieldRow(
+                'Main project',
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: SmallBtn('Attach to a main project', icon: Icons.link_rounded, onPressed: () async {
+                    if (await attachToMainProject(context, p)) onChanged();
+                  }),
+                )),
           if (s(p['customer_po_ref']) != null) FieldRow('Customer PO', p['customer_po_ref']),
           if (s(p['sales_order_ref']) != null) FieldRow('Sales order', p['sales_order_ref']),
           FieldRow(
@@ -890,15 +926,15 @@ class _UnitsTab extends StatelessWidget {
 
 // ── Documents ───────────────────────────────────────────────────────────────
 
-class _DocumentsTab extends StatefulWidget {
-  const _DocumentsTab({required this.projectId});
+class ProjectDocumentsTab extends StatefulWidget {
+  const ProjectDocumentsTab({super.key, required this.projectId});
   final int projectId;
 
   @override
-  State<_DocumentsTab> createState() => _DocumentsTabState();
+  State<ProjectDocumentsTab> createState() => _DocumentsTabState();
 }
 
-class _DocumentsTabState extends State<_DocumentsTab> {
+class _DocumentsTabState extends State<ProjectDocumentsTab> {
   List<Json>? _docs;
   String? _error;
   String? _dept;

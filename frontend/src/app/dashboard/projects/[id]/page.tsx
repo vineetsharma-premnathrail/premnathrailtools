@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { useRequireApp } from '@/hooks/useAuth'
 import { projectsApi } from '@/lib/api'
-import { PmProject } from '@/types'
+import { PmProjectX } from '@/components/projects/main/types'
 import { TEXT } from '@/lib/theme'
 import ProjectsNav from '@/components/projects/ProjectsNav'
 import ProjectWorkspace from './ProjectWorkspace'
@@ -18,7 +18,7 @@ export default function ProjectDetailPage() {
   const router = useRouter()
   const { id: projectId, error: linkError } = useRecordId(params.id as string)
 
-  const [project, setProject] = useState<PmProject | null>(null)
+  const [project, setProject] = useState<PmProjectX | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | string[]>('')
 

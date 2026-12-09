@@ -2,13 +2,13 @@
 
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { useRequireApp } from '@/hooks/useAuth'
+import { useRequireLandingTab } from '@/hooks/useRequireLandingTab'
 import { useCan } from '@/lib/permissions'
 import { p2pApi } from '@/lib/api'
 import { P2PRequest } from '@/types'
 import { TEXT } from '@/lib/theme'
 import { secondaryBtnStyle, StatChip, segmentBtnStyle } from '@/components/shared/ui'
-import P2PNav from '@/components/p2p/P2PNav'
+import P2PNav, { p2pHomeHref } from '@/components/p2p/P2PNav'
 import P2PRequestList, { P2PListStats } from '@/components/p2p/P2PRequestList'
 import ExportDialog, { ExportItem } from '@/components/erp/ExportDialog'
 import ImportDialog from '@/components/shared/ImportDialog'
@@ -47,7 +47,7 @@ const viewFromUrl = (): View | null => {
 }
 
 export default function P2PHomePage() {
-  const { isAuthorized, isLoading } = useRequireApp('p2p')
+  const { isAuthorized, isLoading } = useRequireLandingTab('p2p', 'purchase_requisitions', p2pHomeHref)
   const router = useRouter()
   const { can, canFeature } = useCan()
   const [requestedView, setView] = useState<View | null>(viewFromUrl)

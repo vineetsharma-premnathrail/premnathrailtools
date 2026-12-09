@@ -113,10 +113,11 @@ def _ensure_capa(user: User, inc: HrSafetyIncident, action: str) -> None:
 
 
 def _ensure_reporter(user: User) -> None:
-    if not (_can(user, "create") or can_perform(user, "hr", "me", "create")):
+    # Tick decides (owner, 2026-12-09): only Safety › Create, no longer My HR › Create.
+    if not _can(user, "create"):
         raise HTTPException(status_code=403, detail=(
-            "Reporting an incident needs 'Create' on My HR or 'Create' on HR & Administration › Safety. "
-            "Ask an admin to add My HR to your role in Organization › Role & Permissions."))
+            "Reporting an incident needs 'Create' on HR & Administration › Safety. "
+            "Ask an admin to tick it for your role in Organization › Role & Permissions."))
 
 
 def _load(db: Session, incident_id: int, lock: bool = False) -> HrSafetyIncident:
@@ -366,8 +367,8 @@ async def list_incidents(
 
 @router.get("/incidents/mine")
 async def my_incidents(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    """Incidents I reported, investigate, own a CAPA on, or was involved in (My HR)."""
-    ensure_tab_action(user, "hr", "me", "view")
+    """Incidents I reported, investigate, own a CAPA on, or was involved in."""
+    ensure_tab_action(user, "hr", TAB, "view")
     q = db.query(HrSafetyIncident).filter(or_(
         HrSafetyIncident.reported_by_id == user.id, HrSafetyIncident.created_by_id == user.id,
         HrSafetyIncident.investigation_lead_id == user.id,

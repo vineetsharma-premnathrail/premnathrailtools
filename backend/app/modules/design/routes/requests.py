@@ -279,10 +279,10 @@ async def create_request(payload: DesignRequestCreate, background_tasks: Backgro
     values = payload.model_dump()
     _validate(db, values)
     ensure_assignee_rule(db, user, LEAD_RULE, payload.lead_designer_id)
-    validate_links(db, pm_project_id=payload.pm_project_id, erp_project_id=payload.erp_project_id)
+    validate_links(db, pm_project_id=payload.pm_project_id, erp_project_id=payload.erp_project_id, what="a design request")
     reference, org_id = _crm_reference(db, payload.crm_source, payload.crm_record_id)
     link = {k: values.get(k) for k in ("order_project_id", "order_project_element_id")}
-    clean_op_link(db, link)
+    clean_op_link(db, link, what="a design request")
     if link["order_project_id"] and not (payload.customer_id or org_id):
         from app.modules.projects.models.project import PmProject
         org_id = db.get(PmProject, link["order_project_id"]).customer_id
@@ -334,8 +334,8 @@ async def update_request(request_id: int, payload: DesignRequestUpdate, db: Sess
         **changes, "pm_project_id": changes.get("pm_project_id", req.pm_project_id),
         "pm_milestone_id": changes.get("pm_milestone_id", req.pm_milestone_id),
     })
-    validate_links(db, **{k: v for k, v in changes.items() if k in ("pm_project_id", "erp_project_id")})
-    clean_op_link(db, changes, current_project_id=req.order_project_id, current_element_id=req.order_project_element_id)
+    validate_links(db, what="a design request", **{k: v for k, v in changes.items() if k in ("pm_project_id", "erp_project_id")})
+    clean_op_link(db, changes, current_project_id=req.order_project_id, current_element_id=req.order_project_element_id, what="a design request")
     ensure_assignee_rule(db, user, LEAD_RULE, changes.get("lead_designer_id"), req.lead_designer_id)
     if "title" in changes and not (changes["title"] or "").strip():
         raise HTTPException(status_code=400, detail="Title can't be empty.")

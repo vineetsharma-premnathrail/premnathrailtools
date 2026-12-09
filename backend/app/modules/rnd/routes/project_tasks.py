@@ -49,6 +49,7 @@ from app.modules.rnd.models.project import RndProject
 from app.modules.rnd.models.project_task import RndProjectTask, RndProjectTaskEvent
 from app.modules.rnd.models.task_approval import RndTaskApproval
 from app.modules.projects import workflow as pm_wf
+from app.modules.projects.main_guard import assert_workable_project
 from app.modules.projects.models.project import PmProject
 from app.modules.rnd.scope import ensure_in_scope
 from app.modules.rnd.services import project_roles as roles
@@ -649,6 +650,7 @@ async def create_project_task(
             raise HTTPException(status_code=422, detail=f"{project.project_number} is linked to a Project Management project — give the task on that project instead (it is listed under the same code in All Projects).")
     elif pm_project_id:
         project = _pm_parent(db, pm_project_id, user)
+        assert_workable_project(db, project.id, "an R&D task")  # a main project carries no work (owner, 2026-12-09)
         if project.pm.status in ("closed", "cancelled"):
             raise HTTPException(status_code=422, detail=f"{project.project_number} is {project.pm.status} — R&D tasks can only be given on a running project. Pick another project, or ask management to reopen this one.")
     elif project_id:

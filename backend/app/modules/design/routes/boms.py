@@ -529,9 +529,9 @@ async def create_bom(
     product = _validate_item(db, payload.product_item_id, "Product")
     if product.status != "active":
         raise HTTPException(status_code=400, detail=f"{product.item_code} is {product.status} in Item Master — a BOM needs an active product item.")
-    validate_links(db, pm_project_id=payload.pm_project_id, erp_project_id=payload.erp_project_id, design_request_id=payload.design_request_id)
+    validate_links(db, pm_project_id=payload.pm_project_id, erp_project_id=payload.erp_project_id, design_request_id=payload.design_request_id, what="a BOM")
     link = {"order_project_id": payload.order_project_id, "order_project_element_id": payload.order_project_element_id}
-    clean_op_link(db, link)
+    clean_op_link(db, link, what="a BOM")
     if not link["order_project_id"] and payload.design_request_id:
         # A BOM made for an Order Project's design request belongs to that project.
         src = db.get(DesignRequest, payload.design_request_id)
@@ -609,8 +609,8 @@ async def update_bom(bom_id: int, payload: DesignBomUpdate, db: Session = Depend
             raise HTTPException(status_code=400, detail=f"{bom.bom_number} must have an owner.")
         get_workflow_user(db, changes["owner_id"], "owner")
         ensure_assignee_rule(db, user, OWNER_RULE, changes["owner_id"], bom.owner_id)
-    validate_links(db, **{k: v for k, v in changes.items() if k in ("pm_project_id", "erp_project_id", "design_request_id")})
-    clean_op_link(db, changes, current_project_id=bom.order_project_id, current_element_id=bom.order_project_element_id)
+    validate_links(db, what="a BOM", **{k: v for k, v in changes.items() if k in ("pm_project_id", "erp_project_id", "design_request_id")})
+    clean_op_link(db, changes, current_project_id=bom.order_project_id, current_element_id=bom.order_project_element_id, what="a BOM")
     if changes.get("document_id") and not db.query(DesignDocument.id).filter(DesignDocument.id == changes["document_id"]).first():
         raise HTTPException(status_code=400, detail=f"Drawing #{changes['document_id']} wasn't found.")
     changed = [k for k, v in changes.items() if getattr(bom, k) != v]

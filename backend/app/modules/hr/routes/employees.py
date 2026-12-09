@@ -52,8 +52,8 @@ router = APIRouter(prefix="/hr/employees", tags=["HR"])
 # HR-team gate for this file: hr app + Permission Matrix › HR › employees.
 require_hr = require_hr_tab("employees")
 require_hr_edit = require_hr_tab("employees", "edit")  # employee documents are part of the record
-# Org chart: its own tab, also shown to employees on My HR.
-require_org_chart = require_hr_tab(("org_chart", "me"))
+# Org chart: its own tab only — tick decides (owner, 2026-12-09).
+require_org_chart = require_hr_tab("org_chart")
 
 # Feature gates inside the employee record (core/features/hr.py): the
 # statutory IDs are the sensitive switch, the rest of the PII is the

@@ -7,6 +7,7 @@ import { navScrollRef } from '@/components/shared/navScroll'
 import { usePathname } from 'next/navigation'
 import { useAuth } from '@/hooks/useAuth'
 import { filterTabsByAccess } from '@/lib/tabAccess'
+import type { User as AuthUser } from '@/types'
 import { canFeature } from '@/lib/permissions'
 import { isLiveQualityHref } from '@/components/quality/qualityLive'
 import NotificationBell from '@/components/erp/NotificationBell'
@@ -59,14 +60,27 @@ function TabIcon({ name }: { name: string }) {
   return Glyph ? <Glyph size={15} /> : null
 }
 
+function qualityAllowedTabs(user: AuthUser | null | undefined) {
+  return filterTabsByAccess('quality', TABS.filter((t) => isLiveQualityHref(t.href)), user)
+    .filter((t) => !('feature' in t) || canFeature(user, 'quality', t.subtabKey, t.feature, 'view'))
+}
+
+/**
+ * Where "Quality" takes `user`: its landing tab when the role may view it, else
+ * the first tab they may open (owner, 2026-12-09: a role without the landing
+ * tab's View hit a "You don't have access" banner). Same rule as crmHomeHref.
+ */
+export function qualityHomeHref(user: AuthUser | null | undefined): string | undefined {
+  return qualityAllowedTabs(user)[0]?.href
+}
+
 export default function QualityNav() {
   const pathname = usePathname()
   const { user } = useAuth()
   // Settings sits as a gear next to the bell, not as a tab (same as R&D).
   // Gauges is a feature of Masters (core/features/quality.py: quality:masters.calibration, "Gauges tab").
   // Only the live tabs show (qualityLive.ts, one list); the rest of TABS keeps its code for later.
-  const allowedTabs = filterTabsByAccess('quality', TABS.filter((t) => isLiveQualityHref(t.href)), user)
-    .filter((t) => !('feature' in t) || canFeature(user, 'quality', t.subtabKey, t.feature, 'view'))
+  const allowedTabs = qualityAllowedTabs(user)
   const visibleTabs = allowedTabs.filter((t) => t.href !== '/dashboard/quality/settings')
   const settingsTab = allowedTabs.find((t) => t.href === '/dashboard/quality/settings')
 

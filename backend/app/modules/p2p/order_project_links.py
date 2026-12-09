@@ -52,6 +52,7 @@ from app.modules.p2p.models.purchase_order import P2PPurchaseOrder, P2PPurchaseO
 from app.modules.projects import so_projects as op_core
 from app.modules.projects.models.element import PmProjectElement
 from app.modules.projects.models.project import PmProject
+from app.modules.projects.main_guard import assert_workable_project
 
 EPS = 1e-6
 # PR statuses whose lines no longer count as open demand.
@@ -89,6 +90,7 @@ def link_pr_lines(db: Session, pr: P2PRequest, rows: list[tuple], *, draft: bool
     Raises HTTPException 404/422 with the line named and the fix."""
     wo_el = _work_order_element(db, pr)
     scope_id = pr.order_project_id or (wo_el.project_id if wo_el is not None else None)
+    assert_workable_project(db, scope_id, "a purchase request")  # a main project only groups sub projects
     scope = db.get(PmProject, scope_id) if scope_id else None
     single = None
     if scope is not None:

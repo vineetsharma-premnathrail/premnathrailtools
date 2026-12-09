@@ -51,7 +51,7 @@ from datetime import date, datetime, timezone
 from typing import Callable
 
 from fastapi import HTTPException
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from app.modules.main.models.user import User
 from app.modules.projects.models.element import PmProjectElement, PM_ELEMENT_LOT_LINE_TYPES
@@ -355,6 +355,11 @@ def refresh_project_status(project: PmProject, so: SalesOrder | None = None) -> 
         project.status = "cancelled"
         if not project.cancel_reason:
             project.cancel_reason = f"Sales order {so.display_number} was cancelled."
+        project.held_by_parent = False
+        db = object_session(project)
+        if db is not None:
+            from app.modules.projects import main_projects
+            main_projects.rollup_for_sub(db, project, None)  # its main project follows (no actor: not audited)
     return project.status
 
 

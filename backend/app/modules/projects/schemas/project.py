@@ -52,6 +52,8 @@ class PmProjectCreate(_PoSoCheck):
     # Optional CRM source ('inquiry' | 'tender' + its id), for traceability. Does not freeze the CRM record.
     source_kind: str | None = None
     source_id: int | None = None
+    # Make the new project a sub project of this main project (kind 'main', Planning or Active).
+    parent_project_id: int | None = None
 
 
 class PmProjectWithMachineCreate(BaseModel):
@@ -73,6 +75,8 @@ class PmProjectWithMachineCreate(BaseModel):
     internal_order_id: int | None = None
     source_kind: str | None = None
     source_id: int | None = None
+    # The NEW project becomes a sub project of this main project (a main is never created here).
+    parent_project_id: int | None = None
     machine: ProjectCreateOptionalSerial
 
 
@@ -93,6 +97,29 @@ class PmProjectUpdate(_PoSoCheck):
     # Drafted on the Overview closure panel so the Final Project Report includes them.
     closure_note: str | None = None
     lessons_learned: str | None = None
+
+
+class PmMainProjectCreate(BaseModel):
+    """A main project: an umbrella over sub projects that carries no work of its own.
+    No PO / SO numbers, no machine. Code blank = next MP-<year>-NN; or typed (must start with MP-)."""
+    project_code: str | None = None
+    name: str
+    client_name: str | None = None
+    customer_id: int | None = None
+    description: str | None = None
+    # The program manager. Blank = the person creating the main project.
+    project_manager_id: int | None = None
+    priority: str = DEFAULT_PRIORITY
+    start_date: date | None = None
+    target_handover_date: date | None = None
+
+
+class PmAttachPayload(BaseModel):
+    parent_project_id: int
+
+
+class PmDetachPayload(BaseModel):
+    reason: str | None = None
 
 
 class PmProjectTransitionPayload(BaseModel):
@@ -194,3 +221,45 @@ class PmProjectResponse(BaseModel):
     # The machine registered with this project (first live one); None for projects without one.
     machine_id: int | None = None
     machine_serial: str | None = None
+
+    # Main / sub projects. A main's progress, dates, health and stage summary are computed from its subs.
+    project_kind: str = "project"
+    parent_project_id: int | None = None
+    parent_project_code: str | None = None
+    parent_project_name: str | None = None
+    # On hold only because the main project was put on hold (resuming the main resumes it).
+    held_by_parent: bool = False
+    # Every sub project of a main, whatever the viewer's data scope (0 for a normal project).
+    sub_count: int = 0
+
+
+class PmMainOption(BaseModel):
+    id: int
+    project_code: str
+    name: str
+    client_name: str | None = None
+    customer_id: int | None = None
+    status: str
+
+
+class PmSubsRollup(BaseModel):
+    progress_percent: int = 0
+    start_date: date | None = None
+    target_handover_date: date | None = None
+    # None when the viewer lacks Project Management > Overview > View (budget_hidden true).
+    budget_total: float | None = 0.0
+    spend_total: float | None = 0.0
+    budget_hidden: bool = False
+    # True when budget / spend cover only the sub projects the viewer may open.
+    budget_partial: bool = False
+    status_counts: dict[str, int] = {}
+    stage_summary: str = ""
+    open_sub_codes: list[str] = []
+    # Open subs the viewer can't open (only counted for a viewer who sees the main through some subs).
+    hidden_open_sub_count: int = 0
+
+
+class PmSubsResponse(BaseModel):
+    subs: list[PmProjectResponse] = []
+    hidden_sub_count: int = 0
+    rollup: PmSubsRollup = PmSubsRollup()

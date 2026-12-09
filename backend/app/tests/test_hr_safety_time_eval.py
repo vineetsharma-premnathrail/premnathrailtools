@@ -26,6 +26,8 @@ ME = ["hr:me:view", "hr:me:create", "hr:me:edit"]
 HR_ATT = ["hr:attendance:view", "hr:attendance:edit", "hr:attendance:export", "hr:approvals:view",
           "hr:approvals:approve", "hr:approvals:reject"]
 EHS = ["hr:safety:view", "hr:safety:create", "hr:safety:edit", "hr:safety:export", "hr:safety:print", "hr:safety:delete"]
+# 2026-12-09 owner, tick decides: reporting needs Safety › Create (My HR › Create no longer does it).
+REPORTER = ME + ["hr:safety:create"]
 
 
 @pytest.fixture(autouse=True)
@@ -201,7 +203,7 @@ def ehs(db):
     officer = _user(db, "ehs.officer@premnathrail.com", ME + EHS, branch_id=plant.id)
     lead = _user(db, "ehs.lead@premnathrail.com", ME, branch_id=plant.id)
     owner = _user(db, "ehs.owner@premnathrail.com", ME, branch_id=plant.id)
-    welder = _user(db, "ehs.welder@premnathrail.com", ME, branch_id=plant.id)
+    welder = _user(db, "ehs.welder@premnathrail.com", REPORTER, branch_id=plant.id)
     outsider = _user(db, "ehs.nobody@premnathrail.com", ["hr:dashboard:view"])
     db.commit()
     return {"plant": plant, "head": head, "partner": partner, "officer": officer, "lead": lead, "owner": owner,
@@ -325,6 +327,8 @@ def test_report_validation_and_delete_rules(client, db, ehs):
                 persons=[{"person_type": "visitor", "external_name": "Ravi", "outcome": "fatal"}])
     assert r.status_code == 400 and "Fatal" in r.json()["detail"]
     assert _report(client, w["outsider"], w["plant"]).status_code == 403
+    r = _report(client, w["lead"], w["plant"])  # My HR › Create only: tick decides (2026-12-09)
+    assert r.status_code == 403 and "Safety" in r.json()["detail"]
     inc = _report(client, w["officer"], w["plant"], incident_type="first_aid", severity="low").json()
     assert not inc["reportable"]
     assert client.delete(f"{S}/incidents/{inc['id']}", headers=hdr(w["officer"])).status_code == 200

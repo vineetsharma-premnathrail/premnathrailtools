@@ -209,6 +209,12 @@ register_direct(
     default_channels=BELL_TEAMS, kind="assignment",
 )
 register_direct(
+    "projects", "pm_sub_project_update", "Sub project update",
+    "The program manager of the main project",
+    "a sub project of your main project is put on hold, attached, detached or runs late",
+    default_channels=BELL, kind="info",
+)
+register_direct(
     "projects", "sales_order_project_needed", "Confirmed order waiting for its project",
     "Every Project Manager who can open Project Management",
     "a confirmed New Project order is waiting for its project to be created",

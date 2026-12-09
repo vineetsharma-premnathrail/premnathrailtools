@@ -152,7 +152,7 @@ async def create_system(
     # Role visibility (Role & Permissions › Hydraulic & Pneumatic › Systems › Visibility): a type the role does not
     # offer is refused with the reason (the form's default Hydraulic is checked too). The type can't change later.
     visibility.ensure_option_allowed(user, VISIBILITY_KEY, "system_type", data.get("system_type"))
-    clean_op_link(db, data)
+    clean_op_link(db, data, what="a hydraulic system")
     ensure_assignee_rule(db, user, OWNER_RULE, data.get("owner_id"))
     system = HydSystem(**data, system_number=generate_system_number(db, data["system_type"]), created_by_id=user.id)
     db.add(system)
@@ -188,7 +188,7 @@ async def update_system(
     merged = {c: getattr(system, c) for c in ("working_pressure_bar", "max_pressure_bar", "operating_temp_min_c", "operating_temp_max_c")}
     merged.update(updates)
     _validate(db, merged)
-    clean_op_link(db, updates, current_project_id=system.order_project_id, current_element_id=system.order_project_element_id)
+    clean_op_link(db, updates, current_project_id=system.order_project_id, current_element_id=system.order_project_element_id, what="a hydraulic system")
     ensure_assignee_rule(db, _perm, OWNER_RULE, updates.get("owner_id"), system.owner_id)
     for field, val in updates.items():
         setattr(system, field, val)

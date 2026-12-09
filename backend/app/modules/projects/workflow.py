@@ -384,6 +384,9 @@ def auto_complete(db: Session, project: PmProject, actor: User | None) -> None:
     notify_many(db, project_owner_ids(db, project), actor, "Project technically complete",
                 f"{project.project_code} {project.name}: every WBS is accepted. Finish the closure checklist and the Final Project Report to close it.",
                 "pm_project_technically_complete", "pm_project", project.id)
+    # A sub project's main follows its subs (main_projects.rollup_main).
+    from app.modules.projects import main_projects
+    main_projects.rollup_for_sub(db, project, actor)
 
 
 def require_project_active(project: PmProject) -> None:

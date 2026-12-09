@@ -9,7 +9,8 @@ import { HrDashboard, HrDashboardCount } from '@/types'
 import { TEXT, GLASS, SHADOWS, DANGER, WARNING, SUCCESS, INFO, BORDER } from '@/lib/theme'
 import { secondaryBtnStyle, RowCount, pillStyle } from '@/components/shared/ui'
 import { extractErrorMessages } from '@/lib/validation'
-import HrNav from '@/components/hr/HrNav'
+import HrNav, { hrHomeHref } from '@/components/hr/HrNav'
+import { canViewTab } from '@/lib/tabAccess'
 import { recordPath } from '@/lib/recordRef'
 import { personLabel } from '@/components/hr/masters/masterUi'
 
@@ -161,10 +162,13 @@ export default function HrDashboardPage() {
   const [showMore, setShowMore] = useState(false)
   const [updatedAt, setUpdatedAt] = useState<string | null>(null)
 
-  // The dashboard is an HR-team screen; everyone else lands on My HR.
+  // The dashboard is an HR-team screen. A role without HR › Dashboard › View
+  // goes to the first HR tab it may open (e.g. My HR) instead of a dashboard
+  // that would only answer 403 (owner, 2026-12-09; same as CRM).
+  const seesDashboard = isHr && canViewTab('hr', 'dashboard', user)
   useEffect(() => {
-    if (!isLoading && user && !isHr) router.replace('/dashboard/hr/me')
-  }, [isLoading, user, isHr, router])
+    if (!isLoading && user && !seesDashboard) router.replace(hrHomeHref(user) || '/dashboard')
+  }, [isLoading, user, seesDashboard, router])
 
   // State is only set in the async callbacks, so the initial load from the
   // effect below doesn't trigger a synchronous re-render.
@@ -176,15 +180,15 @@ export default function HrDashboardPage() {
   }, [])
 
   useEffect(() => {
-    if (isHr) fetchDashboard()
-  }, [isHr, fetchDashboard])
+    if (seesDashboard) fetchDashboard()
+  }, [seesDashboard, fetchDashboard])
 
   const load = () => {
     setLoading(true)
     fetchDashboard()
   }
 
-  if (isLoading || !user || !isHr) return null
+  if (isLoading || !user || !seesDashboard) return null
 
   const d = data
   const dash = loading && !d ? '…' : '—'

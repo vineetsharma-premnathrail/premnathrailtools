@@ -2,10 +2,10 @@
 
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { useRequireApp } from '@/hooks/useAuth'
+import { useRequireLandingTab } from '@/hooks/useRequireLandingTab'
 import { rndApi } from '@/lib/api'
 import { TEXT, GLASS, SHADOWS, BORDER } from '@/lib/theme'
-import RndNav from '@/components/rnd/RndNav'
+import RndNav, { rndHomeHref } from '@/components/rnd/RndNav'
 import { extractErrorMessages } from '@/lib/validation'
 import { formatDate } from '@/lib/format'
 import { recordPath } from '@/lib/recordRef'
@@ -48,7 +48,7 @@ function CardHeader({ title, href }: { title: string; href: string }) {
 }
 
 export default function RndDashboardPage() {
-  const { isAuthorized, isLoading } = useRequireApp('rnd')
+  const { isAuthorized, isLoading } = useRequireLandingTab('rnd', 'dashboard', rndHomeHref)
   const [data, setData] = useState<RndDashboardData | null>(null)
   // null = not loaded, or no access to R&D › Requirements (the requirement tile/card are then hidden).
   const [requirements, setRequirements] = useState<RndRequirementRow[] | null>(null)
