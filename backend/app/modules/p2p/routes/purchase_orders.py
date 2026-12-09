@@ -105,8 +105,7 @@ def pos_to_send_to_vendor(db: Session = Depends(get_db), user: User = Depends(ge
     rows = (db.query(P2PPurchaseOrder)
             .filter(P2PPurchaseOrder.status.notin_(("draft", "cancelled")), P2PPurchaseOrder.created_at >= since,
                     P2PPurchaseOrder.closed_at.is_(None),
-                    P2PPurchaseOrder.sent_to_vendor_at.is_(None)
-                    | (P2PPurchaseOrder.store_release_required.is_(True) & P2PPurchaseOrder.released_to_store_at.is_(None)))
+                    P2PPurchaseOrder.sent_to_vendor_at.is_(None))
             .order_by(P2PPurchaseOrder.id.desc()).limit(300).all())
     mine = [po for po in rows if po_terms.po_buyer_id(db, po) == user.id and po_terms.has_document(po)]
     if not mine:
@@ -120,8 +119,7 @@ def pos_to_send_to_vendor(db: Session = Depends(get_db), user: User = Depends(ge
         pr = db.get(P2PRequest, po.p2p_request_id) if po.p2p_request_id else None
         out.append({"id": po.id, "po_number": po.po_number, "tally_po_number": tally_no(po), "vendor_name": po.vendor_name,
                     "p2p_number": pr.p2p_number if pr else None, "po_date": po.po_date.isoformat() if po.po_date else None,
-                    "to_send": po.sent_to_vendor_at is None,
-                    "to_move": bool(po.store_release_required) and po.released_to_store_at is None})
+                    "to_send": True})
     return out
 
 

@@ -252,6 +252,7 @@ from app.modules.hr.models.travel import HrTravelRequest
 from app.modules.hr.models.expense import HrExpenseClaim, HrExpenseClaimItem
 from app.modules.hr.models.safety import HrSafetyIncident, HrSafetyIncidentPerson, HrSafetyAction, HrSafetyAttachment
 from app.modules.hr.models.overtime import HrOvertime
+from app.modules.hr.models.profile_change import HrProfileChangeRequest  # noqa: F401
 from app.modules.hr.models.assignment import HrEmployeeAssignment
 from app.modules.hr.models.roster import HrShiftPattern, HrShiftRoster
 from app.modules.hr.models.punch import HrPunch

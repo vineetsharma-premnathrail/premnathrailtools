@@ -39,6 +39,8 @@ class P2PGoodsReceiptItemPayload(BaseModel):
     # (issue only after the check); quality_inspector_id = the person who checks it (required when True).
     quality_check: bool | None = None
     quality_inspector_id: int | None = None
+    # Required when this line receives more than the PO has pending (owner, 2026-12-09).
+    over_receipt_reason: str | None = Field(default=None, max_length=500)
 
 
 class P2PGoodsReceiptItemInspectPayload(BaseModel):
@@ -83,6 +85,7 @@ class P2PGoodsReceiptItemResponse(BaseModel):
     quality_lot_decision: str | None = None
     rejection_reason: str | None = None
     remarks: str | None = None
+    over_receipt_reason: str | None = None
     # Store batches of this line (heat no., TC) — filled in by the route.
     batches: list[dict] = Field(default_factory=list)
     invoice_quantity: float | None = None

@@ -441,7 +441,7 @@ async def dispatch_stock_transfer(
         title=f"Stock transfer {transfer.transfer_number} dispatched to {to_loc.name if to_loc else 'your store'}",
         message=f"Stock transfer {transfer.transfer_number} left {from_loc.name if from_loc else 'the sending store'} for "
                 f"{to_loc.name if to_loc else 'your store'}{' by vehicle ' + transfer.vehicle_number if transfer.vehicle_number else ''}. "
-                "Confirm receipt in Store › Transfers when it arrives (pick the bins there).",
+                "Confirm receipt in Store › Inward › Transfer Receipts when it arrives (pick the bins there).",
         entity_type="stock_transfer", entity_id=transfer.id, actor=user,
         can_open=location_opener(db, transfer.to_location_id), skip_user_ids={to_loc.manager_user_id} - {None} if to_loc else None,
     )

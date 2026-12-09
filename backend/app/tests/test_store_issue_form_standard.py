@@ -69,8 +69,8 @@ def _minimal(env) -> dict[str, dict]:
     """A minimal valid payload per issue type."""
     return {
         "production": {},
-        "maintenance": {"asset_id": env["asset"].id},
-        "project": {"erp_project_id": env["project"].id, "challan_number": "DC-P1"},
+        "maintenance": {"asset_text": "CNC-02 lathe"},
+        "project": {"project_text": "PEW-17A", "challan_number": "DC-P1"},
         "general": {"department_id": env["dept"].id},
         "rework": {"project_or_work_order": "WO-77"},
         "testing": {"ncr_id": env["ncr"].id, "destructive": True},
@@ -84,7 +84,7 @@ def _minimal(env) -> dict[str, dict]:
 
 # A field whose absence the type must refuse, and the label the 422 names.
 _REQUIRED_PROBE = {
-    "maintenance": ("asset_id", "Machine / asset"),
+    "maintenance": ("asset_text", "Machine / asset"),
     "project": ("challan_number", "Delivery challan no."),
     "general": ("department_id", "Department"),
     "rework": ("project_or_work_order", "Work order no."),
@@ -179,3 +179,21 @@ def test_lookups(client, db, env):
     vendors = client.get(f"{API}/lookups/vendors", headers=h).json()
     assert any(v["id"] == env["vendor"].id for v in vendors)
     assert client.get(f"{API}/lookups/nonsense", headers=h).status_code == 404
+
+
+def test_project_and_machine_are_typed_and_show_in_against(client, db, env):
+    """Owner, 2026-12-09: the project (Production / Project-site) and the machine + work order (Maintenance) are typed,
+    not picked, and the typed values show in the issue's Against line."""
+    h = _h(env["keeper"])
+    std = client.get(f"{API}/form-standard", headers=h).json()
+    assert [(f["key"], f["kind"]) for f in std["maintenance"]["fields"]] == [("project_or_work_order", "text"), ("asset_text", "text")]
+    assert std["project"]["fields"][0]["key"] == "project_text"
+    r = client.post(API, json={"location_id": env["loc"].id, "issue_type": "maintenance", "project_or_work_order": "WO-12",
+                               "asset_text": " Press 3 ", "items": [{"item_id": env["item"].id, "quantity": 1}]}, headers=h)
+    assert r.status_code == 200, r.text
+    assert r.json()["asset_text"] == "Press 3" and r.json()["project_or_work_order"] == "WO-12"
+    assert "Machine Press 3" in (r.json()["against_label"] or "")
+    r = client.post(API, json={"location_id": env["loc"].id, "issue_type": "production", "project_text": "PEW-70",
+                               "items": [{"item_id": env["item"].id, "quantity": 1}]}, headers=h)
+    assert r.status_code == 200, r.text
+    assert r.json()["project_text"] == "PEW-70" and "Project PEW-70" in (r.json()["against_label"] or "")

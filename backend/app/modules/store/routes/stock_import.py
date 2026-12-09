@@ -209,14 +209,14 @@ async def export_stock(
 
     ws = wb.active
     ws.title = "Balances"
-    sheet(ws, ["Item Code", "Item Name", "Category", "Subcategory", "Store", "UOM", "On Hand", "Reserved", "Available", "Quarantine"],
-          [16, 34, 22, 20, 22, 8, 12, 12, 12, 12])
+    sheet(ws, ["Item Code", "Item Name", "Technical Details", "Category", "Subcategory", "Store", "UOM", "On Hand", "Reserved", "Available", "Quarantine"],
+          [16, 34, 40, 22, 20, 22, 8, 12, 12, 12, 12])
     balances = [b for b in db.query(StoreStockBalance).all()
                 if (allowed is None or b.location_id in allowed) and _match(items.get(b.item_id), locs.get(b.location_id), location_id, category, subcategory, search)]
     balances.sort(key=lambda b: ((items[b.item_id].item_name if b.item_id in items else ""), (locs[b.location_id].name if b.location_id in locs else "")))
     for b in balances:
         i, l = items.get(b.item_id), locs.get(b.location_id)
-        ws.append(safe_row([i.item_code if i else "", i.item_name if i else "", (i.category or "") if i else "", (i.subcategory or "") if i else "",
+        ws.append(safe_row([i.item_code if i else "", i.item_name if i else "", ((i.specification or i.description or "") if i else ""), (i.category or "") if i else "", (i.subcategory or "") if i else "",
                             l.name if l else "", i.uom if i else "", b.on_hand_qty, b.reserved_qty, b.on_hand_qty - b.reserved_qty, b.quarantine_qty or 0]))
     ws.auto_filter.ref = ws.dimensions
 

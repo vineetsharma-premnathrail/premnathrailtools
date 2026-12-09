@@ -45,55 +45,30 @@ String poWaitingText(Json po) {
 /// A PO cancelled because its approval was rejected: say "Rejected in approval", not "Cancelled".
 bool poIsRejected(Json po) => jStr(po, 'status') == 'cancelled' && jStr(asJson(po['approval']), 'status') == 'rejected';
 
-/// Move to GRN is the PO's purchaser's step; the Purchase head and an admin may stand in.
-bool mayMoveToGrn(Json h) =>
-    P2pAccess.isAdmin ||
-    P2pAccess.feat('purchase_requisitions', 'all_lines', 'edit') ||
-    (P2pAccess.me != null && P2pAccess.me == jInt(asJson(h['rfq']), 'buyer_id'));
+typedef PoActionState = ({bool open, bool approved, String closeWhy});
 
-typedef PoActionState = ({bool open, bool approved, bool needsMove, String moveWhy, String closeWhy});
-
-PoActionState poActionState(Json po, Json h, {required bool canEdit, required bool canMove}) {
+/// A PO Accounts uploaded goes to the store by itself with its final approval; nobody moves it.
+PoActionState poActionState(Json po, Json h, {required bool canEdit}) {
   final open = !(jStr(po, 'status') == 'cancelled' || po['closed_at'] != null);
   final approved = poIsApproved(po, jStr(h, 'state') ?? '');
-  final needsMove = jBool(po, 'store_release_required') && po['released_to_store_at'] == null;
+  final notAtStore = jBool(po, 'store_release_required') && po['released_to_store_at'] == null;
   final blocked = jStr(asJson(h['reopen_request']), 'status') == 'pending';
-  final rfq = asJson(h['rfq']);
-  final moveWhy = !canMove
-      ? 'Move to GRN is done by ${jStr(rfq, 'buyer_name') ?? 'the purchaser of this PO'} (the purchaser), or the Purchase head when the purchaser is away.'
-      : blocked
-          ? 'A request to take this vendor back is waiting for approval.'
-          : !approved
-              ? 'The PO is not approved yet (${poWaitingText(po)}). Once it is approved you can move it.'
-              : '';
   final closeWhy = !canEdit
       ? 'Closing a PO needs Edit on Procurement › Purchase Orders. Ask an admin to add it to your role in Organization › Role & Permissions.'
       : blocked
           ? 'A request to take this vendor back is waiting for approval.'
           : !approved
               ? 'Only an approved PO can be closed (${poWaitingText(po)}).'
-              : needsMove
-                  ? 'Move the PO to GRN first; it can be closed after the store has had it.'
+              : notAtStore
+                  ? 'The PO is not with the store yet; it goes there with its final approval. Refresh in a moment, or ask an admin if it stays like this.'
                   : '';
-  return (open: open, approved: approved, needsMove: needsMove, moveWhy: moveWhy, closeWhy: closeWhy);
+  return (open: open, approved: approved, closeWhy: closeWhy);
 }
 
 String _writtenOff(List<Json> items) => items
     .where((i) => jD(i, 'closed_short_qty') > 0)
     .map((i) => '${i['item_name']} ${fmtQty(i['closed_short_qty'])} ${jStr(i, 'unit') ?? ''}'.trim())
     .join(', ');
-
-/// Confirm + Move to GRN. True when moved.
-Future<bool> moveToGrn(BuildContext context, Json po) async {
-  final yes = await confirmDialog(context,
-      title: 'Move to GRN?',
-      message: 'PO ${poLabel(po['po_number'], po['tally_po_number'])} is approved. After this the store can receive the goods against it, and the purchaser and the '
-          'requester are told. This cannot be undone.',
-      confirmLabel: 'Move to GRN');
-  if (!yes || !context.mounted) return false;
-  return runAction(context, () => Api.post('/p2p/po-desk/purchase-orders/${po['id']}/move-to-grn', data: {'note': null}),
-      success: 'PO ${poLabel(po['po_number'], po['tally_po_number'])} was moved to GRN: the store can now receive it.');
-}
 
 /// Close PO: what was not received is written off for good. Returns the notice, or null when cancelled.
 Future<String?> closePo(BuildContext context, Json po) async {
@@ -204,7 +179,7 @@ Future<bool> reuploadTallyPo(BuildContext context, {required int poId, required 
 }
 
 Widget _filePickRow(MultipartFile? file, String empty, VoidCallback onPick) => Row(children: [
-      Expanded(child: Text(file?.filename ?? empty, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14))),
+      Expanded(child: labelWithStar(file?.filename ?? empty, const TextStyle(fontSize: 14), overflow: TextOverflow.ellipsis)),
       const SizedBox(width: 8),
       secondaryBtn(file == null ? 'Attach PDF' : 'Change', onPick, icon: Icons.attach_file_rounded),
     ]);
@@ -333,7 +308,7 @@ Future<bool> deskUploadPo(BuildContext context, Json h) async {
         Text('PO value (incl. tax): ${money(total)}', style: const TextStyle(fontWeight: FontWeight.w700)),
         const Hint("The boxes start with the vendor's quoted rate and GST; change them to match the Tally PO. Lower a quantity to order less than is "
             'left (the rest can go on another PO). Un-tick a line to leave it off this PO. The PO goes to the purchaser, who adds the terms pages; '
-            'saving them sends it for approval. The store receives it only after Move to GRN.'),
+            'saving them sends it for approval. It goes to the store by itself once it is approved.'),
       ];
     },
     onSave: () async {
@@ -416,7 +391,7 @@ const _poStatus = <String, (String, int)>{
 }
 
 /// One vendor sent to Accounts: Details · Documents · Purchase orders, with Upload PO,
-/// Papers checked, Move to GRN, Close PO and Ask to reopen.
+/// Papers checked, Close PO and Ask to reopen.
 class HandoffScreen extends StatefulWidget {
   const HandoffScreen({super.key, required this.handoffId});
   final int handoffId;
@@ -642,8 +617,8 @@ class _HandoffScreenState extends State<HandoffScreen> {
               DetailSection('Next step', children: [
                 Text(remaining
                     ? 'Make the PO in Tally for this vendor, then Upload PO: it goes to the purchaser, who adds the terms pages and sends it to the PO '
-                        'approvers and a Director. When it is approved, the purchaser sends it to the vendor and clicks Move to GRN so the store can receive it.'
-                    : 'Every awarded quantity is on a PO. When a PO is approved, the purchaser clicks Move to GRN so the store can receive it. '
+                        'approvers and a Director. When it is approved, it goes to the store by itself and the purchaser sends it to the vendor.'
+                    : 'Every awarded quantity is on a PO. A PO goes to the store by itself once it is approved. '
                         'A PO that will not be received in full can be closed short.'),
                 const SizedBox(height: 8),
                 if (newVendor && papersRequired)
@@ -698,7 +673,7 @@ class _HandoffScreenState extends State<HandoffScreen> {
   Widget _poCard(Json po, Json h, String state, bool canCreate, bool canEdit, bool seePrices, bool iAmBuyer, bool reopenPending) {
     final st = _deskPoStatus(po, state);
     final cancelled = jStr(po, 'status') == 'cancelled';
-    final a = poActionState(po, h, canEdit: canEdit, canMove: mayMoveToGrn(h));
+    final a = poActionState(po, h, canEdit: canEdit);
     final rfqId = jInt(po, 'rfq_id') ?? jInt(asJson(h['rfq']), 'id')!;
     final off = _writtenOff(jList(po, 'items'));
     return Opacity(
@@ -717,7 +692,7 @@ class _HandoffScreenState extends State<HandoffScreen> {
         if (po['released_to_store_at'] != null)
           Hint('Sent to store ${fmtDate(po['released_to_store_at'])}${jStr(po, 'released_to_store_by_name') != null ? ' by ${po['released_to_store_by_name']}' : ''}')
         else if (jBool(po, 'store_release_required') && !cancelled)
-          Hint(a.approved ? 'Approved - purchaser moves it to GRN' : 'After approval: purchaser moves it to GRN', color: const Color(0xFF7C3AED)),
+          const Hint('Goes to the store on approval', color: Color(0xFF7C3AED)),
         if (off.isNotEmpty) Hint('Written off: $off', color: Brand.danger),
         if (seePrices) Hint('Value (incl. tax): ${money(po['total_value'])}'),
         if (!cancelled) ...[
@@ -740,19 +715,12 @@ class _HandoffScreenState extends State<HandoffScreen> {
               child: linkBtn('Open the uploaded Tally PO', () => openApiFile(context, '/p2p/rfqs/$rfqId/po-draft/${po['id']}/document/content',
                   jStr(po, 'document_filename') ?? '${poLabel(po['po_number'], po['tally_po_number']).replaceAll('/', '-')}.pdf', query: {'with_terms': false})),
             ),
-          if (a.open && (a.needsMove || a.approved)) ...[
+          if (a.open && a.approved) ...[
             const SizedBox(height: 8),
             Wrap(spacing: 8, runSpacing: 8, children: [
-              if (a.needsMove)
-                secondaryBtn('Move to GRN', a.moveWhy.isNotEmpty || _busy
-                    ? null
-                    : () => _run(() async => await moveToGrn(context, po)
-                        ? 'PO ${poLabel(po['po_number'], po['tally_po_number'])} was moved to GRN: the store can now receive it. The purchaser and the requester were told.'
-                        : null)),
-              if (a.approved) secondaryBtn('Close PO', a.closeWhy.isNotEmpty || _busy ? null : () => _run(() => closePo(context, po)), color: Brand.danger),
+              secondaryBtn('Close PO', a.closeWhy.isNotEmpty || _busy ? null : () => _run(() => closePo(context, po)), color: Brand.danger),
             ]),
-            if (a.needsMove && a.moveWhy.isNotEmpty) Hint('Move to GRN is off: ${a.moveWhy}'),
-            if (a.approved && a.closeWhy.isNotEmpty) Hint('Close PO is off: ${a.closeWhy}'),
+            if (a.closeWhy.isNotEmpty) Hint('Close PO is off: ${a.closeWhy}'),
           ],
         ],
       ]),
@@ -760,7 +728,7 @@ class _HandoffScreenState extends State<HandoffScreen> {
   }
 }
 
-/// The "Accounts" tab of a PO made from Send to Accounts: where the vendor stands, Move to GRN, Close PO, Ask to reopen.
+/// The "Accounts" tab of a PO made from Send to Accounts: where the vendor stands, Close PO, Ask to reopen.
 class PoAccountsSection extends StatefulWidget {
   const PoAccountsSection({super.key, required this.handoffId, required this.poId, required this.onChanged});
   final int handoffId;
@@ -835,7 +803,7 @@ class _PoAccountsSectionState extends State<PoAccountsSection> {
     final reopenReq = h['reopen_request'] is Map ? asJson(h['reopen_request']) : null;
     final reopenPending = jStr(reopenReq, 'status') == 'pending' ? reopenReq : null;
     final canAskReopen = canEdit && !withdrawn && reopenPending == null && state != 'closed';
-    final a = po == null ? null : poActionState(po, h, canEdit: canEdit, canMove: mayMoveToGrn(h));
+    final a = po == null ? null : poActionState(po, h, canEdit: canEdit);
     final livePos = jList(h, 'purchase_orders').where((p) => jStr(p, 'status') != 'cancelled').toList();
     return DetailSection('Accounts', children: [
       if (_notice.isNotEmpty) NoteBox(_notice, tone: NoteTone.ok),
@@ -852,7 +820,7 @@ class _PoAccountsSectionState extends State<PoAccountsSection> {
             '${jStr(h, 'withdrawn_reason') != null ? ': ${h['withdrawn_reason']}' : ''}. Nothing more can be done on this PO.'),
       if (reopenPending != null && !withdrawn)
         reopenBanner(reopenPending,
-            effect: 'Until it is decided, moving and closing are paused.',
+            effect: 'Until it is decided, closing is paused.',
             action: iAskedReopen(reopenPending)
                 ? secondaryBtn('Withdraw request', _busy
                     ? null
@@ -869,12 +837,6 @@ class _PoAccountsSectionState extends State<PoAccountsSection> {
       if (!withdrawn && a != null) ...[
         const SizedBox(height: 8),
         Wrap(spacing: 8, runSpacing: 8, children: [
-          if (a.open && a.needsMove)
-            secondaryBtn('Move to GRN', a.moveWhy.isNotEmpty || _busy
-                ? null
-                : () => _run(() async => await moveToGrn(context, po!)
-                    ? 'PO ${poLabel(po['po_number'], po['tally_po_number'])} was moved to GRN: the store can now receive it. The purchaser and the requester were told.'
-                    : null)),
           if (a.open && a.approved) secondaryBtn('Close PO', a.closeWhy.isNotEmpty || _busy ? null : () => _run(() => closePo(context, po!)), color: Brand.danger),
           if (canAskReopen)
             secondaryBtn('Ask to reopen', _busy
@@ -885,7 +847,6 @@ class _PoAccountsSectionState extends State<PoAccountsSection> {
                     ? "Your request was sent. The RFQ's purchaser has been asked to approve it; you will be told when it is decided."
                     : null)),
         ]),
-        if (a.open && a.needsMove && a.moveWhy.isNotEmpty) Hint('Move to GRN is off: ${a.moveWhy}'),
         if (a.open && a.approved && a.closeWhy.isNotEmpty) Hint('Close PO is off: ${a.closeWhy}'),
       ],
       if (po != null && a != null && !a.open && po['closed_at'] == null)

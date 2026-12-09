@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { useParams, useRouter } from 'next/navigation'
+import { useParams, useRouter, useSearchParams } from 'next/navigation'
 import { useRequireApp } from '@/hooks/useAuth'
 import { storeApi } from '@/lib/api'
 import { StoreStockTransfer } from '@/types'
@@ -42,6 +42,9 @@ export default function StoreStockTransferDetailPage() {
   const router = useRouter()
   const params = useParams()
   const ref = params.id as string
+  // Opened from Store › Inward › Transfer Receipts (?from=in): Back returns there, not to Outward › Transfers.
+  const fromInward = useSearchParams().get('from') === 'in'
+  const listHref = fromInward ? '/dashboard/store/transfer-receipts' : '/dashboard/store/transfers'
   const { id: resolvedTransferId, error: linkError } = useRecordId(ref)
   const transferId = resolvedTransferId ?? 0
 
@@ -99,7 +102,7 @@ export default function StoreStockTransferDetailPage() {
   }
 
   if (isLoading || !isAuthorized) return null
-  if (linkError) return (<div><StoreNav /><InvalidRecordLink message={linkError} listHref="/dashboard/store/transfers" listLabel="Back to transfers" /></div>)
+  if (linkError) return (<div><StoreNav /><InvalidRecordLink message={linkError} listHref={listHref} listLabel="Back to transfers" /></div>)
   if (!transferId) return <div><StoreNav /></div>
 
   const status = transfer?.status || ''
@@ -111,7 +114,7 @@ export default function StoreStockTransferDetailPage() {
   return (
     <div>
       <StoreNav />
-      <MessageDialog open={!!loadError} variant="error" title="Failed to Load Stock Transfer" message={loadError} onClose={() => setLoadError('')} actionLabel="Back to Transfers" onAction={() => router.push('/dashboard/store/transfers')} />
+      <MessageDialog open={!!loadError} variant="error" title="Failed to Load Stock Transfer" message={loadError} onClose={() => setLoadError('')} actionLabel="Back to Transfers" onAction={() => router.push(listHref)} />
       <MessageDialog open={!dispatchOpen && !receiveOpen && !!actionError && (Array.isArray(actionError) ? actionError.length > 0 : true)} variant="error" title="Action Failed" message={actionError} onClose={() => setActionError('')} />
       <ConfirmDialog open={confirmCancel} title="Cancel this transfer?" danger confirmLabel="Cancel Transfer" cancelLabel="Keep"
         message={`${transfer?.transfer_number || 'The transfer'} will be closed without moving any stock. This can't be undone — raise a new transfer if it is needed later.`}
@@ -133,7 +136,7 @@ export default function StoreStockTransferDetailPage() {
               {transfer.can_dispatch && <button data-tour="transfer-dispatch-btn" onClick={() => { setActionError(''); setDispatchOpen(true) }} disabled={!!busy} style={primaryBtnStyle}>Dispatch</button>}
               {transfer.can_receive && <button data-tour="transfer-receive-btn" onClick={() => { setActionError(''); setReceiveOpen(true) }} disabled={!!busy} style={primaryBtnStyle}>Confirm Receipt</button>}
               {transfer.can_cancel && <button data-tour="transfer-cancel-btn" onClick={() => setConfirmCancel(true)} disabled={!!busy} style={secondaryBtnStyle}>{busy === 'cancel' ? 'Cancelling…' : 'Cancel Transfer'}</button>}
-              <button type="button" data-tour="transfer-detail-back-btn" onClick={() => router.push('/dashboard/store/transfers')} style={secondaryBtnStyle}>← Back</button>
+              <button type="button" data-tour="transfer-detail-back-btn" onClick={() => router.push(listHref)} style={secondaryBtnStyle}>← Back</button>
             </div>
           </div>
 

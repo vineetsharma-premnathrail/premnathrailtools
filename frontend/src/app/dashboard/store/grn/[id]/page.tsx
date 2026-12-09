@@ -398,6 +398,12 @@ export default function StoreGrnDetailPage() {
                     <td style={numTdStyle}>{qty(it.invoice_quantity)}</td>
                     <td style={numTdStyle}>
                       {qty(it.received_quantity)}
+                      {it.over_receipt_reason && (
+                        <div style={{ fontSize: 11, fontWeight: 600, color: '#b45309', textAlign: 'left', maxWidth: 220, whiteSpace: 'normal' }}
+                          title={it.over_receipt_reason}>
+                          More than the PO: {it.over_receipt_reason}
+                        </div>
+                      )}
                       {it.receipt_variance != null && it.receipt_variance !== 0 && (
                         <div style={{ fontSize: 11, fontWeight: 600, color: it.receipt_variance < 0 ? DANGER.text : '#d97706' }}>
                           {it.receipt_variance < 0 ? `Short ${qty(-it.receipt_variance)} vs bill` : `Excess ${qty(it.receipt_variance)} vs bill`}

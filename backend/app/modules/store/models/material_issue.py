@@ -72,6 +72,10 @@ class StoreMaterialIssue(Base, TimestampMixin):
     # order it goes against — Quality's dispatch release checks its
     # third-party inspection requirement (rule 8).
     erp_project_id: Mapped[int | None] = mapped_column(ForeignKey("erp_projects.id"), nullable=True)
+    # Typed by hand for now (owner, 2026-12-09): the project on a Production / Project-site issue and the machine on a
+    # Maintenance issue are written, not picked (the Maintenance work order goes in project_or_work_order).
+    project_text: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    asset_text: Mapped[str | None] = mapped_column(String(150), nullable=True)
     # Spares sent to a customer site for a service request (issue type
     # "service"): the SR whose material lines / cost this issue books.
     service_request_id: Mapped[int | None] = mapped_column(ForeignKey("erp_service_requests.id"), nullable=True, index=True)

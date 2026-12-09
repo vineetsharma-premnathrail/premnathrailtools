@@ -117,7 +117,7 @@ export default function EmployeeImportDialog({ open, onClose, onImported }: { op
           <>
             <SheetSection icon="doc" title="1. Download the template">
               <p style={{ fontSize: 13, color: SHEET.BODY, margin: '0 0 12px', lineHeight: 1.6 }}>
-                One employee per row. Columns marked <b>*</b> are needed for everyone; the Instructions sheet lists which other columns each worker category needs,
+                One employee per row. Columns marked <b style={{ color: '#be123c' }}>*</b> are needed for everyone; the Instructions sheet lists which other columns each worker category needs,
                 the allowed values, and your plants, departments, grades and shifts. Dates as <b>DD-MM-YYYY</b>. Every row needs its own Employee ID — there is no automatic number.
                 Imported employees have no portal login and get no email.
               </p>

@@ -64,6 +64,8 @@ class _MyProfilePageState extends State<MyProfilePage> {
   Json? _me;
   Object? _error;
   String? _notice;
+  // Owner, 2026-12-09: no self-edit - the employee sends HR a change request.
+  List<Json> _changes = const [];
 
   @override
   void initState() {
@@ -74,7 +76,11 @@ class _MyProfilePageState extends State<MyProfilePage> {
   Future<void> _load() async {
     try {
       final me = mapOf(await Api.get('/hr/employees/me'));
-      if (mounted) setState(() { _me = me; _error = null; });
+      List<Json> changes = const [];
+      try {
+        changes = (await Api.list('/hr/profile-changes/me')).rows;
+      } catch (_) {/* the profile still shows; the request list is extra */}
+      if (mounted) setState(() { _me = me; _changes = changes; _error = null; });
     } catch (e) {
       if (mounted) setState(() => _error = e);
     }
@@ -85,12 +91,12 @@ class _MyProfilePageState extends State<MyProfilePage> {
     final c = {for (final k in _personalFields) k: TextEditingController(text: str(me[k]))};
     String? blood = textOrNull(str(me['blood_group']));
     String? marital = textOrNull(str(me['marital_status']));
-    Json? res;
+    final reason = TextEditingController();
     final ok = await showFormSheet(context,
-        title: 'Edit My Details',
-        saveLabel: 'Save My Details',
+        title: 'Request a Change',
+        saveLabel: 'Send to HR',
         builder: (ctx, setS) => [
-              const HintText('For department, designation, manager, joining date or ID numbers, ask HR.'),
+              const HintText('Change what is wrong and give the reason — HR approves it, then your record is updated. For department, designation, manager or ID numbers, ask HR.'),
               const Caps('Personal'),
               AppTextField(label: 'Personal Email', controller: c['personal_email'], hint: 'name@gmail.com', keyboardType: TextInputType.emailAddress),
               AppTextField(label: 'Personal Phone', controller: c['personal_phone'], hint: '+91 98765 43210', keyboardType: TextInputType.phone),
@@ -107,7 +113,9 @@ class _MyProfilePageState extends State<MyProfilePage> {
               AppTextField(label: 'Name', controller: c['emergency_contact_name']),
               AppTextField(label: 'Relation', controller: c['emergency_contact_relation'], hint: 'Spouse / Father'),
               AppTextField(label: 'Emergency Phone', controller: c['emergency_contact_phone'], keyboardType: TextInputType.phone),
-              const HintText('HR sees the change straight away.'),
+              const Caps('Reason'),
+              AppTextField(label: 'Why is this changing?', required: true, controller: reason, maxLines: 3, hint: 'e.g. new mobile number, moved house'),
+              const HintText('Nothing changes until HR approves the request.'),
             ],
         onSave: () async {
           c['blood_group'] = TextEditingController(text: blood ?? '');
@@ -128,11 +136,42 @@ class _MyProfilePageState extends State<MyProfilePage> {
           for (final k in _personalFields) {
             if (c[k]!.text != str(me[k])) payload[k] = textOrNull(c[k]!.text);
           }
-          res = payload.isEmpty ? me : mapOf(await Api.patch('/hr/employees/me', data: payload));
+          if (payload.isEmpty) throw 'Nothing has changed yet — change a field, then send the request.';
+          if (reason.text.trim().isEmpty) throw 'Write the reason for the change, so HR knows why (e.g. new mobile number, moved house).';
+          await Api.post('/hr/profile-changes/me', data: {'changes': payload, 'reason': reason.text.trim()});
         });
-    if (ok && res != null && mounted) {
-      setState(() { _me = res; _notice = 'Your personal details were saved. HR sees the change straight away.'; });
+    if (ok && mounted) {
+      setState(() => _notice = "Your request went to HR. Your details change once HR approves it — you'll get a notification either way.");
+      _load();
     }
+  }
+
+  Future<void> _cancelChange(Json c) async {
+    final yes = await confirmDialog(context,
+        title: 'Cancel this change request?', message: 'HR will no longer see it, and your details stay as they are.',
+        confirmLabel: 'Cancel Request', danger: true);
+    if (!yes || !mounted) return;
+    final ok = await runAction(context, () => Api.post('/hr/profile-changes/me/${c['id']}/cancel'));
+    if (ok && mounted) _load();
+  }
+
+  Widget _changeBanner(Json c) {
+    final pending = c['status'] == 'pending';
+    final lines = [
+      for (final x in (c['changes'] as List? ?? const []))
+        '${(x as Map)['label']}: ${str(x['old']).isEmpty ? '—' : x['old']} → ${str(x['new']).isEmpty ? '—' : x['new']}',
+    ].join('\n');
+    final head = pending
+        ? 'Change request waiting for HR'
+        : c['status'] == 'approved'
+            ? 'Your last change request was approved'
+            : 'Your last change request was rejected';
+    final note = !pending && str(c['decision_comment']).isNotEmpty ? '\nHR: ${c['decision_comment']}' : '';
+    return padded(Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      c['status'] == 'rejected' ? WarnBanner('$head\n$lines$note') : NoticeBanner('$head\n$lines$note'),
+      if (pending)
+        Align(alignment: Alignment.centerLeft, child: WebButton('Cancel Request', small: true, onPressed: () => _cancelChange(c))),
+    ]));
   }
 
   @override
@@ -145,12 +184,16 @@ class _MyProfilePageState extends State<MyProfilePage> {
         // Portal profile page: the name as the page title, then the summary card.
         PageHeader(str(me['name']).isEmpty ? 'My Profile' : str(me['name']),
             eyebrow: 'My HR',
-            actions: [if (Perm.can('hr', 'me', 'edit')) headerButton('Edit My Details', _edit, primary: false)]),
+            actions: [
+              if (Perm.can('hr', 'me', 'edit') && me['has_profile'] == true && !_changes.any((c) => c['status'] == 'pending'))
+                headerButton('Request a Change', _edit, primary: false),
+            ]),
         employeeHeader(me),
         if (_notice != null) padded(NoticeBanner(_notice!)),
+        if (_changes.where((c) => c['status'] != 'cancelled').firstOrNull case final c?) _changeBanner(c),
         if (me['has_profile'] != true)
           padded(const WarnBanner(
-              "HR hasn't completed your employee record yet, so only the details from your Microsoft account are shown. You can still add your personal and emergency-contact details; for anything else (employee code, department, manager, IDs) contact HR.")),
+              "HR hasn't completed your employee record yet, so only the details from your Microsoft account are shown. Once HR creates it you can request changes to your personal details here; for anything else contact HR.")),
         ...profileSections(me, hr: false),
         const DocumentsSection(base: '/hr/employees/me', hrMode: false),
       ]),

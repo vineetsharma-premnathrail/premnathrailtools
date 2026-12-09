@@ -346,23 +346,11 @@ async def get_my_profile(db: Session = Depends(get_db), user: User = Depends(req
 
 @router.patch("/me", response_model=HrEmployeeProfileResponse)
 async def update_my_profile(payload: HrEmployeeSelfUpdate, db: Session = Depends(get_db), user: User = Depends(require_me_edit)):
-    """Employees may change only their personal contact details, addresses,
-    emergency contact, blood group and marital status. Org fields
-    (department, designation, manager, codes, IDs) are HR-only."""
-    data = payload.model_dump(exclude_unset=True)
-    extra = set(data) - set(svc.SELF_EDITABLE_FIELDS)
-    if extra:
-        raise HTTPException(status_code=403, detail=f"You can't change {', '.join(sorted(extra))} yourself. Ask HR to update it.")
-    profile = svc.get_profile(db, user.id)
-    if profile is None:
-        # A portal account is not an HR record (owner, 2026-12-04): HR creates the record, it is never self-created.
-        raise HTTPException(status_code=404, detail="You have no HR employee record yet. HR creates it under HR > Employees; ask HR.")
-    for k, v in data.items():
-        setattr(profile, k, v)
-    profile.updated_by_id = user.id
-    db.commit()
-    db.refresh(profile)
-    return svc.build_profile_response(db, user, profile, include_hr_fields=False)
+    """Retired 2026-12-09 (owner): an employee no longer edits their own record - they send a change request
+    (POST /hr/profile-changes/me) that HR approves. Kept so an older app gets the reason instead of a 404."""
+    raise HTTPException(status_code=409, detail=(
+        "Your profile can't be edited directly any more. Use 'Request a change' on My HR - HR approves it and then "
+        "your record is updated. If this app has no such button, update the app."))
 
 
 async def _replace_document(db: Session, user: User, old: UserDocument, file: UploadFile, *, owner_name: str,

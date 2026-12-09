@@ -129,7 +129,7 @@ export default function ClosurePanel({ project, onProjectUpdate }: { project: Pm
       ) : canClose ? (
         <>
           <div data-tour="pm-closure-note" style={{ marginBottom: 12 }}>
-            <label style={labelStyle}>Closure note *</label>
+            <label style={labelStyle}>Closure note <span aria-hidden="true" style={{ color: '#be123c' }}>*</span></label>
             <textarea style={{ ...inputStyle, minHeight: 64, resize: 'vertical' }} value={note} onChange={(e) => setNote(e.target.value)}
               placeholder="Final invoice, retention released, warranty start date, anything still owed to the customer" />
           </div>

@@ -34,7 +34,8 @@ def test_grn_cannot_over_receive_by_repeating_a_po_line(client, db):
     r = client.post(GRN, json={"purchase_order_id": po["id"], "store_location_id": loc.id, "items": [
         {"po_item_id": line, "received_quantity": 8}, {"po_item_id": line, "received_quantity": 8}]}, headers=auth_header(buyer))
     assert r.status_code == 409, r.text
-    assert "outstanding" in r.json()["detail"]
+    # Over pending is refused (2026-12-09: within the % allowed it needs a reason on the line; 6 extra is far above it).
+    assert "2 NOS is still pending" in r.json()["detail"]
     ok = client.post(GRN, json={"purchase_order_id": po["id"], "store_location_id": loc.id, "items": [
         {"po_item_id": line, "received_quantity": 4}, {"po_item_id": line, "received_quantity": 6}]}, headers=auth_header(buyer))
     assert ok.status_code == 200, ok.text

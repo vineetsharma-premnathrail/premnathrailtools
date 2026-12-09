@@ -38,7 +38,7 @@ export default function RfqHandoffPanel({ handoffs, canResend, resendBusyId, onR
   return (
     <div data-tour="rfq-detail-handoffs" style={{ borderRadius: 18, background: GLASS.card, backdropFilter: GLASS.blur, WebkitBackdropFilter: GLASS.blur, border: `1px solid ${GLASS.border}`, boxShadow: SHADOWS.glass(), padding: 20, marginBottom: 20 }}>
       <h2 style={{ fontSize: 15, fontWeight: 700, color: TEXT.heading, margin: '0 0 4px' }}>With Accounts</h2>
-      <p style={{ fontSize: 12.5, color: TEXT.muted, margin: '0 0 12px' }}>Vendors you sent to Accounts. Accounts upload the Tally PO; it then goes for approval as usual, and the store can receive it once Accounts click Move to GRN.</p>
+      <p style={{ fontSize: 12.5, color: TEXT.muted, margin: '0 0 12px' }}>Vendors you sent to Accounts. Accounts upload the Tally PO; it then goes for approval as usual, and the store can receive it as soon as it is approved.</p>
       {notice}
       <div style={{ overflowX: 'auto' }}>
         <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 720 }}>

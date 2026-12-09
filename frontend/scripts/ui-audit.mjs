@@ -95,6 +95,15 @@ for (const abs of files) {
     })
   }
 
+  // plain-required-star: a label with its "*" typed as text shows it in the label's grey - required
+  // fields show a red star app-wide (owner, 2026-12-09): <Req /> (FormSheet), reqText('Qty *') for text
+  // labels / table headers, or Field label="X *" (shared/ui renders it red).
+  lines.forEach((l, i) => {
+    if (/[\w)] \*\s*<\/(label|th|span|div)>/.test(l) && !/<Req\b|#be123c/.test(l)) {
+      hit('error', 'plain-required-star', i, 'required "*" typed as label text (shows grey) - use <Req /> from shared/FormSheet, or reqText(label)')
+    }
+  })
+
   // unclamped-popup: a fixed popup placed straight at the trigger's left edge
   // (`left: rect.left`) runs off the right of the screen — use placePopover.
   lines.forEach((l, i) => {

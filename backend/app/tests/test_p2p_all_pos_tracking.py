@@ -55,12 +55,14 @@ def test_a_vendor_sent_to_accounts_shows_as_an_awaiting_po_row_until_its_po_is_u
     assert po_row["kind"] == "po" and po_row["po_id"] == r.json()["id"] and decode_ref(po_row["po_id_ref"]) == r.json()["id"]
     assert po_row["stage"] == "in_approval" and po_row["handoff_id"] == w["hid"] and decode_ref(po_row["handoff_id_ref"]) == w["hid"]
     assert po_row["rfq_number"] == row["rfq_number"] and po_row["sent_to_store"] is False and po_row["reopen_pending"] is False
-    # Approved and moved to the store: the row says so.
+    # Final approval sends it to the store by itself (owner, 2026-12-09): the tracking row is "with_vendor" (released, nothing delivered) straight away; the "approved - not yet sent to store" stage is skipped.
     approve_po(client, w, r.json()["id"])
-    assert _rows(client, w["d1"])["rows"][0]["sent_to_store"] is False and _rows(client, w["d1"])["rows"][0]["stage"] == "approved"
-    assert client.post(f"{DESK}/purchase-orders/{r.json()['id']}/move-to-grn", json={}, headers=h(w["buyer"])).status_code == 200
     moved = _rows(client, w["d1"])["rows"][0]
-    assert moved["sent_to_store"] is True and moved["stage"] == "with_vendor"
+    assert moved["sent_to_store"] is True and moved["stage"] == "with_vendor" and moved["stage"] != "approved"
+    # The old Move to GRN fallback now only says the PO is already with the store.
+    again = client.post(f"{DESK}/purchase-orders/{r.json()['id']}/move-to-grn", json={}, headers=h(w["buyer"]))
+    assert again.status_code == 409 and "already with the store" in again.json()["detail"]
+    assert _rows(client, w["d1"])["rows"][0]["stage"] == "with_vendor"
 
 
 def test_a_partly_placed_vendor_keeps_an_awaiting_row_for_the_rest_and_rows_without_a_po_number_sort_last(client, db):

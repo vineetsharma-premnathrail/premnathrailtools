@@ -21,7 +21,7 @@ class HrApprovalsPage extends StatefulWidget {
 }
 
 class _HrApprovalsPageState extends State<HrApprovalsPage> {
-  List<Json>? _leave, _regs, _geo, _travel, _ot, _tasks;
+  List<Json>? _leave, _regs, _geo, _travel, _ot, _tasks, _profile;
   final _errors = <String>[];
   String? _notice;
   final _otMinutes = <int, String>{};
@@ -50,6 +50,7 @@ class _HrApprovalsPageState extends State<HrApprovalsPage> {
       _get('/hr/punches/geo/pending-for-me', 'punches waiting for approval'),
       _get('/hr/time-evaluation/overtime/pending-for-me', 'overtime claims'),
       _get('/hr/lifecycle/my-tasks', 'your checklist tasks', {'status': 'pending'}),
+      _get('/hr/profile-changes/pending-for-me', 'profile change requests'),
     ]);
     if (!mounted) return;
     setState(() {
@@ -59,6 +60,7 @@ class _HrApprovalsPageState extends State<HrApprovalsPage> {
       _geo = r[3];
       _ot = r[4];
       _tasks = r[5];
+      _profile = r[6];
     });
   }
 
@@ -105,7 +107,7 @@ class _HrApprovalsPageState extends State<HrApprovalsPage> {
   @override
   Widget build(BuildContext context) {
     final loaded = _leave != null;
-    final empty = loaded && [_leave, _regs, _geo, _travel, _ot, _tasks].every((l) => l == null || l.isEmpty);
+    final empty = loaded && [_leave, _regs, _geo, _travel, _ot, _tasks, _profile].every((l) => l == null || l.isEmpty);
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
@@ -201,6 +203,24 @@ class _HrApprovalsPageState extends State<HrApprovalsPage> {
             ]),
           );
         }),
+        // Employees' own profile changes (2026-12-09): approving writes the new values on the HR record.
+        ..._section('Profile changes', _profile, (c) => RecordCard(
+              code: 'PCR-${c['id']}',
+              title: str(c['employee_name']),
+              subtitle: joinNonEmpty([c['employee_code'], fmtDate(c['created_at'])]),
+              meta: [
+                for (final x in (c['changes'] as List? ?? const []))
+                  (str((x as Map)['label']), '${str(x['old']).isEmpty ? '—' : x['old']} → ${str(x['new']).isEmpty ? '—' : x['new']}'),
+                ('Reason', str(c['reason']).isEmpty ? '—' : str(c['reason'])),
+              ],
+              trailing: c['can_decide'] == true
+                  ? _decideButtons((k) => _decide(
+                        kind: k, no: 'PCR-${c['id']}', who: str(c['employee_name']), path: '/hr/profile-changes/${c['id']}',
+                        message: "${c['employee_name']}'s profile change.",
+                        approveHint: ' The new values are written on the HR record.',
+                      ))
+                  : null,
+            )),
         ..._section('Overtime', _ot, (o) {
           final id = asInt(o['id']) ?? 0;
           return RecordCard(

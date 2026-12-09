@@ -1226,7 +1226,7 @@ async def _perform_upload(db: Session, background_tasks: BackgroundTasks, rfq: R
                           recheck=None) -> P2PPurchaseOrderResponse:
     """Everything of Upload PO after the caller's own permission and ownership checks. The buyer's route
     (desk=False) and Accounts' route (desk=True: the PO is flagged store_release_required, so the store receives
-    it only after Move to GRN) share it. `recheck(rfq, pr)` runs under the requisition lock, on the re-read rows, in
+    it only once released on approval) share it. `recheck(rfq, pr)` runs under the requisition lock, on the re-read rows, in
     place of the buyer-ownership check - the desk route re-validates its hand-off there.
 
     desk=True (owner, 2026-12-02): the PO does NOT go for approval. It stays a draft that waits for its buyer
@@ -1278,7 +1278,7 @@ async def _perform_upload(db: Session, background_tasks: BackgroundTasks, rfq: R
         po.ship_to_location_id = ship_to.id
         po.plant_branch_id = ship_to.branch_id
         if desk:
-            po.store_release_required = True  # approved as any PO, but the store receives it after Move to GRN
+            po.store_release_required = True  # approved as any PO; goes to the store with its final approval
         if data.cost_center_id:
             from app.modules.p2p.purpose import check_cost_center
             check_cost_center(db, data.cost_center_id)

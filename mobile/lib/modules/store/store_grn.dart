@@ -202,6 +202,9 @@ class _GrnTabState extends State<GrnTab> {
                           po['status'] == 'partially_fulfilled' ? cAmber : cBlue),
                       width: 150),
                   if (canReceive)
+                    WebColumn('', cell: (po) => po['has_po_document'] == true
+                        ? WebButton('View PO', small: true, onPressed: () => _openPoCopy(context, po))
+                        : const SizedBox.shrink(), width: 100),
                     WebColumn('', cell: (po) => WebButton('Receive →', small: true, onPressed: () => _new(toInt(po['id']))), width: 120),
                 ],
               )
@@ -277,6 +280,8 @@ class _GrnLine {
   final received = TextEditingController();
   final invoice = TextEditingController();
   final serials = TextEditingController();
+  // Why more than the PO's pending quantity arrived (required then, owner 2026-12-09).
+  final overReason = TextEditingController();
   int? binId;
   final heats = <_Heat>[_Heat()];
 
@@ -480,7 +485,14 @@ Future<Json?> openGrnForm(BuildContext context, {int? poId}) async {
                 keyboardType: AppTextField.number,
                 onChanged: (_) => setS(() {})),
             if (now > 0 && pending - now > 1e-9) Hint('Short by ${fmtQ(pending - now)} — stays pending from vendor', color: cAmber),
-            if (now > pending + 1e-9) Hint('More than pending (${fmtQ(pending)})', color: cRed),
+            if (now > pending + 1e-9) ...[
+              Hint('${fmtQ(now - pending)} more than pending (${fmtQ(pending)}) — give the reason', color: cAmber),
+              AppTextField(
+                  label: 'Reason for extra quantity',
+                  required: true,
+                  controller: l.overReason,
+                  hint: 'e.g. vendor sent a spare, kept for the build'),
+            ],
             if (variance != null)
               MiniFact('Variance',
                   variance == 0 ? 'Matches' : (variance < 0 ? 'Short ${fmtQ(-variance)}' : 'Excess ${fmtQ(variance)}'),
@@ -577,6 +589,12 @@ Future<Json?> openGrnForm(BuildContext context, {int? poId}) async {
             buildLines();
           }),
         ),
+        // The approved PO copy (owner, 2026-12-09): check what was ordered before receiving.
+        if (sel != null && sel['has_po_document'] == true)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: WebButton('View approved PO', small: true, onPressed: () => _openPoCopy(context, sel)),
+          ),
         LocationSelect(
           label: 'Store Location',
           value: loc,
@@ -731,9 +749,14 @@ Future<Json?> openGrnForm(BuildContext context, {int? poId}) async {
             throw "'$name': the heats add up to ${fmtQ(sum)} but ${fmtQ(q)} is received — they must match.";
           }
         }
+        final over = q > numOr0(l.po['pending_quantity']) + 1e-9;
+        if (over && l.overReason.text.trim().isEmpty) {
+          throw "'$name': you are receiving ${fmtQ(q)}, more than the ${fmtQ(l.po['pending_quantity'])} pending on the PO — write the reason for the extra quantity on that line.";
+        }
         items.add({
           'po_item_id': l.po['id'],
           'received_quantity': q,
+          if (over) 'over_receipt_reason': l.overReason.text.trim(),
           if (l.noCode && l.linkItemId != null) 'store_item_id': l.linkItemId,
           'invoice_quantity': parseNum(l.invoice.text),
           'bin_id': l.binId,
@@ -1265,5 +1288,18 @@ class _GrnDetailScreenState extends State<GrnDetailScreen> {
         ]),
       ),
     );
+  }
+}
+
+
+/// Opens the approved PO copy (the Tally PO alone) of a PO waiting for its goods receipt.
+Future<void> _openPoCopy(BuildContext context, Json po) async {
+  final name = 'PO-${poLabel(po['po_number'], po['tally_po_number'])}'.replaceAll(RegExp(r'[^A-Za-z0-9._-]+'), '-');
+  showSnack(context, 'Opening the PO…');
+  try {
+    await Files.downloadAndOpen('/p2p/goods-receipts/pending-purchase-orders/${po['id']}/document', '$name.pdf',
+        query: {'with_terms': false});
+  } catch (e) {
+    if (context.mounted) showMessage(context, 'Could not open the PO', ApiClient.describe(e), danger: true);
   }
 }

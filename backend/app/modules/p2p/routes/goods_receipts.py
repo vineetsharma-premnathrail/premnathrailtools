@@ -71,11 +71,21 @@ def _po_purchaser_name(db: Session, po: P2PPurchaseOrder) -> str:
     return (buyer.name or buyer.email) if buyer is not None else "the purchaser"
 
 
+def _over_receipt_pct(db: Session) -> float:
+    """Procurement settings › Goods receipt: how far above the ordered quantity a GRN line may be received (with a reason)."""
+    from app.modules.p2p.settings import get_setting
+    try:
+        return max(0.0, min(100.0, float(get_setting(db, "grn_extra_tolerance_pct") or 0)))
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def _store_release_block_reason(db: Session, po: P2PPurchaseOrder) -> str | None:
-    """A PO uploaded by Accounts is received only after its purchaser has clicked 'Move to GRN' (owner, 2026-12-03)."""
+    """A PO uploaded by Accounts is received only once it is with the store - since 2026-12-09 that happens with its final
+    approval (po_desk.release_on_approval), so this only bites while the approval is still open."""
     if po.store_release_required and po.released_to_store_at is None:
-        return (f"{po_phrase(po)} is approved but not sent to the store yet - ask its purchaser ({_po_purchaser_name(db, po)}) "
-                "to click 'Move to GRN' on the PO (Procurement > Purchase Requisitions > the requisition, or the dashboard).")
+        return (f"{po_phrase(po)} is not with the store yet - it goes there when its approval is complete. Ask its purchaser "
+                f"({_po_purchaser_name(db, po)}) to follow up the approval (Procurement > Purchase Requisitions > the requisition).")
     return None
 
 
@@ -463,11 +473,12 @@ async def list_pending_purchase_orders(
     (the PO's ship-to store, on the header or any line, or the store a Before-PO receipt holds its goods in)."""
     pos = db.query(P2PPurchaseOrder).options(selectinload(P2PPurchaseOrder.items).selectinload(P2PPurchaseOrderItem.store_item)).filter(
         P2PPurchaseOrder.status.in_(_RECEIVABLE_PO_STATUSES),
-        # A PO Accounts uploaded shows here only once Accounts has moved it to the store ('Move to GRN').
+        # A PO Accounts uploaded shows here once it is with the store - that is, from its final approval (2026-12-09).
         or_(P2PPurchaseOrder.store_release_required.is_(False), P2PPurchaseOrder.released_to_store_at.is_not(None)),
         P2PPurchaseOrder.closed_at.is_(None),
     ).order_by(P2PPurchaseOrder.po_date.desc()).all()
     # One query each instead of one per PO: requisitions, their requesters, Before-PO receipts (+ lots), projects.
+    extra_pct = _over_receipt_pct(db)
     po_ids = [po.id for po in pos]
     prs = {p.id: p for p in db.query(P2PRequest).filter(P2PRequest.id.in_({po.p2p_request_id for po in pos if po.p2p_request_id} or {-1})).all()}
     requesters = {u.id: u for u in db.query(User).filter(User.id.in_({p.requested_by_id for p in prs.values() if p.requested_by_id} or {-1})).all()}
@@ -555,6 +566,10 @@ async def list_pending_purchase_orders(
             "status": po.status,
             "po_date": po.po_date,
             "expected_delivery": po.expected_delivery,
+            # The approved PO file (Tally PO + terms, stamped and signed) can be opened from the GRN form (owner, 2026-12-09).
+            "has_po_document": bool(po.document_sharepoint_path),
+            # How far above the ordered quantity a line may be received (with a reason), % of the ordered quantity.
+            "grn_extra_tolerance_pct": extra_pct,
             "items": [
                 {"id": i.id, "item_name": i.item_name, "unit": i.unit, "quantity": i.quantity,
                  "received_quantity": received.get(i.id, 0), "pending_quantity": max(0.0, i.quantity - received.get(i.id, 0)),
@@ -589,6 +604,59 @@ async def list_pending_purchase_orders(
             ],
         })
     return result
+
+
+@router.get("/pending-purchase-orders/{po_id}/document")
+async def get_pending_po_document(
+    po_id: int,
+    with_terms: bool = True,
+    db: Session = Depends(get_db),
+    user: User = Depends(_grn_tab("view")),
+):
+    """The approved copy of a PO the store is receiving against (owner, 2026-12-09: "GRN me PO approved copy show kare"):
+    the uploaded Tally PO with its terms pages, carrying the company stamp and the approving Director's signature - the same
+    file the vendor was sent (po_terms.final_pdf); ?with_terms=false gives the stamped PO alone. Only for a PO this user could pick on the GRN form: approved, released to
+    the store, not closed, and (store-only users) shipping to one of their plant's stores. Store staff need no Procurement access."""
+    from fastapi.responses import Response
+    from app.core.config import settings
+    from app.modules.p2p import po_terms
+    from app.modules.p2p.po_ref import file_safe
+    from app.utils.sharepoint import download_file_content
+
+    po = db.query(P2PPurchaseOrder).options(selectinload(P2PPurchaseOrder.items)).filter(P2PPurchaseOrder.id == po_id).first()
+    receivable = (
+        po is not None and po.status in _RECEIVABLE_PO_STATUSES and po.closed_at is None
+        and (not po.store_release_required or po.released_to_store_at is not None)
+    )
+    if not receivable:
+        raise HTTPException(status_code=404, detail="This PO is not open for receiving, so its copy can't be shown here. Reload the GRN form and pick the PO again.")
+    block = _po_approval_block_reason(db, po)
+    if block:
+        raise HTTPException(status_code=409, detail=block)
+    scope = _grn_store_scope(db, user)
+    if scope is not None:
+        bpo = receipt_for_po(db, po)
+        po_stores = {po.ship_to_location_id, *(i.ship_to_location_id for i in po.items), bpo.store_location_id if bpo else None} - {None}
+        if not po_stores & scope:
+            raise HTTPException(status_code=403, detail=(
+                f"{po_phrase(po)} ships to another plant's store. Ask an admin to add that plant in Store › Plant Access for your user."))
+    if not po.document_sharepoint_path:
+        raise HTTPException(status_code=404, detail=(
+            f"{po_phrase(po)} has no uploaded PO file - it was made before PO files were uploaded. Ask the purchaser for a copy."))
+    if not settings.SHAREPOINT_SITE_ID:
+        raise HTTPException(status_code=503, detail="The PO file is kept in SharePoint, and SharePoint is not set up on this server. Ask the admin to set SHAREPOINT_SITE_ID.")
+
+    content, content_type = await download_file_content(settings.SHAREPOINT_SITE_ID, po.document_sharepoint_path)
+    is_pdf = b"%PDF" in content[:1024]
+    content = await po_terms.final_pdf(db, po, user, with_terms and is_pdf, tally_bytes=content)
+    media_type = "application/pdf" if is_pdf else (po.document_content_type or content_type)
+    name = (f"{file_safe(po)} with terms.pdf" if with_terms else f"{file_safe(po)}.pdf") if is_pdf else (po.document_filename or file_safe(po))
+    ascii_name = name.encode("ascii", "ignore").decode().replace('"', "").replace("\\", "") or "po.pdf"
+    from urllib.parse import quote
+    return Response(content=content, media_type=media_type, headers={
+        "Content-Disposition": f"inline; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name)}",
+        "X-Content-Type-Options": "nosniff",
+    })
 
 
 @router.get("/print-inward-register")
@@ -815,6 +883,10 @@ async def create_goods_receipt(
     # Same PO line twice on one GRN: count both, or the open-quantity check
     # below sees each half alone and lets the PO be over-received.
     in_this_grn: dict[int, float] = {}
+    # Receiving more than the PO has pending (owner, 2026-12-09): allowed up to the Procurement setting's % of the ordered
+    # quantity, and only with the store's reason on that line. No Before-PO receipt is made for it.
+    extra_pct = _over_receipt_pct(db)
+    over_lines: list[str] = []
     for item_payload in payload.items:
         po_item = po_items_by_id.get(item_payload.po_item_id)
         if not po_item:
@@ -857,10 +929,23 @@ async def create_goods_receipt(
         in_this_grn[po_item.id] = in_this_grn.get(po_item.id, 0) + item_payload.received_quantity
         if prior + item_payload.received_quantity > po_item.quantity + 1e-9:
             remaining = max(0.0, po_item.quantity - prior)
-            raise HTTPException(
-                status_code=409,
-                detail=f"Received quantity for '{po_item.item_name}' exceeds what's still outstanding on the PO ({remaining} remaining)",
-            )
+            cap = po_item.quantity * (1 + extra_pct / 100.0)
+            unit = f" {po_item.unit}" if po_item.unit else ""
+            if prior + item_payload.received_quantity > cap + 1e-9:
+                raise HTTPException(status_code=409, detail=(
+                    f"'{po_item.item_name}': {item_payload.received_quantity:g}{unit} is more than this PO allows. {remaining:g}{unit} is "
+                    f"still pending, and at most {extra_pct:g}% over the ordered {po_item.quantity:g}{unit} may be received "
+                    f"(up to {max(0.0, cap - prior):g}{unit} now). Return the rest to the vendor, or ask Purchase to raise the PO "
+                    "quantity first." if extra_pct > 0 else
+                    f"'{po_item.item_name}': {item_payload.received_quantity:g}{unit} is more than the {remaining:g}{unit} still pending "
+                    "on the PO, and receiving extra is switched off (Procurement settings › Goods receipt). Receive the pending "
+                    "quantity and return the rest, or ask Purchase to raise the PO quantity first."))
+            if not (item_payload.over_receipt_reason or "").strip():
+                raise HTTPException(status_code=422, detail=(
+                    f"'{po_item.item_name}': you are receiving {item_payload.received_quantity:g}{unit}, more than the "
+                    f"{remaining:g}{unit} pending on the PO - write the reason for the extra quantity on that line."))
+            over_lines.append(f"{po_item.item_name}: {item_payload.received_quantity:g}{unit} received, {remaining:g}{unit} was "
+                              f"pending - reason: {item_payload.over_receipt_reason.strip()}")
 
     # A Before-PO receipt that already put its goods into stock: up to its unsettled quantity of each item the
     # GRN only SETTLES it (no stock posted again, no new inspection lot); only the excess posts.
@@ -901,6 +986,7 @@ async def create_goods_receipt(
             unit=po_item.unit,
             ordered_quantity=po_item.quantity,
             received_quantity=item_payload.received_quantity,
+            over_receipt_reason=(item_payload.over_receipt_reason or "").strip() or None,
             invoice_quantity=item_payload.invoice_quantity,
             bin_id=item_payload.bin_id,
             serial_numbers=line_serials[len(new_lines)] or None,
@@ -977,6 +1063,11 @@ async def create_goods_receipt(
             except ValueError as e:
                 db.rollback()
                 raise HTTPException(status_code=409, detail=f"'{line.item_name}' can't be received into stock, so the GRN was not saved: {e}")
+
+    if over_lines and po.p2p_request_id:
+        _write_audit(db, po.p2p_request_id, "grn_over_receipt", user,
+                     summary=f"{user.name or user.email} received more than {po_phrase(po)} had pending on GRN '{grn.grn_number}': "
+                             + "; ".join(over_lines) + ".")
 
     # Nothing left to decide (no asset line to accept/reject, no Quality lot):
     # the GRN is complete the moment it is saved — PO / PR receipt status

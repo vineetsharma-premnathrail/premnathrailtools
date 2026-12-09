@@ -12,8 +12,8 @@ from app.tests.test_p2p_requests import auth_header, make_user
 def test_procurement_settings_have_only_terms_rfq_and_the_accounts_users(client, db):
     admin = make_user(db, "clean.admin@premnathrail.com", role="admin")
     body = client.get("/api/v1/p2p/settings", headers=auth_header(admin)).json()
-    # The terms pages are no longer settings (2026-12-02); po_signature = the Director stamp + signature position on the Tally PO.
-    assert {g["key"] for g in body["groups"]} == {"rfq", "purchase_orders", "po_signature"}
+    # goods_receipt = extra quantity allowed on a GRN (2026-12-09). The terms pages are no longer settings (2026-12-02); po_signature = the Director stamp + signature position on the Tally PO.
+    assert {g["key"] for g in body["groups"]} == {"rfq", "purchase_orders", "po_signature", "goods_receipt"}
     assert "PO desk" not in str(body["groups"]) and "PO desk" not in str(body["specs"])
     # Accounts users are a Role & Permissions tick now (owner, 2026-12-03), not a Procurement setting.
     keys = {s["key"] for s in body["specs"]}

@@ -9,7 +9,7 @@ import { useCan } from '@/lib/permissions'
 import { approvalsApi, usersApi } from '@/lib/api'
 import { ApprovalStageDef, ApprovalTransactionType, ApprovalWorkflowCheck, ApprovalWorkflowDef, ApprovalWorkflowMeta, DirectoryUser } from '@/types'
 import { BORDER, TEXT } from '@/lib/theme'
-import { FormPage, SheetSection, SheetIcon, SheetIconName, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
+import { FormPage, SheetSection, SheetIcon, SheetIconName, SHEET, reqText, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
 import OrganizationNav from '@/components/organization/OrganizationNav'
 import UserChipsPicker from '@/components/organization/UserChipsPicker'
 import Checkbox from '@/components/Checkbox'
@@ -68,7 +68,7 @@ type History = { id: number; summary: string | null; performed_by: string; perfo
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div>
-      <label style={sheetLabel}>{label}</label>
+      <label style={sheetLabel}>{reqText(label)}</label>
       {children}
     </div>
   )

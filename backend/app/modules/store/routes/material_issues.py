@@ -85,6 +85,10 @@ def _against_label(db: Session, issue: StoreMaterialIssue, resp) -> str | None:
         parts.append(f"Work order {w.wo_number}")
     if issue.asset_id and (a := db.get(MaintenanceAsset, issue.asset_id)):
         parts.append(f"Machine {a.asset_code} {a.name}")
+    if getattr(issue, "asset_text", None):
+        parts.append(f"Machine {issue.asset_text}")
+    if getattr(issue, "project_text", None):
+        parts.append(f"Project {issue.project_text}")
     if issue.ncr_id and (n := db.get(QualityNcr, issue.ncr_id)):
         parts.append(f"NCR {n.ncr_number}")
     if issue.inspection_lot_id and (lot := db.get(QualityInspectionLot, issue.inspection_lot_id)):

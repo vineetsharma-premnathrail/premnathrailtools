@@ -66,9 +66,9 @@ const config: TourConfig = {
     },
     {
       target: 'hr-me-edit-btn',
-      title: 'Edit My Details',
-      purpose: 'Lets you update your own personal email and phone, addresses, blood group, marital status and emergency contact.',
-      after: 'An edit popup opens — press the Tour button again while it is open for help on each field. Department, designation, manager, joining date and ID numbers can only be changed by HR.',
+      title: 'Request a Change',
+      purpose: 'Ask HR to change your personal email and phone, addresses, blood group, marital status or emergency contact. You cannot edit your record yourself.',
+      after: 'A popup opens — change what is wrong and give the reason. Your record changes only when HR approves; the request shows on this page until then and you can cancel it. Department, designation, manager, joining date and ID numbers are changed by HR only.',
     },
     {
       target: 'hr-profile-employment',

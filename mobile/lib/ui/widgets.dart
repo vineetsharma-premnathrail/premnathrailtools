@@ -180,8 +180,9 @@ class Caps extends StatelessWidget {
   final Color color;
 
   @override
-  Widget build(BuildContext context) => Text(text.toUpperCase(),
-      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, letterSpacing: 0.9, color: color));
+  // "Files *" = required: the star red (labelWithStar, theme.dart).
+  Widget build(BuildContext context) => labelWithStar(text,
+      TextStyle(fontSize: 11, fontWeight: FontWeight.w600, letterSpacing: 0.9, color: color), upper: true);
 }
 
 /// Page title block (portal store/page.tsx:135-154): optional eyebrow, title
@@ -582,7 +583,7 @@ class FieldRow extends StatelessWidget {
         padding: const EdgeInsets.symmetric(vertical: 8),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
-          children: [Text(label, style: labelStyle), const SizedBox(height: 2), val],
+          children: [labelWithStar(label, labelStyle), const SizedBox(height: 2), val],
         ),
       );
     }
@@ -591,7 +592,7 @@ class FieldRow extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox(width: 190, child: Text(label, style: labelStyle)),
+          SizedBox(width: 190, child: labelWithStar(label, labelStyle)),
           const SizedBox(width: 16),
           Expanded(child: val),
         ],

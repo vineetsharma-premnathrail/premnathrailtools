@@ -283,3 +283,13 @@ def test_weakened_return_types_heal_to_code_defaults(client, db, env):
     assert rows["scrap_free"]["is_active"] is False
     active = [r["value"] for r in client.get(f"{API}/doc-types/return_condition", headers=_h(env["keeper"])).json()]
     assert "scrap_free" not in active
+
+
+def test_grn_po_copy_needs_store_grn_access(client, db, env):
+    """GRN form "Approved PO copy" (2026-12-09): Store users reach it without Procurement access; others are refused."""
+    url = "/api/v1/p2p/goods-receipts/pending-purchase-orders/999999/document"
+    r = client.get(url, headers=_h(env["keeper"]))
+    assert r.status_code == 404 and "not open for receiving" in r.json()["detail"]
+    assert client.get(url + "?with_terms=false", headers=_h(env["keeper"])).status_code == 404
+    outsider = _user(db, "ac.po.copy.outsider@premnathrail.com", apps=("crm",))
+    assert client.get(url, headers=_h(outsider)).status_code == 403

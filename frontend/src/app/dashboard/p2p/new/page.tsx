@@ -12,7 +12,7 @@ import { matchesAllWords } from '@/lib/searchWords'
 import { ACCOUNT_ASSIGNMENTS, accountAssignmentApi } from '@/lib/mmLogisticsApi'
 
 import DateField from '@/components/erp/DateField'
-import { FormPage, SheetSection, SheetIcon, Optional, Req, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
+import { FormPage, SheetSection, SheetIcon, Optional, Req, reqText, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
 import P2PNav from '@/components/p2p/P2PNav'
 import MessageDialog from '@/components/erp/MessageDialog'
 import { extractErrorMessages } from '@/lib/validation'
@@ -820,9 +820,9 @@ export default function NewP2PRequestPage() {
               <thead>
                 <tr>
                   {['SL', 'Item *', 'Make', 'Part Code', 'UOM', 'Qty *', 'Ship To', 'Files', 'Actions'].map((h, i) => ITEM_COL_KEYS[h] ? (
-                    <VisTh key={h} vis={vis} table="form_items" k={ITEM_COL_KEYS[h]} style={th}>{h === 'UOM' ? 'UOM *' : h}</VisTh>
+                    <VisTh key={h} vis={vis} table="form_items" k={ITEM_COL_KEYS[h]} style={th}>{reqText(h === 'UOM' ? 'UOM *' : h)}</VisTh>
                   ) : (
-                    <th key={h} style={th}>{h === 'Actions' ? <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' }}>Actions</span> : h}{i === 0 && <RowCount count={items.length} />}</th>
+                    <th key={h} style={th}>{h === 'Actions' ? <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' }}>Actions</span> : reqText(h)}{i === 0 && <RowCount count={items.length} />}</th>
                   ))}
                 </tr>
               </thead>

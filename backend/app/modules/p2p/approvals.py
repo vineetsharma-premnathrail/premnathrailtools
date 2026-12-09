@@ -309,15 +309,18 @@ def _split_po_decided(db: Session, req: ApprovalRequest, outcome: str, actor: Us
         _write_audit(db, pr.id, "po_fully_approved", actor, summary=f"{po_phrase(po)} for {pr.p2p_number} got its final approval ({who}).")
         _fire(db, "po_approved", "Purchase Order Approved",
               f"The {po_phrase(po)} for PR '{pr.p2p_number}' got its final approval from {who}.", pr, actor)
+        # No "Move to GRN" any more (owner, 2026-12-09): an Accounts PO goes to the store with its final approval.
+        from app.modules.p2p.po_desk import release_on_approval
+        release_on_approval(db, po, pr, actor)
         # The purchaser's next step (owner, 2026-12-03): send the approved PO to the vendor.
         from app.modules.p2p import po_terms
         buyer_id = po_terms.po_buyer_id(db, po)
         if buyer_id:
             from app.utils.notifications import notify_user
-            grn = " Then click Move to GRN so the store can receive the goods." if po.store_release_required else ""
-            notify_user(db, buyer_id, f"{po_phrase(po)} approved - send it to the vendor" + (" and move it to GRN" if grn else ""),
+            notify_user(db, buyer_id, f"{po_phrase(po)} approved - send it to the vendor",
                         f"{po_phrase(po)} to {po.vendor_name or 'the vendor'} ({pr.p2p_number}) got its final approval from {who}. "
-                        "Open it and click Send to vendor - the PO goes with its terms pages from your mailbox." + grn,
+                        "Open it and click Send to vendor - the PO goes with its terms pages from your mailbox. The store can "
+                        "already receive the goods against it.",
                         "p2p_po_send_to_vendor", entity_type=PO_ENTITY, entity_id=po.id)
     elif outcome == "rejected":
         po.status = "cancelled"
@@ -368,8 +371,8 @@ def _desk_handoff_of(db: Session, po: P2PPurchaseOrder):
 
 
 def _after_po_decision_desk(db: Session, po: P2PPurchaseOrder, outcome: str) -> None:
-    """Accounts flow (2026-11-26): move the RFQ's stage with the decision. Since 2026-12-03 (owner) Move to GRN is the
-    purchaser's step - the purchaser's own approval notice (_split_po_decided) asks for it; Accounts get no notice."""
+    """Accounts flow (2026-11-26): move the RFQ's stage with the decision (an approved PO is already with the store,
+    release_on_approval - no Move to GRN since 2026-12-09)."""
     from app.modules.p2p import rfq_handoff
     from app.modules.p2p.models.rfq import RFQ
 

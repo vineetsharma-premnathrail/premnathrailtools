@@ -410,22 +410,27 @@ export default function StoreStockPage() {
       {view === 'balances' && <>
       <p style={{ fontSize: 12, fontWeight: 700, letterSpacing: '.05em', textTransform: 'uppercase', color: TEXT.muted, margin: '0 0 10px' }}>Current Balances</p>
       <div data-tour="stock-balances-table" style={{ borderRadius: 18, background: GLASS.card, backdropFilter: GLASS.blur, WebkitBackdropFilter: GLASS.blur, border: `1px solid ${GLASS.border}`, boxShadow: SHADOWS.glass(), overflow: 'auto', maxHeight: 'calc(100vh - 300px)', minHeight: 200 }}>
-        <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 760 }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 960 }}>
           <thead>
             <tr>
-              {['Item', 'Store', 'On Hand (Free)', 'Reserved', 'Available', 'Quality', 'Blocked', 'With Vendor'].map((h, hi) => (
+              {['Item', 'Technical details', 'Store', 'On Hand (Free)', 'Reserved', 'Available', 'Quality', 'Blocked', 'With Vendor'].map((h, hi) => (
                 <th key={h} style={{ position: 'sticky', top: 0, background: '#fdf1e6', zIndex: 1, textAlign: NUM_COLS.has(h) ? 'right' : 'left', padding: '12px 16px', fontSize: 11, fontWeight: 600, letterSpacing: '.05em', textTransform: 'uppercase', color: TEXT.muted, whiteSpace: 'nowrap' }}>{h}{hi === 0 && <RowCount count={filteredBalances.length} />}</th>
               ))}
             </tr>
           </thead>
           <tbody>
-            {loading && <tr><td colSpan={8} style={{ padding: 24, textAlign: 'center', color: TEXT.muted, fontSize: 13 }}>Loading…</td></tr>}
+            {loading && <tr><td colSpan={9} style={{ padding: 24, textAlign: 'center', color: TEXT.muted, fontSize: 13 }}>Loading…</td></tr>}
             {!loading && filteredBalances.length === 0 && (
-              <tr><td colSpan={8} style={{ padding: 24, textAlign: 'center', color: TEXT.muted, fontSize: 13 }}>{hasFilters ? 'No balances match the filters.' : 'No stock recorded yet — stock arrives through a GRN (or the Opening Stock Import at go-live).'}</td></tr>
+              <tr><td colSpan={9}style={{ padding: 24, textAlign: 'center', color: TEXT.muted, fontSize: 13 }}>{hasFilters ? 'No balances match the filters.' : 'No stock recorded yet — stock arrives through a GRN (or the Opening Stock Import at go-live).'}</td></tr>
             )}
             {!loading && filteredBalances.map((b) => (
               <tr key={b.id} onClick={() => { const href = safePath('/dashboard/store', b, 'item_id'); if (href) router.push(href) }} style={{ borderTop: '1px solid rgba(0,0,0,0.05)', cursor: 'pointer' }}>
                 <td title={`${b.item_code || ''} — ${b.item_name || ''}`} style={{ padding: '12px 16px', fontSize: 13, fontWeight: 600, color: TEXT.body, maxWidth: 300, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}><RecLink href={safePath('/dashboard/store', b, 'item_id')} title="Open the item" style={{ color: TEXT.body }}>{b.item_code || '—'} — {b.item_name || '—'}</RecLink></td>
+                {(() => {
+                  const it = itemById.get(b.item_id)
+                  const tech = (it?.specification || it?.description || '').trim()
+                  return <td title={tech} style={{ padding: '12px 16px', fontSize: 13, color: TEXT.secondary, maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{tech || '—'}</td>
+                })()}
                 <td style={{ padding: '12px 16px', fontSize: 13, color: TEXT.secondary }}>{b.location_name || '—'}</td>
                 <td style={{ padding: '12px 16px', fontSize: 13, textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', color: TEXT.secondary }}>{qty(b.on_hand_qty)} {b.uom || ''}</td>
                 <td style={{ padding: '12px 16px', fontSize: 13, textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', color: TEXT.secondary }}>{qty(b.reserved_qty)} {b.uom || ''}</td>

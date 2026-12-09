@@ -30,6 +30,9 @@ export const sheetHint: React.CSSProperties = { fontSize: 12, color: MUTED, marg
 export const srOnly: React.CSSProperties = { position: 'absolute', width: 1, height: 1, margin: -1, padding: 0, overflow: 'hidden', clip: 'rect(0 0 0 0)', clipPath: 'inset(50%)', border: 0, whiteSpace: 'nowrap' }
 /** Required marker: red star for sighted users (hidden from screen readers) + " (required)" for them. */
 export const Req = () => <><span aria-hidden="true" style={{ color: '#be123c' }}>*</span><span style={srOnly}> (required)</span></>
+/** A label kept as text ending in " *" (table headers, label lists): the star shown red like <Req />, app-wide (owner, 2026-12-09). */
+export const reqText = (label: React.ReactNode): React.ReactNode =>
+  typeof label === 'string' && label.endsWith(' *') ? <>{label.slice(0, -2)} <Req /></> : label
 
 /** A labelled field with the label bound to its control (htmlFor/id), plus
  * aria-required / aria-invalid / aria-describedby (hint and error). Pass ONE

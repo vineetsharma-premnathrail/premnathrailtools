@@ -1,6 +1,6 @@
-"""Accounts makes the PO - queue, detail, shared files, Upload PO, Move to GRN, Close PO (owner, 2026-11-26; merged into
+"""Accounts makes the PO - queue, detail, shared files, Upload PO, Close PO (owner, 2026-11-26; merged into
 Procurement > Purchase Orders 2026-11-27). Spec acceptance 3 (Accounts side), 5, 8: Accounts uploads the Tally PO of a vendor the buyer
-sent, the PO goes through the normal PO approval, only then Move to GRN sends it to the store, Close PO writes off the balance;
+sent, the PO goes through the normal PO approval, its final approval sends it to the store by itself (owner, 2026-12-09), Close PO writes off the balance;
 authority = the Purchase Orders ticks (view / create / edit) + being on the Accounts users list, the buyer cannot upload the PO of
 their own RFQ when the role has the tick (no separation-of-duties block since 2026-12-01), older RFQs keep the buyer's upload."""
 from app.modules.main.models.audit_log import AuditLog
@@ -196,7 +196,7 @@ def test_the_ticks_alone_decide_and_the_accounts_users_list_only_says_who_is_tol
 
 def test_the_accounts_ticks_on_purchase_orders_run_the_whole_flow_and_view_only_is_refused(client, db):
     """Accounts needs no PO Desk permission: Purchase Orders view + create + edit + submit and the PO document (create) do the papers
-    check, Upload PO (it goes into approval, like the buyer's upload), Move to GRN and Close PO; a view-only user is refused each step
+    check, Upload PO (it goes into approval, like the buyer's upload; final approval sends it to the store) and Close PO; a view-only user is refused each step
     with the tick that is missing."""
     w = world(client, db, "u7")
     ticks = ["p2p:purchase_orders:view", "p2p:purchase_orders:create", "p2p:purchase_orders:edit", "p2p:purchase_orders:submit",
@@ -222,11 +222,16 @@ def test_the_accounts_ticks_on_purchase_orders_run_the_whole_flow_and_view_only_
     approve_po(client, w, pid)
     denied = client.post(f"{DESK}/purchase-orders/{pid}/close", json={"reason": "vendor cannot supply"}, headers=h(viewer))
     assert denied.status_code == 403 and "Edit" in denied.json()["detail"] and "Purchase Orders" in denied.json()["detail"]
-    # Move to GRN is the purchaser's step (owner, 2026-12-03): Accounts are refused, the PO's purchaser moves it.
+    # Final approval sent the PO to the store by itself (owner, 2026-12-09): nobody clicked, so no "released by" person.
+    db.expire_all()
+    po = db.get(P2PPurchaseOrder, pid)
+    assert po.released_to_store_at is not None and po.released_to_store_by_id is None
+    # The old Move to GRN fallback is still the purchaser's step (Accounts refused) and, for the purchaser, says it is already there.
     for who in (viewer, maker):
         refused = client.post(f"{DESK}/purchase-orders/{pid}/move-to-grn", json={}, headers=h(who))
         assert refused.status_code == 403 and "purchaser" in refused.json()["detail"]
-    assert client.post(f"{DESK}/purchase-orders/{pid}/move-to-grn", json={}, headers=h(w["buyer"])).status_code == 200
+    already = client.post(f"{DESK}/purchase-orders/{pid}/move-to-grn", json={}, headers=h(w["buyer"]))
+    assert already.status_code == 409 and "already with the store" in already.json()["detail"]
     closed = client.post(f"{DESK}/purchase-orders/{pid}/close", json={"reason": "vendor cannot supply the balance"}, headers=h(checker))
     assert closed.status_code == 200, closed.text
 
@@ -244,7 +249,8 @@ def test_upload_po_also_needs_submit_and_the_po_document_tick_like_the_buyers_up
 
 
 def test_edit_without_create_cannot_move_or_close_another_users_accounts_po(client, db):
-    """IDOR: an Accounts PO skips the data scope only for the people who make the PO (Create); Edit alone needs the PO in scope."""
+    """IDOR: an Accounts PO skips the data scope only for the people who make the PO (Create); Edit alone needs the PO in scope.
+    Final approval has already sent the PO to the store (2026-12-09); the refused calls must not change it or close it."""
     w = _uploaded(client, db, "u10", tally="TALLY-U10")
     pid = w["po"]["id"]
     approve_po(client, w, pid)
@@ -255,15 +261,22 @@ def test_edit_without_create_cannot_move_or_close_another_users_accounts_po(clie
     assert r.status_code == 403 and "outside your data access" in r.json()["detail"]
     r = client.post(f"{DESK}/purchase-orders/{pid}/move-to-grn", json={}, headers=h(editor))
     assert r.status_code == 403 and "purchaser" in r.json()["detail"]  # only the PO's purchaser (owner, 2026-12-03)
-    assert db.get(P2PPurchaseOrder, pid).released_to_store_at is None and db.get(P2PPurchaseOrder, pid).closed_at is None
+    db.expire_all()
+    po = db.get(P2PPurchaseOrder, pid)
+    assert po.released_to_store_at is not None and po.released_to_store_by_id is None  # released by the approval, not by the editor
+    assert po.closed_at is None
 
 
-def test_the_buyer_who_chose_the_vendor_may_send_its_po_to_the_store(client, db):
+def test_the_buyer_who_chose_the_vendor_finds_its_po_already_with_the_store_after_final_approval(client, db):
     w = _uploaded(client, db, "u11", tally="TALLY-U11")
     pid = w["po"]["id"]
     approve_po(client, w, pid)
+    db.expire_all()
+    po = db.get(P2PPurchaseOrder, pid)
+    assert po.released_to_store_at is not None and po.released_to_store_by_id is None
+    # The fallback Move to GRN is refused with a clear reason (the buyer is allowed to use it, there is just nothing left to move).
     r = client.post(f"{DESK}/purchase-orders/{pid}/move-to-grn", json={}, headers=h(w["buyer"]))
-    assert r.status_code == 200, r.text
+    assert r.status_code == 409 and "already with the store" in r.json()["detail"]
 
 
 def test_vendor_papers_need_the_explicit_documents_tick_not_just_view(client, db):
@@ -357,34 +370,37 @@ def test_po_draft_of_a_desk_po_is_changed_only_by_desk_users(client, db):
     assert client.get(f"{DESK}/queue", headers=h(w["d1"])).json()["rows"][0]["state"] == "awaiting_po"
 
 
-# ── approval -> Move to GRN -> Close PO ───────────────────────────────────────
+# ── approval (sends to the store) -> Close PO ───────────────────────────────────────
 
-def test_move_to_grn_waits_for_approval_then_sends_the_po_to_the_store(client, db):
+def test_final_approval_sends_the_po_to_the_store_and_move_to_grn_afterwards_is_refused(client, db):
     w = _uploaded(client, db, "m1")
     pid = w["po"]["id"]
+    # While approval is open nothing is with the store and the fallback Move to GRN waits for the approval.
     early = client.post(f"{DESK}/purchase-orders/{pid}/move-to-grn", json={}, headers=h(w["buyer"]))
     assert early.status_code == 409 and "still waiting for its approval" in early.json()["detail"] and "waiting on" in early.json()["detail"]
+    db.expire_all()
+    assert db.get(P2PPurchaseOrder, pid).released_to_store_at is None
     approve_po(client, w, pid)
-    # The purchaser is told to send it to the vendor and move it to GRN; Accounts no longer (owner, 2026-12-03).
+    # The purchaser is told to send it to the vendor; Accounts are not told; no manual move is needed (owner, 2026-12-09).
     assert db.query(Notification).filter_by(user_id=w["d1"].id, notification_type="p2p_po_desk_po_ready").count() == 0
     assert db.query(Notification).filter_by(user_id=w["buyer"].id, notification_type="p2p_po_send_to_vendor").count() == 1
     db.expire_all()
-    assert client.get(f"{DESK}/queue", headers=h(w["d1"])).json()["rows"][0]["state"] == "approved"
-    assert db.get(RFQ, w["rfq_id"]).stage == "po_uploaded"
+    po = db.get(P2PPurchaseOrder, pid)
+    assert po.released_to_store_at is not None and po.released_to_store_by_id is None  # the approval released it, nobody clicked
+    assert client.get(f"{DESK}/queue", headers=h(w["d1"])).json()["rows"][0]["state"] == "released"
+    assert db.get(RFQ, w["rfq_id"]).stage == "released"
+    assert db.query(Notification).filter_by(user_id=w["requester"].id, notification_type="p2p_po_released_to_store").count() == 1
+    assert db.query(AuditLog).filter_by(entity_type="p2p_request", entity_id=w["pr_id"], action="po_released_to_store").count() == 1
+    assert db.query(AuditLog).filter_by(entity_type="rfq", entity_id=w["rfq_id"], action="po_released_to_store").count() == 1
+    # The old Move to GRN endpoint: still permission-gated, and for the purchaser it now says it is already with the store.
     viewer = plain_user(db, "m1.viewer@premnathrail.com", ["p2p:purchase_orders:view"])
     for who in (viewer, w["d2"]):
         denied = client.post(f"{DESK}/purchase-orders/{pid}/move-to-grn", json={}, headers=h(who))
         assert denied.status_code == 403
-    r = client.post(f"{DESK}/purchase-orders/{pid}/move-to-grn", json={"note": "Tally PO checked"}, headers=h(w["buyer"]))
-    assert r.status_code == 200, r.text
-    assert r.json()["released_to_store_at"] and r.json()["released_to_store_by_name"]
-    db.expire_all()
-    assert db.get(RFQ, w["rfq_id"]).stage == "released"
-    assert client.get(f"{DESK}/queue", headers=h(w["d1"])).json()["rows"][0]["state"] == "released"
-    assert db.query(Notification).filter_by(user_id=w["requester"].id, notification_type="p2p_po_released_to_store").count() == 1
-    assert db.query(AuditLog).filter_by(entity_type="p2p_request", entity_id=w["pr_id"], action="po_released_to_store").count() == 1
-    again = client.post(f"{DESK}/purchase-orders/{pid}/move-to-grn", json={}, headers=h(w["buyer"]))
+    again = client.post(f"{DESK}/purchase-orders/{pid}/move-to-grn", json={"note": "Tally PO checked"}, headers=h(w["buyer"]))
     assert again.status_code == 409 and "already with the store" in again.json()["detail"]
+    db.expire_all()
+    assert db.get(P2PPurchaseOrder, pid).released_to_store_by_id is None
 
 
 def test_a_rejected_desk_po_tells_the_desk_user_who_uploaded_it(client, db):
@@ -403,9 +419,8 @@ def test_close_po_writes_off_the_balance_and_needs_a_reason(client, db):
     before = client.post(f"{DESK}/purchase-orders/{pid}/close", json={"reason": "vendor cannot supply"}, headers=h(w["d1"]))
     assert before.status_code == 409 and "not approved yet" in before.json()["detail"]
     approve_po(client, w, pid)
-    unmoved = client.post(f"{DESK}/purchase-orders/{pid}/close", json={"reason": "vendor cannot supply"}, headers=h(w["d1"]))
-    assert unmoved.status_code == 409 and "Move to GRN first" in unmoved.json()["detail"]
-    assert client.post(f"{DESK}/purchase-orders/{pid}/move-to-grn", json={}, headers=h(w["buyer"])).status_code == 200
+    db.expire_all()
+    assert db.get(P2PPurchaseOrder, pid).released_to_store_at is not None  # final approval already sent it to the store (2026-12-09)
     viewer = plain_user(db, "c1.viewer@premnathrail.com", ["p2p:purchase_orders:view"])
     assert client.post(f"{DESK}/purchase-orders/{pid}/close", json={"reason": "vendor cannot supply"}, headers=h(viewer)).status_code == 403
     nothing = client.post(f"{DESK}/purchase-orders/{pid}/close", json={"reason": "x"}, headers=h(w["d1"]))

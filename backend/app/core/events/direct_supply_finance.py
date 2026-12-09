@@ -114,7 +114,7 @@ register_direct(
 )
 register_direct(
     "p2p", "p2p_po_desk_po_ready", "PO approved - send it to the store", "The Accounts users",
-    "a PO Accounts uploaded is fully approved and waits for Move to GRN", default_channels=BELL_TEAMS, kind="assignment",
+    "a PO Accounts uploaded is fully approved (it goes to the store with that approval)", default_channels=BELL_TEAMS, kind="assignment",
 )
 register_direct(
     "p2p", "p2p_po_released_to_store", "PO sent to store", "The RFQ purchaser and the requester",

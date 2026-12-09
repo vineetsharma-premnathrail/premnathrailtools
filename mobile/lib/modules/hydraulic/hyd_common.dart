@@ -241,8 +241,8 @@ class FormHeading extends StatelessWidget {
         child: Row(
           children: [
             Expanded(
-              child: Text(title,
-                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Brand.heading)),
+              child: labelWithStar(title,
+                  const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Brand.heading)),
             ),
             ?trailing,
           ],

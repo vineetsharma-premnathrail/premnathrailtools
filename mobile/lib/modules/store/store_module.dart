@@ -43,6 +43,8 @@ class StoreModuleHome extends StatelessWidget {
       if (_sub('grn')) ('GRN & Quality check', (_) => const GrnTab()),
       if (_sub('grn', 'before_po')) ('Before PO', (_) => const BeforePoTab()),
       if (_sub('returns')) ('Returns', (_) => const ReturnsTab()),
+      // For the receiving store a transfer is inward material (owner, 2026-12-09).
+      if (_sub('transfers')) ('Transfer Receipts', (_) => const TransferReceiptsTab()),
     ];
     final outward = <(String, WidgetBuilder)>[
       if (_sub('issues')) ('Issues', (_) => const IssuesTab()),

@@ -671,7 +671,7 @@ class FormSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.only(top: 6),
-        child: Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Brand.heading)),
+        child: labelWithStar(title, const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Brand.heading)),
       );
 }
 

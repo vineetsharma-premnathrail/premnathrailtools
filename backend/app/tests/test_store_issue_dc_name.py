@@ -31,7 +31,7 @@ def test_bill_names_are_offered_latest_first(client, db, env):
 
 
 def test_project_issue_keeps_the_name_on_dc(client, db, env):
-    r = client.post(API, json={"location_id": env["loc"].id, "issue_type": "project", "erp_project_id": env["project"].id,
+    r = client.post(API, json={"location_id": env["loc"].id, "issue_type": "project", "project_text": "PEW-17A",
                                "challan_number": "DC-P9",
                                "items": [{"item_id": env["item"].id, "quantity": 2, "dc_name": "  SS HEX BOLT M12x50 "}]},
                     headers=_h(env["keeper"]))

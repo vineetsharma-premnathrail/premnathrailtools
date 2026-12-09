@@ -25,7 +25,7 @@ import ProjectHeadPicker from '@/components/p2p/ProjectHeadPicker'
 import { TEXT } from '@/lib/theme'
 import { secondaryBtnStyle, RowCount } from '@/components/shared/ui'
 import { formatDate } from '@/lib/format'
-import { FormPage, SheetColumns, SheetSection, SheetIcon, Req, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint, FileDropZone } from '@/components/shared/FormSheet'
+import { FormPage, SheetColumns, SheetSection, SheetIcon, Req, reqText, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint, FileDropZone } from '@/components/shared/FormSheet'
 import P2PNav from '@/components/p2p/P2PNav'
 import PoNo, { poDisplay, poLabel } from '@/components/p2p/PoNo'
 import DateField from '@/components/erp/DateField'
@@ -400,7 +400,7 @@ export default function CreatePurchaseOrderPage() {
               <SheetSection icon="list" title="2. Line prices">
                 <div style={{ overflow: 'auto', border: `1px solid ${SHEET.LINE}`, borderRadius: 10 }}>
                   <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 640 }}>
-                    <thead><tr>{['Item', 'Qty', 'Unit Price *', 'Tax %', 'Delivery Date', 'Line Total'].map((h, i) => <th key={h} style={h === 'Qty' || h === 'Line Total' ? { ...th, textAlign: 'right' } : th}>{h}{i === 0 && <RowCount count={po.items.length} />}</th>)}</tr></thead>
+                    <thead><tr>{['Item', 'Qty', 'Unit Price *', 'Tax %', 'Delivery Date', 'Line Total'].map((h, i) => <th key={h} style={h === 'Qty' || h === 'Line Total' ? { ...th, textAlign: 'right' } : th}>{reqText(h)}{i === 0 && <RowCount count={po.items.length} />}</th>)}</tr></thead>
                     <tbody>
                       {po.items.map((i) => {
                         const p = prices[i.id] || { unitPrice: '', taxRate: '' }

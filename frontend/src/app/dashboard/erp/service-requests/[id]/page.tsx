@@ -38,7 +38,7 @@ import ServiceVisitsTab from '@/components/erp/ServiceVisitsTab'
 import ServiceRequestTimeline from '@/components/erp/ServiceRequestTimeline'
 import ContractChip from '@/components/erp/ContractChip'
 import { SERVICE_BILLING_ENABLED } from '@/lib/features'
-import { FormSheet, SHEET, SheetIcon, SheetSection, Optional, Req, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
+import { FormSheet, SHEET, SheetIcon, SheetSection, Optional, Req, reqText, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
 
 type MrLine = { type: string; category: string; itemId: string; qty: string }
 const EMPTY_MR_LINE: MrLine = { type: '', category: '', itemId: '', qty: '1' }
@@ -1101,7 +1101,7 @@ function MaterialsTab({ srId, canEdit, canAdd, canDelete, canRaisePr, canIssueSp
                 <thead>
                   <tr>
                     {['SL', 'Item Type *', 'Category', 'Item (from Item Master) *', 'Qty *', 'In store', 'Will be', ''].map((h, hi) => (
-                      <th key={h} style={{ textAlign: 'left', padding: '0 8px 8px', fontSize: 11, fontWeight: 600, letterSpacing: '.03em', textTransform: 'uppercase', color: '#a8a29e', whiteSpace: 'nowrap' }}>{h}{hi === 0 && <RowCount count={lines.length} />}</th>
+                      <th key={h} style={{ textAlign: 'left', padding: '0 8px 8px', fontSize: 11, fontWeight: 600, letterSpacing: '.03em', textTransform: 'uppercase', color: '#a8a29e', whiteSpace: 'nowrap' }}>{reqText(h)}{hi === 0 && <RowCount count={lines.length} />}</th>
                     ))}
                   </tr>
                 </thead>

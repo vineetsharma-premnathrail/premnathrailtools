@@ -36,6 +36,9 @@ FIELDS: dict[str, dict] = {
     "ncr_id": {"label": "NCR", "kind": "ncr"},
     "inspection_lot_id": {"label": "Inspection lot", "kind": "inspection_lot"},
     "project_or_work_order": {"label": "Work order no.", "kind": "text"},
+    # Typed by hand for now (owner, 2026-12-09) - no project / machine list to pick from.
+    "project_text": {"label": "Project", "kind": "text"},
+    "asset_text": {"label": "Machine / asset", "kind": "text"},
     "destructive": {"label": "Destructive test? (material used up)", "kind": "bool"},
     "vendor_id": {"label": "Vendor", "kind": "vendor"},
     "process": {"label": "Process", "kind": "choice", "options": JOB_WORK_PROCESSES},
@@ -61,10 +64,12 @@ ISSUE_FORMS: dict[str, dict] = {
     # Every project (Project Management projects and past machines) can be picked on a production issue
     # (owner, 2026-11-06); no work order no. / project unit asked (owner, 2026-11-19) - the form sends a
     # Project Management project as order_project_id, a past machine as erp_project_id.
-    "production": {"fields": {"erp_project_id": "optional"}},
-    "maintenance": {"fields": {"maintenance_work_order_id": "one_of:against", "asset_id": "one_of:against"}},
+    # Since 2026-12-09 (owner) the project and the machine are typed, not picked: Production / Project-site take
+    # project_text, Maintenance takes the work order no. + machine as text.
+    "production": {"fields": {"project_text": "optional"}},
+    "maintenance": {"fields": {"project_or_work_order": "one_of:against", "asset_text": "one_of:against"}},
     "project": {"leaves_factory": True, "fields": {
-        "erp_project_id": "required", "site_address": "optional", "returnable": "optional",
+        "project_text": "required", "site_address": "optional", "returnable": "optional",
         "expected_return_date": "if:returnable=true", "challan_number": "required", "vehicle_number": "optional"}},
     "general": {"fields": {"department_id": "required"}},
     "rework": {"fields": {"ncr_id": "one_of:against", "project_or_work_order": "one_of:against"}},

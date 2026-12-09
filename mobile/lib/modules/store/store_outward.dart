@@ -438,8 +438,12 @@ Future<Json?> openIssueForm(BuildContext context, {bool challan = false}) async 
         if (lines.isEmpty) lines.add(_IssueLine());
       }),
       children: [
+        // Only what this store holds right now (owner, 2026-12-09) — never the whole Item Master;
+        // the line's own item stays listed even if its stock just ran out (the line turns red).
         ItemSelect(
             value: l.itemId,
+            enabled: loc != null && stock != null,
+            where: (i) => toInt(i['id']) == l.itemId || (stock?.byItem[toInt(i['id'])]?.available ?? 0) > 0,
             onChanged: (x) {
               setS(() {
                 l.itemId = toInt(x?['id']);
@@ -878,6 +882,79 @@ class _TransfersTabState extends State<TransfersTab> {
             title: '${txt(t['from_location_name'])} → ${txt(t['to_location_name'])}',
             trailing: pill(txt(t['status_label'] ?? humanize(t['status'])), _trColor[t['status']] ?? cGrey),
             meta: [('Date', fmtDate(t['transfer_date'])), ('Items', '${jsonList(t['items']).length}')],
+            onTap: () => openThen(ctx, TransferDetailScreen(transferId: toInt(t['id'])!), reload),
+          ),
+      );
+}
+
+/// Store › Inward › Transfer Receipts (owner, 2026-12-09): for the receiving store a transfer is inward material —
+/// transfers dispatched to the user's own stores, waiting for Confirm Receipt (on the transfer's detail screen).
+class TransferReceiptsTab extends StatefulWidget {
+  const TransferReceiptsTab({super.key});
+
+  @override
+  State<TransferReceiptsTab> createState() => _TransferReceiptsTabState();
+}
+
+class _TransferReceiptsTabState extends State<TransferReceiptsTab> {
+  final _list = GlobalKey<ApiListViewState>();
+  List<Json> _incoming = const [];
+  String? _status = 'in_transit';
+  static const _filters = [('in_transit', 'To receive'), ('received', 'Received')];
+
+  @override
+  Widget build(BuildContext context) => ApiListView(
+          key: _list,
+          load: (page, s) async {
+            final mine = {for (final l in await StoreData.locations(refresh: true)) toInt(l['id'])};
+            final p = await Api.list('/store/stock-transfers');
+            _incoming = p.rows
+                .where((t) => mine.contains(toInt(t['to_location_id'])) && (t['status'] == 'in_transit' || t['status'] == 'received'))
+                .toList();
+            if (mounted) setState(() {});
+            return ApiPage(_status == null ? _incoming : _incoming.where((t) => t['status'] == _status).toList());
+          },
+          emptyText: _status == 'in_transit'
+              ? 'Nothing on the way to your store right now.'
+              : _status == 'received'
+                  ? 'No transfers received yet.'
+                  : 'No transfers have come into your store yet.',
+          header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            const StorePageHeader('Transfer Receipts',
+                subtitle: 'Stock sent to your store from another store. When it arrives, open the transfer and tap Confirm Receipt.'),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: SegmentPills(
+                labels: [for (final f in _filters) f.$2, 'All'],
+                counts: [for (final f in _filters) _incoming.where((t) => t['status'] == f.$1).length, _incoming.length],
+                index: _status == null ? _filters.length : _filters.indexWhere((f) => f.$1 == _status),
+                onChanged: (i) {
+                  setState(() => _status = i == _filters.length ? null : _filters[i].$1);
+                  _list.currentState?.reload();
+                },
+              ),
+            ),
+          ]),
+          columns: webNarrow(context)
+              ? null
+              : [
+                  WebColumn<Json>('Transfer #', cell: (t) => txt(t['transfer_number']), width: 140, link: true, sortKey: 'transfer_number'),
+                  WebColumn<Json>('From', cell: (t) => txt(t['from_location_name']), flex: 1, minWidth: 160),
+                  WebColumn<Json>('To', cell: (t) => txt(t['to_location_name']), flex: 1, minWidth: 160),
+                  WebColumn<Json>('Vehicle', cell: (t) => txt(t['vehicle_number']), width: 130),
+                  WebColumn<Json>('Items', cell: (t) => '${jsonList(t['items']).length}', width: 80, numeric: true),
+                  WebColumn<Json>('Status',
+                      cell: (t) => pill(t['status'] == 'in_transit' ? 'To receive' : txt(t['status_label'] ?? humanize(t['status'])),
+                          _trColor[t['status']] ?? cGrey),
+                      width: 140),
+                ],
+          onRowTap: (t, reload) => openThen(context, TransferDetailScreen(transferId: toInt(t['id'])!), reload),
+          itemBuilder: (ctx, t, reload) => RecordCard(
+            code: txt(t['transfer_number']),
+            title: '${txt(t['from_location_name'])} → ${txt(t['to_location_name'])}',
+            trailing: pill(t['status'] == 'in_transit' ? 'To receive' : txt(t['status_label'] ?? humanize(t['status'])),
+                _trColor[t['status']] ?? cGrey),
+            meta: [('Vehicle', txt(t['vehicle_number'])), ('Items', '${jsonList(t['items']).length}')],
             onTap: () => openThen(ctx, TransferDetailScreen(transferId: toInt(t['id'])!), reload),
           ),
       );

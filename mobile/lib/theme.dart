@@ -358,3 +358,19 @@ ThemeData buildTheme() {
     }),
   );
 }
+
+/// Required-field star, red app-wide like the portal's `<Req />` (owner, 2026-12-09).
+const requiredStarRed = Color(0xFFBE123C);
+
+/// A label kept as text ending in " *": the star shown red. [upper] = caps labels (Caps / headings).
+Widget labelWithStar(String text, TextStyle style, {bool upper = false, int? maxLines, TextOverflow? overflow}) {
+  final req = text.endsWith(' *');
+  final body = req ? text.substring(0, text.length - 2) : text;
+  final shown = upper ? body.toUpperCase() : body;
+  if (!req) return Text(shown, style: style, maxLines: maxLines, overflow: overflow);
+  return Text.rich(
+    TextSpan(text: shown, children: const [TextSpan(text: ' *', style: TextStyle(color: requiredStarRed))]),
+    style: style, maxLines: maxLines, overflow: overflow,
+    semanticsLabel: '$body (required)',
+  );
+}

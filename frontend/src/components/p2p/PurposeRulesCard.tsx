@@ -13,7 +13,7 @@ import { extractErrorMessages } from '@/lib/validation'
 import { TEXT, GLASS, SHADOWS } from '@/lib/theme'
 import SearchableSelect from '@/components/erp/SearchableSelect'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
-import { FormSheet, SheetSection, SheetIcon, SheetError, Req, SHEET, sheetBtn, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
+import { FormSheet, SheetSection, SheetIcon, SheetError, Req, reqText, SHEET, sheetBtn, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
 import { chipBtnStyle, RowCount, Pill, pillStyle } from '@/components/shared/ui'
 
 const th: React.CSSProperties = { textAlign: 'left', padding: '8px 10px', fontSize: 11, fontWeight: 600, letterSpacing: '.03em', textTransform: 'uppercase', color: SHEET.MUTED, whiteSpace: 'nowrap', background: SHEET.SOFT, borderBottom: `1px solid ${SHEET.LINE}` }
@@ -72,7 +72,7 @@ function previewOf(rules: PurposeRules, catLabel: (c: string) => string) {
 function PreviewField({ label, value, fixed, empty }: { label: string; value: string | null; fixed: boolean; empty: string }) {
   return (
     <div style={{ flex: '1 1 200px', minWidth: 180 }}>
-      <label style={sheetLabel}>{label}</label>
+      <label style={sheetLabel}>{reqText(label)}</label>
       <div style={{ minHeight: 38, padding: '0 12px', borderRadius: 10, border: `1px solid ${SHEET.LINE}`, fontSize: 13.5, display: 'flex', alignItems: 'center', gap: 8, background: fixed ? SHEET.SOFT : '#fff', fontWeight: fixed ? 600 : 400, color: value ? SHEET.INK : SHEET.MUTED, boxSizing: 'border-box' }}>
         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{value || empty}</span>
         {fixed && <span style={{ marginLeft: 'auto', flex: 'none', fontSize: 10.5, fontWeight: 700, letterSpacing: '.04em', textTransform: 'uppercase', color: SHEET.MUTED }}>Fixed</span>}

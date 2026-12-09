@@ -1201,7 +1201,7 @@ class _DocumentsTabState extends State<_DocumentsTab> {
               const Caps('File'),
               OutlinedButton.icon(
                 icon: const Icon(Icons.attach_file_rounded),
-                label: Text(fileName ?? 'Document File *', overflow: TextOverflow.ellipsis),
+                label: labelWithStar(fileName ?? 'Document File *', const TextStyle(), overflow: TextOverflow.ellipsis),
                 onPressed: () async {
                   try {
                     final f = await Files.pickFile();

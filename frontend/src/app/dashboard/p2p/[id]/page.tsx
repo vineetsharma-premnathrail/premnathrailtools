@@ -6,7 +6,7 @@ import { useAuth } from '@/hooks/useAuth'
 import { useCan } from '@/lib/permissions'
 import FileViewDownload from '@/components/shared/FileViewDownload'
 
-import { p2pApi, rfqApi, purchaseOrdersApi, storeApi, approvalsApi, poDeskApi } from '@/lib/api'
+import { p2pApi, rfqApi, purchaseOrdersApi, storeApi, approvalsApi } from '@/lib/api'
 import { formatDate, formatDateTime } from '@/lib/format'
 import { P2PRequest, RFQ, P2PPurchaseOrder, P2PRequestItemStockCheck, StoreItem, TrackerApproval, TrackerPo } from '@/types'
 import SearchableSelect from '@/components/erp/SearchableSelect'
@@ -303,7 +303,6 @@ export default function MyP2PRequestDetailPage() {
   // Every live PO of this requisition (a split requisition has several) — `po` is the one shown:
   // the one picked here, else the one the link names (?po=), else the newest.
   const [allPos, setAllPos] = useState<P2PPurchaseOrder[]>([])
-  const [confirmMoveGrn, setConfirmMoveGrn] = useState<number | null>(null)
   const [pickedPoId, setPickedPoId] = useState<number | null>(null)
   // Picked PO, else the one named in the link, else one waiting for this user's approval, else the default.
   const po = allPos.find((x) => x.id === (pickedPoId ?? wantedPoId)) ?? allPos.find((x) => myPoActions.includes(x.id)) ?? loadedPo
@@ -765,19 +764,6 @@ export default function MyP2PRequestDetailPage() {
       )}
 
       <MessageDialog open={!!error} variant="error" title="Cannot Complete Action" message={error} onClose={() => setError('')} />
-      <ConfirmDialog open={confirmMoveGrn != null} danger={false} confirmLabel="Move to GRN"
-        title={`Move ${(() => { const mp = allPos.find((x) => x.id === confirmMoveGrn); return mp ? poLabel(mp.po_number, mp.tally_po_number) : 'this PO' })()} to GRN?`}
-        message="The store can then receive the goods against this PO. The requester is told."
-        onCancel={() => setConfirmMoveGrn(null)}
-        onConfirm={async () => {
-          const id = confirmMoveGrn
-          setConfirmMoveGrn(null)
-          if (id == null) return
-          setBusy(true)
-          try { await poDeskApi.moveToGrn(id); await load() }
-          catch (err) { setError(extractErrorMessages(err, 'Could not move the PO to GRN.').join(' ')) }
-          finally { setBusy(false) }
-        }} />
 
       {isDraft && (
         <div data-tour="pr-detail-draft-note" style={{ padding: '10px 14px', marginBottom: 16, borderRadius: 10, background: 'rgba(100,116,139,0.08)', border: '1px solid rgba(100,116,139,0.25)', color: TEXT.secondary, fontSize: 13 }}>
@@ -1283,18 +1269,12 @@ export default function MyP2PRequestDetailPage() {
                 <PoVendorActions key={po.id} poId={po.id} poNumber={po.po_number} tallyPoNumber={po.tally_po_number} refreshKey={po.status} onSent={load} onChanged={load} />
               </DetailRow>
             )}
-            {/* Move to GRN (owner, 2026-12-03): the PO's purchaser (Purchase head / admin as stand-ins), once the
-                Accounts PO is approved and not yet with the store. The server checks the approval and the right again. */}
-            {po.status !== 'cancelled' && po.store_release_required && !po.released_to_store_at
-              && (isAdmin || allLines || (po.rfq_id != null && (rfqs.find((x) => x.id === po.rfq_id)?.buyer_id ?? rfqs.find((x) => x.id === po.rfq_id)?.created_by_id) === user?.id)) && (
-              <DetailRow label="Store">
-                {trackerApprovals[po.id]?.status === 'approved'
-                  ? <button type="button" data-tour="pr-detail-move-to-grn" disabled={busy} onClick={() => setConfirmMoveGrn(po.id)} style={smallPrimaryBtnStyle}>Move to GRN</button>
-                  : <span style={{ fontSize: 12.5, color: TEXT.muted }}>Move to GRN opens once the PO is approved.</span>}
-              </DetailRow>
+            {/* No Move to GRN (owner, 2026-12-09): an Accounts PO goes to the store with its final approval. */}
+            {po.status !== 'cancelled' && po.store_release_required && !po.released_to_store_at && (
+              <DetailRow label="Store"><span style={{ fontSize: 12.5, color: TEXT.muted }}>Goes to the store on approval.</span></DetailRow>
             )}
             {po.released_to_store_at && (
-              <DetailRow label="Store">Sent to store {formatDate(po.released_to_store_at)}{po.released_to_store_by_name ? ` by ${po.released_to_store_by_name}` : ''} - the store can receive it (GRN).</DetailRow>
+              <DetailRow label="Store">With the store since {formatDate(po.released_to_store_at)}{po.released_to_store_by_name ? ` (sent by ${po.released_to_store_by_name})` : ''} - goods can be received against it (GRN).</DetailRow>
             )}
           </DetailGroup>
           {poLines.length > 0 && (

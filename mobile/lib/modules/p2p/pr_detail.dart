@@ -7,7 +7,6 @@ import '../../ui/form.dart';
 import '../../ui/format.dart';
 import '../../ui/widgets.dart';
 import 'p2p_common.dart';
-import 'po_accounts.dart' show moveToGrn;
 import 'po_vendor.dart';
 import 'pr_actions.dart';
 import 'pr_form.dart';
@@ -68,7 +67,6 @@ class _PrDetailScreenState extends State<PrDetailScreen> {
   int _trackerKey = 0;
   String _poNotice = '';
   String _tab = 'details';
-  final _approvalFutures = <int, Future<dynamic>>{};
 
   bool get _allLines => P2pAccess.isAdmin || P2pAccess.feat('purchase_requisitions', 'all_lines', 'edit');
 
@@ -115,7 +113,6 @@ class _PrDetailScreenState extends State<PrDetailScreen> {
         _pos = live;
         _loadedPo = pr['purchase_order'] is Map ? asJson(pr['purchase_order']) : (live.firstOrNull ?? allPos.firstOrNull);
         _history = asList(results[2]).reversed.toList();
-        _approvalFutures.clear();
         _stock.clear();
         _trackerKey++;
       });
@@ -876,28 +873,8 @@ class _PrDetailScreenState extends State<PrDetailScreen> {
                   : const Hint('No document attached yet')),
         if (ps != 'cancelled' && (_allLines || P2pAccess.can('purchase_orders', 'create') || P2pAccess.can('purchase_orders', 'edit') || _iBuyPo(po)))
           FieldRow('Send to vendor', PoVendorActions(key: ValueKey('pva-$poId-$ps'), poId: poId, poNumber: poLabel(po['po_number'], po['tally_po_number']), onChanged: _load)),
-        if (ps != 'cancelled' && jBool(po, 'store_release_required') && po['released_to_store_at'] == null && (P2pAccess.isAdmin || _allLines || _iBuyPo(po)))
-          FieldRow(
-              'Store',
-              FutureBuilder<dynamic>(
-                key: ValueKey('grn-$poId-$_trackerKey'),
-                future: _approvalFutures.putIfAbsent(
-                    poId, () => Api.get('/approvals/entity/p2p_purchase_order/$poId').catchError((_) => <String, dynamic>{})),
-                builder: (ctx, s) {
-                  if (s.connectionState != ConnectionState.done) return const Hint('Checking the PO approval…');
-                  final approved = jStr(asJson(asJson(s.data)['current']), 'status') == 'approved';
-                  return approved
-                      ? Align(
-                          alignment: Alignment.centerLeft,
-                          child: primaryBtn('Move to GRN', _busy
-                              ? null
-                              : () async {
-                                  if (await moveToGrn(context, po) && mounted) _load();
-                                }),
-                        )
-                      : const Hint('Move to GRN opens once the PO is approved.');
-                },
-              )),
+        if (ps != 'cancelled' && po['closed_at'] == null && jBool(po, 'store_release_required') && po['released_to_store_at'] == null)
+          const FieldRow('Store', 'Goes to the store on approval'),
         if (po['released_to_store_at'] != null)
           FieldRow('Store',
               'Sent to store ${fmtDate(po['released_to_store_at'])}${jStr(po, 'released_to_store_by_name') != null ? ' by ${po['released_to_store_by_name']}' : ''} - the store can receive it (GRN).'),

@@ -258,10 +258,21 @@ async def submit_terms(po_id: int, payload: TermsPayload, background_tasks: Back
 
 
 @router.get("/{po_id}/terms/pdf")
-async def terms_pdf(po_id: int, db: Session = Depends(get_db), user: User = Depends(_po_terms_gate)):
+async def terms_pdf(po_id: int, with_terms: bool = True, db: Session = Depends(get_db), user: User = Depends(_po_terms_gate)):
+    """The PO file as it goes out: the Tally PO with its two terms pages (stamped and signed once approved). ?with_terms=false
+    gives the PO alone, stamped the same way - the PO's Documents tab offers both (owner, 2026-12-09)."""
     po, _stage, _b = _load(db, po_id, user, read_only=True, approver_ok=True)
-    pdf = await po_terms.merged_pdf(db, po, user)
-    name = f"{file_safe(po)} with terms.pdf"
+    if with_terms:
+        pdf = await po_terms.merged_pdf(db, po, user)
+        name = f"{file_safe(po)} with terms.pdf"
+    else:
+        if not po_terms.has_document(po):
+            raise HTTPException(status_code=409, detail=f"{po_phrase(po)} has no uploaded PO file yet. Accounts upload the Tally PO first.")
+        pdf = await po_terms.final_pdf(db, po, user, False)
+        if b"%PDF" not in pdf[:1024]:
+            raise HTTPException(status_code=422, detail=(
+                f"The uploaded PO file '{po.document_filename}' is not a PDF, so it can't be shown here. Ask Accounts to upload the Tally PO as a PDF."))
+        name = f"{file_safe(po)}.pdf"
     return Response(content=pdf, media_type="application/pdf", headers=file_headers(name, inline=False, default="purchase-order.pdf"))
 
 

@@ -164,8 +164,8 @@ def test_pt_hr_self_update_cannot_set_statutory_or_org_fields(client, db, world)
     emp.granular_permissions = ["hr:me:view", "hr:me:edit"]
     db.commit()
     r = client.patch(f"{HR}/employees/me", headers=_hdr(emp), json={"pan_number": "CCCPZ2222Z", "employment_status": "exited"})
-    # Unknown fields are dropped by the self-service schema (200, nothing changed) or refused.
-    assert r.status_code in (200, 403, 422)
+    # Direct self-edit is retired (2026-12-09, 409); unknown fields were dropped (200) or refused before.
+    assert r.status_code in (200, 403, 409, 422)
     assert FAKE_PAN not in r.text or r.status_code == 200
     db.expire_all()
     p = db.get(HrEmployeeProfile, world["prof"].id)

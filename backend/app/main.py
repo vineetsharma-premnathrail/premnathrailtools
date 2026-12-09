@@ -254,6 +254,7 @@ from app.modules.hr.models.travel import HrTravelRequest
 from app.modules.hr.models.expense import HrExpenseClaim, HrExpenseClaimItem
 from app.modules.hr.models.safety import HrSafetyIncident, HrSafetyIncidentPerson, HrSafetyAction, HrSafetyAttachment
 from app.modules.hr.models.overtime import HrOvertime
+from app.modules.hr.models.profile_change import HrProfileChangeRequest  # noqa: F401
 from app.modules.hr.models.assignment import HrEmployeeAssignment
 from app.modules.hr.models.roster import HrShiftPattern, HrShiftRoster
 from app.modules.hr.models.punch import HrPunch
@@ -526,6 +527,7 @@ from app.modules.hr.routes import time_evaluation as hr_time_evaluation_routes
 from app.modules.hr.routes import org_assignments as hr_org_assignments_routes
 from app.modules.hr.routes import roster as hr_roster_routes
 from app.modules.hr.routes import punches as hr_punches_routes
+from app.modules.hr.routes import profile_changes as hr_profile_changes_routes
 from app.modules.hr.routes import attendance_periods as hr_attendance_periods_routes
 from app.modules.hr.routes import registers as hr_registers_routes
 from app.modules.hr.routes import expense_posting as hr_expense_posting_routes
@@ -890,6 +892,7 @@ app.include_router(hr_org_assignments_routes.router, prefix="/api/v1", dependenc
 app.include_router(hr_org_assignments_routes.lifecycle_router, prefix="/api/v1", dependencies=[_Depends(require_hr_module)])
 app.include_router(hr_roster_routes.router, prefix="/api/v1", dependencies=[_Depends(require_hr_module)])
 app.include_router(hr_punches_routes.router, prefix="/api/v1", dependencies=[_Depends(require_hr_module)])
+app.include_router(hr_profile_changes_routes.router, prefix="/api/v1", dependencies=[_Depends(require_hr_module)])
 app.include_router(hr_attendance_periods_routes.router, prefix="/api/v1", dependencies=[_Depends(require_hr_module)])
 app.include_router(hr_registers_routes.router, prefix="/api/v1", dependencies=[_Depends(require_hr_module)])
 # Finance screen for HR claims (PR05): accounts permissions, no HR app needed.

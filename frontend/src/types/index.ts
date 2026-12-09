@@ -4447,6 +4447,8 @@ export interface P2PGoodsReceiptItem extends P2POrderProjectLineLink {
   quality_status: 'pending' | 'passed' | 'failed' | 'partial' | 'in_quality'
   rejection_reason?: string
   remarks?: string
+  /** Why more than the PO's pending quantity was received on this line (required then, 2026-12-09). */
+  over_receipt_reason?: string | null
   /** Blind receipt: quantity on the vendor's bill / challan, and received − invoice. */
   invoice_quantity?: number | null
   receipt_variance?: number | null
@@ -4555,6 +4557,10 @@ export interface P2PReceivablePurchaseOrder {
   delivery_unit?: string | null
   ship_to_store_name?: string | null
   pre_po_store_location_id?: number | null
+  /** The PO has an uploaded file: the GRN form offers its approved copy (PO / PO + terms). */
+  has_po_document?: boolean
+  /** Extra above pending a GRN may receive (reason required): % of each line's ordered quantity (Procurement settings). */
+  grn_extra_tolerance_pct?: number
   status: string
   po_date?: string | null
   expected_delivery?: string | null
@@ -11390,4 +11396,19 @@ export interface AiOcrReply {
   /** picture = OCR; pdf_text = the PDF's own text (exact); pdf_mixed = some PDF pages were scans read by OCR. */
   source: 'picture' | 'pdf_text' | 'pdf_mixed'
   pages: number
+}
+
+/** A request to change an employee's own personal details, decided by HR (2026-12-09). */
+export interface HrProfileChange {
+  id: number
+  status: 'pending' | 'approved' | 'rejected' | 'cancelled'
+  reason?: string | null
+  created_at: string
+  employee_name?: string | null
+  employee_code?: string | null
+  changes: { field: string; label: string; old?: string | null; new?: string | null }[]
+  decided_by_name?: string | null
+  decided_at?: string | null
+  decision_comment?: string | null
+  can_decide: boolean
 }

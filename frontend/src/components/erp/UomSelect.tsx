@@ -81,7 +81,7 @@ export default function UomSelect({
         <div className="dialog-backdrop" style={{ position: 'fixed', inset: 0, background: 'rgba(20,14,8,0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 200, padding: 16 }}>
           <div onClick={(e) => e.stopPropagation()} className="dialog-panel" style={{ width: '100%', maxWidth: 380, background: '#fff', borderRadius: 18, padding: 24, boxShadow: '0 24px 60px rgba(0,0,0,0.25)' }}>
             <p style={{ fontSize: 16, fontWeight: 700, color: '#1f1108', margin: '0 0 14px' }}>{mode === 'add' ? 'Add unit' : `Edit unit ${editing}`}</p>
-            <label style={{ fontSize: 11, fontWeight: 700, color: '#57534e', textTransform: 'uppercase' }}>Code *</label>
+            <label style={{ fontSize: 11, fontWeight: 700, color: '#57534e', textTransform: 'uppercase' }}>Code <span aria-hidden="true" style={{ color: '#be123c' }}>*</span></label>
             <input autoFocus style={{ ...inputStyle, margin: '4px 0 12px' }} value={code} maxLength={20} placeholder="e.g. RFT"
               onChange={(e) => setCode(e.target.value.toUpperCase())} onKeyDown={(e) => e.key === 'Enter' && save()} />
             <label style={{ fontSize: 11, fontWeight: 700, color: '#57534e', textTransform: 'uppercase' }}>Name</label>

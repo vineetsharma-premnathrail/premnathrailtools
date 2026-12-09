@@ -6,7 +6,7 @@ as ONE shared queue (people who make the PO read every entry; anyone else only t
 make the PO in Tally and upload it (the existing Upload PO build, vendor fixed to the hand-off's quote). The uploaded PO WAITS for its
 buyer (owner, 2026-12-02): the buyer adds the two terms pages and saves, and that sends it through the normal PO approval. An
 approver who finds the Tally PO itself wrong returns it to Accounts (PO mistake) to upload a corrected one. When it is approved
-Accounts clicks **Move to GRN** - only then can the store receive it (a PO Accounts uploaded has store_release_required). **Close PO** short-closes a PO: the quantity never received is written off (item.closed_short_qty) and the PO
+Since 2026-12-09 a PO Accounts uploaded (store_release_required) goes to the store with its final approval (release_on_approval); the old Move to GRN endpoint is kept only as a fallback. **Close PO** short-closes a PO: the quantity never received is written off (item.closed_short_qty) and the PO
 becomes fulfilled; the requisition line is not reopened.
 Permissions (Procurement > Purchase Orders): view = the queue, create = papers check + Upload PO, edit = Move to GRN + Close PO.
 """
@@ -388,6 +388,27 @@ def move_to_grn(db: Session, po_id: int, user: User, note: str | None) -> P2PPur
     return po
 
 
+def release_on_approval(db: Session, po: P2PPurchaseOrder, pr, approver: User) -> None:
+    """Owner, 2026-12-09: "Move to GRN" is gone - a PO Accounts uploaded goes to the store the moment it gets its final
+    approval (called from p2p/approvals.py). released_to_store_by_id stays empty: nobody clicked anything, the approval
+    released it. The requester is told the goods can now be received. Flushes; the caller commits."""
+    if not po.store_release_required or po.released_to_store_at is not None:
+        return
+    po.released_to_store_at = datetime.now(timezone.utc)
+    who = approver.name or approver.email
+    summary = (f"{po_phrase(po)} ({po.vendor_name or 'vendor'}) went to the store with its final approval ({who}) - "
+               "goods can now be received against it (GRN).")
+    db.add(AuditLog(entity_type="p2p_request", entity_id=pr.id, action="po_released_to_store", performed_by_id=approver.id, summary=summary))
+    if po.rfq_id:
+        db.add(AuditLog(entity_type="rfq", entity_id=po.rfq_id, action="po_released_to_store", performed_by_id=approver.id, summary=summary))
+    if pr.requested_by_id and pr.requested_by_id != approver.id:
+        notify_user(db, pr.requested_by_id, title=f"{po_phrase(po)} approved - with the store",
+                    message=f"{po_phrase(po)} ({po.vendor_name or 'vendor'}) of {pr.p2p_number} got its final approval; the store "
+                            "can receive the goods against it.",
+                    notification_type="p2p_po_released_to_store", entity_type="p2p_request", entity_id=pr.id)
+    db.flush()
+
+
 def _open_grn(db: Session, po: P2PPurchaseOrder) -> str | None:
     from sqlalchemy.orm import selectinload
 
@@ -416,7 +437,7 @@ def close_po(db: Session, po_id: int, user: User, reason: str) -> tuple[P2PPurch
             f"{po_phrase(po)} is not approved yet ({_approval_waiting_text(db, po)}), so it can't be closed. Discard it instead if it is not needed."))
     if po.store_release_required and po.released_to_store_at is None:
         raise HTTPException(status_code=409, detail=(
-            f"{po_phrase(po)} is approved but not yet sent to the store. Click Move to GRN first (or ask the purchaser to take the vendor back)."))
+            f"{po_phrase(po)} is approved but not yet with the store - it goes there with its final approval; if it stays stuck, ask the Purchase head to check its approval."))
     ensure_no_reopen_pending(db, po)
     open_grn = _open_grn(db, po)
     if open_grn:

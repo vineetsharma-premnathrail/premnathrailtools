@@ -317,7 +317,7 @@ def _release_flags(db: Session, pos: list[P2PPurchaseOrder]) -> dict[int, bool]:
 
 
 def po_state(po: P2PPurchaseOrder, released: bool) -> str:
-    """reupload | draft | buyer_terms | in_approval | approved (released but Accounts has not moved it to GRN) | released | closed.
+    """reupload | draft | buyer_terms | in_approval | approved (approval complete, store release not yet recorded) | released | closed.
     A draft that Accounts uploaded waits for the buyer's terms pages (buyer_terms) or, when the Tally PO itself was returned as
     wrong, for a corrected upload (reupload)."""
     if po.status == "draft":

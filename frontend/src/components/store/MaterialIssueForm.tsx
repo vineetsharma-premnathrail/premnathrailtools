@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useRequireApp } from '@/hooks/useAuth'
-import { projectsApi, storeApi } from '@/lib/api'
+import { storeApi } from '@/lib/api'
 import { StoreItem, StoreLocation, StoreDocType, StoreIssueFormStandard, StoreStockBalance } from '@/types'
 import { CONTROL, TEXT } from '@/lib/theme'
 import { useFormDraft } from '@/lib/formDraft'
@@ -108,9 +108,6 @@ export default function MaterialIssueForm({ challan = false }: { challan?: boole
   const [lookups, setLookups] = useState<Record<string, Option[]>>({})
   const [remarks, setRemarks] = useState('')
   const [projects, setProjects] = useState<{ id: number; label: string; third_party_inspection_required: boolean; inspection_agency?: string | null }[]>([])
-  // Production: every project — Project Management projects (PEW-78 …, value "pm:<id>") and past machines
-  // without one ("erp:<id>") — in one list, sorted by number; no work order no. / unit (owner, 2026-11-19).
-  const [pmProjects, setPmProjects] = useState<{ id: number; code: string; machineId: number | null }[]>([])
   const [lines, setLines] = useState<Line[]>([emptyLine()])
   const [storeHasBins, setStoreHasBins] = useState(false)
   useEffect(() => {
@@ -138,9 +135,6 @@ export default function MaterialIssueForm({ challan = false }: { challan?: boole
     storeApi.listDocTypes('issue').then(setIssueTypes).catch(() => setIssueTypes([]))
     storeApi.getIssueFormStandard().then(setStandard).catch(() => setStandard({}))
     storeApi.listDispatchProjects().then(setProjects).catch(() => setProjects([]))
-    projectsApi.unitsLookup({ include_projects: true, any_status: true })
-      .then((rows) => setPmProjects(rows.filter((r) => r.element_id == null).map((r) => ({ id: r.project_id, code: r.project_code, machineId: r.machine_id ?? null }))))
-      .catch(() => setPmProjects([]))
   }, [isAuthorized])
 
   const loadStock = useCallback(() => {
@@ -174,14 +168,16 @@ export default function MaterialIssueForm({ challan = false }: { challan?: boole
   const onDc = (spec?.fields || []).some((f) => f.key === 'challan_number')
   const setVal = (key: string, v: Val) => setVals((p) => ({ ...p, [key]: v }))
   const selectedProject = projects.find((p) => String(p.id) === String(vals.erp_project_id || ''))
-  const isProduction = issueType === 'production'
-  const allProjectOptions = useMemo(() => {
-    const viaPm = new Set(pmProjects.map((p) => p.machineId).filter((x): x is number => x != null))
-    return [
-      ...pmProjects.map((p) => ({ value: `pm:${p.id}`, label: p.code })),
-      ...projects.filter((m) => !viaPm.has(m.id) && m.label).map((m) => ({ value: `erp:${m.id}`, label: m.label })),
-    ].sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }))
-  }, [pmProjects, projects])
+  // Issue lines offer only what this store holds right now (owner, 2026-12-09) — never the whole Item Master.
+  // An item already on a line stays in its list even if its stock just ran out (the line then shows red).
+  const stockItemOptions = useMemo(() => items
+    .filter((i) => (balances.get(i.id)?.available || 0) > 0)
+    .map((i) => ({ value: String(i.id), label: `${i.item_code} — ${i.item_name}`, description: itemOptionDetail(i) })), [items, balances])
+  const lineItemOptions = (current: string) => {
+    if (!current || stockItemOptions.some((o) => o.value === current)) return stockItemOptions
+    const it = itemById.get(Number(current))
+    return it ? [{ value: current, label: `${it.item_code} — ${it.item_name}`, description: itemOptionDetail(it) }, ...stockItemOptions] : stockItemOptions
+  }
   // Fields of the picked type: "if:" fields appear only once their condition holds.
   const shownFields = (spec?.fields || []).filter((f) => !f.rule.startsWith('if:') || condHolds(f.rule.slice(3), vals))
   // One draft for the issue form and one for the job-work challan.
@@ -333,7 +329,7 @@ export default function MaterialIssueForm({ challan = false }: { challan?: boole
         location_id: Number(locationId),
         issue_type: issueType,
         // Only the picked type's fields are sent (the server clears the rest).
-        ...Object.fromEntries(shownFields.filter((f) => filled(f.key) && !(isProduction && f.kind === 'erp_project')).map((f) => [
+        ...Object.fromEntries(shownFields.filter((f) => filled(f.key)).map((f) => [
           f.key,
           typeof vals[f.key] === 'boolean' ? vals[f.key]
             : (LOOKUP_OF[f.kind] || f.kind === 'erp_project' || f.kind === 'item') ? Number(vals[f.key])
@@ -341,9 +337,6 @@ export default function MaterialIssueForm({ challan = false }: { challan?: boole
         ])),
         remarks: remarks.trim() || undefined,
         ...(validBack.length ? { output_items: validBack.map((l) => ({ item_id: Number(l.itemId), quantity: l.quantity ? Number(l.quantity) : undefined })) } : {}),
-        // Production's one project list: a Project Management project or a past machine.
-        ...(isProduction && String(vals.erp_project_id || '').startsWith('pm:') ? { order_project_id: Number(String(vals.erp_project_id).slice(3)) } : {}),
-        ...(isProduction && String(vals.erp_project_id || '').startsWith('erp:') ? { erp_project_id: Number(String(vals.erp_project_id).slice(4)) } : {}),
         ...(spec?.order_project && orderProject ? { order_project_id: orderProject.projectId, order_project_element_id: orderProject.elementId ?? undefined } : {}),
         ...(overrideReason.trim() ? { project_stock_override_reason: overrideReason.trim() } : {}),
         items: validLines.map((l) => ({
@@ -434,7 +427,7 @@ export default function MaterialIssueForm({ challan = false }: { challan?: boole
           <div data-tour="issue-type-fields" style={{ display: 'flex', flexWrap: 'wrap', gap: 14, marginBottom: 12 }}>
             {shownFields.map((f) => {
               const req = isRequired(f.rule)
-              const label = <>{isProduction && f.kind === 'erp_project' ? 'Project' : f.label} {req ? <Req /> : f.rule.startsWith('one_of:') ? <span style={{ fontWeight: 400, color: SHEET.MUTED }}>(or the other)</span> : null}</>
+              const label = <>{f.label} {req ? <Req /> : f.rule.startsWith('one_of:') ? <span style={{ fontWeight: 400, color: SHEET.MUTED }}>(or the other)</span> : null}</>
               const v = vals[f.key]
               let input: React.ReactNode
               if (f.kind === 'bool') {
@@ -452,9 +445,6 @@ export default function MaterialIssueForm({ challan = false }: { challan?: boole
                 )
               } else if (f.kind === 'date') {
                 input = <DateField value={(v as string) || ''} onChange={(d) => setVal(f.key, d)} />
-              } else if (f.kind === 'erp_project' && isProduction) {
-                input = <SearchableSelect value={(v as string) || ''} onChange={(x) => setVal(f.key, x)} placeholder="Search project number…"
-                  options={allProjectOptions} />
               } else if (f.kind === 'erp_project') {
                 input = <SearchableSelect value={(v as string) || ''} onChange={(x) => setVal(f.key, x)} placeholder="Search project number or name…"
                   options={projects.map((p) => ({ value: String(p.id), label: `${p.label}${isDispatch && p.third_party_inspection_required ? ' · inspection required' : ''}` }))} />
@@ -462,7 +452,12 @@ export default function MaterialIssueForm({ challan = false }: { challan?: boole
                 input = <SearchableSelect value={(v as string) || ''} onChange={(x) => setVal(f.key, x)} placeholder={`Search ${f.label.toLowerCase()}…`}
                   options={(lookups[LOOKUP_OF[f.kind]] || []).map((o) => ({ value: String(o.id), label: o.label }))} />
               } else {
-                input = <input style={inputStyle} value={(v as string) || ''} maxLength={f.key === 'challan_number' ? 50 : undefined} onChange={(e) => setVal(f.key, e.target.value)} />
+                // Project / machine / work order are typed for now (owner, 2026-12-09).
+                const hint = f.key === 'project_text' ? 'Type the project, e.g. PEW-17A' : f.key === 'asset_text' ? 'Type the machine / asset'
+                  : f.key === 'project_or_work_order' && issueType === 'maintenance' ? 'Type the work order no.' : undefined
+                input = <input style={inputStyle} value={(v as string) || ''} placeholder={hint} aria-label={f.label}
+                  maxLength={f.key === 'challan_number' ? 50 : ['project_text', 'asset_text', 'project_or_work_order'].includes(f.key) ? 150 : undefined}
+                  onChange={(e) => setVal(f.key, e.target.value)} />
               }
               const wide = f.kind === 'text' && f.key === 'site_address'
               return (
@@ -569,8 +564,10 @@ export default function MaterialIssueForm({ challan = false }: { challan?: boole
                     <td style={{ padding: '6px', fontSize: 12, color: TEXT.muted, width: 28 }}>{idx + 1}</td>
                     <td style={{ padding: '6px', minWidth: 260 }}>
                       <div {...(idx === 0 ? { 'data-tour': 'issue-item' } : {})}>
-                        <SearchableSelect value={line.itemId} onChange={(v) => pickItem(idx, v)} placeholder="Search code, name or technical details…"
-                          options={items.map((i) => ({ value: String(i.id), label: `${i.item_code} — ${i.item_name}`, description: itemOptionDetail(i) }))} />
+                        <SearchableSelect value={line.itemId} onChange={(v) => pickItem(idx, v)}
+                          disabled={!locationId}
+                          placeholder={!locationId ? 'Pick the store first' : !stockLoadedAt ? 'Loading stock…' : stockItemOptions.length ? 'Search items in stock…' : 'Nothing in stock in this store'}
+                          options={lineItemOptions(line.itemId)} />
                       </div>
                     </td>
                     {onDc && (

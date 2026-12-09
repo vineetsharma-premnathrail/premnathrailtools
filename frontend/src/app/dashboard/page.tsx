@@ -401,7 +401,7 @@ export default function DashboardPage() {
                 <span style={{ flex: 1, minWidth: 0, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   <b>{poLabel(po.po_number, po.tally_po_number)}</b>{po.vendor_name ? ` · ${po.vendor_name}` : ''}{po.p2p_number ? ` · ${po.p2p_number}` : ''}
                 </span>
-                <span className="home-meta" style={{ fontSize: 12, color: TEXT.muted, whiteSpace: 'nowrap' }}>{[po.to_send ? 'Send to vendor' : null, po.to_move ? 'Move to GRN' : null].filter(Boolean).join(' · ')} →</span>
+                <span className="home-meta" style={{ fontSize: 12, color: TEXT.muted, whiteSpace: 'nowrap' }}>{po.to_send ? 'Send to vendor' : ''} →</span>
               </Link>
             ))}</div>
             <div style={{ borderTop: `1px solid ${BORDER.light}`, margin: '4px 0 6px' }} />

@@ -215,9 +215,13 @@ export function Field({ label, children }: { label: string; children: React.Reac
   const bindable = !!only && only.type !== Fragment && (typeof only.type !== 'string' || ['input', 'select', 'textarea', 'button'].includes(only.type))
   const id = bindable ? (only!.props.id || `f${uid}`) : undefined
   const control = bindable ? cloneElement(only!, { id }) : children
+  // "Name *" = required: the star red, like FormSheet's <Req /> (owner, 2026-12-09).
+  const req = label.endsWith(' *')
   return (
     <div>
-      <label htmlFor={id} className="field-label" style={{ display: 'block', fontSize: 11, fontWeight: 600, letterSpacing: '.04em', textTransform: 'uppercase', color: COLORS.textFaint2, marginBottom: 6 }}>{label}</label>
+      <label htmlFor={id} className="field-label" style={{ display: 'block', fontSize: 11, fontWeight: 600, letterSpacing: '.04em', textTransform: 'uppercase', color: COLORS.textFaint2, marginBottom: 6 }}>
+        {req ? <>{label.slice(0, -2)} <span aria-hidden="true" style={{ color: '#be123c' }}>*</span><span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' }}> (required)</span></> : label}
+      </label>
       {control}
     </div>
   )

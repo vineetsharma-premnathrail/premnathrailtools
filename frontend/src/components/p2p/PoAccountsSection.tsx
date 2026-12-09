@@ -1,7 +1,7 @@
 'use client'
 
 // The "Accounts" tab of a PO in Procurement > Purchase Orders > All POs: for a PO made from "Send to Accounts" it shows
-// where the vendor stands with Accounts and offers Move to GRN, Close PO and Ask to reopen (same switches and
+// where the vendor stands with Accounts and offers Close PO and Ask to reopen (same switches and
 // reasons as the Sent to Accounts entry page, which stays the place for papers check and Upload PO).
 import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
@@ -19,7 +19,7 @@ import ClosePoDialog from '@/components/p2p/ClosePoDialog'
 import ReopenRequestDialog from '@/components/p2p/ReopenRequestDialog'
 import { HANDOFF_STATE_HEX } from '@/components/p2p/RfqHandoffPanel'
 import { poLabel } from '@/components/p2p/PoNo'
-import { fmtQty, isRejectedPo, mayMoveToGrn, poActionState } from '@/components/p2p/poAccounts'
+import { fmtQty, isRejectedPo, poActionState } from '@/components/p2p/poAccounts'
 
 const note: React.CSSProperties = { fontSize: 12.5, color: TEXT.muted, margin: 0 }
 const actionBtn = (busy: boolean, off: boolean, danger = false): React.CSSProperties => ({
@@ -31,18 +31,17 @@ export default function PoAccountsSection({ handoffId, handoffRef, poId, onChang
   /** Signed ref of the Sent to Accounts entry (for the link). */
   handoffRef: string | null
   poId: number
-  /** Something changed (moved to GRN / closed / reopen asked): the parent reloads the PO and the list. */
+  /** Something changed (closed / reopen asked): the parent reloads the PO and the list. */
   onChanged: () => void
 }) {
   const { user } = useAuth()
-  const { can, canFeature } = useCan()
+  const { can } = useCan()
   const canEdit = can('p2p', 'purchase_orders', 'edit')
   const [h, setH] = useState<PoDeskHandoffDetail | null>(null)
   const [loadError, setLoadError] = useState('')
   const [error, setError] = useState<string | string[]>('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
-  const [moveOpen, setMoveOpen] = useState(false)
   const [closeOpen, setCloseOpen] = useState(false)
   const [reopenOpen, setReopenOpen] = useState(false)
   const [withdrawOpen, setWithdrawOpen] = useState(false)
@@ -73,23 +72,9 @@ export default function PoAccountsSection({ handoffId, handoffRef, poId, onChang
   const iAskedReopen = !!reopenPending && ((reopenPending.requested_by_id != null && reopenPending.requested_by_id === user?.id)
     || (reopenPending.requested_by_id == null && !!user?.name && reopenPending.requested_by_name === user.name))
   const canAskReopen = canEdit && !withdrawn && !reopenPending && h.state !== 'closed'
-  const st = po ? poActionState(po, h, canEdit, mayMoveToGrn(user, h, canFeature('p2p', 'purchase_requisitions', 'all_lines', 'edit'))) : null
+  const st = po ? poActionState(po, h, canEdit) : null
   const livePos = h.purchase_orders.filter((p) => p.status !== 'cancelled')
   const entryHref = handoffRef ? `/dashboard/p2p/purchase-orders/sent/${handoffRef}` : null
-
-  const doMove = async () => {
-    setMoveOpen(false)
-    if (!po) return
-    setBusy(true)
-    try {
-      await poDeskApi.moveToGrn(po.id)
-      setNotice(`PO ${poLabel(po.po_number, po.tally_po_number)} was moved to GRN: the store can now receive it. The purchaser and the requester were told.`)
-      await load()
-      onChanged()
-    } catch (err) {
-      setError(extractErrorMessages(err, `Could not move PO ${poLabel(po.po_number, po.tally_po_number)} to GRN.`))
-    } finally { setBusy(false) }
-  }
 
   const doWithdraw = async () => {
     setWithdrawOpen(false)
@@ -108,9 +93,6 @@ export default function PoAccountsSection({ handoffId, handoffRef, poId, onChang
   return (
     <div data-tour="p2p-pot-accounts">
       <MessageDialog open={!!error} variant="error" title="Cannot Complete" message={error} onClose={() => setError('')} />
-      <ConfirmDialog open={moveOpen} danger={false} title="Move to GRN?" confirmLabel="Move to GRN"
-        message={po ? `PO ${poLabel(po.po_number, po.tally_po_number)} is approved. After this the store can receive the goods against it, and the purchaser and the requester are told. This cannot be undone.` : ''}
-        onConfirm={doMove} onCancel={() => setMoveOpen(false)} />
       <ConfirmDialog open={withdrawOpen} title="Withdraw the request?" danger={false} confirmLabel="Withdraw request"
         message="The request to take this vendor back from Accounts is cancelled and nothing changes. You can ask again later."
         onConfirm={doWithdraw} onCancel={() => setWithdrawOpen(false)} />
@@ -134,7 +116,7 @@ export default function PoAccountsSection({ handoffId, handoffRef, poId, onChang
         <div role="status" style={{ padding: '10px 14px', marginBottom: 12, borderRadius: 10, background: '#fef2f2', border: '1px solid rgba(220,38,38,0.25)', color: '#991b1b', fontSize: 13 }}>
           <b>A request to take this vendor back is waiting for approval.</b>{' '}
           Asked by {reopenPending.requested_by_name || 'someone'} on {formatDate(reopenPending.created_at)}: &ldquo;{reopenPending.reason}&rdquo;.{' '}
-          Until it is decided, moving and closing are paused.
+          Until it is decided, closing is paused.
           {iAskedReopen && <div style={{ marginTop: 8 }}><button type="button" disabled={busy} onClick={() => setWithdrawOpen(true)} style={{ ...smallSecondaryBtnStyle, opacity: busy ? 0.6 : 1 }}>Withdraw request</button></div>}
         </div>
       )}
@@ -144,15 +126,11 @@ export default function PoAccountsSection({ handoffId, handoffRef, poId, onChang
           {po.items.some((i) => (i.closed_short_qty || 0) > 0) ? ` Written off: ${po.items.filter((i) => (i.closed_short_qty || 0) > 0).map((i) => `${i.item_name} ${fmtQty(i.closed_short_qty)} ${i.unit || ''}`.trim()).join(', ')}.` : ''}</p>
       )}
       {po && po.released_to_store_at && (
-        <p style={{ ...note, marginBottom: 10 }}>Sent to store on {formatDate(po.released_to_store_at)}{po.released_to_store_by_name ? ` by ${po.released_to_store_by_name}` : ''}.</p>
+        <p style={{ ...note, marginBottom: 10 }}>With the store since {formatDate(po.released_to_store_at)}{po.released_to_store_by_name ? ` (sent by ${po.released_to_store_by_name})` : ' (on approval)'} - goods can be received against it.</p>
       )}
 
       {!withdrawn && (
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 8 }}>
-          {po && st && st.open && st.needsMove && (
-            <button type="button" data-tour="p2p-pot-move-grn" disabled={!!st.moveWhy || busy} title={st.moveWhy || 'Let the store receive this PO'}
-              onClick={() => { setNotice(''); setMoveOpen(true) }} style={actionBtn(busy, !!st.moveWhy)}>Move to GRN</button>
-          )}
           {po && st && st.open && st.approved && (
             <button type="button" data-tour="p2p-pot-close-po" disabled={!!st.closeWhy || busy} title={st.closeWhy || 'Close the PO and write off what will not be received'}
               onClick={() => { setNotice(''); setCloseOpen(true) }} style={actionBtn(busy, !!st.closeWhy, true)}>Close PO</button>
@@ -163,7 +141,6 @@ export default function PoAccountsSection({ handoffId, handoffRef, poId, onChang
           )}
         </div>
       )}
-      {!withdrawn && st && st.open && st.needsMove && st.moveWhy && <p style={{ ...note, marginBottom: 4 }}>Move to GRN is off: {st.moveWhy}</p>}
       {!withdrawn && st && st.open && st.approved && st.closeWhy && <p style={{ ...note, marginBottom: 4 }}>Close PO is off: {st.closeWhy}</p>}
       {po && st && !st.open && !po.closed_at && <p style={note}>{isRejectedPo(po) ? 'This PO was rejected in approval; nothing more can be done on it here. The vendor needs a new PO from Accounts.' : 'This PO is cancelled; nothing more can be done on it here.'}</p>}
       {!po && <p style={note}>This PO is not listed on its Sent to Accounts entry any more. Open the entry to see what happened.</p>}

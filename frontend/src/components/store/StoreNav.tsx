@@ -42,6 +42,8 @@ const GROUPS = [
       // Goods that arrived before their PO — held, not in stock; Procurement makes the PO.
       { href: '/dashboard/store/before-po', label: 'Before PO', key: 'before-po', subtabKey: 'grn', feature: 'before_po' },
       { href: '/dashboard/store/returns', label: 'Returns', key: 'returns', subtabKey: 'returns' },
+      // For the receiving store a transfer is inward material (owner, 2026-12-09): Confirm Receipt starts here.
+      { href: '/dashboard/store/transfer-receipts', label: 'Transfer Receipts', key: 'transfer-receipts', subtabKey: 'transfers' },
     ],
   },
   {

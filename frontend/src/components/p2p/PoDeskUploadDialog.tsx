@@ -220,7 +220,7 @@ export default function PoDeskUploadDialog({ handoff, onClose, onUploaded }: {
               </div>
             )}
             <p style={{ ...sheetHint, fontWeight: 600, color: SHEET.INK }}>PO value (incl. tax): ₹{total.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
-            <p style={sheetHint}>The boxes start with the vendor&apos;s quoted rate and GST; change them to match the Tally PO. Lower a quantity to order less than is left (the rest can go on another PO). Un-tick a line to leave it off this PO. The PO goes to the purchaser, who adds the terms pages; saving them sends it to the PO approvers, then a Director. The store receives it only after you click Move to GRN.</p>
+            <p style={sheetHint}>The boxes start with the vendor&apos;s quoted rate and GST; change them to match the Tally PO. Lower a quantity to order less than is left (the rest can go on another PO). Un-tick a line to leave it off this PO. The PO goes to the purchaser, who adds the terms pages; saving them sends it to the PO approvers, then a Director. The store can receive it as soon as it is approved.</p>
           </SheetSection>
         </div>
       </div>

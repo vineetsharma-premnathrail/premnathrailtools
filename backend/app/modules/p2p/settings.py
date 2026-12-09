@@ -15,6 +15,7 @@ from app.core.settings_framework import ModuleSettingsDef, SettingSpec, register
 P2P_SETTING_GROUPS = {
     "rfq": "RFQ by email",
     "purchase_orders": "Purchase Orders (Accounts)",
+    "goods_receipt": "Goods receipt",
 }
 
 _SPECS = [
@@ -26,6 +27,14 @@ _SPECS = [
     SettingSpec("rfq_auto_reminder", "rfq", "Remind vendors a day before the quote-by date", "bool", True,
                 help="Every morning the portal re-sends the RFQ to vendors who haven't quoted and whose quote-by date is "
                      "tomorrow. When the date passes, the purchaser is told how many quotes came in."),
+    # Extra quantity on a GRN (owner, 2026-12-09): a line may be received above the PO's pending quantity, with the store's
+    # reason on that line, up to this % of the PO line's ordered quantity. 0 = never more than pending.
+    SettingSpec("grn_extra_tolerance_pct", "goods_receipt", "Extra quantity allowed on a goods receipt (%)", "decimal", 10,
+                min=0, max=100,
+                help="When the vendor sends more than the PO still has pending, the store may receive the extra on the GRN "
+                     "itself, but must write the reason on that line. Allowed up to this percentage of the PO line's ordered "
+                     "quantity - e.g. 10 lets 27.5 in on a line of 25 ordered. Above it the store must talk to Purchase first. "
+                     "0 = never more than the pending quantity."),
     # Accounts users moved to Role & Permissions (owner, 2026-12-03): the tick Procurement > Purchase Orders > "Accounts: make the
     # PO" decides (rfq_handoff.po_desk_users). The old "po_desk_users" setting row is no longer read.
     # The buyer of each requisition line comes only from Buyer responsibility

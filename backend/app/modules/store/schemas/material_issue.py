@@ -66,6 +66,8 @@ class StoreMaterialIssueCreate(BaseModel):
     vendor_id: int | None = None
     maintenance_work_order_id: int | None = None
     asset_id: int | None = None
+    project_text: str | None = Field(default=None, max_length=150)
+    asset_text: str | None = Field(default=None, max_length=150)
     ncr_id: int | None = None
     inspection_lot_id: int | None = None
     customer_id: int | None = None
@@ -112,6 +114,8 @@ class StoreMaterialIssueResponse(BaseModel):
     vendor_id: int | None = None
     maintenance_work_order_id: int | None = None
     asset_id: int | None = None
+    project_text: str | None = Field(default=None, max_length=150)
+    asset_text: str | None = Field(default=None, max_length=150)
     ncr_id: int | None = None
     inspection_lot_id: int | None = None
     customer_id: int | None = None

@@ -176,7 +176,8 @@ class _DashboardPageState extends State<DashboardPage> {
         _guard(
           id,
           () => Api.get('/p2p/purchase-orders/to-send-to-vendor'),
-          (d) => _toSend = ApiPage.from(d).rows,
+          // A PO now goes to the store by itself on approval; only "Send to vendor" is left to do here.
+          (d) => _toSend = ApiPage.from(d).rows.where((po) => !po.containsKey('to_send') || _yes(po['to_send'])).toList(),
           (_) => _toSend = const [],
           'your approved purchase orders',
         ),
@@ -409,7 +410,7 @@ class _DashboardPageState extends State<DashboardPage> {
             const _AllClear()
           else ...[
             if (_toSend.isNotEmpty) ...[
-              _SubHeading('Approved POs to send / move to GRN (${_toSend.length})'),
+              _SubHeading('Approved POs to send to the vendor (${_toSend.length})'),
               for (final po in _toSend.take(_actionRows))
                 _ActionRow(
                   onTap: () => _openLink('/dashboard/p2p/purchase-orders/${po['id']}', _openApprovals),
@@ -421,8 +422,7 @@ class _DashboardPageState extends State<DashboardPage> {
                       if (_has(po['p2p_number'])) '${po['p2p_number']}',
                     ].join(' · '),
                   ),
-                  meta:
-                      '${[if (_yes(po['to_send'])) 'Send to vendor', if (_yes(po['to_move'])) 'Move to GRN'].join(' · ')} →',
+                  meta: 'Send to vendor →',
                   hideMeta: narrow,
                 ),
               const SizedBox(height: 10),

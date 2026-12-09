@@ -67,9 +67,9 @@ const config: TourConfig = {
     },
     {
       target: 'hr-me-save-btn',
-      title: 'Save My Details',
-      purpose: 'Saves only what you changed.',
-      after: 'A "Details Updated" message confirms it; HR sees the change straight away. If an email or phone looks wrong, the exact problem is shown above the buttons.',
+      title: 'Send to HR',
+      purpose: 'Sends only what you changed, with your reason, to HR for approval.',
+      after: 'A "Change Request Sent" message confirms it. Nothing changes on your record until HR approves; you get a notification either way. If an email or phone looks wrong, the exact problem is shown above the buttons.',
     },
   ],
 }

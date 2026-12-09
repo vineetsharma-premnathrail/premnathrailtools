@@ -12,7 +12,7 @@ const config: TourConfig = {
     {
       target: 'po-sent-tabs',
       title: 'Sections',
-      purpose: 'One section at a time: Details (what the purchaser sent), Lines (awarded quantities), Documents (vendor papers) and Purchase orders (Upload PO, Move to GRN, Close PO).',
+      purpose: 'One section at a time: Details (what the purchaser sent), Lines (awarded quantities), Documents (vendor papers) and Purchase orders (Upload PO, Close PO).',
     },
     {
       target: 'po-sent-detail-meta',
@@ -50,8 +50,8 @@ const config: TourConfig = {
     {
       target: 'po-sent-pos',
       title: 'Purchase orders',
-      purpose: 'The POs made for this vendor with their status ("Waiting for the purchaser’s terms" until the purchaser has added the terms pages; "Returned - Accounts to upload a corrected Tally PO" when an approver found a mistake in the Tally PO itself). Move to GRN appears once the PO is approved: until you click it, the store cannot receive the goods. Close PO writes off what will not be received.',
-      after: 'Move to GRN tells the purchaser and the requester. Close PO asks for a reason and shows the balance per line first. The same buttons are on the PO itself (All POs, Accounts tab).',
+      purpose: 'The POs made for this vendor with their status ("Waiting for the purchaser’s terms" until the purchaser has added the terms pages; "Returned - Accounts to upload a corrected Tally PO" when an approver found a mistake in the Tally PO itself). As soon as a PO is approved the store can receive the goods against it. Close PO writes off what will not be received.',
+      after: 'Close PO asks for a reason and shows the balance per line first. The same buttons are on the PO itself (All POs, Accounts tab).',
     },
   ],
 }

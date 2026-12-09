@@ -17,7 +17,8 @@ import { useVisibility } from '@/lib/visibility'
 import { VisTd, VisTh } from '@/lib/visibilityComponents'
 import { sampleGrns, sampleReceivablePos } from '@/lib/storePreviewSamples'
 import ScopeNote from '@/components/shared/ScopeNote'
-import PoNo, { poLabel } from '@/components/p2p/PoNo'
+import PoNo, { poDisplay, poLabel } from '@/components/p2p/PoNo'
+import PoFiles from '@/components/p2p/PoFiles'
 
 // Columns a role may hide (Store › GRN & Inspection › Visibility); GRN / PO number and Status are always shown.
 const RECEIPT_HIDEABLE: Record<string, string> = { 'PO Number': 'purchase_order', 'PO Date': 'po_date', Vendor: 'vendor', 'Received Date': 'received_date' }
@@ -176,7 +177,14 @@ export default function StoreGrnPage() {
                     <td style={tdStyle}>
                       <Pill label={PO_STATUS_LABELS[po.status] || po.status} hex={PO_STATUS_HEX[po.status] || '#64748b'} />
                     </td>
-                    <td style={tdStyle}>
+                    <td style={{ ...tdStyle, whiteSpace: 'nowrap' }}>
+                      {/* The approved PO copy before receiving (owner, 2026-12-09: "PO dekhe bina receive kaise karega"). */}
+                      {po.has_po_document && !vis.preview && (
+                        <span style={{ marginRight: 6 }}>
+                          <PoFiles single fileBase={`PO-${poDisplay(po.po_number, po.tally_po_number)}`.replace(/[^A-Za-z0-9._-]+/g, '-')}
+                            getBlob={(withTerms) => goodsReceiptsApi.pendingPoDocument(po.id, withTerms)} />
+                        </span>
+                      )}
                       {canReceive && (
                         <button type="button" disabled={vis.preview} onClick={(e) => { e.stopPropagation(); router.push(recordHref('/dashboard/store/grn/new', po, 'id', undefined, 'po_id')) }} style={smallSecondaryBtnStyle}>
                           Receive →

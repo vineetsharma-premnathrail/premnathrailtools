@@ -414,8 +414,9 @@ class FieldLabel extends StatelessWidget {
         padding: const EdgeInsets.only(bottom: 6),
         child: Text.rich(
           TextSpan(
-            text: label,
-            children: [if (required) const TextSpan(text: ' *', style: TextStyle(color: _requiredRed))],
+            // A label typed as "Name *" is required too: the star red, never grey (owner, 2026-12-09).
+            text: label.endsWith(' *') ? label.substring(0, label.length - 2) : label,
+            children: [if (required || label.endsWith(' *')) const TextSpan(text: ' *', style: TextStyle(color: _requiredRed))],
           ),
           style: const TextStyle(fontSize: 12.5, height: 1.3, fontWeight: FontWeight.w600, color: Brand.secondary),
         ),

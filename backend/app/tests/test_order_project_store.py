@@ -272,8 +272,8 @@ def test_form_standard_flags_project_types(client, db, env):
     r = client.get(f"{ISS}/form-standard", headers=hdr(env["keeper"]))
     std = r.json()
     assert std["dispatch"]["order_project"] and std["rework"]["order_project"]
-    # Production asks for the project only - no unit picker, no work order no. (owner, 2026-11-19).
+    # Production asks for the project only - no unit picker, no work order no. (owner, 2026-11-19); typed since 2026-12-09.
     assert not std["production"]["order_project"]
-    assert [f["key"] for f in std["production"]["fields"]] == ["erp_project_id"]
+    assert [(f["key"], f["kind"]) for f in std["production"]["fields"]] == [("project_text", "text")]
     assert not std["scrap"]["order_project"] and not std["maintenance"]["order_project"]
     assert db.query(StoreMaterialIssue).count() == 0

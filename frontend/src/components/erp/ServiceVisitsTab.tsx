@@ -240,7 +240,7 @@ export default function ServiceVisitsTab({ srId, srStatus, assignedId, srChangea
               {field('stay_cost', 'Stay ₹', 'number', 120)}
               {field('misc_cost', 'Other ₹', 'number', 120)}
               <div style={{ flexBasis: '100%' }}>
-                <label style={labelStyle}>Work done *</label>
+                <label style={labelStyle}>Work done <span aria-hidden="true" style={{ color: '#be123c' }}>*</span></label>
                 <textarea rows={3} style={{ ...inputStyle, resize: 'vertical' }} value={f.work_done} onChange={(e) => setF({ ...f, work_done: e.target.value })} />
               </div>
               <div style={{ flex: '1 1 220px', maxWidth: 320 }}>

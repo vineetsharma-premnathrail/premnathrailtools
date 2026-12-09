@@ -63,7 +63,7 @@ export type TrackRow = {
   handoff_id: number | null; handoff_id_ref: string | null; rfq_number: string | null
   /** A request to take the vendor back from Accounts is waiting for approval. */
   reopen_pending: boolean
-  /** Accounts clicked Move to GRN: the store can receive it. */
+  /** The store can receive it (an Accounts PO goes to the store with its final approval, 2026-12-09). */
   sent_to_store: boolean
   po_id: number | null; po_id_ref: string | null; po_number: string | null; tally_po_number?: string | null; po_date: string; po_status: string | null
   stage: string; stage_label: string; amendment_no: number
@@ -109,7 +109,7 @@ export const STAGE_HINT: Record<string, string> = {
   buyer_terms: 'Accounts uploaded the Tally PO. The purchaser adds the terms pages; saving them sends the PO for approval.',
   draft: 'Being prepared — not sent for approval yet.',
   in_approval: 'Sent for approval — not an order until its final approval is given.',
-  approved: 'Approved - Accounts must click Move to GRN before the store can receive it.',
+  approved: 'Approved - the store can receive it.',
   rejected: 'Rejected in approval — nothing will come on this PO. The vendor goes back to Accounts for a new PO.',
   returned: 'Returned for changes in approval — it must be corrected and sent again.',
   with_vendor: 'Approved and sent to the store — waiting for the vendor to deliver.',

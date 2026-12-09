@@ -293,7 +293,7 @@ Future<bool> uploadPo(BuildContext context, Json rfq, Json pr) async {
         const FormHeading('1. Tally PO'),
         AppTextField(label: 'Tally PO no.', required: true, controller: tallyNo, hint: 'e.g. PO/0042/26-27'),
         Row(children: [
-          Expanded(child: Text(fileName ?? 'Tally PO print (PDF) *', overflow: TextOverflow.ellipsis)),
+          Expanded(child: labelWithStar(fileName ?? 'Tally PO print (PDF) *', const TextStyle(), overflow: TextOverflow.ellipsis)),
           secondaryBtn(file == null ? 'Attach PDF' : 'Change', () async {
             final f = await Files.pickFile(extensions: ['pdf']);
             if (f == null) return;

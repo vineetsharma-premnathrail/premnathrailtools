@@ -2,7 +2,7 @@
 
 // Purchase Orders (2026-11-27): the one place for POs. "All POs" lists every PO with its status (approved,
 // rejected, returned, in approval, GRN done ...) plus the vendors the buyers sent to Accounts that have no PO
-// yet; a row opens the full PO, and Accounts do their work (papers check, Upload PO, Move to GRN, Close PO)
+// yet; a row opens the full PO, and Accounts do their work (papers check, Upload PO, Close PO)
 // there. "Before PO" = goods the store received before a PO existed. PO approvals are done in My Approvals.
 // POs are not created here (owner, 2026-10-30): the PO is made in Tally and uploaded by Accounts.
 

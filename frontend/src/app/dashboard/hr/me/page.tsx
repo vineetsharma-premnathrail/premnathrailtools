@@ -5,12 +5,14 @@ import { useEffect, useState } from 'react'
 import { useAuth } from '@/hooks/useAuth'
 import { useCan } from '@/lib/permissions'
 import { hrApi } from '@/lib/api'
-import { HrEmployeeProfile } from '@/types'
+import { HrEmployeeProfile, HrProfileChange } from '@/types'
+import { formatDateTime } from '@/lib/format'
+import ConfirmDialog from '@/components/erp/ConfirmDialog'
 import { TEXT } from '@/lib/theme'
 import { useRouter } from 'next/navigation'
 import { primaryBtnStyle, secondaryBtnStyle } from '@/components/shared/ui'
 import { recordPath } from '@/lib/recordRef'
-import { FormSheet, SheetColumns, SheetSection, SheetIcon, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
+import { FormSheet, SheetColumns, SheetSection, SheetIcon, Req, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
 import HrNav from '@/components/hr/HrNav'
 import MyHrTabs from '@/components/hr/MyHrTabs'
 import EmployeeProfileView, { EmployeeHeaderSummary } from '@/components/hr/employee/EmployeeProfileView'
@@ -49,6 +51,11 @@ export default function MyHrProfilePage() {
   const [formErrors, setFormErrors] = useState<string[]>([])
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
+  // Owner, 2026-12-09: an employee can't edit their own record - they send HR a change request with a reason.
+  const [reason, setReason] = useState('')
+  const [changes, setChanges] = useState<HrProfileChange[]>([])
+  const [confirmCancel, setConfirmCancel] = useState<HrProfileChange | null>(null)
+  const loadChanges = () => { hrApi.listMyProfileChanges().then(setChanges).catch(() => setChanges([])) }
 
   useEffect(() => {
     if (!user) return
@@ -56,11 +63,15 @@ export default function MyHrProfilePage() {
       .then((p) => { setMe(p); setError([]) })
       .catch((err) => setError(extractErrorMessages(err, "Couldn't load your profile.")))
       .finally(() => setLoading(false))
+    loadChanges()
   }, [user])
+  const openChange = changes.find((c) => c.status === 'pending')
+  const lastDecided = changes.find((c) => c.status === 'approved' || c.status === 'rejected')
 
   const startEdit = () => {
     if (!me) return
     setForm(toPersonal(me))
+    setReason('')
     setFormErrors([])
     setEditing(true)
   }
@@ -76,15 +87,17 @@ export default function MyHrProfilePage() {
     const initial = toPersonal(me)
     const payload: Record<string, unknown> = {}
     for (const k of PERSONAL_FIELDS) if (form[k] !== initial[k]) payload[k] = form[k].trim() || null
-    if (!Object.keys(payload).length) { setEditing(false); return }
+    if (!Object.keys(payload).length) { setFormErrors(['Nothing has changed yet — change a field, then send the request.']); return }
+    if (!reason.trim()) { setFormErrors(['Write the reason for the change, so HR knows why (e.g. new mobile number, moved house).']); return }
     setSaving(true)
     setFormErrors([])
     try {
-      setMe(await hrApi.updateMyProfile(payload))
+      await hrApi.requestProfileChange(payload, reason.trim())
       setEditing(false)
       setSaved(true)
+      loadChanges()
     } catch (err) {
-      setFormErrors(extractErrorMessages(err, "Couldn't save your details."))
+      setFormErrors(extractErrorMessages(err, "Couldn't send your change request."))
     } finally {
       setSaving(false)
     }
@@ -104,7 +117,15 @@ export default function MyHrProfilePage() {
       <HrNav />
       <MyHrTabs />
 
-      <MessageDialog open={saved} variant="success" title="Details Updated" message="Your personal details were saved. HR sees the change straight away." onClose={() => setSaved(false)} />
+      <MessageDialog open={saved} variant="success" title="Change Request Sent" message="Your request went to HR. Your details change once HR approves it — you'll get a notification either way." onClose={() => setSaved(false)} />
+      <ConfirmDialog open={!!confirmCancel} title="Cancel this change request?" message="HR will no longer see it, and your details stay as they are." danger
+        confirmLabel="Cancel Request" cancelLabel="Keep"
+        onCancel={() => setConfirmCancel(null)}
+        onConfirm={async () => {
+          const c = confirmCancel; setConfirmCancel(null)
+          if (!c) return
+          try { await hrApi.cancelMyProfileChange(c.id); loadChanges() } catch (err) { setError(extractErrorMessages(err, "Couldn't cancel the request.")) }
+        }} />
 
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16, marginBottom: 20, flexWrap: 'wrap' }}>
         <div style={{ display: 'flex', gap: 14, alignItems: 'center' }}>
@@ -125,7 +146,12 @@ export default function MyHrProfilePage() {
         {me && !editing && (fullEditHref || can('hr', 'me', 'edit')) && (
           <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
             {fullEditHref && <button type="button" data-tour="hr-me-full-edit-btn" style={secondaryBtnStyle} onClick={() => router.push(fullEditHref)}>Edit Full Record</button>}
-            {can('hr', 'me', 'edit') && <button type="button" data-tour="hr-me-edit-btn" style={primaryBtnStyle} onClick={startEdit}>Edit My Details</button>}
+            {can('hr', 'me', 'edit') && me.has_profile && (
+              <button type="button" data-tour="hr-me-edit-btn" style={primaryBtnStyle} onClick={startEdit} disabled={!!openChange}
+                title={openChange ? 'A change request is already waiting for HR — cancel it or wait for the decision' : undefined}>
+                Request a Change
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -138,21 +164,41 @@ export default function MyHrProfilePage() {
           {!me.has_profile && (
             <div style={{ ...sectionStyle, padding: '14px 18px' }}>
               <p style={{ fontSize: 13, color: TEXT.secondary, margin: 0 }}>
-                HR hasn&apos;t completed your employee record yet, so only the details from your Microsoft account are shown. You can still add your personal and emergency-contact details below; for anything else (employee code, department, manager, IDs) contact HR.
+                HR hasn&apos;t completed your employee record yet, so only the details from your Microsoft account are shown. Once HR creates it you can request changes to your personal details here; for anything else contact HR.
               </p>
             </div>
           )}
 
+          {(openChange || lastDecided) && (() => {
+            const c = (openChange || lastDecided)!
+            const tone = c.status === 'pending' ? ['#B45309', 'rgba(245,158,11,0.08)'] : c.status === 'approved' ? ['#166534', 'rgba(22,163,74,0.08)'] : ['#B91C1C', 'rgba(220,38,38,0.07)']
+            return (
+              <div data-tour="hr-me-change-request" style={{ ...sectionStyle, padding: '14px 18px', background: tone[1] }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <div style={{ fontSize: 13.5, fontWeight: 700, color: tone[0] }}>
+                    {c.status === 'pending' ? 'Change request waiting for HR' : c.status === 'approved' ? 'Your last change request was approved' : 'Your last change request was rejected'}
+                    <span style={{ fontWeight: 400, color: TEXT.muted }}> · sent {formatDateTime(c.created_at)}</span>
+                  </div>
+                  {c.status === 'pending' && <button type="button" style={secondaryBtnStyle} onClick={() => setConfirmCancel(c)}>Cancel Request</button>}
+                </div>
+                <ul style={{ margin: '8px 0 0', paddingLeft: 18, fontSize: 13, color: TEXT.body }}>
+                  {c.changes.map((x) => <li key={x.field}><b>{x.label}</b>: {x.old || '—'} → {x.new || '—'}</li>)}
+                </ul>
+                {c.status !== 'pending' && c.decision_comment && <p style={{ fontSize: 12.5, color: TEXT.secondary, margin: '6px 0 0' }}>HR: {c.decision_comment}{c.decided_by_name ? ` (${c.decided_by_name})` : ''}</p>}
+              </div>
+            )
+          })()}
+
           {editing && form && (
-            <FormSheet width={960} tour="hr-me-edit-sheet" icon="edit" title="Edit My Details"
+            <FormSheet width={960} tour="hr-me-edit-sheet" icon="edit" title="Request a Change"
               subtitle={fullEditHref
-                ? 'Personal and emergency details. As admin, use Edit Full Record for department, designation, manager, joining date or ID numbers.'
-                : 'For department, designation, manager, joining date or ID numbers, ask HR.'}
+                ? 'Change what is wrong and give the reason — HR approves it, then your record is updated. As admin, Edit Full Record changes it directly.'
+                : 'Change what is wrong and give the reason — HR approves it, then your record is updated. For department, designation, manager or ID numbers, ask HR.'}
               onClose={() => setEditing(false)} busy={saving}
               footer={<>
                 {fullEditHref && <button type="button" data-tour="hr-me-sheet-full-edit-btn" style={{ ...sheetBtn('secondary', SHEET.INK, saving), marginRight: 'auto' }} disabled={saving} onClick={() => router.push(fullEditHref)}>Edit Full Record</button>}
                 <button type="button" data-tour="hr-me-cancel-btn" style={sheetBtn('secondary', SHEET.INK, saving)} disabled={saving} onClick={() => setEditing(false)}>Cancel</button>
-                <button type="button" data-tour="hr-me-save-btn" style={sheetBtn('primary', SHEET.BLUE, saving)} disabled={saving} onClick={save}><SheetIcon name="check" size={16} />{saving ? 'Saving…' : 'Save My Details'}</button>
+                <button type="button" data-tour="hr-me-save-btn" style={sheetBtn('primary', SHEET.BLUE, saving)} disabled={saving} onClick={save}><SheetIcon name="check" size={16} />{saving ? 'Sending…' : 'Send to HR'}</button>
               </>}>
               <SheetColumns
                 left={<>
@@ -196,7 +242,14 @@ export default function MyHrProfilePage() {
                     <div data-tour="hr-me-emg-relation" style={{ marginBottom: 14 }}><label style={sheetLabel}>Relation</label><input style={sheetInput} {...inp('emergency_contact_relation')} placeholder="Spouse / Father" /></div>
                     <div data-tour="hr-me-emg-phone"><label style={sheetLabel}>Emergency Phone</label><input style={sheetInput} {...inp('emergency_contact_phone')} /></div>
                   </SheetSection>
-                  <p style={{ ...sheetHint, margin: 0 }}>HR sees the change straight away.</p>
+                  <SheetSection icon="chat" title="Reason">
+                    <div data-tour="hr-me-change-reason">
+                      <label style={sheetLabel}>Why is this changing? <Req /></label>
+                      <textarea style={{ ...sheetInput, minHeight: 70, resize: 'vertical' }} maxLength={1000} value={reason}
+                        onChange={(e) => setReason(e.target.value)} placeholder="e.g. new mobile number, moved house" />
+                    </div>
+                  </SheetSection>
+                  <p style={{ ...sheetHint, margin: 0 }}>Nothing changes until HR approves the request.</p>
                 </>}
               />
             </FormSheet>

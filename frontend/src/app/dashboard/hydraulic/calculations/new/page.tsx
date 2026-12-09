@@ -343,7 +343,7 @@ function CalculatorInner() {
               {saveError && <div style={errorBanner}>{Array.isArray(saveError) ? saveError.join(' ') : saveError}</div>}
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
                 <div style={{ flex: '1 1 260px', maxWidth: 400 }}>
-                  <label style={labelStyle}>Title *</label>
+                  <label style={labelStyle}>Title <span aria-hidden="true" style={{ color: '#be123c' }}>*</span></label>
                   <input data-tour="hyd-calcnew-title" style={inputStyle} value={title} maxLength={255} onChange={(e) => { setTitle(e.target.value); setTitleTouched(true) }} />
                 </div>
                 <div data-tour="hyd-calcnew-system" style={{ flex: '1 1 260px', maxWidth: 380 }}>

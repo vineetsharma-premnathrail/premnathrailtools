@@ -9,7 +9,7 @@ import { TEXT, BORDER } from '@/lib/theme'
 import SearchableSelect from '@/components/erp/SearchableSelect'
 import DateField from '@/components/erp/DateField'
 import { smallSecondaryBtnStyle, segmentBtnStyle, RowCount } from '@/components/shared/ui'
-import { FormPage, SheetSection, SheetIcon, Optional, Req, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
+import { FormPage, SheetSection, SheetIcon, Optional, Req, reqText, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
 import StoreNav from '@/components/store/StoreNav'
 import InvalidRecordLink from '@/components/erp/InvalidRecordLink'
 import { recordPath, useRecordId } from '@/lib/recordRef'
@@ -28,7 +28,8 @@ import { sampleReceivablePos } from '@/lib/storePreviewSamples'
 import BeforePOReceiptForm from '@/components/store/BeforePOReceiptForm'
 import QuickAddItemDialog from '@/components/store/QuickAddItemDialog'
 import { itemOptionDetail } from '@/lib/itemOptions'
-import { poLabel } from '@/components/p2p/PoNo'
+import { poDisplay, poLabel } from '@/components/p2p/PoNo'
+import PoFiles from '@/components/p2p/PoFiles'
 
 // Item types a GRN puts into stock (a service is confirmed on a service entry, never here).
 const STANDARD_ITEM_TYPES = ['material', 'service', 'asset', 'consumable', 'tool_equipment']
@@ -61,6 +62,14 @@ const INVOICE_KEYS: (keyof GrnDocs)[] = ['vendor_invoice_number', 'vendor_invoic
 const CHALLAN_KEYS: (keyof GrnDocs)[] = ['delivery_challan_number', 'delivery_challan_date']
 // Serial numbers typed one per line (or comma separated) → clean list.
 const splitSerials = (s: string) => s.split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean)
+const fmtQty = (n: number) => String(+n.toFixed(3))
+// Quantity above pending on a line (owner, 2026-12-09): the GRN takes it, with the store's reason on that line, up to
+// the Procurement setting's % over the ordered quantity (the server decides; this only explains it on the form).
+const extraOf = (it: { quantity: number; received_quantity: number; pending_quantity: number }, now: number, pct: number) => {
+  const extra = now - it.pending_quantity
+  const cap = it.quantity * (1 + pct / 100) - it.received_quantity   // most this GRN may take on the line
+  return { extra: extra > 1e-9 ? extra : 0, cap: Math.max(0, cap), ok: now <= cap + 1e-6 }
+}
 
 
 // Batch split of one GRN line: the vendor's heats (as on the mill TC), their
@@ -132,6 +141,8 @@ export default function NewStoreGrnPage() {
   // PO from the portal's PO list, or a PO made outside the portal (Tally / vendor) typed by hand (owner, 2026-11-13).
   const [poNotInList, setPoNotInList] = useState(false)
   const [savedNote, setSavedNote] = useState('')
+  // Reason per line for receiving more than pending (required by the server then).
+  const [overReason, setOverReason] = useState<Record<number, string>>({})
   const { canFeature } = useCan()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | string[]>('')
@@ -157,13 +168,13 @@ export default function NewStoreGrnPage() {
   }
   // Kept per purchase order; waits until a PO is chosen (or opened from the list).
   const draft = useFormDraft(poId && !vis.preview ? `store-grn-new-${poId}` : null,
-    { poId, storeLocationId, receivedDate, remarks, receivedQty, invoiceQty, lineBin, lineSerials, docs, docType, heats },
+    { poId, storeLocationId, receivedDate, remarks, receivedQty, invoiceQty, lineBin, lineSerials, docs, docType, heats, overReason },
     (d) => {
       setStoreLocationId(d.storeLocationId ?? ''); setReceivedDate(d.receivedDate || new Date().toLocaleDateString('en-CA')); setRemarks(d.remarks ?? '')
       setReceivedQty(d.receivedQty ?? {}); setInvoiceQty(d.invoiceQty ?? {}); setLineBin(d.lineBin ?? {}); setLineSerials(d.lineSerials ?? {})
       // Older drafts may still carry a typed gate entry number — dropped, the server numbers it.
       const { gate_entry_number: _g, ...keptDocs } = (d.docs ?? {}) as Partial<GrnDocs> & { gate_entry_number?: string }
-      setDocs({ ...emptyDocs, ...keptDocs }); setDocType(d.docType === 'challan' ? 'challan' : 'invoice'); setHeats(d.heats ?? {})
+      setDocs({ ...emptyDocs, ...keptDocs }); setDocType(d.docType === 'challan' ? 'challan' : 'invoice'); setHeats(d.heats ?? {}); setOverReason(d.overReason ?? {})
     })
   const binsFor = useRef('')
 
@@ -249,6 +260,7 @@ export default function NewStoreGrnPage() {
         bin_id: lineBin[it.id] ? Number(lineBin[it.id]) : undefined,
         quality_check: it.category === 'asset' ? undefined : qcOf(it),
         quality_inspector_id: it.category !== 'asset' && qcOf(it) && lineInspector[it.id] ? Number(lineInspector[it.id]) : undefined,
+        over_receipt_reason: Number(receivedQty[it.id] || 0) > it.pending_quantity + 1e-9 ? (overReason[it.id] || '').trim() || undefined : undefined,
         serials: it.serial_controlled ? splitSerials(lineSerials[it.id] || '') : [],
         batches: it.batch_controlled ? (heats[it.id] || []).filter((h) => h.heat_number.trim() || h.quantity).map((h) => ({
           heat_number: h.heat_number.trim(), quantity: Number(h.quantity || 0), tc_number: h.tc_number.trim() || undefined,
@@ -273,6 +285,26 @@ export default function NewStoreGrnPage() {
       const sum = it.batches.reduce((a, b) => a + b.quantity, 0)
       if (!it.batches.length) { setError(`'${line.item_name}' is batch-tracked — add the vendor's heat / batch number(s) with their quantities and mill TC number.`); return }
       if (Math.abs(sum - it.received_quantity) > 1e-6) { setError(`'${line.item_name}': the heats add up to ${sum} but ${it.received_quantity} is received — they must match.`); return }
+    }
+
+    // Vendor sent more than pending: allowed up to the % over the ordered quantity, with a reason on the line.
+    const pct = selectedPo?.grn_extra_tolerance_pct ?? 0
+    const overs = items.map((x) => ({ x, line: selectedPo?.items.find((l) => l.id === x.po_item_id) }))
+      .filter((o) => o.line && o.x.received_quantity > o.line.pending_quantity + 1e-9)
+      .map((o) => ({ ...o, ...extraOf(o.line!, o.x.received_quantity, pct) }))
+    const tooMuch = overs.find((o) => !o.ok)
+    if (tooMuch) {
+      const l = tooMuch.line!
+      setError(pct <= 0
+        ? `'${l.item_name}': ${fmtQty(tooMuch.x.received_quantity)} received but only ${fmtQty(l.pending_quantity)} is pending, and receiving extra is switched off (Procurement › Settings › Goods receipt is 0%). Receive ${fmtQty(l.pending_quantity)} and return the extra to the vendor, or ask Purchase to raise the PO quantity first.`
+        : `'${l.item_name}': ${fmtQty(tooMuch.x.received_quantity)} is more than this PO allows — at most ${pct}% over the ordered ${fmtQty(l.quantity)} ${l.unit || ''} may be received (up to ${fmtQty(tooMuch.cap)} now). Return the rest to the vendor, or ask Purchase to raise the PO quantity first.`)
+      return
+    }
+    const noReason = overs.find((o) => !(overReason[o.line!.id] || '').trim())
+    if (noReason) {
+      const l = noReason.line!
+      setError(`'${l.item_name}': you are receiving ${fmtQty(noReason.x.received_quantity)}, more than the ${fmtQty(l.pending_quantity)} pending on the PO — write the reason for the extra quantity on that line.`)
+      return
     }
 
     setBusy(true)
@@ -324,7 +356,7 @@ export default function NewStoreGrnPage() {
       onBack={vis.preview ? undefined : () => router.push('/dashboard/store/grn')} backTour="store-grn-form-back-btn"
       footer={<>
         <button data-tour="store-grn-form-cancel-btn" type="button" disabled={busy || vis.preview} onClick={() => router.push('/dashboard/store/grn')} style={sheetBtn('secondary', SHEET.INK, busy)}>Cancel</button>
-        <button data-tour="store-grn-form-save-btn" type="button" disabled={busy || !selectedPo || vis.preview} onClick={save} style={sheetBtn('primary', SHEET.BLUE, busy || !selectedPo)}><SheetIcon name="check" size={16} />{busy ? 'Saving…' : 'Save Goods Receipt'}</button>
+        <button data-tour="store-grn-form-save-btn" type="button" disabled={busy || !selectedPo || vis.preview} onClick={() => save()} style={sheetBtn('primary', SHEET.BLUE, busy || !selectedPo)}><SheetIcon name="check" size={16} />{busy ? 'Saving…' : 'Save Goods Receipt'}</button>
       </>}>
       <DraftBanner draft={draft} />
       <MessageDialog open={!!error} variant="error" title="Cannot Save Goods Receipt" message={error} onClose={() => setError('')} />
@@ -391,6 +423,14 @@ export default function NewStoreGrnPage() {
                   <div style={{ fontWeight: 600, color: k === 'Priority' ? '#b91c1c' : TEXT.heading }}>{v}</div>
                 </div>
               ))}
+            </div>
+          )}
+          {/* The approved PO copy (owner, 2026-12-09): check what was ordered against what arrived. */}
+          {selectedPo?.has_po_document && !vis.preview && (
+            <div data-tour="store-grn-form-po-copy" style={{ order: 11, flex: '1 1 100%', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 12.5, fontWeight: 600, color: TEXT.heading }}>Approved PO copy</span>
+              <PoFiles compact fileBase={`PO-${poDisplay(selectedPo.po_number, selectedPo.tally_po_number)}`.replace(/[^A-Za-z0-9._-]+/g, '-')}
+                getBlob={(withTerms) => goodsReceiptsApi.pendingPoDocument(selectedPo.id, withTerms)} />
             </div>
           )}
           <div data-tour="store-grn-form-location" style={{ flex: '0 1 220px', minWidth: 200 }}>
@@ -507,7 +547,7 @@ export default function NewStoreGrnPage() {
                 <tr>
                   {lineHeaders.map((h, hi) => {
                     const th: React.CSSProperties = { textAlign: 'left', padding: '8px 10px', fontSize: 11.5, fontWeight: 700, letterSpacing: '.04em', textTransform: 'uppercase', color: TEXT.muted, background: SHEET.SOFT, borderBottom: `1px solid ${BORDER.normal}` }
-                    const head = <>{h}{hi === 0 && <RowCount count={selectedPo.items.length} />}</>
+                    const head = <>{reqText(h)}{hi === 0 && <RowCount count={selectedPo.items.length} />}</>
                     return LINE_HIDEABLE[h]
                       ? <VisTh key={h} vis={vis} table="form_lines" k={LINE_HIDEABLE[h]} style={th}>{head}</VisTh>
                       : <th key={h} style={th}>{head}</th>
@@ -576,7 +616,7 @@ export default function NewStoreGrnPage() {
                     </VisTd>
                     <td style={{ padding: '8px 10px', borderBottom: `1px solid ${BORDER.normal}` }}>
                       <input
-                        type="number" min={0} max={it.pending_quantity} step="any"
+                        type="number" min={0} step="any"
                         disabled={it.pending_quantity <= 0}
                         value={receivedQty[it.id] || ''}
                         onChange={(e) => setReceivedQty((q) => ({ ...q, [it.id]: e.target.value }))}
@@ -586,9 +626,25 @@ export default function NewStoreGrnPage() {
                       {now > 0 && balance > 1e-9 && (
                         <div style={{ fontSize: 11, color: '#d97706', marginTop: 4 }}>Short by {+balance.toFixed(3)} — stays pending from vendor</div>
                       )}
-                      {now > it.pending_quantity + 1e-9 && (
-                        <div style={{ fontSize: 11, color: '#b91c1c', marginTop: 4 }}>More than pending ({it.pending_quantity})</div>
-                      )}
+                      {now > it.pending_quantity + 1e-9 && (() => {
+                        const pct = selectedPo.grn_extra_tolerance_pct ?? 0
+                        const x = extraOf(it, now, pct)
+                        return x.ok ? (
+                          <div data-tour="store-grn-line-extra" style={{ marginTop: 4, maxWidth: 240 }}>
+                            <div style={{ fontSize: 11, color: '#b45309', marginBottom: 3 }}>{fmtQty(x.extra)} more than pending — give the reason</div>
+                            <label style={{ fontSize: 11.5, fontWeight: 600, color: TEXT.heading }}>Reason for extra quantity <Req /></label>
+                            <input aria-label={`Reason for extra quantity, ${it.item_name}`} maxLength={500} value={overReason[it.id] || ''}
+                              onChange={(e) => setOverReason((m) => ({ ...m, [it.id]: e.target.value }))}
+                              placeholder="e.g. vendor sent a spare, kept for the build" style={{ ...inputStyle, width: 220, marginTop: 2 }} />
+                          </div>
+                        ) : (
+                          <div style={{ fontSize: 11, color: '#b91c1c', marginTop: 4, maxWidth: 220 }}>
+                            {pct > 0
+                              ? `More than the ${pct}% allowed over the order (up to ${fmtQty(x.cap)} now) — return the rest or ask Purchase to raise the PO`
+                              : `More than pending (${it.pending_quantity}) — receiving extra is switched off`}
+                          </div>
+                        )
+                      })()}
                       {now > 0 && it.category !== 'asset' && (
                         <div data-tour="store-grn-line-quality" style={{ marginTop: 6, minWidth: 220 }}>
                           <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: TEXT.body, cursor: 'pointer' }}>

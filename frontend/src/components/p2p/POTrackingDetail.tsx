@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useRouter } from 'next/navigation'
-import { approvalsApi, goodsReceiptsApi, p2pApi, poReportsApi, purchaseOrdersApi } from '@/lib/api'
+import { approvalsApi, goodsReceiptsApi, p2pApi, poReportsApi, poTermsApi, purchaseOrdersApi } from '@/lib/api'
 import { P2PGoodsReceipt, P2PPurchaseOrder } from '@/types'
 import { BORDER, GLASS, SHADOWS, TEXT, Z } from '@/lib/theme'
 import { useEscapeKey } from '@/hooks/useEscapeKey'
@@ -23,6 +23,7 @@ import PoAccountsSection from '@/components/p2p/PoAccountsSection'
 import PoVendorActions from '@/components/p2p/PoVendorActions'
 import PoNo, { poDisplay, poLabel } from '@/components/p2p/PoNo'
 import ReuploadTallyPoDialog from '@/components/p2p/ReuploadTallyPoDialog'
+import PoFiles from '@/components/p2p/PoFiles'
 import RecordLink, { RECORD_BASE } from '@/components/p2p/RecordLink'
 
 type Tab = 'items' | 'receipts' | 'approval' | 'accounts' | 'documents' | 'timeline'
@@ -46,7 +47,7 @@ const msg = (err: unknown, fallback: string) => extractErrorMessages(err, fallba
 export default function POTrackingDetail({ row, narrow, onClose, onChanged }: {
   /** A PO row (kind 'po'): po_id / po_id_ref / po_number are set. */
   row: TrackRow; narrow: boolean; onClose: () => void
-  /** Accounts moved the PO to GRN, closed it or asked to reopen: the parent reloads the list. */
+  /** Accounts closed the PO or asked to reopen: the parent reloads the list. */
   onChanged?: () => void
 }) {
   const router = useRouter()
@@ -56,8 +57,7 @@ export default function POTrackingDetail({ row, narrow, onClose, onChanged }: {
   const poNumber = row.po_number || ''
   /** Tally number first, portal number in brackets (owner, 2026-12-07) - for titles and messages. */
   const poText = poLabel(row.po_number, row.tally_po_number)
-  // An approved PO from Send to Accounts waits for Move to GRN: open on the Accounts tab, where that button is.
-  const [tab, setTab] = useState<Tab>(row.handoff_id != null && row.stage === 'approved' ? 'accounts' : 'items')
+  const [tab, setTab] = useState<Tab>('items')
   const [po, setPo] = useState<P2PPurchaseOrder | null>(null)
   const [poError, setPoError] = useState('')
   const [history, setHistory] = useState<History | null>(null)
@@ -285,9 +285,15 @@ export default function POTrackingDetail({ row, narrow, onClose, onChanged }: {
           <PoAccountsSection handoffId={row.handoff_id} handoffRef={row.handoff_id_ref} poId={poId} onChanged={() => onChanged?.()} />
         )}
 
+        {tab === 'documents' && seeDocument && po?.document_filename && (
+          // The uploaded Tally PO: "PO" and "PO + terms", each to view or download (owner, 2026-12-09).
+          <PoFiles fileBase={`PO-${poDisplay(po.po_number, po.tally_po_number)}`.replace(/[^A-Za-z0-9._-]+/g, '-')}
+            getBlob={(withTerms) => poTermsApi.pdf(po.id, withTerms)}
+            approved={['approved', 'with_vendor', 'partly_received', 'received', 'short_closed', 'closed'].includes(row.stage)} />
+        )}
         {tab === 'documents' && seeDocument && (
           po
-            ? <ManagedDocumentPanel entityType="p2p_purchase_order" entityId={po.id} revision={po.revision ?? 0} canModify={false}
+            ? po.document_filename ? null : <ManagedDocumentPanel entityType="p2p_purchase_order" entityId={po.id} revision={po.revision ?? 0} canModify={false}
                 recordLabel="purchase order" downloadName={`PO-${poDisplay(po.po_number, po.tally_po_number)}`.replace(/[^A-Za-z0-9._-]+/g, '-')} />
             : <p style={note}>{poError ? 'The document cannot be shown because the PO did not load.' : 'Loading…'}</p>
         )}

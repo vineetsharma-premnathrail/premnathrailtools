@@ -129,7 +129,7 @@ def test_po_columns_state_and_stage(client, db, world):
 def test_store_gate_closed_and_received_show_in_the_sheet(client, db, world):
     s = world
     po1 = db.get(P2PPurchaseOrder, s["po1"].id)
-    po1.store_release_required = True  # approved, not yet moved to the store
+    po1.store_release_required = True  # approved before 2026-12-09, store release never recorded (final approval now records it)
     db.commit()
     _, rows = _sheet(_get(client, _admin(db)))
     row = next(r for r in rows if r["PO no."] == po1.po_number)

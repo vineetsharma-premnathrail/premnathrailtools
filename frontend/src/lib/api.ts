@@ -1983,10 +1983,6 @@ export const poDeskApi = {
     const { data } = await apiClient.post(`/p2p/po-desk/handoffs/${handoffId}/papers-checked`, { note: note || null })
     return data
   },
-  moveToGrn: async (poId: number, note?: string): Promise<import('@/types').P2PPurchaseOrder> => {
-    const { data } = await apiClient.post(`/p2p/po-desk/purchase-orders/${poId}/move-to-grn`, { note: note || null })
-    return data
-  },
   closePO: async (poId: number, reason: string): Promise<import('@/types').P2PPurchaseOrder & { written_off?: { item_name: string; qty: number; unit: string | null }[] }> => {
     const { data } = await apiClient.post(`/p2p/po-desk/purchase-orders/${poId}/close`, { reason })
     return data
@@ -2045,7 +2041,7 @@ export interface PoVendorMailDraft { to: string[]; cc: string[]; subject: string
   vendor_contacts?: { name: string; email: string }[] }
 /** My approved POs not yet sent to the vendor (dashboard › Needs your action). */
 export const poToSendApi = {
-  mine: async (): Promise<{ id: number; po_number: string; tally_po_number?: string | null; vendor_name: string | null; p2p_number: string | null; po_date: string | null; to_send: boolean; to_move: boolean }[]> => {
+  mine: async (): Promise<{ id: number; po_number: string; tally_po_number?: string | null; vendor_name: string | null; p2p_number: string | null; po_date: string | null; to_send: boolean }[]> => {
     const { data } = await apiClient.get('/p2p/purchase-orders/to-send-to-vendor'); return data
   },
 }
@@ -2065,8 +2061,9 @@ export const poTermsApi = {
   submit: async (poId: number, payload: { fields: Record<string, string>; sections: Record<string, string> }): Promise<PoTermsState> => {
     const { data } = await apiClient.post(`/p2p/purchase-orders/${poId}/terms/submit`, payload); return data
   },
-  pdf: async (poId: number): Promise<Blob> => {
-    const { data } = await apiClient.get(`/p2p/purchase-orders/${poId}/terms/pdf`, { responseType: 'blob', timeout: 180000 }); return data
+  /** withTerms=false: the PO alone (stamped and signed once approved), without the two terms pages. */
+  pdf: async (poId: number, withTerms = true): Promise<Blob> => {
+    const { data } = await apiClient.get(`/p2p/purchase-orders/${poId}/terms/pdf`, { responseType: 'blob', timeout: 180000, params: withTerms ? undefined : { with_terms: false } }); return data
   },
   mailDraft: async (poId: number): Promise<PoVendorMailDraft> => { const { data } = await apiClient.get(`/p2p/purchase-orders/${poId}/vendor-mail`); return data },
   sendMail: async (poId: number, payload: { to: string[]; cc: string[]; subject: string; body: string; line_file_ids?: number[] }) => {
@@ -2139,6 +2136,10 @@ export const goodsReceiptsApi = {
     return data
   },
 
+  /** The approved PO copy of a PO on the GRN picker (Store access, no Procurement tab needed); withTerms=false = the PO alone. */
+  pendingPoDocument: async (poId: number, withTerms = true): Promise<Blob> => {
+    const { data } = await apiClient.get(`/p2p/goods-receipts/pending-purchase-orders/${poId}/document`, { responseType: 'blob', timeout: 180000, params: withTerms ? undefined : { with_terms: false } }); return data
+  },
   listPendingPurchaseOrders: async () => {
     const { data } = await apiClient.get('/p2p/goods-receipts/pending-purchase-orders')
     return data
@@ -4184,10 +4185,15 @@ export const hrApi = {
     const { data } = await apiClient.get('/hr/employees/me')
     return data
   },
-  updateMyProfile: async (payload: Record<string, unknown>): Promise<import('@/types').HrEmployeeProfile> => {
-    const { data } = await apiClient.patch('/hr/employees/me', payload)
-    return data
+  // An employee no longer edits their own record (owner, 2026-12-09): they ask HR, HR approves.
+  requestProfileChange: async (changes: Record<string, unknown>, reason?: string): Promise<import('@/types').HrProfileChange> => {
+    const { data } = await apiClient.post('/hr/profile-changes/me', { changes, reason: reason || null }); return data
   },
+  listMyProfileChanges: async (): Promise<import('@/types').HrProfileChange[]> => { const { data } = await apiClient.get('/hr/profile-changes/me'); return data },
+  cancelMyProfileChange: async (id: number): Promise<import('@/types').HrProfileChange> => { const { data } = await apiClient.post(`/hr/profile-changes/me/${id}/cancel`); return data },
+  listProfileChangesPendingForMe: async (): Promise<import('@/types').HrProfileChange[]> => { const { data } = await apiClient.get('/hr/profile-changes/pending-for-me'); return data },
+  approveProfileChange: async (id: number, remarks?: string) => { const { data } = await apiClient.post(`/hr/profile-changes/${id}/approve`, { remarks: remarks || null }); return data },
+  rejectProfileChange: async (id: number, remarks: string) => { const { data } = await apiClient.post(`/hr/profile-changes/${id}/reject`, { remarks }); return data },
   getDirectory: async (params: Record<string, unknown> = {}): Promise<import('@/types').HrDirectoryEntry[]> => {
     const { data } = await apiClient.get('/hr/employees/directory', { params })
     return data

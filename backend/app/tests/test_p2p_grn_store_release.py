@@ -1,5 +1,5 @@
-"""Accounts POs and the store (spec 2.7): a PO uploaded by Accounts (store_release_required) is approved as
-before but cannot be received until Accounts has moved it to the store; a PO Accounts closed stays "fulfilled"
+"""Accounts POs and the store (spec 2.7): a PO uploaded by Accounts (store_release_required) cannot be received until it
+is with the store - since 2026-12-09 that happens automatically with its final approval; a PO Accounts closed stays "fulfilled"
 when a GRN is reversed; PO tracking has the matching stages."""
 from datetime import date, datetime, timedelta, timezone
 
@@ -36,19 +36,21 @@ def _pending_ids(client, user):
 
 # ── the gate ────────────────────────────────────────────────────────────────
 
-def test_approved_desk_po_is_blocked_until_moved_to_store(client, db, split):
+def test_desk_po_is_blocked_until_its_approval_has_sent_it_to_the_store(client, db, split):
     s = split
-    _desk_po(db, s["po1"], moved=False)  # approved (released by its approvers) but not moved to the store
+    # Approval engine says released but the store release was never recorded (e.g. approved before 2026-12-09): still blocked.
+    _desk_po(db, s["po1"], moved=False)
     r = _receive(client, s["po1"], s["b1"], 5)
     assert r.status_code == 409
     detail = r.json()["detail"]
-    assert s["po1"].po_number in detail and "not sent to the store yet" in detail
-    assert "Move to GRN" in detail and "purchaser" in detail and "PO Desk" not in detail
+    assert s["po1"].po_number in detail and "is not with the store yet" in detail
+    assert "goes there when its approval is complete" in detail and "purchaser" in detail and "follow up the approval" in detail
+    assert "Move to GRN" not in detail and "not sent to the store yet" not in detail and "PO Desk" not in detail
     assert db.query(P2PGoodsReceipt).count() == 0
 
 
-def test_blocked_message_names_the_purchaser_who_moves_it(client, db, split, monkeypatch):
-    """Move to GRN is the PO's purchaser's step (owner, 2026-12-03): the store is told whom to ask."""
+def test_blocked_message_names_the_purchaser_to_follow_up_the_approval(client, db, split, monkeypatch):
+    """Owner, 2026-12-09: no manual Move to GRN any more; the store is told to ask the PO's purchaser to follow up the approval."""
     s = split
     buyer = User(email="grn.buyer@premnathrail.com", name="Buyer Bhavna", role="user", is_active=True, assigned_apps=[])
     db.add(buyer)
@@ -56,7 +58,8 @@ def test_blocked_message_names_the_purchaser_who_moves_it(client, db, split, mon
     monkeypatch.setattr("app.modules.p2p.po_terms.po_buyer_id", lambda _db, _po: buyer.id)
     _desk_po(db, s["po1"], moved=False)
     r = _receive(client, s["po1"], s["b1"], 5)
-    assert r.status_code == 409 and "Buyer Bhavna" in r.json()["detail"] and "Move to GRN" in r.json()["detail"]
+    assert r.status_code == 409 and "Buyer Bhavna" in r.json()["detail"] and "follow up the approval" in r.json()["detail"]
+    assert "Move to GRN" not in r.json()["detail"]
 
 
 def test_desk_po_can_be_received_after_move_to_store(client, db, split):

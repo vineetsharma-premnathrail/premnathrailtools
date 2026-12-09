@@ -1,7 +1,7 @@
 'use client'
 
 // One vendor sent to Accounts (Sent to Accounts entry, 2026-11-26; inside Purchase Orders since 2026-11-27): what the buyer sent (awarded lines, terms, vendor
-// papers), the POs made for it and the next step - Upload PO (Tally PO), Move to GRN once the PO is approved,
+// papers), the POs made for it and the next step - Upload PO (Tally PO; the store can receive it as soon as it is approved),
 // Close PO when the balance will not come, Ask to reopen to take the vendor back. The URL carries a signed ref.
 
 import { useCallback, useEffect, useState } from 'react'
@@ -17,7 +17,7 @@ import RecordLink, { RECORD_BASE } from '@/components/p2p/RecordLink'
 import { HANDOFF_STATE_HEX } from '@/components/p2p/RfqHandoffPanel'
 import PoDeskUploadDialog from '@/components/p2p/PoDeskUploadDialog'
 import ReuploadTallyPoDialog from '@/components/p2p/ReuploadTallyPoDialog'
-import { AccountsPo, EPS, fmtQty, isApproved, isRejectedPo, mayMoveToGrn, poActionState, waitingText } from '@/components/p2p/poAccounts'
+import { AccountsPo, EPS, fmtQty, isApproved, isRejectedPo, poActionState, waitingText } from '@/components/p2p/poAccounts'
 import ClosePoDialog from '@/components/p2p/ClosePoDialog'
 import { FormSheet, SheetError, SheetIcon, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
 import ReopenRequestDialog from '@/components/p2p/ReopenRequestDialog'
@@ -69,7 +69,6 @@ export default function SentToAccountsEntryPage() {
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [uploadOpen, setUploadOpen] = useState(false)
-  const [moveTarget, setMoveTarget] = useState<DeskPo | null>(null)
   const [closeTarget, setCloseTarget] = useState<DeskPo | null>(null)
   const [reuploadTarget, setReuploadTarget] = useState<DeskPo | null>(null)
   const [papersOpen, setPapersOpen] = useState(false)
@@ -135,20 +134,6 @@ export default function SentToAccountsEntryPage() {
   ]
   const tab: SentTab = tabPick && sentTabs.some(([k]) => k === tabPick) ? tabPick : (pos.length > 0 ? 'orders' : 'details')
 
-  const doMove = async () => {
-    const po = moveTarget
-    setMoveTarget(null)
-    if (!po) return
-    setBusy(true)
-    try {
-      await poDeskApi.moveToGrn(po.id)
-      setNotice(`PO ${poLabel(po.po_number, po.tally_po_number)} was moved to GRN: the store can now receive it. The purchaser and the requester were told.`)
-      await load(true)
-    } catch (err) {
-      setError(extractErrorMessages(err, `Could not move PO ${poLabel(po.po_number, po.tally_po_number)} to GRN.`))
-    } finally { setBusy(false) }
-  }
-
   const doWithdraw = async () => {
     setWithdrawOpen(false)
     if (!reopenPending) return
@@ -163,14 +148,10 @@ export default function SentToAccountsEntryPage() {
   }
 
   const poActions = (po: DeskPo) => {
-    const { open, approved, needsMove, moveWhy, closeWhy } = poActionState(po, h, canEdit, mayMoveToGrn(user, h, canFeature('p2p', 'purchase_requisitions', 'all_lines', 'edit')))
+    const { open, approved, closeWhy } = poActionState(po, h, canEdit)
     if (!open) return null
     return (
       <div style={{ display: 'inline-flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-        {needsMove && (
-          <button type="button" data-tour="po-sent-move-grn" disabled={!!moveWhy || busy} title={moveWhy || 'Let the store receive this PO'} onClick={() => { setNotice(''); setMoveTarget(po) }}
-            style={{ ...linkBtn, opacity: moveWhy || busy ? 0.5 : 1, cursor: moveWhy || busy ? 'not-allowed' : 'pointer' }}>Move to GRN</button>
-        )}
         {approved && (
           <button type="button" data-tour="po-sent-close-po" disabled={!!closeWhy || busy} title={closeWhy || 'Close the PO and write off what will not be received'} onClick={() => { setNotice(''); setCloseTarget(po) }}
             style={{ ...linkBtn, color: '#b91c1c', opacity: closeWhy || busy ? 0.5 : 1, cursor: closeWhy || busy ? 'not-allowed' : 'pointer' }}>Close PO</button>
@@ -191,9 +172,6 @@ export default function SentToAccountsEntryPage() {
       </div>
 
       <MessageDialog open={!!error} variant="error" title="Cannot Complete" message={error} onClose={() => setError('')} />
-      <ConfirmDialog open={!!moveTarget} danger={false} title="Move to GRN?" confirmLabel="Move to GRN"
-        message={moveTarget ? `PO ${poLabel(moveTarget.po_number, moveTarget.tally_po_number)} is approved. After this the store can receive the goods against it, and the purchaser and the requester are told. This cannot be undone.` : ''}
-        onConfirm={doMove} onCancel={() => setMoveTarget(null)} />
       <ConfirmDialog open={withdrawOpen} title="Withdraw the request?" danger={false} confirmLabel="Withdraw request"
         message="The request to take this vendor back from Accounts is cancelled and nothing changes. You can ask again later."
         onConfirm={doWithdraw} onCancel={() => setWithdrawOpen(false)} />
@@ -285,8 +263,8 @@ export default function SentToAccountsEntryPage() {
           <h2 style={{ fontSize: 15, fontWeight: 700, color: TEXT.heading, margin: '0 0 6px' }}>Next step</h2>
           <p style={{ fontSize: 13, color: TEXT.secondary, margin: '0 0 12px' }}>
             {remaining
-              ? 'Make the PO in Tally for this vendor, then Upload PO: it goes to the purchaser, who adds the terms pages and sends it to the PO approvers and a Director. When it is approved, the purchaser sends it to the vendor and clicks Move to GRN so the store can receive it.'
-              : 'Every awarded quantity is on a PO. When a PO is approved, the purchaser clicks Move to GRN so the store can receive it. A PO that will not be received in full can be closed short.'}
+              ? 'Make the PO in Tally for this vendor, then Upload PO: it goes to the purchaser, who adds the terms pages and sends it to the PO approvers and a Director. When it is approved, the store can receive it at once and the purchaser sends it to the vendor.'
+              : 'Every awarded quantity is on a PO. When a PO is approved, the store can receive it at once. A PO that will not be received in full can be closed short.'}
           </p>
           {/* Papers are optional (owner, 2026-12-02: remove the banner); it shows again only if they are made compulsory. */}
           {newVendor && papersRequired && (
@@ -399,8 +377,8 @@ export default function SentToAccountsEntryPage() {
                       </td>
                       <td style={td}>
                         {po.released_to_store_at
-                          ? <span>Sent to store {formatDate(po.released_to_store_at)}{po.released_to_store_by_name ? <span style={{ color: TEXT.muted }}> by {po.released_to_store_by_name}</span> : null}</span>
-                          : po.store_release_required && po.status !== 'cancelled' ? <span style={{ color: '#7c3aed' }}>{approvedPo ? 'Approved - purchaser moves it to GRN' : 'After approval: purchaser moves it to GRN'}</span> : <span style={{ color: TEXT.muted }}>—</span>}
+                          ? <span>With the store since {formatDate(po.released_to_store_at)}{po.released_to_store_by_name ? <span style={{ color: TEXT.muted }}> (sent by {po.released_to_store_by_name})</span> : null}</span>
+                          : po.store_release_required && po.status !== 'cancelled' ? <span style={{ color: '#7c3aed' }}>{approvedPo ? 'Approved - with the store' : 'Goes to the store on approval'}</span> : <span style={{ color: TEXT.muted }}>—</span>}
                         {po.items.some((i) => (i.closed_short_qty || 0) > 0) && (
                           <div style={{ fontSize: 11.5, color: '#b91c1c', marginTop: 4 }}>Written off: {po.items.filter((i) => (i.closed_short_qty || 0) > 0).map((i) => `${i.item_name} ${fmtQty(i.closed_short_qty)} ${i.unit || ''}`.trim()).join(', ')}</div>
                         )}
@@ -450,7 +428,7 @@ export default function SentToAccountsEntryPage() {
 
       {uploadOpen && (
         <PoDeskUploadDialog handoff={h} onClose={() => setUploadOpen(false)}
-          onUploaded={() => { setUploadOpen(false); setTabPick('orders'); setNotice("The PO was uploaded. It now goes to the purchaser, who adds the terms pages; saving them sends it for approval. When it is approved, the purchaser sends it to the vendor and moves it to GRN."); load(true) }} />
+          onUploaded={() => { setUploadOpen(false); setTabPick('orders'); setNotice("The PO was uploaded. It now goes to the purchaser, who adds the terms pages; saving them sends it for approval. When it is approved, the store can receive it and the purchaser sends it to the vendor."); load(true) }} />
       )}
       {reuploadTarget && (
         <ReuploadTallyPoDialog poId={reuploadTarget.id} rfqId={reuploadTarget.rfq_id ?? h.rfq.id} poNumber={poLabel(reuploadTarget.po_number, reuploadTarget.tally_po_number)} currentTallyNo={reuploadTarget.external_ref}

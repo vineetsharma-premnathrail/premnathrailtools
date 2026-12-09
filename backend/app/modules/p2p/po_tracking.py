@@ -13,7 +13,7 @@ states the backend really has, never an invented one:
     reupload         the approvers found a mistake in the Tally PO itself: Accounts upload a corrected one
     in_approval      sent for approval, final approval not given yet
     approved         Accounts PO with its final approval, not yet sent to the store
-                     ("Move to GRN" pending) — nothing can be received yet
+                     (store release pending) — nothing can be received yet
     with_vendor      released, nothing delivered yet
     partly_received  released, part of the quantity delivered
     received         released, everything delivered (requisition still open)

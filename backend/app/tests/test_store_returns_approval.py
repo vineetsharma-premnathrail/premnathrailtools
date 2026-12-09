@@ -258,10 +258,10 @@ def test_issue_rules_require_challan_and_vendor(client, db, env):
 
     miss = issue(issue_type="project")
     assert miss.status_code == 422
-    assert "Project / machine" in miss.json()["detail"] and "Delivery challan no." in miss.json()["detail"]
+    assert "Project;" in miss.json()["detail"] and "Delivery challan no." in miss.json()["detail"]
 
     miss = issue(issue_type="maintenance")
-    assert miss.status_code == 422 and "Maintenance work order or Machine / asset" in miss.json()["detail"]
+    assert miss.status_code == 422 and "Work order no. or Machine / asset" in miss.json()["detail"]
 
     # Fields a type doesn't list are dropped on save.
     ok = issue(department_id=env["dept"].id, challan_number="DC-1", vendor_name="Someone")

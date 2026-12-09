@@ -141,6 +141,8 @@ class P2PGoodsReceiptItem(Base, TimestampMixin, OrderProjectLineMixin):
     pre_po_qty: Mapped[float] = mapped_column(Float, default=0, server_default="0", nullable=False)
     rejection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Why the store received more than the PO had pending on this line (owner, 2026-12-09: reason required).
+    over_receipt_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     # PM project link (2026-10-17): the vehicle / lot of the build-to-order
     # project this line is bought for — copied from its PO line

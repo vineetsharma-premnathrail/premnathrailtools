@@ -19,6 +19,7 @@ import { TEXT, GLASS, SHADOWS, BORDER, BRAND } from '@/lib/theme'
 import { inputStyle, primaryBtnStyle, secondaryBtnStyle } from '@/components/shared/ui'
 import SearchableSelect from '@/components/erp/SearchableSelect'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
+import { Req } from '@/components/shared/FormSheet'
 import NotificationRulesPanel, { NotificationEvent, triggerText } from '@/components/shared/NotificationRulesPanel'
 import { extractErrorMessages } from '@/lib/validation'
 
@@ -510,7 +511,7 @@ export default function ModuleSettingsPage({
                 <div key={spec.key} style={{ paddingBottom: 14, borderBottom: `1px solid ${BORDER.light}` }}
                   data-tour={tourPrefix ? `${tourPrefix}-field-${spec.key}` : undefined}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
-                    <span style={labelStyle}>{spec.label}{spec.required && <span style={{ color: '#dc2626' }} title="Required"> *</span>}</span>
+                    <span style={labelStyle}>{spec.label}{spec.required && <> <Req /></>}</span>
                     {isDefault && <span style={badgeStyle}>Default</span>}
                     {spec.locked && <span style={badgeStyle}>Locked</span>}
                     {dirty[spec.key] && <span style={{ ...badgeStyle, background: `${BRAND.primary}1a`, color: BRAND.primaryActive }}>Unsaved</span>}

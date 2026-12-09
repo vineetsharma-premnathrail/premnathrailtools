@@ -819,7 +819,7 @@ class FormHeading extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.only(top: 4),
-        child: Text(text, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Brand.heading)),
+        child: labelWithStar(text, const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Brand.heading)),
       );
 }
 
