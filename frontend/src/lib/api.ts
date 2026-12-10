@@ -4733,6 +4733,10 @@ export const maintenanceApi = {
   putAssetSpares: async (assetId: number, lines: import('@/types').MaintenanceAssetSpareInput[]): Promise<import('@/types').MaintenanceAssetSpare[]> => { const { data } = await apiClient.put(`/maintenance/assets/${assetId}/spares`, { lines }); return data },
   listSpares: async (params: Record<string, unknown> = {}): Promise<import('@/types').MaintenanceSpare[]> => { const { data } = await apiClient.get('/maintenance/spares', { params }); return data },
 
+  pdf: async (id: number) => { const { data } = await apiClient.get(`/hr/registers/${id}/pdf`, { responseType: 'blob' }); return data as Blob },
+  // Date-range attendance reports: built live, downloaded as Excel / PDF / Word (nothing stored).
+  reportTypes: async () => { const { data } = await apiClient.get('/hr/registers/reports/types'); return data as { key: string; label: string; with_ot: boolean }[] },
+  downloadReport: async (params: Record<string, unknown>) => { const { data } = await apiClient.get('/hr/registers/reports/download', { params, responseType: 'blob' }); return data as Blob },
   // ── Assets ──
   listAssets: async (params: Record<string, unknown> = {}): Promise<import('@/types').MaintenanceAsset[]> => { const { data } = await apiClient.get('/maintenance/assets', { params }); return data },
   getAsset: async (id: number): Promise<import('@/types').MaintenanceAsset> => { const { data } = await apiClient.get(`/maintenance/assets/${id}`); return data },

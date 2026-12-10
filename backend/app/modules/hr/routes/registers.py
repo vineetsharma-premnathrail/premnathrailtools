@@ -5,12 +5,15 @@ Form 14 leave register) as managed Word documents + Excel soft copy.
 - POST /hr/registers                       {register_type, branch_id, year, month?} → create / refresh
 - GET  /hr/registers/{id}/preview          the register as data (spec)
 - GET  /hr/registers/{id}/xlsx             Excel soft copy
+- GET  /hr/registers/{id}/pdf              PDF (the Word document of record once one exists)
+- GET  /hr/registers/reports/types         date-range attendance reports offered
+- GET  /hr/registers/reports/download      one such report as Excel / PDF / Word (built live, not stored)
 Word: the generic managed-document routes (/api/v1/documents/hr_statutory_register/{id}…).
 Access: HR › Statutory registers & reports (hr:reports:view / export / print).
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
@@ -180,6 +183,90 @@ async def register_xlsx(register_id: int, db: Session = Depends(get_db), user: U
     db.commit()
     return Response(content=data, media_type=XLSX,
                     headers={"Content-Disposition": f'attachment; filename="{spec["number"]}.xlsx"'})
+
+
+@router.get("/{register_id}/pdf")
+async def register_pdf(register_id: int, db: Session = Depends(get_db), user: User = Depends(require_export)):
+    """PDF of the register: the Word document of record (edits included) once one exists for this revision,
+    else a fresh render. Form 12 without the personal-details right is always rendered with those columns blank."""
+    from app.modules.quality.reports.render import render_pdf
+
+    r = _load(db, register_id, user)
+    personal = _may_see_personal(user)
+    spec = svc.build_spec(db, r.register_type, r.branch_id, r.year, r.month, show_personal=personal)
+    printed = f"Printed by {user.name or user.email} on {today_ist():%d-%m-%Y}"
+    try:
+        if managed_documents and (r.register_type != "form12" or personal):
+            data = await managed_documents.pdf_of_record(db, ENTITY, r.id, r.revision or 0, lambda: render_pdf(spec, printed))
+        else:
+            data = render_pdf(spec, printed)
+    except HTTPException:
+        raise
+    except Exception as e:  # noqa: BLE001 — real reason
+        raise internal_error("Couldn't build the PDF.", e)
+    record_audit(db, entity_type=ENTITY, entity_id=r.id, action="exported", module_key="hr",
+                 summary=f"{REGISTER_TYPES[r.register_type]} downloaded as PDF", user_id=user.id)
+    db.commit()
+    return Response(content=data, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{spec["number"]}.pdf"'})
+
+
+# ───────────────────────── date-range attendance reports (not stored) ─────────────────────────
+@router.get("/reports/types")
+async def report_types(_user: User = Depends(require_view)):
+    from app.modules.hr.services import attendance_reports as rep
+
+    return [{"key": k, "label": v, "with_ot": k in rep.WITH_OT} for k, v in rep.REPORT_TYPES.items()]
+
+
+_MIME = {"xlsx": XLSX, "pdf": "application/pdf",
+         "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
+
+
+@router.get("/reports/download")
+async def download_report(report: str = Query(...), date_from: date = Query(...), date_to: date | None = Query(None),
+                          branch_id: int | None = Query(None), department_id: int | None = Query(None),
+                          with_ot: bool = Query(False), include_exited: bool = Query(False), fmt: str = Query("xlsx"),
+                          db: Session = Depends(get_db), user: User = Depends(require_export)):
+    """One attendance report for date_from..date_to (default today) as Excel, PDF or Word. Plant blank = every plant
+    of the user's HR data access."""
+    from app.modules.hr.services import attendance_reports as rep
+    from app.modules.organization.models.department import Department
+    from app.modules.quality.reports.render import render_docx, render_pdf
+
+    date_to = date_to or today_ist()
+    if branch_id:
+        ensure_branch_allowed(db, user, branch_id)
+        branch_ids: set[int] | None = {branch_id}
+        b = db.get(Branch, branch_id)
+        scope = b.name if b else f"Plant #{branch_id}"
+    else:
+        branch_ids = allowed_branch_ids(db, user)
+        if branch_ids is not None and not branch_ids:
+            ensure_branch_allowed(db, user, -1)  # raises the "needs at least a Plant scope" reason
+        scope = "All plants" if branch_ids is None else "All my plants"
+    if department_id:
+        d = db.get(Department, department_id)
+        if d is None:
+            raise HTTPException(status_code=404, detail=f"Department #{department_id} doesn't exist — pick it again from the list.")
+        scope += f" · {d.name}"
+    spec = rep.build_report(db, report, branch_ids=branch_ids, scope_label=scope, department_id=department_id,
+                            date_from=date_from, date_to=date_to, with_ot=with_ot, include_exited=include_exited, fmt=fmt)
+    try:
+        if fmt == "xlsx":
+            data = svc.spec_to_xlsx(spec)
+        elif fmt == "pdf":
+            data = render_pdf(spec, f"Printed by {user.name or user.email} on {today_ist():%d-%m-%Y}")
+        else:
+            data = render_docx(spec)
+    except Exception as e:  # noqa: BLE001 — real reason
+        raise internal_error(f"Couldn't build the {'Excel' if fmt == 'xlsx' else fmt.upper() if fmt == 'pdf' else 'Word'} file.", e)
+    record_audit(db, entity_type="hr_report", entity_id=None, action="exported", module_key="hr",
+                 summary=f"{rep.REPORT_TYPES[report]} downloaded ({fmt}) — {scope}, {date_from:%d-%m-%Y} to {date_to:%d-%m-%Y}, "
+                         f"{spec['employee_count']} employee(s)", user_id=user.id)
+    db.commit()
+    return Response(content=data, media_type=_MIME[fmt],
+                    headers={"Content-Disposition": f'attachment; filename="{spec["number"]}.{fmt}"'})
 
 
 def _target(db: Session, entity_id: int, user: User, modify: bool):
