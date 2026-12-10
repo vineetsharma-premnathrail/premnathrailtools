@@ -343,6 +343,12 @@ ipcMain.on('pn:unread', (event, count, badge) => {
 
 function buildMenu() {
   const focused = () => BrowserWindow.getFocusedWindow()
+  // Zoom level 0 = 100%; each 0.5 step ≈ 10%. Clamped to about 33%–300%.
+  const setZoom = (next) => {
+    const wc = focused()?.webContents
+    if (!wc) return
+    wc.setZoomLevel(Math.max(-6, Math.min(6, next(wc.getZoomLevel()))))
+  }
   const template = [
     {
       label: 'File',
@@ -365,7 +371,16 @@ function buildMenu() {
         { role: 'reload' },
         { role: 'forceReload' },
         { type: 'separator' },
-        { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' },
+        // Explicit zoom items: the built-in zoomIn role listens only for
+        // Ctrl+Plus (Shift+=), so plain Ctrl+= and the numpad + did nothing.
+        { label: 'Actual Size', accelerator: 'CommandOrControl+0', click: () => setZoom(() => 0) },
+        { label: 'Zoom In', accelerator: 'CommandOrControl+=', click: () => setZoom((z) => z + 0.5) },
+        { label: 'Zoom Out', accelerator: 'CommandOrControl+-', click: () => setZoom((z) => z - 0.5) },
+        // Same actions on the other keys people press; hidden, shortcut only.
+        { label: 'Zoom In', accelerator: 'CommandOrControl+Plus', visible: false, acceleratorWorksWhenHidden: true, click: () => setZoom((z) => z + 0.5) },
+        { label: 'Zoom In', accelerator: 'CommandOrControl+numadd', visible: false, acceleratorWorksWhenHidden: true, click: () => setZoom((z) => z + 0.5) },
+        { label: 'Zoom Out', accelerator: 'CommandOrControl+numsub', visible: false, acceleratorWorksWhenHidden: true, click: () => setZoom((z) => z - 0.5) },
+        { label: 'Actual Size', accelerator: 'CommandOrControl+num0', visible: false, acceleratorWorksWhenHidden: true, click: () => setZoom(() => 0) },
         { type: 'separator' },
         { role: 'togglefullscreen' },
         { role: 'toggleDevTools' },
