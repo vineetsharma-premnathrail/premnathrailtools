@@ -4,7 +4,8 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
-from app.core.permissions import require_app_access, require_tab_action
+from app.core.audit import record_audit
+from app.core.permissions import require_app_access, require_feature_action, require_tab_action
 from app.modules.main.models.user import User
 from app.modules.crm.models.document import CrmDocument
 from app.modules.crm.models.document_category import CrmDocumentCategory
@@ -118,5 +119,50 @@ async def delete_document_category(
         raise HTTPException(status_code=404, detail="Document category not found — it may already have been deleted. Reload the list.")
     cat.is_deleted = True
     cat.deleted_at = datetime.now(timezone.utc)
+    cat.is_default = False
     db.commit()
     return {"success": True}
+
+
+def _live_category(db: Session, category_id: int) -> CrmDocumentCategory:
+    cat = _live(db).filter(CrmDocumentCategory.id == category_id).first()
+    if not cat:
+        raise HTTPException(status_code=404, detail="Document category not found — it may have been deleted. Reload the list.")
+    return cat
+
+
+@router.post("/{category_id}/default", response_model=CrmDocumentCategoryResponse)
+async def set_default_document_category(
+    category_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_feature_action("crm", "settings", "defaults", "edit")),
+):
+    """Make this the category an upload starts on (the previous default is cleared)."""
+    cat = _live_category(db, category_id)
+    previous = _live(db).filter(CrmDocumentCategory.is_default == True, CrmDocumentCategory.id != cat.id).all()  # noqa: E712
+    for other in previous:
+        other.is_default = False
+    cat.is_default = True
+    record_audit(db, entity_type="crm_document_category", entity_id=cat.id, action="set_default", module_key="crm",
+                 summary=f"Document category '{cat.label}' set as the default" + (f" (was '{previous[0].label}')" if previous else "") + ".",
+                 user_id=user.id)
+    db.commit()
+    db.refresh(cat)
+    return _response(cat, _counts(db))
+
+
+@router.delete("/{category_id}/default", response_model=CrmDocumentCategoryResponse)
+async def clear_default_document_category(
+    category_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_feature_action("crm", "settings", "defaults", "edit")),
+):
+    """No default category any more: uploads start on 'Other'."""
+    cat = _live_category(db, category_id)
+    if cat.is_default:
+        cat.is_default = False
+        record_audit(db, entity_type="crm_document_category", entity_id=cat.id, action="clear_default", module_key="crm",
+                     summary=f"Document category '{cat.label}' is no longer the default.", user_id=user.id)
+        db.commit()
+        db.refresh(cat)
+    return _response(cat, _counts(db))

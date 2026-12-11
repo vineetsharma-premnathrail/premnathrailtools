@@ -9,6 +9,9 @@ import { TEXT, BORDER } from '@/lib/theme'
 import { formatDateTime } from '@/lib/format'
 import { extractErrorMessages } from '@/lib/validation'
 import { ErrorBanner, actionBtn, inputStyle, linkBtn, usePmFeature } from './pmUi'
+import ConfirmDialog from '@/components/erp/ConfirmDialog'
+import PromptDialog from '@/components/erp/PromptDialog'
+import { projectsRecordActionsApi, type PmRemarkX } from '@/lib/projectsRecordActionsApi'
 
 const heading: React.CSSProperties = { fontSize: 11.5, fontWeight: 700, letterSpacing: '.04em', textTransform: 'uppercase', color: TEXT.muted, margin: '0 0 6px' }
 
@@ -34,6 +37,12 @@ export default function TaskActivity({ taskId, subtaskId, onCounts, compact = fa
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | string[]>('')
   const fileRef = useRef<HTMLInputElement>(null)
+  // Correct / remove a remark: the author the same day before a reply (server can_edit / can_delete);
+  // an admin any time with a reason for admin override.
+  const [editing, setEditing] = useState<{ id: number; text: string; admin: boolean } | null>(null)
+  const [overrideAsk, setOverrideAsk] = useState<{ id: number; text: string } | null>(null)
+  const [removing, setRemoving] = useState<{ r: PmRemarkX; admin: boolean } | null>(null)
+  const isAdmin = user?.role === 'admin'
 
   const apply = useCallback((d: PmTaskActivity) => { setData(d); onCounts?.(d.remarks.length, d.files.length) }, [onCounts])
   useEffect(() => {
@@ -53,6 +62,14 @@ export default function TaskActivity({ taskId, subtaskId, onCounts, compact = fa
     if (await call(() => (subtaskId ? pmOngoingApi.addSubRemark(subtaskId, body) : pmOngoingApi.addRemark(taskId, body)), 'Could not save the remark.')) setText('')
   }
 
+  const saveEdit = async () => {
+    if (!editing) return
+    const t = editing.text.trim()
+    if (!t) { setError('The remark can’t be empty — remove it instead.'); return }
+    if (editing.admin) { setOverrideAsk({ id: editing.id, text: t }); return }
+    if (await call(() => projectsRecordActionsApi.editRemark(editing.id, t), 'Could not change the remark.')) setEditing(null)
+  }
+
   const upload = async (list: FileList | null) => {
     const files = Array.from(list || [])
     if (fileRef.current) fileRef.current.value = ''
@@ -68,12 +85,28 @@ export default function TaskActivity({ taskId, subtaskId, onCounts, compact = fa
         <p style={heading}>Remarks ({data.remarks.length})</p>
         {data.remarks.length === 0 && <p style={{ fontSize: 12.5, color: TEXT.muted, margin: '0 0 8px' }}>No remarks yet.</p>}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 8, maxHeight: 260, overflowY: 'auto' }}>
-          {data.remarks.map((r) => (
-            <div key={r.id} style={{ padding: '7px 10px', borderRadius: 10, background: r.user_id === user?.id ? 'rgba(99,102,241,0.07)' : '#fff', border: `1px solid ${BORDER.light}` }}>
-              <div style={{ fontSize: 11.5, color: TEXT.muted }}><b style={{ color: TEXT.heading }}>{r.user_id === user?.id ? 'You' : r.user_name}</b> · {r.created_at ? formatDateTime(r.created_at) : ''}</div>
-              <div style={{ fontSize: 13, color: TEXT.body, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{r.comment}</div>
-            </div>
-          ))}
+          {(data.remarks as PmRemarkX[]).map((r) => {
+            const adminOnly = isAdmin && data.can_write
+            const mayEdit = (r.can_edit && pmf('task_comments', 'edit')) || adminOnly
+            const mayDelete = (r.can_delete && pmf('task_comments', 'delete')) || adminOnly
+            return (
+              <div key={r.id} style={{ padding: '7px 10px', borderRadius: 10, background: r.user_id === user?.id ? 'rgba(99,102,241,0.07)' : '#fff', border: `1px solid ${BORDER.light}` }}>
+                <div style={{ fontSize: 11.5, color: TEXT.muted, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <span><b style={{ color: TEXT.heading }}>{r.user_id === user?.id ? 'You' : r.user_name}</b> · {r.created_at ? formatDateTime(r.created_at) : ''}{r.edited_at ? ' · edited' : ''}</span>
+                  {editing?.id !== r.id && mayEdit && <button type="button" disabled={busy} onClick={() => setEditing({ id: r.id, text: r.comment || '', admin: !r.can_edit })} style={linkBtn('#2563eb', busy)}>{r.can_edit ? 'Edit' : 'Edit (admin)'}</button>}
+                  {editing?.id !== r.id && mayDelete && <button type="button" disabled={busy} onClick={() => setRemoving({ r, admin: !r.can_delete })} style={linkBtn('#dc2626', busy)}>{r.can_delete ? 'Delete' : 'Delete (admin)'}</button>}
+                </div>
+                {editing?.id === r.id ? (
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end', marginTop: 4 }}>
+                    <textarea value={editing.text} onChange={(e) => setEditing({ ...editing, text: e.target.value })} rows={2} aria-label="Change the remark"
+                      style={{ ...inputStyle, resize: 'vertical', minHeight: 44, fontFamily: 'inherit' }} />
+                    <button type="button" disabled={busy} onClick={() => setEditing(null)} style={actionBtn('secondary', busy)}>Cancel</button>
+                    <button type="button" disabled={busy} onClick={saveEdit} style={actionBtn('primary', busy)}>Save</button>
+                  </div>
+                ) : <div style={{ fontSize: 13, color: TEXT.body, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{r.comment}</div>}
+              </div>
+            )
+          })}
         </div>
         {data.can_write && pmf('task_comments', 'create') && (
           <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end' }}>
@@ -109,6 +142,36 @@ export default function TaskActivity({ taskId, subtaskId, onCounts, compact = fa
         )}
       </div>}
       {error && <div style={{ gridColumn: '1 / -1' }}><ErrorBanner error={error} /></div>}
+      <ConfirmDialog
+        open={!!removing && !removing.admin}
+        title="Delete this remark?"
+        message={`Delete your remark "${(removing?.r.comment || '').slice(0, 80)}"? Its text stays in the project History.`}
+        confirmLabel="Delete"
+        danger
+        onConfirm={() => { const x = removing; setRemoving(null); if (x) call(() => projectsRecordActionsApi.deleteRemark(x.r.id), 'Could not delete the remark.') }}
+        onCancel={() => setRemoving(null)}
+      />
+      <PromptDialog
+        open={!!removing && removing.admin}
+        title="Delete this remark (admin)?"
+        message={`Remarks are kept once someone has replied or the day is over. As an admin you can still delete "${(removing?.r.comment || '').slice(0, 80)}". Write the reason for admin override (at least 10 characters); it is recorded in the audit log.`}
+        placeholder="Reason for admin override"
+        confirmLabel="Delete remark"
+        danger
+        requireValue
+        onConfirm={(v) => { const x = removing; setRemoving(null); if (x) call(() => projectsRecordActionsApi.deleteRemark(x.r.id, v), 'Could not delete the remark.') }}
+        onCancel={() => setRemoving(null)}
+      />
+      <PromptDialog
+        open={!!overrideAsk}
+        title="Change this remark (admin)?"
+        message="Remarks are kept as written once someone has replied or the day is over. Write the reason for admin override (at least 10 characters); it is recorded in the audit log."
+        placeholder="Reason for admin override"
+        confirmLabel="Save remark"
+        requireValue
+        onConfirm={async (v) => { const x = overrideAsk; setOverrideAsk(null); if (x && await call(() => projectsRecordActionsApi.editRemark(x.id, x.text, v), 'Could not change the remark.')) setEditing(null) }}
+        onCancel={() => setOverrideAsk(null)}
+      />
     </div>
   )
 }

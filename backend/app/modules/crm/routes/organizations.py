@@ -1,12 +1,13 @@
 from app.core.like import like_escape
 from datetime import datetime, timezone
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException
 from app.core.notify_rules import fire_rule
 from sqlalchemy import cast, func, String as SAString
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app.db.session import get_db
+from app.modules.crm.schemas.inquiry import DeleteOverride
 from app.core import visibility
 from app.core.permissions import (
     ensure_can_delete, require_any_app_access, require_app_access, require_feature_action, require_tab_access, require_tab_action,
@@ -439,6 +440,7 @@ async def update_organization(
 @router.delete("/{org_id}", status_code=204)
 async def delete_organization(
     org_id: int,
+    payload: DeleteOverride | None = Body(None),
     db: Session = Depends(get_db),
     user: User = Depends(require_tab_access("crm", "organizations")),
 ):
@@ -464,6 +466,7 @@ async def delete_organization(
     ]
     if open_records:
         shown = ", ".join(str(x) for x in open_records[:5]) + (" and more" if len(open_records) > 5 else "")
+        # Never overridden, not even by an admin: those inquiries / tenders would be left under a deleted customer.
         raise HTTPException(status_code=409, detail=(
             f"{org.name} can't be deleted: it still has inquiries / tenders ({shown}). Delete them one by one first "
             f"(Inquiries & Tenders) — one that is linked to Sales or R&D can't be deleted, and then the organization stays."))
@@ -471,8 +474,15 @@ async def delete_organization(
                                          ).order_by(SalesOrder.id).limit(4).all()
     if orders:
         names = ", ".join(o.display_number for o in orders[:3]) + (" and more" if len(orders) > 3 else "")
-        raise HTTPException(status_code=409, detail=(
-            f"{org.name} can't be deleted: it is the customer on sales order(s) {names}, so it stays as their customer record."))
+        lock = f"{org.name} can't be deleted: it is the customer on sales order(s) {names}, so it stays as their customer record."
+        reason = payload.override_reason if payload else None
+        if not reason:
+            raise HTTPException(status_code=409, detail=lock)
+        # Sales is retired (2026-10-30): its orders are read-only history and the soft-deleted organization row
+        # stays, so their customer reference still resolves — an admin may override, with a reason (2026-12-10).
+        from app.core.admin_override import admin_override
+        admin_override(db, user, reason=reason, lock=lock, entity_type="organization", entity_id=org.id, module_key="crm",
+                       action="delete", summary=f"Customer organization {org.name} deleted although it is the customer on sales order(s) {names}")
 
     now = datetime.now(timezone.utc)
     org.is_deleted = True

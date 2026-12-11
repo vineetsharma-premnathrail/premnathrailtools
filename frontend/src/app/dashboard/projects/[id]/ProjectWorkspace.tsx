@@ -16,6 +16,8 @@ import MainOverview from '@/components/projects/main/MainOverview'
 import MainTimeline from '@/components/projects/main/MainTimeline'
 import AttachProjectDialog from '@/components/projects/main/AttachProjectDialog'
 import { useCan } from '@/lib/permissions'
+import { useAuth } from '@/hooks/useAuth'
+import { projectsRecordActionsApi } from '@/lib/projectsRecordActionsApi'
 import { useVisibility } from '@/lib/visibility'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
 import PromptDialog from '@/components/erp/PromptDialog'
@@ -46,14 +48,26 @@ const TAB_KEYS: Record<typeof TABS[number], string> = {
 const HISTORY_FEATURES: Partial<Record<typeof TABS[number], string>> = { 'Store Issues': 'store_issues', Purchases: 'purchases', Tasks: 'task_history' }
 
 // Lifecycle buttons per status — management / the project manager only.
-// Projects close from the closure panel on Overview. Resume / Release stay
-// only for older projects left On hold or in Planning with WBS elements.
-type ActionDef = { action: PmProjectAction; label: string; kind: 'primary' | 'secondary' | 'danger'; prompt?: string; confirm: string; disabledReason?: string }
+// Projects close from the closure panel on Overview. Hold / Cancel / Reopen (owner, 2026-12-10)
+// ask for a reason; the server checks Overview › "Hold, cancel & reopen the project" too.
+type ActionDef = { action: PmProjectAction | 'reopen'; label: string; kind: 'primary' | 'secondary' | 'danger'; prompt?: string; confirm: string; disabledReason?: string }
+const CANCEL_DEF: ActionDef = { action: 'cancel', label: 'Cancel project', kind: 'danger', prompt: 'Why is this project cancelled? Its open milestones and tasks are cancelled with it and everyone on them is told. It can be reopened later.', confirm: '' }
+const REOPEN_DEF: ActionDef = { action: 'reopen', label: 'Reopen project', kind: 'primary', prompt: 'Why is this project reopened? The reason is saved in its history and the project manager is told. Work that was cancelled together with the project opens again.', confirm: '' }
 const ACTIONS: Record<string, ActionDef[]> = {
+  planning: [CANCEL_DEF],
+  active: [
+    { action: 'hold', label: 'Hold', kind: 'secondary', prompt: 'Why is the project put on hold? Every department sees this reason and open tasks are frozen until it is resumed.', confirm: '' },
+    CANCEL_DEF,
+  ],
   on_hold: [
     { action: 'resume', label: 'Resume', kind: 'primary', confirm: 'Resume the project? Departments can work on their tasks again.' },
+    CANCEL_DEF,
   ],
+  closed: [REOPEN_DEF],
+  cancelled: [REOPEN_DEF],
 }
+/** Overview › project_status feature action each lifecycle button needs (core/features/projects.py). */
+const STATUS_FEATURE: Partial<Record<ActionDef['action'], 'edit' | 'cancel' | 'approve'>> = { hold: 'edit', resume: 'edit', cancel: 'cancel', reopen: 'approve' }
 // Lifecycle buttons of a main project. Hold / Close / Cancel need text: the server checks the sub projects (Close and Cancel
 // are refused while one is still open, and the answer names them). Hold puts every active sub project on hold with it.
 const MAIN_ACTIONS: Record<string, ActionDef[]> = {
@@ -73,6 +87,8 @@ const MAIN_ACTIONS: Record<string, ActionDef[]> = {
   technically_complete: [
     { action: 'close', label: 'Close', kind: 'primary', prompt: 'Write a short closure note (final billing, anything still owed to the customer). By closing you confirm the documents of the main project are filed.', confirm: '' },
   ],
+  closed: [REOPEN_DEF],
+  cancelled: [REOPEN_DEF],
 }
 
 export default function ProjectWorkspace({ project: loaded, onProjectUpdate, onDeleted }: {
@@ -87,6 +103,7 @@ export default function ProjectWorkspace({ project: loaded, onProjectUpdate, onD
   const asked = params.get('tab')
   const initial = (asked as typeof TABS[number]) || 'Overview'
   const { can, canDelete, canFeature } = useCan()
+  const { user } = useAuth()
   // Role editor "Preview & choose" (lib/visibility.ts): a sample project, Overview tab only, no Back / actions.
   const vis = useVisibility('projects:all_projects')
   // Milestones is a feature of Overview (core/features/projects.py: projects:overview.milestones).
@@ -98,6 +115,7 @@ export default function ProjectWorkspace({ project: loaded, onProjectUpdate, onD
   const tab = visibleTabs.includes(chosen) ? chosen : visibleTabs[0]
   const [pending, setPending] = useState<ActionDef | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [adminDelete, setAdminDelete] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | string[]>('')
   const [attaching, setAttaching] = useState(false)
@@ -110,8 +128,13 @@ export default function ProjectWorkspace({ project: loaded, onProjectUpdate, onD
     setBusy(true)
     setError('')
     try {
+      if (def.action === 'reopen') {
+        await projectsRecordActionsApi.reopenProject(project.id, text || '')
+        onProjectUpdate()
+        return
+      }
       await projectsApi.transition(project.id, {
-        action: def.action,
+        action: def.action as PmProjectAction,
         reason: def.action === 'close' && isMain ? undefined : text || undefined,
         // Closing a main: the note is the closure note; the dialog text says the documents are filed.
         ...(def.action === 'close' && isMain ? { closure_note: text || undefined, documents_archived: true } : {}),
@@ -124,10 +147,11 @@ export default function ProjectWorkspace({ project: loaded, onProjectUpdate, onD
     }
   }
 
-  const remove = async () => {
+  const remove = async (overrideReason?: string) => {
     setConfirmDelete(false)
+    setAdminDelete(false)
     try {
-      await projectsApi.remove(project.id)
+      await projectsRecordActionsApi.deleteProject(project.id, overrideReason)
       onDeleted()
     } catch (err) {
       setError(extractErrorMessages(err, 'Could not delete the project.'))
@@ -146,9 +170,12 @@ export default function ProjectWorkspace({ project: loaded, onProjectUpdate, onD
   const guarded = baseActions.map((a) => (heldByMain && a.action === 'resume'
     ? { ...a, disabledReason: `On hold because main project ${project.parent_project_code || ''} is on hold. Resume the main project first.` } : a))
   const mayManage = project.can_manage && can('projects', 'overview', 'edit')
-  const actions = mayManage ? guarded : []
+  const actions = mayManage ? guarded.filter((a) => !STATUS_FEATURE[a.action] || canFeature('projects', 'overview', 'project_status', STATUS_FEATURE[a.action]!)) : []
   const mayDelete = project.can_manage && canDelete('projects', 'all_projects', project.created_by_id ?? null)
   const showDelete = mayDelete && (isMain ? (project.sub_count ?? 0) === 0 && project.status === 'planning' : project.status === 'planning' && project.milestones_total === 0)
+  // Admin override (2026-12-10): an admin may still delete a project past the Planning rule, with a reason —
+  // the server refuses while another module (purchase, store, R&D, design, a machine ...) points at it.
+  const showAdminDelete = !showDelete && user?.role === 'admin' && (!isMain || (project.sub_count ?? 0) === 0)
   // Sub projects are added or attached only while the main is Open or Active (the server refuses on hold / closed).
   const mainOpen = isMain && (project.status === 'planning' || project.status === 'active')
   const showAddSub = mainOpen && mayManage && can('projects', 'all_projects', 'create')
@@ -203,7 +230,7 @@ export default function ProjectWorkspace({ project: loaded, onProjectUpdate, onD
           </div>
           {!vis.preview && <button data-tour="pm-proj-back" type="button" onClick={() => router.push('/dashboard/projects/all')} style={secondaryBtnStyle}>← Back</button>}
         </div>
-        {(actions.length > 0 || showDelete || showAddSub || showAttach || showDetach) && !vis.preview && (
+        {(actions.length > 0 || showDelete || showAdminDelete || showAddSub || showAttach || showDetach) && !vis.preview && (
           <div style={{ display: 'flex', gap: 8, marginTop: 14, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
             {showAddSub && (
               <button data-tour="pm-main-add-sub" type="button" disabled={busy} onClick={() => router.push(recordHref('/dashboard/projects/new', project, 'id', undefined, 'parent'))} style={actionBtn('primary', busy)}>+ Add sub project</button>
@@ -219,6 +246,9 @@ export default function ProjectWorkspace({ project: loaded, onProjectUpdate, onD
             ))}
             {showDelete && (
               <button data-tour="pm-proj-delete" type="button" onClick={() => setConfirmDelete(true)} style={actionBtn('danger')}>Delete</button>
+            )}
+            {showAdminDelete && (
+              <button type="button" onClick={() => setAdminDelete(true)} style={actionBtn('danger')}>Delete (admin)</button>
             )}
           </div>
         )}
@@ -292,8 +322,19 @@ export default function ProjectWorkspace({ project: loaded, onProjectUpdate, onD
         title={isMain ? 'Delete this main project?' : 'Delete this project?'}
         message={isMain ? `Delete ${project.project_code}? It has no sub projects, so nothing else is lost.` : `Delete ${project.project_code}? It has no milestones yet, so nothing else is lost.`}
         confirmLabel="Delete"
-        onConfirm={remove}
+        onConfirm={() => remove()}
         onCancel={() => setConfirmDelete(false)}
+      />
+      <PromptDialog
+        open={adminDelete}
+        title={`Delete ${project.project_code} (admin)?`}
+        message={`Normally only an empty project in Planning is deleted; otherwise it is cancelled so its history is kept. As an admin you can still delete ${project.project_code} with its milestones, tasks, remarks and files — this can't be undone. It is refused while purchase, store, R&D, design or a machine record still points at it. Write the reason for admin override (at least 10 characters); it is recorded in the audit log.`}
+        placeholder="Reason for admin override"
+        confirmLabel="Delete project"
+        danger
+        requireValue
+        onConfirm={(v) => remove(v)}
+        onCancel={() => setAdminDelete(false)}
       />
       <PromptDialog
         open={detaching}

@@ -60,8 +60,16 @@ export default function OrganizationPlantsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [plants, search])
 
-  const toggleActive = async (p: Branch, e: React.MouseEvent) => {
+  // Activate / deactivate asks first: a branch's status decides whether it can be picked on new documents.
+  const [toggleTarget, setToggleTarget] = useState<Branch | null>(null)
+  const askToggle = (p: Branch, e: React.MouseEvent) => {
     e.stopPropagation()
+    setToggleTarget(p)
+  }
+  const toggleActive = async () => {
+    const p = toggleTarget
+    setToggleTarget(null)
+    if (!p) return
     try {
       const updated = await organizationApi.updateBranch(p.id, { status: p.status === 'active' ? 'inactive' : 'active' })
       setPlants((prev) => prev.map((x) => (x.id === p.id ? updated : x)))
@@ -94,6 +102,13 @@ export default function OrganizationPlantsPage() {
   return (
     <div>
       <OrganizationNav />
+      <ConfirmDialog open={!!toggleTarget} danger={toggleTarget?.status === 'active'}
+        title={toggleTarget?.status === 'active' ? `Deactivate ${toggleTarget?.name}?` : `Activate ${toggleTarget?.name}?`}
+        confirmLabel={toggleTarget?.status === 'active' ? 'Deactivate' : 'Activate'}
+        message={toggleTarget?.status === 'active'
+          ? `${toggleTarget?.name} can no longer be picked on new documents. Existing records keep it, and you can activate it again at any time.`
+          : `${toggleTarget?.name} can be picked on new documents again.`}
+        onConfirm={toggleActive} onCancel={() => setToggleTarget(null)} />
 
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 8 }}>
         <div>
@@ -182,7 +197,7 @@ export default function OrganizationPlantsPage() {
                   <td style={{ padding: '12px 16px', fontSize: 12, whiteSpace: 'nowrap' }} onClick={(e) => e.stopPropagation()}>
                     <div style={{ display: 'flex', gap: 10 }}>
                       {canEdit && <span
-                        onClick={(e) => toggleActive(p, e)}
+                        onClick={(e) => askToggle(p, e)}
                         data-tour={idx === 0 ? 'org-plants-toggle-status' : undefined}
                         style={{ color: p.status === 'active' ? '#92400e' : '#166534', cursor: 'pointer', fontWeight: 600 }}
                       >

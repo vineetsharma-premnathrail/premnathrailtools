@@ -10,6 +10,7 @@ import ConfirmDialog from '@/components/erp/ConfirmDialog'
 import MessageDialog from '@/components/erp/MessageDialog'
 import { extractErrorMessages } from '@/lib/validation'
 import { useCan } from '@/lib/permissions'
+import { hrRecordActionsApi } from '@/lib/hrRecordActionsApi'
 import {
   sectionStyle, tableWrapStyle, thStyle, tdStyle, linkActionStyle, dangerActionStyle, mutedActionStyle,
   ErrorBanner, ActiveBadge, Modal, MasterToolbar,
@@ -35,8 +36,14 @@ function computeHours(start: string, end: string): number | null {
   return Math.round((mins / 60) * 100) / 100
 }
 
+// is_default comes from the server (2026-12-10); the shared HrShift type does not carry it yet.
+const isDefaultShift = (r: HrShift) => !!(r as HrShift & { is_default?: boolean }).is_default
+
 export default function ShiftsMaster() {
-  const { can, canDelete } = useCan()
+  const { can, canDelete, canFeature } = useCan()
+  // HR › Masters › Default shift feature (inherits Masters › Edit).
+  const canSetDefault = canFeature('hr', 'masters', 'shift_default', 'edit')
+  const [defaultTarget, setDefaultTarget] = useState<HrShift | null>(null)
   const [rows, setRows] = useState<HrShift[]>([])
   const [lookups, setLookups] = useState<HrLookups | null>(null)
   const [loading, setLoading] = useState(true)
@@ -129,6 +136,18 @@ export default function ShiftsMaster() {
     }
   }
 
+  const doSetDefault = async () => {
+    if (!defaultTarget) return
+    const t = defaultTarget
+    setDefaultTarget(null)
+    try {
+      await hrRecordActionsApi.setDefaultShift(t.id, !isDefaultShift(t))
+      load()
+    } catch (err) {
+      setActionErrors(extractErrorMessages(err, "Couldn't change the default shift."))
+    }
+  }
+
   const doDelete = async () => {
     if (!deleteTarget) return
     const t = deleteTarget
@@ -162,6 +181,17 @@ export default function ShiftsMaster() {
         danger={!!toggleTarget?.is_active}
         onConfirm={doToggle}
         onCancel={() => setToggleTarget(null)}
+      />
+      <ConfirmDialog
+        open={!!defaultTarget}
+        title={defaultTarget && isDefaultShift(defaultTarget) ? `Clear ${defaultTarget.code} as the default shift?` : `Set ${defaultTarget?.code ?? ''} as the default shift?`}
+        message={defaultTarget && isDefaultShift(defaultTarget)
+          ? 'No shift will be marked as the default. Employees keep the shift on their own record.'
+          : `"${defaultTarget?.name ?? ''}" becomes the company default — the shift meant for an employee whose record has no shift. Any other default shift is cleared.`}
+        confirmLabel={defaultTarget && isDefaultShift(defaultTarget) ? 'Clear default' : 'Set as default'}
+        danger={false}
+        onConfirm={doSetDefault}
+        onCancel={() => setDefaultTarget(null)}
       />
       <ConfirmDialog
         open={!!deleteTarget}
@@ -252,6 +282,7 @@ export default function ShiftsMaster() {
                 <td style={{ ...tdStyle, whiteSpace: 'nowrap' }}>
                   {hhmm(r.start_time)} – {hhmm(r.end_time)}
                   {r.is_night && <span style={{ ...pillStyle('#7C3AED'), marginLeft: 8 }}>Night</span>}
+                  {isDefaultShift(r) && <span style={{ ...pillStyle('#2563EB'), marginLeft: 8 }}>Default</span>}
                 </td>
                 <td style={{ ...tdStyle, color: TEXT.secondary, textAlign: 'right' }}>{r.grace_minutes} min</td>
                 <td style={{ ...tdStyle, color: TEXT.secondary, textAlign: 'right' }}>{r.working_hours != null ? Number(r.working_hours) : '—'}</td>
@@ -261,6 +292,7 @@ export default function ShiftsMaster() {
                 <td style={{ ...tdStyle, textAlign: 'right', whiteSpace: 'nowrap' }}>
                   <span data-tour="hr-mst-shift-row-actions" style={{ display: 'inline-flex', gap: 14 }}>
                     {can('hr', 'masters', 'edit') && <button type="button" style={linkActionStyle} onClick={() => openEdit(r)}>Edit</button>}
+                    {canSetDefault && (r.is_active || isDefaultShift(r)) && <button type="button" style={mutedActionStyle} onClick={() => setDefaultTarget(r)}>{isDefaultShift(r) ? 'Clear default' : 'Set as default'}</button>}
                     {can('hr', 'masters', 'edit') && <button type="button" style={mutedActionStyle} onClick={() => setToggleTarget(r)}>{r.is_active ? 'Deactivate' : 'Activate'}</button>}
                     {canDelete('hr', 'masters', null) && <button type="button" style={dangerActionStyle} onClick={() => setDeleteTarget(r)}>Delete</button>}
                   </span>

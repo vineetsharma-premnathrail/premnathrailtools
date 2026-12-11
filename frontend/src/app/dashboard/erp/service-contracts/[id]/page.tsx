@@ -21,6 +21,8 @@ import ApprovalPanel from '@/components/shared/ApprovalPanel'
 import ServiceContractForm, { CONTRACT_TYPE_LABELS, FREQUENCY_LABELS, contractToForm, formToPayload, ContractFormValue } from '@/components/erp/ServiceContractForm'
 import { Section, dangerBtnStyle, primaryBtnStyle, secondaryBtnStyle, RowCount, pillStyle, DetailCard, DetailSummary, DetailGroup, DetailRow } from '@/components/shared/ui'
 import { formatINR } from '@/components/sales/labels'
+import { erpRecordActionsApi } from '@/lib/erpRecordActionsApi'
+import { useAuthStore } from '@/store/authStore'
 
 const STATUS_LABELS: Record<string, string> = { draft: 'Draft', pending_approval: 'Pending approval', active: 'Active', expired: 'Expired', renewed: 'Renewed', cancelled: 'Cancelled' }
 const STATUS_HEX: Record<string, string> = { draft: '#78716c', pending_approval: '#F59E0B', active: '#16A34A', expired: '#DC2626', renewed: '#2563eb', cancelled: '#a8a29e' }
@@ -52,6 +54,11 @@ export default function ServiceContractDetailPage() {
   const [askCancel, setAskCancel] = useState(false)
   const [askDelete, setAskDelete] = useState(false)
   const [askSubmit, setAskSubmit] = useState(false)
+  // Raise a period's invoice only after a confirm (it drafts a sales invoice in Finance).
+  const [askInvoice, setAskInvoice] = useState<{ id: number; sequence: number; amount: number; period: string } | null>(null)
+  // Admin override (owner, 2026-12-10): an admin may correct an ACTIVE contract with no invoiced period, with a reason.
+  const isAdmin = useAuthStore((st) => st.user?.role === 'admin')
+  const [adminPending, setAdminPending] = useState<ContractFormValue | null>(null)
 
   const load = useCallback(() => {
     if (!id) return
@@ -72,6 +79,7 @@ export default function ServiceContractDetailPage() {
   // Errors stay inside the edit popup so the user's changes aren't lost.
   const saveEdit = async (f: ContractFormValue) => {
     if (!c) return
+    if (c.status !== 'draft') { setAdminPending(f); return }  // admin correction: ask for the reason first
     setBusy(true)
     try {
       setC(await serviceContractsApi.update(c.id, formToPayload(f)))
@@ -95,6 +103,9 @@ export default function ServiceContractDetailPage() {
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           {c?.status === 'draft' && can('erp', 'service_contracts', 'edit') && !editing && <button style={secondaryBtnStyle} onClick={() => { setEditError([]); setEditing(true) }}>Edit</button>}
+          {c?.status === 'active' && isAdmin && can('erp', 'service_contracts', 'edit') && !editing && !c.billing_lines.some((b) => b.status === 'invoiced') && (
+            <button style={secondaryBtnStyle} onClick={() => { setEditError([]); setEditing(true) }}>Edit (admin)</button>
+          )}
           {c?.status === 'draft' && can('erp', 'service_contracts', 'submit') && <button style={primaryBtnStyle} disabled={busy} onClick={() => setAskSubmit(true)}>Send for approval</button>}
           {c && ['active', 'expired'].includes(c.status) && !c.renewed_by_id && canRenew && (
             <button style={primaryBtnStyle} disabled={busy} onClick={() => run(async () => { const n = await serviceContractsApi.renew(c.id); router.push(recordPath('/dashboard/erp/service-contracts', n)); return null }, 'Could not renew the contract.')}>Renew</button>
@@ -107,7 +118,7 @@ export default function ServiceContractDetailPage() {
       {error.length > 0 && <div style={{ padding: '10px 14px', marginBottom: 16, borderRadius: 10, background: 'rgba(220,38,38,0.08)', border: '1px solid rgba(220,38,38,0.2)', color: '#b91c1c', fontSize: 13 }}>{error.join(' ')}</div>}
 
       {c && editing && (
-        <ServiceContractForm variant="sheet" title={`Edit ${c.contract_number}`} subtitle={`${c.customer_name} — only a draft can be changed.`}
+        <ServiceContractForm variant="sheet" title={`Edit ${c.contract_number}`} subtitle={c.status === 'draft' ? `${c.customer_name} — only a draft can be changed.` : `${c.customer_name} — admin correction of an active contract (no period invoiced yet). The covered machines can't change here.`}
           error={editError} initial={contractToForm(c)} saving={busy} onSave={saveEdit} onCancel={() => setEditing(false)} lockCustomer />
       )}
 
@@ -177,7 +188,8 @@ export default function ServiceContractDetailPage() {
                       <td style={td}>{b.invoice_number ? `${b.invoice_number} (${(b.invoice_status || '').replace(/_/g, ' ')})` : '—'}</td>
                       <td style={td}>
                         {b.status === 'planned' && ['active', 'expired', 'renewed'].includes(c.status) && canRaiseInvoice && (
-                          <span onClick={() => !busy && run(() => serviceContractsApi.invoice(c.id, b.id), 'Could not raise the invoice.')} style={{ fontSize: 12, fontWeight: 600, color: '#2563eb', cursor: 'pointer' }}>Raise invoice</span>
+                          <button type="button" disabled={busy} onClick={() => setAskInvoice({ id: b.id, sequence: b.sequence, amount: b.amount, period: `${formatDate(b.period_start)} → ${formatDate(b.period_end)}` })}
+                            style={{ fontSize: 12, fontWeight: 600, color: '#2563eb', cursor: 'pointer', background: 'none', border: 'none', padding: '4px 2px', fontFamily: 'inherit' }}>Raise invoice</button>
                         )}
                       </td>
                     </tr>
@@ -217,6 +229,23 @@ export default function ServiceContractDetailPage() {
         placeholder="Reason" confirmLabel="Cancel contract" danger requireValue
         onConfirm={(reason) => { setAskCancel(false); if (c) run(() => serviceContractsApi.cancel(c.id, reason), 'Could not cancel the contract.') }}
         onCancel={() => setAskCancel(false)} />
+      <ConfirmDialog open={!!askInvoice} title="Raise invoice" danger={false} confirmLabel="Raise invoice"
+        message={c && askInvoice ? `Raise the sales invoice for period ${askInvoice.sequence} (${askInvoice.period}) of ${c.contract_number} — ${formatINR(askInvoice.amount)} + ${c.gst_rate}% GST? It is drafted in Finance › Sales for approval.` : ''}
+        onConfirm={() => { const b = askInvoice; setAskInvoice(null); if (c && b) run(() => serviceContractsApi.invoice(c.id, b.id), 'Could not raise the invoice.') }}
+        onCancel={() => setAskInvoice(null)} />
+      <ReasonSheet open={!!adminPending} icon="shield" title={c ? `Correct active contract ${c.contract_number} (admin)` : ''}
+        message="An active contract is normally changed by renewing it or cancelling and redrafting. As an admin you can correct it, but the reason is recorded in the audit log."
+        label="Reason for admin override" placeholder="Why must the active contract be changed? (at least 10 characters)" confirmLabel="Save" danger={false} requireValue
+        onConfirm={async (reason) => {
+          if (!c || !adminPending) return
+          try {
+            setC(await erpRecordActionsApi.adminUpdateContract(c.id, formToPayload(adminPending), reason))
+          } catch (e) {
+            return extractErrorMessages(e, 'Could not save the contract.')
+          }
+          setAdminPending(null); setEditing(false); setEditError([]); load()
+        }}
+        onCancel={() => setAdminPending(null)} />
       <ConfirmDialog open={askDelete} title="Delete draft" message={c ? `Delete draft ${c.contract_number}? This can't be undone.` : ''}
         onConfirm={() => { setAskDelete(false); if (c) run(async () => { await serviceContractsApi.remove(c.id); router.push('/dashboard/erp/service-contracts'); return null }, 'Could not delete the contract.') }}
         onCancel={() => setAskDelete(false)} />

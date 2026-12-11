@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.data_scope import apply_scope, ensure_in_scope
@@ -161,3 +162,25 @@ async def cancel_note(note_id: int, payload: PartyNoteCancelPayload, db: Session
     write_audit(db, "party_note", note.id, "cancelled", user, f"{who(user)} cancelled a draft note: {payload.reason}")
     db.commit()
     return _to_response(_load(db, note.id), db)
+
+
+class AdminCancelPayload(BaseModel):
+    override_reason: str
+
+
+@router.post("/{note_id}/admin-cancel", response_model=PartyNoteResponse)
+async def admin_cancel_party_note_route(note_id: int, payload: AdminCancelPayload, db: Session = Depends(get_db),
+                                 user: User = Depends(require_app_access("accounts"))):
+    """Admin only (core.admin_override): cancel a POSTED debit / credit note with a reason — its journal is reversed (the books
+    stay balanced) and it is marked cancelled, never deleted. Refused while anything is settled against it."""
+    from app.modules.accounts.services import record_actions
+    doc = _load_in_scope(db, user, note_id)
+    ensure_tab_action(user, "accounts", _note_tab(doc.note_type), "delete")
+    try:
+        record_actions.admin_cancel_party_note(db, note_id=note_id, user=user, reason=payload.override_reason)
+    except (ValueError, LookupError) as e:
+        db.rollback()
+        raise HTTPException(status_code=404 if isinstance(e, LookupError) else 409, detail=str(e))
+    write_audit(db, 'party_note', doc.id, "admin_cancelled", user, f"{who(user)} (admin) cancelled the posted debit / credit note with a reversal: {payload.override_reason.strip()}")
+    db.commit()
+    return _to_response(_load(db, doc.id), db)

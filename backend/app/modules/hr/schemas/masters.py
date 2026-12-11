@@ -156,6 +156,7 @@ class HrShiftResponse(BaseModel):
     is_night: bool
     branch_id: int | None = None
     is_active: bool
+    is_default: bool = False
     created_at: datetime | None = None
     updated_at: datetime | None = None
     branch_name: str | None = None

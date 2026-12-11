@@ -9,12 +9,15 @@ import { FormSheet, SheetSection, SheetIcon, SHEET, sheetBtn } from '@/component
 import { extractErrorMessages } from '@/lib/validation'
 import { useCan } from '@/lib/permissions'
 import { RowCount, DetailGroup, DetailRow } from '@/components/shared/ui'
+import ConfirmDialog from '@/components/erp/ConfirmDialog'
+import { storeRecordActionsApi } from '@/lib/storeRecordActionsApi'
 
 /**
  * One manual stock entry (SE-…): its lines and supporting documents.
  * Opened by entry number (from Movements) or with the entry itself (right
  * after posting). Documents can be added later (an invoice that came after
- * the goods) but never removed — they are the evidence for the entry.
+ * the goods). A wrongly attached document can be removed only by the person
+ * who attached it, or an admin (2026-12-10) — the server enforces it.
  */
 export default function StockEntryDialog({ entryNumber, entry: initial, canAttach, onClose }: {
   entryNumber?: string | null
@@ -26,6 +29,21 @@ export default function StockEntryDialog({ entryNumber, entry: initial, canAttac
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
+  const [removing, setRemoving] = useState<{ id: number; name: string } | null>(null)
+  const removeFile = async () => {
+    if (!entry || !removing) return
+    const att = removing
+    setRemoving(null)
+    setError('')
+    setBusy(true)
+    try {
+      setEntry(await storeRecordActionsApi.removeStockEntryAttachment(entry.id, att.id) as StoreStockEntry)
+    } catch (err) {
+      setError(extractErrorMessages(err, `Could not remove ${att.name}.`).join(' '))
+    } finally {
+      setBusy(false)
+    }
+  }
   // Store › Items › Stock value & rates (the server blanks them too).
   const seeValues = useCan().canFeature('store', 'items', 'stock_values', 'view')
 
@@ -123,13 +141,19 @@ export default function StockEntryDialog({ entryNumber, entry: initial, canAttac
                   <span style={{ fontSize: 13, color: SHEET.INK, overflow: 'hidden', textOverflow: 'ellipsis' }}>{a.file_name}
                     <span style={{ fontSize: 11.5, color: SHEET.MUTED }}> · {a.file_size ? `${(a.file_size / 1024).toFixed(0)} KB · ` : ''}{formatDateTime(a.created_at)}</span>
                   </span>
-                  <span onClick={() => openFile(a.id, a.file_name)} style={{ color: SHEET.BLUE, fontSize: 12.5, fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap' }}>Open</span>
+                  <span style={{ display: 'inline-flex', gap: 12 }}>
+                    <span onClick={() => openFile(a.id, a.file_name)} style={{ color: SHEET.BLUE, fontSize: 12.5, fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap' }}>Open</span>
+                    {canAttach && <button type="button" data-tour="store-entry-remove-doc" disabled={busy} onClick={() => setRemoving({ id: a.id, name: a.file_name })}
+                      style={{ background: 'none', border: 'none', padding: 0, color: '#b91c1c', fontSize: 12.5, fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap' }}>Remove</button>}
+                  </span>
                 </div>
               ))}
             </SheetSection>
           </>
         )}
       </div>
+      <ConfirmDialog open={!!removing} title="Remove this document?" message={removing ? `'${removing.name}' is removed from the entry. Only the person who attached it, or an admin, can remove it.` : ''}
+        confirmLabel="Remove document" danger onCancel={() => setRemoving(null)} onConfirm={removeFile} />
     </FormSheet>
   )
 }

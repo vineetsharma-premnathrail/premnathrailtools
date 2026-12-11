@@ -678,6 +678,12 @@ def test_full_receipt_moves_to_received(client, db):
 
 
 def test_receipt_over_ordered_quantity_is_refused(client, db):
+    """Any extra quantity is allowed by default (Procurement settings › Goods receipt, 7156431f);
+    with that setting switched off and no tolerance, more than the PO quantity is refused."""
+    from app.modules.main.models.module_setting import ModuleSetting
+
+    db.add(ModuleSetting(module_key="p2p", key="grn_extra_no_limit", value=False))
+    db.commit()
     requester = _requester(db, "reqaf@premnathrail.com")
     pr = _create_pr(client, requester, items=[{"item_name": "Cable", "quantity": 5, "unit": "mtr", "project_inhouse": "Project"}])
     buyer = _purchaser(db, "buyeraf@premnathrail.com")

@@ -25,6 +25,7 @@ import { itemOptionDetail } from '@/lib/itemOptions'
 import StorePlantNote from '@/components/store/StorePlantNote'
 import ScopeNote from '@/components/shared/ScopeNote'
 import RecLink, { safePath } from '@/components/store/RecLink'
+import { storeRecordActionsApi } from '@/lib/storeRecordActionsApi'
 
 const STATUS_LABELS: Record<string, string> = { active: 'Active', fulfilled: 'Fulfilled', cancelled: 'Cancelled' }
 const STATUS_COLORS: Record<string, string> = { active: INFO.primary, fulfilled: SUCCESS.primary, cancelled: TEXT.muted }
@@ -138,6 +139,41 @@ export default function StoreStockReservationsPage() {
   }
 
   const [confirmAction, setConfirmAction] = useState<{ id: number; type: 'cancel' | 'fulfill' } | null>(null)
+  // Edit an active reservation: quantity (hand-made ones only), required date, remarks.
+  const [editRes, setEditRes] = useState<StoreStockReservation | null>(null)
+  const [editQty, setEditQty] = useState('')
+  const [editDate, setEditDate] = useState('')
+  const [editRemarks, setEditRemarks] = useState('')
+  const [editErrors, setEditErrors] = useState<string[]>([])
+  const [editSaving, setEditSaving] = useState(false)
+  const openEditRes = (r: StoreStockReservation) => {
+    setEditRes(r)
+    setEditQty(String(r.quantity))
+    setEditDate(r.required_date ? r.required_date.slice(0, 10) : '')
+    setEditRemarks(r.remarks || '')
+    setEditErrors([])
+  }
+  const saveEditRes = async () => {
+    if (!editRes) return
+    const manual = (editRes.source_type || 'manual') === 'manual'
+    const qty = Number(editQty)
+    if (manual && !(qty > 0)) { setEditErrors(['Enter a quantity above zero.']); return }
+    setEditSaving(true)
+    setEditErrors([])
+    try {
+      await storeRecordActionsApi.updateReservation(editRes.id, {
+        ...(manual && qty !== Number(editRes.quantity) ? { quantity: qty } : {}),
+        required_date: editDate || null,
+        remarks: editRemarks.trim() || null,
+      })
+      setEditRes(null)
+      load()
+    } catch (err) {
+      setEditErrors(extractErrorMessages(err, 'Failed to save the reservation.'))
+    } finally {
+      setEditSaving(false)
+    }
+  }
 
   const load = async () => {
     setLoading(true)
@@ -264,6 +300,40 @@ export default function StoreStockReservationsPage() {
         onCancel={() => setConfirmAction(null)}
         onConfirm={handleConfirmAction}
       />
+
+      {editRes && (
+        <FormSheet width={520} icon="edit" title={`Edit Reservation ${editRes.reservation_number}`} subtitle={`${editRes.item_code || ''} ${editRes.item_name || ''} at ${editRes.location_name || 'the store'}`} onClose={() => setEditRes(null)} busy={editSaving}
+          footer={<>
+            <button type="button" onClick={() => setEditRes(null)} disabled={editSaving} style={sheetBtn('secondary', SHEET.INK, editSaving)}>Cancel</button>
+            <button type="button" data-tour="res-edit-save" onClick={saveEditRes} disabled={editSaving} style={sheetBtn('primary', SHEET.BLUE, editSaving)}><SheetIcon name="check" size={16} />{editSaving ? 'Saving…' : 'Save Changes'}</button>
+          </>}>
+          <div style={{ padding: '20px 24px' }}>
+          {editErrors.length > 0 && (
+            <div role="alert" style={{ background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', borderRadius: 10, padding: '10px 12px', fontSize: 13, marginBottom: 12 }}>
+              {editErrors.map((e, i) => <div key={i}>{e}</div>)}
+            </div>
+          )}
+          <SheetSection icon="flag" title="Reservation">
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+              <div>
+                <label style={sheetLabel}>Quantity {editRes.uom ? `(${editRes.uom})` : ''}</label>
+                <input data-tour="res-edit-qty" type="number" min={0} step="any" style={sheetInput} value={editQty}
+                  disabled={(editRes.source_type || 'manual') !== 'manual'} onChange={(e) => setEditQty(e.target.value)} />
+                {(editRes.source_type || 'manual') !== 'manual' && <p style={sheetHint}>Held automatically from a project purchase receipt — the quantity follows that receipt.</p>}
+              </div>
+              <div>
+                <label style={sheetLabel}>Required Date <Optional /></label>
+                <DateField value={editDate} onChange={setEditDate} />
+              </div>
+            </div>
+            <div style={{ marginTop: 12 }}>
+              <label style={sheetLabel}>Remarks <Optional /></label>
+              <input style={sheetInput} value={editRemarks} onChange={(e) => setEditRemarks(e.target.value)} />
+            </div>
+          </SheetSection>
+          </div>
+        </FormSheet>
+      )}
 
       {showModal && (
         <FormSheet width={980} icon="flag" title="New Reservation" subtitle="Earmark on-hand stock for a project or production order — it stops being available to others." onClose={() => setShowModal(false)} busy={saving}
@@ -451,6 +521,7 @@ export default function StoreStockReservationsPage() {
                 <td style={{ padding: '12px 16px', whiteSpace: 'nowrap' }}>
                   {r.status === 'active' && can('store', 'reservations', 'edit') && (
                     <span style={{ display: 'inline-flex', gap: 10 }}>
+                      <span {...(idx === 0 ? { 'data-tour': 'res-edit-btn' } : {})} role="button" tabIndex={0} onClick={() => openEditRes(r)} onKeyDown={(e) => { if (e.key === 'Enter') openEditRes(r) }} style={{ color: INFO.primary, fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}>Edit</span>
                       <span {...(idx === 0 ? { 'data-tour': 'res-fulfill-btn' } : {})} onClick={() => setConfirmAction({ id: r.id, type: 'fulfill' })} style={{ color: SUCCESS.primary, fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}>Fulfill</span>
                       <span {...(idx === 0 ? { 'data-tour': 'res-cancel-btn' } : {})} onClick={() => setConfirmAction({ id: r.id, type: 'cancel' })} style={{ color: DANGER.primary, fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}>Cancel</span>
                     </span>

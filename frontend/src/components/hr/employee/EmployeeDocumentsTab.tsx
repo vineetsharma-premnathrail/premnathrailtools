@@ -3,6 +3,7 @@
 import Select from '@/components/shared/Select'
 import { useCallback, useEffect, useState } from 'react'
 import { hrApi } from '@/lib/api'
+import { hrRecordActionsApi } from '@/lib/hrRecordActionsApi'
 import { UserDocument } from '@/types'
 import { TEXT, BORDER, BRAND } from '@/lib/theme'
 import { primaryBtnStyle, pillStyle } from '@/components/shared/ui'
@@ -63,6 +64,9 @@ export default function EmployeeDocumentsTab({ userId, mode = 'hr' }: { userId: 
   // HR › Employees › Documents feature (upload = create, download = export).
   const canUpload = isHrMode && canFeature('hr', 'employees', 'documents', 'create')
   const canOpen = !isHrMode || canFeature('hr', 'employees', 'documents', 'export')
+  // Change a document's details without re-uploading (HR › Employees › Documents › Edit).
+  const canEditDetails = isHrMode && canFeature('hr', 'employees', 'documents', 'edit')
+  const [editing, setEditing] = useState<UserDocument | null>(null)
   const [docs, setDocs] = useState<UserDocument[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string[]>([])
@@ -91,6 +95,49 @@ export default function EmployeeDocumentsTab({ userId, mode = 'hr' }: { userId: 
   }, [isHrMode, userId])
 
   useEffect(() => { load() }, [load])
+
+  const openEdit = (d: UserDocument) => {
+    setEditing(d)
+    setFile(null); setMoreFiles([]); setFormErrors([])
+    setMeta({
+      document_type: d.document_type, document_name: d.document_name, document_number: d.document_number || '',
+      issue_date: d.issue_date || '', expiry_date: d.expiry_date || '', issuing_authority: d.issuing_authority || '',
+      confidentiality: d.confidentiality || 'Confidential', tags: (d.tags || []).join(', '), remarks: d.remarks || '',
+      previous_company: d.previous_company || '', period_from: d.period_from || '', period_to: d.period_to || '',
+    })
+    setPrevKind(PREVIOUS_EMPLOYMENT_KINDS.includes(d.document_name) ? d.document_name : 'Other')
+    setShowForm(true)
+  }
+
+  const saveDetails = async () => {
+    if (!editing) return
+    const problems: string[] = []
+    if (isPrevEmp) {
+      if (!meta.previous_company.trim()) problems.push('Enter the previous company\'s name — the employer that issued this document.')
+      if (prevKind === 'Other' && !meta.document_name.trim()) problems.push('Enter a document name (e.g. "Bonus letter").')
+      if (meta.period_from && meta.period_to && meta.period_to < meta.period_from) problems.push('Period "To" is before "From". Check both dates.')
+    } else if (!meta.document_name.trim()) problems.push('Enter a document name (e.g. "PAN card").')
+    if (!isPrevEmp && meta.issue_date && meta.expiry_date && meta.expiry_date < meta.issue_date) problems.push('Expiry date is before the issue date. Check both dates.')
+    if (problems.length) { setFormErrors(problems); return }
+    const m = metaForUpload(meta, prevKind)
+    const body: Record<string, unknown> = {
+      document_type: m.document_type, document_name: m.document_name, document_number: m.document_number || null,
+      issue_date: m.issue_date || null, expiry_date: m.expiry_date || null, issuing_authority: m.issuing_authority || null,
+      confidentiality: m.confidentiality || null, remarks: m.remarks || null,
+      tags: m.tags.split(',').map((t) => t.trim()).filter(Boolean),
+      previous_company: m.previous_company || null, period_from: m.period_from || null, period_to: m.period_to || null,
+    }
+    setSaving(true); setFormErrors([])
+    try {
+      await hrRecordActionsApi.updateEmployeeDocument(userId, editing.id, body)
+      cancelForm()
+      load()
+    } catch (err) {
+      setFormErrors(extractErrorMessages(err, `Couldn't save the details of "${editing.document_name}".`))
+    } finally {
+      setSaving(false)
+    }
+  }
 
   const submit = async () => {
     const problems: string[] = []
@@ -131,7 +178,7 @@ export default function EmployeeDocumentsTab({ userId, mode = 'hr' }: { userId: 
     }
   }
 
-  const cancelForm = () => { setShowForm(false); setFile(null); setMoreFiles([]); setMeta(emptyMeta()); setFormErrors([]) }
+  const cancelForm = () => { setShowForm(false); setEditing(null); setFile(null); setMoreFiles([]); setMeta(emptyMeta()); setFormErrors([]) }
   const pickType = (t: string) => {
     // Payslips and Form 16 carry salary details, so past-employer papers start as HR Only (HR can change it).
     setMeta({ ...meta, document_type: t, confidentiality: t === PREVIOUS_EMPLOYMENT ? 'HR Only' : meta.confidentiality })
@@ -187,13 +234,17 @@ export default function EmployeeDocumentsTab({ userId, mode = 'hr' }: { userId: 
         onCancel={() => setDeleteTarget(null)}
       />
 
-      {canUpload && showForm && (
-        <FormSheet tour="hr-doc-form" icon="upload" title="Upload document"
-          subtitle="Stored in SharePoint. Documents with an expiry date trigger reminders 30 and 7 days before, and on the day."
+      {(editing ? canEditDetails : canUpload) && showForm && (
+        <FormSheet tour="hr-doc-form" icon={editing ? 'edit' : 'upload'} title={editing ? `Edit details · ${editing.document_name}` : 'Upload document'}
+          subtitle={editing
+            ? `The file (${editing.filename}) stays as it is.${editing.verification_status === 'verified' ? ' Changing the type, number, dates or issuing authority sends it back to HR\'s check.' : ''}`
+            : 'Stored in SharePoint. Documents with an expiry date trigger reminders 30 and 7 days before, and on the day.'}
           onClose={cancelForm} busy={saving}
           footer={<>
             <button type="button" data-tour="hr-doc-cancel" style={sheetBtn('secondary', SHEET.INK, saving)} disabled={saving} onClick={cancelForm}>Cancel</button>
-            <button type="button" data-tour="hr-doc-save" style={sheetBtn('primary', SHEET.BLUE, saving)} disabled={saving} onClick={submit}><SheetIcon name="upload" size={16} />{saving ? 'Uploading…' : 'Save Document'}</button>
+            {editing
+              ? <button type="button" data-tour="hr-doc-save-details" style={sheetBtn('primary', SHEET.BLUE, saving)} disabled={saving} onClick={saveDetails}><SheetIcon name="check" size={16} />{saving ? 'Saving…' : 'Save changes'}</button>
+              : <button type="button" data-tour="hr-doc-save" style={sheetBtn('primary', SHEET.BLUE, saving)} disabled={saving} onClick={submit}><SheetIcon name="upload" size={16} />{saving ? 'Uploading…' : 'Save Document'}</button>}
           </>}>
           <SheetColumns
             left={<>
@@ -202,8 +253,8 @@ export default function EmployeeDocumentsTab({ userId, mode = 'hr' }: { userId: 
                 <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 12 }}>
                   <div data-tour="hr-doc-type" style={{ flex: '0 1 220px', minWidth: 190 }}>
                     <label style={sheetLabel}>Document Type <Req /></label>
-                    <Select style={sheetInput} value={meta.document_type} onChange={(e) => pickType(e.target.value)}>
-                      {DOCUMENT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+                    <Select style={sheetInput} value={meta.document_type} disabled={!!editing?.checklist_key} onChange={(e) => pickType(e.target.value)}>
+                      {(DOCUMENT_TYPES.includes(meta.document_type) ? DOCUMENT_TYPES : [meta.document_type, ...DOCUMENT_TYPES]).map((t) => <option key={t} value={t}>{t}</option>)}
                     </Select>
                   </div>
                   {isPrevEmp && (
@@ -266,7 +317,7 @@ export default function EmployeeDocumentsTab({ userId, mode = 'hr' }: { userId: 
               )}
             </>}
             right={<>
-              <SheetSection icon="clip" title="File">
+              {!editing && <SheetSection icon="clip" title="File">
                 <div data-tour="hr-doc-file">
                   <label style={sheetLabel}>File <Req /></label>
                   <FileUploadField file={file} onChange={setFile} onRemove={() => setFile(null)} uploading={saving} accept="image/*,.pdf,.doc,.docx,.xls,.xlsx" />
@@ -287,7 +338,7 @@ export default function EmployeeDocumentsTab({ userId, mode = 'hr' }: { userId: 
                       : 'Up to 100 MB.'}
                   </p>
                 </div>
-              </SheetSection>
+              </SheetSection>}
               <SheetSection icon="shield" title="Visibility">
                 <div data-tour="hr-doc-visibility">
                   <Select style={sheetInput} value={meta.confidentiality} onChange={(e) => setMeta({ ...meta, confidentiality: e.target.value })}>
@@ -338,6 +389,7 @@ export default function EmployeeDocumentsTab({ userId, mode = 'hr' }: { userId: 
                 </div>
                 <div style={{ display: 'flex', gap: 14, flex: 'none' }}>
                   {canOpen && <button type="button" data-tour="hr-doc-open" style={linkActionStyle} onClick={() => openDoc(d)}>View</button>}
+                  {canEditDetails && <button type="button" data-tour="hr-doc-edit" style={linkActionStyle} onClick={() => openEdit(d)}>Edit details</button>}
                   {isHrMode && canDelete('hr', 'employees', d.created_by_id ?? null) && canFeature('hr', 'employees', 'documents', 'delete') && <button type="button" data-tour="hr-doc-delete" style={dangerActionStyle} onClick={() => setDeleteTarget(d)}>Delete</button>}
                 </div>
               </div>

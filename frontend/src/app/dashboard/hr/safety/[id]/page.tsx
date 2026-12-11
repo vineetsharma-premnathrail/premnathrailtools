@@ -6,6 +6,7 @@ import { useParams, useRouter } from 'next/navigation'
 import { useAuth, useRequireApp } from '@/hooks/useAuth'
 import { useCan } from '@/lib/permissions'
 import { hrSafetyApi } from '@/lib/api'
+import { hrRecordActionsApi } from '@/lib/hrRecordActionsApi'
 import { TEXT, GLASS, SHADOWS, BORDER } from '@/lib/theme'
 import { extractErrorMessages } from '@/lib/validation'
 import { useRecordId } from '@/lib/recordRef'
@@ -86,6 +87,7 @@ export default function SafetyIncidentPage() {
   const [edit, setEdit] = useState({ title: '', incident_type: '', severity: '', location_text: '', description: '', immediate_action: '' })
   const [personEdit, setPersonEdit] = useState<{ id: number | null; form: PersonForm } | null>(null)
   const [actionOpen, setActionOpen] = useState(false)
+  const [editActionId, setEditActionId] = useState<number | null>(null)
   const [lead, setLead] = useState('')
   const [inv, setInv] = useState({ root_cause: '', root_cause_category: '', contributing_factors: '', no_action_reason: '' })
   const [newAction, setNewAction] = useState({ action_type: 'corrective', description: '', owner_id: '', due_date: '' })
@@ -127,7 +129,7 @@ export default function SafetyIncidentPage() {
   // HR › Safety features: CAPA actions (the investigation lead always may) and
   // the statutory reporting block (Form 18).
   const isLead = !!inc?.investigation_lead_id && inc.investigation_lead_id === user?.id
-  const capa = (a: 'create' | 'cancel') => !!inc?.can_investigate && (isLead || canFeature('hr', 'safety', 'capa', a))
+  const capa = (a: 'create' | 'edit' | 'cancel') => !!inc?.can_investigate && (isLead || canFeature('hr', 'safety', 'capa', a))
   const seeStatutory = canFeature('hr', 'safety', 'statutory', 'view')
   const editStatutory = !!inc && (inc.can_edit || inc.can_withdraw_closure) && canFeature('hr', 'safety', 'statutory', 'edit')
 
@@ -283,12 +285,13 @@ export default function SafetyIncidentPage() {
                 <span style={{ flex: '1 1 300px', color: TEXT.heading }}>{a.action_type === 'preventive' ? 'Preventive: ' : 'Corrective: '}{a.description}{a.completion_remarks && <div style={{ fontSize: 12, color: TEXT.muted }}>{a.completion_remarks}{a.completed_by_name ? ` — ${a.completed_by_name}, ${fmtD(a.completed_on)}` : ''}</div>}</span>
                 <span style={{ color: TEXT.muted }}>{a.owner_name} · due {fmtD(a.due_date)}</span>
                 {a.can_complete && <button type="button" style={smallBtn} onClick={() => setDialog({ kind: 'complete', actionId: a.id })}>Mark done</button>}
+                {a.status === 'open' && capa('edit') && <button type="button" style={smallBtn} onClick={() => { setError([]); setNewAction({ action_type: a.action_type, description: a.description, owner_id: String(a.owner_id), due_date: a.due_date }); setEditActionId(a.id); setActionOpen(true) }}>Edit</button>}
                 {a.status === 'open' && capa('cancel') && <button type="button" style={smallBtn} onClick={() => setDialog({ kind: 'cancel', actionId: a.id })}>Cancel</button>}
               </div>
             ))}
             {capa('create') && (
               <div style={{ marginTop: 12 }}>
-                <button type="button" style={secondaryBtnStyle} onClick={() => { setError([]); setActionOpen(true) }}>+ Add action</button>
+                <button type="button" style={secondaryBtnStyle} onClick={() => { setError([]); setEditActionId(null); setNewAction({ action_type: 'corrective', description: '', owner_id: '', due_date: '' }); setActionOpen(true) }}>+ Add action</button>
               </div>
             )}
           </div>
@@ -411,17 +414,18 @@ export default function SafetyIncidentPage() {
         </FormSheet>
       )}
 
-      {inc && actionOpen && capa('create') && (
-        <FormSheet width={580} icon="shield" title="Add a corrective / preventive action" subtitle={`${inc.incident_no} — the owner is notified and must close it by the due date.`}
+      {inc && actionOpen && capa(editActionId ? 'edit' : 'create') && (
+        <FormSheet width={580} icon="shield" title={editActionId ? 'Change the corrective / preventive action' : 'Add a corrective / preventive action'} subtitle={editActionId ? `${inc.incident_no} — a new owner is notified; the due date can't be in the past.` : `${inc.incident_no} — the owner is notified and must close it by the due date.`}
           onClose={() => setActionOpen(false)} busy={busy}
           footer={<>
             <button type="button" style={sheetBtn('secondary', SHEET.INK, busy)} disabled={busy} onClick={() => setActionOpen(false)}>Cancel</button>
             <button type="button" disabled={busy || !newAction.description.trim() || !newAction.owner_id || !newAction.due_date} style={sheetBtn('primary', SHEET.BLUE, busy || !newAction.description.trim() || !newAction.owner_id || !newAction.due_date)} onClick={() => run(async () => {
-              const d = await hrSafetyApi.addAction(inc.id, { ...newAction, description: newAction.description.trim(), owner_id: Number(newAction.owner_id) })
+              const body = { ...newAction, description: newAction.description.trim(), owner_id: Number(newAction.owner_id) }
+              const d = editActionId ? await hrRecordActionsApi.updateSafetyAction(inc.id, editActionId, body) : await hrSafetyApi.addAction(inc.id, body)
               setNewAction({ action_type: 'corrective', description: '', owner_id: '', due_date: '' })
-              setActionOpen(false)
+              setActionOpen(false); setEditActionId(null)
               return d
-            }, 'The action could not be added.')}><SheetIcon name="plus" size={16} />{busy ? 'Saving…' : 'Add action'}</button>
+            }, editActionId ? 'The action could not be changed.' : 'The action could not be added.')}><SheetIcon name={editActionId ? 'check' : 'plus'} size={16} />{busy ? 'Saving…' : editActionId ? 'Save changes' : 'Add action'}</button>
           </>}>
           <div style={{ padding: '20px 24px' }}>
             {error.length > 0 && <div style={errorBox}>{error.join(' ')}</div>}
@@ -433,7 +437,7 @@ export default function SafetyIncidentPage() {
             </SheetSection>
             <SheetSection icon="user" title="Owner & Due Date">
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
-                <div style={{ flex: '1 1 220px' }}><label style={sheetLabel}>Owner <Req /></label><SearchableSelect value={newAction.owner_id} onChange={(v) => setNewAction({ ...newAction, owner_id: v })} options={ownerOptions} placeholder="Who does it…" /></div>
+                <div style={{ flex: '1 1 220px' }}><label style={sheetLabel}>Owner <Req /></label><SearchableSelect value={newAction.owner_id} onChange={(v) => setNewAction({ ...newAction, owner_id: v })} options={editActionId ? userOptions.filter((o) => allowOwner(Number(o.value)) || o.value === newAction.owner_id) : ownerOptions} placeholder="Who does it…" /></div>
                 <div style={{ flex: '0 1 170px' }}><label style={sheetLabel}>Due <Req /></label><DateField value={newAction.due_date} onChange={(v) => setNewAction({ ...newAction, due_date: v })} /></div>
               </div>
             </SheetSection>

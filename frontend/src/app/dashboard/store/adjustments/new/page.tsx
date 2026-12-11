@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { useRequireApp } from '@/hooks/useAuth'
 import { useAssigneeFilter } from '@/hooks/useAssigneeFilter'
 import { storeApi } from '@/lib/api'
@@ -11,7 +11,8 @@ import DraftBanner from '@/components/shared/DraftBanner'
 import { FormPage, SheetSection, SheetIcon, Optional, Req, SHEET, sheetBtn, sheetInput, sheetLabel } from '@/components/shared/FormSheet'
 import SearchableSelect from '@/components/erp/SearchableSelect'
 import StoreNav from '@/components/store/StoreNav'
-import { recordPath } from '@/lib/recordRef'
+import { recordPath, useRecordId } from '@/lib/recordRef'
+import { storeRecordActionsApi } from '@/lib/storeRecordActionsApi'
 import MessageDialog from '@/components/erp/MessageDialog'
 import { extractErrorMessages } from '@/lib/validation'
 import Select from '@/components/shared/Select'
@@ -34,6 +35,10 @@ const lineTd: React.CSSProperties = { padding: '6px 6px 6px 0', verticalAlign: '
 export default function NewStockAdjustmentPage() {
   const { isAuthorized, isLoading, user } = useRequireApp('store')
   const router = useRouter()
+  // ?edit=<ref>: correct an adjustment waiting for approval (or returned for changes) and send it again.
+  const editRef = useSearchParams().get('edit')
+  const { id: editId, error: editLinkError } = useRecordId(editRef)
+  const [editNumber, setEditNumber] = useState('')
   // The role's assign-to rule for the approver (Role & Permissions › Store › Adjustments).
   const allowApprover = useAssigneeFilter('store:adjustments.approver')
   // Role visibility (Store › Adjustments › Visibility): Remarks may be hidden; hiding Existing Qty makes it a blind count.
@@ -54,7 +59,7 @@ export default function NewStockAdjustmentPage() {
   const [lines, setLines] = useState<Line[]>([{ itemId: '', actualQuantity: '', remarks: '' }])
 
   // Role editor preview: nothing is saved, no draft, module nav / Back left out.
-  const draft = useFormDraft(vis.preview ? null : 'store-adjustment-new', { locationId, approvedById, reason, remarks, lines }, (d) => {
+  const draft = useFormDraft(vis.preview || editRef ? null : 'store-adjustment-new', { locationId, approvedById, reason, remarks, lines }, (d) => {
     setLocationId(d.locationId ?? ''); setApprovedById(d.approvedById ?? ''); setReason(d.reason ?? ''); setRemarks(d.remarks ?? '')
     setLines(d.lines?.length ? d.lines : [{ itemId: '', actualQuantity: '', remarks: '' }])
   })
@@ -74,6 +79,18 @@ export default function NewStockAdjustmentPage() {
     storeApi.listLocations().then((l) => { setLocations(l); setLocsLoaded(true) }).catch(loadFailed('stores'))
     listAdjustmentApprovers().then((d) => { setDirectory(d); setApproversLoaded(true) }).catch(loadFailed('the approver list'))
   }, [isAuthorized])
+
+  useEffect(() => {
+    if (!isAuthorized || !editId) return
+    storeApi.getStockAdjustment(editId).then((a) => {
+      setEditNumber(a.adjustment_number)
+      setLocationId(String(a.location_id)); setApprovedById(a.approved_by_id ? String(a.approved_by_id) : '')
+      setReason(a.reason || ''); setRemarks(a.remarks || '')
+      setLines(a.items.map((l: { item_id: number; actual_quantity: number; remarks?: string | null }) => ({ itemId: String(l.item_id), actualQuantity: String(l.actual_quantity), remarks: l.remarks || '' })))
+    }).catch(loadFailed('the adjustment to edit'))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAuthorized, editId])
+  useEffect(() => { if (editLinkError) setLoadErrors((prev) => [...prev, editLinkError]) }, [editLinkError])
 
   useEffect(() => {
     if (!locationId) {
@@ -118,7 +135,7 @@ export default function NewStockAdjustmentPage() {
     setBusy(true)
     setErrors([])
     try {
-      const adjustment = await storeApi.createStockAdjustment({
+      const body = {
         location_id: Number(locationId),
         approved_by_id: Number(approvedById),
         reason: reason.trim() || undefined,
@@ -128,7 +145,8 @@ export default function NewStockAdjustmentPage() {
           actual_quantity: Number(l.actualQuantity),
           remarks: l.remarks.trim() || undefined,
         })),
-      })
+      }
+      const adjustment = editId ? await storeRecordActionsApi.updateStockAdjustment(editId, body) : await storeApi.createStockAdjustment(body)
       draft.clear()
       router.push(recordPath('/dashboard/store/adjustments', adjustment))
     } catch (err) {
@@ -141,11 +159,11 @@ export default function NewStockAdjustmentPage() {
   if (isLoading || !isAuthorized) return null
 
   return (
-    <FormPage nav={vis.preview ? undefined : <StoreNav />} icon="edit" title="New Stock Adjustment" subtitle="Correct the book quantity to what is physically there — an approver signs it off before stock changes."
+    <FormPage nav={vis.preview ? undefined : <StoreNav />} icon="edit" title={editId ? `Edit Stock Adjustment ${editNumber}` : 'New Stock Adjustment'} subtitle={editId ? 'Correct it and send it for approval again — the difference is taken again against today\'s book stock.' : 'Correct the book quantity to what is physically there — an approver signs it off before stock changes.'}
       onBack={vis.preview ? undefined : () => router.push('/dashboard/store/adjustments')} backTour="adjustment-back-btn"
       footer={<>
         <button data-tour="adjustment-cancel-btn" type="button" disabled={busy || vis.preview} onClick={() => router.push('/dashboard/store/adjustments')} style={sheetBtn('secondary', SHEET.INK, busy)}>Cancel</button>
-        <button data-tour="adjustment-save-btn" type="button" disabled={busy || vis.preview} onClick={save} style={sheetBtn('primary', SHEET.BLUE, busy)}><SheetIcon name="send" size={16} />{busy ? 'Saving…' : 'Send for Approval'}</button>
+        <button data-tour="adjustment-save-btn" type="button" disabled={busy || vis.preview} onClick={save} style={sheetBtn('primary', SHEET.BLUE, busy)}><SheetIcon name="send" size={16} />{busy ? 'Saving…' : editId ? 'Save & Send Again' : 'Send for Approval'}</button>
       </>}>
       <DraftBanner draft={draft} />
       <MessageDialog open={errors.length > 0} variant="error" title="Cannot Save Stock Adjustment" message={errors} onClose={() => setErrors([])} />

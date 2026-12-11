@@ -1506,7 +1506,8 @@ _PR_LOCKED_FIELDS = {
 
 
 class ProjectHeadPayload(BaseModel):
-    project_head_id: int
+    # None = take the Project Head off (2026-12-10) - only while that person has not approved anything on it.
+    project_head_id: int | None = None
 
 
 @router.put("/{pr_id}/project-head", response_model=P2PRequestResponse)
@@ -1541,6 +1542,21 @@ async def set_project_head(
         raise HTTPException(status_code=409, detail=(
             f"PO {label_from(in_approval[0], in_approval[1])} is waiting for approval with its approvers already set. Add the Project Head after it is "
             "approved, or once it is returned for changes (then send it for approval again)."))
+    if payload.project_head_id is None:
+        if pr.project_head_id is None:
+            raise HTTPException(status_code=409, detail=f"{pr.p2p_number} has no Project Head to remove.")
+        if pr.project_head_approved_at is not None:
+            raise HTTPException(status_code=409, detail=(
+                f"{pr.project_head_name or 'The Project Head'} already approved {pr.p2p_number}, so that approval stays on record and the "
+                "Project Head can't be removed. Change it to another person instead (for the next PO approval)."))
+        old = pr.project_head_name
+        pr.project_head_id, pr.project_head_name = None, None
+        _write_audit(db, pr.id, "project_head_cleared", user, summary=(
+            f"{user.name or user.email} removed the Project Head ({old or 'unnamed'}) of {pr.p2p_number}. "
+            "The PO approval's Project head stage is skipped from now on."))
+        db.commit()
+        db.refresh(pr)
+        return _to_response(db, pr, user=user)
     head = db.get(User, payload.project_head_id)
     if head is None or not head.is_active:
         raise HTTPException(status_code=422, detail=f"The Project Head picked (user #{payload.project_head_id}) is not an active user - pick another Project Head.")

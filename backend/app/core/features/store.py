@@ -23,6 +23,11 @@ register_features(
     }, "Money in Store (stock is valued at the PO rate): weighted average and last receipt rate of items, unit cost / value of "
        "movements, stock-on-date and overview values, job-work challan and receipt values. Without it these show as hidden "
        "everywhere in Store. Standard cost stays visible to whoever can edit items (they edit it)."),
+    _feature("change_unit", "Change an item's unit everywhere", "action", {
+        "view": "view", "edit": "edit",
+    }, "Rename the unit of an item that is already in use (for example NOS to PCS, same quantity): the Item Master and "
+       "every purchase requisition, PO, GRN, Before-PO receipt, vendor return, quality and BOM line of that item take the "
+       "new name. A reason is required and the change is on the item's history."),
 )
 
 register_features(
@@ -47,8 +52,10 @@ register_features(
     }, "The Job Work page: challans at vendors, stock with vendors and the GST ITC-04 report; create = send material out on a "
        "job-work issue; export = ITC-04 to Excel."),
     _feature("job_work_receipts", "Receive processed items (job work receipt)", "action", {
-        "view": "view", "create": "create",
+        "view": "view", "create": "create", "cancel": "create",
     }, "See job work receipts and receive the processed item back from the job worker (challan material is consumed). "
+       "Cancel takes a posted receipt back (processed item out, material back with the vendor) while the item has not moved since; "
+       "the admin may override with a reason. "
        "Sending material back unprocessed ('return as-is') is a Store return and needs Returns › Create."),
 )
 
@@ -94,12 +101,24 @@ register_features(
     _feature("reverse", "Reverse a GRN", "action", {
         "view": "view", "approve": "approve",
     }, "Undo a GRN entered by mistake: its stock is taken back out and the PO opens again."),
+    _feature("edit_grn", "Edit a GRN", "action", {
+        "view": "view", "edit": "edit",
+    }, "Change a GRN after it is saved - also a completed one: store, dates, vendor documents, quantities, bins (stock is corrected "
+       "at the PO rate), with a reason kept on its history."),
     _feature("mill_tc", "Upload mill test certificates", "action", {
         "view": "view", "create": "create",
     }, "Attach the mill test certificate (TC) to a received batch."),
     _feature("before_po", "Before PO tab", "subtab", {"view": "view", "create": "create"},
              "The Before PO page (Inward › Before PO): goods that arrived before their PO, held out of stock until Procurement "
              "makes the PO. See them (view); record such a receipt, attach its papers or cancel it (create)."),
+)
+
+register_features(
+    "store", "settings",
+    _feature("reset_defaults", "Reset type names to default", "action", {
+        "view": "view", "edit": "edit",
+    }, "Put a fixed Store type name (issue types, return sources, return conditions and the like) back to its original "
+       "name. Admin only; the change is on the audit log."),
 )
 
 # "Assign to" rules per role (core/assignee_rules.py). The approver named on
@@ -210,6 +229,7 @@ register_visibility(
         ("gate_documents", "Gate Entry & Vendor Documents", "Gate entry no., vendor invoice, challan, e-way bill, vehicle, transporter, LR.", False, "form"),
         ("remarks", "Remarks", "Condition on arrival, packing …", False, "form"),
         ("blind_receipt", "Blind Receipt", "The note explaining invoice qty vs counted qty.", False, "form"),
+        ("po_preview", "PO preview", "The approved PO shown beside the form, to check what was ordered.", False, "form"),
         ("line_items", "Line Items", "The PO lines being received.", True, "form"),
     ),
     tables=(

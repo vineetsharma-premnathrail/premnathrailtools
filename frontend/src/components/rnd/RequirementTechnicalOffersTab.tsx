@@ -15,8 +15,12 @@ import { TEXT, BORDER, GLASS, SHADOWS } from '@/lib/theme'
 import { formatDate, formatDateTime } from '@/lib/format'
 import { extractErrorMessages } from '@/lib/validation'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
+import DateField from '@/components/erp/DateField'
+import ReasonSheet from '@/components/shared/ReasonSheet'
+import { useAuth } from '@/hooks/useAuth'
+import { rndRecordActionsApi } from '@/lib/rndRecordActionsApi'
 import PromptDialog from '@/components/erp/PromptDialog'
-import { SheetIcon, sheetBtn, SHEET } from '@/components/shared/FormSheet'
+import { FormSheet, SheetError, SheetIcon, Req, sheetBtn, sheetInput, sheetLabel, SHEET } from '@/components/shared/FormSheet'
 import { pillStyle, smallPrimaryBtnStyle, smallSecondaryBtnStyle, smallDangerBtnStyle } from '@/components/shared/ui'
 import { useCan } from '@/lib/permissions'
 import TechnicalOfferUploadSheet from '@/components/rnd/TechnicalOfferUploadSheet'
@@ -32,6 +36,7 @@ const STATUS_LABELS: Record<string, string> = { draft: 'Upload needed', submitte
 const STATUS_HEX: Record<string, string> = { draft: '#D97706', submitted: '#2563EB', released: '#16A34A', superseded: '#78716C' }
 
 const fmtSize = (n?: number | null) => (n == null ? '' : n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`)
+type Offer = RndOfferV2 & { can_delete?: boolean; can_admin_delete?: boolean }
 const offerSort = (a: RndOfferV2, b: RndOfferV2) => a.offer_number.localeCompare(b.offer_number, undefined, { numeric: true }) || a.revision - b.revision
 
 export default function RequirementTechnicalOffersTab({ source, recordId, access, acceptedHint }: {
@@ -41,19 +46,28 @@ export default function RequirementTechnicalOffersTab({ source, recordId, access
   /** Set while the latest revision is not accepted: the reason uploads are off ("Accept the requirement first …"). */
   acceptedHint?: string
 }) {
-  const [offers, setOffers] = useState<RndOfferV2[] | null>(null)
+  const [offers, setOffers] = useState<Offer[] | null>(null)
   const [error, setError] = useState<string | string[]>('')
   const [uploading, setUploading] = useState<{ reviseOf: RndOfferV2 | null } | null>(null)
   const [busy, setBusy] = useState<number | null>(null)
   const [confirm, setConfirm] = useState<{ kind: 'release' | 'delete'; offer: RndOfferV2 } | null>(null)
   const [returning, setReturning] = useState<RndOfferV2 | null>(null)
   const [returnNote, setReturnNote] = useState('')
+  // Edit title / date / notes of an offer not yet released; admin delete of a released one.
+  const [editing, setEditing] = useState<Offer | null>(null)
+  const [editForm, setEditForm] = useState({ title: '', offer_date: '', notes: '' })
+  const [editError, setEditError] = useState<string | string[]>('')
+  const [editSaving, setEditSaving] = useState(false)
+  const [adminDeleting, setAdminDeleting] = useState<Offer | null>(null)
+  const { user } = useAuth()
+  const isAdmin = user?.role === 'admin'
 
   const { canFeature } = useCan()
   const isHead = !!access.is_head
   const canPrepare = !!access.create_technical_offer
   const canUpload = canPrepare && canFeature('rnd', 'requirements', 'technical_offers', 'create') && !acceptedHint
   const canDeleteDraft = canPrepare && canFeature('rnd', 'requirements', 'technical_offers', 'delete')
+  const canEditOffer = canPrepare && canFeature('rnd', 'requirements', 'technical_offers', 'edit')
   const canApprove = isHead && canFeature('rnd', 'requirements', 'technical_offers', 'approve')
 
   const load = () => rndApi.listTechnicalOffers(source, recordId)
@@ -89,6 +103,22 @@ export default function RequirementTechnicalOffersTab({ source, recordId, access
     } catch (err) {
       setReturnNote([extractErrorMessages(err, `${returning.offer_number} was not returned.`)].flat().join(' '))
     } finally { setBusy(null) }
+  }
+
+  const openEdit = (o: Offer) => { setEditError(''); setEditForm({ title: o.title, offer_date: o.offer_date, notes: o.notes || '' }); setEditing(o) }
+  const saveEdit = async () => {
+    if (!editing) return
+    if (!editForm.title.trim()) { setEditError('Title is required — say what the offer is for.'); return }
+    if (!editForm.offer_date) { setEditError('Pick the offer date — it is printed on the quotation next to the offer number.'); return }
+    setEditSaving(true)
+    setEditError('')
+    try {
+      await rndApi.updateTechnicalOffer(editing.id, { title: editForm.title.trim(), offer_date: editForm.offer_date, notes: editForm.notes.trim() || null } as Parameters<typeof rndApi.updateTechnicalOffer>[1])
+      setEditing(null)
+      await load()
+    } catch (err) {
+      setEditError(extractErrorMessages(err, `${editing.offer_number} was not saved.`))
+    } finally { setEditSaving(false) }
   }
 
   const all = offers || []
@@ -166,8 +196,15 @@ export default function RequirementTechnicalOffersTab({ source, recordId, access
                       {o.status === 'released' ? 'Upload revision' : 'Upload corrected file'}
                     </button>
                   )}
-                  {o.status === 'draft' && canDeleteDraft && (
+                  {o.origin === 'rnd' && (o.status === 'draft' || o.status === 'submitted') && canEditOffer && (
+                    <button type="button" disabled={mine} onClick={() => openEdit(o)} style={smallSecondaryBtnStyle}>Edit</button>
+                  )}
+                  {(o.status === 'draft' || o.status === 'submitted') && canDeleteDraft && o.can_delete !== false && (
                     <button type="button" disabled={mine} onClick={() => setConfirm({ kind: 'delete', offer: o })} style={smallDangerBtnStyle}>Delete</button>
+                  )}
+                  {isAdmin && o.can_admin_delete && (
+                    <button type="button" disabled={mine} onClick={() => setAdminDeleting(o)} style={smallDangerBtnStyle}
+                      title="Released offers are locked. As an admin you can still delete one no quotation cites — with a reason.">Delete (admin)</button>
                   )}
                 </div>
               </div>
@@ -206,6 +243,44 @@ export default function RequirementTechnicalOffersTab({ source, recordId, access
           if (!c) return
           if (c.kind === 'release') run(c.offer.id, () => rndApi.releaseTechnicalOffer(c.offer.id), `${c.offer.offer_number} was not released to the BD team.`)
           else run(c.offer.id, () => rndApi.deleteTechnicalOffer(c.offer.id), `${c.offer.offer_number} was not deleted.`)
+        }}
+      />
+      {editing && (
+        <FormSheet icon="edit" title={`Edit ${editing.offer_number}`} subtitle="Title, offer date and notes. To change the file, upload a corrected file." width={520}
+          onClose={() => setEditing(null)} busy={editSaving}
+          footer={<>
+            <button type="button" onClick={() => setEditing(null)} disabled={editSaving} style={sheetBtn('secondary', SHEET.INK, editSaving)}>Cancel</button>
+            <button type="button" onClick={saveEdit} disabled={editSaving} style={sheetBtn('primary', SHEET.BLUE, editSaving)}>
+              <SheetIcon name="check" size={16} />{editSaving ? 'Saving…' : 'Save'}
+            </button>
+          </>}>
+          <div style={{ padding: 24 }}>
+            <SheetError error={editError} />
+            <label style={sheetLabel}>Title <Req /></label>
+            <input style={sheetInput} value={editForm.title} maxLength={255} onChange={(e) => setEditForm((f) => ({ ...f, title: e.target.value }))} autoFocus />
+            <label style={{ ...sheetLabel, marginTop: 14 }}>Offer date <Req /></label>
+            <DateField value={editForm.offer_date} onChange={(v) => setEditForm((f) => ({ ...f, offer_date: v }))} />
+            <label style={{ ...sheetLabel, marginTop: 14 }}>Notes</label>
+            <textarea style={{ ...sheetInput, minHeight: 70, resize: 'vertical' }} value={editForm.notes} onChange={(e) => setEditForm((f) => ({ ...f, notes: e.target.value }))} />
+          </div>
+        </FormSheet>
+      )}
+      <ReasonSheet
+        open={!!adminDeleting}
+        title={adminDeleting ? `Delete ${adminDeleting.offer_number} (admin)?` : ''}
+        message={adminDeleting ? `${adminDeleting.offer_number} is ${STATUS_LABELS[adminDeleting.status]?.toLowerCase() || adminDeleting.status} and normally locked. It is removed for good${adminDeleting.status === 'released' ? '; the revision released before it (if any) becomes the released offer again' : ''}. The reason is recorded in the audit log.` : ''}
+        label="Reason for admin override"
+        placeholder="e.g. Uploaded on the wrong inquiry by mistake"
+        requireValue
+        confirmLabel="Delete"
+        busyLabel="Deleting…"
+        onCancel={() => setAdminDeleting(null)}
+        onConfirm={async (reason) => {
+          if (!adminDeleting) return
+          if (reason.length < 10) return 'Write the reason in at least 10 characters — it is recorded in the audit log.'
+          await rndRecordActionsApi.adminDeleteTechnicalOffer(adminDeleting.id, reason)
+          setAdminDeleting(null)
+          await load()
         }}
       />
       <PromptDialog

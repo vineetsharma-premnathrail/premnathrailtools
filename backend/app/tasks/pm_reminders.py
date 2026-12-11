@@ -187,7 +187,7 @@ def _milestone_reminders(db: Session, today: date) -> int:
 
     open_goals = {t.id: t for t in goals}
     subs = db.query(PmTaskSubtask).filter(
-        PmTaskSubtask.task_id.in_(open_goals), PmTaskSubtask.status != "done", PmTaskSubtask.due_date.isnot(None),
+        PmTaskSubtask.task_id.in_(open_goals), PmTaskSubtask.status.notin_(("done", "cancelled")), PmTaskSubtask.due_date.isnot(None),
     ).all() if open_goals else []
     for st in subs:
         t = open_goals[st.task_id]

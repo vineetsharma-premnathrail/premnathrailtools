@@ -31,7 +31,10 @@ from app.modules.quality.models.ncr import QualityNcr
 from app.modules.quality.schemas.inspection_lot import (
     QualityInspectionLotCreate, QualityInspectionLotResponse, QualityLotRecordResultsPayload, QualityLotAssignPayload,
     QualityLotSeverityPayload, QualityLotCertificatePayload, QualityLotDecisionPayload, QualityLotCancelPayload,
+    QualityLotHeaderUpdate, QualityLotRecallPayload, QualityLotAdminReopenPayload, QualityLotPhotoUpdate,
 )
+from app.core.admin_override import admin_override, is_admin
+from app.core.audit import record_audit
 from app.modules.quality.services import authz, lots as lot_service
 from app.modules.quality.services import order_project_inspection as opi
 from app.modules.quality.services.lots import LotError
@@ -105,7 +108,7 @@ def _to_responses(db: Session, lots: list[QualityInspectionLot], detail: bool = 
                     photo_users[ph.uploaded_by_id] = users.get(ph.uploaded_by_id) or next(
                         (u.name or u.email for u in db.query(User).filter(User.id == ph.uploaded_by_id)), None)
             resp.photos = [{"id": ph.id, "result_id": ph.result_id, "file_name": ph.file_name, "caption": ph.caption,
-                            "uploaded_by_name": photo_users.get(ph.uploaded_by_id), "created_at": ph.created_at} for ph in photos]
+                            "uploaded_by_id": ph.uploaded_by_id, "uploaded_by_name": photo_users.get(ph.uploaded_by_id), "created_at": ph.created_at} for ph in photos]
             fai = db.query(QualityFirstArticle).filter(QualityFirstArticle.lot_id == l.id).first()
             resp.first_article = {"id": fai.id, "fai_number": fai.fai_number, "status": fai.status, "trigger": fai.trigger} if fai else None
             if l.source_type == "work_order_operation":
@@ -405,7 +408,84 @@ async def close_lot(lot_id: int, db: Session = Depends(get_db), user: User = Dep
 @router.post("/{lot_id}/cancel", response_model=QualityInspectionLotResponse)
 async def cancel_lot(lot_id: int, payload: QualityLotCancelPayload, db: Session = Depends(get_db), user: User = Depends(_CAN_EDIT)):
     lot = _get_or_404(db, lot_id, user, lock=True)
-    _run(db, lambda: lot_service.cancel(db, lot, user, payload.reason))
+    override = False
+    if lot.status in QUALITY_LOT_OPEN_STATUSES and lot_service.cancel_needs_override(lot):
+        # ERP lock: only manual lots are cancelled. An admin may still cancel a GRN / work order / gate lot with no stock behind it.
+        admin_override(db, user, reason=payload.override_reason or payload.reason, lock=lot_service.CANCEL_LOCK,
+                       entity_type="quality_inspection_lot", entity_id=lot.id, module_key="quality", action="cancel",
+                       summary=f"Inspection lot {lot.lot_number} ({lot.source_type.replace('_', ' ')}) cancelled",
+                       old_value={"status": lot.status})
+        override = True
+    _run(db, lambda: lot_service.cancel(db, lot, user, payload.reason, admin_override_ok=override))
+    return _detail(db, lot_id)
+
+
+# ---------------------------------------------------------------------------
+# Corrections (2026-12-10): lot details, clearing a result row, sending results
+# back, admin reopen of a decided lot.
+# ---------------------------------------------------------------------------
+
+@router.patch("/{lot_id}", response_model=QualityInspectionLotResponse)
+async def update_lot_header(lot_id: int, payload: QualityLotHeaderUpdate, db: Session = Depends(get_db), user: User = Depends(require_app_access("quality"))):
+    lot = _get_or_404(db, lot_id, user, lock=True)
+    _ensure_lot_work(user, lot, ("lot_details", "edit"))
+    changes = _run(db, lambda: _header_and_audit(db, lot, payload.model_dump(exclude_unset=True), user))
+    if not changes:
+        raise HTTPException(status_code=422, detail="Nothing changed — edit the quantity, batch, vendor or remarks, then save.")
+    return _detail(db, lot_id)
+
+
+def _header_and_audit(db: Session, lot: QualityInspectionLot, data: dict, user: User) -> dict:
+    changes = lot_service.update_header(db, lot, data, user)
+    if changes:
+        record_audit(db, entity_type="quality_inspection_lot", entity_id=lot.id, action="update", module_key="quality",
+                     summary=f"Lot {lot.lot_number} details corrected: {', '.join(k.replace('_', ' ') for k in changes)}",
+                     old_value={k: v[0] for k, v in changes.items()}, new_value={k: v[1] for k, v in changes.items()}, user_id=user.id)
+    return changes
+
+
+@router.post("/{lot_id}/results/{result_id}/clear", response_model=QualityInspectionLotResponse)
+async def clear_result(lot_id: int, result_id: int, db: Session = Depends(get_db), user: User = Depends(require_app_access("quality"))):
+    lot = _get_or_404(db, lot_id, user, lock=True)
+    _ensure_lot_work(user, lot, ("results", "edit"))
+    _run(db, lambda: lot_service.clear_result(db, lot, result_id, user))
+    return _detail(db, lot_id)
+
+
+@router.post("/{lot_id}/recall-results", response_model=QualityInspectionLotResponse)
+async def recall_results(lot_id: int, payload: QualityLotRecallPayload, db: Session = Depends(get_db),
+                         user: User = Depends(require_app_access("quality"))):
+    # The inspector's lead (Inspection Lots › Send results back › Approve) or an admin (admins hold no approve grant).
+    if not is_admin(user):
+        ensure_feature_action(user, "quality", "inspection_lots", "recall_results", "approve")
+    lot = _get_or_404(db, lot_id, user, lock=True)
+
+    def _do():
+        lot_service.recall_results(db, lot, user, payload.reason)
+        record_audit(db, entity_type="quality_inspection_lot", entity_id=lot.id, action="recall_results", module_key="quality",
+                     summary=f"Results of lot {lot.lot_number} sent back to inspection. Reason: {payload.reason.strip()}", user_id=user.id)
+    _run(db, _do)
+    return _detail(db, lot_id)
+
+
+@router.post("/{lot_id}/admin-reopen", response_model=QualityInspectionLotResponse)
+async def admin_reopen_lot(lot_id: int, payload: QualityLotAdminReopenPayload, db: Session = Depends(get_db),
+                           user: User = Depends(require_app_access("quality"))):
+    lot = _get_or_404(db, lot_id, user, lock=True)
+    lock = (f"Lot {lot.lot_number} is decided — a decision is final. Correct it with a re-inspection lot or an NCR.")
+    # Refuse first (for everyone, admin included) when the decision can't be reversed cleanly.
+    problem = lot_service.reopen_problem(db, lot)
+    if problem:
+        raise HTTPException(status_code=409, detail=problem)
+    reason = admin_override(db, user, reason=payload.override_reason, lock=lock, entity_type="quality_inspection_lot",
+                            entity_id=lot.id, module_key="quality", action="reopen",
+                            summary=f"Usage decision of lot {lot.lot_number} reopened",
+                            old_value={"decision": lot.decision, "accepted_qty": lot.accepted_qty, "rejected_qty": lot.rejected_qty})
+
+    def _do():
+        lot_service.admin_reopen(db, lot, user)
+        lot.remarks = ((lot.remarks or "") + f"\nDecision reopened by admin {user.name or user.email}: {reason}").strip()
+    _run(db, _do)
     return _detail(db, lot_id)
 
 
@@ -470,6 +550,30 @@ async def get_photo(lot_id: int, photo_id: int, db: Session = Depends(get_db), u
     content, content_type = await download_file_content(settings.SHAREPOINT_SITE_ID, ph.file_path)
     return Response(content=content, media_type=ph.content_type or content_type,
                     headers={"Content-Disposition": f'inline; filename="{ph.file_name}"', "Cache-Control": "private, max-age=3600"})
+
+
+@router.patch("/{lot_id}/photos/{photo_id}", response_model=QualityInspectionLotResponse)
+async def update_photo(lot_id: int, photo_id: int, payload: QualityLotPhotoUpdate, db: Session = Depends(get_db),
+                       user: User = Depends(require_feature_action("quality", "inspection_lots", "photos", "edit"))):
+    lot = _get_or_404(db, lot_id, user)
+    ph = db.query(QualityLotPhoto).filter(QualityLotPhoto.id == photo_id, QualityLotPhoto.lot_id == lot_id).first()
+    if not ph:
+        raise HTTPException(status_code=404, detail="Photo not found — it may have been removed. Refresh the page.")
+    if lot.status not in QUALITY_LOT_OPEN_STATUSES:
+        raise HTTPException(status_code=409, detail=f"Lot {lot.lot_number} is decided — its photos are part of the record and can't be changed.")
+    if ph.uploaded_by_id != user.id and user.role != "admin":
+        raise HTTPException(status_code=403, detail="Only the person who added the photo (or an admin) can change its caption or characteristic.")
+    data = payload.model_dump(exclude_unset=True)
+    if "result_id" in data and data["result_id"] is not None and data["result_id"] not in {r.id for r in lot.results}:
+        raise HTTPException(status_code=422, detail=f"Result row #{data['result_id']} doesn't belong to lot {lot.lot_number}.")
+    if "caption" in data:
+        ph.caption = ((data["caption"] or "").strip() or None)
+        if ph.caption:
+            ph.caption = ph.caption[:255]
+    if "result_id" in data:
+        ph.result_id = data["result_id"]
+    db.commit()
+    return _detail(db, lot_id)
 
 
 @router.delete("/{lot_id}/photos/{photo_id}", response_model=QualityInspectionLotResponse)

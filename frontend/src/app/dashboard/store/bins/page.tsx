@@ -26,6 +26,9 @@ import Select from '@/components/shared/Select'
 import FilterMenu from '@/components/shared/FilterMenu'
 import PrintRegisterSheet from '@/components/store/PrintRegisterSheet'
 import RecLink, { safePath } from '@/components/store/RecLink'
+import AdminReverseButton from '@/components/store/AdminReverseButton'
+import { storeRecordActionsApi } from '@/lib/storeRecordActionsApi'
+import { useAuthStore } from '@/store/authStore'
 
 type BinType = 'rack' | 'shelf' | 'bin'
 type Bin = { id: number; location_id: number; parent_id: number | null; bin_type: BinType; code: string; name?: string | null; is_active: boolean }
@@ -69,6 +72,7 @@ export default function StoreBinsPage() {
 
   const [typeFilter, setTypeFilter] = useState<'' | BinType>('')
   const [moves, setMoves] = useState<Move[]>([])
+  const isAdmin = useAuthStore((s) => s.user?.role === 'admin')
   const [movesError, setMovesError] = useState('')
   // Put away = from Unassigned into a bin; Move = from the row's bin to another.
   const [moveSheet, setMoveSheet] = useState<{ mode: 'putaway' | 'move'; sources: StockRow[]; to: Bin | null } | null>(null)
@@ -428,7 +432,7 @@ export default function StoreBinsPage() {
           <h2 style={{ fontSize: 15, fontWeight: 700, color: TEXT.heading, margin: '24px 0 10px' }}>Moves &amp; Put-aways</h2>
           <div style={{ borderRadius: 18, background: GLASS.card, backdropFilter: GLASS.blur, WebkitBackdropFilter: GLASS.blur, border: `1px solid ${GLASS.border}`, boxShadow: SHADOWS.glass(), overflow: 'auto', maxHeight: 420 }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 860 }}>
-              <thead><tr>{['Move No.', 'Date', 'Type', 'Item', 'Quantity', 'From → To', 'By', 'Remarks'].map((h, hi) => <th key={h} style={h === 'Quantity' ? { ...th, textAlign: 'right' } : th}>{h}{hi === 0 && <RowCount count={moves.length} />}</th>)}</tr></thead>
+              <thead><tr>{['Move No.', 'Date', 'Type', 'Item', 'Quantity', 'From → To', 'By', 'Remarks', ...(isAdmin ? [''] : [])].map((h, hi) => <th key={h} style={h === 'Quantity' ? { ...th, textAlign: 'right' } : th}>{h}{hi === 0 && <RowCount count={moves.length} />}</th>)}</tr></thead>
               <tbody>
                 {movesError && <tr><td colSpan={8} style={{ ...td, textAlign: 'center', padding: 20, color: '#b91c1c' }}>{movesError}</td></tr>}
                 {!movesError && moves.length === 0 && <tr><td colSpan={8} style={{ ...td, textAlign: 'center', padding: 20 }}>No bin moves or put-aways in {store?.name || 'this store'} yet.</td></tr>}
@@ -446,6 +450,15 @@ export default function StoreBinsPage() {
                       <td style={{ ...td, whiteSpace: 'nowrap' }}>{m.from_bin_code || 'Unassigned'} → {m.to_bin_code || 'Unassigned'}</td>
                       <td style={td}>{m.created_by_name || '—'}</td>
                       <td style={td}>{m.remarks || '—'}</td>
+                      {isAdmin && (
+                        <td style={{ ...td, whiteSpace: 'nowrap' }}>
+                          {!m.move_number.endsWith('-R') && !moves.some((o) => o.move_number === `${m.move_number}-R`) && (
+                            <AdminReverseButton compact label="Reverse (admin)" what={`bin move ${m.move_number}`} tour="store-bin-move-reverse"
+                              message={`${fmtQty(m.quantity)} ${m.uom || ''} goes back from ${m.to_bin_code || 'Unassigned'} to ${m.from_bin_code || 'Unassigned'} as move ${m.move_number}-R. Store stock and value do not change.`}
+                              onReverse={async (reason) => { await storeRecordActionsApi.reverseBinMove(m.id, reason); load() }} />
+                          )}
+                        </td>
+                      )}
                     </tr>
                   )
                 })}

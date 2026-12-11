@@ -3,7 +3,8 @@
 import { rowOpen } from '@/components/finance/RecordLink'
 import React, { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
-import { useRequireApp } from '@/hooks/useAuth'
+import { useAuth, useRequireApp } from '@/hooks/useAuth'
+import { financeRecordActionsApi, undoBody } from '@/lib/financeRecordActionsApi'
 import { useCan } from '@/lib/permissions'
 import { accountsApi, costCentersApi } from '@/lib/api'
 import { extractErrorMessages } from '@/lib/validation'
@@ -89,7 +90,7 @@ function methodLabel(a: FixedAsset): string {
 }
 
 function RegisterTab({ canManage }: { canManage: boolean }) {
-  const { can, canDelete } = useCan()
+  const { can, canDelete, canFeature } = useCan()
   const [assets, setAssets] = useState<FixedAsset[]>([])
   const [ledgers, setLedgers] = useState<GLAccount[]>([])
   const [costCenters, setCostCenters] = useState<CostCenter[]>([])
@@ -105,6 +106,14 @@ function RegisterTab({ canManage }: { canManage: boolean }) {
   // A new asset's typed data survives a refresh / network failure (lib/formDraft.ts).
   const draft = useFormDraft(showForm ? 'finance-fixed-asset-new' : null, form, (d) => setForm({ ...emptyForm(), ...d }))
   const [disposeTarget, setDisposeTarget] = useState<FixedAsset | null>(null)
+  const [undo, setUndo] = useState<{ asset: FixedAsset; kind: 'disposal' | 'capitalisation' } | null>(null)
+  const { user } = useAuth()
+  const isAdmin = user?.role === 'admin'
+  const canUndoCap = canFeature('accounts', 'fixed_assets', 'capitalisation', 'cancel')
+  const fromQueue = (a: FixedAsset) => {
+    const x = a as FixedAsset & { vendor_invoice_line_id?: number | null; internal_order_id?: number | null }
+    return !!(x.vendor_invoice_line_id || x.internal_order_id)
+  }
 
   // State is set only after the await, so this is safe to call from an effect.
   const load = () => accountsApi.listFixedAssets(statusFilter ? { status: statusFilter } : {})
@@ -301,7 +310,9 @@ function RegisterTab({ canManage }: { canManage: boolean }) {
                   <div style={{ display: 'flex', gap: 10 }}>
                     {can('accounts', 'fixed_assets', 'edit') && <button style={linkBtnStyle} onClick={() => setEditing(a)}>Edit</button>}
                     {a.status === 'active' && canManage && <button style={linkBtnStyle} onClick={() => setDisposeTarget(a)}>Dispose</button>}
-                    {a.status === 'active' && !a.depreciated_up_to && canDelete('accounts', 'fixed_assets', a.created_by_id ?? null) && <button style={dangerLinkStyle} onClick={() => setDeleteTarget(a)}>Delete</button>}
+                    {a.status === 'active' && !a.depreciated_up_to && !fromQueue(a) && canDelete('accounts', 'fixed_assets', a.created_by_id ?? null) && <button style={dangerLinkStyle} onClick={() => setDeleteTarget(a)}>Delete</button>}
+                    {a.status === 'active' && !a.depreciated_up_to && fromQueue(a) && canUndoCap && <button style={dangerLinkStyle} onClick={() => setUndo({ asset: a, kind: 'capitalisation' })}>Undo capitalisation</button>}
+                    {a.status === 'disposed' && canManage && <button style={dangerLinkStyle} onClick={() => setUndo({ asset: a, kind: 'disposal' })}>Undo disposal</button>}
                   </div>
                 </td>
               </tr>
@@ -310,6 +321,21 @@ function RegisterTab({ canManage }: { canManage: boolean }) {
       </TableWrap>
 
       {editing && <EditAssetDialog asset={editing} ccOpts={ccOpts} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load() }} />}
+      <ReasonSheet open={!!undo} icon="undo" requireValue confirmLabel={undo?.kind === 'disposal' ? 'Undo disposal' : 'Undo capitalisation'}
+        title={undo?.kind === 'disposal' ? `Undo disposal of ${undo?.asset.asset_code}` : `Undo capitalisation of ${undo?.asset.asset_code}`}
+        message={undo?.kind === 'disposal'
+          ? 'The disposal journal is reversed (dated the disposal date) and the asset becomes active again with the values it had before. A disposal done through Retirements is undone there.'
+          : 'The asset leaves the register and its bill line / capital order goes back to the Capitalisation queue; any capitalisation journal is reversed. Not possible once depreciation is charged.'}
+        hint={isAdmin ? 'As an admin, at least 10 characters: if the original date is in a closed period the reversal is dated today, recorded as an admin override.' : undefined}
+        errorFallback="Could not undo it."
+        onCancel={() => setUndo(null)}
+        onConfirm={async (reason) => {
+          if (!undo) return
+          const body = undoBody(reason, isAdmin)
+          if (undo.kind === 'disposal') await financeRecordActionsApi.undoDisposal(undo.asset.id, body)
+          else await financeRecordActionsApi.undoCapitalisation(undo.asset.id, body)
+          setUndo(null); load()
+        }} />
       {disposeTarget && <DisposeDialog asset={disposeTarget} ledgers={ledgers} onClose={() => setDisposeTarget(null)} onDone={() => { setDisposeTarget(null); load() }} />}
       <ConfirmDialog
         open={!!deleteTarget}

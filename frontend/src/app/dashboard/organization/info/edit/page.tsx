@@ -15,6 +15,8 @@ import { extractErrorMessages } from '@/lib/validation'
 import { useCan } from '@/lib/permissions'
 import { formatDate } from '@/lib/format'
 import { TIME_ZONES, isKnownTimeZone } from '@/lib/timezones'
+import DocumentMetaSheet from '@/components/organization/DocumentMetaSheet'
+import { orgRecordActionsApi } from '@/lib/orgRecordActionsApi'
 
 const { INK, BODY, MUTED, LINE, SOFT, BLUE } = SHEET
 
@@ -369,6 +371,15 @@ export default function EditOrganizationInfoPage() {
                     {color('primary_brand_color', 'Primary Brand Color', '#ff7a45', '#FF7A45')}
                     {color('secondary_brand_color', 'Secondary Brand Color', '#1f1108', '#1F1108')}
                     {color('accent_color', 'Accent Color', '#3b82f6', '#3B82F6')}
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 10, flexWrap: 'wrap' }}>
+                    <button type="button" data-tour="org-edit-brand-reset"
+                      disabled={!form.primary_brand_color && !form.secondary_brand_color && !form.accent_color}
+                      onClick={() => setForm((f) => ({ ...f, primary_brand_color: null, secondary_brand_color: null, accent_color: null }))}
+                      style={sheetBtn('secondary', INK, !form.primary_brand_color && !form.secondary_brand_color && !form.accent_color)}>
+                      <SheetIcon name="undo" size={14} />Reset colours to default
+                    </button>
+                    <span style={{ fontSize: 12, color: MUTED }}>Clears the three colours so the portal&apos;s own (#FF7A45 / #1F1108 / #3B82F6) are used. Click Save Changes to keep it, or Cancel to leave them as they were.</span>
                   </div>
                 </SheetSection>
                 <SheetSection icon="doc" title="Documents & Email">
@@ -819,7 +830,9 @@ function DocumentsEditor({ documents, onRefresh }: { documents: CompanyDocument[
   const { canFeature } = useCan()
   const mayUpload = canFeature('organization', 'info', 'documents', 'create')
   const mayDelete = canFeature('organization', 'info', 'documents', 'delete')
+  const mayEditMeta = canFeature('organization', 'info', 'documents', 'edit')
   const mayOpen = canFeature('organization', 'info', 'documents', 'export')
+  const [editTarget, setEditTarget] = useState<CompanyDocument | null>(null)
   const [file, setFile] = useState<File | null>(null)
   const [meta, setMeta] = useState(emptyDocumentMeta())
   const [saving, setSaving] = useState(false)
@@ -866,6 +879,11 @@ function DocumentsEditor({ documents, onRefresh }: { documents: CompanyDocument[
         onConfirm={doDelete}
         onCancel={() => setDeleteTarget(null)}
       />
+      {editTarget && (
+        <DocumentMetaSheet doc={editTarget} types={DOCUMENT_TYPES} confidentialityLevels={CONFIDENTIALITY_LEVELS} extras={['description']}
+          onSave={async (patch) => { await orgRecordActionsApi.updateCompanyDocument(editTarget.id, patch); onRefresh() }}
+          onClose={() => setEditTarget(null)} />
+      )}
 
       {mayUpload && <form onSubmit={submit} style={subFormStyle}>
         <SubFormHead title="Add Company Document" editing={false} onCancel={() => undefined} />
@@ -924,6 +942,7 @@ function DocumentsEditor({ documents, onRefresh }: { documents: CompanyDocument[
                 </div>
                 <div style={{ display: 'flex', gap: 10, flexShrink: 0 }}>
                   {d.sharepoint_url && mayOpen && <a href={d.sharepoint_url} target="_blank" rel="noreferrer" style={linkBtnStyle}>Open</a>}
+                  {mayEditMeta && <button type="button" style={linkBtnStyle} onClick={() => setEditTarget(d)}>Edit details</button>}
                   {mayDelete && <button type="button" style={dangerLinkStyle} onClick={() => setDeleteTarget(d)}>Delete</button>}
                 </div>
               </div>

@@ -265,13 +265,8 @@ async def get_material_return(
     return _to_response(db, ret, user)
 
 
-@router.post("", response_model=StoreMaterialReturnResponse)
-async def create_material_return(
-    payload: StoreMaterialReturnCreate,
-    background_tasks: BackgroundTasks,
-    db: Session = Depends(get_db),
-    user: User = Depends(require_tab_action("store", "returns", "create")),
-):
+def _check_payload(db: Session, payload: StoreMaterialReturnCreate, user: User, exclude_return_id: int | None = None):
+    """Every check of a new return (also used when one is edited: its own lines then don't count as already returned)."""
     if not payload.items:
         raise HTTPException(status_code=422, detail="Add at least one item to return.")
     if payload.return_date and payload.return_date > date.today():
@@ -326,7 +321,8 @@ async def create_material_return(
             db.query(StoreMaterialReturnItem.item_id, func.sum(StoreMaterialReturnItem.quantity))
             .join(StoreMaterialReturn, StoreMaterialReturnItem.return_id == StoreMaterialReturn.id)
             .filter(StoreMaterialReturn.source_issue_id == payload.source_issue_id,
-                    StoreMaterialReturn.status.notin_(("rejected", "cancelled")))
+                    StoreMaterialReturn.status.notin_(("rejected", "cancelled", "reversed")),
+                    StoreMaterialReturn.id != (exclude_return_id or -1))
             .group_by(StoreMaterialReturnItem.item_id)
             .all()
         )
@@ -355,6 +351,18 @@ async def create_material_return(
                         f"already returned against {source_issue.issue_number} ({issued - already_returned} returnable)."
                     ),
                 )
+
+    return source, location, source_issue, department_id, department, items_by_id, conditions
+
+
+@router.post("", response_model=StoreMaterialReturnResponse)
+async def create_material_return(
+    payload: StoreMaterialReturnCreate,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_tab_action("store", "returns", "create")),
+):
+    source, location, source_issue, department_id, department, items_by_id, conditions = _check_payload(db, payload, user)
 
     ret = StoreMaterialReturn(
         return_number=generate_material_return_number(db),
@@ -516,3 +524,161 @@ async def reject_material_return(
         )
     db.commit()
     return _to_response(db, _load(db, return_id), user)
+
+
+# ── Edit / cancel / admin reverse (2026-12-10) ──────────────────────────────
+
+class ReturnReversePayload(BaseModel):
+    reason: str | None = None
+
+
+class ReturnCancelPayload(BaseModel):
+    reason: str | None = None
+
+
+@router.put("/{return_id}", response_model=StoreMaterialReturnResponse)
+async def update_material_return(
+    return_id: int,
+    payload: StoreMaterialReturnCreate,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_tab_action("store", "returns", "edit")),
+):
+    """Correct a return that is waiting for approval or was returned for
+    changes, and send it for approval again. Nothing has been posted yet."""
+    from app.core.audit import record_audit
+    from app.core.data_scope import ensure_can_change
+    from app.modules.store.services.record_actions import editable_reason, withdraw_for_edit
+
+    ret = _load(db, return_id, lock=True)
+    if not ret:
+        raise HTTPException(status_code=404, detail="Material return not found — it may have been removed. Reload Store › Returns.")
+    ensure_in_scope(db, user, ret)
+    ensure_can_change(db, user, ret, action="edit")
+    if ret.approvals:
+        raise HTTPException(status_code=409, detail=f"{ret.return_number} was raised before the central approval workflow and can't be edited — "
+                                                    "cancel it (or let its approvers reject it) and raise a new return.")
+    blocked = editable_reason(db, ret.status, RETURN_ENTITY, ret.id, ret.return_number)
+    if blocked:
+        raise HTTPException(status_code=409, detail=blocked)
+    source, location, source_issue, department_id, department, items_by_id, conditions = _check_payload(db, payload, user, exclude_return_id=ret.id)
+    from app.modules.store.services.bins import BinError, validate_bin
+    from app.modules.store.services.serials import SerialError, check_return
+    line_serials = []
+    try:
+        for p in payload.items:
+            validate_bin(db, p.bin_id, payload.location_id, what=f"'{items_by_id[p.item_id].item_name}'")
+            line_serials.append(check_return(db, items_by_id[p.item_id], p.quantity, p.serials, payload.source_issue_id))
+    except (BinError, SerialError) as e:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(e))
+    before = f"{len(ret.items)} line(s): " + ", ".join(f"item {ln.item_id} × {ln.quantity:g}" for ln in ret.items)
+    if ret.status == "pending_approval":
+        withdraw_for_edit(db, RETURN_ENTITY, ret.id, user, ret.return_number)
+    ret.location_id, ret.source_type, ret.source_issue_id = payload.location_id, source.value, payload.source_issue_id
+    ret.source_description, ret.department_id, ret.reason = payload.source_description, department_id, payload.reason
+    ret.return_date, ret.remarks = payload.return_date or ret.return_date, payload.remarks
+    ret.items.clear()
+    db.flush()
+    for p, serials in zip(payload.items, line_serials):
+        ret.items.append(StoreMaterialReturnItem(
+            item_id=p.item_id, quantity=p.quantity, condition=p.condition, batch_number=p.batch_number, remarks=p.remarks,
+            bin_id=p.bin_id, serial_numbers=serials or None,
+        ))
+    ret.status, ret.rejected_reason, ret.decided_at = "pending_approval", None, None
+    db.flush()
+    ensure_return_workflow(db)
+    ctx = _return_context(source, conditions, location, department)
+    try:
+        req = engine.submit(db, RETURN_KEY, entity_id=ret.id, requester=user,
+                            title=f"Material return {ret.return_number} — {location.name} (edited)",
+                            reference=ret.return_number, context=ctx, branch_id=location.branch_id)
+    except HTTPException as e:
+        db.rollback()
+        if e.status_code == 422:
+            raise HTTPException(status_code=422, detail=" ".join([str(e.detail), *_missing_approver_hints(ctx, location, department, user)]))
+        raise
+    record_audit(db, entity_type="store_material_return", entity_id=ret.id, action="edited", module_key="store",
+                 summary=f"{ret.return_number} edited and sent for approval again. Before: {before}"[:2000], user_id=user.id)
+    if req.status == "pending":
+        notify_event(
+            db, background_tasks, "store", "return_submitted",
+            title=f"Material return {ret.return_number} waiting for approval",
+            message=f"{user.name or user.email} edited material return {ret.return_number} at {location.name} and sent it for approval again.",
+            entity_type="material_return", entity_id=ret.id, actor=user,
+            can_open=location_opener(db, location.id), skip_user_ids=pending_approvers(req),
+        )
+    db.commit()
+    return _to_response(db, _load(db, ret.id), user)
+
+
+@router.post("/{return_id}/cancel", response_model=StoreMaterialReturnResponse)
+async def cancel_material_return(
+    return_id: int,
+    payload: ReturnCancelPayload | None = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_tab_access("store", "returns")),
+):
+    """Withdraw a return that is still waiting for approval (or was returned
+    for changes). Nothing was posted, so nothing moves."""
+    from app.core.audit import record_audit
+    from app.core.permission_registry import can_perform, is_admin_user
+    from app.modules.store.services.record_actions import returned_for_changes
+
+    ret = _load(db, return_id, lock=True)
+    if not ret:
+        raise HTTPException(status_code=404, detail="Material return not found — it may have been removed. Reload Store › Returns.")
+    ensure_in_scope(db, user, ret)
+    if not (ret.status == "pending_approval" or (ret.status == "rejected" and returned_for_changes(db, RETURN_ENTITY, ret.id))):
+        raise HTTPException(status_code=409, detail=f"{ret.return_number} is {ret.status.replace('_', ' ')} — only a return waiting for approval "
+                                                    "(or returned for changes) can be cancelled.")
+    if ret.returned_by_id != user.id and not is_admin_user(user) and not can_perform(user, "store", "returns", "delete"):
+        raise HTTPException(status_code=403, detail=f"Only the person who raised {ret.return_number}, or someone with Store › Returns › Delete, can cancel it.")
+    reason = ((payload.reason if payload else None) or "").strip() or None
+    engine.cancel_for_entity(db, RETURN_ENTITY, ret.id, user, reason or "Return cancelled")
+    for a in ret.approvals:
+        if a.status == "pending":
+            a.status = "cancelled"
+    ret.status, ret.decided_at = "cancelled", datetime.now(timezone.utc)
+    record_audit(db, entity_type="store_material_return", entity_id=ret.id, action="cancelled", module_key="store",
+                 summary=f"{ret.return_number} cancelled" + (f": {reason}" if reason else ""), user_id=user.id)
+    db.commit()
+    return _to_response(db, _load(db, ret.id), user)
+
+
+@router.post("/{return_id}/reverse", response_model=StoreMaterialReturnResponse)
+async def reverse_material_return(
+    return_id: int,
+    payload: ReturnReversePayload,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_tab_access("store", "returns")),
+):
+    """Admin override: an approved (posted) return is taken back out of stock
+    — the opposite movement of every line, at the cost it came in at."""
+    from app.core.admin_override import admin_override, is_admin
+    if not is_admin(user):  # admin check first, before any status message (review L3)
+        raise HTTPException(status_code=403, detail="Only a portal admin can reverse a posted return, with a written reason.")
+    from app.modules.store.services.record_actions import posted_rows, reverse_rows
+
+    ret = _load(db, return_id, lock=True)
+    if not ret:
+        raise HTTPException(status_code=404, detail="Material return not found — it may have been removed. Reload Store › Returns.")
+    if ret.status != "approved":
+        raise HTTPException(status_code=409, detail=f"{ret.return_number} is {ret.status.replace('_', ' ')} — only an approved (posted) return can be reversed.")
+    if any(ln.serial_numbers for ln in ret.items):
+        raise HTTPException(status_code=409, detail=f"{ret.return_number} brought back serial-numbered units, so it can't be reversed automatically — "
+                                                    "issue those units again on a Material Issue instead.")
+    reason = admin_override(db, user, reason=payload.reason, entity_type="store_material_return", entity_id=ret.id, module_key="store",
+                            lock="A material return that is approved has already put the material back into stock.",
+                            action="reverse", summary=f"Approved material return {ret.return_number} reversed")
+    rows = posted_rows(db, "material_return", ret.return_number)
+    posted = sum(float(t.quantity) for t in rows)
+    if abs(posted - sum(float(ln.quantity) for ln in ret.items)) > 1e-6:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=f"Part of {ret.return_number} went into Quality stock under an inspection lot, so it "
+                                                    "can't be reversed here — correct it through Quality › Inspection Lots.")
+    reverse_rows(db, rows, user=user, reason=reason, label=f"material return {ret.return_number}")
+    ret.status = "reversed"
+    ret.remarks = ((ret.remarks or "") + f"\nReversed by admin {user.name or user.email}: {reason}").strip()
+    db.commit()
+    return _to_response(db, _load(db, ret.id), user)

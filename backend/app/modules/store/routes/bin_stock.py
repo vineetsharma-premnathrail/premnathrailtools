@@ -191,3 +191,43 @@ async def create_bin_move(
         raise HTTPException(status_code=422, detail=str(e))
     db.commit()
     return _move_dict(db, move)
+
+
+class BinMoveReversePayload(BaseModel):
+    reason: str | None = None
+
+
+@router.post("/moves/{move_id}/reverse", status_code=201)
+async def reverse_bin_move(
+    move_id: int,
+    payload: BinMoveReversePayload,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_feature_action("store", "transfers", "bin_moves", "view")),
+):
+    """Admin override (2026-12-10): move the stock of a bin move back where it
+    came from (a new move <number>-R). Normal users simply make another move."""
+    from app.core.admin_override import admin_override, is_admin
+    if not is_admin(user):  # admin check first, before any status message (review L3)
+        raise HTTPException(status_code=403, detail="Only a portal admin can reverse a posted bin move, with a written reason.")
+    move = db.get(StoreBinMove, move_id)
+    if not move:
+        raise HTTPException(status_code=404, detail="Bin move not found — reload the page.")
+    ensure_location_allowed(db, user, move.location_id)
+    rev_number = f"{move.move_number}-R"
+    if move.move_number.endswith("-R"):
+        raise HTTPException(status_code=409, detail=f"{move.move_number} is itself a reversal — make a normal bin move instead.")
+    if db.query(StoreBinMove.id).filter(StoreBinMove.move_number == rev_number).first():
+        raise HTTPException(status_code=409, detail=f"{move.move_number} was already reversed ({rev_number}).")
+    reason = admin_override(db, user, reason=payload.reason, entity_type="store_bin_move", entity_id=move.id, module_key="store",
+                            lock="A bin move is a posted stock movement — normally you make another move back.",
+                            action="reverse", summary=f"Bin move {move.move_number} reversed")
+    try:
+        rev = move_between_bins(db, item=db.get(StoreItem, move.item_id), location_id=move.location_id, from_bin_id=move.to_bin_id,
+                                to_bin_id=move.from_bin_id, qty=move.quantity, batch_number=move.batch_number, user_id=user.id,
+                                remarks=f"Reversal of {move.move_number}: {reason}"[:1000])
+    except BinError as e:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=f"{move.move_number} can't be reversed: {e}")
+    rev.move_number = rev_number
+    db.commit()
+    return _move_dict(db, rev)

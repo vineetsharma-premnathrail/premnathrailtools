@@ -360,6 +360,13 @@ def reconciliation(db: Session, *, as_of: date | None = None) -> dict:
             "awaiting_capitalisation": queue, "capital_orders": _capital_orders_open(db, as_of)}
 
 
+def asset_snapshot(a: FixedAsset) -> dict:
+    """The register values a retirement / disposal changes — kept so an undo restores them exactly."""
+    return {"cost": float(a.cost), "accumulated_depreciation": float(a.accumulated_depreciation or 0),
+            "residual_value": float(a.residual_value or 0), "quantity": float(a.quantity or 1),
+            "depreciated_up_to": a.depreciated_up_to.isoformat() if a.depreciated_up_to else None, "status": a.status}
+
+
 def retire_asset(db: Session, *, asset_id: int, retirement_date: date, retirement_type: str,
                  retire_percent: float | None = None, retire_quantity: float | None = None,
                  sale_value: float = 0, customer_id: int | None = None, gst_rate: float | None = None,
@@ -420,7 +427,7 @@ def retire_asset(db: Session, *, asset_id: int, retirement_date: date, retiremen
                           retired_accumulated_depreciation=retired_acc, sale_value=sale_value, gain_loss=gain,
                           customer_id=customer_id if retirement_type == "sale" else None,
                           gst_rate=gst_rate if retirement_type == "sale" else None, hsn_sac_code=hsn_sac_code,
-                          reason=reason.strip(), created_by_id=user_id)
+                          reason=reason.strip(), created_by_id=user_id, undo_snapshot=asset_snapshot(a))
     db.add(ret)
     db.flush()
 

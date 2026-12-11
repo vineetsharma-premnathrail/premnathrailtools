@@ -13,6 +13,9 @@ import { extractErrorMessages } from '@/lib/validation'
 import { BORDER, GLASS, SHADOWS, TEXT } from '@/lib/theme'
 import { usePermissionWords } from '@/lib/permissionWords'
 import { chipBtnStyle, RowCount, Pill } from '@/components/shared/ui'
+import { FormSheet, SheetSection, SheetIcon, Req, Optional, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
+import DateField from '@/components/erp/DateField'
+import { orgRecordActionsApi } from '@/lib/orgRecordActionsApi'
 
 // Organization › Access Risk (SAP GRC Access Risk Analysis). The ruleset is
 // coded (backend core/sod_rules.py); this page reports who / which role
@@ -43,6 +46,11 @@ export default function AccessRiskPage() {
   const [mitigations, setMitigations] = useState<SodMitigationRow[]>([])
   const [error, setError] = useState('')
   const [withdraw, setWithdraw] = useState<SodMitigationRow | null>(null)
+  const [editM, setEditM] = useState<SodMitigationRow | null>(null)
+  const [editReason, setEditReason] = useState('')
+  const [editTo, setEditTo] = useState('')
+  const [editBusy, setEditBusy] = useState(false)
+  const [editError, setEditError] = useState('')
   const { permLabel } = usePermissionWords()
   const words = (ids: string[]) => ids.map(permLabel).join('; ')
 
@@ -60,6 +68,19 @@ export default function AccessRiskPage() {
     if (!m) return
     try { await grcApi.deleteMitigation(m.id); load() } catch (e) { setError(extractErrorMessages(e, 'Could not withdraw the mitigation.').join(' ')) }
   }
+  const openEdit = (m: SodMitigationRow) => { setEditM(m); setEditReason(m.reason); setEditTo((m.valid_to || '').slice(0, 10)); setEditError('') }
+  const saveEdit = async () => {
+    if (!editM) return
+    if (!editReason.trim()) { setEditError("Enter the mitigating control — who checks this person's work."); return }
+    const payload: { reason?: string; valid_to?: string | null; clear_valid_to?: boolean } = {}
+    if (editReason.trim() !== editM.reason) payload.reason = editReason.trim()
+    if (editTo !== (editM.valid_to || '').slice(0, 10)) { if (editTo) payload.valid_to = editTo; else payload.clear_valid_to = true }
+    if (!Object.keys(payload).length) { setEditM(null); return }
+    setEditBusy(true); setEditError('')
+    try { await orgRecordActionsApi.updateMitigation(editM.id, payload); setEditM(null); load() }
+    catch (e) { setEditError(extractErrorMessages(e, 'Could not save the mitigation.').join(' ')) }
+    finally { setEditBusy(false) }
+  }
   const unmitigatedHigh = (report?.users || []).filter((u) => u.conflicts.some((c) => c.risk === 'high' && !c.mitigation)).length
 
   return (
@@ -74,6 +95,25 @@ export default function AccessRiskPage() {
       <ConfirmDialog open={!!withdraw} title="Withdraw this mitigation?" confirmLabel="Withdraw"
         message={withdraw ? `${withdraw.user_name}'s ${withdraw.rule_id} conflict will show as unmitigated again.` : ''}
         onConfirm={doWithdraw} onCancel={() => setWithdraw(null)} />
+      {editM && (
+        <FormSheet width={560} icon="shield" title="Edit mitigation" subtitle={`${editM.user_name} · ${editM.rule_id} ${editM.rule_title}`}
+          onClose={() => setEditM(null)} busy={editBusy}
+          footer={<>
+            <button type="button" onClick={() => setEditM(null)} disabled={editBusy} style={sheetBtn('secondary', SHEET.INK, editBusy)}>Cancel</button>
+            <button type="button" onClick={saveEdit} disabled={editBusy} style={sheetBtn('primary', SHEET.BLUE, editBusy)}><SheetIcon name="check" size={16} />{editBusy ? 'Saving…' : 'Save'}</button>
+          </>}>
+          <div style={{ padding: '20px 24px' }}>
+            {editError && <div role="alert" style={{ padding: '10px 14px', marginBottom: 16, borderRadius: 10, background: 'rgba(220,38,38,0.08)', border: '1px solid rgba(220,38,38,0.2)', color: '#b91c1c', fontSize: 13 }}>{editError}</div>}
+            <SheetSection icon="shield" title="Mitigating control">
+              <label style={sheetLabel}>Who checks this person&apos;s work <Req /></label>
+              <textarea style={{ ...sheetInput, minHeight: 70, resize: 'vertical' }} value={editReason} onChange={(e) => setEditReason(e.target.value)} disabled={editBusy} />
+              <label style={{ ...sheetLabel, marginTop: 14 }}>Valid to <Optional /></label>
+              <div style={{ maxWidth: 200 }}><DateField value={editTo} onChange={setEditTo} /></div>
+              <p style={sheetHint}>Leave empty for no end date. The person and the rule stay — withdraw and record a new mitigation to change those.</p>
+            </SheetSection>
+          </div>
+        </FormSheet>
+      )}
 
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 16 }}>
         {[{ l: 'Users in conflict', v: report?.users.length ?? '—' }, { l: 'Unmitigated high risk', v: report ? unmitigatedHigh : '—' }, { l: 'Roles in conflict', v: report?.roles.length ?? '—' }, { l: 'Rules', v: rules.length }].map((t) => (
@@ -133,7 +173,10 @@ export default function AccessRiskPage() {
                   <td style={{ ...td, fontWeight: 600 }}><RecordLink href={userPath(m, 'user_id')} style={{ color: TEXT.body }} title="Open the user">{m.user_name}</RecordLink></td><td style={td}><b>{m.rule_id}</b> {m.rule_title}</td>
                   <td style={td}>{m.reason}</td><td style={td}>{m.valid_to ? new Date(m.valid_to).toLocaleDateString('en-GB') : 'No end date'}</td>
                   <td style={td}>{m.mitigated_by_name || '—'}<div style={{ fontSize: 11, color: TEXT.muted }}>{new Date(m.created_at).toLocaleDateString('en-GB')}</div></td>
-                  <td style={td}>{can('organization', 'grc', 'edit') && <button type="button" onClick={() => setWithdraw(m)} style={{ fontSize: 12, fontWeight: 600, color: '#b91c1c', background: 'none', border: 'none', cursor: 'pointer' }}>Withdraw</button>}</td>
+                  <td style={{ ...td, whiteSpace: 'nowrap' }}>{can('organization', 'grc', 'edit') && <>
+                    <button type="button" onClick={() => openEdit(m)} style={{ fontSize: 12, fontWeight: 600, color: TEXT.secondary, background: 'none', border: 'none', cursor: 'pointer' }}>Edit</button>
+                    <button type="button" onClick={() => setWithdraw(m)} style={{ fontSize: 12, fontWeight: 600, color: '#b91c1c', background: 'none', border: 'none', cursor: 'pointer' }}>Withdraw</button>
+                  </>}</td>
                 </tr>
               ))}
             </tbody>

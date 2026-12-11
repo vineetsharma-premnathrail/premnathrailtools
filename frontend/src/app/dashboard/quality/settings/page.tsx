@@ -14,9 +14,11 @@ import SearchableSelect from '@/components/erp/SearchableSelect'
 import { extractErrorMessages } from '@/lib/validation'
 import Select from '@/components/shared/Select'
 import { LIVE_QUALITY_MASTER_LISTS } from '@/components/quality/qualityLive'
-import { can } from '@/lib/permissions'
+import { can, canFeature } from '@/lib/permissions'
+import ConfirmDialog from '@/components/erp/ConfirmDialog'
+import { qualityRecordActionsApi } from '@/lib/qualityRecordActionsApi'
 
-interface Spec { key: string; group: string; label: string; type: 'int' | 'float' | 'str' | 'choice'; help?: string; choices?: [string, string][]; min?: number; max?: number }
+interface Spec { key: string; group: string; label: string; type: 'int' | 'float' | 'str' | 'choice'; help?: string; choices?: [string, string][]; min?: number; max?: number; default?: unknown }
 interface RoleUser { id: number; name: string; email: string; is_admin: boolean; is_partner: boolean; roles: string[] }
 
 const ALL_LISTS: { key: string; label: string; note: string }[] = [
@@ -33,6 +35,10 @@ export default function QualitySettingsPage() {
   const [specs, setSpecs] = useState<Spec[]>([])
   const [groups, setGroups] = useState<{ key: string; label: string }[]>([])
   const [values, setValues] = useState<Record<string, string>>({})
+  // Values as last saved — "Discard changes" goes back to them.
+  const [savedValues, setSavedValues] = useState<Record<string, string>>({})
+  const [resetSpec, setResetSpec] = useState<Spec | null>(null)
+  const [editValue, setEditValue] = useState<{ id: number; label: string; sort_order: string } | null>(null)
   const [canEdit, setCanEdit] = useState(false)
   const [lists, setLists] = useState<QualityMasterValue[]>([])
   const [newValue, setNewValue] = useState<Record<string, string>>({})
@@ -51,7 +57,9 @@ export default function QualitySettingsPage() {
       setSpecs(d.specs || [])
       setGroups(d.groups || [])
       setCanEdit(!!d.can_edit)
-      setValues(Object.fromEntries(Object.entries(d.values || {}).map(([k, v]) => [k, String(v)])))
+      const v = Object.fromEntries(Object.entries(d.values || {}).map(([k, x]) => [k, String(x)]))
+      setValues(v)
+      setSavedValues(v)
     }).catch((e) => setError(extractErrorMessages(e, 'Failed to load Quality settings.')))
     qualityApi.listMasterValues({ include_inactive: true }).then(setLists).catch(() => setLists([]))
     qualityApi.listQualityRoles().then((d) => { setRoles(d.roles || []); setUsers(d.users || []) }).catch(() => {})
@@ -72,6 +80,48 @@ export default function QualitySettingsPage() {
       load()
     } catch (err) {
       setError(extractErrorMessages(err, 'Failed to save settings.'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const dirty = specs.some((sp) => (values[sp.key] ?? '') !== (savedValues[sp.key] ?? ''))
+  // Reset to default: Quality › Quality Settings › Reset to default › Edit (inherits Settings › Edit); the server re-checks.
+  const canReset = canEdit && canFeature(user, 'quality', 'settings', 'reset_default', 'edit')
+  const defaultText = (sp: Spec) => {
+    const d = String(sp.default ?? '')
+    return sp.type === 'choice' ? (sp.choices || []).find(([v]) => v === d)?.[1] || d : d
+  }
+  const resetOne = async () => {
+    const sp = resetSpec
+    setResetSpec(null)
+    if (!sp) return
+    setError('')
+    setBusy(true)
+    try {
+      await qualityRecordActionsApi.resetSettings([sp.key])
+      setSaved(`"${sp.label}" is back to its default (${defaultText(sp)}). The change is recorded in the audit log.`)
+      load()
+    } catch (err) {
+      setError(extractErrorMessages(err, 'The setting could not be reset.'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const saveValue = async () => {
+    if (!editValue) return
+    if (!editValue.label.trim()) return setSheetError('Type the label people see in the list.')
+    const order = Number(editValue.sort_order)
+    if (editValue.sort_order.trim() === '' || Number.isNaN(order) || order < 0) return setSheetError('Sort order must be a number, 0 or more (lower shows first).')
+    setSheetError('')
+    setBusy(true)
+    try {
+      await qualityApi.updateMasterValue(editValue.id, { label: editValue.label.trim(), sort_order: Math.round(order) })
+      setEditValue(null)
+      load()
+    } catch (err) {
+      setSheetError(extractErrorMessages(err, 'The value could not be saved.'))
     } finally {
       setBusy(false)
     }
@@ -138,6 +188,9 @@ export default function QualitySettingsPage() {
     <div>
       <QualityNav />
       <MessageDialog open={!!saved} variant="success" title="Saved" message={saved} onClose={() => setSaved('')} />
+      <ConfirmDialog open={!!resetSpec} danger={false} title="Reset to default?" confirmLabel="Reset"
+        message={resetSpec ? `"${resetSpec.label}" goes back to its default value: ${defaultText(resetSpec)}. It is saved at once.` : ''}
+        onCancel={() => setResetSpec(null)} onConfirm={resetOne} />
       <PageHeader title="Quality Settings" />
       {!canEdit && <p style={{ fontSize: 13, color: '#b45309', margin: '-8px 0 14px' }}>Read-only — changing Quality settings needs &apos;Edit&apos; on Quality › Quality Settings (ask an admin).</p>}
       <ErrorBanner error={error} />
@@ -161,12 +214,24 @@ export default function QualitySettingsPage() {
                   )}
                 </Field>
                 {sp.help && <p style={{ fontSize: 11.5, color: TEXT.muted, margin: '4px 0 0' }}>{sp.help}</p>}
+                {canReset && sp.default !== undefined && String(sp.default) !== (savedValues[sp.key] ?? '') && (
+                  <button type="button" disabled={busy} onClick={() => setResetSpec(sp)} title={`Default: ${defaultText(sp)}`}
+                    style={{ background: 'none', border: 'none', padding: 0, marginTop: 4, fontSize: 12, fontWeight: 600, color: '#2563EB', cursor: 'pointer' }}>
+                    Reset to default ({defaultText(sp)})
+                  </button>
+                )}
               </div>
             ))}
           </div>
         </Section>
       ))}
-      {canEdit && <div style={{ marginBottom: 24 }}><button type="button" disabled={busy} style={primaryBtnStyle} onClick={save}>{busy ? 'Saving…' : 'Save settings'}</button></div>}
+      {canEdit && (
+        <div style={{ marginBottom: 24, display: 'flex', gap: 10, alignItems: 'center' }}>
+          <button type="button" disabled={busy || !dirty} style={primaryBtnStyle} onClick={save}>{busy ? 'Saving…' : 'Save settings'}</button>
+          {dirty && <button type="button" disabled={busy} style={secondaryBtnStyle} onClick={() => setValues(savedValues)}>Discard changes</button>}
+          {dirty && <span style={{ fontSize: 12, color: '#b45309' }}>Unsaved changes</span>}
+        </div>
+      )}
 
       <Section title="Master lists" style={{ marginBottom: 16 }}>
         <p style={{ fontSize: 12, color: TEXT.muted, margin: 0 }}>Values are never deleted — retire them so old records keep their meaning. Defect and disposition codes, characteristics and the sampling table are under Quality → Masters.</p>
@@ -178,7 +243,13 @@ export default function QualitySettingsPage() {
               {lists.filter((v) => v.list_key === l.key).map((v) => (
                 <div key={v.id} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, opacity: v.is_active ? 1 : 0.5 }}>
                   <span>{v.label}</span>
-                  {canEdit && <span onClick={() => toggleValue(v)} style={{ fontSize: 12, fontWeight: 600, cursor: 'pointer', color: v.is_active ? '#DC2626' : '#16A34A' }}>{v.is_active ? 'Retire' : 'Reactivate'}</span>}
+                  {canEdit && (
+                    <span style={{ display: 'inline-flex', gap: 12 }}>
+                      <button type="button" onClick={() => { setSheetError(''); setEditValue({ id: v.id, label: v.label, sort_order: String(v.sort_order) }) }}
+                        style={{ background: 'none', border: 'none', padding: 0, fontSize: 12, fontWeight: 600, cursor: 'pointer', color: '#2563EB' }}>Edit</button>
+                      <button type="button" onClick={() => toggleValue(v)} style={{ background: 'none', border: 'none', padding: 0, fontSize: 12, fontWeight: 600, cursor: 'pointer', color: v.is_active ? '#DC2626' : '#16A34A' }}>{v.is_active ? 'Retire' : 'Reactivate'}</button>
+                    </span>
+                  )}
                 </div>
               ))}
               {canEdit && (
@@ -192,6 +263,9 @@ export default function QualitySettingsPage() {
       <Section title="Quality roles" style={{ marginBottom: 16 }}>
         <p style={{ fontSize: 12, color: TEXT.muted, margin: 0 }}>
           Roles are Permission Matrix sets. Decisions on lots, checklist approval and these settings need the role explicitly (admins always pass). Director approval comes from Company Info → Directors; Design and Purchase approvals from module access.
+        </p>
+        <p style={{ fontSize: 12, color: TEXT.muted, margin: 0 }}>
+          To take a Quality role away, an admin removes the role (or its permissions) from the user in Organization › Role &amp; Permissions — granting here only adds.
         </p>
         {user?.role === 'admin' && (
           <div><button type="button" style={primaryBtnStyle} onClick={() => { setSheetError(''); setGranting(true) }}>+ Grant role</button></div>
@@ -220,6 +294,17 @@ export default function QualitySettingsPage() {
             {roles.map((r) => <option key={r.key} value={r.key}>{r.label}</option>)}
           </Select>
           <p style={sheetHint}>The user gets every permission of this role; permissions they already hold are kept.</p>
+        </ActionSheet>
+      )}
+
+      {editValue && canEdit && (
+        <ActionSheet icon="edit" title="Edit Value" subtitle={lists.find((x) => x.id === editValue.id)?.value || ''} onClose={() => { if (!busy) setEditValue(null) }}
+          onSubmit={saveValue} busy={busy} error={sheetError} submitLabel="Save changes">
+          <label style={sheetLabel}>Label <Req /></label>
+          <input style={sheetInput} autoFocus value={editValue.label} onChange={(e) => setEditValue({ ...editValue, label: e.target.value })} />
+          <label style={{ ...sheetLabel, ...sheetGap }}>Sort order <Req /></label>
+          <input type="number" min={0} style={sheetInput} value={editValue.sort_order} onChange={(e) => setEditValue({ ...editValue, sort_order: e.target.value })} />
+          <p style={sheetHint}>Lower numbers show first in the list. Records that already use this value keep it; only the label people see changes.</p>
         </ActionSheet>
       )}
 

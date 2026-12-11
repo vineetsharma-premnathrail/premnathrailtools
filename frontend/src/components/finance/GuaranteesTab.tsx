@@ -165,12 +165,25 @@ export default function GuaranteesTab({ initialId }: { initialId?: number | null
 
 // ─── New instrument ───────────────────────────────────────────────────
 
-function NewInstrument({ types, onClose, onSaved }: { types: Opt[]; onClose: () => void; onSaved: (bg: BankGuarantee) => void }) {
-  const [f, setF] = useState<Record<string, string>>({
+/** Fields the server lets you change once an instrument is past draft (services/guarantees.py _EDITABLE_ALWAYS). */
+const ALWAYS_EDITABLE = ['instrument_number', 'issuing_bank_name', 'counterparty_name', 'purpose', 'tender_id']
+
+function NewInstrument({ types, onClose, onSaved, existing }: { types: Opt[]; onClose: () => void; onSaved: (bg: BankGuarantee) => void; existing?: BankGuarantee }) {
+  const str = (v: unknown) => (v == null ? '' : String(v))
+  const [f, setF] = useState<Record<string, string>>(existing ? {
+    direction: existing.direction, instrument_type: existing.instrument_type, instrument_form: existing.instrument_form, amount: str(existing.amount),
+    margin_percent: str(existing.margin_percent), bank_account_id: str(existing.bank_account_id), customer_id: str(existing.customer_id),
+    vendor_id: str(existing.vendor_id), tender_id: str(existing.tender_id), counterparty_name: str(existing.counterparty_name),
+    issuing_bank_name: str(existing.issuing_bank_name), instrument_number: str(existing.instrument_number), issue_date: str(existing.issue_date),
+    expiry_date: str(existing.expiry_date), claim_expiry_date: str(existing.claim_expiry_date), purpose: str(existing.purpose),
+  } : {
     direction: 'issued', instrument_type: 'pbg', instrument_form: 'bank_guarantee', amount: '', margin_percent: '10', bank_account_id: '',
     customer_id: '', vendor_id: '', tender_id: '', counterparty_name: '', issuing_bank_name: '', instrument_number: '',
     issue_date: '', expiry_date: '', claim_expiry_date: '', purpose: '',
   })
+  // Draft (or a received, active one) = every field; after approval only the descriptive fields — amount and dates change by Extend.
+  const fullEdit = !existing || existing.status === 'draft' || (existing.direction === 'received' && existing.status === 'active')
+  const locked = (k: string) => !fullEdit && !ALWAYS_EDITABLE.includes(k)
   const [banks, setBanks] = useState<BankAccount[]>([])
   const [customers, setCustomers] = useState<Opt[]>([])
   const [vendors, setVendors] = useState<Opt[]>([])
@@ -199,35 +212,46 @@ function NewInstrument({ types, onClose, onSaved }: { types: Opt[]; onClose: () 
     setBusy(true)
     const n = (k: string) => (f[k] ? Number(f[k]) : null)
     const s = (k: string) => (f[k] ? f[k] : null)
+    const body: Record<string, unknown> = {
+      direction: f.direction, instrument_type: f.instrument_type, instrument_form: f.instrument_type === 'lc' ? 'lc' : f.instrument_form,
+      amount: Number(f.amount), margin_percent: issued && f.instrument_form !== 'deposit' && f.margin_percent !== '' ? Number(f.margin_percent) : null,
+      bank_account_id: n('bank_account_id'), customer_id: n('customer_id'), vendor_id: n('vendor_id'),
+      tender_id: n('tender_id'), counterparty_name: s('counterparty_name'), issuing_bank_name: s('issuing_bank_name'),
+      instrument_number: s('instrument_number'), issue_date: s('issue_date'), expiry_date: s('expiry_date'),
+      claim_expiry_date: s('claim_expiry_date'), purpose: s('purpose'),
+    }
     try {
-      const bg = await financeTreasuryApi.createGuarantee({
-        direction: f.direction, instrument_type: f.instrument_type, instrument_form: f.instrument_type === 'lc' ? 'lc' : f.instrument_form,
-        amount: Number(f.amount), margin_percent: issued && f.instrument_form !== 'deposit' && f.margin_percent !== '' ? Number(f.margin_percent) : null,
-        bank_account_id: n('bank_account_id'), customer_id: n('customer_id'), vendor_id: n('vendor_id'),
-        tender_id: n('tender_id'), counterparty_name: s('counterparty_name'), issuing_bank_name: s('issuing_bank_name'),
-        instrument_number: s('instrument_number'), issue_date: s('issue_date'), expiry_date: s('expiry_date'),
-        claim_expiry_date: s('claim_expiry_date'), purpose: s('purpose'),
-      })
-      onSaved(bg)
-    } catch (err) { setError(extractErrorMessages(err, 'Could not record the instrument.')) } finally { setBusy(false) }
+      if (existing) {
+        // Send only what the server accepts at this status; the direction never changes.
+        const patch: Record<string, unknown> = {}
+        for (const [k, v] of Object.entries(body)) if (k !== 'direction' && !locked(k)) patch[k] = v
+        if (existing.margin_status !== 'none') delete patch.margin_percent
+        onSaved(await financeTreasuryApi.updateGuarantee(existing.id, patch))
+      } else {
+        onSaved(await financeTreasuryApi.createGuarantee(body))
+      }
+    } catch (err) { setError(extractErrorMessages(err, existing ? 'Could not save the changes.' : 'Could not record the instrument.')) } finally { setBusy(false) }
   }
 
   return (
-    <Modal open title="New bank guarantee / LC / EMD" subtitle={issued ? 'Issued by us — saved as a draft, then sent for Finance + Director approval before you apply to the bank.' : 'Received by us from a supplier — recorded straight into the register.'}
+    <Modal open title={existing ? `Edit ${existing.bg_number}` : 'New bank guarantee / LC / EMD'}
+      subtitle={existing
+        ? (fullEdit ? 'Every field can still be changed.' : `${STATUS_LABELS[existing.status] || existing.status}: only the instrument no., bank name, beneficiary name, tender and purpose can change — amount and dates change through Extend.`)
+        : issued ? 'Issued by us — saved as a draft, then sent for Finance + Director approval before you apply to the bank.' : 'Received by us from a supplier — recorded straight into the register.'}
       icon="shield" onClose={onClose} width={960} busy={busy} raw
-      footer={<SheetFooter onCancel={onClose} onSubmit={save} busy={busy} label={issued ? 'Save draft' : 'Record'} icon={issued ? 'check' : 'plus'} />}>
+      footer={<SheetFooter onCancel={onClose} onSubmit={save} busy={busy} label={existing ? 'Save changes' : issued ? 'Save draft' : 'Record'} icon={existing ? 'check' : issued ? 'check' : 'plus'} />}>
       <SheetColumns
         left={<>
           <SheetError error={error} />
           <SheetSection icon="shield" title="Instrument">
             <SRow>
               <SField label="Direction" req style={sw(180)}>
-                <Select style={sheetInput} value={f.direction} onChange={(e) => set('direction', e.target.value)}>
+                <Select style={sheetInput} value={f.direction} disabled={!!existing} onChange={(e) => set('direction', e.target.value)}>
                   <option value="issued">Issued by us</option><option value="received">Received by us</option>
                 </Select>
               </SField>
               <SField label="Instrument" req style={sg(220, 300)}>
-                <Select style={sheetInput} value={f.instrument_type} onChange={(e) => set('instrument_type', e.target.value)}>
+                <Select style={sheetInput} value={f.instrument_type} disabled={locked('instrument_type')} onChange={(e) => set('instrument_type', e.target.value)}>
                   {types.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
                 </Select>
               </SField>
@@ -235,17 +259,17 @@ function NewInstrument({ types, onClose, onSaved }: { types: Opt[]; onClose: () 
             <SRow mb={0}>
               {issued && ['emd', 'security_deposit'].includes(f.instrument_type) && (
                 <SField label="Given as" style={sw(250)}>
-                  <Select style={sheetInput} value={f.instrument_form} onChange={(e) => set('instrument_form', e.target.value)}>
+                  <Select style={sheetInput} value={f.instrument_form} disabled={locked('instrument_form')} onChange={(e) => set('instrument_form', e.target.value)}>
                     <option value="bank_guarantee">{FORM_LABELS.bank_guarantee}</option><option value="deposit">{FORM_LABELS.deposit}</option>
                   </Select>
                 </SField>
               )}
               <SField label="Amount (₹)" req style={sw(170)}>
-                <input type="number" step="any" style={{ ...sheetInput, textAlign: 'right' }} value={f.amount} onChange={(e) => set('amount', e.target.value)} />
+                <input type="number" step="any" style={{ ...sheetInput, textAlign: 'right' }} value={f.amount} disabled={locked('amount')} onChange={(e) => set('amount', e.target.value)} />
               </SField>
               {issued && f.instrument_form !== 'deposit' && f.instrument_type !== 'lc' && (
                 <SField label="Margin %" style={sw(110)}>
-                  <input type="number" step="any" style={{ ...sheetInput, textAlign: 'right' }} value={f.margin_percent} onChange={(e) => set('margin_percent', e.target.value)} />
+                  <input type="number" step="any" style={{ ...sheetInput, textAlign: 'right' }} value={f.margin_percent} disabled={locked('margin_percent') || (!!existing && existing.margin_status !== 'none')} onChange={(e) => set('margin_percent', e.target.value)} />
                 </SField>
               )}
             </SRow>
@@ -253,15 +277,17 @@ function NewInstrument({ types, onClose, onSaved }: { types: Opt[]; onClose: () 
           <SheetSection icon="users" title={issued ? 'Beneficiary & bank' : 'Applicant & bank'}>
             <SRow>
               {issued
-                ? <SField label="Customer (beneficiary)" style={sg(240, 340)}><SearchableSelect value={f.customer_id} onChange={(v) => { setTenders([]); setF((p) => ({ ...p, customer_id: v, tender_id: '' })) }} options={customers} placeholder="Select customer…" /></SField>
-                : <SField label="Supplier (applicant)" style={sg(240, 340)}><SearchableSelect value={f.vendor_id} onChange={(v) => set('vendor_id', v)} options={vendors} placeholder="Select vendor…" /></SField>}
+                ? <SField label="Customer (beneficiary)" style={sg(240, 340)}>{locked('customer_id') ? <input style={sheetInput} disabled value={existing?.customer_name || '—'} /> : <SearchableSelect value={f.customer_id} onChange={(v) => { setTenders([]); setF((p) => ({ ...p, customer_id: v, tender_id: '' })) }} options={customers} placeholder="Select customer…" />}</SField>
+                : <SField label="Supplier (applicant)" style={sg(240, 340)}>{locked('vendor_id') ? <input style={sheetInput} disabled value={existing?.vendor_name || '—'} /> : <SearchableSelect value={f.vendor_id} onChange={(v) => set('vendor_id', v)} options={vendors} placeholder="Select vendor…" />}</SField>}
               <SField label={issued ? 'Beneficiary as on instrument' : 'Applicant as on instrument'} style={sg(240, 340)}>
                 <input style={sheetInput} value={f.counterparty_name} maxLength={255} onChange={(e) => set('counterparty_name', e.target.value)} placeholder={issued ? 'e.g. PCMM, Central Railway' : ''} />
               </SField>
             </SRow>
             <SRow mb={0}>
               <SField label={issued ? 'Our bank account' : 'Our bank account (claims credited to)'} style={sg(240, 340)}>
-                <SearchableSelect value={f.bank_account_id} onChange={(v) => set('bank_account_id', v)} options={banks.map((b) => ({ value: String(b.id), label: `${b.bank_name}${b.account_no ? ` — ${b.account_no}` : ''}` }))} placeholder="Select bank…" />
+                {locked('bank_account_id')
+                  ? <input style={sheetInput} disabled value={existing?.bank_account_label || '—'} />
+                  : <SearchableSelect value={f.bank_account_id} onChange={(v) => set('bank_account_id', v)} options={banks.map((b) => ({ value: String(b.id), label: `${b.bank_name}${b.account_no ? ` — ${b.account_no}` : ''}` }))} placeholder="Select bank…" />}
               </SField>
               {!issued && <SField label="Issuing bank (as printed)" style={sg(220, 300)}><input style={sheetInput} value={f.issuing_bank_name} onChange={(e) => set('issuing_bank_name', e.target.value)} /></SField>}
             </SRow>
@@ -277,10 +303,15 @@ function NewInstrument({ types, onClose, onSaved }: { types: Opt[]; onClose: () 
           )}
           <SheetSection icon="calendar" title="Dates">
             <SRow mb={0}>
-              {!issued && <SField label="Instrument no." style={sw(180)}><input style={sheetInput} value={f.instrument_number} onChange={(e) => set('instrument_number', e.target.value)} /></SField>}
-              {!issued && <SField label="Issue date" style={sw(160)}><DateField value={f.issue_date} onChange={(v) => set('issue_date', v)} /></SField>}
-              <SField label="Expiry date" style={sw(160)}><DateField value={f.expiry_date} onChange={(v) => set('expiry_date', v)} /></SField>
-              <SField label="Claim period ends" style={sw(170)}><DateField value={f.claim_expiry_date} onChange={(v) => set('claim_expiry_date', v)} /></SField>
+              {(!issued || (existing && existing.status !== 'draft')) && <SField label="Instrument no." style={sw(180)}><input style={sheetInput} value={f.instrument_number} onChange={(e) => set('instrument_number', e.target.value)} /></SField>}
+              {locked('expiry_date') ? <>
+                <SField label="Expiry date" style={sw(160)}><input style={sheetInput} disabled value={dmy(existing?.expiry_date || null)} /></SField>
+                <SField label="Claim period ends" style={sw(170)}><input style={sheetInput} disabled value={dmy(existing?.claim_expiry_date || null)} /></SField>
+              </> : <>
+                {!issued && <SField label="Issue date" style={sw(160)}><DateField value={f.issue_date} onChange={(v) => set('issue_date', v)} /></SField>}
+                <SField label="Expiry date" style={sw(160)}><DateField value={f.expiry_date} onChange={(v) => set('expiry_date', v)} /></SField>
+                <SField label="Claim period ends" style={sw(170)}><DateField value={f.claim_expiry_date} onChange={(v) => set('claim_expiry_date', v)} /></SField>
+              </>}
             </SRow>
           </SheetSection>
           <SheetSection icon="doc" title="Purpose">
@@ -300,7 +331,10 @@ function Detail({ id, onClose, onChanged }: { id: number; onClose: () => void; o
   const [error, setError] = useState<string[] | null>(null)
   const [action, setAction] = useState<Action | null>(null)
   const [busy, setBusy] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const [types, setTypes] = useState<Opt[]>([])
 
+  useEffect(() => { financeTreasuryApi.guaranteeMeta().then((m) => setTypes(m.instrument_types)).catch(() => {}) }, [])
   useEffect(() => {
     financeTreasuryApi.getGuarantee(id).then(setBg).catch((err) => setError(extractErrorMessages(err, 'Could not load the instrument.')))
   }, [id])
@@ -349,6 +383,9 @@ function Detail({ id, onClose, onChanged }: { id: number; onClose: () => void; o
             <StatusPill status={bg.status} labels={STATUS_LABELS} colors={STATUS_HEX} />
             {bg.status === 'submitted' && <ApprovalBadge status={bg.approval_status} stage={bg.approval_stage} />}
             <div style={{ flex: 1 }} />
+            {can('accounts', 'guarantees', 'edit') && !['released', 'invoked', 'cancelled'].includes(bg.status) && (
+              <button type="button" disabled={busy} style={secondaryBtnStyle} onClick={() => setEditing(true)}>Edit</button>
+            )}
             {buttons.filter((b) => b.show).map((b) => (
               <button key={b.a} type="button" disabled={busy} style={b.a === 'submit' || b.a === 'issue' ? primaryBtnStyle : secondaryBtnStyle}
                 onClick={() => (b.a === 'submit' ? submit() : setAction(b.a as Action))}>{b.label}</button>
@@ -401,6 +438,7 @@ function Detail({ id, onClose, onChanged }: { id: number; onClose: () => void; o
             </tbody>
           </TableWrap>
           {action && <ActionDialog bg={bg} action={action} onClose={() => setAction(null)} onDone={done} />}
+          {editing && <NewInstrument types={types} existing={bg} onClose={() => setEditing(false)} onSaved={(b) => { setEditing(false); done(b) }} />}
         </>
       )}
     </Modal>

@@ -23,6 +23,7 @@ import PoNo, { poLabel } from '@/components/p2p/PoNo'
 import SearchableSelect from '@/components/erp/SearchableSelect'
 import DateField from '@/components/erp/DateField'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
+import { p2pRecordActionsApi } from '@/lib/p2pRecordActionsApi'
 import { extractErrorMessages } from '@/lib/validation'
 
 const card: React.CSSProperties = {
@@ -82,6 +83,10 @@ export default function ItemRatesPage() {
   const [src, setSrc] = useState({ vendor_id: '', valid_from: '', valid_to: '', is_fixed: false })
   const [removeSource, setRemoveSource] = useState<ItemVendorRow | null>(null)
   const [endContract, setEndContract] = useState<ItemVendorRow | null>(null)
+  // 2026-12-10: delete a rate never used on a PO; approved-vendor rows are changed in a row form with Save / Cancel.
+  const [deleteContract, setDeleteContract] = useState<ItemVendorRow | null>(null)
+  type SrcEdit = { id: number; valid_from: string; valid_to: string; is_fixed: boolean; is_blocked: boolean; remarks: string; remarks0: string }
+  const [srcEdit, setSrcEdit] = useState<SrcEdit | null>(null)
   // Count chips narrow the supplier table: rows with a rate contract / rows on the approved-vendor list.
   const [vendorView, setVendorView] = useState<'contract' | 'approved' | null>(null)
 
@@ -287,6 +292,9 @@ export default function ItemRatesPage() {
                             <span style={{ display: 'inline-flex', gap: 6 }}>
                               <button type="button" onClick={() => openContract(v)} style={smallSecondaryBtnStyle}>{v.contract ? 'Edit contract' : 'Fix rate'}</button>
                               {v.contract && <button type="button" onClick={() => setEndContract(v)} style={smallSecondaryBtnStyle}>End</button>}
+                              {v.contract && !v.last_po && can('p2p', 'vendors', 'delete') && canFeature('p2p', 'vendors', 'info_records', 'delete') && (
+                                <button type="button" onClick={() => setDeleteContract(v)} style={{ ...smallSecondaryBtnStyle, color: '#b91c1c' }} title="Delete this rate - only while no PO used it">Delete</button>
+                              )}
                             </span>
                           )}
                         </td>
@@ -403,7 +411,7 @@ export default function ItemRatesPage() {
       {showSources && ov && (
         <FormSheet width={760} icon="shield" title={`Approved vendors — ${ov.item_code}`}
           subtitle="Optional. Once a vendor is listed, POs for this item can only go to a listed, unblocked vendor. Empty list = any vendor."
-          onClose={() => { if (!busy) setShowSources(false) }} busy={busy}
+          onClose={() => { if (!busy) { setShowSources(false); setSrcEdit(null) } }} busy={busy}
           footer={<button type="button" onClick={() => setShowSources(false)} disabled={busy} style={sheetBtn('secondary', SHEET.INK, busy)}>Close</button>}>
           <div style={{ padding: '20px 24px' }}>
             {error && <div style={errBox}>{error}</div>}
@@ -416,16 +424,47 @@ export default function ItemRatesPage() {
                     {sources.map((v) => v.source && (
                       <tr key={v.source.id}>
                         <td style={td}><RecordLink base={RECORD_BASE.vendor} row={v} idKey="vendor_id" style={{ color: TEXT.body }}>{v.vendor_name}</RecordLink>{!v.source.valid_today && !v.source.is_blocked && <Pill text="Not valid today" hex="#b45309" />}</td>
+                        {srcEdit?.id === v.source.id ? (<>
+                          <td style={{ ...td, minWidth: 300 }}>
+                            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                              <div style={{ flex: '1 1 130px' }}><label style={sheetLabel}>Valid from</label><DateField value={srcEdit.valid_from} onChange={(x) => setSrcEdit((e) => e && ({ ...e, valid_from: x }))} /></div>
+                              <div style={{ flex: '1 1 130px' }}><label style={sheetLabel}>Valid to</label><DateField value={srcEdit.valid_to} onChange={(x) => setSrcEdit((e) => e && ({ ...e, valid_to: x }))} /></div>
+                            </div>
+                            <label style={{ ...sheetLabel, marginTop: 6 }}>Remarks</label>
+                            <input value={srcEdit.remarks} onChange={(e) => setSrcEdit((x) => x && ({ ...x, remarks: e.target.value }))} style={sheetInput} />
+                          </td>
+                          <td style={td}><input type="checkbox" aria-label="Preferred" checked={srcEdit.is_fixed} onChange={(e) => setSrcEdit((x) => x && ({ ...x, is_fixed: e.target.checked }))} /></td>
+                          <td style={td}><input type="checkbox" aria-label="Blocked" checked={srcEdit.is_blocked} onChange={(e) => setSrcEdit((x) => x && ({ ...x, is_blocked: e.target.checked }))} /></td>
+                          <td style={{ ...td, whiteSpace: 'nowrap' }}>
+                            <button type="button" disabled={busy} style={smallSecondaryBtnStyle} onClick={() => {
+                              const e = srcEdit
+                              run(async () => {
+                                const body: Record<string, unknown> = { valid_from: e.valid_from || null, valid_to: e.valid_to || null, is_fixed: e.is_fixed, is_blocked: e.is_blocked }
+                                if (e.remarks !== e.remarks0) body.remarks = e.remarks.trim() || null
+                                await infoRecordsApi.updateSource(e.id, body)
+                                setSrcEdit(null)
+                              }, 'Could not save the approved vendor.')
+                            }}>{busy ? 'Saving…' : 'Save'}</button>{' '}
+                            <button type="button" disabled={busy} style={smallSecondaryBtnStyle} onClick={() => setSrcEdit(null)}>Cancel</button>
+                          </td>
+                        </>) : (<>
                         <td style={{ ...td, whiteSpace: 'nowrap' }}>{v.source.valid_from || v.source.valid_to ? `${ddmmyyyy(v.source.valid_from) || '…'} to ${ddmmyyyy(v.source.valid_to) || '…'}` : 'No end date'}</td>
-                        <td style={td}><input type="checkbox" checked={v.source.is_fixed} disabled={busy} onChange={(ev) => run(() => infoRecordsApi.updateSource(v.source!.id, { is_fixed: ev.target.checked }), 'Could not update the vendor.')} /></td>
-                        <td style={td}><input type="checkbox" checked={v.source.is_blocked} disabled={busy} onChange={(ev) => run(() => infoRecordsApi.updateSource(v.source!.id, { is_blocked: ev.target.checked }), 'Could not update the vendor.')} /></td>
-                        <td style={td}>{can('p2p', 'vendors', 'delete') && canFeature('p2p', 'vendors', 'info_records', 'delete') && <span style={{ ...linkStyle, color: '#b91c1c' }} onClick={() => setRemoveSource(v)}>Remove</span>}</td>
+                        <td style={td}>{v.source.is_fixed ? 'Yes' : '—'}</td>
+                        <td style={td}>{v.source.is_blocked ? <span style={{ color: '#b91c1c' }}>Blocked</span> : '—'}</td>
+                        <td style={{ ...td, whiteSpace: 'nowrap' }}>
+                          {canEdit && <span style={linkStyle} onClick={() => {
+                            const rm = (v.source as { remarks?: string | null }).remarks || ''
+                            setSrcEdit({ id: v.source!.id, valid_from: v.source!.valid_from || '', valid_to: v.source!.valid_to || '', is_fixed: v.source!.is_fixed, is_blocked: v.source!.is_blocked, remarks: rm, remarks0: rm })
+                          }}>Edit</span>}{' '}
+                          {can('p2p', 'vendors', 'delete') && canFeature('p2p', 'vendors', 'info_records', 'delete') && <span style={{ ...linkStyle, color: '#b91c1c' }} onClick={() => setRemoveSource(v)}>Remove</span>}
+                        </td>
+                        </>)}
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
-              <p style={sheetHint}>Preferred = first choice; Blocked = no new POs. Use it for critical items (e.g. RDSO-approved parts).</p>
+              <p style={sheetHint}>Preferred = first choice; Blocked = no new POs. Use it for critical items (e.g. RDSO-approved parts). Edit a row to change its dates, flags or remarks, then Save.</p>
             </SheetSection>
             <SheetSection icon="plus" title="Add vendor">
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'flex-end' }}>
@@ -447,6 +486,10 @@ export default function ItemRatesPage() {
         message={`${removeSource?.vendor_name || ''} will no longer be an approved vendor for this item.`}
         onConfirm={() => { const v = removeSource; setRemoveSource(null); if (v?.source) run(() => infoRecordsApi.deleteSource(v.source!.id), 'Could not remove the vendor.') }}
         onCancel={() => setRemoveSource(null)} />
+      <ConfirmDialog open={!!deleteContract} title="Delete this rate?"
+        message={`The saved rate ${money(deleteContract?.contract?.unit_price)} of ${deleteContract?.vendor_name || ''} is deleted. Only a rate no PO used can be deleted; otherwise use End.`}
+        onConfirm={() => { const v = deleteContract; setDeleteContract(null); if (v?.contract) run(() => p2pRecordActionsApi.deleteInfoRecord(v.contract!.id), 'Could not delete the rate.') }}
+        onCancel={() => setDeleteContract(null)} />
       <ConfirmDialog open={!!endContract} title="End this rate contract?"
         message={`POs to ${endContract?.vendor_name || ''} will stop taking the contract rate ${money(endContract?.contract?.unit_price)}; the last PO rate is proposed instead. Past POs are not changed.`}
         onConfirm={() => { const v = endContract; setEndContract(null); if (v?.contract) run(() => infoRecordsApi.update(v.contract!.id, { is_active: false }), 'Could not end the rate contract.') }}

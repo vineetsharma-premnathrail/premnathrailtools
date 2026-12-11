@@ -26,7 +26,8 @@ from app.modules.hr.schemas.masters import (
     HrLookupOption, HrLookupUser, HrLookupsResponse, HrLookupPerson, HrQuickAdd,
 )
 from app.modules.hr.schemas.geo_punch import HrPunchLocationCreate, HrPunchLocationResponse, HrPunchLocationUpdate
-from app.core.permissions import ensure_can_delete
+from app.core.permissions import ensure_can_delete, require_feature_action
+from pydantic import BaseModel
 from app.modules.hr.services.access import require_hr_tab
 from app.modules.hr.services.access import require_hr as require_hr_app
 
@@ -213,6 +214,35 @@ async def update_punch_location(site_id: int, payload: HrPunchLocationUpdate, db
     db.commit()
     db.refresh(s)
     return _location_out(s, {b.id: b.name for b in db.query(Branch.id, Branch.name).all()}, _count_by(db, HrEmployeeProfile.work_site_id))
+
+
+@router.delete("/punch-locations/{site_id}")
+async def delete_punch_location(site_id: int, db: Session = Depends(get_db), user: User = Depends(require_hr)):
+    """Delete a site that was never used (added by mistake). One that employees work at or that a
+    punch was recorded at is kept — deactivate it instead, so history stays intact."""
+    from app.core.audit import record_audit
+    from app.modules.hr.models.punch import HrPunch
+
+    s = db.get(HrWorkSite, site_id)
+    if s is None:
+        raise HTTPException(status_code=404, detail=f"Site #{site_id} does not exist. It may already have been deleted — refresh the list.")
+    ensure_can_delete(user, s, "hr", "masters", what="punch location")
+    uses = []
+    n = db.query(HrEmployeeProfile).filter(HrEmployeeProfile.work_site_id == site_id).count()
+    if n:
+        uses.append(_plural(n, "employee record"))
+    n = db.query(HrPunch).filter(HrPunch.location_id == site_id).count()
+    if n:
+        uses.append(f"{n} punch{'' if n == 1 else 'es'}")
+    if uses:
+        raise HTTPException(status_code=409, detail=(
+            f"Site '{s.name}' can't be deleted because it is used by {', '.join(uses)}. Deactivate it instead so it can't be "
+            "picked any more, while history stays intact."))
+    record_audit(db, entity_type="hr_work_site", entity_id=s.id, action="delete", module_key="hr",
+                 summary=f"Punch location '{s.name}' deleted (never used)", user_id=user.id)
+    db.delete(s)
+    db.commit()
+    return {"ok": True}
 
 
 @router.post("/departments", response_model=HrLookupOption, status_code=201)
@@ -553,6 +583,39 @@ async def update_shift(shift_id: int, payload: HrShiftUpdate, db: Session = Depe
         s.working_hours = _shift_hours(start, end)
     if times_changed and "is_night" not in data:
         s.is_night = end < start
+    if data.get("is_active") is False and s.is_default:
+        s.is_default = False  # an inactive shift can't stay the default
+    db.commit()
+    db.refresh(s)
+    return _shift_response(s, _count_by(db, HrEmployeeProfile.shift_id), db=db)
+
+
+class ShiftDefaultIn(BaseModel):
+    is_default: bool = True
+
+
+@router.post("/shifts/{shift_id}/default", response_model=HrShiftResponse)
+async def set_default_shift(shift_id: int, payload: ShiftDefaultIn | None = None, db: Session = Depends(get_db),
+                            user: User = Depends(require_feature_action("hr", "masters", "shift_default", "edit"))):
+    """Make this shift the company default (the one meant for an employee whose record has no shift),
+    or clear it (is_default false). Only one shift is the default at a time."""
+    from app.core.audit import record_audit
+
+    want = True if payload is None else payload.is_default
+    s = db.get(HrShift, shift_id)
+    if not s:
+        raise HTTPException(status_code=404, detail=f"Shift #{shift_id} does not exist. It may have been deleted — refresh the list.")
+    if want and not s.is_active:
+        raise HTTPException(status_code=409, detail=f"Shift '{s.code}' is inactive, so it can't be the default. Activate it first.")
+    if want:
+        previous = [o.code for o in db.query(HrShift).filter(HrShift.is_default.is_(True), HrShift.id != s.id).all()]
+        db.query(HrShift).filter(HrShift.id != s.id).update({"is_default": False}, synchronize_session=False)
+        s.is_default = True
+        summary = f"Shift {s.code} set as the default shift" + (f" (was {', '.join(previous)})" if previous else "")
+    else:
+        s.is_default = False
+        summary = f"Shift {s.code} is no longer the default shift"
+    record_audit(db, entity_type="hr_shift", entity_id=s.id, action="update", module_key="hr", summary=summary, user_id=user.id)
     db.commit()
     db.refresh(s)
     return _shift_response(s, _count_by(db, HrEmployeeProfile.shift_id), db=db)

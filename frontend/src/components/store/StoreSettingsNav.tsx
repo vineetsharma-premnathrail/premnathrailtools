@@ -14,6 +14,9 @@ export const STORE_SETTINGS_SECTIONS = [
   { href: '/dashboard/store/categories', label: 'Categories', key: 'categories', subtabKey: 'categories' },
   { href: '/dashboard/store/locations', label: 'Stores', key: 'warehouses', subtabKey: 'warehouses' },
   { href: '/dashboard/store/settings/issue-types', label: 'Issue Types', key: 'issue-types', subtabKey: 'issue_types' },
+  // Fixed in code, renamed by the admin only — under the Settings gear (backend doc_types._KIND_TAB).
+  { href: '/dashboard/store/settings/return-sources', label: 'Return Sources', key: 'return-sources', subtabKey: 'settings' },
+  { href: '/dashboard/store/settings/return-conditions', label: 'Return Conditions', key: 'return-conditions', subtabKey: 'settings' },
 ] as const
 
 export default function StoreSettingsNav() {

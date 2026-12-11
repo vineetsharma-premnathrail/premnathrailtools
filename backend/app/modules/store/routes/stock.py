@@ -1,6 +1,7 @@
 
 from app.core.like import like_escape
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.data_scope import apply_scope
@@ -435,3 +436,59 @@ def _parse_day(value: str | None, field: str):
         return _date.fromisoformat(value)
     except ValueError:
         raise HTTPException(status_code=422, detail=f"'{value}' is not a valid {field.replace('_', ' ')} — use YYYY-MM-DD.")
+
+
+# ── Admin reversal of a quarantine clear (2026-12-10) ───────────────────────
+
+from pydantic import BaseModel as _BaseModel  # noqa: E402
+
+
+class QuarantineReversePayload(_BaseModel):
+    reason: str | None = None
+
+
+@router.post("/quarantine/clear/{transaction_id}/reverse", response_model=list[StoreStockTransactionResponse])
+async def reverse_quarantine_clear(
+    transaction_id: int,
+    payload: QuarantineReversePayload,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_feature_action("store", "adjustments", "quarantine_clear", "view")),
+):
+    """Admin override: put cleared quarantine stock back into Blocked stock (a
+    'release' also takes it back out of Free stock), at the cost it moved at."""
+    from app.core.admin_override import admin_override, is_admin
+    from app.modules.store.services.record_actions import reverse_rows
+
+    if not is_admin(user):  # admin check first (review L3)
+        raise HTTPException(status_code=403, detail="Only a portal admin can reverse a quarantine clear, with a written reason.")
+    out = db.get(StoreStockTransaction, transaction_id)
+    if out is None or out.reference_type != "quarantine" or out.transaction_type != "quarantine_out":
+        raise HTTPException(status_code=404, detail="That quarantine clear wasn't found — open it again from Store › Movements.")
+    ensure_location_allowed(db, user, out.location_id)
+    marker = f"#{out.id}"
+    if db.query(StoreStockTransaction.id).filter(StoreStockTransaction.reference_type == "quarantine_reversal",
+                                                 StoreStockTransaction.reference_number == marker).first():
+        raise HTTPException(status_code=409, detail="This quarantine clear was already reversed.")
+    rows = [out]
+    if out.reference_number == "release":
+        # A release posts its quarantine_out and return_in together in one request, under the balance row lock, so
+        # the pair is the return_in of the same clear that comes after this row and before the next clear of the
+        # same item and store. Anything else than exactly one candidate is refused (review M4).
+        T = StoreStockTransaction
+        same = (T.item_id == out.item_id, T.location_id == out.location_id, T.reference_type == "quarantine")
+        next_out = db.query(func.min(T.id)).filter(*same, T.transaction_type == "quarantine_out", T.id > out.id).scalar()
+        cand = db.query(T).filter(*same, T.reference_number == "release", T.transaction_type == "return_in", T.id > out.id,
+                                  T.quantity == out.quantity, T.created_by_id == out.created_by_id, T.remarks == out.remarks,
+                                  *((T.id < next_out,) if next_out else ())).order_by(T.id).all()
+        if len(cand) != 1:
+            raise HTTPException(status_code=409, detail="The release half of this quarantine clear can't be identified for certain, "
+                                                        "so it can't be reversed automatically. Correct it with a stock adjustment instead.")
+        pair = cand[0]
+        rows.append(pair)
+    reason = admin_override(db, user, reason=payload.reason, entity_type="store_stock_transaction", entity_id=out.id, module_key="store",
+                            lock="A quarantine clear is a posted stock movement.", action="reverse",
+                            summary=f"Quarantine clear ({out.reference_number}) of {out.quantity:g} reversed")
+    txns = reverse_rows(db, rows, user=user, reason=reason, label=f"quarantine clear #{out.id}",
+                        reference_type="quarantine_reversal", reference_number=marker)
+    db.commit()
+    return [blank_model(user, _txn_to_response(db, t), _TXN_VALUE_FIELDS) for t in txns]

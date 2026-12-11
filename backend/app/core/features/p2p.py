@@ -65,6 +65,10 @@ register_features(
              "Select the winning vendor quotation, or award lines to several vendors."),
     _feature("send_to_accounts", "Send to Accounts for PO", "action", {"view": "view", "edit": "edit"},
              "Send the awarded vendors of an RFQ to Accounts with the vendor's files, and take awards back before that."),
+    # 2026-12-10: inherits Edit on R.F.Q - the access that let a purchaser empty a draft's lines before; nobody could cancel one.
+    _feature("cancel_rfq", "Discard / cancel RFQ", "action", {"view": "view", "delete": "edit", "cancel": "edit"},
+             "Discard a draft RFQ (never sent), or cancel a sent one with a reason: its requisition lines are free for a new RFQ. "
+             "Refused once a PO exists on it, and - except for an admin, with a reason - once awards are saved."),
     _feature("reopen", "Ask to reopen after Send to Accounts for PO", "action", {"view": "view", "create": "edit"},
              "Ask to take a vendor back from Accounts (its PO is cancelled if nothing was received or billed). "
              "Needs an Accounts user (Procurement > Settings) and the RFQ's purchaser to approve."),

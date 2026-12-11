@@ -85,6 +85,23 @@ def save_security_settings(db: Session, values: dict, actor) -> dict:
     return current
 
 
+def reset_security_settings(db: Session, actor) -> dict:
+    """Throw away every saved change: the policy goes back to the built-in defaults (defaults())."""
+    row = db.query(OrganizationSetting).filter(OrganizationSetting.key == SECURITY_KEY).first()
+    old = get_security_settings(db)
+    if row is not None:
+        db.delete(row)
+    new = defaults()
+    changed = {k: (old.get(k), v) for k, v in new.items() if old.get(k) != v}
+    db.add(AuditLog(
+        entity_type="security_settings", entity_id=0, action="reset", module_key="organization", subtab_key="security",
+        performed_by_id=actor.id,
+        summary=f"{actor.name} reset the security settings to the defaults"
+                + (": " + ", ".join(f"{k} {a} → {b}" for k, (a, b) in changed.items()) if changed else " (nothing had been changed)"),
+    ))
+    return new
+
+
 def client_ip(request: Request | None) -> str | None:
     if request is None:
         return None

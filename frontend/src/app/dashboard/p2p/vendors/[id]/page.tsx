@@ -17,6 +17,7 @@ import { extractErrorMessages } from '@/lib/validation'
 import { useRecordId } from '@/lib/recordRef'
 import InvalidRecordLink from '@/components/erp/InvalidRecordLink'
 import Select from '@/components/shared/Select'
+import { p2pRecordActionsApi } from '@/lib/p2pRecordActionsApi'
 import { FormSheet, SheetSection, SheetIcon, Req, SHEET, sheetBtn, sheetInput, sheetLabel } from '@/components/shared/FormSheet'
 
 const card: React.CSSProperties = {
@@ -68,6 +69,20 @@ export default function VendorDetailPage() {
   const [showImport, setShowImport] = useState(false)
   const [confirm, setConfirm] = useState<{ kind: 'doc' | 'item' | 'vendor'; id: number; name: string } | null>(null)
   const [reload, setReload] = useState(0)
+  // Correct a document's type (2026-12-10): picked in the row, saved with Save.
+  const [typeEdit, setTypeEdit] = useState<{ id: number; value: string; busy: boolean } | null>(null)
+  const saveDocType = async () => {
+    if (!typeEdit) return
+    setTypeEdit({ ...typeEdit, busy: true })
+    try {
+      const row = await p2pRecordActionsApi.changeVendorDocType(id, typeEdit.id, typeEdit.value)
+      setDocs((ds) => ds.map((d) => (d.id === row.id ? { ...d, doc_type: row.doc_type, doc_type_label: row.doc_type_label } : d)))
+      setTypeEdit(null)
+    } catch (err) {
+      setError(extractErrorMessages(err, 'Could not change the document type.').join(' '))
+      setTypeEdit((t) => t && { ...t, busy: false })
+    }
+  }
 
   useEffect(() => {
     if (!allowed || !id) return
@@ -222,7 +237,20 @@ export default function VendorDetailPage() {
               {docs.map((d) => (
                 <tr key={d.id}>
                   <td style={td}><button type="button" onClick={() => vendorsApi.openDocument(id, d.id).catch((err) => fail(err, 'Could not open the file.'))} style={{ background: 'none', border: 'none', padding: 0, color: '#2563eb', cursor: 'pointer', fontSize: 12.5, textAlign: 'left' }}>📎 {d.file_name}</button></td>
-                  <td style={td}>{d.doc_type_label}</td>
+                  <td style={td}>{typeEdit?.id === d.id ? (
+                    <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                      <Select value={typeEdit.value} onChange={(e) => setTypeEdit({ ...typeEdit, value: e.target.value })} style={{ ...inputStyle, width: 180 }}>
+                        {docTypes.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+                      </Select>
+                      <button type="button" disabled={typeEdit.busy} onClick={saveDocType} style={smallSecondaryBtnStyle}>{typeEdit.busy ? 'Saving…' : 'Save'}</button>
+                      <button type="button" disabled={typeEdit.busy} onClick={() => setTypeEdit(null)} style={smallSecondaryBtnStyle}>Cancel</button>
+                    </span>
+                  ) : (<>
+                    {d.doc_type_label}
+                    {canEditVendor && canFeature('p2p', 'vendors', 'documents', 'create') && (
+                      <button type="button" onClick={() => setTypeEdit({ id: d.id, value: d.doc_type, busy: false })} style={{ ...smallSecondaryBtnStyle, marginLeft: 8 }} title="Correct the document type">Change</button>
+                    )}
+                  </>)}</td>
                   <td style={td}>{d.uploaded_by_name || '—'}</td>
                   <td style={{ ...td, whiteSpace: 'nowrap' }}>{formatDateTime(d.created_at)}</td>
                   {/* Company rule: 'Delete' on Vendors AND only a document you uploaded. */}

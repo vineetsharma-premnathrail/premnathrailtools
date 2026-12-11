@@ -23,6 +23,9 @@ import DraftBanner from '@/components/shared/DraftBanner'
 import { FormSheet, Optional, Req, SHEET, SheetIcon, SheetSection, sheetBtn, sheetHint, sheetInput, sheetLabel } from '@/components/shared/FormSheet'
 import { MentionComposer, MentionText } from './PmChat'
 import { recordPath } from '@/lib/recordRef'
+import { ownPostOpen, projectsRecordActionsApi } from '@/lib/projectsRecordActionsApi'
+
+type CommentX = PmTaskDetail['updates'][number] & { user_id?: number | null; edited_at?: string | null }
 
 /** One task: the assignee starts it, splits it into sub-tasks, logs time,
  * comments (tagging people with @), attaches files (drawings) and completes
@@ -44,6 +47,12 @@ export default function TaskDetailView({ taskId }: { taskId: number }) {
   const [logNote, setLogNote] = useState('')
   const [subOpen, setSubOpen] = useState(false)
   const [timeOpen, setTimeOpen] = useState(false)
+  // Corrections (2026-12-10): a sub-task's name / due date, your own time entry, your own comment.
+  const [subEdit, setSubEdit] = useState<{ id: number; title: string; due: string } | null>(null)
+  const [editLogId, setEditLogId] = useState<number | null>(null)
+  const [comEdit, setComEdit] = useState<{ id: number; text: string; admin: boolean } | null>(null)
+  const [comOverride, setComOverride] = useState<{ id: number; text: string } | null>(null)
+  const [comRemove, setComRemove] = useState<{ c: CommentX; admin: boolean } | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
   const load = useCallback(() => {
@@ -89,7 +98,23 @@ export default function TaskDetailView({ taskId }: { taskId: number }) {
   const addTime = async () => {
     const h = Number(logHours)
     if (!logDate || !h || h <= 0 || h > 24) { setError('Enter the date and the hours spent (more than 0, at most 24).'); return }
-    if (await act(() => pmWorkApi.logTime(t.id, { work_date: logDate, hours: h, note: logNote.trim() || null }), 'Could not log the time.')) { setLogHours(''); setLogNote(''); setTimeOpen(false) }
+    const ok = editLogId
+      ? await act(() => projectsRecordActionsApi.editTime(editLogId, { work_date: logDate, hours: h, note: logNote.trim() || null }), 'Could not correct the time entry.')
+      : await act(() => pmWorkApi.logTime(t.id, { work_date: logDate, hours: h, note: logNote.trim() || null }), 'Could not log the time.')
+    if (ok) { setLogHours(''); setLogNote(''); setTimeOpen(false); setEditLogId(null) }
+  }
+  const closeTime = () => { setTimeOpen(false); setEditLogId(null); setLogHours(''); setLogNote(''); setLogDate(todayIso()) }
+  const saveSub = async () => {
+    if (!subEdit) return
+    if (!subEdit.title.trim()) { setError('The sub-task name can’t be empty.'); return }
+    if (await act(() => pmWorkApi.updateSubtask(subEdit.id, { title: subEdit.title.trim(), due_date: subEdit.due || null }), 'Could not change the sub-task.')) setSubEdit(null)
+  }
+  const saveComment = async () => {
+    if (!comEdit) return
+    const text = comEdit.text.trim()
+    if (!text) { setError('The comment can’t be empty — remove it instead.'); return }
+    if (comEdit.admin) { setComOverride({ id: comEdit.id, text }); return }
+    if (await act(() => projectsRecordActionsApi.editComment(comEdit.id, text), 'Could not change the comment.')) setComEdit(null)
   }
   const canLog = myEdit && t.is_assignee && t.project_status === 'active' && ['in_progress', 'blocked', 'done'].includes(t.status)
   const upload = async (files: FileList | null) => {
@@ -152,10 +177,24 @@ export default function TaskDetailView({ taskId }: { taskId: number }) {
             <div key={s.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 0', borderTop: '1px solid rgba(0,0,0,0.05)' }}>
               <input type="checkbox" checked={s.status === 'done'} disabled={!workable || !isOpen || busy}
                 onChange={(e) => act(() => pmWorkApi.updateSubtask(s.id, { status: e.target.checked ? 'done' : 'todo' }), 'Could not update the sub-task.')} />
-              <span style={{ fontSize: 13, color: s.status === 'done' ? TEXT.muted : TEXT.body, textDecoration: s.status === 'done' ? 'line-through' : 'none', flex: 1 }}>{s.title}</span>
-              {s.due_date && <span style={{ fontSize: 12, color: TEXT.muted }}>{formatDate(s.due_date)}</span>}
-              {workable && isOpen && s.status !== 'done' && (
-                <button type="button" title="Delete sub-task" onClick={() => setDelSub(s)} style={{ ...smallActionBtn('danger') }}>×</button>
+              {subEdit?.id === s.id ? (
+                <>
+                  <input style={{ ...sheetInput, flex: 1 }} value={subEdit.title} onChange={(e) => setSubEdit({ ...subEdit, title: e.target.value })} aria-label="Sub-task name" autoFocus />
+                  <div style={{ width: 150 }}><DateField value={subEdit.due} onChange={(v) => setSubEdit({ ...subEdit, due: v })} /></div>
+                  <button type="button" disabled={busy} onClick={() => setSubEdit(null)} style={smallActionBtn('secondary')}>Cancel</button>
+                  <button type="button" disabled={busy} onClick={saveSub} style={smallActionBtn('primary')}>Save</button>
+                </>
+              ) : (
+                <>
+                  <span style={{ fontSize: 13, color: s.status === 'done' ? TEXT.muted : TEXT.body, textDecoration: s.status === 'done' ? 'line-through' : 'none', flex: 1 }}>{s.title}</span>
+                  {s.due_date && <span style={{ fontSize: 12, color: TEXT.muted }}>{formatDate(s.due_date)}</span>}
+                  {workable && isOpen && s.status !== 'done' && (
+                    <button type="button" title="Change name or due date" onClick={() => setSubEdit({ id: s.id, title: s.title, due: s.due_date || '' })} style={{ ...smallActionBtn('secondary') }}>Edit</button>
+                  )}
+                  {workable && isOpen && s.status !== 'done' && (
+                    <button type="button" title="Delete sub-task" onClick={() => setDelSub(s)} style={{ ...smallActionBtn('danger') }}>×</button>
+                  )}
+                </>
               )}
             </div>
           ))}
@@ -199,6 +238,9 @@ export default function TaskDetailView({ taskId }: { taskId: number }) {
             <strong style={{ minWidth: 50 }}>{lg.hours} h</strong>
             <span style={{ flex: 1, color: TEXT.body }}>{lg.note || ''}</span>
             <span style={{ fontSize: 12, color: TEXT.muted }}>{lg.user_name}</span>
+            {(lg.user_id === user?.id || user?.role === 'admin') && myEdit && t.project_status === 'active' && (
+              <button type="button" title="Correct this entry" onClick={() => { setError(''); setEditLogId(lg.id); setLogDate(lg.work_date); setLogHours(String(lg.hours)); setLogNote(lg.note || ''); setTimeOpen(true) }} style={{ ...smallActionBtn('secondary') }}>Edit</button>
+            )}
             {lg.user_id === user?.id && t.project_status === 'active' && (
               <button type="button" onClick={() => act(() => pmWorkApi.deleteTime(lg.id), 'Could not remove the entry.')} style={{ ...smallActionBtn('danger') }}>×</button>
             )}
@@ -212,13 +254,31 @@ export default function TaskDetailView({ taskId }: { taskId: number }) {
           <MentionComposer sendLabel="Post" placeholder="Write a comment… type @ to tag someone"
             onSend={async (body, ids) => !!body && act(() => pmWorkApi.comment(t.id, body, ids), 'Could not post the comment.')} />
         </div>}
-        {comments.length === 0 ? <p style={{ fontSize: 13, color: TEXT.muted, margin: 0 }}>No comments yet.</p> : comments.map((c) => (
-          <div key={c.id} style={{ padding: '8px 0', borderTop: '1px solid rgba(0,0,0,0.05)' }}>
-            <span style={{ fontSize: 12.5, fontWeight: 700, color: TEXT.heading }}>{c.user_name}</span>
-            <span style={{ fontSize: 11.5, color: TEXT.muted, marginLeft: 8 }}>{c.created_at ? formatDateTime(c.created_at) : ''}</span>
-            <p style={{ fontSize: 13, color: TEXT.body, margin: '2px 0 0', whiteSpace: 'pre-wrap' }}><MentionText body={c.comment || ''} mentions={c.mentions || []} /></p>
-          </div>
-        ))}
+        {comments.length === 0 ? <p style={{ fontSize: 13, color: TEXT.muted, margin: 0 }}>No comments yet.</p> : (comments as CommentX[]).map((c) => {
+          // Newest first: the comments written after this one are those with a higher id.
+          const own = anyEdit && ownPostOpen(c.user_id, c.created_at, user?.id, (comments as CommentX[]).filter((x) => x.id > c.id))
+          const admin = !own && anyEdit && user?.role === 'admin' && !['closed', 'cancelled'].includes(t.project_status || '')
+          return (
+            <div key={c.id} style={{ padding: '8px 0', borderTop: '1px solid rgba(0,0,0,0.05)' }}>
+              <span style={{ fontSize: 12.5, fontWeight: 700, color: TEXT.heading }}>{c.user_name}</span>
+              <span style={{ fontSize: 11.5, color: TEXT.muted, marginLeft: 8 }}>{c.created_at ? formatDateTime(c.created_at) : ''}{c.edited_at ? ' · edited' : ''}</span>
+              {(own || admin) && comEdit?.id !== c.id && (
+                <>
+                  <button type="button" disabled={busy} onClick={() => setComEdit({ id: c.id, text: c.comment || '', admin })} style={{ ...smallActionBtn('secondary'), marginLeft: 8 }}>{admin ? 'Edit (admin)' : 'Edit'}</button>
+                  <button type="button" disabled={busy} onClick={() => setComRemove({ c, admin })} style={{ ...smallActionBtn('danger'), marginLeft: 6 }}>{admin ? 'Delete (admin)' : 'Delete'}</button>
+                </>
+              )}
+              {comEdit?.id === c.id ? (
+                <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end', marginTop: 4 }}>
+                  <textarea value={comEdit.text} onChange={(e) => setComEdit({ ...comEdit, text: e.target.value })} rows={2} aria-label="Change the comment"
+                    style={{ ...sheetInput, resize: 'vertical', minHeight: 44, fontFamily: 'inherit' }} />
+                  <button type="button" disabled={busy} onClick={() => setComEdit(null)} style={actionBtn('secondary', busy)}>Cancel</button>
+                  <button type="button" disabled={busy} onClick={saveComment} style={actionBtn('primary', busy)}>Save</button>
+                </div>
+              ) : <p style={{ fontSize: 13, color: TEXT.body, margin: '2px 0 0', whiteSpace: 'pre-wrap' }}><MentionText body={c.comment || ''} mentions={c.mentions || []} /></p>}
+            </div>
+          )
+        })}
         {history.length > 0 && (
           <>
             <p style={{ fontSize: 12, fontWeight: 700, letterSpacing: '.04em', textTransform: 'uppercase', color: TEXT.muted, margin: '16px 0 6px' }}>Status history</p>
@@ -255,10 +315,10 @@ export default function TaskDetailView({ taskId }: { taskId: number }) {
         </FormSheet>
       )}
       {timeOpen && (
-        <FormSheet width={580} icon="clock" title="Log Time" subtitle={`Hours worked on '${t.title}'.`} onClose={() => setTimeOpen(false)} busy={busy}
+        <FormSheet width={580} icon="clock" title={editLogId ? 'Correct Time Entry' : 'Log Time'} subtitle={`Hours worked on '${t.title}'.`} onClose={closeTime} busy={busy}
           footer={<>
-            <button type="button" onClick={() => setTimeOpen(false)} disabled={busy} style={sheetBtn('secondary', SHEET.INK, busy)}>Cancel</button>
-            <button type="button" onClick={addTime} disabled={busy} style={sheetBtn('primary', SHEET.BLUE, busy)}><SheetIcon name="clock" size={16} />{busy ? 'Saving…' : 'Log time'}</button>
+            <button type="button" onClick={closeTime} disabled={busy} style={sheetBtn('secondary', SHEET.INK, busy)}>Cancel</button>
+            <button type="button" onClick={addTime} disabled={busy} style={sheetBtn('primary', SHEET.BLUE, busy)}><SheetIcon name="clock" size={16} />{busy ? 'Saving…' : editLogId ? 'Save' : 'Log time'}</button>
           </>}>
           <div style={{ padding: '20px 24px' }}>
             <ErrorBanner error={error} />
@@ -298,6 +358,36 @@ export default function TaskDetailView({ taskId }: { taskId: number }) {
         requireValue
         onConfirm={(v) => { setDoneOpen(false); act(() => pmWorkApi.completeTask(t.id, v), 'Could not complete the task.') }}
         onCancel={() => setDoneOpen(false)}
+      />
+      <ConfirmDialog
+        open={!!comRemove && !comRemove.admin}
+        title="Delete this comment?"
+        message={`Delete your comment "${(comRemove?.c.comment || '').slice(0, 80)}"? Its text stays in the project History.`}
+        confirmLabel="Delete"
+        danger
+        onConfirm={() => { const x = comRemove; setComRemove(null); if (x) act(() => projectsRecordActionsApi.deleteComment(x.c.id), 'Could not delete the comment.') }}
+        onCancel={() => setComRemove(null)}
+      />
+      <PromptDialog
+        open={!!comRemove && comRemove.admin}
+        title="Delete this comment (admin)?"
+        message="Comments are kept once someone has replied or the day is over. Write the reason for admin override (at least 10 characters); it is recorded in the audit log."
+        placeholder="Reason for admin override"
+        confirmLabel="Delete comment"
+        danger
+        requireValue
+        onConfirm={(v) => { const x = comRemove; setComRemove(null); if (x) act(() => projectsRecordActionsApi.deleteComment(x.c.id, v), 'Could not delete the comment.') }}
+        onCancel={() => setComRemove(null)}
+      />
+      <PromptDialog
+        open={!!comOverride}
+        title="Change this comment (admin)?"
+        message="Comments are kept as written once someone has replied or the day is over. Write the reason for admin override (at least 10 characters); it is recorded in the audit log."
+        placeholder="Reason for admin override"
+        confirmLabel="Save comment"
+        requireValue
+        onConfirm={async (v) => { const x = comOverride; setComOverride(null); if (x && await act(() => projectsRecordActionsApi.editComment(x.id, x.text, v), 'Could not change the comment.')) setComEdit(null) }}
+        onCancel={() => setComOverride(null)}
       />
       <ConfirmDialog
         open={!!delSub}

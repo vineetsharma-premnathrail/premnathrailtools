@@ -1,12 +1,14 @@
 from datetime import date
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Query
+from pydantic import BaseModel
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.core.admin_override import admin_override
 from app.core.priority import PRIORITIES, parse_priority
 from app.core.permission_registry import can_view_tab
-from app.core.permissions import ensure_can_delete, require_app_access, require_tab_access, require_tab_action
+from app.core.permissions import ensure_can_delete, ensure_feature_action, require_app_access, require_tab_access, require_tab_action
 from app.modules.main.routes.auth import get_current_user
 from app.db.session import get_db
 from app.modules.main.models.user import User
@@ -26,6 +28,7 @@ from app.modules.projects.schemas.task import PmCommItem, PmProjectTaskResponse
 from app.modules.projects import views, workflow as wf
 from app.modules.projects import access as pm_access
 from app.modules.projects import closure
+from app.modules.projects import record_actions
 from app.modules.projects import lifecycle
 from app.modules.projects import main_projects
 from app.modules.projects.main_guard import assert_workable_project, only_workable
@@ -681,6 +684,63 @@ async def move_project_stage(
     return views.project_response(db, project, user)
 
 
+_STATUS_FEATURE = {"hold": "edit", "resume": "edit", "cancel": "cancel", "reopen": "approve"}
+
+
+def _reopen_project(db: Session, project: PmProject, reason: str | None, user: User) -> None:
+    """Closed / Cancelled -> back to where it was (owner, 2026-12-10). Work cancelled together with the
+    project comes back to its earlier status; milestones cancelled on their own stay cancelled. No commit."""
+    status = project.status
+    label = wf.PROJECT_STATUS_LABELS.get(status, status)
+    if status not in ("closed", "cancelled"):
+        raise HTTPException(status_code=409, detail=f"Can't reopen project {project.project_code}: it is {label}. Only a Closed or Cancelled project is reopened.")
+    if not reason:
+        raise HTTPException(status_code=422, detail=f"Say why {project.project_code} is reopened — the reason is saved in its history and the project manager is told.")
+    if project.parent_project_id:
+        parent = db.get(PmProject, project.parent_project_id)
+        if parent is not None and parent.status in ("closed", "cancelled"):
+            raise HTTPException(status_code=409, detail=f"{project.project_code} belongs to main project {parent.project_code}, which is "
+                                                        f"{wf.PROJECT_STATUS_LABELS.get(parent.status, parent.status)}. Reopen {parent.project_code} first.")
+    if status == "closed" and project.technically_completed_on and project.project_kind != "main":
+        new = "technically_complete"
+    else:
+        new = "active" if project.released_at else "planning"
+    restored = 0
+    if status == "cancelled":
+        note = f"Project cancelled: {project.cancel_reason}"
+        tasks = db.query(PmProjectTask).filter(PmProjectTask.project_id == project.id, PmProjectTask.status == "cancelled",
+                                               PmProjectTask.cancel_reason == note).all()
+        for t in tasks:
+            from app.modules.projects.models.task import PmTaskUpdate
+            last = (db.query(PmTaskUpdate).filter(PmTaskUpdate.task_id == t.id, PmTaskUpdate.kind == "status",
+                                                  PmTaskUpdate.to_status == "cancelled").order_by(PmTaskUpdate.id.desc()).first())
+            back = last.from_status if last and last.from_status in PM_TASK_OPEN_STATUSES else "todo"
+            t.cancel_reason = None
+            wf.set_task_status(db, t, user, back, f"Project reopened: {reason}")
+            restored += 1
+        for m in db.query(PmProjectMilestone).filter(PmProjectMilestone.project_id == project.id, PmProjectMilestone.status == "cancelled",
+                                                     PmProjectMilestone.cancel_reason == note).all():
+            started = any(t.milestone_id == m.id and t.started_at for t in tasks)
+            m.status, m.cancel_reason = ("in_progress" if started else "not_started"), None
+            restored += 1
+    project.status, project.cancel_reason, project.held_by_parent = new, None, False
+    project.closure_date, project.closed_by_id = None, None
+    project.documents_archived_at, project.documents_archived_by_id = None, None
+    actor = wf.user_label(user)
+    wf.audit(db, project.id, user, "status_changed",
+             f"Project {project.project_code}: {label} → {wf.PROJECT_STATUS_LABELS[new]} — reopened by {actor}. Reason: {reason}"
+             + (f" {restored} milestone(s) / task(s) cancelled with the project are open again." if restored else ""),
+             subtab_key="overview", field_name="status", old_value=status, new_value=new)
+    wf.notify_many(db, wf.project_owner_ids(db, project), user, "Project reopened",
+                   f"{project.project_code} {project.name} was reopened by {actor} ({label} → {wf.PROJECT_STATUS_LABELS[new]}). Reason: {reason}",
+                   "pm_project_resume", "pm_project", project.id)
+    db.flush()
+    if project.project_kind == "main":
+        main_projects.rollup_main(db, project, user)
+    else:
+        main_projects.rollup_for_sub(db, project, user)
+
+
 @router.post("/{project_id}/transition", response_model=PmProjectResponse)
 async def transition_project(
     project_id: int,
@@ -699,6 +759,14 @@ async def transition_project(
     label = wf.PROJECT_STATUS_LABELS.get(status, status)
     actor = wf.user_label(user)
     wf.require_manage(project, user, f"{action} the project")
+    if action in _STATUS_FEATURE:
+        # Hold / resume / cancel / reopen: Overview › "Hold, cancel & reopen the project" (inherits Overview › Edit).
+        ensure_feature_action(user, "projects", "overview", "project_status", _STATUS_FEATURE[action])
+    if action == "reopen":
+        _reopen_project(db, project, reason, user)
+        db.commit()
+        db.refresh(project)
+        return views.project_response(db, project, user)
     if project.project_kind == "main":
         # Main projects have their own rules (hold cascades to the subs, close needs every sub closed ...).
         main_projects.transition_main(db, background_tasks, project, payload, user)
@@ -796,7 +864,7 @@ async def transition_project(
             t.cancel_reason = closing_note
             wf.set_task_status(db, t, user, "cancelled", closing_note)
     else:
-        raise HTTPException(status_code=400, detail=f"Unknown action '{action}'. Use one of: activate, hold, resume, complete, close, cancel.")
+        raise HTTPException(status_code=400, detail=f"Unknown action '{action}'. Use one of: activate, hold, resume, complete, close, cancel, reopen.")
 
     if action in ("hold", "resume", "cancel") and status != "planning":
         verb = {"hold": "put ON HOLD", "resume": "RESUMED", "cancel": "CANCELLED"}[action]
@@ -849,16 +917,12 @@ async def project_closure(project_id: int, db: Session = Depends(get_db), user: 
     return {"status": project.status, "can_close": ready, "checks": checks}
 
 
-@router.delete("/{project_id}")
-async def delete_project(project_id: int, db: Session = Depends(get_db), user: User = Depends(require_tab_access("projects", "all_projects"))):
-    project = _get_or_404(db, project_id, user)
-    ensure_can_delete(user, project, "projects", "all_projects", what="project")
-    wf.require_manage(project, user, "delete the project", grant=("all_projects", "delete"))
-    if project.project_kind == "main":
-        subs = main_projects.subs_of(db, project.id)
-        if subs:
-            raise HTTPException(status_code=409, detail=f"Main project {project.project_code} has {len(subs)} sub project(s): {', '.join(x.project_code for x in subs[:6])}"
-                                                        f"{' ...' if len(subs) > 6 else ''}. Detach or delete them first, or cancel the main project instead so its history is kept.")
+class PmOverridePayload(BaseModel):
+    override_reason: str | None = None
+
+
+def _delete_block(db: Session, project: PmProject, project_id: int) -> None:
+    """Raises the normal-user 409 when a project may not simply be deleted (kept as history)."""
     if project.status != "planning":
         raise HTTPException(status_code=409, detail=f"Project {project.project_code} is {wf.PROJECT_STATUS_LABELS.get(project.status, project.status)}. Only projects still in Planning can be deleted; cancel it instead so its history is kept.")
     machine = db.query(MachineProject.serial_number).filter(
@@ -886,6 +950,43 @@ async def delete_project(project_id: int, db: Session = Depends(get_db), user: U
         parts = ([f"{n_tasks} task(s)"] if n_tasks else []) + ([f"{n_docs} document(s)"] if n_docs else [])
         raise HTTPException(status_code=409, detail=f"Project {project.project_code} already has {' and '.join(parts)}, which are kept as its history. "
                                                     "Use Cancel project (with a reason) instead of deleting it.")
+
+
+@router.delete("/{project_id}")
+async def delete_project(project_id: int, payload: PmOverridePayload | None = Body(None), db: Session = Depends(get_db),
+                         user: User = Depends(require_tab_access("projects", "all_projects"))):
+    """Delete a project. Normally only an empty Planning project; anything else is cancelled instead. A portal
+    admin may still delete one with a written reason (admin override, 2026-12-10) — but never when another
+    module (purchase, store, R&D, design, production, quality, a machine ...) points at it."""
+    project = _get_or_404(db, project_id, user)
+    ensure_can_delete(user, project, "projects", "all_projects", what="project")
+    wf.require_manage(project, user, "delete the project", grant=("all_projects", "delete"))
+    if project.project_kind == "main":
+        subs = main_projects.subs_of(db, project.id)
+        if subs:
+            raise HTTPException(status_code=409, detail=f"Main project {project.project_code} has {len(subs)} sub project(s): {', '.join(x.project_code for x in subs[:6])}"
+                                                        f"{' ...' if len(subs) > 6 else ''}. Detach or delete them first, or cancel the main project instead so its history is kept.")
+    from app.modules.projects.models.document import PmProjectDocument
+    override = (payload.override_reason if payload else None) or None
+    try:
+        _delete_block(db, project, project_id)
+    except HTTPException as blocked:
+        if not override:
+            raise
+        reason = admin_override(db, user, reason=override, lock=str(blocked.detail), entity_type="pm_project", entity_id=project.id,
+                                module_key="projects", action="delete", summary=f"Project {project.project_code} ({project.name}) deleted",
+                                old_value={"status": project.status, "project_code": project.project_code})
+        links = record_actions.external_links(db, project.id)
+        if links:
+            raise HTTPException(status_code=409, detail=f"Project {project.project_code} can't be deleted even by an admin: {'; '.join(links)} "
+                                                        "still point at it. Cancel the project instead, or remove those records in their own modules first.")
+        files = record_actions.purge_project_work(db, project, user)
+        wf.audit(db, project.id, user, "deleted", f"Project {project.project_code} ({project.name}) deleted by {wf.user_label(user)} (admin override). Reason: {reason}",
+                 subtab_key="overview")
+        db.delete(project)
+        db.commit()
+        await record_actions.delete_files_after_commit(files)  # only once the delete is safely committed
+        return {"message": "Project deleted (admin override)"}
     wf.audit(db, project.id, user, "deleted", f"Project {project.project_code} ({project.name}) deleted by {wf.user_label(user)}.", subtab_key="overview")
     db.query(PmProjectDocument).filter(PmProjectDocument.project_id == project_id, PmProjectDocument.is_deleted == True).delete(synchronize_session=False)  # noqa: E712
     db.delete(project)

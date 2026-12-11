@@ -54,7 +54,7 @@ const steps: TourStep[] = [
   {
     target: 'tnd-info-status',
     title: 'Status (quick edit)',
-    purpose: 'Change the tender\'s status directly from here without opening the full Edit form.',
+    purpose: 'Change the tender\'s status directly from here without opening the full Edit form. A status that closes or cancels the tender asks you to confirm first.',
     why: 'This is a quick lead-info toggle — changing it does not count as editing the requirement, so it won\'t re-arm the "Send Technical Requirement" button. Every status change is recorded on the Timeline.',
   },
   {
@@ -228,8 +228,13 @@ const steps: TourStep[] = [
   {
     target: 'tender-delete-btn',
     title: 'Delete',
-    purpose: 'Admin-only. Permanently deletes this tender.',
+    purpose: 'Deletes this tender — only its creator or an admin can, and only while no R&D work or project is linked to it.',
     why: 'This cannot be undone — a confirmation dialog appears before anything is actually deleted.',
+  },
+  {
+    target: 'tender-admin-delete-btn',
+    title: 'Delete (admin)',
+    purpose: 'Admins only. Deletes the tender although an old sales order refers to it. Asks for a reason, recorded in the audit log. A tender that a project or R&D work still uses is never deleted.',
   },
   {
     // Kept as a plain informational step, not autoActivateOnAdvance — this

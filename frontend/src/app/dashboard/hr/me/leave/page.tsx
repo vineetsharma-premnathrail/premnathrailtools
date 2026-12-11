@@ -1,7 +1,7 @@
 'use client'
 
 import Select from '@/components/shared/Select'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useAuth } from '@/hooks/useAuth'
 import { useCan } from '@/lib/permissions'
 import { hrApi } from '@/lib/api'
@@ -55,6 +55,12 @@ export default function MyLeavePage() {
   const [showForm, setShowForm] = useState(false)
   const [statusFilter, setStatusFilter] = useState('')
   const [cancelTarget, setCancelTarget] = useState<HrLeaveRequest | null>(null)
+  // Attach / replace the supporting document while the request still waits for approval
+  // (POST /hr/leave/requests/{id}/attachment; own request = My HR › Edit).
+  const attachInput = useRef<HTMLInputElement>(null)
+  const [attachTarget, setAttachTarget] = useState<HrLeaveRequest | null>(null)
+  const [attaching, setAttaching] = useState<number | null>(null)
+  const canAttach = can('hr', 'me', 'edit')
 
   const load = useCallback(() => {
     setLoading(true)
@@ -90,6 +96,26 @@ export default function MyLeavePage() {
       window.open(URL.createObjectURL(blob), '_blank', 'noopener')
     } catch (err) {
       setError(extractErrorMessages(err, 'The attachment could not be opened.'))
+    }
+  }
+
+  const pickAttachment = (r: HrLeaveRequest) => {
+    setAttachTarget(r)
+    if (attachInput.current) { attachInput.current.value = ''; attachInput.current.click() }
+  }
+  const doAttach = async (file: File | undefined) => {
+    const target = attachTarget
+    setAttachTarget(null)
+    if (!file || !target) return
+    setAttaching(target.id); setError([])
+    try {
+      await hrApi.uploadLeaveAttachment(target.id, file)
+      setNotice(`${file.name} attached to ${target.request_no}${target.attachment_path ? ' (it replaces the earlier file)' : ''}.`)
+      load()
+    } catch (err) {
+      setError(extractErrorMessages(err, `The file could not be attached to ${target.request_no}.`))
+    } finally {
+      setAttaching(null)
     }
   }
 
@@ -239,6 +265,11 @@ export default function MyLeavePage() {
                   {r.attachment_path && (
                     <span onClick={() => openAttachment(r)} style={{ fontSize: 12, fontWeight: 600, color: '#2563EB', cursor: 'pointer', marginRight: 12 }}>Attachment</span>
                   )}
+                  {r.status === 'pending' && canAttach && (
+                    <button type="button" disabled={attaching === r.id} onClick={() => pickAttachment(r)} style={{ fontSize: 12, fontWeight: 600, color: '#2563EB', cursor: 'pointer', marginRight: 12, background: 'none', border: 'none', padding: 0 }}>
+                      {attaching === r.id ? 'Attaching…' : r.attachment_path ? 'Replace file' : 'Attach file'}
+                    </button>
+                  )}
                   {r.can_cancel && (
                     <span onClick={() => setCancelTarget(r)} style={{ fontSize: 12, fontWeight: 600, color: '#DC2626', cursor: 'pointer' }}>Cancel</span>
                   )}
@@ -249,6 +280,8 @@ export default function MyLeavePage() {
         </table>
       </div>
 
+      <input ref={attachInput} type="file" accept="image/*,.pdf,.doc,.docx" style={{ display: 'none' }} aria-hidden="true" tabIndex={-1}
+        onChange={(e) => doAttach(e.target.files?.[0])} />
       <ConfirmDialog
         open={!!cancelTarget}
         title="Cancel this leave?"

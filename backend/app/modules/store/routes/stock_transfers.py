@@ -58,7 +58,7 @@ router = APIRouter(prefix="/store/stock-transfers", tags=["Store"])
 
 STATUS_LABELS = {
     "pending_approval": "Pending approval", "approved": "Approved — to dispatch", "in_transit": "In transit",
-    "received": "Received", "rejected": "Rejected", "cancelled": "Cancelled",
+    "received": "Received", "rejected": "Rejected", "cancelled": "Cancelled", "reversed": "Reversed (admin)",
 }
 NOTE_ENTITY = "store_stock_transfer_note"
 
@@ -231,13 +231,8 @@ async def get_stock_transfer(
 
 # ── Create ──────────────────────────────────────────────────────────────────
 
-@router.post("", response_model=StoreStockTransferResponse)
-async def create_stock_transfer(
-    payload: StoreStockTransferCreate,
-    background_tasks: BackgroundTasks,
-    db: Session = Depends(get_db),
-    user: User = Depends(require_tab_action("store", "transfers", "create")),
-):
+def _check_payload(db: Session, payload: StoreStockTransferCreate, user: User):
+    """Every check of a new transfer (also used when one is edited); picks the serial units."""
     if not payload.items:
         raise HTTPException(status_code=422, detail="At least one item is required")
     if payload.transfer_date and payload.transfer_date > date.today():
@@ -289,6 +284,19 @@ async def create_stock_transfer(
             picked_units.append(units)
     except (BinError, serial_svc.SerialError) as e:
         raise HTTPException(status_code=422, detail=str(e))
+
+    return from_loc, to_loc, picked_units
+
+
+@router.post("", response_model=StoreStockTransferResponse)
+async def create_stock_transfer(
+    payload: StoreStockTransferCreate,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_tab_action("store", "transfers", "create")),
+):
+    from_loc, to_loc, picked_units = _check_payload(db, payload, user)
+    from app.modules.store.services import serials as serial_svc
 
     transfer = StoreStockTransfer(
         transfer_number=generate_stock_transfer_number(db),
@@ -611,3 +619,133 @@ async def transfer_note_pdf(
     pdf = await managed_documents.pdf_of_record(db, NOTE_ENTITY, transfer.id, rev, render=render) if managed_documents else render()
     return Response(content=pdf, media_type="application/pdf",
                     headers={"Content-Disposition": f'inline; filename="Stock-Transfer-Note-{transfer.transfer_number}.pdf"'})
+
+
+# ── Edit / admin reverse (2026-12-10) ───────────────────────────────────────
+
+class TransferReversePayload(BaseModel):
+    reason: str | None = None
+
+
+@router.put("/{transfer_id}", response_model=StoreStockTransferResponse)
+async def update_stock_transfer(
+    transfer_id: int,
+    payload: StoreStockTransferCreate,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_tab_action("store", "transfers", "edit")),
+):
+    """Correct a transfer waiting for approval (or returned for changes) and
+    send it again. Nothing has moved yet (dispatch is after approval)."""
+    from app.core.audit import record_audit
+    from app.core.data_scope import ensure_can_change
+    from app.modules.store.services.record_actions import editable_reason, withdraw_for_edit
+    from app.modules.store.services import serials as serial_svc
+
+    transfer = _load(db, transfer_id, lock=True)
+    _ensure_scope_for_action(db, user, transfer)
+    ensure_can_change(db, user, transfer, action="edit")
+    blocked = editable_reason(db, transfer.status, TRANSFER_ENTITY, transfer.id, transfer.transfer_number)
+    if blocked:
+        raise HTTPException(status_code=409, detail=blocked)
+    before = ", ".join(f"item {ln.item_id} × {ln.quantity:g}" for ln in transfer.items)
+    if transfer.status == "pending_approval":
+        withdraw_for_edit(db, TRANSFER_ENTITY, transfer.id, user, transfer.transfer_number)
+    _release_serials(db, transfer)
+    db.flush()
+    from_loc, to_loc, picked_units = _check_payload(db, payload, user)
+    transfer.from_location_id, transfer.to_location_id = payload.from_location_id, payload.to_location_id
+    transfer.transfer_date = payload.transfer_date or transfer.transfer_date
+    transfer.reason, transfer.remarks = payload.reason, payload.remarks
+    transfer.items.clear()
+    db.flush()
+    for p, units in zip(payload.items, picked_units):
+        line = StoreStockTransferItem(
+            transfer_id=transfer.id, item_id=p.item_id, quantity=p.quantity,
+            batch_number=(p.batch_number or "").strip() or None, remarks=p.remarks,
+            from_bin_id=p.from_bin_id, serial_numbers=[u.serial_no for u in units] or None,
+        )
+        db.add(line)
+        if units:
+            db.flush()
+            serial_svc.book_on_transfer(db, units, line.id)
+    transfer.status, transfer.rejected_reason, transfer.decided_at, transfer.approved_by_id = "pending_approval", None, None, None
+    db.flush()
+    try:
+        req = engine.submit(
+            db, TRANSFER_KEY, entity_id=transfer.id, requester=user,
+            title=f"Stock transfer {transfer.transfer_number} — {from_loc.name} → {to_loc.name} (edited)",
+            reference=transfer.transfer_number,
+            context={"from_manager_id": from_loc.manager_user_id, "to_manager_id": to_loc.manager_user_id,
+                     "inter_plant": bool(from_loc.branch_id and to_loc.branch_id and from_loc.branch_id != to_loc.branch_id)},
+            branch_id=from_loc.branch_id,
+        )
+    except HTTPException:
+        db.rollback()
+        raise
+    record_audit(db, entity_type="store_stock_transfer", entity_id=transfer.id, action="edited", module_key="store",
+                 summary=f"{transfer.transfer_number} edited and sent for approval again. Before: {before}"[:2000], user_id=user.id)
+    if req.status == "pending":
+        notify_event(
+            db, background_tasks, "store", "transfer_submitted",
+            title=f"Stock transfer {transfer.transfer_number} waiting for approval",
+            message=f"{user.name or user.email} edited stock transfer {transfer.transfer_number} ({from_loc.name} → {to_loc.name}) and sent it again.",
+            entity_type="stock_transfer", entity_id=transfer.id, actor=user,
+            can_open=location_opener(db, from_loc.id), skip_user_ids=pending_approvers(req),
+        )
+    db.commit()
+    return _to_response(db, _load(db, transfer.id), user)
+
+
+@router.post("/{transfer_id}/reverse", response_model=StoreStockTransferResponse)
+async def reverse_stock_transfer(
+    transfer_id: int,
+    payload: TransferReversePayload,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_tab_access("store", "transfers")),
+):
+    """Admin override: a dispatched (in transit) or received transfer is
+    undone — the stock goes back to the sending store at the value it left with."""
+    from app.core.admin_override import admin_override, is_admin
+    if not is_admin(user):  # admin check first, before any status message (review L3)
+        raise HTTPException(status_code=403, detail="Only a portal admin can reverse a posted transfer, with a written reason.")
+    from app.modules.store.services.bins import BinError, ensure_pick_possible
+
+    transfer = _load(db, transfer_id, lock=True)
+    if transfer.status not in ("in_transit", "received"):
+        raise HTTPException(status_code=409, detail=f"Transfer {transfer.transfer_number} is {STATUS_LABELS.get(transfer.status, transfer.status).lower()} — "
+                                                    "only a dispatched or received transfer can be reversed (cancel it if it hasn't been dispatched).")
+    if any(ln.serial_numbers for ln in transfer.items):
+        raise HTTPException(status_code=409, detail=f"Transfer {transfer.transfer_number} moved serial-numbered units, so it can't be reversed "
+                                                    "automatically — raise a new transfer back to the sending store.")
+    if getattr(transfer, "document_type", None) == "tax_invoice":
+        raise HTTPException(status_code=409, detail=f"Transfer {transfer.transfer_number} went out on GST tax invoice {transfer.tax_invoice_number or ''} "
+                                                    "between two GSTINs — reversing the stock would leave that invoice standing. Raise a transfer back "
+                                                    "(its own tax invoice) instead.")
+    reason = admin_override(db, user, reason=payload.reason, entity_type="stock_transfer", entity_id=transfer.id, module_key="store",
+                            lock="A dispatched transfer has already moved stock — normally you raise a transfer back.",
+                            action="reverse", summary=f"Stock transfer {transfer.transfer_number} ({transfer.status}) reversed")
+    note = f"Reversal of transfer {transfer.transfer_number} by {user.name or user.email}: {reason}"[:1000]
+    try:
+        for line in sorted(transfer.items, key=lambda ln: (ln.item_id, ln.id)):
+            value = line.dispatch_value
+            if transfer.status == "received":
+                ensure_pick_possible(db, item=db.get(StoreItem, line.item_id), location_id=transfer.to_location_id, qty=line.quantity,
+                                     bin_id=line.to_bin_id, batch_number=line.batch_number)
+                out = post_stock_transaction(
+                    db, item_id=line.item_id, location_id=transfer.to_location_id, transaction_type="transfer_out", quantity=line.quantity,
+                    bin_id=line.to_bin_id, batch_number=line.batch_number, reference_type="stock_transfer",
+                    reference_number=transfer.transfer_number, transaction_date=date.today(), created_by_id=user.id, remarks=note)
+                value = out.value
+            post_stock_transaction(
+                db, item_id=line.item_id, location_id=transfer.from_location_id, transaction_type="transfer_in", quantity=line.quantity,
+                bin_id=line.from_bin_id, batch_number=line.batch_number, reference_type="stock_transfer",
+                reference_number=transfer.transfer_number, transaction_date=date.today(), created_by_id=user.id, remarks=note,
+                value=value, rate_required=False)
+    except (ValueError, BinError) as e:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=f"Transfer {transfer.transfer_number} can't be reversed: {e} Nothing was changed.")
+    transfer.status = "reversed"
+    transfer.remarks = ((transfer.remarks or "") + f"\nReversed by admin {user.name or user.email}: {reason}").strip()
+    db.commit()
+    return _to_response(db, _load(db, transfer.id), user)

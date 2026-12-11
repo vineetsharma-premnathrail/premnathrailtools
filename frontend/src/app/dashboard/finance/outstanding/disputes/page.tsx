@@ -7,7 +7,7 @@
 import { RecLink, customerHref } from '@/components/finance/RecordLink'
 import { useEffect, useState } from 'react'
 import { useRequireApp } from '@/hooks/useAuth'
-import { accountsApi } from '@/lib/api'
+import { accountsApi, usersApi } from '@/lib/api'
 import { ARDispute, OpenDocument } from '@/types'
 import { TEXT } from '@/lib/theme'
 import { extractErrorMessages } from '@/lib/validation'
@@ -48,6 +48,7 @@ export default function DisputesPage() {
   const [error, setError] = useState<string[] | null>(null)
   const [showNew, setShowNew] = useState(false)
   const [resolving, setResolving] = useState<ARDispute | null>(null)
+  const [editing, setEditing] = useState<ARDispute | null>(null)
   const [reload, setReload] = useState(0)
 
   useEffect(() => {
@@ -111,6 +112,7 @@ export default function DisputesPage() {
                 <td style={tdStyle}>{d.owner_name || '—'}</td>
                 <td style={tdStyle}><StatusPill status={d.status} labels={STATUS_LABELS} colors={STATUS_HEX} /></td>
                 <td style={{ ...tdStyle, whiteSpace: 'nowrap' }}>
+                  {canEdit && ['open', 'under_review'].includes(d.status) && <><button style={linkBtnStyle} onClick={() => setEditing(d)}>Edit</button>{' · '}</>}
                   {canEdit && d.status === 'open' && <><button style={linkBtnStyle} onClick={() => markReview(d)}>Under review</button>{canResolve && ' · '}</>}
                   {canResolve && ['open', 'under_review'].includes(d.status) && <button style={linkBtnStyle} onClick={() => setResolving(d)}>Resolve</button>}
                 </td>
@@ -119,6 +121,7 @@ export default function DisputesPage() {
         </tbody>
       </TableWrap>
       {showNew && <NewDisputeDialog onClose={() => setShowNew(false)} onDone={() => { setShowNew(false); setReload((k) => k + 1) }} />}
+      {editing && <EditDisputeDialog dispute={editing} onClose={() => setEditing(null)} onDone={() => { setEditing(null); setReload((k) => k + 1) }} />}
       {resolving && <ResolveDialog dispute={resolving} onClose={() => setResolving(null)} onDone={() => { setResolving(null); setReload((k) => k + 1) }} />}
     </div>
   )
@@ -184,6 +187,64 @@ function NewDisputeDialog({ onClose, onDone }: { onClose: () => void; onDone: ()
         <SheetSection icon="chat" title="Claim" color="#7c3aed">
           <SField label="What does the customer dispute?" req>
             <textarea style={{ ...sheetInput, minHeight: 80, resize: 'vertical' }} value={description} onChange={(e) => setDescription(e.target.value)} />
+          </SField>
+        </SheetSection>
+      </SheetBody>
+    </FormSheet>
+  )
+}
+
+/** Correct an open dispute: amount, reason, description and the person who follows it up. A resolved dispute is final. */
+function EditDisputeDialog({ dispute, onClose, onDone }: { dispute: ARDispute; onClose: () => void; onDone: () => void }) {
+  const [amount, setAmount] = useState(String(dispute.disputed_amount))
+  const [reason, setReason] = useState(dispute.reason)
+  const [description, setDescription] = useState(dispute.description)
+  const [owner, setOwner] = useState(dispute.owner_user_id ? String(dispute.owner_user_id) : '')
+  const [people, setPeople] = useState<{ value: string; label: string }[]>([])
+  const [error, setError] = useState<string[] | null>(null)
+  const [saving, setSaving] = useState(false)
+  useEffect(() => {
+    usersApi.directory().then((u) => setPeople(u.map((x) => ({ value: String(x.id), label: x.name || x.email })).sort((a, b) => a.label.localeCompare(b.label)))).catch(() => setPeople([]))
+  }, [])
+
+  async function save() {
+    setError(null)
+    if (!(Number(amount) > 0)) { setError(['Enter the disputed amount (more than zero).']); return }
+    if (!description.trim()) { setError(['Write what the customer disputes.']); return }
+    setSaving(true)
+    try {
+      const payload: Record<string, unknown> = { disputed_amount: Number(amount), reason, description: description.trim() }
+      if (owner) payload.owner_user_id = Number(owner)
+      await accountsApi.updateDispute(dispute.id, payload)
+      onDone()
+    } catch (err: unknown) {
+      setError(extractErrorMessages(err, `Could not save ${dispute.dispute_number}.`))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <FormSheet width={580} icon="flag" iconColor="#7c3aed" title={`Edit ${dispute.dispute_number}`} subtitle={`On ${dispute.invoice_number} · ${dispute.customer_name}`} onClose={onClose} busy={saving}
+      footer={<SheetFooter onCancel={onClose} onSubmit={save} busy={saving} label="Save changes" color="#7c3aed" />}>
+      <SheetBody>
+        <SheetError error={error} />
+        <SheetSection icon="doc" title="Claim" color="#7c3aed">
+          <SRow>
+            <SField label="Disputed amount (₹)" req style={sw(180)} hint={dispute.invoice_due != null ? `Invoice still due: ${inr(dispute.invoice_due)}` : undefined}>
+              <input type="number" min={0} step="0.01" style={{ ...sheetInput, textAlign: 'right' }} value={amount} onChange={(e) => setAmount(e.target.value)} />
+            </SField>
+            <SField label="Reason" req style={sw(250)}>
+              <Select style={sheetInput} value={reason} onChange={(e) => setReason(e.target.value)}>
+                {Object.entries(REASONS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </Select>
+            </SField>
+          </SRow>
+          <SField label="What does the customer dispute?" req style={{ marginBottom: 14 }}>
+            <textarea style={{ ...sheetInput, minHeight: 80, resize: 'vertical' }} value={description} onChange={(e) => setDescription(e.target.value)} />
+          </SField>
+          <SField label="Owner (follows it up)" optional style={{ maxWidth: 340 }}>
+            <SearchableSelect value={owner} onChange={setOwner} options={people} placeholder="Pick a person" />
           </SField>
         </SheetSection>
       </SheetBody>

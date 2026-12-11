@@ -2,12 +2,14 @@ from app.core.like import like_escape
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core import assignee_rules, visibility
 from app.core.priority import parse_priority
-from app.core.permissions import ensure_can_delete, require_app_access, require_tab_access, require_tab_action
+from app.core.audit import record_audit
+from app.core.permissions import ensure_can_delete, ensure_feature_action, require_app_access, require_tab_access, require_tab_action
 from app.db.session import get_db
 from app.modules.main.models.user import User
 from app.core.data_scope import ensure_can_change
@@ -431,6 +433,7 @@ async def change_stage(
 ):
     project = _get_or_404(db, project_id, user=user)
     ensure_can_change(db, user, project, default="organization", action="move to another stage")
+    ensure_feature_action(user, "rnd", "projects", "status", "edit")
     if payload.stage in ("handover", "closed"):
         _CAN_APPROVE(user)  # moving to Handover/Closed is a sign-off, not a plain edit
     if payload.stage == project.stage:
@@ -439,11 +442,58 @@ async def change_stage(
     if reason:
         raise HTTPException(status_code=400, detail=reason)
 
+    before = project.stage
     project.stage = payload.stage
+    record_audit(db, entity_type="rnd_project", entity_id=project.id, action="stage_changed", module_key="rnd",
+                 summary=f"{user.name or user.email} moved {project.project_number} from {STAGE_LABELS.get(before, before)} "
+                         f"to {STAGE_LABELS.get(payload.stage, payload.stage)}",
+                 old_value={"stage": before}, new_value={"stage": payload.stage}, user_id=user.id)
     if payload.stage == "handover" and project.handed_over_at is None:
         project.handed_over_at = datetime.now(timezone.utc)
     if payload.stage == "closed" and project.actual_end_date is None:
         project.actual_end_date = datetime.now(timezone.utc).date()
+    db.commit()
+    db.refresh(project)
+    return _to_response(db, project)
+
+
+STATUS_LABELS = {"active": "Active", "on_hold": "On hold", "cancelled": "Cancelled"}
+MIN_STATUS_REASON = 10
+
+
+class RndProjectStatusPayload(BaseModel):
+    status: str
+    reason: str | None = Field(default=None, max_length=2000)
+
+
+@router.post("/{project_id}/status", response_model=RndProjectResponse, dependencies=[Depends(_CAN_EDIT)])
+async def change_status(
+    project_id: int,
+    payload: RndProjectStatusPayload,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_app_access("rnd")),
+):
+    """Hold / Cancel (with a reason) / Resume a project (owner 2026-12-10). The reason goes to the
+    project's Timeline. Cancel needs Prototype / Research › Hold / cancel › Cancel; hold and resume › Edit."""
+    project = _get_or_404(db, project_id, user=user)
+    target = (payload.status or "").strip()
+    if target not in RND_PROJECT_STATUSES:
+        raise HTTPException(status_code=422, detail=f"'{payload.status}' isn't a project status. Use Active (resume), On hold or Cancelled.")
+    ensure_can_change(db, user, project, default="organization", action="change the status of")
+    ensure_feature_action(user, "rnd", "projects", "status", "cancel" if target == "cancelled" else "edit")
+    if target == project.status:
+        raise HTTPException(status_code=409, detail=f"{project.project_number} is already {STATUS_LABELS[target]} — refresh the page.")
+    reason = (payload.reason or "").strip()
+    if target != "active" and len(reason) < MIN_STATUS_REASON:
+        what = "cancelling" if target == "cancelled" else "putting it on hold"
+        raise HTTPException(status_code=422, detail=(
+            f"Write why you are {what} {project.project_number} (at least {MIN_STATUS_REASON} characters) — it is shown on the project's Timeline."))
+    before = project.status
+    project.status = target
+    verb = {"on_hold": "put {n} on hold", "cancelled": "cancelled {n}", "active": "resumed {n}"}[target].format(n=project.project_number)
+    record_audit(db, entity_type="rnd_project", entity_id=project.id, action=f"status_{target}", module_key="rnd",
+                 summary=f"{user.name or user.email} {verb}" + (f": {reason}" if reason else ""),
+                 old_value={"status": before}, new_value={"status": target, "reason": reason or None}, user_id=user.id)
     db.commit()
     db.refresh(project)
     return _to_response(db, project)

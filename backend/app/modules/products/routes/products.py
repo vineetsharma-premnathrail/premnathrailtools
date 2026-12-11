@@ -5,7 +5,8 @@ Lives in CRM › Products (one tab, `crm:products`; moved from Sales on 2026-10-
 The master is tab-gated, not owner-scoped: anyone who may open the tab sees every
 product, like the vendor master (owner decision, 2026-10-30)."""
 from app.core.like import like_escape
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException
+from pydantic import BaseModel
 from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session, selectinload
 
@@ -216,16 +217,63 @@ async def update_product(product_id: int, payload: ProductUpdate, db: Session = 
     return _out(_get(db, p.id))
 
 
+class ProductDeleteOverride(BaseModel):
+    """Optional body of DELETE /products/{id}: an ADMIN's written reason to delete a product that is no longer
+    in development (core/admin_override.py)."""
+    override_reason: str | None = None
+
+
+def product_references(db: Session, product_id: int) -> list[str]:
+    """Records that point at this product (each link would be silently cleared by a delete). Plain words."""
+    from app.modules.crm.models.inquiry import Inquiry, InquiryLineItem, Quotation, QuotationLineItem
+    from app.modules.crm.models.product import Product as CrmCatalogueProduct
+    from app.modules.erp.models.project import Project as ErpProject
+    from app.modules.rnd.models.project import RndProject
+    from app.modules.sales.models.order import SalesOrderLine
+
+    out: list[str] = []
+    quots = sorted({n or f"#{qid}" for qid, n in db.query(Quotation.id, Quotation.quot_number).join(
+        QuotationLineItem, QuotationLineItem.quotation_id == Quotation.id).filter(
+        or_(QuotationLineItem.product_id == product_id, QuotationLineItem.application_id == product_id)).all()})
+    if quots:
+        out.append("quotation " + ", ".join(quots[:3]) + (" and more" if len(quots) > 3 else ""))
+    inq = (db.query(Inquiry.id).filter(Inquiry.product_id == product_id).first()
+           or db.query(InquiryLineItem.id).filter(InquiryLineItem.product_id == product_id).first())
+    if inq:
+        out.append("inquiries")
+    if db.query(SalesOrderLine.id).filter(SalesOrderLine.product_id == product_id).first():
+        out.append("sales order lines")
+    if db.query(ErpProject.id).filter(ErpProject.product_id == product_id).first():
+        out.append("machines / projects")
+    if db.query(RndProject.id).filter(RndProject.product_id == product_id).first():
+        out.append("R&D projects")
+    if db.query(CrmCatalogueProduct.id).filter(CrmCatalogueProduct.product_id == product_id).first():
+        out.append("the old CRM product catalogue")
+    return out
+
+
 @router.delete("/{product_id}")
-async def delete_product(product_id: int, db: Session = Depends(get_db), user: User = Depends(require_tab_access("crm", "products"))):
+async def delete_product(product_id: int, payload: ProductDeleteOverride | None = Body(None), db: Session = Depends(get_db),
+                         user: User = Depends(require_tab_access("crm", "products"))):
     p = _get(db, product_id)
     ensure_can_delete(user, p, "crm", "products", "product")
     if p.status != "development":
-        raise HTTPException(
-            status_code=409,
-            detail=f"{p.code} is {PRODUCT_STATUS_LABELS.get(p.status, p.status)} — only a product still in development can be deleted. "
-                   "Set its status to Discontinued instead so its history is kept.",
-        )
+        lock = (f"{p.code} is {PRODUCT_STATUS_LABELS.get(p.status, p.status)} — only a product still in development can be deleted. "
+                "Set its status to Discontinued instead so its history is kept.")
+        reason = payload.override_reason if payload else None
+        if not reason:
+            raise HTTPException(status_code=409, detail=lock)
+        # Admin override (owner, 2026-12-10) — only while nothing refers to the product: a delete would silently
+        # blank the product on every quotation / order / machine that names it, so that stays refused for everyone.
+        refs = product_references(db, p.id)
+        if refs:
+            raise HTTPException(status_code=409, detail=(
+                f"{lock} Even an admin can't delete it: {'; '.join(refs)} refer to it and would lose the link. "
+                "Set it to Discontinued instead."))
+        from app.core.admin_override import admin_override
+        admin_override(db, user, reason=reason, lock=lock, entity_type="product", entity_id=p.id, module_key="crm",
+                       action="delete", summary=f"Product {p.code} — {p.name} ({p.status}) deleted",
+                       old_value={"code": p.code, "name": p.name, "status": p.status})
     db.delete(p)
     db.commit()
     return {"ok": True}

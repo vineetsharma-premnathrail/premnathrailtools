@@ -23,6 +23,7 @@ import DraftBanner from '@/components/shared/DraftBanner'
 import FileUploadField from '@/components/shared/FileUploadField'
 import { useVisibility } from '@/lib/visibility'
 import { VisColumns } from '@/components/quality/VisColumns'
+import GrnPoPreview from '@/components/store/GrnPoPreview'
 import { VisSection, VisTd, VisTh } from '@/lib/visibilityComponents'
 import { sampleReceivablePos } from '@/lib/storePreviewSamples'
 import BeforePOReceiptForm from '@/components/store/BeforePOReceiptForm'
@@ -41,6 +42,7 @@ const MANUAL_SEP = ' — '
 const inputStyle: React.CSSProperties = sheetInput
 // PO-line columns a role may hide (Store › GRN & Inspection › Visibility); Variance follows Invoice Qty.
 const LINE_HIDEABLE: Record<string, string> = { Unit: 'unit', 'Ordered Qty': 'ordered_qty', 'Already Received': 'already_received', 'Invoice Qty': 'invoice_qty', Variance: 'invoice_qty', Bin: 'bin' }
+const money = (n: number) => `₹${n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 const labelStyle: React.CSSProperties = sheetLabel
 // One vendor heat / batch of a batch-tracked line, with its mill TC.
 type HeatRow = { heat_number: string; quantity: string; tc_number: string; mfg_date: string; expiry_date: string; tc_file: File | null }
@@ -238,8 +240,10 @@ export default function NewStoreGrnPage() {
     return !!linkItems.find((x) => String(x.id) === lineItem[it.id])?.inspection_on_receipt
   }
   // The preview draws every column (hidden ones dimmed, with a toggle); normal use drops the hidden ones.
-  const showLineCol = (h: string) => !LINE_HIDEABLE[h] || vis.preview || vis.showColumn('form_lines', LINE_HIDEABLE[h])
-  const lineHeaders = ['Item', 'Unit', 'Ordered Qty', 'Already Received', 'Pending', 'Invoice Qty', 'Received Now *', 'Variance', 'Bin'].filter(showLineCol)
+  // Rate column only when the server sent rates (the user may see purchase rates) - owner, 2026-12-10.
+  const hasRates = !!selectedPo?.items.some((i) => i.net_price != null)
+  const showLineCol = (h: string) => (h !== 'Rate' || hasRates || vis.preview) && (!LINE_HIDEABLE[h] || vis.preview || vis.showColumn('form_lines', LINE_HIDEABLE[h]))
+  const lineHeaders = ['Item', 'Unit', 'Ordered Qty', 'Already Received', 'Pending', 'Rate', 'Invoice Qty', 'Received Now *', 'Variance', 'Bin'].filter(showLineCol)
   const lineCell: React.CSSProperties = { padding: '8px 10px', fontSize: 13, color: TEXT.body, borderBottom: `1px solid ${BORDER.normal}` }
 
   const save = async () => {
@@ -381,7 +385,7 @@ export default function NewStoreGrnPage() {
       <MessageDialog open={!!savedNote} variant="error" title="File Not Attached" message={savedNote} onClose={() => { setSavedNote(''); router.push('/dashboard/store/before-po') }} />
       <MessageDialog open={!!tcNote} variant="error" title="File Not Uploaded" message={tcNote} onClose={() => { setTcNote(''); router.push('/dashboard/store/grn') }} />
 
-      <VisColumns vis={vis} rightKeys={['remarks', 'blind_receipt']}
+      <VisColumns vis={vis} rightKeys={['po_preview', 'remarks', 'blind_receipt']}
         left={<>
           <VisSection vis={vis} k="receipt"><SheetSection icon="cart" title="Receipt">
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14 }}>
@@ -511,6 +515,12 @@ export default function NewStoreGrnPage() {
           )}
         </>}
         right={<>
+          {/* The approved PO beside the form (owner, 2026-12-10). */}
+          {selectedPo && !vis.preview && (
+            <VisSection vis={vis} k="po_preview"><SheetSection icon="doc" title="PO preview">
+              <GrnPoPreview poId={selectedPo.id} hasDocument={!!selectedPo.has_po_document} />
+            </SheetSection></VisSection>
+          )}
           <VisSection vis={vis} k="remarks"><SheetSection icon="chat" title="Remarks" extra={<Optional />}>
             <div data-tour="store-grn-form-remarks">
               <textarea style={{ ...inputStyle, minHeight: 72, resize: 'vertical' }} value={remarks} onChange={(e) => setRemarks(e.target.value)} placeholder="Condition on arrival, packing, etc." />
@@ -610,6 +620,23 @@ export default function NewStoreGrnPage() {
                     <td style={{ padding: '8px 10px', fontSize: 13, fontWeight: 600, color: it.pending_quantity > 0 ? '#d97706' : '#16a34a', borderBottom: `1px solid ${BORDER.normal}` }}>
                       {it.pending_quantity > 0 ? it.pending_quantity : 'Received'}
                     </td>
+                    {showLineCol('Rate') && (
+                      <td style={{ ...lineCell, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+                        {it.net_price == null ? '—' : it.discount_pct ? (
+                          <div data-tour="store-grn-line-rate">
+                            <div style={{ color: TEXT.muted, fontSize: 12 }}>Rate {money(it.rate ?? it.net_price)}</div>
+                            <div style={{ color: '#b45309', fontSize: 12 }}>Discount {+it.discount_pct.toFixed(2)}%</div>
+                            <div style={{ fontWeight: 700, color: TEXT.heading }}>{money(it.net_price)} <span style={{ fontWeight: 400, fontSize: 11, color: TEXT.muted }}>after discount</span></div>
+                          </div>
+                        ) : (
+                          <div data-tour="store-grn-line-rate">
+                            <div style={{ fontWeight: 700, color: TEXT.heading }}>{money(it.net_price)}</div>
+                            <div style={{ fontSize: 11, color: TEXT.muted }}>No discount</div>
+                          </div>
+                        )}
+                        {it.net_price != null && it.gst_rate != null && <div style={{ fontSize: 11, color: TEXT.muted }}>+ GST {it.gst_rate}%</div>}
+                      </td>
+                    )}
                     <VisTd vis={vis} table="form_lines" k="invoice_qty" style={{ padding: '8px 10px', borderBottom: `1px solid ${BORDER.normal}` }}>
                       <input
                         type="number" min={0} step="any" disabled={it.pending_quantity <= 0}

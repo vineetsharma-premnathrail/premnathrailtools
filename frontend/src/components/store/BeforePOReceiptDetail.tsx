@@ -12,10 +12,13 @@ import { formatDate } from '@/lib/format'
 import { Pill, RowCount } from '@/components/shared/ui'
 import PrePoAttachments from '@/components/store/PrePoAttachments'
 import ReasonSheet from '@/components/shared/ReasonSheet'
-import { FormSheet, SheetSection, SHEET, sheetBtn, sheetLabel } from '@/components/shared/FormSheet'
+import { FormSheet, SheetSection, SHEET, sheetBtn, sheetLabel, sheetInput } from '@/components/shared/FormSheet'
 import { safePath } from '@/components/store/RecLink'
 import PoNo from '@/components/p2p/PoNo'
 import { useCan } from '@/lib/permissions'
+import DateField from '@/components/erp/DateField'
+import { storeRecordActionsApi } from '@/lib/storeRecordActionsApi'
+import { extractErrorMessages } from '@/lib/validation'
 
 const th: React.CSSProperties = { textAlign: 'left', padding: '8px 10px', fontSize: 11, fontWeight: 600, textTransform: 'uppercase', color: SHEET.MUTED, background: SHEET.SOFT, whiteSpace: 'nowrap' }
 const td: React.CSSProperties = { padding: '8px 10px', fontSize: 13, borderTop: `1px solid ${SHEET.LINE}` }
@@ -37,6 +40,40 @@ export default function BeforePOReceiptDetail({ receipt, canCancel, onClose, onC
   const { can } = useCan()
   const seeQuality = can('quality', 'inspection_lots', 'view')
   const [cancelling, setCancelling] = useState(false)
+  // Correct the vendor paperwork while the receipt waits for its PO (quantities are already in stock).
+  const [editing, setEditing] = useState(false)
+  const [paper, setPaper] = useState({ delivery_challan_number: '', delivery_challan_date: '', vendor_invoice_number: '', vendor_invoice_date: '', manual_po_number: '', manual_po_date: '', remarks: '' })
+  const [paperErrors, setPaperErrors] = useState<string[]>([])
+  const [paperSaving, setPaperSaving] = useState(false)
+  const openPaper = () => {
+    setPaper({
+      delivery_challan_number: receipt.delivery_challan_number || '',
+      delivery_challan_date: receipt.delivery_challan_date?.slice(0, 10) || '',
+      vendor_invoice_number: receipt.vendor_invoice_number || '',
+      vendor_invoice_date: receipt.vendor_invoice_date?.slice(0, 10) || '',
+      manual_po_number: receipt.manual_po_number || '',
+      manual_po_date: receipt.manual_po_date?.slice(0, 10) || '',
+      remarks: receipt.remarks || '',
+    })
+    setPaperErrors([])
+    setEditing(true)
+  }
+  const savePaper = async () => {
+    setPaperSaving(true)
+    setPaperErrors([])
+    try {
+      const body: Record<string, unknown> = {}
+      for (const [k, v] of Object.entries(paper)) body[k] = v.trim() || null
+      const updated = await storeRecordActionsApi.updatePrePoReceipt(receipt.id, body)
+      setEditing(false)
+      onUpdated(updated as PrePoReceipt)
+    } catch (err) {
+      setPaperErrors(extractErrorMessages(err, 'Failed to save the receipt paperwork.'))
+    } finally {
+      setPaperSaving(false)
+    }
+  }
+  const setP = (k: keyof typeof paper) => (v: string) => setPaper((p) => ({ ...p, [k]: v }))
   const pending = receipt.status === 'pending_po'
   const prLink = receipt.p2p_number && receipt.p2p_request_id_ref ? recordPath('/dashboard/p2p', receipt, 'p2p_request_id') : null
   const poLink = receipt.po_number && receipt.purchase_order_id ? safePath('/dashboard/p2p/purchase-orders', receipt, 'purchase_order_id') : null
@@ -55,6 +92,7 @@ export default function BeforePOReceiptDetail({ receipt, canCancel, onClose, onC
     <>
       <FormSheet icon="box" title={receipt.receipt_number} subtitle={`${receipt.vendor_name} · received ${formatDate(receipt.received_date)}`} onClose={onClose} busy={false} tour="store-bpo-detail"
         footer={<>
+          {pending && canCancel && <button type="button" onClick={openPaper} data-tour="store-bpo-edit-paper-btn" style={sheetBtn('secondary', SHEET.BLUE)}>Edit paperwork</button>}
           {pending && canCancel && <button type="button" onClick={() => setCancelling(true)} data-tour="store-bpo-cancel-receipt-btn" style={sheetBtn('danger')}>Cancel receipt</button>}
           {pending && !canCancel && <span style={{ fontSize: 12, color: SHEET.MUTED, alignSelf: 'center' }}>Cancelling needs Create permission on GRN.</span>}
           <button type="button" onClick={onClose} style={sheetBtn('secondary', SHEET.INK)}>Close</button>
@@ -113,6 +151,32 @@ export default function BeforePOReceiptDetail({ receipt, canCancel, onClose, onC
         placeholder="Why is this receipt being cancelled?"
         onCancel={() => setCancelling(false)}
         onConfirm={async (reason) => { const r = await prePoStoreApi.cancel(receipt.id, reason); setCancelling(false); onChanged(r) }} />
+      {editing && (
+        <FormSheet width={620} icon="edit" title={`Edit paperwork ${receipt.receipt_number}`} subtitle="Items and quantities are already in stock. To change them, cancel this receipt and record it again." onClose={() => setEditing(false)} busy={paperSaving} tour="store-bpo-edit-paper"
+          footer={<>
+            <button type="button" onClick={() => setEditing(false)} disabled={paperSaving} style={sheetBtn('secondary', SHEET.INK, paperSaving)}>Cancel</button>
+            <button type="button" onClick={savePaper} disabled={paperSaving} data-tour="store-bpo-edit-paper-save" style={sheetBtn('primary', SHEET.BLUE, paperSaving)}>{paperSaving ? 'Saving…' : 'Save Changes'}</button>
+          </>}>
+          <div style={{ padding: '20px 24px' }}>
+            {paperErrors.length > 0 && (
+              <div role="alert" style={{ background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', borderRadius: 10, padding: '10px 12px', fontSize: 13, marginBottom: 12 }}>
+                {paperErrors.map((e, i) => <div key={i}>{e}</div>)}
+              </div>
+            )}
+            <SheetSection icon="clip" title="Vendor paperwork">
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                <div><label style={sheetLabel}>Delivery challan no.</label><input style={sheetInput} value={paper.delivery_challan_number} onChange={(e) => setP('delivery_challan_number')(e.target.value)} /></div>
+                <div><label style={sheetLabel}>Challan date</label><DateField value={paper.delivery_challan_date} onChange={setP('delivery_challan_date')} /></div>
+                <div><label style={sheetLabel}>Vendor invoice no.</label><input style={sheetInput} value={paper.vendor_invoice_number} onChange={(e) => setP('vendor_invoice_number')(e.target.value)} /></div>
+                <div><label style={sheetLabel}>Invoice date</label><DateField value={paper.vendor_invoice_date} onChange={setP('vendor_invoice_date')} /></div>
+                <div><label style={sheetLabel}>PO no. (not in portal)</label><input style={sheetInput} value={paper.manual_po_number} onChange={(e) => setP('manual_po_number')(e.target.value)} /></div>
+                <div><label style={sheetLabel}>PO date</label><DateField value={paper.manual_po_date} onChange={setP('manual_po_date')} /></div>
+              </div>
+              <div style={{ marginTop: 12 }}><label style={sheetLabel}>Remarks</label><input style={sheetInput} value={paper.remarks} onChange={(e) => setP('remarks')(e.target.value)} /></div>
+            </SheetSection>
+          </div>
+        </FormSheet>
+      )}
     </>
   )
 }

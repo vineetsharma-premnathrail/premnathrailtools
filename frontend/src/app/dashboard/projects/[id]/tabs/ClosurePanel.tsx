@@ -64,6 +64,10 @@ export default function ClosurePanel({ project, onProjectUpdate }: { project: Pm
     }
   }
 
+  // Unsaved typing in the closure note / lessons learned: "Discard changes" puts back what is saved.
+  const dirty = note !== (project.closure_note || '') || lessons !== (project.lessons_learned || '')
+  const discard = () => { setNote(project.closure_note || ''); setLessons(project.lessons_learned || ''); setSaved(''); setError('') }
+
   const tryClose = () => {
     const missing: string[] = []
     if (!note.trim()) missing.push('Closure note is required — final billing, retention, warranty start and anything still owed to the customer.')
@@ -144,6 +148,7 @@ export default function ClosurePanel({ project, onProjectUpdate }: { project: Pm
           </label>
           <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
             {saved && <span style={{ fontSize: 12, color: '#16a34a' }}>{saved}</span>}
+            {dirty && <button type="button" onClick={discard} disabled={busy} style={actionBtn('secondary', busy)}>Discard changes</button>}
             {blocking.length > 0 && <span style={{ fontSize: 12, color: '#dc2626' }}>Clear the ✗ items above to close.</span>}
             <button data-tour="pm-closure-save-btn" type="button" onClick={saveDraft} disabled={busy} style={actionBtn('secondary', busy)}>Save notes</button>
             <button data-tour="pm-closure-close-btn" type="button" onClick={tryClose} disabled={busy || blocking.length > 0} style={actionBtn('primary', busy || blocking.length > 0)}>

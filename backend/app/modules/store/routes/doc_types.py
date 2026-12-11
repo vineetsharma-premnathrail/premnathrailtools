@@ -372,3 +372,39 @@ async def delete_doc_type(
     db.delete(t)
     db.commit()
     return {"deleted": value}
+
+
+@router.post("/{kind}/{value}/reset-default")
+async def reset_doc_type_to_default(
+    kind: str,
+    value: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_app_access("store")),
+):
+    """Put a fixed type's name back to the name it has in code (2026-12-10).
+    Same rule as renaming it: only the portal admin (and the Settings
+    'Reset to default' feature)."""
+    from app.core.audit import record_audit
+    from app.core.permission_registry import can_feature
+
+    _check_kind(kind)
+    if kind not in _FIXED_KINDS:
+        raise HTTPException(status_code=409, detail=f"{KIND_LABELS[kind].capitalize()}s have no default name to go back to.")
+    if not is_unrestricted_user(user) or not can_feature(user, "store", "settings", "reset_defaults", "edit"):
+        raise HTTPException(status_code=403, detail=f"Only the portal admin can rename a {KIND_LABELS[kind]} or put its default name back.")
+    doc_types(db, kind)
+    t = db.query(StoreDocType).filter(StoreDocType.kind == kind, StoreDocType.value == value).first()
+    default = next((d for d in STORE_DOC_TYPE_DEFAULTS[kind] if d["value"] == value), None)
+    if not t or default is None:
+        raise HTTPException(status_code=404, detail=f"That {KIND_LABELS[kind]} wasn't found in the fixed list — reload the page.")
+    if t.label != default["label"]:
+        clash = db.query(StoreDocType).filter(StoreDocType.kind == kind, func.lower(StoreDocType.label) == default["label"].lower(),
+                                              StoreDocType.id != t.id).first()
+        if clash:
+            raise HTTPException(status_code=409, detail=f"Another {KIND_LABELS[kind]} is already named '{default['label']}' — rename that one first.")
+        old = t.label
+        t.label = default["label"]
+        record_audit(db, entity_type="store_doc_type", entity_id=t.id, action="reset_default", module_key="store",
+                     summary=f"{KIND_LABELS[kind].capitalize()} '{old}' renamed back to its default '{t.label}'", user_id=user.id)
+        db.commit()
+    return _to_dict(db, t)

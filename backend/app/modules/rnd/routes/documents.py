@@ -308,6 +308,11 @@ def _ensure_can_remove(db: Session, doc: RndDocument, user: User, verb: str = "d
     if doc.task_id:
         from app.modules.rnd.models.project_task import RndProjectTask
         task = db.query(RndProjectTask).filter(RndProjectTask.id == doc.task_id).first()
+        if task is not None and task.status == "closed":
+            # Owner, 2026-12-10: a completed task's files are final — reopen the task first.
+            raise HTTPException(status_code=409, detail=(
+                f"Task \"{task.title}\" is completed, so its files can't be {'deleted' if verb == 'delete' else 'replaced'}. "
+                "Ask the person who gave the task to reopen it, then change the file."))
         givers = {task.created_by_id} if task else set()
         if task and task.parent_task_id:
             main = db.query(RndProjectTask).filter(RndProjectTask.id == task.parent_task_id).first()

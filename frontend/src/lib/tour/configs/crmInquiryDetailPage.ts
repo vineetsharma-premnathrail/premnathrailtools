@@ -36,7 +36,7 @@ const steps: TourStep[] = [
   {
     target: 'inq-info-status',
     title: 'Status (quick edit)',
-    purpose: 'Change the inquiry\'s status directly from here without opening the full Edit form.',
+    purpose: 'Change the inquiry\'s status directly from here without opening the full Edit form. A status that closes the inquiry (Closed - Ordered / Closed - Not Ordered) asks you to confirm first; a saved change shows a short "Status saved" note.',
     why: 'This is a quick lead-info toggle — changing it does not count as editing the requirement, so it won\'t re-arm the "Send Technical Requirement" button.',
   },
   {
@@ -179,7 +179,7 @@ const steps: TourStep[] = [
   {
     target: 'crm-bd-offers-table',
     title: 'Offer list',
-    purpose: 'Offer number, title, who it is from (R&D released or BD upload), date, file, and the quotations that use it. Download opens the file; Delete appears for your own uploads.',
+    purpose: 'Offer number, title, who it is from (R&D released or BD upload), date, file, and the quotations that use it. Download opens the file; Edit corrects a BD offer\'s title, date (only while no quotation uses it) or notes; Delete appears for your own uploads.',
   },
   ...quotationConfig.steps,
   {
@@ -243,6 +243,16 @@ const steps: TourStep[] = [
     title: 'Delete',
     purpose: 'Deletes this inquiry — only its creator or an admin can, and only while no R&D work (offer request, tasks, R&D project) or Project Management project is linked to it.',
     why: 'This cannot be undone — a confirmation dialog appears before anything is actually deleted.',
+  },
+  {
+    target: 'inq-admin-delete-btn',
+    title: 'Delete (admin)',
+    purpose: 'Admins only. Deletes the inquiry although an old sales order refers to it. Asks for a reason (at least 10 characters), recorded in the audit log. An inquiry that a project or R&D work still uses is never deleted.',
+  },
+  {
+    target: 'inq-change-lost-reason-btn',
+    title: 'Change lost reason',
+    purpose: 'Shown on an inquiry closed as not ordered. Corrects the recorded lost reason, competitor or remarks without changing the status.',
   },
   {
     // Kept as a plain informational step, not autoActivateOnAdvance — this

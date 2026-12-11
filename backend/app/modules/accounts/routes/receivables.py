@@ -14,6 +14,7 @@ from datetime import date
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from fastapi.responses import Response
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.core.permission_registry import can_feature, can_view_tab, is_admin_user
@@ -297,6 +298,54 @@ async def cancel_promise(note_id: int, db: Session = Depends(get_db),
     return _note_responses(db, [n])[0]
 
 
+class CollectionNoteEditPayload(BaseModel):
+    contact_person: str | None = None
+    remarks: str | None = None
+    follow_up_date: date | None = None
+    promised_date: date | None = None
+    promised_amount: float | None = None
+    override_reason: str | None = None  # admin only: not your own note / not today's
+
+
+class CollectionNoteDeletePayload(BaseModel):
+    override_reason: str | None = None
+
+
+def _note_or_404(db: Session, note_id: int) -> AccountsCollectionNote:
+    n = db.get(AccountsCollectionNote, note_id)
+    if not n:
+        raise HTTPException(status_code=404, detail=f"Collection note #{note_id} not found — it may already be deleted. Refresh the page.")
+    return n
+
+
+@router.patch("/collections/notes/{note_id}", response_model=AccountsCollectionNoteResponse)
+async def edit_collection_note(note_id: int, payload: CollectionNoteEditPayload, db: Session = Depends(get_db),
+                               user: User = Depends(require_feature_action("accounts", "collections", "notes", "edit"))):
+    from app.modules.accounts.services import record_actions
+    n = _note_or_404(db, note_id)
+    data = payload.model_dump(exclude_unset=True)
+    override = data.pop("override_reason", None)
+    with service_errors(db):
+        record_actions.edit_collection_note(db, n, user, data, override_reason=override)
+    write_audit(db, "collection_note", n.id, "updated", user, f"{who(user)} changed a collection note: {', '.join(data) or 'nothing'}.")
+    db.commit()
+    db.refresh(n)
+    return _note_responses(db, [n])[0]
+
+
+@router.post("/collections/notes/{note_id}/delete")
+async def delete_collection_note(note_id: int, payload: CollectionNoteDeletePayload, db: Session = Depends(get_db),
+                                 user: User = Depends(require_feature_action("accounts", "collections", "notes", "delete"))):
+    from app.modules.accounts.services import record_actions
+    n = _note_or_404(db, note_id)
+    summary = f"{who(user)} deleted the collection note of {n.note_date:%d-%b-%Y} ({n.note_type.replace('_', ' ')})."
+    with service_errors(db):
+        record_actions.delete_collection_note(db, n, user, override_reason=payload.override_reason)
+    write_audit(db, "collection_note", note_id, "deleted", user, summary)
+    db.commit()
+    return {"ok": True}
+
+
 @router.get("/collections/dunning-proposal")
 async def dunning_proposal(as_of: date | None = Query(None), db: Session = Depends(get_db),
                            _user: User = Depends(require_feature_action("accounts", "collections", "dunning", "view"))):
@@ -441,8 +490,14 @@ async def update_dispute(dispute_id: int, payload: AccountsDisputeUpdate, db: Se
         d = disp.get_dispute(db, dispute_id)
     except LookupError as e:
         raise _not_found(e)
+    changes = payload.model_dump(exclude_unset=True)
+    before = {k: getattr(d, k, None) for k in changes}
     with service_errors(db):
-        disp.update_dispute(db, d, **payload.model_dump(exclude_unset=True))
+        disp.update_dispute(db, d, **changes)
+    changed = {k: v for k, v in changes.items() if before.get(k) != getattr(d, k, None)}
+    if changed:
+        write_audit(db, "dispute", d.id, "updated", user,
+                    f"{who(user)} changed {d.dispute_number}: {', '.join(k.replace('_', ' ') for k in changed)}.")
     db.commit()
     db.refresh(d)
     return _dispute_responses(db, [d])[0]

@@ -15,8 +15,9 @@ from app.modules.main.models.user import User
 from app.auth.jwt_handler import verify_document_share_token, create_upload_token, verify_upload_token
 from app.modules.crm.models.document import CrmDocument
 from app.modules.crm.models.organization import Organization
+from app.core.audit import record_audit
 from app.modules.crm.schemas.document import (
-    CrmDocumentResponse, CrmDocumentUploadSessionPayload, CrmDocumentUploadSessionResponse, CrmDocumentCompleteUploadPayload,
+    CrmDocumentUpdate, CrmDocumentResponse, CrmDocumentUploadSessionPayload, CrmDocumentUploadSessionResponse, CrmDocumentCompleteUploadPayload,
 )
 from app.utils.sharepoint import (
     upload_file_to_sharepoint, build_sharepoint_folder_path, delete_file_from_sharepoint,
@@ -392,6 +393,55 @@ async def share_document_with_rnd(
         notify_user(db, uid, title=f"BD shared a file on {label}",
                     message=f"{who} shared \"{doc.file_name}\" with R&D. It is in the requirement's Documents tab.",
                     notification_type="crm_file_shared_with_rnd", entity_type=entity_type, entity_id=entity_id)
+    db.commit()
+    db.refresh(doc)
+    return doc
+
+
+@router.patch("/{document_id}", response_model=CrmDocumentResponse)
+async def update_document(
+    document_id: int,
+    payload: CrmDocumentUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_app_access("crm")),
+):
+    """Re-file a document: change its category, move it between Client and Internal, or fix its note.
+    Inquiry / tender files need Documents › Edit and the record inside the user's CRM Edit scope;
+    organization files need Customer Organizations › Edit. Files R&D owns or shared are not changed here."""
+    doc = db.query(CrmDocument).filter(CrmDocument.id == document_id, CrmDocument.is_deleted == False).first()  # noqa: E712
+    if not doc:
+        raise HTTPException(status_code=404, detail="This document was deleted — refresh the page.")
+    ensure_parent_in_scope(db, user, doc.related_module, doc.related_id)
+    ensure_child_action(user, doc.related_module, "documents", "edit", "edit")
+    ensure_can_attach(db, user, doc.related_module, doc.related_id)
+    if (doc.related_sub_module in _RESERVED_SUB_MODULES or doc.folder_type not in ("client", "internal")
+            or doc.shared_with_bd_at is not None):
+        raise HTTPException(status_code=409, detail=(
+            f"\"{doc.file_name}\" is an R&D or system file (Technical Offer, R&D reply or a file R&D shared) — its details are "
+            "kept as R&D filed them. Upload your own copy if you need it under another category."))
+    data = payload.model_dump(exclude_unset=True)
+    before = {"doc_category": doc.doc_category, "folder_type": doc.folder_type, "description": doc.description}
+    if "doc_category" in data:
+        label = " ".join((data["doc_category"] or "").split())
+        if not label:
+            raise HTTPException(status_code=422, detail="Pick a category — 'Other' if none fits.")
+        if len(label) > 100:
+            raise HTTPException(status_code=422, detail="Category name is too long — keep it to 100 characters.")
+        from app.modules.crm.routes.document_categories import RESERVED
+        if label.lower() in RESERVED:
+            raise HTTPException(status_code=422, detail=f'"{label}" is used by the system for generated documents. Pick another category.')
+        doc.doc_category = label
+    if data.get("folder_type"):
+        doc.folder_type = data["folder_type"]
+    if "description" in data:
+        doc.description = (data["description"] or "").strip() or None
+    after = {"doc_category": doc.doc_category, "folder_type": doc.folder_type, "description": doc.description}
+    changed = {k: v for k, v in after.items() if before[k] != v}
+    if changed:
+        record_audit(db, entity_type=doc.related_module, entity_id=doc.related_id, action="document_updated", module_key="crm",
+                     summary=f"{user.name or user.email} changed the details of \"{doc.file_name}\" ("
+                             + ", ".join(f"{k.replace('_', ' ')}: {before[k] or '-'} -> {v or '-'}" for k, v in changed.items()) + ").",
+                     old_value={k: before[k] for k in changed}, new_value=changed, user_id=user.id)
     db.commit()
     db.refresh(doc)
     return doc

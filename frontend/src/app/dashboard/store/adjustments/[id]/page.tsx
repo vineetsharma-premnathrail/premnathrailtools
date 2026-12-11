@@ -9,7 +9,9 @@ import { TEXT } from '@/lib/theme'
 import { primaryBtnStyle, secondaryBtnStyle, RowCount, Pill, TableScroll, thStyle, tdStyle, numThStyle, numTdStyle, DetailCard, DetailSummary, DetailGroup, DetailRow } from '@/components/shared/ui'
 import StoreNav from '@/components/store/StoreNav'
 import InvalidRecordLink from '@/components/erp/InvalidRecordLink'
-import { useRecordId } from '@/lib/recordRef'
+import { recordHref, useRecordId } from '@/lib/recordRef'
+import AdminReverseButton from '@/components/store/AdminReverseButton'
+import { storeRecordActionsApi } from '@/lib/storeRecordActionsApi'
 import RecLink, { safePath } from '@/components/store/RecLink'
 import MessageDialog from '@/components/erp/MessageDialog'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
@@ -19,8 +21,8 @@ import { formatDate } from '@/lib/format'
 import { extractErrorMessages } from '@/lib/validation'
 import { useCan } from '@/lib/permissions'
 
-const STATUS_LABELS: Record<string, string> = { pending_approval: 'Pending Approval', approved: 'Approved', rejected: 'Rejected', cancelled: 'Withdrawn' }
-const STATUS_HEX: Record<string, string> = { pending_approval: '#f59e0b', approved: '#22c55e', rejected: '#dc2626', cancelled: '#78716c' }
+const STATUS_LABELS: Record<string, string> = { pending_approval: 'Pending Approval', approved: 'Approved', rejected: 'Rejected', cancelled: 'Withdrawn', reversed: 'Reversed (admin)' }
+const STATUS_HEX: Record<string, string> = { pending_approval: '#f59e0b', approved: '#22c55e', rejected: '#dc2626', cancelled: '#78716c', reversed: '#78716c' }
 const fmtQty = (v: number) => v.toLocaleString('en-IN', { maximumFractionDigits: 3 })
 
 export default function StoreStockAdjustmentDetailPage() {
@@ -58,6 +60,10 @@ export default function StoreStockAdjustmentDetailPage() {
   // the same rule — this only avoids showing buttons that would be refused.
   const isPending = adjustment?.status === 'pending_approval' && onEngine === false
   const isCreator = !!adjustment && adjustment.created_by_id === user?.id
+  // Waiting for approval, or returned for changes: may be corrected and sent again, or withdrawn.
+  const changeable = !!adjustment && (adjustment.status === 'pending_approval'
+    || (adjustment.status === 'rejected' && (adjustment.rejected_reason || '').startsWith('Returned for changes')))
+  const [confirmCancel, setConfirmCancel] = useState(false)
   const canDecide = !!adjustment && isPending && !isCreator && adjustment.approved_by_id === user?.id
 
   const decide = async (fn: () => Promise<StoreStockAdjustment>) => {
@@ -107,6 +113,10 @@ export default function StoreStockAdjustmentDetailPage() {
         onCancel={() => (busy ? null : setRejectOpen(false))}
       />
 
+      <ConfirmDialog open={confirmCancel} title="Cancel this adjustment?" danger confirmLabel="Cancel Adjustment" cancelLabel="Keep"
+        message={`${adjustment?.adjustment_number || 'The adjustment'} is withdrawn from approval. Nothing was posted, so stock doesn't change.`}
+        onCancel={() => setConfirmCancel(false)}
+        onConfirm={() => { setConfirmCancel(false); if (adjustment) decide(() => storeRecordActionsApi.cancelStockAdjustment(adjustment.id)) }} />
       {loading || !adjustment ? (
         <p style={{ fontSize: 13, color: TEXT.muted }}>Loading…</p>
       ) : (
@@ -118,7 +128,20 @@ export default function StoreStockAdjustmentDetailPage() {
               </p>
               <h1 style={{ fontSize: 22, fontWeight: 700, color: TEXT.heading, margin: 0 }}>{adjustment.adjustment_number}</h1>
             </div>
-            <button type="button" data-tour="adjustment-detail-back-btn" onClick={() => router.push('/dashboard/store/adjustments')} style={secondaryBtnStyle}>← Back</button>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {changeable && can('store', 'adjustments', 'edit') && (
+                <button type="button" data-tour="adjustment-detail-edit-btn" disabled={busy} onClick={() => router.push(recordHref('/dashboard/store/adjustments/new', adjustment, 'id', undefined, 'edit'))} style={secondaryBtnStyle}>Edit</button>
+              )}
+              {changeable && (isCreator || user?.role === 'admin' || can('store', 'adjustments', 'delete')) && (
+                <button type="button" data-tour="adjustment-detail-cancel-btn" disabled={busy} onClick={() => setConfirmCancel(true)} style={secondaryBtnStyle}>Cancel Adjustment</button>
+              )}
+              {adjustment.status === 'approved' && (
+                <AdminReverseButton tour="adjustment-detail-reverse-btn" what={`adjustment ${adjustment.adjustment_number}`}
+                  message={`Each line's posted difference is taken back at ${adjustment.location_name || 'the store'}, at the cost it was posted at.`}
+                  onReverse={async (reason) => setAdjustment(await storeRecordActionsApi.reverseStockAdjustment(adjustment.id, reason))} />
+              )}
+              <button type="button" data-tour="adjustment-detail-back-btn" onClick={() => router.push('/dashboard/store/adjustments')} style={secondaryBtnStyle}>← Back</button>
+            </div>
           </div>
 
           {isPending && (

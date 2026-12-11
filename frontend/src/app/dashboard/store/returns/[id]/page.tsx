@@ -9,7 +9,10 @@ import { TEXT, GLASS, SHADOWS } from '@/lib/theme'
 import { primaryBtnStyle, secondaryBtnStyle, RowCount, Pill, TableScroll, thStyle, tdStyle, numThStyle, numTdStyle, DetailCard, DetailSummary, DetailGroup, DetailRow } from '@/components/shared/ui'
 import StoreNav from '@/components/store/StoreNav'
 import InvalidRecordLink from '@/components/erp/InvalidRecordLink'
-import { useRecordId } from '@/lib/recordRef'
+import { recordHref, useRecordId } from '@/lib/recordRef'
+import AdminReverseButton from '@/components/store/AdminReverseButton'
+import { storeRecordActionsApi } from '@/lib/storeRecordActionsApi'
+import { can } from '@/lib/permissions'
 import RecLink, { safePath } from '@/components/store/RecLink'
 import MessageDialog from '@/components/erp/MessageDialog'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
@@ -18,8 +21,8 @@ import ApprovalPanel from '@/components/shared/ApprovalPanel'
 import { formatDate } from '@/lib/format'
 import { extractErrorMessages } from '@/lib/validation'
 
-const STATUS_LABELS: Record<string, string> = { pending_approval: 'Pending Approval', approved: 'Approved', rejected: 'Rejected', cancelled: 'Withdrawn' }
-const STATUS_HEX: Record<string, string> = { pending_approval: '#d97706', approved: '#16a34a', rejected: '#dc2626', cancelled: '#78716c' }
+const STATUS_LABELS: Record<string, string> = { pending_approval: 'Pending Approval', approved: 'Approved', rejected: 'Rejected', cancelled: 'Withdrawn', reversed: 'Reversed (admin)' }
+const STATUS_HEX: Record<string, string> = { pending_approval: '#d97706', approved: '#16a34a', rejected: '#dc2626', cancelled: '#78716c', reversed: '#78716c' }
 const STEP_LABELS: Record<string, string> = { pending: 'Pending', approved: 'Approved', rejected: 'Rejected' }
 
 const card = { borderRadius: 18, background: GLASS.card, backdropFilter: GLASS.blur, WebkitBackdropFilter: GLASS.blur, border: `1px solid ${GLASS.border}`, boxShadow: SHADOWS.glass() }
@@ -42,6 +45,7 @@ export default function StoreMaterialReturnDetailPage() {
   const [confirmApprove, setConfirmApprove] = useState(false)
   const [rejectOpen, setRejectOpen] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [confirmCancel, setConfirmCancel] = useState(false)
 
   const load = useCallback(() => {
     storeApi.getMaterialReturn(returnId)
@@ -65,6 +69,10 @@ export default function StoreMaterialReturnDetailPage() {
       setBusy(false)
     }
   }
+
+  // Waiting for approval, or returned for changes: may be corrected and sent again, or withdrawn.
+  const changeable = !!ret && (ret.status === 'pending_approval'
+    || (ret.status === 'rejected' && (ret.rejected_reason || '').startsWith('Returned for changes')))
 
   if (isLoading || !isAuthorized) return null
   if (linkError) return (<div>{hasStore && <StoreNav />}<InvalidRecordLink message={linkError} listHref={hasStore ? '/dashboard/store/returns' : '/dashboard'} listLabel={hasStore ? 'Back to returns' : 'Back to dashboard'} /></div>)
@@ -98,6 +106,10 @@ export default function StoreMaterialReturnDetailPage() {
         onConfirm={(reason) => { setRejectOpen(false); decide(() => storeApi.rejectMaterialReturn(returnId, reason)) }}
       />
 
+      <ConfirmDialog open={confirmCancel} title="Cancel this return?" danger confirmLabel="Cancel Return" cancelLabel="Keep"
+        message={`${ret?.return_number || 'The return'} is withdrawn from approval. Nothing was posted, so stock doesn't change.`}
+        onCancel={() => setConfirmCancel(false)}
+        onConfirm={() => { setConfirmCancel(false); if (ret) decide(() => storeRecordActionsApi.cancelMaterialReturn(ret.id)) }} />
       {loading || !ret ? (
         <p style={{ fontSize: 13, color: TEXT.muted }}>{loading ? 'Loading…' : ''}</p>
       ) : (
@@ -115,6 +127,17 @@ export default function StoreMaterialReturnDetailPage() {
                   <button type="button" data-tour="return-reject-btn" disabled={busy} onClick={() => setRejectOpen(true)} style={{ ...secondaryBtnStyle, color: '#b91c1c' }}>Reject</button>
                   <button type="button" data-tour="return-approve-btn" disabled={busy} onClick={() => setConfirmApprove(true)} style={{ ...primaryBtnStyle, opacity: busy ? 0.7 : 1 }}>Approve</button>
                 </>
+              )}
+              {changeable && can(user, 'store', 'returns', 'edit') && !(ret.approvals || []).length && (
+                <button type="button" data-tour="return-edit-btn" disabled={busy} onClick={() => router.push(recordHref('/dashboard/store/returns/new', ret, 'id', undefined, 'edit'))} style={secondaryBtnStyle}>Edit</button>
+              )}
+              {changeable && hasStore && (ret.returned_by_id === user?.id || user?.role === 'admin' || can(user, 'store', 'returns', 'delete')) && (
+                <button type="button" data-tour="return-cancel-btn" disabled={busy} onClick={() => setConfirmCancel(true)} style={secondaryBtnStyle}>Cancel Return</button>
+              )}
+              {ret.status === 'approved' && (
+                <AdminReverseButton tour="return-reverse-btn" what={`return ${ret.return_number}`}
+                  message={`The returned material is taken back out of ${ret.location_name || 'the store'} (usable or blocked stock, as it was posted), at the cost it came in at.`}
+                  onReverse={async (reason) => setRet(await storeRecordActionsApi.reverseMaterialReturn(ret.id, reason))} />
               )}
               <button type="button" data-tour="return-detail-back-btn" onClick={back} style={secondaryBtnStyle}>← Back</button>
             </div>

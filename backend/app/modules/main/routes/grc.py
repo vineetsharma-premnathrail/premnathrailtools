@@ -162,6 +162,45 @@ async def close_review(review_id: int, db: Session = Depends(get_db), actor: Use
     return _review_out(db, r)
 
 
+class ReviewEdit(BaseModel):
+    period: str | None = None
+    due_date: date | None = None
+    clear_due_date: bool = False
+
+
+@router.patch("/reviews/{review_id}")
+async def edit_review(review_id: int, payload: ReviewEdit, db: Session = Depends(get_db), actor: User = Depends(_review_edit)):
+    """Correct an OPEN review's period name or due date. A closed review is the audit evidence and stays as it is."""
+    r = db.get(AccessReview, review_id)
+    if not r:
+        raise HTTPException(status_code=404, detail="Access review not found — reload the page.")
+    if r.status != "open":
+        raise HTTPException(status_code=409, detail=f"Access review '{r.period}' is closed — it is kept as audit evidence and can't be changed.")
+    old: dict = {}
+    if payload.period is not None:
+        period = payload.period.strip()
+        if not period:
+            raise HTTPException(status_code=422, detail="The period name can't be blank — e.g. '2026-Q4'.")
+        if period != r.period:
+            clash = db.query(AccessReview).filter(AccessReview.status == "open", AccessReview.period == period,
+                                                  AccessReview.id != r.id).first()
+            if clash:
+                raise HTTPException(status_code=409, detail=f"Another open access review is already called '{period}' — pick another name.")
+            old["period"], r.period = r.period, period
+    new_due = None if payload.clear_due_date else payload.due_date
+    if (payload.clear_due_date or payload.due_date is not None) and new_due != r.due_date:
+        if new_due and new_due < grc.today():
+            raise HTTPException(status_code=422, detail=f"The due date can't be in the past ({new_due:%d-%m-%Y}). Pick today or later, or clear it.")
+        old["due_date"], r.due_date = r.due_date, new_due
+    if old:
+        db.add(AuditLog(entity_type="access_review", entity_id=r.id, action="updated", module_key="organization",
+                        subtab_key="access_reviews", performed_by_id=actor.id,
+                        summary=f"{actor.name} changed access review '{r.period}': "
+                                + ", ".join(f"{k.replace('_', ' ')} {v} → {getattr(r, k)}" for k, v in old.items())))
+        db.commit()
+    return _review_out(db, r)
+
+
 @router.post("/review-lines/{line_id}/decide")
 async def decide(line_id: int, payload: LineDecision, db: Session = Depends(get_db),
                  user: User = Depends(get_current_user)):
@@ -252,6 +291,40 @@ async def add_mitigation(payload: MitigationCreate, db: Session = Depends(get_db
                     summary=f"{actor.name} accepted SoD risk {payload.rule_id} for {target.name}: {m.reason}"))
     db.commit()
     return {"id": m.id}
+
+
+class MitigationEdit(BaseModel):
+    reason: str | None = None
+    valid_to: date | None = None
+    clear_valid_to: bool = False
+
+
+@router.patch("/sod/mitigations/{mitigation_id}")
+async def edit_mitigation(mitigation_id: int, payload: MitigationEdit, db: Session = Depends(get_db),
+                          actor: User = Depends(_grc_edit)):
+    """Change the mitigating control text or the valid-until date. The person and the rule stay
+    (withdraw and record a new one for that)."""
+    m = db.get(SodMitigation, mitigation_id)
+    if not m:
+        raise HTTPException(status_code=404, detail="Mitigation not found — it may have been withdrawn. Reload the page.")
+    old: dict = {}
+    if payload.reason is not None:
+        reason = payload.reason.strip()
+        if not reason:
+            raise HTTPException(status_code=400, detail="Enter the mitigating control — who checks this person's work.")
+        if reason != m.reason:
+            old["reason"], m.reason = m.reason, reason
+    new_to = None if payload.clear_valid_to else payload.valid_to
+    if (payload.clear_valid_to or payload.valid_to is not None) and new_to != m.valid_to:
+        old["valid_to"], m.valid_to = m.valid_to, new_to
+    if old:
+        target = db.get(User, m.user_id)
+        db.add(AuditLog(entity_type="user_permissions", entity_id=m.user_id, action="sod_mitigation_changed",
+                        module_key="organization", subtab_key="grc", performed_by_id=actor.id,
+                        summary=f"{actor.name} changed the SoD mitigation {m.rule_id} of {target.name if target else 'a user'}: "
+                                + ", ".join(f"{k.replace('_', ' ')} '{v}' → '{getattr(m, k)}'" for k, v in old.items())))
+        db.commit()
+    return {"id": m.id, "reason": m.reason, "valid_to": m.valid_to}
 
 
 @router.delete("/sod/mitigations/{mitigation_id}")

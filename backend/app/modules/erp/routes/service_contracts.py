@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import or_
 from sqlalchemy.orm import Session, selectinload
 
+from app.core.admin_override import admin_override, is_admin
 from app.core.data_scope import apply_scope, ensure_in_scope, register_scoped
 from app.core.permissions import require_app_access, require_feature_action, require_tab_access, require_tab_action
 from app.db.session import get_db
@@ -172,11 +173,30 @@ async def contract_service_requests(cid: int, db: Session = Depends(get_db), use
 @router.patch("/{cid}", response_model=ServiceContractResponse)
 async def update_contract(cid: int, payload: ServiceContractUpdate, db: Session = Depends(get_db), user: User = Depends(_EDIT)):
     c = _get(db, cid, user)
-    if c.status != "draft":
-        raise HTTPException(status_code=409, detail=f"{c.contract_number} is {c.status.replace('_', ' ')} — only a draft is edited. "
-                                                    "Renew it (or cancel and redraft) to change the terms.")
     data = _clean(payload.model_dump(exclude_unset=True))
+    override_reason = data.pop("override_reason", None)
     machine_ids = data.pop("machine_ids", None)
+    admin_fix = c.status != "draft"
+    if admin_fix:
+        lock = (f"{c.contract_number} is {c.status.replace('_', ' ')} — only a draft is edited. "
+                "Renew it (or cancel and redraft) to change the terms.")
+        if not is_admin(user):
+            raise HTTPException(status_code=409, detail=lock)  # normal users: today's rule
+        if c.status != "active":
+            raise HTTPException(status_code=409, detail=lock + " An admin can correct only an active contract with no invoiced period.")
+        svc.sync_billing(db, c)
+        if any(b.status == "invoiced" for b in c.billing_lines):
+            raise HTTPException(status_code=409, detail=f"{c.contract_number} already has invoiced periods, so its terms can't be "
+                                                        "changed even by an admin — cancel it with a reason and draft a new one.")
+        if machine_ids is not None and set(machine_ids) != {m.project_id for m in c.machines}:
+            raise HTTPException(status_code=422, detail=f"The covered machines of active contract {c.contract_number} can't be changed "
+                                                        "here — cancel it and draft a new contract for the new machine list.")
+        machine_ids = None
+        before = {k: str(getattr(c, k)) for k in data}
+        override_reason = admin_override(
+            db, user, reason=override_reason, lock=lock, entity_type=svc.CONTRACT_ENTITY, entity_id=c.id, module_key="erp",
+            action="edit", summary=f"Active contract {c.contract_number} edited", old_value=before,
+            new_value={k: str(v) for k, v in data.items()})
     for k, v in data.items():
         if v is None and k in ("contract_type", "customer_id", "start_date", "end_date", "billing_frequency", "contract_value",
                                "gst_rate", "visits_included", "labour_covered", "spares_covered", "bill_in_advance"):
@@ -194,7 +214,12 @@ async def update_contract(cid: int, payload: ServiceContractUpdate, db: Session 
             if pid not in have:
                 c.machines.append(ServiceContractMachine(project_id=pid))
     svc.replan(db, c)
-    svc.audit(db, c, "updated", f"{c.contract_number} edited by {user.name or user.email}.", user.id)
+    if admin_fix:
+        svc.check_overlap(db, c)
+        svc._mirror_on_machines(db, c, True)
+        svc.audit(db, c, "updated", f"Active {c.contract_number} corrected by admin {user.name or user.email}. Reason: {override_reason}", user.id)
+    else:
+        svc.audit(db, c, "updated", f"{c.contract_number} edited by {user.name or user.email}.", user.id)
     db.commit()
     return _out(db, _get(db, c.id, user))
 

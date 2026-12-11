@@ -10,6 +10,7 @@ import FinanceNav from '@/components/finance/FinanceNav'
 import DateField from '@/components/erp/DateField'
 import { FormSheet, SheetSection, SHEET, sheetInput, SheetError } from '@/components/shared/FormSheet'
 import ReasonSheet from '@/components/shared/ReasonSheet'
+import ConfirmDialog from '@/components/erp/ConfirmDialog'
 import { SField, SRow, SheetBody, SheetFooter, sw, sg } from '@/components/finance/financeSheet'
 import {
   inputStyle, primaryBtnStyle, secondaryBtnStyle, linkBtnStyle, thStyle, tdStyle, numTd, numTh,
@@ -38,13 +39,13 @@ export default function FinanceCurrenciesPage() {
       <FinanceNav />
       <PageHeader title="Currencies & FX" subtitle="Currency master, exchange rates by date, and the month-end revaluation of open foreign-currency bills (books are kept in INR)." />
       <SubTabs tabs={tabs} value={tab} onChange={setTab} />
-      {tab === 'Currencies & Rates' && <RatesTab canCreate={can('accounts', 'currencies', 'create')} canAddRate={canFeature('accounts', 'currencies', 'exchange_rates', 'create')} canEdit={can('accounts', 'currencies', 'edit')} />}
+      {tab === 'Currencies & Rates' && <RatesTab canCreate={can('accounts', 'currencies', 'create')} canAddRate={canFeature('accounts', 'currencies', 'exchange_rates', 'create')} canDeleteRate={canFeature('accounts', 'currencies', 'exchange_rates', 'delete')} canEdit={can('accounts', 'currencies', 'edit')} />}
       {tab === 'Revaluation' && <RevaluationTab canRun={canFeature('accounts', 'currencies', 'revaluation', 'approve')} canCancel={canFeature('accounts', 'currencies', 'revaluation', 'cancel')} />}
     </div>
   )
 }
 
-function RatesTab({ canCreate, canAddRate, canEdit }: { canCreate: boolean; canAddRate: boolean; canEdit: boolean }) {
+function RatesTab({ canCreate, canAddRate, canDeleteRate, canEdit }: { canCreate: boolean; canAddRate: boolean; canDeleteRate: boolean; canEdit: boolean }) {
   const [currencies, setCurrencies] = useState<Currency[]>([])
   const [rates, setRates] = useState<ExchangeRate[]>([])
   const [error, setError] = useState<string[] | null>(null)
@@ -53,17 +54,30 @@ function RatesTab({ canCreate, canAddRate, canEdit }: { canCreate: boolean; canA
   const [saving, setSaving] = useState(false)
   const [sheet, setSheet] = useState<'currency' | 'rate' | null>(null)
   const [sheetError, setSheetError] = useState<string[] | null>(null)
+  const [editCur, setEditCur] = useState<Currency | null>(null)
+  const [rateToDelete, setRateToDelete] = useState<ExchangeRate | null>(null)
 
   const load = () => Promise.all([fxApi.currencies(), fxApi.rates()])
     .then(([c, r]) => { setCurrencies(c); setRates(r); setError(null) })
     .catch((err: unknown) => setError(extractErrorMessages(err, 'Could not load currencies and rates')))
   useEffect(() => { load() }, [])
 
-  const open = (s: 'currency' | 'rate') => { setSheetError(null); setSheet(s) }
+  const open = (s: 'currency' | 'rate') => { setSheetError(null); setEditCur(null); if (s === 'currency') setCur({ code: '', name: '', symbol: '' }); setSheet(s) }
+  const openEdit = (c: Currency) => { setSheetError(null); setEditCur(c); setCur({ code: c.code, name: c.name, symbol: c.symbol || '' }); setSheet('currency') }
   const addCurrency = async () => {
     setSaving(true); setSheetError(null)
-    try { await fxApi.createCurrency({ code: cur.code.trim().toUpperCase(), name: cur.name.trim(), symbol: cur.symbol.trim() || null }); setCur({ code: '', name: '', symbol: '' }); setSheet(null); load() }
-    catch (err: unknown) { setSheetError(extractErrorMessages(err, 'Could not add the currency')) } finally { setSaving(false) }
+    try {
+      if (editCur) await fxApi.updateCurrency(editCur.id, { name: cur.name.trim(), symbol: cur.symbol.trim() || null })
+      else await fxApi.createCurrency({ code: cur.code.trim().toUpperCase(), name: cur.name.trim(), symbol: cur.symbol.trim() || null })
+      setCur({ code: '', name: '', symbol: '' }); setEditCur(null); setSheet(null); load()
+    } catch (err: unknown) { setSheetError(extractErrorMessages(err, editCur ? `Could not save ${editCur.code}` : 'Could not add the currency')) } finally { setSaving(false) }
+  }
+  const deleteRate = async () => {
+    const r = rateToDelete
+    setRateToDelete(null)
+    if (!r) return
+    try { await fxApi.deleteRate(r.id); load() }
+    catch (err: unknown) { setError(extractErrorMessages(err, `Could not delete the ${r.currency} rate of ${dmy(r.rate_date)}`)) }
   }
   const addRate = async () => {
     setSaving(true); setSheetError(null)
@@ -94,7 +108,10 @@ function RatesTab({ canCreate, canAddRate, canEdit }: { canCreate: boolean; canA
                 <tr key={c.id}>
                   <td style={tdStyle}>{c.code} {c.symbol}</td><td style={tdStyle}>{c.name}{!c.is_active && <span style={{ color: TEXT.muted }}> (inactive)</span>}</td>
                   <td style={numTd}>{c.latest_rate ?? '—'}</td><td style={tdStyle}>{dmy(c.latest_rate_date)}</td>
-                  <td style={tdStyle}>{canEdit && <button style={linkBtnStyle} onClick={() => toggle(c)}>{c.is_active ? 'Deactivate' : 'Activate'}</button>}</td>
+                  <td style={{ ...tdStyle, whiteSpace: 'nowrap' }}>{canEdit && <>
+                    <button style={linkBtnStyle} onClick={() => openEdit(c)}>Edit</button>{' · '}
+                    <button style={linkBtnStyle} onClick={() => toggle(c)}>{c.is_active ? 'Deactivate' : 'Activate'}</button>
+                  </>}</td>
                 </tr>
               ))}
             </tbody>
@@ -103,24 +120,25 @@ function RatesTab({ canCreate, canAddRate, canEdit }: { canCreate: boolean; canA
         <div style={{ flex: '1 1 420px', display: 'flex', flexDirection: 'column' }}>
           {canAddRate && <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 10 }}><button style={primaryBtnStyle} onClick={() => open('rate')}>+ Add rate</button></div>}
           <TableWrap minWidth={480} maxHeight="calc(100vh - 380px)">
-            <thead><tr><th style={thStyle}>Date <RowCount count={rates.length} /></th><th style={thStyle}>Currency</th><th style={thStyle}>Type</th><th style={numTh}>Rate (₹)</th><th style={thStyle}>Source</th></tr></thead>
+            <thead><tr><th style={thStyle}>Date <RowCount count={rates.length} /></th><th style={thStyle}>Currency</th><th style={thStyle}>Type</th><th style={numTh}>Rate (₹)</th><th style={thStyle}>Source</th>{canDeleteRate && <th style={thStyle}></th>}</tr></thead>
             <tbody>
-              {rates.length === 0 ? <EmptyRow colSpan={5} text="No rates entered yet." /> : rates.map((r) => (
-                <tr key={r.id}><td style={tdStyle}>{dmy(r.rate_date)}</td><td style={tdStyle}>{r.currency}</td><td style={tdStyle}>{r.rate_type}</td><td style={numTd}>{r.rate}</td><td style={tdStyle}>{r.source || '—'}</td></tr>
+              {rates.length === 0 ? <EmptyRow colSpan={canDeleteRate ? 6 : 5} text="No rates entered yet." /> : rates.map((r) => (
+                <tr key={r.id}><td style={tdStyle}>{dmy(r.rate_date)}</td><td style={tdStyle}>{r.currency}</td><td style={tdStyle}>{r.rate_type}</td><td style={numTd}>{r.rate}</td><td style={tdStyle}>{r.source || '—'}</td>
+                  {canDeleteRate && <td style={tdStyle}><button style={{ ...linkBtnStyle, color: '#dc2626' }} onClick={() => setRateToDelete(r)}>Delete</button></td>}</tr>
               ))}
             </tbody>
           </TableWrap>
         </div>
       </div>
 
-      {canCreate && sheet === 'currency' && (
-        <FormSheet width={580} icon="rupee" title="Add currency" subtitle="A foreign currency used on bills, invoices or vouchers (books stay in INR)." onClose={() => setSheet(null)} busy={saving}
-          footer={<SheetFooter onCancel={() => setSheet(null)} onSubmit={addCurrency} busy={saving} label="Add currency" icon="plus" disabled={cur.code.trim().length !== 3 || !cur.name.trim()} />}>
+      {(editCur ? canEdit : canCreate) && sheet === 'currency' && (
+        <FormSheet width={580} icon="rupee" title={editCur ? `Edit ${editCur.code}` : 'Add currency'} subtitle={editCur ? 'Name and symbol. The ISO code never changes — documents carry it.' : 'A foreign currency used on bills, invoices or vouchers (books stay in INR).'} onClose={() => setSheet(null)} busy={saving}
+          footer={<SheetFooter onCancel={() => setSheet(null)} onSubmit={addCurrency} busy={saving} label={editCur ? 'Save changes' : 'Add currency'} icon={editCur ? 'check' : 'plus'} disabled={cur.code.trim().length !== 3 || !cur.name.trim()} />}>
           <SheetBody>
             <SheetError error={sheetError} />
             <SheetSection icon="tag" title="Currency">
               <SRow mb={0}>
-                <SField label="Code" req style={sw(100)} hint="ISO, 3 letters"><input style={sheetInput} maxLength={3} value={cur.code} onChange={(e) => setCur({ ...cur, code: e.target.value })} placeholder="USD" /></SField>
+                <SField label="Code" req style={sw(100)} hint="ISO, 3 letters"><input style={sheetInput} maxLength={3} value={cur.code} disabled={!!editCur} onChange={(e) => setCur({ ...cur, code: e.target.value })} placeholder="USD" /></SField>
                 <SField label="Name" req style={sg(180, 260)}><input style={sheetInput} value={cur.name} onChange={(e) => setCur({ ...cur, name: e.target.value })} placeholder="US Dollar" /></SField>
                 <SField label="Symbol" optional style={sw(110)}><input style={sheetInput} value={cur.symbol} onChange={(e) => setCur({ ...cur, symbol: e.target.value })} placeholder="$" /></SField>
               </SRow>
@@ -154,6 +172,9 @@ function RatesTab({ canCreate, canAddRate, canEdit }: { canCreate: boolean; canA
           </SheetBody>
         </FormSheet>
       )}
+      <ConfirmDialog open={!!rateToDelete} danger title="Delete exchange rate?"
+        message={`The ${rateToDelete?.rate_type} rate of ${rateToDelete?.currency} on ${rateToDelete ? dmy(rateToDelete.rate_date) : ''} (${rateToDelete?.rate}) will be deleted; the previous rate then applies from that date. A rate a bill, invoice, voucher or revaluation has already used cannot be deleted.`}
+        confirmLabel="Delete" onCancel={() => setRateToDelete(null)} onConfirm={deleteRate} />
     </div>
   )
 }

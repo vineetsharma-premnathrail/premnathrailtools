@@ -30,9 +30,22 @@ const ADD_META: Record<MasterKind, { title: string; subtitle: string; icon: Shee
 const pair: React.CSSProperties = { display: 'flex', gap: 12, flexWrap: 'wrap' }
 const half: React.CSSProperties = { flex: '1 1 160px', minWidth: 0 }
 
+const linkBtn: React.CSSProperties = { background: 'none', border: 'none', padding: 0, fontSize: 12, fontWeight: 600, cursor: 'pointer' }
+// Standard incoming checklist (F/STR/01) parameters: only the specification (description), method and unit change.
+const STANDARD_PREFIX = 'F-STR-01-'
+
 function Toggle({ active, onClick }: { active: boolean; onClick: () => void }) {
-  return <span onClick={onClick} style={{ fontSize: 12, fontWeight: 600, color: active ? '#DC2626' : '#16A34A', cursor: 'pointer' }}>{active ? 'Retire' : 'Reactivate'}</span>
+  return <button type="button" onClick={onClick} style={{ ...linkBtn, color: active ? '#DC2626' : '#16A34A' }}>{active ? 'Retire' : 'Reactivate'}</button>
 }
+
+function EditLink({ onClick }: { onClick: () => void }) {
+  return <button type="button" onClick={onClick} style={{ ...linkBtn, color: '#2563EB', marginRight: 12 }}>Edit</button>
+}
+
+type EditState =
+  | { kind: 'characteristics'; id: number; code: string; form: { name: string; unit: string; method: string; gauge_type: string; classification: string; description: string } }
+  | { kind: 'defect-codes'; id: number; code: string; form: { name: string; category: string; description: string } }
+  | { kind: 'disposition-codes'; id: number; code: string; form: { name: string; description: string } }
 
 export default function QualityMastersPage() {
   const { isAuthorized, isLoading } = useRequireApp('quality')
@@ -47,7 +60,8 @@ export default function QualityMastersPage() {
   const [chars, setChars] = useState<QualityCharacteristic[]>([])
   const [defects, setDefects] = useState<QualityDefectCode[]>([])
   const [dispositions, setDispositions] = useState<QualityDispositionCode[]>([])
-  const [charForm, setCharForm] = useState({ code: '', name: '', char_type: 'variable', unit: '', method: '', gauge_type: '', classification: 'minor' })
+  const [charForm, setCharForm] = useState({ code: '', name: '', char_type: 'variable', unit: '', method: '', gauge_type: '', classification: 'minor', description: '' })
+  const [editing, setEditing] = useState<EditState | null>(null)
   const [defForm, setDefForm] = useState({ code: '', name: '', category: 'dimensional' })
   const [dispForm, setDispForm] = useState({ code: '', name: '', disposition_type: 'rework' })
   const [severity, setSeverity] = useState('normal')
@@ -81,7 +95,7 @@ export default function QualityMastersPage() {
     }
   }
   const submitAdd = () => {
-    if (adding === 'characteristics') create('characteristics', charForm, () => setCharForm({ code: '', name: '', char_type: 'variable', unit: '', method: '', gauge_type: '', classification: 'minor' }))
+    if (adding === 'characteristics') create('characteristics', charForm, () => setCharForm({ code: '', name: '', char_type: 'variable', unit: '', method: '', gauge_type: '', classification: 'minor', description: '' }))
     else if (adding === 'defect-codes') create('defect-codes', defForm, () => setDefForm({ code: '', name: '', category: 'dimensional' }))
     else if (adding === 'disposition-codes') create('disposition-codes', dispForm, () => setDispForm({ code: '', name: '', disposition_type: 'rework' }))
   }
@@ -94,6 +108,28 @@ export default function QualityMastersPage() {
       setError(extractErrorMessages(err, 'Failed to update.'))
     }
   }
+  const saveEdit = async () => {
+    if (!editing) return
+    if (!editing.form.name.trim()) { setAddError('Name is required.'); return }
+    setAddError('')
+    setBusy(true)
+    try {
+      const f = editing.form as Record<string, string>
+      const payload: Record<string, unknown> = {}
+      for (const [k, v] of Object.entries(f)) payload[k] = k === 'name' || k === 'classification' || k === 'category' ? v.trim() : (v.trim() || null)
+      if (editing.kind === 'characteristics' && editing.code.startsWith(STANDARD_PREFIX)) {
+        delete payload.name; delete payload.classification; delete payload.gauge_type
+      }
+      await qualityApi.updateMaster(editing.kind, editing.id, payload)
+      setEditing(null)
+      load()
+    } catch (err) {
+      setAddError(extractErrorMessages(err, 'The changes could not be saved.'))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const openEdit = (e: EditState) => { setAddError(''); setEditing(e) }
   const runCalc = async () => {
     setError('')
     try {
@@ -129,9 +165,9 @@ export default function QualityMastersPage() {
         <>
           <div style={tableWrapStyle}>
             <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 860 }}>
-              <thead><tr>{['Code', 'Name', 'Type', 'Unit', 'Method', 'Gauge type', 'Class', 'Status', ''].map((h, i) => <th key={h} style={thStyle}>{h}{i === 0 && <RowCount count={chars.length} />}</th>)}</tr></thead>
+              <thead><tr>{['Code', 'Name', 'Type', 'Unit', 'Method', 'Gauge type', 'Class', 'Description', 'Status', ''].map((h, i) => <th key={h} style={thStyle}>{h}{i === 0 && <RowCount count={chars.length} />}</th>)}</tr></thead>
               <tbody>
-                {chars.length === 0 && <tr><td colSpan={9} style={{ ...tdStyle, textAlign: 'center', color: TEXT.muted }}>No characteristics yet.</td></tr>}
+                {chars.length === 0 && <tr><td colSpan={10} style={{ ...tdStyle, textAlign: 'center', color: TEXT.muted }}>No characteristics yet.</td></tr>}
                 {chars.map((c) => (
                   <tr key={c.id} style={{ opacity: c.is_active ? 1 : 0.55 }}>
                     <td style={{ ...tdStyle, fontWeight: 600 }}>{c.code}</td>
@@ -141,8 +177,12 @@ export default function QualityMastersPage() {
                     <td style={tdStyle}>{c.method || '—'}</td>
                     <td style={tdStyle}>{c.gauge_type || '—'}</td>
                     <td style={tdStyle}><Pill text={c.classification} hex={SEVERITY_HEX[c.classification]} /></td>
+                    <td style={tdStyle}>{c.description || '—'}</td>
                     <td style={tdStyle}>{c.is_active ? 'Active' : 'Retired'}</td>
-                    <td style={tdStyle}>{canEdit && <Toggle active={c.is_active} onClick={() => toggle('characteristics', c.id, c.is_active)} />}</td>
+                    <td style={{ ...tdStyle, whiteSpace: 'nowrap' }}>{canEdit && <>
+                      <EditLink onClick={() => openEdit({ kind: 'characteristics', id: c.id, code: c.code, form: { name: c.name, unit: c.unit || '', method: c.method || '', gauge_type: c.gauge_type || '', classification: c.classification, description: c.description || '' } })} />
+                      {!c.code.startsWith(STANDARD_PREFIX) && <Toggle active={c.is_active} onClick={() => toggle('characteristics', c.id, c.is_active)} />}
+                    </>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -164,7 +204,10 @@ export default function QualityMastersPage() {
                     <td style={tdStyle}>{d.name}</td>
                     <td style={tdStyle}>{d.category}</td>
                     <td style={tdStyle}>{d.is_active ? 'Active' : 'Retired'}</td>
-                    <td style={tdStyle}>{canEdit && <Toggle active={d.is_active} onClick={() => toggle('defect-codes', d.id, d.is_active)} />}</td>
+                    <td style={{ ...tdStyle, whiteSpace: 'nowrap' }}>{canEdit && <>
+                      <EditLink onClick={() => openEdit({ kind: 'defect-codes', id: d.id, code: d.code, form: { name: d.name, category: d.category, description: d.description || '' } })} />
+                      <Toggle active={d.is_active} onClick={() => toggle('defect-codes', d.id, d.is_active)} />
+                    </>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -185,7 +228,10 @@ export default function QualityMastersPage() {
                     <td style={tdStyle}>{d.name}</td>
                     <td style={tdStyle}>{DISPOSITION_TYPE_LABELS[d.disposition_type] || d.disposition_type}</td>
                     <td style={tdStyle}>{d.is_active ? 'Active' : 'Retired'}</td>
-                    <td style={tdStyle}>{canEdit && <Toggle active={d.is_active} onClick={() => toggle('disposition-codes', d.id, d.is_active)} />}</td>
+                    <td style={{ ...tdStyle, whiteSpace: 'nowrap' }}>{canEdit && <>
+                      <EditLink onClick={() => openEdit({ kind: 'disposition-codes', id: d.id, code: d.code, form: { name: d.name, description: d.description || '' } })} />
+                      <Toggle active={d.is_active} onClick={() => toggle('disposition-codes', d.id, d.is_active)} />
+                    </>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -263,6 +309,8 @@ export default function QualityMastersPage() {
               </div>
               <label style={{ ...sheetLabel, ...sheetGap }}>Method <Optional /></label>
               <input style={sheetInput} value={charForm.method} onChange={(e) => setCharForm({ ...charForm, method: e.target.value })} />
+              <label style={{ ...sheetLabel, ...sheetGap }}>Description / specification <Optional /></label>
+              <input style={sheetInput} value={charForm.description} onChange={(e) => setCharForm({ ...charForm, description: e.target.value })} placeholder="e.g. As per drawing" />
             </>
           )}
           {adding === 'defect-codes' && (
@@ -292,6 +340,48 @@ export default function QualityMastersPage() {
           )}
         </ActionSheet>
       )}
+      {editing && canEdit && (() => {
+        const std = editing.kind === 'characteristics' && editing.code.startsWith(STANDARD_PREFIX)
+        const set = (patch: Record<string, string>) => setEditing({ ...editing, form: { ...editing.form, ...patch } } as EditState)
+        const f = editing.form as Record<string, string>
+        return (
+          <ActionSheet icon="edit" title={`Edit ${editing.code}`} subtitle={editing.kind === 'characteristics' ? 'Inspection characteristic' : editing.kind === 'defect-codes' ? 'Defect code' : 'Disposition code'}
+            onClose={() => { if (!busy) setEditing(null) }} onSubmit={saveEdit} busy={busy} error={addError} submitLabel="Save changes">
+            <label style={sheetLabel}>Name <Req /></label>
+            <input style={sheetInput} value={f.name} disabled={std} onChange={(e) => set({ name: e.target.value })} autoFocus={!std} />
+            {std && <p style={sheetHint}>A parameter of the standard incoming checklist (F/STR/01): its code and name stay; you can change the specification, method and unit.</p>}
+            {editing.kind === 'characteristics' && (
+              <>
+                <div style={{ ...pair, ...sheetGap }}>
+                  <div style={half}>
+                    <label style={sheetLabel}>Class</label>
+                    <Select style={sheetInput} value={f.classification} disabled={std} onChange={(e) => set({ classification: e.target.value })}>
+                      <option value="critical">Critical</option><option value="major">Major</option><option value="minor">Minor</option>
+                    </Select>
+                  </div>
+                  <div style={{ flex: '0 1 120px' }}><label style={sheetLabel}>Unit</label><input style={sheetInput} value={f.unit} onChange={(e) => set({ unit: e.target.value })} /></div>
+                </div>
+                <label style={{ ...sheetLabel, ...sheetGap }}>Gauge type <Optional /></label>
+                <input style={sheetInput} value={f.gauge_type} disabled={std} onChange={(e) => set({ gauge_type: e.target.value })} />
+                <label style={{ ...sheetLabel, ...sheetGap }}>Method <Optional /></label>
+                <input style={sheetInput} value={f.method} onChange={(e) => set({ method: e.target.value })} />
+                <p style={sheetHint}>The type (measured / pass-fail) can&apos;t change — checklists already use it. Lots already created keep the values they were created with.</p>
+              </>
+            )}
+            {editing.kind === 'defect-codes' && (
+              <>
+                <label style={{ ...sheetLabel, ...sheetGap }}>Category</label>
+                <Select style={sheetInput} value={f.category} onChange={(e) => set({ category: e.target.value })}>
+                  {DEFECT_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+                </Select>
+              </>
+            )}
+            {editing.kind === 'disposition-codes' && <p style={sheetHint}>&ldquo;Acts as&rdquo; can&apos;t change — open NCRs rely on it. Retire the code and add a new one instead.</p>}
+            <label style={{ ...sheetLabel, ...sheetGap }}>{editing.kind === 'characteristics' ? 'Description / specification' : 'Description'} <Optional /></label>
+            <textarea style={{ ...sheetInput, minHeight: 60 }} value={f.description} onChange={(e) => set({ description: e.target.value })} />
+          </ActionSheet>
+        )
+      })()}
     </div>
   )
 }

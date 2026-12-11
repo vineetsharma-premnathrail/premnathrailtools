@@ -2,7 +2,9 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from app.core.permission_registry import can_view_tab
+from pydantic import BaseModel
+
+from app.core.permission_registry import can_feature, can_view_tab
 from app.core.permissions import GRANT_HINT, PermissionDenied, require_app_access
 from app.db.session import get_db
 from app.modules.main.models.audit_log import AuditLog
@@ -44,6 +46,28 @@ async def update_settings(payload: QualitySettingsUpdatePayload, db: Session = D
     except ValueError as e:
         db.rollback()
         raise HTTPException(status_code=422, detail=str(e))
+    db.commit()
+    return {"values": values}
+
+
+class QualitySettingsResetPayload(BaseModel):
+    keys: list[str]
+
+
+@router.post("/reset")
+async def reset_settings(payload: QualitySettingsResetPayload, db: Session = Depends(get_db), user: User = Depends(require_app_access("quality"))):
+    """Put the given settings back to their system default (Quality Settings › Reset to default)."""
+    if not access.can_edit_settings(user) or not can_feature(user, "quality", "settings", "reset_default", "edit"):
+        raise HTTPException(status_code=403, detail="Resetting a Quality setting needs 'Edit' on Quality › Quality Settings and its "
+                                                    "'Reset to default' feature. Ask an admin to add it to one of your roles in Organization › Role & Permissions.")
+    unknown = [k for k in payload.keys if k not in QUALITY_SETTING_SPECS]
+    if unknown or not payload.keys:
+        raise HTTPException(status_code=422, detail=f"Unknown Quality setting(s): {', '.join(unknown)}." if unknown else "Pick the setting to reset.")
+    try:
+        values = save_settings(db, {k: QUALITY_SETTING_SPECS[k]["default"] for k in payload.keys})
+    except ValueError as e:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=f"{e} Reset the related settings together, or change them by hand and save.")
     db.commit()
     return {"values": values}
 

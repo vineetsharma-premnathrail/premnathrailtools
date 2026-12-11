@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.core.permissions import require_tab_action
+from app.core.permissions import require_feature_action, require_tab_action
 from app.db.session import get_db
 from app.modules.main.models.audit_log import AuditLog
 from app.modules.main.models.user import User
@@ -37,6 +37,15 @@ async def get_settings(db: Session = Depends(get_db), _user: User = Depends(_can
 @router.put("/settings")
 async def save_settings(payload: SecuritySettingsPayload, db: Session = Depends(get_db), actor: User = Depends(_can_edit)):
     values = sec.save_security_settings(db, payload.model_dump(exclude_none=True), actor)
+    db.commit()
+    return {"values": values, "defaults": sec.defaults()}
+
+
+@router.post("/settings/reset")
+async def reset_settings(db: Session = Depends(get_db),
+                         actor: User = Depends(require_feature_action("organization", "security", "reset", "edit"))):
+    """Reset to default: the session policy and app password lock go back to the built-in values."""
+    values = sec.reset_security_settings(db, actor)
     db.commit()
     return {"values": values, "defaults": sec.defaults()}
 

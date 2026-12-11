@@ -345,3 +345,71 @@ async def delete_pre_po_receipt_attachment(
     db.commit()
     db.refresh(receipt)
     return _out(user, receipt_to_response(db, receipt))
+
+
+# ── Edit the paperwork of a receipt waiting for its PO (2026-12-10) ─────────
+
+from pydantic import BaseModel, Field  # noqa: E402
+
+
+class PrePoReceiptLineEdit(BaseModel):
+    id: int
+    invoice_item_name: str | None = Field(default=None, max_length=255)
+    remarks: str | None = Field(default=None, max_length=2000)
+
+
+class PrePoReceiptEdit(BaseModel):
+    delivery_challan_number: str | None = Field(default=None, max_length=100)
+    delivery_challan_date: date | None = None
+    vendor_invoice_number: str | None = Field(default=None, max_length=100)
+    vendor_invoice_date: date | None = None
+    manual_po_number: str | None = Field(default=None, max_length=100)
+    manual_po_date: date | None = None
+    remarks: str | None = Field(default=None, max_length=2000)
+    items: list[PrePoReceiptLineEdit] = Field(default_factory=list)
+
+
+@router.patch("/{receipt_id}", response_model=PrePoReceiptResponse)
+async def update_pre_po_receipt(
+    receipt_id: int,
+    payload: PrePoReceiptEdit,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_tab_action("store", "grn", "create")),
+    _feat: User = Depends(require_feature_action("store", "grn", "before_po", "create")),  # Before PO tab
+):
+    """Correct the vendor paperwork (challan / invoice / PO reference, remarks, names on the bill) while the receipt waits
+    for its PO. Items and quantities are already in stock: to change them, cancel the receipt and record it again."""
+    from app.core.audit import record_audit
+
+    receipt = _load(db, receipt_id, user, lock=True)
+    if receipt.status != "pending_po":
+        raise HTTPException(status_code=409, detail=f"Receipt {receipt.receipt_number} can only be edited while it is waiting for a PO: "
+                                                    f"{_CANCEL_WHY.get(receipt.status, 'its status no longer allows it.')}")
+    if payload.delivery_challan_date and payload.delivery_challan_date > receipt.received_date:
+        raise HTTPException(status_code=422, detail="The challan date is after the date the goods were received - check the date printed on the delivery challan.")
+    if payload.vendor_invoice_date and payload.vendor_invoice_date > receipt.received_date:
+        raise HTTPException(status_code=422, detail="The invoice date is after the date the goods were received - check the date printed on the vendor's bill.")
+    if payload.manual_po_date and not (payload.manual_po_number or "").strip():
+        raise HTTPException(status_code=422, detail="A PO date is filled in but no PO number - type the PO number as printed on the PO, or clear the PO date.")
+    lines = {ln.id: ln for ln in receipt.items}
+    for e in payload.items:
+        if e.id not in lines:
+            raise HTTPException(status_code=422, detail=f"Line #{e.id} is not on receipt {receipt.receipt_number} - reload the receipt and try again.")
+    receipt.delivery_challan_number = (payload.delivery_challan_number or "").strip() or None
+    receipt.delivery_challan_date = payload.delivery_challan_date
+    receipt.vendor_invoice_number = (payload.vendor_invoice_number or "").strip() or None
+    receipt.vendor_invoice_date = payload.vendor_invoice_date
+    receipt.manual_po_number = (payload.manual_po_number or "").strip() or None
+    receipt.manual_po_date = payload.manual_po_date
+    receipt.remarks = (payload.remarks or "").strip() or None
+    for e in payload.items:
+        ln = lines[e.id]
+        ln.invoice_item_name = (e.invoice_item_name or "").strip() or None
+        ln.remarks = (e.remarks or "").strip() or None
+    db.flush()
+    _remember_bill_names(db, receipt, user)
+    record_audit(db, entity_type="store_pre_po_receipt", entity_id=receipt.id, action="edited", module_key="store",
+                 summary=f"{receipt.receipt_number}: vendor paperwork / remarks edited", user_id=user.id)
+    db.commit()
+    db.refresh(receipt)
+    return _out(user, receipt_to_response(db, receipt))

@@ -18,6 +18,7 @@ import ConfirmDialog from '@/components/erp/ConfirmDialog'
 import { extractErrorMessages } from '@/lib/validation'
 import { useCan } from '@/lib/permissions'
 import { useAuthStore } from '@/store/authStore'
+import { storeRecordActionsApi } from '@/lib/storeRecordActionsApi'
 
 const EFFECTS: Partial<Record<StoreDocTypeKind, { value: string; label: string; hint: string }[]>> = {
   stock_entry: [
@@ -72,6 +73,10 @@ export default function DocTypeSettings({ kind, title, noun, intro }: { kind: St
   const draft = useFormDraft(editing === 'new' ? `store-doctype-${kind}-new` : null, form, (d) => setForm({ ...EMPTY, ...d }))
   const [deleteTarget, setDeleteTarget] = useState<StoreDocType | null>(null)
   const [deleteErrors, setDeleteErrors] = useState<string[]>([])
+  // Fixed lists: put a renamed type back to the name it has in code (admin only, like renaming).
+  const [resetTarget, setResetTarget] = useState<StoreDocType | null>(null)
+  const [resetErrors, setResetErrors] = useState<string[]>([])
+  const canReset = fixed && isAdmin && perm.canFeature('store', 'settings', 'reset_defaults', 'edit')
   // Only stock entry / issue types can be deleted (and only while unused —
   // the backend explains why when it refuses); the rest are deactivated.
   const canDelete = kind === 'stock_entry' && perm.canDelete('store', tabKey, null)
@@ -169,6 +174,25 @@ export default function DocTypeSettings({ kind, title, noun, intro }: { kind: St
 
       <MessageDialog open={!!loadError} variant="error" title={`Failed to Load ${title}`} message={loadError} onClose={() => setLoadError('')} actionLabel="Reload" onAction={() => window.location.reload()} />
       <MessageDialog open={deleteErrors.length > 0} variant="error" title={`Cannot Delete ${noun.replace(/^./, (c) => c.toUpperCase())}`} message={deleteErrors} onClose={() => setDeleteErrors([])} />
+      <MessageDialog open={resetErrors.length > 0} variant="error" title="Cannot Reset the Name" message={resetErrors} onClose={() => setResetErrors([])} />
+      <ConfirmDialog
+        open={!!resetTarget}
+        title="Reset to the default name?"
+        message={`"${resetTarget?.label}" goes back to the name it has in the system. Old and new documents show the default name.`}
+        confirmLabel="Reset to Default"
+        onCancel={() => setResetTarget(null)}
+        onConfirm={async () => {
+          const t = resetTarget
+          setResetTarget(null)
+          if (!t) return
+          try {
+            await storeRecordActionsApi.resetDocTypeDefault(kind, t.value)
+            load()
+          } catch (err) {
+            setResetErrors(extractErrorMessages(err, `Could not reset ${noun} ${t.label}.`))
+          }
+        }}
+      />
       <ConfirmDialog
         open={!!deleteTarget}
         title={`Delete this ${noun}?`}
@@ -215,7 +239,7 @@ export default function DocTypeSettings({ kind, title, noun, intro }: { kind: St
                 )}
                 {kind === 'return_source' && (
                   <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, color: SHEET.BODY, marginTop: effects ? 12 : 0, cursor: 'pointer' }}>
-                    <input type="checkbox" checked={form.requires_issue} onChange={(e) => setForm({ ...form, requires_issue: e.target.checked })} />
+                    <input type="checkbox" checked={form.requires_issue} disabled={fixed} onChange={(e) => setForm({ ...form, requires_issue: e.target.checked })} />
                     Must reference a Material Issue (quantity checked against what was issued)
                   </label>
                 )}
@@ -232,7 +256,8 @@ export default function DocTypeSettings({ kind, title, noun, intro }: { kind: St
               </SheetSection>
             )}
 
-            {editing !== 'new' && (
+            {/* Fixed lists can't be switched off (backend _guard_fixed_kind_update) — no Active box for them. */}
+            {editing !== 'new' && !fixed && (
               <SheetSection icon="flag" title="Status">
                 <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, color: SHEET.BODY, cursor: 'pointer' }}>
                   <input type="checkbox" checked={form.is_active} onChange={(e) => setForm({ ...form, is_active: e.target.checked })} />
@@ -272,6 +297,7 @@ export default function DocTypeSettings({ kind, title, noun, intro }: { kind: St
                 </td>
                 <td style={{ padding: '0 16px', textAlign: 'right', whiteSpace: 'nowrap' }}>
                   {canEdit && <span data-tour="store-doctype-edit-link" onClick={() => open(t)} style={{ color: '#FF6A2A', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}>Edit</span>}
+                  {canReset && <span data-tour="store-doctype-reset-link" role="button" tabIndex={0} onClick={() => setResetTarget(t)} onKeyDown={(e) => { if (e.key === 'Enter') setResetTarget(t) }} style={{ color: TEXT.secondary, fontSize: 12.5, fontWeight: 600, cursor: 'pointer', marginLeft: 14 }}>Reset to default</span>}
                   {canDelete && <span data-tour="store-doctype-delete-link" onClick={() => setDeleteTarget(t)} style={{ color: '#b91c1c', fontSize: 12.5, fontWeight: 600, cursor: 'pointer', marginLeft: 14 }}>Delete</span>}
                 </td>
               </tr>

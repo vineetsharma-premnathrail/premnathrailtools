@@ -29,6 +29,17 @@ class DelegationPayload(BaseModel):
     reason: str | None = None
 
 
+class DelegationEditPayload(BaseModel):
+    """Only the fields sent change. Before the start date everything may change; once the delegation is
+    running only the end date and the reason may (decisions already taken stay as they were)."""
+    delegate_id: int | None = None
+    start_date: date | None = None
+    end_date: date | None = None
+    module_key: str | None = None
+    workflow_key: str | None = None
+    reason: str | None = None
+
+
 def _out(d: ApprovalDelegation) -> dict:
     today = date.today()
     state = "ended" if not d.is_active or d.end_date < today else ("upcoming" if d.start_date > today else "active")
@@ -133,6 +144,71 @@ async def end_delegation(delegation_id: int, db: Session = Depends(get_db), user
     db.add(AuditLog(entity_type="approval_delegation", entity_id=d.id, action="ended", module_key="organization",
                     subtab_key="delegations", performed_by_id=user.id,
                     summary=f"{user.name} ended the delegation of {d.delegator.name}'s approvals to {d.delegate.name}"))
+    db.commit()
+    db.refresh(d)
+    return _out(d)
+
+
+@router.patch("/{delegation_id}")
+async def edit_delegation(delegation_id: int, payload: DelegationEditPayload, db: Session = Depends(get_db),
+                          user: User = Depends(get_current_user)):
+    """Change a delegation (ERP rule, 2026-12-10): before its start date anything may change; while it runs only
+    the end date (not before today) and the reason; an ended delegation is history - add a new one."""
+    d = db.get(ApprovalDelegation, delegation_id)
+    if not d:
+        raise HTTPException(status_code=404, detail="Delegation not found — reload the page.")
+    if user.id not in (d.delegator_id, d.created_by_id) and not _can_manage_others(user, "edit"):
+        raise HTTPException(status_code=403, detail="Only the person who delegated (or someone with Organization › Delegations › Edit) can change it.")
+    today = date.today()
+    if not d.is_active or d.end_date < today:
+        raise HTTPException(status_code=409, detail="This delegation has ended, so it is kept as history and can't be changed. "
+                                                    "Add a new delegation instead.")
+    changes = payload.model_dump(exclude_unset=True)
+    for k in ("delegate_id", "start_date", "end_date"):
+        if changes.get(k) is None:
+            changes.pop(k, None)
+    if "reason" in changes:
+        changes["reason"] = (changes["reason"] or "").strip() or None
+    for k in ("module_key", "workflow_key"):
+        if k in changes:
+            changes[k] = changes[k] or None
+    changed = {k: v for k, v in changes.items() if getattr(d, k) != v}
+    if not changed:
+        return _out(d)
+    running = d.start_date <= today
+    if running:
+        fixed = [k for k in changed if k not in ("end_date", "reason")]
+        if fixed:
+            words = {"delegate_id": "delegate", "start_date": "start date", "module_key": "module", "workflow_key": "document type"}
+            raise HTTPException(status_code=409, detail=(
+                f"This delegation started on {d.start_date:%d-%m-%Y}, so its {', '.join(words.get(k, k) for k in fixed)} can't change any more "
+                "(approvals may already have been decided under it). You can still change the end date or the reason — "
+                "or click End now and add a new delegation."))
+        if "end_date" in changed and changed["end_date"] < today:
+            raise HTTPException(status_code=422, detail=(
+                f"The end date can't be in the past ({changed['end_date']:%d-%m-%Y}). Pick today or later — or click End now to stop it at once."))
+    elif "start_date" in changed and changed["start_date"] < today:
+        raise HTTPException(status_code=422, detail=(
+            f"The start date can't be in the past ({changed['start_date']:%d-%m-%Y}). Pick today or later."))
+    merged = DelegationPayload(
+        delegator_id=d.delegator_id, delegate_id=changed.get("delegate_id", d.delegate_id),
+        start_date=changed.get("start_date", d.start_date), end_date=changed.get("end_date", d.end_date),
+        module_key=changed.get("module_key", d.module_key), workflow_key=changed.get("workflow_key", d.workflow_key),
+        reason=changed.get("reason", d.reason),
+    )
+    if d.delegator_id != user.id and merged.delegate_id == user.id and d.delegate_id != user.id:
+        raise HTTPException(status_code=403, detail="You can't make yourself the delegate of someone else's delegation. Pick another "
+                                                    "person, or ask them to delegate to you themselves in My Approvals.")
+    _check(db, merged, d.delegator_id)
+    old = {k: getattr(d, k) for k in changed}
+    for k, v in changed.items():
+        setattr(d, k, v)
+    db.flush()
+    db.refresh(d)
+    db.add(AuditLog(entity_type="approval_delegation", entity_id=d.id, action="updated", module_key="organization",
+                    subtab_key="delegations", performed_by_id=user.id,
+                    summary=f"{user.name} changed the delegation of {d.delegator.name}'s approvals to {d.delegate.name}: "
+                            + ", ".join(f"{k.replace('_', ' ')} {old[k]} → {v}" for k, v in changed.items())))
     db.commit()
     db.refresh(d)
     return _out(d)

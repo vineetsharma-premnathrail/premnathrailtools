@@ -36,12 +36,13 @@ register_features(
        "submit for approval, approve / return / reject, delete and print quotations. Until customised, Approve / Reject / "
        "Print follow the Inquiries & Tenders row's Approve / Reject / Print (those row ticks only feed this and Follow-ups)."),
     _feature("documents", "Documents", "subtab", {
-        "view": "view", "create": "edit", "delete": "delete",
-    }, "The Documents sub-tab of an inquiry / tender: open the Client and Internal documents, upload files, delete your own uploads."),
+        "view": "view", "create": "edit", "edit": "edit", "delete": "delete",
+    }, "The Documents sub-tab of an inquiry / tender: open the Client and Internal documents, upload files, change a file's "
+       "category / folder / note (edit) and delete your own uploads."),
     _feature("technical_offer", "Technical Offers", "subtab", {
-        "view": "view", "create": "edit", "delete": "edit",
-    }, "The Technical Offers sub-tab of an inquiry / tender: see the offers, upload BD's own Word / PDF offer (create) and delete one "
-       "no quotation uses yet. "
+        "view": "view", "create": "edit", "edit": "edit", "delete": "edit",
+    }, "The Technical Offers sub-tab of an inquiry / tender: see the offers, upload BD's own Word / PDF offer (create), correct its "
+       "title / date / notes (edit) and delete one no quotation uses yet. "
        "It is quotable at once, marked 'Uploaded by BD, not reviewed by R&D'."),
     _feature("followups", "Follow-ups", "subtab", {
         "view": "view", "create": "edit", "edit": "edit", "delete": "delete", "print": "print",
@@ -79,6 +80,15 @@ register_features(
 register_pickers("crm", "inquiries_tenders",
                  ("bd_owner", "Set BD owner to", "Who this role may make the BD owner of an inquiry (create / edit). Making themselves the owner is always allowed."),
                  ("sales_engineer", "Set sales engineer to", "Who this role may pick as an inquiry's Sales Engineer (create / edit)."))
+
+# CRM › Settings: which payment term / document category is picked first on a new form.
+register_features(
+    "crm", "settings",
+    _feature("defaults", "Set as default", "action", {
+        "view": "view", "edit": "edit",
+    }, "Mark one payment term and one document category as the default: a new quotation offers that payment term first and "
+       "an upload starts on that category. Only one default of each at a time."),
+)
 
 # CRM › Reports: per-BD-owner figures (Sales team page) need People & performance.
 register_features("crm", "reports", management_feature())

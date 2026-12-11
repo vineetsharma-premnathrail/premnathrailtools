@@ -1,11 +1,12 @@
 from datetime import date
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from sqlalchemy import or_
+from pydantic import BaseModel
 from sqlalchemy.orm import Session, selectinload
 
 from app.core import visibility
 from app.core.data_scope import apply_scope, ensure_in_scope
-from app.core.permissions import require_tab_access, require_tab_action, require_feature_action, ensure_can_delete
+from app.core.permissions import require_tab_access, require_tab_action, require_feature_action, ensure_can_delete, require_app_access, ensure_tab_action
 from app.db.session import get_db
 from app.modules.main.models.user import User
 from app.modules.accounts.models.ar_transaction import ARTransaction
@@ -221,3 +222,25 @@ async def collect_ar_transaction_route(
     write_audit(db, "ar_transaction", transaction.id, "collected", user, f"{who(user)} recorded a collection of {payload.amount:,.2f} against invoice '{transaction.invoice_number}'.")
     db.commit()
     return _to_response(_load(db, transaction.id), db)
+
+
+class AdminCancelPayload(BaseModel):
+    override_reason: str
+
+
+@router.post("/{ar_transaction_id}/admin-cancel", response_model=ARTransactionResponse)
+async def admin_cancel_ar_transaction_route(ar_transaction_id: int, payload: AdminCancelPayload, db: Session = Depends(get_db),
+                                 user: User = Depends(require_app_access("accounts"))):
+    """Admin only (core.admin_override): cancel a POSTED sales invoice with a reason — its journal is reversed (the books
+    stay balanced) and it is marked cancelled, never deleted. Refused while anything is settled against it. An invoice with an e-invoice IRN is refused even for an admin (GST law)."""
+    from app.modules.accounts.services import record_actions
+    doc = _load_in_scope(db, user, ar_transaction_id)
+    ensure_tab_action(user, "accounts", "sales_invoices", "delete")
+    try:
+        record_actions.admin_cancel_sales_invoice(db, invoice_id=ar_transaction_id, user=user, reason=payload.override_reason)
+    except (ValueError, LookupError) as e:
+        db.rollback()
+        raise HTTPException(status_code=404 if isinstance(e, LookupError) else 409, detail=str(e))
+    write_audit(db, 'ar_transaction', doc.id, "admin_cancelled", user, f"{who(user)} (admin) cancelled the posted sales invoice with a reversal: {payload.override_reason.strip()}")
+    db.commit()
+    return _to_response(_load(db, doc.id), db)

@@ -19,6 +19,10 @@ from app.modules.organization.models.branch_document import BranchDocument
 from app.modules.organization.models.department import Department
 from app.modules.organization.models.company import Company
 from app.modules.organization.models.cost_center import CostCenter
+from app.core.audit import record_audit
+from app.modules.organization.services.document_meta import (
+    DocumentMetaUpdate, apply_document_meta, describe_changes, masked_for_audit,
+)
 from app.modules.organization.schemas.branch import (
     BranchCreate, BranchUpdate, BranchResponse, PLANT_STATUSES,
     BranchAddressCreate, BranchAddressUpdate, BranchAddressResponse,
@@ -548,6 +552,23 @@ async def get_branch_document_content(branch_id: int, document_id: int, db: Sess
         media_type=document.content_type or content_type,
         headers={"Content-Disposition": f'inline; filename="{document.filename}"'},
     )
+
+
+@router.patch("/{branch_id}/documents/{document_id}", response_model=BranchDocumentResponse)
+async def update_branch_document(branch_id: int, document_id: int, payload: DocumentMetaUpdate, db: Session = Depends(get_db),
+                                 _user: User = Depends(require_feature_action("organization", "branches", "documents", "edit"))):
+    """Correct a plant document's details (type, name, number, dates, version, status …). The file stays."""
+    document = db.query(BranchDocument).filter(BranchDocument.id == document_id, BranchDocument.branch_id == branch_id).first()
+    if not document:
+        raise HTTPException(status_code=404, detail=f"Document #{document_id} does not belong to plant #{branch_id} (or was deleted). Refresh the plant's Documents tab.")
+    old, new = apply_document_meta(document, payload)
+    if new:
+        record_audit(db, entity_type="branch_document", entity_id=document.id, action="updated", module_key="organization",
+                     summary=f"Plant document '{document.document_name}' details changed: {describe_changes(new)}",
+                     old_value=masked_for_audit(old), new_value=masked_for_audit(new), user_id=_user.id)
+    db.commit()
+    db.refresh(document)
+    return document
 
 
 @router.delete("/{branch_id}/documents/{document_id}")

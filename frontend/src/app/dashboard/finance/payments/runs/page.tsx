@@ -71,6 +71,8 @@ export default function PaymentRunsPage() {
   const [loading, setLoading] = useState(true)
   const [statusFilter, setStatusFilter] = useState('')
   const [expanded, setExpanded] = useState<number | null>(null)
+  // Line amounts save when the field loses focus; this shows which line just saved.
+  const [savedLineId, setSavedLineId] = useState<number | null>(null)
   const [error, setError] = useState<string[] | null>(null)
   const [message, setMessage] = useState<{ title: string; message: string } | null>(null)
 
@@ -157,7 +159,10 @@ export default function PaymentRunsPage() {
   async function setLineAmount(run: PaymentProposal, line: PaymentProposalLine, value: string) {
     const amount = Math.round(Number(value || 0) * 100) / 100
     if (amount === line.amount) return
-    await act(run, () => financePaymentsApi.updateProposalLine(run.id, line.id, { amount }), 'Change the amount')
+    setSavedLineId(null)
+    let ok = false
+    await act(run, async () => { const pp = await financePaymentsApi.updateProposalLine(run.id, line.id, { amount }); ok = true; return pp }, 'Change the amount')
+    if (ok) setSavedLineId(line.id)
   }
 
   async function downloadFile(run: PaymentProposal) {
@@ -331,6 +336,7 @@ export default function PaymentRunsPage() {
                                     <input key={`${l.id}-${l.amount}`} type="number" min={0} step="0.01" defaultValue={l.amount} style={{ ...inputStyle, textAlign: 'right', padding: '5px 8px' }}
                                       onBlur={(e) => setLineAmount(r, l, e.target.value)} />
                                   ) : inr(l.amount)}
+                                  {savedLineId === l.id && <div style={{ fontSize: 11, color: '#15803d', marginTop: 2 }}>Saved</div>}
                                 </td>
                                 <td style={tdStyle}>
                                   {l.payment_number ? `Paid — ${l.payment_number}` : l.excluded ? <span style={{ color: '#b45309' }}>Left out: {l.exclusion_reason}</span> : 'To pay'}

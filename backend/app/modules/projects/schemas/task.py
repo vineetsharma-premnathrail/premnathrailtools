@@ -38,6 +38,23 @@ class PmTimeLogCreate(BaseModel):
     note: str | None = None
 
 
+class PmTimeLogUpdate(BaseModel):
+    work_date: date | None = None
+    hours: float | None = None
+    note: str | None = None
+
+
+class PmPostEdit(BaseModel):
+    """Correct a WBS task comment (comment) or a WBS chat message (body)."""
+    comment: str | None = None
+    body: str | None = None
+    override_reason: str | None = None   # admin override of the "own post, same day, no reply yet" lock
+
+
+class PmOverrideReason(BaseModel):
+    override_reason: str | None = None
+
+
 class PmTimeLogResponse(BaseModel):
     model_config = {"from_attributes": True}
 
@@ -100,6 +117,7 @@ class PmTaskUpdateResponse(BaseModel):
     comment: str | None = None
     mentions: list[PmPerson] = []
     created_at: datetime | None = None
+    edited_at: datetime | None = None
 
 
 class PmProjectTaskResponse(BaseModel):
@@ -191,3 +209,4 @@ class PmMessageResponse(BaseModel):
     mentions: list[PmPerson] = []
     files: list[PmProjectDocumentResponse] = []
     created_at: datetime | None = None
+    edited_at: datetime | None = None

@@ -43,17 +43,28 @@ def record_links(db: Session, *, inquiry_id: int | None = None, tender_id: int |
     """What still points at an inquiry / tender in a historic sales order, a PM
     project or R&D (owner, 2026-10-27: a linked record is never deleted). Plain
     words, one entry per kind."""
+    retired, live = split_record_links(db, inquiry_id=inquiry_id, tender_id=tender_id)
+    return [*retired, *live]
+
+
+def split_record_links(db: Session, *, inquiry_id: int | None = None, tender_id: int | None = None) -> tuple[list[str], list[str]]:
+    """record_links in two lists: (historic sales orders, everything a LIVE module still works on).
+
+    Sales was retired on 2026-10-30: its orders are read-only history, and a soft-deleted inquiry /
+    tender row stays in the database, so the order's reference still resolves — an admin may override
+    that lock. A PM project or R&D work would be left pointing at a deleted record — nobody may."""
     from app.modules.crm.models.rnd_request import CrmRndRequest
     from app.modules.rnd.models.project import RndProject
     from app.modules.rnd.models.requirement_work import RndRequirementProjectLink, RndRequirementTask
     from app.modules.sales.models.order import SalesOrder
 
     source, rid = ("inquiry", inquiry_id) if inquiry_id else ("tender", tender_id)
+    retired: list[str] = []
     out: list[str] = []
     so_col = SalesOrder.source_inquiry_id if inquiry_id else SalesOrder.source_tender_id
     orders = db.query(SalesOrder).filter(so_col == rid, SalesOrder.is_deleted == False).order_by(SalesOrder.id).limit(4).all()  # noqa: E712
     if orders:
-        out.append("sales order " + ", ".join(o.display_number for o in orders[:3]) + (" and more" if len(orders) > 3 else ""))
+        retired.append("sales order " + ", ".join(o.display_number for o in orders[:3]) + (" and more" if len(orders) > 3 else ""))
     projects_pm = pm_projects_from_source(db, source, rid)
     if projects_pm:
         out.append("project " + ", ".join(projects_pm[:3]) + (" and more" if len(projects_pm) > 3 else ""))
@@ -70,18 +81,33 @@ def record_links(db: Session, *, inquiry_id: int | None = None, tender_id: int |
     projects = sorted({n for (n,) in [*links, *origin]})
     if projects:
         out.append("R&D project " + ", ".join(projects[:3]) + (" and more" if len(projects) > 3 else ""))
-    return out
+    return retired, out
 
 
-def ensure_deletable(db: Session, *, inquiry_id: int | None = None, tender_id: int | None = None, label: str) -> None:
+def ensure_deletable(db: Session, *, inquiry_id: int | None = None, tender_id: int | None = None, label: str,
+                     user: User | None = None, override_reason: str | None = None, number: str | None = None) -> None:
     """A record that a project, a historic sales order or R&D still refers to (a PM
     project, a sales order raised from it, an R&D offer request, requirement
-    tasks or an R&D project) can't be deleted."""
-    links = record_links(db, inquiry_id=inquiry_id, tender_id=tender_id)
-    if links:
-        raise HTTPException(status_code=409, detail=(
-            f"This {label} can't be deleted: it is linked to {'; '.join(links)}. "
-            f"Remove or unlink those first; only a {label} with no project, order or R&D link can be deleted."))
+    tasks or an R&D project) can't be deleted.
+
+    Admin override (owner, 2026-12-10): when ONLY historic sales orders refer to it, a portal admin
+    may still delete it with a written reason (the soft-deleted row keeps the order's reference
+    readable). A link to live PM / R&D work is never overridden — it would leave that work pointing
+    at a deleted record."""
+    retired, live = split_record_links(db, inquiry_id=inquiry_id, tender_id=tender_id)
+    links = [*retired, *live]
+    if not links:
+        return
+    lock = (f"This {label} can't be deleted: it is linked to {'; '.join(links)}. "
+            f"Remove or unlink those first; only a {label} with no project, order or R&D link can be deleted.")
+    if live or not override_reason:
+        if live and override_reason:
+            lock += (f" Even an admin can't delete it while {'; '.join(live)} still refers to it — that work would point at a "
+                     "deleted record.")
+        raise HTTPException(status_code=409, detail=lock)
+    from app.core.admin_override import admin_override
+    admin_override(db, user, reason=override_reason, lock=lock, entity_type=label, entity_id=inquiry_id or tender_id,
+                   module_key="crm", action="delete", summary=f"{label.capitalize()} {number or ''} deleted although linked to {'; '.join(retired)}".replace("  ", " "))
 
 
 def check_stage_move(

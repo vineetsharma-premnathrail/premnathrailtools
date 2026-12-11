@@ -14,6 +14,7 @@ import { recordVisit } from '@/lib/crmShortcuts'
 import { Tender, Organization, OrgContact, QuotationItem, CrmActivity, CrmDocument, CrmStageLogEntry, RndRequestAssignment, RequirementMovement } from '@/types'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
 import ReasonSheet from '@/components/shared/ReasonSheet'
+import { crmRecordActionsApi } from '@/lib/crmRecordActionsApi'
 import CrmDocumentFolder, { DocumentSearch } from '@/components/crm/CrmDocumentFolder'
 import TenderForm from '@/components/crm/TenderForm'
 import { RichText } from '@/components/RichTextEditor'
@@ -66,6 +67,10 @@ export default function TenderDetailPanel({ tenderId, onDeleted }: { tenderId: n
   const [error, setError] = useState<string | string[]>('')
   const [tab, setTab] = useState<typeof TABS[number]>(tabFromUrl)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
+  const [showAdminDelete, setShowAdminDelete] = useState(false)
+  // A status that closes / cancels the tender is confirmed first (one click on the dropdown used to save it).
+  const [pendingStatus, setPendingStatus] = useState<string | null>(null)
+  const [notice, setNotice] = useState('')
   const [pendingStage, setPendingStage] = useState<string | null>(null)
   const [editing, setEditing] = useState(false)
   const [revisions, setRevisions] = useState<SpecRevision[]>([])
@@ -151,6 +156,7 @@ export default function TenderDetailPanel({ tenderId, onDeleted }: { tenderId: n
       const prevUpdatedAt = tender.updated_at
       const updated = await crmApi.updateTender(tender.id, payload)
       setTender({ ...updated, updated_at: prevUpdatedAt })
+      if (typeof payload.status === 'string') { setNotice(`Status saved: ${payload.status}.`); setTimeout(() => setNotice(''), 3000) }
     } catch (err) {
       setError(extractErrorMessages(err, 'Could not save the change to this tender — reload the page and try again; if it keeps failing, check your connection.'))
     }
@@ -252,6 +258,7 @@ export default function TenderDetailPanel({ tenderId, onDeleted }: { tenderId: n
               </button>}
               {canModify && <button onClick={() => { setEditing(true); setTab('Info') }} data-tour="tender-edit-btn" style={secondaryBtnStyle}>Edit</button>}
               {canDeleteRecord && <button onClick={() => setShowDeleteConfirm(true)} data-tour="tender-delete-btn" style={dangerBtnStyle}>Delete</button>}
+              {isAdmin && !vis.preview && <button onClick={() => setShowAdminDelete(true)} data-tour="tender-admin-delete-btn" title="Delete although an old sales order refers to it — needs a reason, recorded in the audit log." style={dangerBtnStyle}>Delete (admin)</button>}
             </div>
             {tender.technical_offer_number && (
               <span style={{ fontSize: 11, color: '#78716c' }}>
@@ -307,8 +314,10 @@ export default function TenderDetailPanel({ tenderId, onDeleted }: { tenderId: n
           }}
         />
       )}
+      {notice && <div role="status" style={{ padding: '8px 14px', marginBottom: 12, borderRadius: 10, background: 'rgba(22,163,74,0.08)', border: '1px solid rgba(22,163,74,0.2)', color: '#15803d', fontSize: 13 }}>{notice}</div>}
       {(tab === 'Info' || !seeTab(tab)) && !editing && (
-        <InfoTab tender={tender} org={org} contact={contact} revisions={revisions} selectedRevId={selectedRevId} canModify={canModify} onChangeLeadInfo={patchLeadInfo} />
+        <InfoTab tender={tender} org={org} contact={contact} revisions={revisions} selectedRevId={selectedRevId} canModify={canModify}
+          onChangeLeadInfo={(p) => (typeof p.status === 'string' && TND_CLOSING_STATUSES.includes(p.status) ? setPendingStatus(p.status) : patchLeadInfo(p))} />
       )}
       {/* Role editor preview: Dates draws the sample tender; the other sub-tabs load their own records, so the preview only shows a note. */}
       {tab === 'Dates' && seeTab('Dates') && <DatesTab tender={tender} />}
@@ -344,6 +353,31 @@ export default function TenderDetailPanel({ tenderId, onDeleted }: { tenderId: n
         onConfirm={() => { setShowDeleteConfirm(false); handleDelete() }}
         onCancel={() => setShowDeleteConfirm(false)}
       />
+      <ConfirmDialog
+        open={!!pendingStatus}
+        title="Close this tender?"
+        message={`Set the status of ${tender.universal_id} to "${pendingStatus}"? This closes the tender in the pipeline. You can change the status back later if it was a mistake.`}
+        confirmLabel="Change status"
+        danger={false}
+        onConfirm={() => { const s = pendingStatus; setPendingStatus(null); if (s) patchLeadInfo({ status: s }) }}
+        onCancel={() => setPendingStatus(null)}
+      />
+      <ReasonSheet
+        open={showAdminDelete}
+        title={`Delete ${tender.universal_id} (admin)`}
+        subtitle="Admin override: deletes the tender although an old sales order refers to it. A tender that a project or R&D work still uses is never deleted."
+        label="Reason for admin override"
+        requireValue
+        confirmLabel="Delete (admin)"
+        hint="At least 10 characters. It is recorded in the audit log."
+        onConfirm={async (reason) => {
+          await crmRecordActionsApi.deleteTender(tender.id, reason)
+          setShowAdminDelete(false)
+          if (onDeleted) onDeleted()
+          else router.push('/dashboard/crm/tenders')
+        }}
+        onCancel={() => setShowAdminDelete(false)}
+      />
 
       {/* Moving a stage back is allowed (2026-10-31) and needs a reason. */}
       <ConfirmDialog
@@ -374,6 +408,9 @@ export default function TenderDetailPanel({ tenderId, onDeleted }: { tenderId: n
 
 /** A role's allowed choices, plus the record's own current value so an existing record never shows a blank. */
 const keepCurrent = (choices: string[], current?: string | null) => (current && !choices.includes(current) ? [...choices, current] : choices)
+
+// Statuses that close / cancel the tender: picked from the Info tab they ask for a confirm first.
+const TND_CLOSING_STATUSES = ['Closed – Ordered', 'Closed – Not Ordered', 'Tender Cancelled']
 
 function InfoTab({ tender, org, contact, revisions, selectedRevId, canModify, onChangeLeadInfo }: { tender: Tender; org: Organization | null; contact: OrgContact | null; revisions: SpecRevision[]; selectedRevId: number | null; canModify: boolean; onChangeLeadInfo: (payload: Record<string, unknown>) => void }) {
   const selectedRev = revisions.find((r) => r.id === selectedRevId) || null
@@ -580,6 +617,9 @@ function ActivitiesTab({ tender, org }: { tender: Tender; org: Organization | nu
   // Follow-ups › Edit tick + the follow-up inside the CRM Edit scope (default = its creator and assignee).
   const canEditActivity = (a: CrmActivity) => canFeature('crm', 'inquiries_tenders', 'followups', 'edit') && activityChangeable(user, a)
   const changeStatus = (a: CrmActivity, status: string) => crmApi.updateActivity(a.id, { status }).then(load)
+  // Closing a follow-up is confirmed first (it used to save on one click); Open / Hold save at once.
+  const [closingActivity, setClosingActivity] = useState<CrmActivity | null>(null)
+  const pickStatus = (a: CrmActivity, status: string) => (status === 'Closed' ? setClosingActivity(a) : changeStatus(a, status))
 
   const handleDelete = async () => {
     if (!deletingActivity) return
@@ -647,7 +687,7 @@ function ActivitiesTab({ tender, org }: { tender: Tender; org: Organization | nu
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
               <button onClick={() => setViewingActivity(a)} data-tour={idx === 0 ? 'activity-row-view-btn' : undefined} style={{ ...smallSecondaryBtnStyle }}>View</button>
               {canEditActivity(a) && <button onClick={() => startEdit(a)} data-tour={idx === 0 ? 'activity-row-edit-btn' : undefined} style={{ ...smallSecondaryBtnStyle }}>Edit</button>}
-              {canEditActivity(a) && <ChangeStatusButton currentStatus={a.status || FOLLOW_UP_STATUSES[0]} statuses={FOLLOW_UP_STATUSES} onSelect={(s) => changeStatus(a, s)} tourId={idx === 0 ? 'tender-followup-change-status-btn' : undefined} />}
+              {canEditActivity(a) && <ChangeStatusButton currentStatus={a.status || FOLLOW_UP_STATUSES[0]} statuses={FOLLOW_UP_STATUSES} onSelect={(s) => pickStatus(a, s)} tourId={idx === 0 ? 'tender-followup-change-status-btn' : undefined} />}
               {canFeature('crm', 'inquiries_tenders', 'followups', 'print') && <button disabled={exportingMomId === a.id} onClick={() => exportMom(a)} data-tour={idx === 0 ? 'activity-row-export-mom-btn' : undefined} style={{ ...smallSecondaryBtnStyle, opacity: exportingMomId === a.id ? 0.7 : 1 }}>
                 {exportingMomId === a.id ? 'Exporting…' : 'Export MoM'}
               </button>}
@@ -667,6 +707,15 @@ function ActivitiesTab({ tender, org }: { tender: Tender; org: Organization | nu
         message="Delete this follow-up entry? This action cannot be undone."
         onConfirm={handleDelete}
         onCancel={() => setDeletingActivity(null)}
+      />
+      <ConfirmDialog
+        open={!!closingActivity}
+        title="Close this follow-up?"
+        message={`Mark the follow-up "${closingActivity?.subject || closingActivity?.activity_type || ''}" as Closed? It leaves the open follow-up lists; you can set it back to Open later.`}
+        confirmLabel="Close follow-up"
+        danger={false}
+        onConfirm={() => { const a = closingActivity; setClosingActivity(null); if (a) changeStatus(a, 'Closed') }}
+        onCancel={() => setClosingActivity(null)}
       />
     </div>
   )

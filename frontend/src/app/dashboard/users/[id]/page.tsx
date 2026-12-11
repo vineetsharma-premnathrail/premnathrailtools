@@ -28,6 +28,8 @@ import { governedUsersApi } from '@/lib/basisApi'
 import DateField from '@/components/erp/DateField'
 import { FormSheet, SheetSection, SheetIcon, Optional, Req, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
 import { formatDate, formatDateTime } from '@/lib/format'
+import DocumentMetaSheet from '@/components/organization/DocumentMetaSheet'
+import { orgRecordActionsApi } from '@/lib/orgRecordActionsApi'
 
 const sectionStyle: React.CSSProperties = {
   borderRadius: 18, background: GLASS.card, backdropFilter: GLASS.blur, WebkitBackdropFilter: GLASS.blur,
@@ -202,7 +204,8 @@ function UserDetailsTab({ user, isSelf, onRefresh }: { user: User; isSelf: boole
   ].filter(Boolean).join(' ')
 
   const toggleActive = async (confirmed = false) => {
-    if (!confirmed && user.is_active && deactivateWarning) { setAskDeactivate(true); return }
+    // Deactivating always asks first (it blocks sign-in at once); the approver warning is added when it applies.
+    if (!confirmed && user.is_active) { setAskDeactivate(true); return }
     setAskDeactivate(false)
     setToggling(true)
     try {
@@ -219,8 +222,9 @@ function UserDetailsTab({ user, isSelf, onRefresh }: { user: User; isSelf: boole
   return (
     <DetailCard>
       <MessageDialog open={!!error} variant="error" title="User Error" message={error} onClose={() => setError('')} />
-      <ConfirmDialog open={askDeactivate} title="Deactivate an approver?" confirmLabel="Deactivate anyway"
-        message={deactivateWarning} onConfirm={() => toggleActive(true)} onCancel={() => setAskDeactivate(false)} />
+      <ConfirmDialog open={askDeactivate} title={deactivateWarning ? 'Deactivate an approver?' : `Deactivate ${user.name}?`} confirmLabel={deactivateWarning ? 'Deactivate anyway' : 'Deactivate'}
+        message={`${user.name} can no longer sign in to the portal and is signed out everywhere. Their records stay; Activate User brings the account back.${deactivateWarning ? ` ${deactivateWarning}` : ''}`}
+        onConfirm={() => toggleActive(true)} onCancel={() => setAskDeactivate(false)} />
       <DetailSummary
         title="Profile"
         text="Name, email, designation, department and office location are synced from Azure AD and aren't editable here."
@@ -392,7 +396,8 @@ function RolesPermissionsTab({ user, registry, onRefresh }: { user: User; regist
           })}
         </div>
         {selfLocked && <p style={{ fontSize: 12, color: '#b45309', margin: '10px 0 0' }}>This is your own account — only an admin can change your roles, extra permissions or approval flags.</p>}
-        {canEditRoles && <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 14 }}>
+        {canEditRoles && <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+          {rolesChanged && <button type="button" data-tour="org-user-roles-discard" disabled={!!saving} onClick={() => setRoleIds(user.role_ids || [])} style={secondaryBtnStyle}>Discard changes</button>}
           <button type="button" data-tour="org-user-roles-save" disabled={!!saving || !rolesChanged}
             onClick={() => run('roles', () => sod.guard(user.id, { role_ids: roleIds }, (reason) => governedUsersApi.updateRoles(user.id, roleIds, reason)), 'Roles saved — the user gets the new access on their next page load.')}
             style={{ ...primaryBtnStyle, opacity: saving || !rolesChanged ? 0.6 : 1 }}>
@@ -438,7 +443,8 @@ function RolesPermissionsTab({ user, registry, onRefresh }: { user: User; regist
         {showExtras && (
           <div style={{ marginTop: 12 }}>
             <PermissionMatrixEditor registry={registry} value={extras} onChange={setExtras} inherited={fromRoles} />
-            {canEditExtras && <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 12 }}>
+            {canEditExtras && <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 12 }}>
+              {extrasChanged && <button type="button" disabled={!!saving} onClick={() => setExtras(user.granular_permissions || [])} style={secondaryBtnStyle}>Discard changes</button>}
               <button type="button" disabled={!!saving || !extrasChanged}
                 onClick={() => run('extra permissions', () => sod.guard(user.id, { granular_permissions: extras }, (reason) => governedUsersApi.updatePermissions(user.id, extras, reason)), 'Extra permissions saved.')}
                 style={{ ...primaryBtnStyle, opacity: saving || !extrasChanged ? 0.6 : 1 }}>
@@ -502,6 +508,10 @@ function DataAccessTab({ userId, branches }: { userId: number; branches: Branch[
   // Plants a "Multiple plants" scope covers, besides the person's own branch (always included).
   const [plants, setPlants] = useState<{ home_branch_id: number | null; plant_ids: number[] } | null>(null)
   const [plantDraft, setPlantDraft] = useState<number[]>([])
+  const savedDraft = Object.fromEntries(rows.filter((x) => x.override).map((x) => [x.module_key, x.override as string]))
+  const dataDirty = JSON.stringify(Object.entries(draft).sort()) !== JSON.stringify(Object.entries(savedDraft).sort())
+    || JSON.stringify([...plantDraft].sort()) !== JSON.stringify([...(plants?.plant_ids || [])].sort())
+  const discardData = () => { setDraft(savedDraft); setPlantDraft(plants?.plant_ids || []) }
 
   useEffect(() => {
     securityApi.userDataPlants(userId)
@@ -571,7 +581,8 @@ function DataAccessTab({ userId, branches }: { userId: number; branches: Branch[
         )}
       </div>
       {canEdit && (
-        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 14 }}>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+          {dataDirty && <button type="button" onClick={discardData} style={secondaryBtnStyle}>Discard changes</button>}
           <button type="button" onClick={save} style={{ ...secondaryBtnStyle, borderColor: BRAND.primary, color: BRAND.primary }}>Save data access</button>
         </div>
       )}
@@ -661,7 +672,11 @@ function UserDocumentsTab({ userId, documents, onRefresh }: { userId: number; do
   const [formOpen, setFormOpen] = useState(false)
   const [formError, setFormError] = useState('')
   const [deleteTarget, setDeleteTarget] = useState<UserDocument | null>(null)
-  const { canFeature } = useCan()
+  const { canFeature, user: me } = useCan()
+  const [metaTarget, setMetaTarget] = useState<UserDocument | null>(null)
+  const meIsAdmin = me?.role === 'admin'
+  // Same rule as delete: nobody changes their own identity / joining papers (admins excepted).
+  const canEditMeta = canFeature('organization', 'users', 'documents', 'edit') && (userId !== me?.id || meIsAdmin)
   const canEditDocs = canFeature('organization', 'users', 'documents', 'create')
   const canDeleteDocs = canFeature('organization', 'users', 'documents', 'delete')
   const canOpenDocs = canFeature('organization', 'users', 'documents', 'export')
@@ -707,6 +722,13 @@ function UserDocumentsTab({ userId, documents, onRefresh }: { userId: number; do
 
       <MessageDialog open={!!error} variant="error" title="Document Error" message={error} onClose={() => setError('')} />
       <ConfirmDialog open={!!deleteTarget} title="Delete this document?" message={`Delete "${deleteTarget?.document_name}"? This cannot be undone.`} onConfirm={doDelete} onCancel={() => setDeleteTarget(null)} />
+      {metaTarget && (
+        <DocumentMetaSheet doc={metaTarget} types={DOCUMENT_TYPES} confidentialityLevels={[...CONFIDENTIALITY_LEVELS, 'HR Only']}
+          locked={metaTarget.verification_status === 'verified' ? 'HR has already verified this document, so its details are locked — upload a corrected document instead (HR verifies it again).' : undefined}
+          isAdmin={meIsAdmin}
+          onSave={async (patch) => { await orgRecordActionsApi.updateUserDocument(userId, metaTarget.id, patch); onRefresh() }}
+          onClose={() => setMetaTarget(null)} />
+      )}
 
       {canEditDocs && formOpen && (
         <FormSheet width={640} icon="doc" title="Add User Document" subtitle="ID proof, offer letter, certificate or agreement — stored in SharePoint"
@@ -768,6 +790,10 @@ function UserDocumentsTab({ userId, documents, onRefresh }: { userId: number; do
               body={`${d.filename}${d.expiry_date ? ` · Expires ${formatDate(d.expiry_date)}` : ''}`}
               action={<div style={{ display: 'flex', gap: 10, flexShrink: 0 }}>
                 {d.sharepoint_url && canOpenDocs && <a href={d.sharepoint_url} target="_blank" rel="noreferrer" style={linkBtnStyle}>Open</a>}
+                {canEditMeta && (d.verification_status !== 'verified' || meIsAdmin) && <button type="button" style={linkBtnStyle} onClick={() => setMetaTarget(d)}
+                  title={d.verification_status === 'verified' ? 'HR verified this document — an admin change needs a reason' : undefined}>
+                  {d.verification_status === 'verified' ? 'Edit details (admin)' : 'Edit details'}
+                </button>}
                 {canDeleteDocs && <button type="button" style={dangerLinkStyle} onClick={() => setDeleteTarget(d)}>Delete</button>}
               </div>} />
           ))}

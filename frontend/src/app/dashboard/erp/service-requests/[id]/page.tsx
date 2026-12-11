@@ -38,7 +38,7 @@ import ServiceVisitsTab from '@/components/erp/ServiceVisitsTab'
 import ServiceRequestTimeline from '@/components/erp/ServiceRequestTimeline'
 import ContractChip from '@/components/erp/ContractChip'
 import { SERVICE_BILLING_ENABLED } from '@/lib/features'
-import { FormSheet, SHEET, SheetIcon, SheetSection, Optional, Req, reqText, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
+import { FormSheet, SHEET, SheetField, SheetIcon, SheetSection, Optional, Req, reqText, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
 
 type MrLine = { type: string; category: string; itemId: string; qty: string }
 const EMPTY_MR_LINE: MrLine = { type: '', category: '', itemId: '', qty: '1' }
@@ -260,7 +260,7 @@ export default function ServiceRequestDetailPage() {
       {tab === 'Materials' && <MaterialsTab srId={sr.id} canEdit={canEdit && !sr.is_locked && feat('materials', 'edit')}
         canAdd={canEdit && !sr.is_locked && feat('materials', 'create')} canDelete={canEdit && !sr.is_locked && feat('materials', 'delete')}
         canRaisePr={canEdit && !sr.is_locked && feat('purchase_requisition', 'create')}
-        canIssueSpares={feat('spare_issue', 'create')} canReturnSpares={feat('spare_issue', 'edit')} />}
+        canIssueSpares={feat('spare_issue', 'create')} canReturnSpares={feat('spare_issue', 'edit')} showCharges={showCharges} />}
       {tab === 'Attachments' && <AttachmentsTab sr={sr} canEdit={canEdit && feat('attachments', 'create')} canDelete={canEdit && feat('attachments', 'delete')} onRefresh={load} />}
       {tab === 'Audit Trail' && <ServiceRequestTimeline srId={sr.id} requestNumber={sr.request_number} status={sr.status} createdAt={sr.created_at} closedAt={sr.closed_at} />}
 
@@ -392,6 +392,10 @@ function OverviewTab({ sr, project, projectError, canModify, onPatch, onRequestS
   const machineLabel = project ? project.serial_number : null
   // Role Visibility (core/features/erp.py, screen "Service Request page"): the Overview blocks a role may hide.
   const vis = useVisibility('erp:service_requests')
+  // Service type / priority: picking a value asks first, then saves (no silent save on pick).
+  const [pendingPick, setPendingPick] = useState<{ field: 'service_type' | 'priority'; value: string } | null>(null)
+  const typeLabel = (v?: string | null) => SERVICE_TYPES.find((t) => t.value === v)?.label || v || 'Not set'
+  const prioLabel = (v?: string | null) => (v === 'urgent' ? 'Urgent' : v === 'standard' ? 'Standard' : v || 'Not set')
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 340px), 1fr))', gap: 16, alignItems: 'start' }}>
@@ -415,7 +419,7 @@ function OverviewTab({ sr, project, projectError, canModify, onPatch, onRequestS
               data-tour="erp-srd-service-type"
               value={sr.service_type || ''}
               disabled={!canModify || sr.is_locked}
-              onChange={(e) => onPatch({ service_type: e.target.value })}
+              onChange={(e) => { if (e.target.value !== (sr.service_type || '')) setPendingPick({ field: 'service_type', value: e.target.value }) }}
               style={inputStyle}
             >
               {!sr.service_type && <option value="" disabled>Not set — select one</option>}
@@ -429,7 +433,7 @@ function OverviewTab({ sr, project, projectError, canModify, onPatch, onRequestS
               data-tour="erp-srd-priority"
               value={sr.priority}
               disabled={!canModify || sr.is_locked}
-              onChange={(e) => onPatch({ priority: e.target.value })}
+              onChange={(e) => { if (e.target.value !== sr.priority) setPendingPick({ field: 'priority', value: e.target.value }) }}
               style={inputStyle}
             >
               <option value="standard">Standard</option>
@@ -438,6 +442,19 @@ function OverviewTab({ sr, project, projectError, canModify, onPatch, onRequestS
           </Field>
         </Card>
         </VisSection>
+        <ConfirmDialog
+          open={!!pendingPick}
+          title={pendingPick?.field === 'priority' ? 'Change priority?' : 'Change service type?'}
+          danger={false}
+          confirmLabel="Save"
+          message={pendingPick
+            ? (pendingPick.field === 'priority'
+              ? `Change the priority of ${sr.request_number} from "${prioLabel(sr.priority)}" to "${prioLabel(pendingPick.value)}"?`
+              : `Change the service type of ${sr.request_number} from "${typeLabel(sr.service_type)}" to "${typeLabel(pendingPick.value)}"? Billing and warranty checks follow the service type.`)
+            : ''}
+          onConfirm={() => { const p = pendingPick; setPendingPick(null); if (p) onPatch({ [p.field]: p.value }) }}
+          onCancel={() => setPendingPick(null)}
+        />
 
         <VisSection vis={vis} k="detail_billing">
           <BillingCard key={sr.updated_at || sr.id} sr={sr} canModify={canModify && !sr.is_locked} onPatch={onPatch} showCharges={showCharges} />
@@ -892,9 +909,9 @@ const PR_STATUS_BADGE: Record<string, { bg: string; fg: string; label: string }>
 }
 
 
-function MaterialsTab({ srId, canEdit, canAdd, canDelete, canRaisePr, canIssueSpares, canReturnSpares }: {
+function MaterialsTab({ srId, canEdit, canAdd, canDelete, canRaisePr, canIssueSpares, canReturnSpares, showCharges }: {
   srId: number; canEdit: boolean; canAdd: boolean; canDelete: boolean; canRaisePr: boolean
-  canIssueSpares: boolean; canReturnSpares: boolean
+  canIssueSpares: boolean; canReturnSpares: boolean; showCharges: boolean
 }) {
   const [materials, setMaterials] = useState<ServiceRequest['materials']>([])
   const [loading, setLoading] = useState(true)
@@ -988,6 +1005,9 @@ function MaterialsTab({ srId, canEdit, canAdd, canDelete, canRaisePr, canIssueSp
     setLines((prev) => prev.map((l, i) => (i === idx ? { ...l, ...patch } : l)))
 
   const [pendingRemove, setPendingRemove] = useState<{ id: number; name: string } | null>(null)
+  // Edit a material line (Materials › Edit). The server refuses a quantity below what Store issued or what was
+  // received, or a quantity change while the line sits on a live purchase requisition — its reason is shown.
+  const [editing, setEditing] = useState<ServiceMaterial | null>(null)
 
   const removeMaterial = async (matId: number) => {
     setMaterialsError('')
@@ -1319,9 +1339,14 @@ function MaterialsTab({ srId, canEdit, canAdd, canDelete, canRaisePr, canIssueSp
                   ) : <span style={{ fontSize: 12, color: '#a8a29e' }}>—</span>}
                 </td>
                 <td style={{ padding: '10px 14px' }}>
-                  {canDelete && !(m.qty_issued || 0) && (
-                    <button onClick={() => setPendingRemove({ id: m.id, name: m.material_name })} style={{ ...smallDangerBtnStyle }}>Remove</button>
-                  )}
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    {canEdit && (
+                      <button type="button" onClick={() => setEditing(m)} style={{ ...smallSecondaryBtnStyle }} aria-label={`Edit material ${m.material_name}`}>Edit</button>
+                    )}
+                    {canDelete && !(m.qty_issued || 0) && (
+                      <button onClick={() => setPendingRemove({ id: m.id, name: m.material_name })} style={{ ...smallDangerBtnStyle }}>Remove</button>
+                    )}
+                  </div>
                 </td>
               </tr>
               {isExpanded && (
@@ -1347,9 +1372,116 @@ function MaterialsTab({ srId, canEdit, canAdd, canDelete, canRaisePr, canIssueSp
         onConfirm={() => { const p = pendingRemove; setPendingRemove(null); if (p) removeMaterial(p.id) }}
         onCancel={() => setPendingRemove(null)}
       />
+      {editing && <EditMaterialSheet srId={srId} material={editing} showCharges={showCharges}
+        onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load() }} />}
       {issuing && <IssueSpareDialog srId={srId} material={issuing} onClose={() => setIssuing(null)} onDone={() => { setIssuing(null); load() }} />}
       {returning && <ReturnSpareDialog srId={srId} material={returning} onClose={() => setReturning(null)} onDone={() => { setReturning(null); load() }} />}
     </div>
+  )
+}
+
+/** Edit one SR material line. Item Master lines keep their name / part code / unit (they come from the master);
+ * free-text lines may change them. Money fields only with the Charges switch (the server checks it too). */
+function EditMaterialSheet({ srId, material, showCharges, onClose, onSaved }: {
+  srId: number; material: ServiceMaterial; showCharges: boolean; onClose: () => void; onSaved: () => void
+}) {
+  const fromMaster = !!material.store_item_id
+  const [name, setName] = useState(material.material_name || '')
+  const [part, setPart] = useState(material.part_number || '')
+  const [unit, setUnit] = useState(material.unit || '')
+  const [model, setModel] = useState(material.model_number || '')
+  const [qty, setQty] = useState(String(material.quantity ?? ''))
+  const [description, setDescription] = useState(material.description || '')
+  const [reason, setReason] = useState(material.reason || '')
+  const [unitPrice, setUnitPrice] = useState(material.unit_price != null ? String(material.unit_price) : '')
+  const [warranty, setWarranty] = useState(!!material.is_warranty_covered)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const issued = material.qty_issued || 0
+
+  const save = async () => {
+    setError('')
+    const q = Number(qty)
+    if (!qty.trim() || !Number.isFinite(q) || q <= 0) { setError('Enter a quantity more than 0.'); return }
+    if (!fromMaster && !name.trim()) { setError('Enter the material name.'); return }
+    if (!fromMaster && !unit.trim()) { setError('Enter the unit (e.g. Nos).'); return }
+    const payload: Record<string, unknown> = {}
+    const put = (key: string, val: unknown, old: unknown) => { if ((val ?? '') !== (old ?? '')) payload[key] = val }
+    if (!fromMaster) {
+      put('material_name', name.trim(), material.material_name)
+      put('part_number', part.trim() || null, material.part_number || null)
+      put('unit', unit.trim(), material.unit)
+    }
+    put('model_number', model.trim() || null, material.model_number || null)
+    put('description', description.trim() || null, material.description || null)
+    put('reason', reason.trim() || null, material.reason || null)
+    if (q !== material.quantity) payload.quantity = q
+    if (showCharges) {
+      const p = unitPrice.trim() === '' ? null : Number(unitPrice)
+      if (p != null && (!Number.isFinite(p) || p < 0)) { setError('Unit price must be 0 or more (leave it empty for none).'); return }
+      if (p !== (material.unit_price ?? null)) payload.unit_price = p
+      if (warranty !== !!material.is_warranty_covered) payload.is_warranty_covered = warranty
+    }
+    if (Object.keys(payload).length === 0) { onClose(); return }
+    setSaving(true)
+    try {
+      await erpApi.updateMaterial(srId, material.id, payload)
+      onSaved()
+    } catch (err) {
+      setError(extractErrorMessages(err, `Could not save "${material.material_name}" — check your connection and try again.`).join(' '))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <FormSheet icon="edit" title={`Edit material — ${material.material_name}`} width={620} busy={saving} onClose={onClose} onSubmit={save}
+      subtitle={fromMaster ? 'Name, part code and unit come from the Item Master. To use another item, remove this line and add the right one.' : undefined}
+      footer={<>
+        {error && <span role="alert" style={{ fontSize: 12.5, color: '#b91c1c', fontWeight: 600, marginRight: 'auto' }}>{error}</span>}
+        <button type="button" style={sheetBtn('secondary')} disabled={saving} onClick={onClose}>Cancel</button>
+        <button type="submit" style={sheetBtn('primary', SHEET.BLUE, saving)} disabled={saving}>
+          <SheetIcon name="check" size={16} />{saving ? 'Saving…' : 'Save'}
+        </button>
+      </>}>
+      <div style={{ padding: '20px 24px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14 }}>
+        <SheetField label="Material" required={!fromMaster}>
+          <input style={sheetInput} value={name} disabled={fromMaster} onChange={(e) => setName(e.target.value)} />
+        </SheetField>
+        <SheetField label={<>Part No. <Optional /></>}>
+          <input style={sheetInput} value={part} disabled={fromMaster} onChange={(e) => setPart(e.target.value)} />
+        </SheetField>
+        <SheetField label="Quantity" required
+          hint={issued > 0 || material.received_quantity > 0
+            ? `Can't go below ${Math.max(issued, material.received_quantity || 0)} (already ${issued > 0 ? 'issued from Store' : 'received'}).`
+            : (material.pr_id ? 'This line is on a purchase requisition — the quantity can change only after Purchase rejects or cancels it.' : undefined)}>
+          <input style={sheetInput} type="number" min={0} step="0.01" value={qty} onChange={(e) => setQty(e.target.value)} />
+        </SheetField>
+        <SheetField label="Unit" required={!fromMaster}>
+          <input style={sheetInput} value={unit} disabled={fromMaster} onChange={(e) => setUnit(e.target.value)} />
+        </SheetField>
+        <SheetField label={<>Model No. <Optional /></>}>
+          <input style={sheetInput} value={model} onChange={(e) => setModel(e.target.value)} />
+        </SheetField>
+        {showCharges && (
+          <SheetField label={<>Unit price (₹) <Optional /></>}>
+            <input style={sheetInput} type="number" min={0} step="0.01" value={unitPrice} onChange={(e) => setUnitPrice(e.target.value)} />
+          </SheetField>
+        )}
+        <SheetField label={<>Description <Optional /></>} style={{ gridColumn: '1 / -1' }}>
+          <textarea style={{ ...sheetInput, minHeight: 64, resize: 'vertical' }} value={description} onChange={(e) => setDescription(e.target.value)} />
+        </SheetField>
+        <SheetField label={<>Why it is needed <Optional /></>} style={{ gridColumn: '1 / -1' }}>
+          <input style={sheetInput} value={reason} onChange={(e) => setReason(e.target.value)} />
+        </SheetField>
+        {showCharges && (
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, gridColumn: '1 / -1' }}>
+            <input type="checkbox" checked={warranty} onChange={(e) => setWarranty(e.target.checked)} />
+            Covered by warranty (not charged to the customer)
+          </label>
+        )}
+      </div>
+    </FormSheet>
   )
 }
 

@@ -21,6 +21,7 @@ import DateField from '@/components/erp/DateField'
 import SearchableSelect from '@/components/erp/SearchableSelect'
 import { extractErrorMessages } from '@/lib/validation'
 import PunchImportPanel from '@/components/hr/attendance/PunchImportPanel'
+import AttendanceImportPanel from '@/components/hr/attendance/AttendanceImportPanel'
 import BiometricMachinesPanel from '@/components/hr/attendance/BiometricMachinesPanel'
 import MachinePunchesList from '@/components/hr/attendance/MachinePunchesList'
 import PeriodsPanel from '@/components/hr/attendance/PeriodsPanel'
@@ -90,6 +91,7 @@ const TABS = [
   { key: 'summary', label: 'Monthly summary' },
   { key: 'corrections', label: 'Corrections' },
   { key: 'punches', label: 'Biometric punches' },
+  { key: 'import', label: 'Import in/out' },
   { key: 'periods', label: 'Payroll periods' },
 ] as const
 type TabKey = (typeof TABS)[number]['key']
@@ -103,8 +105,10 @@ export default function HrAttendancePage() {
   // Marking / correcting the register is 'edit' on HR › Attendance.
   const canMark = can('hr', 'attendance', 'edit')
   // Sub-tabs behind HR › Attendance features (Organization › Role & Permissions).
-  // Shift roster and CSV Import tabs removed (owner, 2026-12-09).
+  // Shift roster tab removed (owner, 2026-12-09). Day-wise in/out import brought back (owner, 2026-12-11):
+  // many employees and days in one CSV, gated by HR › Attendance › Import like the backend.
   const tabOk = (k: string) => k === 'punches' ? canFeature('hr', 'attendance', 'punches', 'import')
+    : k === 'import' ? can('hr', 'attendance', 'import')
     : k === 'periods' ? canFeature('hr', 'attendance', 'periods', 'view')
     : true
   const now = new Date()
@@ -140,6 +144,7 @@ export default function HrAttendancePage() {
   const [regsStatus, setRegsStatus] = useState('pending')
   const [regsLoading, setRegsLoading] = useState(false)
   const [regDecision, setRegDecision] = useState<{ kind: 'approve' | 'reject'; reg: HrAttendanceRegularization } | null>(null)
+  const [regCancel, setRegCancel] = useState<HrAttendanceRegularization | null>(null)
 
   // edit modal
   const [edit, setEdit] = useState<EditState | null>(null)
@@ -283,6 +288,21 @@ export default function HrAttendancePage() {
       loadRegs()
     } catch (err) {
       setError(extractErrorMessages(err, `${reg.request_no} could not be updated.`))
+    }
+  }
+
+  // HR cancels a pending correction request (POST /regularizations/{id}/cancel; HR › Attendance › Edit,
+  // inside the HR data access — the server checks both).
+  const cancelReg = async () => {
+    const reg = regCancel
+    setRegCancel(null)
+    if (!reg) return
+    try {
+      await hrApi.cancelRegularization(reg.id)
+      setError([]); setNotice(`${reg.request_no} cancelled — it has left the approver's inbox and the day is unchanged.`)
+      loadRegs()
+    } catch (err) {
+      setError(extractErrorMessages(err, `${reg.request_no} could not be cancelled.`))
     }
   }
 
@@ -504,6 +524,7 @@ export default function HrAttendancePage() {
       )}
 
       {tab === 'punches' && tabOk('punches') && <><MachinePunchesList /><BiometricMachinesPanel mode="punch_ids" /><PunchImportPanel /></>}
+      {tab === 'import' && tabOk('import') && <AttendanceImportPanel />}
       {tab === 'periods' && tabOk('periods') && <PeriodsPanel />}
       {tab === 'corrections' && (
         <>
@@ -540,6 +561,7 @@ export default function HrAttendancePage() {
                     <td style={{ ...td, whiteSpace: 'nowrap' }}>
                       {r.can_decide && <button type="button" style={linkBtn('#16A34A')} onClick={() => setRegDecision({ kind: 'approve', reg: r })}>Approve</button>}
                       {r.can_decide && <button type="button" style={linkBtn('#DC2626')} onClick={() => setRegDecision({ kind: 'reject', reg: r })}>Reject</button>}
+                      {r.status === 'pending' && canMark && <button type="button" style={linkBtn('#78716C')} onClick={() => setRegCancel(r)}>Cancel request</button>}
                     </td>
                   </tr>
                 ))}
@@ -602,6 +624,15 @@ export default function HrAttendancePage() {
         danger={false}
         onConfirm={runBulk}
         onCancel={() => setBulkConfirm(false)}
+      />
+      <ConfirmDialog
+        open={!!regCancel}
+        title={regCancel ? `Cancel ${regCancel.request_no}?` : ''}
+        message={regCancel ? `${regCancel.employee_name || regCancel.user_name}'s correction for ${dmy(regCancel.attendance_date)} is withdrawn from the approver; the day's attendance stays as it is now.` : ''}
+        confirmLabel="Cancel request"
+        cancelLabel="Keep request"
+        onConfirm={cancelReg}
+        onCancel={() => setRegCancel(null)}
       />
       <PromptDialog
         open={!!regDecision}

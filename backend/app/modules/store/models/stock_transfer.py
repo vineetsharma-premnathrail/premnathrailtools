@@ -16,7 +16,7 @@ from app.db.mixins import TimestampMixin
 #   received          the destination store confirmed receipt (transfer_in)
 #   rejected / cancelled  closed without moving stock
 # Transfers made before approvals existed moved stock at once → "received".
-STOCK_TRANSFER_STATUSES = ("pending_approval", "approved", "in_transit", "received", "rejected", "cancelled")
+STOCK_TRANSFER_STATUSES = ("pending_approval", "approved", "in_transit", "received", "rejected", "cancelled", "reversed")  # reversed = admin reversal (2026-12-10)
 
 
 class StoreStockTransfer(Base, TimestampMixin):

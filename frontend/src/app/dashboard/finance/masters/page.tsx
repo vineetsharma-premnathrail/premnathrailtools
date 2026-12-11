@@ -728,6 +728,9 @@ function LedgerSettingsSection({ canManage }: { canManage: boolean }) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string[]>([])
   const [savingRole, setSavingRole] = useState<string | null>(null)
+  // Picked-but-not-saved ledger per role: nothing changes until Save is pressed.
+  const [pending, setPending] = useState<Record<string, number>>({})
+  const [savedRole, setSavedRole] = useState<string | null>(null)
 
   useEffect(() => {
     Promise.all([accountsApi.getLedgerSettings(), accountsApi.listGLAccounts()])
@@ -743,6 +746,8 @@ function LedgerSettingsSection({ canManage }: { canManage: boolean }) {
     setSavingRole(s.role)
     try {
       setSettings(await accountsApi.updateLedgerSetting(s.role, glId))
+      setPending((p) => { const n = { ...p }; delete n[s.role]; return n })
+      setSavedRole(s.role)
     } catch (err: unknown) {
       setError(extractErrorMessages(err, `Could not change the ledger for '${s.label}'`))
     } finally {
@@ -756,7 +761,7 @@ function LedgerSettingsSection({ canManage }: { canManage: boolean }) {
       <ErrorBanner error={error} />
       <InfoBanner>
         When the system posts on its own (a purchase invoice, a sales invoice, GST, round-off, closing stock), it needs to know which ledger
-        plays each role. Defaults come from the standard chart; change one only if your chart uses a different ledger. Changing a role affects
+        plays each role. Defaults come from the standard chart; change one only if your chart uses a different ledger. Pick a ledger and press Save; Discard drops the pick. Changing a role affects
         new postings only — past vouchers stay where they were posted.
       </InfoBanner>
       {!canManage && <InfoBanner tone="warning">You can see these, but changing them needs &apos;Edit&apos; on Finance &amp; Accounting › Ledger Settings. Ask an admin to tick it on your role in Organization › Role &amp; Permissions.</InfoBanner>}
@@ -776,12 +781,30 @@ function LedgerSettingsSection({ canManage }: { canManage: boolean }) {
                 </td>
                 <td style={{ ...tdStyle, color: TEXT.muted }}>{s.default_code}</td>
                 <td style={{ ...tdStyle, minWidth: 280 }}>
-                  <SearchableSelect value={s.gl_account_id ? String(s.gl_account_id) : ''} disabled={!canManage || savingRole === s.role}
-                    onChange={(v: string) => { if (v && Number(v) !== s.gl_account_id) change(s, Number(v)) }} options={options} placeholder="Pick ledger" />
+                  <SearchableSelect value={pending[s.role] != null ? String(pending[s.role]) : s.gl_account_id ? String(s.gl_account_id) : ''} disabled={!canManage || savingRole === s.role}
+                    onChange={(v: string) => {
+                      setSavedRole(null)
+                      setPending((p) => {
+                        const n = { ...p }
+                        if (!v || Number(v) === s.gl_account_id) delete n[s.role]
+                        else n[s.role] = Number(v)
+                        return n
+                      })
+                    }} options={options} placeholder="Pick ledger" />
                 </td>
                 <td style={{ ...tdStyle, whiteSpace: 'nowrap' }}>
-                  {savingRole === s.role ? <span style={mutedText}>Saving…</span> : !s.is_default && canManage && (
-                    <button type="button" style={linkBtnStyle} onClick={() => change(s, null)}>Reset to default</button>
+                  {savingRole === s.role ? <span style={mutedText}>Saving…</span> : pending[s.role] != null && canManage ? (
+                    <span style={{ display: 'inline-flex', gap: 10 }}>
+                      <button type="button" style={linkBtnStyle} onClick={() => change(s, pending[s.role])}>Save</button>
+                      <button type="button" style={linkBtnStyle} onClick={() => setPending((p) => { const n = { ...p }; delete n[s.role]; return n })}>Discard</button>
+                    </span>
+                  ) : (
+                    <span style={{ display: 'inline-flex', gap: 10, alignItems: 'center' }}>
+                      {savedRole === s.role && <span style={{ ...mutedText, color: '#15803d' }}>Saved</span>}
+                      {!s.is_default && canManage && (
+                        <button type="button" style={linkBtnStyle} onClick={() => change(s, null)}>Reset to default</button>
+                      )}
+                    </span>
                   )}
                 </td>
               </tr>

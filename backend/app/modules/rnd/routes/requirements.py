@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
+from app.core.admin_override import admin_override, is_admin
 from app.core.config import settings
 from app.core.permission_registry import can_feature
 from app.core.permissions import ensure_feature_action
@@ -475,5 +476,67 @@ async def close_request(
         summary=f"{user.name or user.email} (R&D) closed {req.offer_number or 'the Technical Offer Request'} without a response: {req.response_remarks}",
         performed_by_id=user.id,
     ))
+    db.commit()
+    return requirement_movement.serialize_requests(db, [req])[req.id]
+
+
+class ReopenPayload(BaseModel):
+    reason: str | None = Field(None, max_length=2000)
+
+
+@router.post("/requests/{request_id}/reopen")
+async def reopen_closed_request(
+    request_id: int, payload: ReopenPayload,
+    db: Session = Depends(get_db), user: User = Depends(get_current_user),
+):
+    """Admin override (owner 2026-12-10): undo "Close without response". The request goes back to
+    open (waiting for R&D's response), its revision back to accepted (or awaiting review when it was
+    closed before review). Only the latest request of the record, and only while BD has not re-sent
+    it. Normal users ask BD to send the requirement again (that opens a new revision)."""
+    req = db.query(CrmRndRequest).filter(CrmRndRequest.id == request_id).with_for_update().first()
+    if not req:
+        raise HTTPException(status_code=404, detail="This R&D request no longer exists — refresh the page.")
+    lock = (f"{req.offer_number or 'This request'} was closed by R&D without a response, so it can't be reopened — "
+            "ask BD to send the requirement to R&D again (that opens a new revision).")
+    if not is_admin(user):  # 403 naming the lock and the normal way
+        admin_override(db, user, reason=payload.reason, lock=lock, entity_type=req.source, entity_id=req.record_id,
+                       module_key="rnd", action="reopen", summary="")
+    if req.status != "closed":
+        raise HTTPException(status_code=409, detail=f"{req.offer_number or 'This request'} is {req.status}, not closed — only a request R&D closed without a response can be reopened.")
+    model = Inquiry if req.source == "inquiry" else Tender
+    record = db.query(model).filter(model.id == req.record_id, model.is_deleted == False).first()  # noqa: E712
+    if not record:
+        raise HTTPException(status_code=404, detail=f"The CRM {req.source} behind this request was deleted, so it can't be reopened.")
+    newer = db.query(CrmRndRequest.id).filter(CrmRndRequest.source == req.source, CrmRndRequest.record_id == req.record_id,
+                                              CrmRndRequest.id > req.id).first()
+    if newer:
+        raise HTTPException(status_code=409, detail="BD has already sent this requirement to R&D again — work on the latest request instead of reopening this one.")
+    old_remarks = req.response_remarks
+    reason = admin_override(db, user, reason=payload.reason, lock=lock, entity_type=req.source, entity_id=req.record_id,
+                            module_key="rnd", action="reopen", summary=f"{req.offer_number or 'R&D request'} reopened after close without response",
+                            old_value={"status": "closed", "close_reason": old_remarks}, new_value={"status": "open"})
+    req.status = "open"
+    req.response_remarks = None
+    req.responded_by_id = None
+    req.responded_at = None
+    rev = intake.revision_for_request(db, req.id)
+    if rev is not None and rev.status == "closed":
+        from app.modules.rnd.models.requirement import RndRequirement
+        rev.status = "accepted" if rev.reviewed_at else "submitted"
+        rev.responded_at = None
+        rnd_req = db.get(RndRequirement, rev.requirement_id)
+        if rnd_req is not None and rnd_req.current_revision == rev.revision_no:
+            rnd_req.status = rev.status
+    db.add(AuditLog(entity_type=f"rnd_req_{req.source}", entity_id=req.record_id, action="requirement_reopened", module_key="rnd",
+                    summary=f"{user.name or user.email} (admin) reopened {req.offer_number or 'the request'} — R&D owes a response again: {reason}",
+                    performed_by_id=user.id))
+    db.add(AuditLog(entity_type=req.source, entity_id=record.id, action="rnd_reopened", module_key="crm",
+                    summary=f"{user.name or user.email} (admin) reopened {req.offer_number or 'the Technical Offer Request'} at R&D: {reason}",
+                    performed_by_id=user.id))
+    if req.requested_by_id:
+        from app.utils.notifications import notify_user
+        notify_user(db, req.requested_by_id, title=f"R&D reopened {req.offer_number or 'your Technical Offer Request'}",
+                    message=f"{user.name or user.email} reopened it — R&D will respond after all. Reason: {reason}",
+                    notification_type="rnd_request_closed", entity_type=req.source, entity_id=req.record_id)
     db.commit()
     return requirement_movement.serialize_requests(db, [req])[req.id]

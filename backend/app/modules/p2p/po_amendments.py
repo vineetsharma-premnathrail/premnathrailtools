@@ -401,7 +401,10 @@ def ensure_matches_po_workflow(db: Session) -> None:
             "ON in Organization › Approval Workflows, then raise the amendment again."))
 
 
-def submit(db: Session, po: P2PPurchaseOrder, pr: P2PRequest | None, payload, user: User) -> tuple[P2PPOAmendment, list[str]]:
+def submit(db: Session, po: P2PPurchaseOrder, pr: P2PRequest | None, payload, user: User,
+           existing: P2PPOAmendment | None = None) -> tuple[P2PPOAmendment, list[str]]:
+    """Raise an amendment, or (existing = a RETURNED one, 2026-12-10) send the corrected one again under its own number:
+    the same checks, its changes rebuilt from the payload, and a new approval round on the same record."""
     from app.modules.p2p.info_records import ensure_source_allowed
     from app.modules.p2p.po_split import po_is_released
 
@@ -431,13 +434,20 @@ def submit(db: Session, po: P2PPurchaseOrder, pr: P2PRequest | None, payload, us
     adds = [c["line"]["store_item_id"] for c in changes if c["op"] == "add"]
     if adds:
         ensure_source_allowed(db, po.vendor_id, adds, date.today(), po.vendor_name)
-    last_no = max((a.amendment_no for a in db.query(P2PPOAmendment).filter(P2PPOAmendment.purchase_order_id == po.id).all()),
-                  default=po.amendment_no or 0)
-    am = P2PPOAmendment(purchase_order_id=po.id, amendment_no=max(last_no, po.amendment_no or 0) + 1, reason=reason,
-                        status="pending_approval", changes=changes, before=po_snapshot(po), after=after,
-                        old_total=po.total_value, new_total=after["total_value"], requested_by_id=user.id)
-    after["amendment_no"] = am.amendment_no
-    db.add(am)
+    if existing is not None:
+        am = existing
+        am.reason, am.status, am.changes, am.before, am.after = reason, "pending_approval", changes, po_snapshot(po), after
+        am.old_total, am.new_total, am.requested_by_id = po.total_value, after["total_value"], user.id
+        am.decided_by_id, am.decided_at, am.decision_comment = None, None, None
+        after["amendment_no"] = am.amendment_no
+    else:
+        last_no = max((a.amendment_no for a in db.query(P2PPOAmendment).filter(P2PPOAmendment.purchase_order_id == po.id).all()),
+                      default=po.amendment_no or 0)
+        am = P2PPOAmendment(purchase_order_id=po.id, amendment_no=max(last_no, po.amendment_no or 0) + 1, reason=reason,
+                            status="pending_approval", changes=changes, before=po_snapshot(po), after=after,
+                            old_total=po.total_value, new_total=after["total_value"], requested_by_id=user.id)
+        after["amendment_no"] = am.amendment_no
+        db.add(am)
     db.flush()
     seed_workflow(db)
     from app.modules.p2p.approvals import _pr_context, po_risk_context, po_risk_flags
@@ -452,7 +462,8 @@ def submit(db: Session, po: P2PPurchaseOrder, pr: P2PRequest | None, payload, us
     from app.modules.p2p.approvals import _AfterDecisionTasks
     p2p_notify.po_amendment_submitted(db, _AfterDecisionTasks(), po, am, user, req)
     if pr is not None:
-        db.add(AuditLog(entity_type="p2p_request", entity_id=pr.id, action="po_amendment_submitted", performed_by_id=user.id,
-                        summary=f"{user.name or user.email} raised amendment {am.amendment_no} of {po_phrase(po)} "
+        db.add(AuditLog(entity_type="p2p_request", entity_id=pr.id, action="po_amendment_resubmitted" if existing is not None else "po_amendment_submitted",
+                        performed_by_id=user.id,
+                        summary=f"{user.name or user.email} {'corrected and sent again' if existing is not None else 'raised'} amendment {am.amendment_no} of {po_phrase(po)} "
                                 f"({len(changes)} change(s)): {reason}"))
     return am, warnings

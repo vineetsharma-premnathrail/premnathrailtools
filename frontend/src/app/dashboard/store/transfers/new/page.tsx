@@ -3,13 +3,14 @@
 import { useEffect, useState } from 'react'
 import { useFormDraft } from '@/lib/formDraft'
 import DraftBanner from '@/components/shared/DraftBanner'
-import { useRouter } from 'next/navigation'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { useRequireApp } from '@/hooks/useAuth'
 import { storeApi } from '@/lib/api'
 import { StoreItem, StoreLocation } from '@/types'
 import { FormPage, SheetColumns, SheetSection, SheetIcon, Optional, Req, SHEET, sheetBtn, sheetInput, sheetLabel } from '@/components/shared/FormSheet'
 import StoreNav from '@/components/store/StoreNav'
-import { recordPath } from '@/lib/recordRef'
+import { recordPath, useRecordId } from '@/lib/recordRef'
+import { storeRecordActionsApi } from '@/lib/storeRecordActionsApi'
 import MessageDialog from '@/components/erp/MessageDialog'
 import SearchableSelect from '@/components/erp/SearchableSelect'
 import { extractErrorMessages } from '@/lib/validation'
@@ -23,6 +24,10 @@ interface Line { itemId: string; quantity: string; batchNumber: string }
 export default function NewStockTransferPage() {
   const { isAuthorized, isLoading } = useRequireApp('store')
   const router = useRouter()
+  // ?edit=<ref>: correct a transfer waiting for approval (or returned for changes) and send it again.
+  const editRef = useSearchParams().get('edit')
+  const { id: editId, error: editLinkError } = useRecordId(editRef)
+  const [editNumber, setEditNumber] = useState('')
 
   const [items, setItems] = useState<StoreItem[]>([])
   const [locations, setLocations] = useState<StoreLocation[]>([])
@@ -40,7 +45,7 @@ export default function NewStockTransferPage() {
   const [busy, setBusy] = useState(false)
   const [errors, setErrors] = useState<string[]>([])
   const [loadErrors, setLoadErrors] = useState<string[]>([])
-  const draft = useFormDraft('store-transfer-new', { fromLocationId, toLocationId, reason, remarks, lines }, (d) => {
+  const draft = useFormDraft(editRef ? null : 'store-transfer-new', { fromLocationId, toLocationId, reason, remarks, lines }, (d) => {
     setFromLocationId(d.fromLocationId ?? ''); setToLocationId(d.toLocationId ?? ''); setReason(d.reason ?? ''); setRemarks(d.remarks ?? '')
     setLines(d.lines?.length ? d.lines : [{ itemId: '', quantity: '', batchNumber: '' }])
   })
@@ -56,6 +61,18 @@ export default function NewStockTransferPage() {
     storeApi.listLocations().then((l) => { setLocations(l); setLocsLoaded(true) }).catch(loadFailed('your stores'))
     storeApi.listLocations(undefined, { allPlants: true }).then(setToLocations).catch(loadFailed('destination stores'))
   }, [isAuthorized])
+
+  useEffect(() => {
+    if (!isAuthorized || !editId) return
+    storeApi.getStockTransfer(editId).then((t) => {
+      setEditNumber(t.transfer_number)
+      setFromLocationId(String(t.from_location_id)); setToLocationId(String(t.to_location_id))
+      setReason(t.reason || ''); setRemarks(t.remarks || '')
+      setLines(t.items.map((l: { item_id: number; quantity: number; batch_number?: string | null }) => ({ itemId: String(l.item_id), quantity: String(l.quantity), batchNumber: l.batch_number || '' })))
+    }).catch(loadFailed('the transfer to edit'))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAuthorized, editId])
+  useEffect(() => { if (editLinkError) setLoadErrors((prev) => [...prev, editLinkError]) }, [editLinkError])
 
   const updateLine = (idx: number, patch: Partial<Line>) => setLines((prev) => prev.map((l, i) => (i === idx ? { ...l, ...patch } : l)))
   const addLine = () => setLines((prev) => [...prev, { itemId: '', quantity: '', batchNumber: '' }])
@@ -78,7 +95,7 @@ export default function NewStockTransferPage() {
     setBusy(true)
     setErrors([])
     try {
-      const transfer = await storeApi.createStockTransfer({
+      const body = {
         from_location_id: Number(fromLocationId),
         to_location_id: Number(toLocationId),
         reason: reason.trim() || undefined,
@@ -88,11 +105,12 @@ export default function NewStockTransferPage() {
           quantity: Number(l.quantity),
           batch_number: l.batchNumber.trim() || undefined,
         })),
-      })
+      }
+      const transfer = editId ? await storeRecordActionsApi.updateStockTransfer(editId, body) : await storeApi.createStockTransfer(body)
       draft.clear()
       router.push(recordPath('/dashboard/store/transfers', transfer))
     } catch (err) {
-      setErrors(extractErrorMessages(err, 'Failed to create stock transfer.'))
+      setErrors(extractErrorMessages(err, editId ? 'Failed to save the transfer.' : 'Failed to create stock transfer.'))
     } finally {
       setBusy(false)
     }
@@ -101,11 +119,11 @@ export default function NewStockTransferPage() {
   if (isLoading || !isAuthorized) return null
 
   return (
-    <FormPage nav={<StoreNav />} icon="truck" title="New Stock Transfer" subtitle="Move stock from one store to another — approval, dispatch, then receipt."
+    <FormPage nav={<StoreNav />} icon="truck" title={editId ? `Edit Stock Transfer ${editNumber}` : 'New Stock Transfer'} subtitle={editId ? 'Correct it and send it for approval again — nothing has moved yet.' : 'Move stock from one store to another — approval, dispatch, then receipt.'}
       onBack={() => router.push('/dashboard/store/transfers')} backTour="transfer-back-btn"
       footer={<>
         <button data-tour="transfer-cancel-btn" type="button" disabled={busy} onClick={() => router.push('/dashboard/store/transfers')} style={sheetBtn('secondary', SHEET.INK, busy)}>Cancel</button>
-        <button data-tour="transfer-save-btn" type="button" disabled={busy} onClick={save} style={sheetBtn('primary', SHEET.BLUE, busy)}><SheetIcon name="send" size={16} />{busy ? 'Submitting…' : 'Submit for Approval'}</button>
+        <button data-tour="transfer-save-btn" type="button" disabled={busy} onClick={save} style={sheetBtn('primary', SHEET.BLUE, busy)}><SheetIcon name="send" size={16} />{busy ? 'Submitting…' : editId ? 'Save & Send Again' : 'Submit for Approval'}</button>
       </>}>
       <DraftBanner draft={draft} />
       <MessageDialog open={errors.length > 0} variant="error" title="Cannot Save Stock Transfer" message={errors} onClose={() => setErrors([])} />

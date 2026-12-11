@@ -11,6 +11,9 @@ import { FinishedProduct } from '@/types'
 import { TEXT } from '@/lib/theme'
 import ProductsNav from '@/components/products/ProductsNav'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
+import ReasonSheet from '@/components/shared/ReasonSheet'
+import { useAuth } from '@/hooks/useAuth'
+import { crmRecordActionsApi } from '@/lib/crmRecordActionsApi'
 import ProductSalesPanels from '@/components/products/ProductSalesPanels'
 import ProductSalesResources from '@/components/crm/library/ProductSalesResources'
 import { Section, DetailCard, DetailSummary, DetailGroup, DetailRow, dangerBtnStyle, primaryBtnStyle, secondaryBtnStyle } from '@/components/shared/ui'
@@ -34,6 +37,10 @@ export default function ProductDetailPage() {
   const [p, setP] = useState<FinishedProduct | null>(vis.preview ? sampleProduct : null)
   const [error, setError] = useState<string | string[]>('')
   const [confirmDelete, setConfirmDelete] = useState(false)
+  // Admin override (2026-12-10): delete a product that is no longer in development — only while no quotation,
+  // inquiry, order, machine or R&D project names it (the server refuses otherwise).
+  const { user } = useAuth()
+  const [adminDelete, setAdminDelete] = useState(false)
 
   useEffect(() => {
     if (isAuthorized && id && !vis.preview) productsApi.get(id).then(setP).catch((e) => setError(extractErrorMessages(e, 'Failed to load the product.')))
@@ -61,6 +68,10 @@ export default function ProductDetailPage() {
         )}
         {p && !vis.preview && p.status === 'development' && canDelete('crm', 'products', p.created_by_id) && (
           <button type="button" style={dangerBtnStyle} onClick={() => setConfirmDelete(true)}>Delete</button>
+        )}
+        {p && !vis.preview && p.status !== 'development' && user?.role === 'admin' && (
+          <button type="button" data-tour="product-admin-delete-btn" style={dangerBtnStyle} onClick={() => setAdminDelete(true)}
+            title="Delete although it is no longer in development — needs a reason; refused while any record names this product.">Delete (admin)</button>
         )}
         {!vis.preview && <button type="button" style={secondaryBtnStyle} onClick={() => router.push('/dashboard/products')}>← Back</button>}
       </PageHeader>
@@ -122,6 +133,21 @@ export default function ProductDetailPage() {
         message={p ? `${p.code} — ${p.name} will be permanently deleted with its specifications. This can't be undone.` : ''}
         onConfirm={remove}
         onCancel={() => setConfirmDelete(false)}
+      />
+      <ReasonSheet
+        open={adminDelete}
+        title={p ? `Delete ${p.code} (admin)` : 'Delete product (admin)'}
+        subtitle="Admin override: deletes a product that is no longer in development. It is refused while any quotation, inquiry, order, machine or R&D project names this product — set it to Discontinued instead."
+        label="Reason for admin override"
+        requireValue
+        confirmLabel="Delete (admin)"
+        hint="At least 10 characters. It is recorded in the audit log."
+        onConfirm={async (reason) => {
+          await crmRecordActionsApi.deleteProduct(id, reason)
+          setAdminDelete(false)
+          router.push('/dashboard/products')
+        }}
+        onCancel={() => setAdminDelete(false)}
       />
     </div>
   )

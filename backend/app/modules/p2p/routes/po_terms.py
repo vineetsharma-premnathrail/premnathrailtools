@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session, selectinload
@@ -274,6 +274,105 @@ async def terms_pdf(po_id: int, with_terms: bool = True, db: Session = Depends(g
                 f"The uploaded PO file '{po.document_filename}' is not a PDF, so it can't be shown here. Ask Accounts to upload the Tally PO as a PDF."))
         name = f"{file_safe(po)}.pdf"
     return Response(content=pdf, media_type="application/pdf", headers=file_headers(name, inline=False, default="purchase-order.pdf"))
+
+
+MIN_REPLACE_REMARKS = 10
+
+
+@router.post("/{po_id}/admin-replace-tally")
+async def admin_replace_tally(po_id: int, tally_po_no: str = Form(...), remarks: str = Form(...), file: UploadFile = File(...),
+                              db: Session = Depends(get_db), user: User = Depends(_po_terms_gate)):
+    """Admin only (owner, 2026-12-10): replace the Tally PO number + PDF of a PO that is already approved, when Accounts uploaded the
+    wrong one and the vendor selection itself is right. The PO keeps its portal number, lines, approval, GRNs and bills; only the Tally
+    file changes. Remarks are required. The old file stays openable from the requisition's history; the new file's fingerprint
+    replaces the old one so the approved PO is stamped and mailed with it. 'Sent to vendor' is cleared so the purchaser sends the
+    corrected PO again. The purchaser, Accounts, the old file's uploader and the PO's approvers are told."""
+    from app.modules.organization.models.approval import ApprovalRequest, ApprovalRequestStep
+    from app.modules.p2p.approvals import PO_ENTITY
+    from app.modules.p2p.routes import rfq as rfq_routes
+    from app.modules.p2p.routes.rfq import _attach_tally_pdf, _check_tally_pdf, _clean_tally_ref, _upload_tally_pdf
+    from app.utils.notifications import notify_user
+
+    if user.role != "admin":
+        raise HTTPException(status_code=403, detail=(
+            "Only an admin can replace the Tally PO of an approved PO. Ask an admin; before approval, an approver returns the PO "
+            "as a 'PO mistake' and Accounts upload the corrected one."))
+    po, _stage, buyer_id = _load(db, po_id, user)
+    text = (remarks or "").strip()
+    if len(text) < MIN_REPLACE_REMARKS:
+        raise HTTPException(status_code=422, detail=(
+            f"Write the remarks - what was wrong with the uploaded Tally PO (at least {MIN_REPLACE_REMARKS} characters). "
+            "They are kept on the PO's history and sent to the purchaser, Accounts and the approvers."))
+    if len(text) > 1000:
+        raise HTTPException(status_code=422, detail="The remarks are longer than 1000 characters - shorten them.")
+
+    def _state_error(p: P2PPurchaseOrder) -> HTTPException | None:
+        info = load_infos(db, [p]).get(p.id)
+        stage = info.stage if info is not None else "draft"
+        if po_terms.is_approved(stage):  # approved, with the vendor, (partly) received, closed
+            return None
+        if stage in ("cancelled", "rejected"):
+            return HTTPException(status_code=409, detail=f"{po_phrase(p)} is {stage} - its Tally PO can't be replaced.")
+        return HTTPException(status_code=409, detail=(
+            f"{po_phrase(p)} is not approved yet ({STAGES.get(stage, stage).lower()}). Before approval Accounts change the Tally PO "
+            "themselves: on a draft with Upload Tally PO, in approval by asking an approver to return it as a 'PO mistake'."))
+
+    err = _state_error(po)
+    if err is not None:
+        raise err
+    ref = _clean_tally_ref(db, tally_po_no, po.id)
+    sha = await _check_tally_pdf(file)
+    stored = await _upload_tally_pdf(user, po.po_number, file)
+    # The upload took time: lock (requisition first, then the PO read fresh) and check again. No await from here to the commit.
+    try:
+        pr = po_split.lock_pr(db, po.p2p_request_id) if po.p2p_request_id else None
+        po = db.query(P2PPurchaseOrder).filter(P2PPurchaseOrder.id == po_id).populate_existing().with_for_update().one()
+        err = _state_error(po)
+        if err is not None:
+            raise err
+        ref = _clean_tally_ref(db, tally_po_no, po.id)
+        if pr is None:
+            raise HTTPException(status_code=409, detail=(
+                f"{po_phrase(po)} has no requisition, so the old file can't be kept on a history. Ask IT to replace this file."))
+    except Exception:
+        db.rollback()
+        try:
+            await rfq_routes.delete_file_from_sharepoint(settings.SHAREPOINT_SITE_ID, stored["path"])
+        except Exception:
+            pass
+        raise
+
+    old_ref = (po.external_ref or "").strip() or None
+    old_name = po.document_filename
+    old_uploader = po.document_uploaded_by_id
+    was_sent = po.sent_to_vendor_at is not None
+    _attach_tally_pdf(db, pr, po, user, ref, stored, sha)  # also keeps the new fingerprint, so the approved PO is stamped with it
+    po.sent_to_vendor_at = None
+    po.sent_to_vendor_by_id = None
+    po.revision = (po.revision or 0) + 1
+    change = f"Tally PO {old_ref} -> {ref}" if old_ref and old_ref.upper() != ref.upper() else f"Tally PO {ref} (same number, new file)"
+    summary = (f"{_who(user)} (admin) replaced the Tally PO of the approved {po_phrase(po)}: {change}"
+               + (f", file {old_name} replaced" if old_name else "") + f". Remarks: {text}"
+               + (" It had been sent to the vendor - the purchaser sends the corrected PO again." if was_sent else ""))
+    _write_audit(db, pr.id, "po_tally_replaced_by_admin", user, summary=summary)
+
+    approver_ids = {uid for (uid,) in db.query(ApprovalRequestStep.decided_by_id)
+                    .join(ApprovalRequest, ApprovalRequest.id == ApprovalRequestStep.request_id)
+                    .filter(ApprovalRequest.entity_type == PO_ENTITY, ApprovalRequest.entity_id == po.id,
+                            ApprovalRequestStep.status == "approved", ApprovalRequestStep.decided_by_id.isnot(None)).all()}
+    told = ({buyer_id, old_uploader, *rfq_handoff.po_desk_user_ids(db), *approver_ids} - {None, user.id})
+    resend = (" It had already been sent to the vendor: open the PO and send the corrected PO to the vendor again."
+              if was_sent else " Send it to the vendor from the PO when it is due.")
+    for uid in told:
+        notify_user(db, uid, title=f"Tally PO of {po_phrase(po)} replaced by an admin",
+                    message=(f"{_who(user)} replaced the Tally PO of the approved {po_phrase(po)} ({po.vendor_name or 'vendor'}) of "
+                             f"{pr.p2p_number}: {change}. Remarks: {text}. The approval, lines and receipts are unchanged."
+                             + (resend if uid == buyer_id else "")),
+                    notification_type="p2p_po_tally_replaced", entity_type=PO_ENTITY, entity_id=po.id)
+    db.commit()
+    po = db.get(P2PPurchaseOrder, po_id)
+    info = load_infos(db, [po]).get(po.id)
+    return {**_state(db, po, info.stage if info is not None else "approved", user, buyer_id), "was_sent_to_vendor": was_sent}
 
 
 @router.get("/{po_id}/approval-preview")

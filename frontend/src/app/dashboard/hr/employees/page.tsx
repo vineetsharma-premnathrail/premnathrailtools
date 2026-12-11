@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useRequireApp } from '@/hooks/useAuth'
-import { useCan } from '@/lib/permissions'
+import { useCan, viewScope } from '@/lib/permissions'
+import { useAuthStore } from '@/store/authStore'
 import { useVisibility } from '@/lib/visibility'
 import { VisTd, VisTh } from '@/lib/visibilityComponents'
 import { sampleEmployees } from '@/lib/hrPreviewSamples'
@@ -21,6 +22,7 @@ import {
 import { recordPath } from '@/lib/recordRef'
 import { todayIso } from '@/components/hr/admin/adminUi'
 import EmployeeImportDialog from '@/components/hr/employee/EmployeeImportDialog'
+import ScopeNote from '@/components/shared/ScopeNote'
 
 const PAGE_SIZE = 50
 
@@ -47,6 +49,8 @@ const COLUMNS: { key: SortKey | null; label: string; col?: string }[] = [
 export default function HrEmployeesPage() {
   const { isAuthorized, isLoading } = useRequireApp('hr')
   const { can } = useCan()
+  const authUser = useAuthStore((st) => st.user)
+  const scopeLimited = !!authUser && viewScope(authUser, 'hr') !== 'organization'
   const router = useRouter()
   // Role-wise visibility (Organization › Role & Permissions › HR › Employees › Visibility): hidden list columns.
   // In the Role editor's "Preview & choose" (vis.preview) the list draws 3 made-up rows and every column, with toggles.
@@ -202,6 +206,7 @@ export default function HrEmployeesPage() {
 
       <ErrorBanner errors={error} />
 
+      {!vis.preview && <ScopeNote module="hr" empty={!loading && items.length === 0} />}
       <div data-tour="hr-emp-table" style={tableWrapStyle}>
         <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 1100 }}>
           <thead>
@@ -229,7 +234,7 @@ export default function HrEmployeesPage() {
             {loading && <tr><td colSpan={columns.length} style={{ ...tdStyle, textAlign: 'center', color: TEXT.muted, padding: 24 }}>Loading…</td></tr>}
             {!loading && items.length === 0 && (
               <tr><td colSpan={columns.length} style={{ ...tdStyle, textAlign: 'center', color: TEXT.muted, padding: 24 }}>
-                {filtersActive ? 'Nobody matches these filters.' : 'No employees yet. Use + Add Employee to add the first one.'}
+                {filtersActive ? 'Nobody matches these filters.' : scopeLimited ? 'Nobody within your data access — see the note above.' : 'No employees yet. Use + Add Employee to add the first one.'}
               </td></tr>
             )}
             {!loading && items.map((e) => {

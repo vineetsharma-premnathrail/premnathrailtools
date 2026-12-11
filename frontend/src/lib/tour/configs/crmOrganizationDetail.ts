@@ -28,7 +28,7 @@ const steps: TourStep[] = [
   {
     target: 'orgdetail-contact-edit-btn',
     title: 'Edit contact',
-    purpose: 'Opens this contact in a popup form so you can correct a number, email or designation. Shown when your role has Contacts › Edit and you added the contact, or the organization is inside the Edit scope of your role (Organization › Role & Permissions › Data access › Edit; by default records you created or are assigned to).',
+    purpose: 'Opens this contact in a popup form so you can correct a number, email or designation. The popup also has Delete (Contacts › Delete; your own contacts unless you are an admin) — a contact still used on an inquiry, tender or follow-up can\'t be deleted. Shown when your role has Contacts › Edit and you added the contact, or the organization is inside the Edit scope of your role (Organization › Role & Permissions › Data access › Edit; by default records you created or are assigned to).',
   },
   {
     target: 'orgdetail-add-contact-btn',
@@ -135,6 +135,11 @@ const steps: TourStep[] = [
     target: 'orgdetail-edit-link',
     title: 'Edit',
     purpose: 'Opens the full Create/Edit Customer Organization form pre-filled with this customer organization\'s current values — its own tour covers every field there. Shown when your role has Customer Organizations › Edit and the organization is inside the Edit scope of your role (Organization › Role & Permissions › Data access › Edit; by default records you created or are assigned to).',
+  },
+  {
+    target: 'orgdetail-admin-delete-btn',
+    title: 'Delete (admin)',
+    purpose: 'Admins only. Deletes the organization although old sales orders name it as their customer. Asks for a reason, recorded in the audit log. An organization that still has inquiries or tenders is never deleted.',
   },
   {
     target: 'orgdetail-delete-btn',

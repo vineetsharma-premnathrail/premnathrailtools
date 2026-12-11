@@ -6,6 +6,7 @@ import { windowsAppCheckInBlocked } from '@/components/erp/desktopNotifications'
 import { useAuth } from '@/hooks/useAuth'
 import { useCan } from '@/lib/permissions'
 import { hrApi } from '@/lib/api'
+import { hrRecordActionsApi } from '@/lib/hrRecordActionsApi'
 import { HrAttendanceDay, HrAttendanceDayDetail, HrAttendanceMonth, HrAttendanceRegularization, HrAttendanceToday, HrGeoCheck, HrPunchEvent } from '@/types'
 import { TEXT, GLASS, SHADOWS, BORDER } from '@/lib/theme'
 import { primaryBtnStyle, secondaryBtnStyle, RowCount, pillStyle } from '@/components/shared/ui'
@@ -115,7 +116,12 @@ const PUNCH_STATUS: Record<string, { label: string; hex: string }> = {
   verified: { label: 'Counts', hex: '#16A34A' },
   pending: { label: 'Waiting for manager', hex: '#F59E0B' },
   rejected: { label: 'Rejected — does not count', hex: '#DC2626' },
+  withdrawn: { label: 'Withdrawn — does not count', hex: '#64748B' },
 }
+// A punch the employee withdrew is stored as rejected with this note in front of its reason (hr/routes/punch_actions.py).
+const WITHDRAWN_NOTE = 'Withdrawn by the employee.'
+const punchStatus = (p: { status: string; reason?: string | null }) =>
+  p.status === 'rejected' && (p.reason || '').startsWith(WITHDRAWN_NOTE) ? PUNCH_STATUS.withdrawn : (PUNCH_STATUS[p.status] || PUNCH_STATUS.verified)
 const SOURCE_LABELS: Record<string, string> = { biometric: 'Machine', gps: 'Phone', manual: 'Entered by HR' }
 
 function hoursText(minutes: number | null | undefined) {
@@ -281,6 +287,21 @@ export default function MyAttendancePage() {
     }
   }
 
+  // Take back an outside-location phone punch while it waits for the manager (POST /hr/punch-actions/geo/{id}/withdraw).
+  const [withdrawPunch, setWithdrawPunch] = useState<HrPunchEvent | null>(null)
+  const doWithdrawPunch = async () => {
+    const p = withdrawPunch
+    setWithdrawPunch(null)
+    if (!p) return
+    try {
+      await hrRecordActionsApi.withdrawGeoPunch(p.id)
+      setError([]); setNotice(`${p.direction === 'out' ? 'Check-out' : 'Check-in'} at ${p.time} withdrawn — it was taken back from your manager and does not count.`)
+      loadToday().catch(() => undefined)
+    } catch (err) {
+      setError(extractErrorMessages(err, 'The punch could not be withdrawn.'))
+    }
+  }
+
   const doCancel = async () => {
     if (!cancelTarget) return
     const t = cancelTarget
@@ -386,6 +407,9 @@ export default function MyAttendancePage() {
             {(today.punches || []).filter((p) => p.status === 'pending').map((p) => (
               <div key={p.id} style={{ flexBasis: '100%', fontSize: 12.5, color: '#B45309' }}>
                 {p.direction === 'out' ? 'Check-out' : 'Check-in'} at {p.time} is waiting for your reporting manager&apos;s approval ({punchWhere(p)}). It counts once approved.
+                {p.source === 'gps' && can('hr', 'me', 'edit') && (
+                  <button type="button" onClick={() => setWithdrawPunch(p)} style={{ marginLeft: 10, fontSize: 12, fontWeight: 600, color: '#B45309', background: 'none', border: 'none', padding: 0, cursor: 'pointer', textDecoration: 'underline' }}>Withdraw</button>
+                )}
               </div>
             ))}
             {appBlocked && (today.can_check_in || today.can_check_out) && !today.on_leave ? (
@@ -529,7 +553,7 @@ export default function MyAttendancePage() {
                                   {p.map_url && <> · <a href={p.map_url} target="_blank" rel="noopener noreferrer" style={{ color: '#FF6A2A', fontWeight: 600 }}>Map</a></>}
                                   {p.reason && <div style={{ fontSize: 12, color: TEXT.muted }}>Reason: {p.reason}</div>}
                                 </td>
-                                <td style={td}><span style={pillStyle((PUNCH_STATUS[p.status] || PUNCH_STATUS.verified).hex)}>{(PUNCH_STATUS[p.status] || PUNCH_STATUS.verified).label}</span></td>
+                                <td style={td}><span style={pillStyle(punchStatus(p).hex)}>{punchStatus(p).label}</span></td>
                               </tr>
                             ))}
                           </tbody>
@@ -626,6 +650,15 @@ export default function MyAttendancePage() {
 
       <MyTimeEvaluation />
 
+      <ConfirmDialog
+        open={!!withdrawPunch}
+        title="Withdraw this punch?"
+        message={withdrawPunch ? `Your ${withdrawPunch.direction === 'out' ? 'check-out' : 'check-in'} at ${withdrawPunch.time} is taken back from your reporting manager and will not count in your attendance.` : ''}
+        confirmLabel="Withdraw"
+        cancelLabel="Keep it"
+        onConfirm={doWithdrawPunch}
+        onCancel={() => setWithdrawPunch(null)}
+      />
       <ConfirmDialog
         open={!!cancelTarget}
         title="Cancel this correction request?"

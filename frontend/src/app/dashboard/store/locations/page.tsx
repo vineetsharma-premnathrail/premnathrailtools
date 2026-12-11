@@ -30,6 +30,10 @@ export default function StoreLocationsPage() {
   const [loadError, setLoadError] = useState('')
 
   const [showModal, setShowModal] = useState(false)
+  // Edit an existing store (null = adding a new one). Plant and manager stay admin-only (backend).
+  const [editing, setEditing] = useState<StoreLocation | null>(null)
+  const [isActive, setIsActive] = useState(true)
+  const isAdmin = user?.role === 'admin'
   const [name, setName] = useState('')
   const [code, setCode] = useState('')
   const [branchId, setBranchId] = useState('')
@@ -37,7 +41,7 @@ export default function StoreLocationsPage() {
   const [address, setAddress] = useState('')
   const [saving, setSaving] = useState(false)
   const [formErrors, setFormErrors] = useState<string[]>([])
-  const draft = useFormDraft(showModal ? 'store-location-new' : null, { name, code, branchId, warehouseType, address }, (d) => {
+  const draft = useFormDraft(showModal && !editing ? 'store-location-new' : null, { name, code, branchId, warehouseType, address }, (d) => {
     setName(d.name ?? ''); setCode(d.code ?? ''); setBranchId(d.branchId ?? ''); setWarehouseType(d.warehouseType ?? ''); setAddress(d.address ?? '')
   })
   const [deleteTarget, setDeleteTarget] = useState<StoreLocation | null>(null)
@@ -71,7 +75,44 @@ export default function StoreLocationsPage() {
     setWarehouseType('')
     setAddress('')
     setFormErrors([])
+    setEditing(null)
     setShowModal(true)
+  }
+
+  const openEdit = (loc: StoreLocation) => {
+    setName(loc.name)
+    setCode(loc.code || '')
+    setBranchId(loc.branch_id ? String(loc.branch_id) : '')
+    setWarehouseType(loc.warehouse_type || '')
+    setAddress(loc.address || '')
+    setIsActive(loc.is_active !== false)
+    setFormErrors([])
+    setEditing(loc)
+    setShowModal(true)
+  }
+
+  const handleUpdate = async () => {
+    if (!editing) return
+    if (!name.trim()) { setFormErrors(['Name is required.']); return }
+    setSaving(true)
+    setFormErrors([])
+    try {
+      await storeApi.updateLocation(editing.id, {
+        name: name.trim(),
+        warehouse_type: warehouseType.trim() || null,
+        address: address.trim() || null,
+        is_active: isActive,
+        status: isActive ? 'active' : 'inactive',
+        ...(isAdmin ? { branch_id: branchId ? Number(branchId) : null } : {}),
+      })
+      setShowModal(false)
+      setEditing(null)
+      load()
+    } catch (err) {
+      setFormErrors(extractErrorMessages(err, 'Failed to save the store.'))
+    } finally {
+      setSaving(false)
+    }
   }
 
   const handleCreate = async () => {
@@ -148,10 +189,10 @@ export default function StoreLocationsPage() {
       />
 
       {showModal && (
-        <FormSheet width={580} icon="building" title="Add Store" subtitle="A physical store / warehouse that holds stock." onClose={() => setShowModal(false)} busy={saving}
+        <FormSheet width={580} icon={editing ? 'edit' : 'building'} title={editing ? `Edit Store ${editing.name}` : 'Add Store'} subtitle={editing ? 'Changes apply at once. An inactive store keeps its history but receives no new stock.' : 'A physical store / warehouse that holds stock.'} onClose={() => setShowModal(false)} busy={saving}
           footer={<>
             <button data-tour="wh-cancel-btn" type="button" onClick={() => setShowModal(false)} disabled={saving} style={sheetBtn('secondary', SHEET.INK, saving)}>Cancel</button>
-            <button data-tour="wh-save-btn" type="button" onClick={handleCreate} disabled={saving} style={sheetBtn('primary', SHEET.BLUE, saving)}><SheetIcon name="plus" size={16} />{saving ? 'Saving…' : 'Save Store'}</button>
+            <button data-tour="wh-save-btn" type="button" onClick={editing ? handleUpdate : handleCreate} disabled={saving} style={sheetBtn('primary', SHEET.BLUE, saving)}><SheetIcon name={editing ? 'check' : 'plus'} size={16} />{saving ? 'Saving…' : 'Save Store'}</button>
           </>}>
           <div style={{ padding: '20px 24px' }}>
             <DraftBanner draft={draft} />
@@ -168,13 +209,13 @@ export default function StoreLocationsPage() {
                 </div>
                 <div style={{ flex: '0 1 140px', minWidth: 120 }}>
                   <label style={sheetLabel}>Code <Req /></label>
-                  <input data-tour="wh-code" style={sheetInput} value={code} onChange={(e) => setCode(e.target.value)} placeholder="WH-01" />
+                  <input data-tour="wh-code" style={sheetInput} value={code} disabled={!!editing} title={editing ? 'The store code is fixed once created — documents carry it.' : undefined} onChange={(e) => setCode(e.target.value)} placeholder="WH-01" />
                 </div>
               </div>
               <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginTop: 14 }}>
                 <div style={{ flex: '1 1 200px' }}>
                   <label style={sheetLabel}>Branch</label>
-                  <Select data-tour="wh-branch" style={sheetInput} value={branchId} onChange={(e) => setBranchId(e.target.value)}>
+                  <Select data-tour="wh-branch" style={sheetInput} value={branchId} disabled={!!editing && !isAdmin} onChange={(e) => setBranchId(e.target.value)}>
                     <option value="">— Select —</option>
                     {branches.map((b) => <option key={b.id} value={b.id} disabled={ownPlantOnly && b.id !== user?.branch_id}>{b.name}</option>)}
                   </Select>
@@ -192,6 +233,15 @@ export default function StoreLocationsPage() {
                 </div>
               </div>
             </SheetSection>
+            {editing && (
+              <SheetSection icon="flag" title="Status">
+                <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, color: SHEET.BODY, cursor: 'pointer' }}>
+                  <input data-tour="wh-active" type="checkbox" checked={isActive} onChange={(e) => setIsActive(e.target.checked)} />
+                  Active (an inactive store keeps its stock history but can&apos;t receive new stock)
+                </label>
+                {!isAdmin && <p style={{ fontSize: 11.5, color: TEXT.muted, margin: '8px 0 0' }}>Only an admin moves a store to another plant; its manager is set in Organization › Plants.</p>}
+              </SheetSection>
+            )}
             <SheetSection icon="building" title="Address" extra={<Optional />}>
               <textarea style={{ ...sheetInput, minHeight: 64, resize: 'vertical' }} value={address} onChange={(e) => setAddress(e.target.value)} />
             </SheetSection>
@@ -226,6 +276,7 @@ export default function StoreLocationsPage() {
                       <Pill label={loc.is_active ? 'Active' : 'Inactive'} hex={loc.is_active ? SUCCESS.hover : TEXT.muted} />
                     </td>
                     <td onClick={(e) => e.stopPropagation()} style={{ padding: '0 16px', textAlign: 'right' }}>
+                      {can('store', 'warehouses', 'edit') && <span data-tour="wh-edit-link" role="button" tabIndex={0} onClick={() => openEdit(loc)} onKeyDown={(e) => { if (e.key === 'Enter') openEdit(loc) }} style={{ color: '#FF6A2A', fontSize: 12.5, fontWeight: 600, cursor: 'pointer', marginRight: 14 }}>Edit</span>}
                       {canDelete('store', 'warehouses', null) && <span onClick={() => setDeleteTarget(loc)} style={{ color: '#b91c1c', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}>Delete</span>}
                     </td>
                   </tr>

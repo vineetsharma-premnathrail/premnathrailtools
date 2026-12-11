@@ -20,3 +20,4 @@ class PaymentTermResponse(BaseModel):
     description: str | None = None
     created_by_id: int | None = None
     created_at: datetime | None = None
+    is_default: bool = False

@@ -18,6 +18,7 @@ import MessageDialog from '@/components/erp/MessageDialog'
 import { extractErrorMessages } from '@/lib/validation'
 import { OrderProjectChip } from '@/components/sales/ProjectUnitPicker'
 import { storePrintApi, printPdfBlob } from '@/lib/storePrintApi'
+import EditIssueSheet from '@/components/store/EditIssueSheet'
 
 const linkBtn: React.CSSProperties = { background: 'none', border: 'none', padding: 0, fontSize: 13.5, fontWeight: 600, color: '#2563eb', cursor: 'pointer' }
 const yesNo = (v?: boolean | null) => (v == null ? null : v ? 'Yes' : 'No')
@@ -36,6 +37,9 @@ export default function StoreMaterialIssueDetailPage() {
   const [loadError, setLoadError] = useState('')
   const [printing, setPrinting] = useState(false)
   const [printError, setPrintError] = useState('')
+  const [editing, setEditing] = useState(false)
+  const [editBlocked, setEditBlocked] = useState('')
+  const [savedNote, setSavedNote] = useState('')
 
   // F/STR/04 Store Requisition Slip (owner's ISO format) as PDF, straight to the print dialog.
   const printSlip = async () => {
@@ -67,6 +71,12 @@ export default function StoreMaterialIssueDetailPage() {
     <div>
       <StoreNav />
       <MessageDialog open={!!printError} variant="error" title="Could not print the slip" message={printError} onClose={() => setPrintError('')} />
+      <MessageDialog open={!!editBlocked} variant="error" title="This issue can't be edited" message={editBlocked} onClose={() => setEditBlocked('')} />
+      <MessageDialog open={!!savedNote} variant="success" title="Issue updated" message={savedNote} onClose={() => setSavedNote('')} />
+      {editing && issue && (
+        <EditIssueSheet issue={issue} onClose={() => setEditing(false)}
+          onSaved={(i) => { setIssue(i); setEditing(false); setSavedNote(`${i.issue_number} was saved. The old quantities went back into stock and the new ones were issued.`) }} />
+      )}
       <MessageDialog open={!!loadError} variant="error" title="Failed to Load Material Issue" message={loadError} onClose={() => setLoadError('')} actionLabel="Back to Issues" onAction={() => router.push('/dashboard/store/issues')} />
 
       {loading || !issue ? (
@@ -81,6 +91,11 @@ export default function StoreMaterialIssueDetailPage() {
               <h1 style={{ fontSize: 22, fontWeight: 700, color: TEXT.heading, margin: 0 }}>{issue.issue_number}</h1>
             </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {can('store', 'issues', 'edit') && (
+                <button type="button" data-tour="issue-detail-edit-btn" style={{ ...secondaryBtnStyle, opacity: issue.edit_blocked_reason ? 0.6 : 1 }}
+                  title={issue.edit_blocked_reason || 'Change items, quantities or details — the stock is corrected on save'}
+                  onClick={() => (issue.edit_blocked_reason ? setEditBlocked(issue.edit_blocked_reason) : setEditing(true))}>Edit</button>
+              )}
               {can('store', 'issues', 'print') && (
                 <button type="button" data-tour="issue-detail-print-slip-btn" onClick={printSlip} disabled={printing} style={secondaryBtnStyle}>{printing ? 'Preparing…' : 'Print Slip'}</button>
               )}

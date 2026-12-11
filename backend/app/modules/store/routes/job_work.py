@@ -242,3 +242,108 @@ async def create_receipt(payload: StoreJobWorkReceiptCreate, db: Session = Depen
                             f"against job-work challan {issue.challan_number or issue.issue_number}."))
     db.commit()
     return mask_for(user, jw.receipt_dict(db, db.get(StoreJobWorkReceipt, rec.id)))
+
+
+# ── Cancel (reverse) a job work receipt (2026-12-10) ────────────────────────
+
+from pydantic import BaseModel  # noqa: E402
+
+
+class JobWorkReceiptReversePayload(BaseModel):
+    reason: str | None = None
+
+
+def _receipt_downstream(db: Session, rec: StoreJobWorkReceipt, rows: list) -> str | None:
+    """Why the processed item has been used since the receipt (a later movement of it at that store), or None."""
+    from app.modules.store.models.stock_transaction import StoreStockTransaction as T
+    last_id = max((t.id for t in rows), default=0)
+    for o in jw.receipt_outputs(rec):
+        q = db.query(T).filter(T.item_id == o.item_id, T.location_id == rec.location_id, T.id > last_id)
+        if o.batch_number:
+            q = q.filter(T.batch_number == o.batch_number)
+        later = q.order_by(T.id).first()
+        if later is not None:
+            name = db.query(StoreItem.item_name).filter(StoreItem.id == o.item_id).scalar()
+            return (f"'{name}' has moved since this receipt ({later.reference_type or later.transaction_type} "
+                    f"{later.reference_number or ''}".rstrip() + ").")
+    return None
+
+
+@router.post("/receipts/{receipt_id}/reverse")
+async def reverse_receipt(receipt_id: int, payload: JobWorkReceiptReversePayload, db: Session = Depends(get_db),
+                          user: User = Depends(require_feature_action("store", "issues", "job_work_receipts", "view"))):
+    """Undo a job work receipt entered by mistake: the processed item leaves stock at the cost it came in at and the
+    challan material goes back into With-vendor stock at the value it was consumed at. A normal user (Job work receipts ›
+    Cancel) may do it while the processed item hasn't moved since; after that only an admin, with a reason."""
+    from app.core.admin_override import admin_override, is_admin
+    from app.core.permission_registry import can_feature
+    from app.modules.store.models.batch import StoreBatch
+    from app.modules.store.models.stock_transaction import StoreStockTransaction as T
+    from app.modules.store.services.bins import BinError, ensure_pick_possible
+    from app.modules.store.services.record_actions import posted_rows
+    from app.modules.store.services.stock_ledger import post_stock_transaction
+    from app.modules.store.services.valuation import ledger_sort_key
+
+    rec = db.query(StoreJobWorkReceipt).filter(StoreJobWorkReceipt.id == receipt_id).with_for_update().first()
+    if not rec:
+        raise HTTPException(status_code=404, detail="Job work receipt not found — it may already be cancelled. Reload the page.")
+    ensure_location_allowed(db, user, rec.location_id)
+    reason = (payload.reason or "").strip()
+    if len(reason) < 5:
+        raise HTTPException(status_code=422, detail="Say why the job work receipt is being cancelled — it is kept in the audit log.")
+    outs = jw.receipt_outputs(rec)
+    if any(o.inspection_lot_id for o in outs):
+        raise HTTPException(status_code=409, detail=f"{rec.receipt_number} put the processed item into Quality stock under an inspection lot, "
+                                                    "so it can't be cancelled here — Quality decides the lot first (Quality › Inspection Lots), then "
+                                                    "return or adjust the stock.")
+    rows = posted_rows(db, jw.RECEIPT_REFERENCE, rec.receipt_number)
+    if any(t.remarks and t.remarks.startswith("Reversal of") for t in rows):
+        raise HTTPException(status_code=409, detail=f"{rec.receipt_number} was already reversed.")
+    downstream = _receipt_downstream(db, rec, rows)
+    allowed = can_feature(user, "store", "issues", "job_work_receipts", "cancel")
+    if downstream or not allowed:
+        lock = (f"{rec.receipt_number} can't be cancelled: {downstream} Bring the material back first, or return it with a Store return."
+                if downstream else "You need 'Cancel' on Store › Issues › Receive processed items (job work receipt) to cancel it.")
+        if not is_admin(user):
+            raise HTTPException(status_code=409 if downstream else 403, detail=lock + " An admin can still reverse it with a reason.")
+        reason = admin_override(db, user, reason=reason, lock=lock, entity_type="store_job_work_receipt", entity_id=rec.id,
+                                module_key="store", action="reverse", summary=f"Job work receipt {rec.receipt_number} reversed")
+    snapshot = jw.receipt_dict(db, rec)
+    note = f"Reversal of job work receipt {rec.receipt_number} by {user.name or user.email}: {reason}"[:1000]
+    common = dict(reference_type=jw.RECEIPT_REFERENCE, reference_number=rec.receipt_number, transaction_date=date.today(),
+                  created_by_id=user.id, vendor_name=rec.vendor_name, remarks=note)
+    try:
+        # 1) The processed item(s) leave stock at the cost they came in at.
+        for t in sorted([t for t in rows if t.transaction_type == "receipt"], key=lambda r: ledger_sort_key(r.item_id, r.location_id)):
+            ensure_pick_possible(db, item=db.get(StoreItem, t.item_id), location_id=t.location_id, qty=float(t.quantity),
+                                 bin_id=t.bin_id, batch_number=t.batch_number)
+            post_stock_transaction(db, item_id=t.item_id, location_id=t.location_id, transaction_type="return_out", quantity=float(t.quantity),
+                                   bin_id=t.bin_id, batch_number=t.batch_number, unit_cost=float(t.unit_cost) if t.unit_cost is not None else None,
+                                   cost_source=t.cost_source, **common)
+        # 2) The challan material comes back into With-vendor stock at the value it was consumed at
+        #    (into Free at that value, then Free -> With vendor, value-neutral).
+        for t in sorted([t for t in rows if t.transaction_type == "jobwork_consume"], key=lambda r: ledger_sort_key(r.item_id, r.location_id)):
+            cost = {"value": float(t.value), "unit_cost": float(t.unit_cost) if t.unit_cost is not None else None} if t.value is not None else {}
+            post_stock_transaction(db, item_id=t.item_id, location_id=t.location_id, transaction_type="return_in", quantity=float(t.quantity),
+                                   batch_number=t.batch_number, rate_required=False, **cost, **common)
+            post_stock_transaction(db, item_id=t.item_id, location_id=t.location_id, transaction_type="jobwork_out", quantity=float(t.quantity),
+                                   batch_number=t.batch_number, **common)
+    except (ValueError, BinError) as e:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=f"{rec.receipt_number} can't be cancelled: {e} Nothing was changed.")
+    # Batches made only for this receipt go with it.
+    for o in outs:
+        if o.batch_number:
+            used = db.query(T.id).filter(T.item_id == o.item_id, T.batch_number == o.batch_number,
+                                         T.reference_number != rec.receipt_number).first()
+            if used is None:
+                db.query(StoreBatch).filter(StoreBatch.item_id == o.item_id, StoreBatch.batch_number == o.batch_number).delete()
+    issue = db.get(StoreMaterialIssue, rec.issue_id)
+    db.add(AuditLog(entity_type="store_job_work_receipt", entity_id=rec.id, action="reversed", performed_by_id=user.id,
+                    summary=(f"{user.name or user.email} cancelled job work receipt {rec.receipt_number} (challan "
+                             f"{(issue.challan_number or issue.issue_number) if issue else rec.issue_id}); stock reversed. Reason: {reason}. "
+                             f"Receipt was: {snapshot.get('outputs')} / components {snapshot.get('components')}")[:4000]))
+    # The receipt record goes: the challan's outstanding quantity, ITC-04 and costing read receipts directly.
+    db.delete(rec)
+    db.commit()
+    return {"reversed": True, "receipt_number": snapshot["receipt_number"]}

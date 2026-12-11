@@ -154,6 +154,34 @@ async def update_leave_type(type_id: int, payload: HrLeaveTypeUpdate, db: Sessio
     return lt
 
 
+@router.delete("/types/{type_id}")
+async def delete_leave_type(type_id: int, db: Session = Depends(get_db), user: User = Depends(require_hr_tab("masters"))):
+    """Delete a leave type that was never used (added by mistake). Once a balance was allotted or
+    leave was applied under it, it is kept — deactivate it instead (HR › Masters › Edit)."""
+    from app.core.permissions import ensure_can_delete
+
+    lt = db.get(HrLeaveType, type_id)
+    if not lt:
+        raise HTTPException(status_code=404, detail=f"Leave type #{type_id} doesn't exist. It may already have been deleted — refresh the page.")
+    ensure_can_delete(user, lt, "hr", "masters", what="leave type")
+    uses = []
+    n = db.query(HrLeaveBalance).filter(HrLeaveBalance.leave_type_id == type_id).count()
+    if n:
+        uses.append(f"{n} leave balance{'' if n == 1 else 's'}")
+    n = db.query(HrLeaveRequest).filter(HrLeaveRequest.leave_type_id == type_id).count()
+    if n:
+        uses.append(f"{n} leave request{'' if n == 1 else 's'}")
+    if uses:
+        raise HTTPException(status_code=409, detail=(
+            f"Leave type '{lt.code}' can't be deleted because it is used by {' and '.join(uses)}. Deactivate it instead "
+            "so it can't be applied for any more, while balances and past leave stay intact."))
+    record_audit(db, entity_type="hr_leave_type", entity_id=lt.id, action="delete", module_key="hr",
+                 summary=f"Leave type {lt.code} — {lt.name} deleted (never used)", user_id=user.id)
+    db.delete(lt)
+    db.commit()
+    return {"ok": True}
+
+
 # ─────────────────────────────── Balances ───────────────────────────────
 def _people(db: Session, rows) -> tuple[dict[int, HrEmployeeProfile], dict[int, User]]:
     """HR records and attached accounts for rows that carry `profile_id` / `user_id`."""
@@ -976,13 +1004,21 @@ async def cancel_request(
     was_approved = req.status == "approved"
     if was_approved:
         if req.from_date <= today_ist():
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    f"{req.request_no} started on {fmt_date(req.from_date)}, so it can no longer be cancelled here. "
-                    "Ask HR to correct the attendance and adjust the leave balance."
-                ),
-            )
+            # ERP lock: leave that has started is corrected by HR, not cancelled. A portal admin may still cancel it
+            # (owner decision 2026-12-10) with a reason in the remarks; the balance and attendance are reversed below,
+            # and never inside a month already locked for payroll.
+            from app.core.admin_override import admin_override, is_admin
+            from app.modules.hr.services.period_lock import assert_range_open
+
+            lock = (f"{req.request_no} started on {fmt_date(req.from_date)}, so it can no longer be cancelled here. "
+                    "Ask HR to correct the attendance and adjust the leave balance.")
+            if not is_admin(user):
+                raise HTTPException(status_code=400, detail=lock)
+            if req.profile_id:
+                assert_range_open(db, req.profile_id, req.from_date, req.to_date)
+            admin_override(db, user, reason=(payload.remarks if payload else None), lock=lock, entity_type=ENTITY,
+                           entity_id=req.id, module_key="hr", action="cancel",
+                           summary=f"Approved leave {req.request_no} ({fmt_date(req.from_date)} to {fmt_date(req.to_date)}) cancelled after it started")
         profile = _record_of_request(db, req)
         bal = get_or_create_balance(db, profile.id, req.leave_type_id, req.from_date.year, user.id, lock=True)
         bal.used = max(ZERO, Decimal(bal.used) - Decimal(req.days))

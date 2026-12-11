@@ -29,6 +29,8 @@ import AdminRevertAwardsDialog from '@/components/p2p/AdminRevertAwardsDialog'
 import RfqHandoffPanel from '@/components/p2p/RfqHandoffPanel'
 import PoNo, { poLabel } from '@/components/p2p/PoNo'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
+import CancelRfqDialog from '@/components/p2p/CancelRfqDialog'
+import { p2pRecordActionsApi } from '@/lib/p2pRecordActionsApi'
 import { FormSheet, SheetSection, SheetIcon, SheetError, SHEET, sheetBtn, sheetLabel } from '@/components/shared/FormSheet'
 
 const sectionStyle: React.CSSProperties = {
@@ -124,6 +126,9 @@ export default function RfqDetailPage() {
   // Admin only (owner, 2026-12-04): revert the awards at any stage, no approval.
   const [adminRevertOpen, setAdminRevertOpen] = useState(false)
   const [withdrawOpen, setWithdrawOpen] = useState(false)
+  // Discard a draft / cancel a sent RFQ (2026-12-10).
+  const [discardRfqOpen, setDiscardRfqOpen] = useState(false)
+  const [cancelRfqOpen, setCancelRfqOpen] = useState(false)
   const [resendBusyId, setResendBusyId] = useState<number | null>(null)
   const [stageNotice, setStageNotice] = useState<{ text: string; ok: boolean } | null>(null)
 
@@ -230,6 +235,29 @@ export default function RfqDetailPage() {
   const canResendMail = canEditRfq && ownerOrHead
   // Once awards are saved the quoting is over (owner, 2026-12-01): emails, invites, quotes and the comparison are locked until Back to quotes.
   const awardsSaved = (rfq.awarded_line_count ?? 0) > 0
+  // Discard a draft / cancel a sent RFQ (2026-12-10): its purchaser or the Purchase head, with R.F.Q › Discard / cancel RFQ.
+  // A sent RFQ with awards saved or a vendor with Accounts: admin only, with an override reason. Never once a PO exists.
+  const canDiscardRfq = isDraft && ownerOrHead && canFeature('p2p', 'rfq', 'cancel_rfq', 'delete')
+  const livePos = rfqPos.filter((po) => po.status !== 'cancelled')
+  const cancelLocked = awardsSaved || liveHandoffs.length > 0
+  const cancelInfo = rfq as RFQ & { cancel_reason?: string | null; cancelled_by_name?: string | null; cancelled_at?: string | null }
+  const canCancelRfq = rfq.status === 'locked' && ownerOrHead && canFeature('p2p', 'rfq', 'cancel_rfq', 'cancel') && livePos.length === 0
+    && !reopenPending && (!cancelLocked || isAdmin)
+  const cancelRfqNote = rfq.status !== 'locked' || !ownerOrHead || !canFeature('p2p', 'rfq', 'cancel_rfq', 'cancel') ? ''
+    : livePos.length > 0 ? `Cancel RFQ: it has PO ${livePos.map((po) => poLabel(po.po_number, po.tally_po_number)).join(', ')} — cancel or discard that PO first.`
+    : reopenPending ? 'Cancel RFQ: a request to take a vendor back is waiting for approval — wait for it first.'
+    : cancelLocked && !isAdmin ? 'Cancel RFQ: awards are saved, so take them back first (Back to quotes, or Ask to reopen for a vendor with Accounts), or ask an admin.' : ''
+  const discardRfq = async () => {
+    setDiscardRfqOpen(false)
+    setBusy(true)
+    try {
+      await p2pRecordActionsApi.discardRfqDraft(rfq.id)
+      router.push('/dashboard/p2p/rfq')
+    } catch (err) {
+      setError(extractErrorMessages(err, `Could not discard draft RFQ ${rfq.rfq_number}.`))
+      setBusy(false)
+    }
+  }
 
   const resendMail = async (h: { id: number; vendor_name: string }) => {
     setResendBusyId(h.id)
@@ -318,6 +346,15 @@ export default function RfqDetailPage() {
           {isDraft && canCreateRfq && ownerOrHead && rfq.p2p_request_id && (
             <button data-tour="rfq-detail-continue-draft" type="button" onClick={() => router.push(recordHref('/dashboard/p2p/rfq/new', rfq, 'p2p_request_id', undefined, 'pr_id'))}
               style={primaryBtnStyle} title="Open this draft on the RFQ form to finish and send it">Continue &amp; send</button>
+          )}
+          {canDiscardRfq && (
+            <button type="button" data-tour="rfq-detail-discard-draft" disabled={busy} onClick={() => setDiscardRfqOpen(true)}
+              style={{ ...secondaryBtnStyle, color: '#b91c1c', borderColor: 'rgba(185,28,28,0.35)' }} title="Delete this draft (never sent); its lines can go on another RFQ">Discard draft</button>
+          )}
+          {canCancelRfq && (
+            <button type="button" data-tour="rfq-detail-cancel" disabled={busy} onClick={() => { setStageNotice(null); setCancelRfqOpen(true) }}
+              style={{ ...secondaryBtnStyle, color: '#b91c1c', borderColor: 'rgba(185,28,28,0.35)' }}
+              title={cancelLocked ? 'Admin only: cancel although awards are saved (they are cleared), with a reason' : 'Cancel this RFQ with a reason; its lines can go on a new RFQ'}>{cancelLocked ? 'Cancel RFQ (admin)' : 'Cancel RFQ'}</button>
           )}
           <button data-tour="rfq-detail-back" onClick={() => router.push('/dashboard/p2p/rfq')} type="button" style={secondaryBtnStyle}>
             ← Back
@@ -477,6 +514,20 @@ export default function RfqDetailPage() {
           vendors={liveHandoffs.map((h) => ({ vendor_quotation_id: h.vendor_quotation_id, vendor_name: h.vendor_name, po_numbers: h.po_numbers.map((n, i) => poLabel(n, h.tally_po_numbers?.[i])) }))}
           onClose={() => setReopenOpen(false)}
           onDone={() => { setReopenOpen(false); setStageNotice({ ok: true, text: 'Your request was sent. Accounts and the RFQ\'s purchaser have been asked to approve it; you will be told when it is decided.' }); load() }} />
+      )}
+      <ConfirmDialog open={discardRfqOpen} title={`Discard draft RFQ ${rfq.rfq_number}?`} confirmLabel="Discard draft"
+        message="The draft and its lines are deleted (it was never sent to a vendor). Its requisition lines can go on another RFQ."
+        onConfirm={discardRfq} onCancel={() => setDiscardRfqOpen(false)} />
+      {cancelRfqOpen && (
+        <CancelRfqDialog rfq={rfq} adminOverride={cancelLocked} onClose={() => setCancelRfqOpen(false)}
+          onDone={() => { setCancelRfqOpen(false); setStageNotice({ ok: true, text: `RFQ ${rfq.rfq_number} was cancelled. Its lines can go on a new RFQ from the requisition.` }); load() }} />
+      )}
+      {cancelRfqNote && <p role="status" style={{ fontSize: 12.5, color: TEXT.muted, margin: '0 0 12px' }}>{cancelRfqNote}</p>}
+      {(rfq.status as string) === 'cancelled' && (
+        <div role="status" style={{ padding: '10px 14px', marginBottom: 16, borderRadius: 10, background: 'rgba(100,116,139,0.08)', border: '1px solid rgba(100,116,139,0.25)', color: '#334155', fontSize: 13 }}>
+          <b>Cancelled</b>{cancelInfo.cancelled_by_name ? ` by ${cancelInfo.cancelled_by_name}` : ''}{cancelInfo.cancelled_at ? ` on ${formatDateTime(cancelInfo.cancelled_at)}` : ''}{cancelInfo.cancel_reason ? `: ${cancelInfo.cancel_reason}` : ''}.
+          {' '}No quotes or awards can be recorded on it; its lines can go on a new RFQ from the requisition.
+        </div>
       )}
       <ConfirmDialog open={withdrawOpen} title="Withdraw the request?" danger={false} confirmLabel="Withdraw request"
         message="The request to take the vendor back from Accounts is cancelled and nothing changes on the RFQ. You can ask again later."

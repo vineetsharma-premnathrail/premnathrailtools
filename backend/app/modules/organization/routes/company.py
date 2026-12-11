@@ -26,6 +26,10 @@ from app.modules.organization.schemas.company import (
 from app.utils.sharepoint import (
     upload_file_to_sharepoint, sanitize_folder_name, delete_file_from_sharepoint, download_file_content,
 )
+from app.core.audit import record_audit
+from app.modules.organization.services.document_meta import (
+    DocumentMetaUpdate, apply_document_meta, describe_changes, masked_for_audit,
+)
 
 router = APIRouter(prefix="/organization/company", tags=["Organization - Company Info"])
 
@@ -783,6 +787,24 @@ async def get_document_content(document_id: int, db: Session = Depends(get_db), 
         media_type=document.content_type or content_type,
         headers={"Content-Disposition": f'inline; filename="{document.filename}"'},
     )
+
+
+@router.patch("/documents/{document_id}", response_model=CompanyDocumentResponse)
+async def update_document(document_id: int, payload: DocumentMetaUpdate, db: Session = Depends(get_db),
+                          _user: User = Depends(require_feature_action("organization", "info", "documents", "edit"))):
+    """Correct a company document's details (type, name, number, dates, confidentiality …). The file stays."""
+    company = _get_company(db)
+    document = db.query(CompanyDocument).filter(CompanyDocument.id == document_id, CompanyDocument.company_id == company.id).first()
+    if not document:
+        raise HTTPException(status_code=404, detail=f"Document #{document_id} not found - it may have been deleted. Reload the Documents tab.")
+    old, new = apply_document_meta(document, payload)
+    if new:
+        record_audit(db, entity_type="company_document", entity_id=document.id, action="updated", module_key="organization",
+                     summary=f"Company document '{document.document_name}' details changed: {describe_changes(new)}",
+                     old_value=masked_for_audit(old), new_value=masked_for_audit(new), user_id=_user.id)
+    db.commit()
+    db.refresh(document)
+    return document
 
 
 @router.delete("/documents/{document_id}")

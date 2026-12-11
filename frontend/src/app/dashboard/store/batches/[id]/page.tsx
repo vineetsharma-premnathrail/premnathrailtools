@@ -15,6 +15,8 @@ import { recordPath, useRecordId } from '@/lib/recordRef'
 import RecLink, { safePath } from '@/components/store/RecLink'
 import { extractErrorMessages } from '@/lib/validation'
 import { useCan } from '@/lib/permissions'
+import ConfirmDialog from '@/components/erp/ConfirmDialog'
+import { storeRecordActionsApi } from '@/lib/storeRecordActionsApi'
 
 // Batch traceability: batch → GRN / vendor / mill TC → every movement →
 // issues (work order, machine / project, job-work vendor) → inspection lots
@@ -63,6 +65,7 @@ export default function StoreBatchTracePage() {
   const [error, setError] = useState<string | string[]>('')
   const [blocking, setBlocking] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [removingTc, setRemovingTc] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
 
   const load = useCallback(() => {
@@ -84,6 +87,13 @@ export default function StoreBatchTracePage() {
     setBusy(true)
     try { await storeBatchesApi.uploadTc(t.id, f); load() } catch (err) { setError(extractErrorMessages(err, 'The mill TC could not be uploaded.')) } finally { setBusy(false); if (fileRef.current) fileRef.current.value = '' }
   }
+  // Only the person who attached the TC, or an admin — the server says so if someone else tries.
+  const removeTc = async () => {
+    if (!t) return
+    setRemovingTc(false)
+    setBusy(true)
+    try { await storeRecordActionsApi.removeBatchTc(t.id); load() } catch (err) { setError(extractErrorMessages(err, 'The mill TC could not be removed.')) } finally { setBusy(false) }
+  }
   const openTc = async () => {
     if (!t) return
     try {
@@ -98,6 +108,8 @@ export default function StoreBatchTracePage() {
     <div>
       <StoreNav />
       <MessageDialog open={!!error} variant="error" title="Batch" message={error} onClose={() => setError('')} />
+      <ConfirmDialog open={removingTc} title="Remove the mill TC?" message="The attached test certificate and its TC number are removed from this batch. Only the person who attached it, or an admin, can remove it."
+        confirmLabel="Remove mill TC" danger onCancel={() => setRemovingTc(false)} onConfirm={removeTc} />
       <PromptDialog open={blocking} title="Block this batch" message="Issues will refuse this batch until it is released. Say why (shown to anyone who tries to issue it)."
         placeholder="e.g. TC carbon content out of spec" confirmLabel="Block batch" requireValue
         onConfirm={(v) => { setBlocking(false); setStatus('blocked', v) }} onCancel={() => setBlocking(false)} />
@@ -126,6 +138,7 @@ export default function StoreBatchTracePage() {
                   <>
                     <input ref={fileRef} type="file" accept=".pdf,image/*" style={{ display: 'none' }} onChange={(e) => uploadTc(e.target.files?.[0])} />
                     <button type="button" disabled={busy} onClick={() => fileRef.current?.click()} style={secondaryBtnStyle}>{t.has_tc_document ? 'Replace mill TC' : 'Attach mill TC'}</button>
+                    {(t.has_tc_document || t.tc_number) && <button type="button" data-tour="store-batch-remove-tc" disabled={busy} onClick={() => setRemovingTc(true)} style={{ ...secondaryBtnStyle, color: '#b91c1c' }}>Remove mill TC</button>}
                   </>
                 )}
                 {canFeature('store', 'adjustments', 'batch_status', 'edit') && (t.status === 'blocked'

@@ -14,11 +14,24 @@ import MessageDialog from '@/components/erp/MessageDialog'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
 import { extractErrorMessages } from '@/lib/validation'
 import { useCan } from '@/lib/permissions'
-import { RowCount } from '@/components/shared/ui'
+import { RowCount, Pill } from '@/components/shared/ui'
+import { crmRecordActionsApi } from '@/lib/crmRecordActionsApi'
 
 export default function DocumentCategoriesManager() {
-  const { can } = useCan()
+  const { can, canFeature } = useCan()
   const canEditList = can('crm', 'settings', 'edit')
+  // CRM › Settings › Set as default (feature; inherits Settings › Edit).
+  const canSetDefault = canFeature('crm', 'settings', 'defaults', 'edit')
+  const toggleDefault = async (c: CrmDocumentCategory & { is_default?: boolean }) => {
+    try {
+      if (c.is_default) await crmRecordActionsApi.clearDefaultDocumentCategory(c.id)
+      else await crmRecordActionsApi.setDefaultDocumentCategory(c.id)
+      load(false)
+    } catch (err) {
+      setErrorTitle('Cannot Change Default Category')
+      setError(extractErrorMessages(err, 'Could not change the default document category. Reload the page and try again.'))
+    }
+  }
   const [categories, setCategories] = useState<CrmDocumentCategory[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | string[]>('')
@@ -156,10 +169,11 @@ export default function DocumentCategoriesManager() {
               ) : (
                 categories.map((c, rowIdx) => (
                   <tr key={c.id} style={{ borderTop: '1px solid rgba(0,0,0,0.06)' }}>
-                    <td style={{ padding: '10px 14px', fontSize: 13, fontWeight: 600 }}>{c.label}</td>
+                    <td style={{ padding: '10px 14px', fontSize: 13, fontWeight: 600 }}>{c.label}{(c as { is_default?: boolean }).is_default && <> <Pill label="Default" hex="#16A34A" title="Uploads start on this category" /></>}</td>
                     <td style={{ padding: '10px 14px', fontSize: 13, color: TEXT.secondary }}>{c.document_count}</td>
                     <td style={{ padding: '10px 14px', display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
                       {canEditList && <button onClick={() => startEdit(c)} data-tour={rowIdx === 0 ? 'dc-row-edit-btn' : undefined} style={{ ...smallSecondaryBtnStyle }}>Edit</button>}
+                      {canSetDefault && <button onClick={() => toggleDefault(c)} data-tour={rowIdx === 0 ? 'dc-row-default-btn' : undefined} title={(c as { is_default?: boolean }).is_default ? "Uploads will start on 'Other'" : 'Uploads start on this category'} style={{ ...smallSecondaryBtnStyle }}>{(c as { is_default?: boolean }).is_default ? 'Clear default' : 'Set as default'}</button>}
                       {canEditList && <button onClick={() => setPendingDelete(c)} data-tour={rowIdx === 0 ? 'dc-row-delete-btn' : undefined} style={{ ...smallDangerBtnStyle }}>Delete</button>}
                     </td>
                   </tr>

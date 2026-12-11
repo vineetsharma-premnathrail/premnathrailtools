@@ -4091,6 +4091,7 @@ export interface StoreMaterialIssueItem {
   remarks?: string | null
   /** Name on the delivery challan (the item's name on the vendor's bill). */
   dc_name?: string | null
+  bin_id?: number | null
   order_project_element_id?: number | null
   /** "PEW-80 / 01 · Vehicle 1" */
   element_display?: string | null
@@ -4138,6 +4139,11 @@ export interface StoreMaterialIssue {
   element_label?: string | null
   /** Store Manager issued stock held for another element — why. */
   project_stock_override_reason?: string | null
+  /** Typed project (Production / Project-site) and machine (Maintenance). */
+  project_text?: string | null
+  asset_text?: string | null
+  /** Detail view only: why Edit is not offered (job work, dispatch, PR issue, serials, returns); null = editable. */
+  edit_blocked_reason?: string | null
   items: StoreMaterialIssueItem[]
 }
 
@@ -4456,6 +4462,10 @@ export interface P2PGoodsReceiptItem extends P2POrderProjectLineLink {
   bin_id?: number | null
   bin_code?: string | null
   serial_numbers?: string[] | null
+  /** How the line went into stock: free (straight to Free stock), lot (Quality lot), quality (older path), none (asset, no stock). */
+  receipt_posting?: 'free' | 'lot' | 'quality' | 'none' | null
+  /** Edit GRN: why this line's quantity / bin can't be edited (Quality lot, heats, serials, Before-PO receipt); null = it can. */
+  qty_locked_reason?: string | null
 }
 
 export interface P2PGoodsReceiptItemInput {
@@ -4527,6 +4537,9 @@ export interface P2PGoodsReceipt {
   // couldn't be posted to the Store stock ledger (no store_location_id on
   // this GRN, or no matching Item Master entry by name).
   stock_sync_notes?: string[]
+  /** Edit GRN (2026-12-10): why it can't be edited at all (reversed), and why its store can't change. */
+  edit_blocked_reason?: string | null
+  store_locked_reason?: string | null
   inspected_by_id?: number
   inspected_by_name?: string
   inspected_at?: string
@@ -4575,7 +4588,9 @@ export interface P2PReceivablePurchaseOrder {
     pr_item_category?: string | null
     delivery_date?: string | null; order_project_name?: string | null
     // Already put into stock by a Before-PO receipt — the GRN settles it, no second posting.
-    pre_po_receipt_number?: string | null; pre_po_unsettled_qty?: number } & P2POrderProjectLineLink)[]
+    pre_po_receipt_number?: string | null; pre_po_unsettled_qty?: number
+    /** Rate before discount, discount %, agreed rate after discount (excl. GST) and GST % — null without the rights to see rates. */
+    rate?: number | null; discount_pct?: number | null; net_price?: number | null; gst_rate?: number | null } & P2POrderProjectLineLink)[]
 }
 
 // ---- Quality ----

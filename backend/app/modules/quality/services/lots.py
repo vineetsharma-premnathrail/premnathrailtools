@@ -342,8 +342,12 @@ def set_sampling_severity(db: Session, lot: QualityInspectionLot, severity: str)
     return lot
 
 
-def assign(db: Session, lot: QualityInspectionLot, user_id: int, actor: User) -> QualityInspectionLot:
+def assign(db: Session, lot: QualityInspectionLot, user_id: int | None, actor: User) -> QualityInspectionLot:
     _require_status(lot, ("created", "in_inspection"), "reassign it")
+    if user_id is None:
+        # Unassign: the lot goes back to "Unassigned" — any inspector may pick it up from My Inspections.
+        lot.assigned_to_id = None
+        return lot
     target = db.query(User).filter(User.id == user_id, User.is_active.is_(True)).first()
     if not target or "quality" not in target.get_apps():
         raise LotError("Pick an active user who has access to the Quality module.", 422)
@@ -605,16 +609,190 @@ def close(db: Session, lot: QualityInspectionLot, user: User) -> QualityInspecti
     return lot
 
 
-def cancel(db: Session, lot: QualityInspectionLot, user: User, reason: str) -> QualityInspectionLot:
+CANCEL_LOCK = ("Only a manual lot with no stock behind it can be cancelled. A lot holding Quality stock must get a "
+               "decision (reject it if the material shouldn't be used).")
+
+
+GATE_SOURCE = "work_order_operation"
+
+
+def cancel_needs_override(lot: QualityInspectionLot) -> bool:
+    """True when the normal rule refuses the cancel but an admin may still do it: a production gate lot (no stock
+    behind it). Cancelling it releases the gate so Production can request a fresh inspection. Every other source
+    (GRN / Before-PO line, work order output, job work, NCR) waits for this lot's decision on its own record, so
+    cancelling would leave that record waiting forever — those lots must get a decision instead."""
+    return lot.source_type == GATE_SOURCE and not lot.stock_in_quality
+
+
+def cancel(db: Session, lot: QualityInspectionLot, user: User, reason: str, admin_override_ok: bool = False) -> QualityInspectionLot:
     _require_status(lot, ("created", "in_inspection"), "cancel it")
-    if lot.source_type != "manual" or lot.stock_in_quality:
-        raise LotError("Only a manual lot with no stock behind it can be cancelled. A lot holding Quality stock must get a "
-                       "decision (reject it if the material shouldn't be used).")
+    if lot.stock_in_quality:
+        raise LotError(CANCEL_LOCK + " This also applies to an admin: the stock would be left without a lot.")
+    if lot.source_type != "manual" and not (admin_override_ok and cancel_needs_override(lot)):
+        if lot.source_type != GATE_SOURCE:
+            raise LotError(CANCEL_LOCK + f" Lot {lot.lot_number} comes from {lot.source_reference or lot.source_type.replace('_', ' ')}, "
+                           "which waits for this lot's decision — record a decision (reject it if the material shouldn't be used).")
+        raise LotError(CANCEL_LOCK)
+    if lot.source_type == GATE_SOURCE:
+        # Release the production gate: the operation shows "not requested" again (not "rejected") and
+        # Production can request a fresh inspection.
+        from app.modules.production.models.work_order import ProductionWorkOrderOperation
+        for op in db.query(ProductionWorkOrderOperation).filter(ProductionWorkOrderOperation.quality_lot_id == lot.id).all():
+            op.quality_lot_id = None
     if not (reason or "").strip():
         raise LotError("Give a reason for cancelling the lot.", 422)
     lot.status = "cancelled"
     lot.remarks = ((lot.remarks or "") + f"\nCancelled by {user.name or user.email}: {reason.strip()}").strip()
     return lot
+
+
+# ---------------------------------------------------------------------------
+# Corrections (2026-12-10: edit / delete / cancel everywhere data is entered)
+# ---------------------------------------------------------------------------
+
+def update_header(db: Session, lot: QualityInspectionLot, data: dict, user: User) -> dict:
+    """Correct a MANUAL lot while it is waiting or in inspection. Returns {field: (old, new)} of what changed.
+    Lots from a GRN / work order / job work / NCR take quantity, batch and vendor from their source document."""
+    _require_status(lot, ("created", "in_inspection"), "change its details")
+    if lot.source_type != "manual":
+        raise LotError(f"Lot {lot.lot_number} comes from {lot.source_reference or lot.source_type.replace('_', ' ')} — its quantity, batch "
+                       "and vendor come from that document. Correct the source document instead (or reject the lot if the material is wrong).")
+    changes: dict = {}
+    if data.get("quantity") is not None and abs(float(data["quantity"]) - lot.quantity) > 1e-9:
+        qty = float(data["quantity"])
+        if qty <= 0:
+            raise LotError("Lot quantity must be greater than zero.", 422)
+        if any(r.result for r in lot.results):
+            raise LotError(f"Results are already recorded on lot {lot.lot_number}, and the sample sizes follow the quantity. "
+                           "Clear the recorded rows first, then change the quantity.")
+        if lot.stock_in_quality and lot.location_id:
+            diff = qty - lot.quantity
+            if diff > 0:
+                _stock(db, lot, "quality_hold", diff, user.id, f"Lot {lot.lot_number} quantity raised to {qty:g} — moved from Free to Quality stock")
+            else:
+                _stock(db, lot, "quality_release", -diff, user.id, f"Lot {lot.lot_number} quantity lowered to {qty:g} — returned to Free stock")
+        changes["quantity"] = (lot.quantity, qty)
+        lot.quantity = qty
+        if lot.plan_id:
+            attach_plan(db, lot)
+    if "batch_number" in data:
+        batch = (data["batch_number"] or "").strip() or None
+        if batch != lot.batch_number:
+            if lot.stock_in_quality:
+                raise LotError(f"Lot {lot.lot_number} holds Quality stock under batch '{lot.batch_number or '—'}', so the batch can't be "
+                               "changed here. Cancel this lot (the stock goes back to Free) and raise a new lot with the right batch.")
+            changes["batch_number"] = (lot.batch_number, batch)
+            lot.batch_number = batch
+    for key, limit in (("vendor_name", 255), ("remarks", None)):
+        if key in data:
+            val = (data[key] or "").strip() or None
+            if val and limit:
+                val = val[:limit]
+            if val != getattr(lot, key):
+                changes[key] = (getattr(lot, key), val)
+                setattr(lot, key, val)
+    db.flush()
+    return changes
+
+
+def clear_result(db: Session, lot: QualityInspectionLot, result_id: int, user: User | None = None) -> QualityLotResult:
+    _require_status(lot, ("in_inspection",), "clear a result")
+    res = next((r for r in lot.results if r.id == result_id), None)
+    if res is None:
+        raise LotError(f"Result row #{result_id} doesn't belong to lot {lot.lot_number}.", 422)
+    # Audit trail first: the recorded values are gone once the row is cleared.
+    from app.core.audit import record_audit
+    record_audit(db, entity_type="quality_inspection_lot", entity_id=lot.id, action="clear_result", module_key="quality",
+                 summary=f"Result '{res.characteristic_name}' of lot {lot.lot_number} cleared",
+                 old_value={"result_id": res.id, "characteristic": res.characteristic_name, "measured_values": res.measured_values,
+                            "result": res.result, "defects_found": res.defects_found, "defect_code_id": res.defect_code_id,
+                            "gauge_reference": res.gauge_reference, "remarks": res.remarks, "recorded_by_id": res.recorded_by_id,
+                            "recorded_at": res.recorded_at.isoformat() if res.recorded_at else None},
+                 user_id=user.id if user else None)
+    res.measured_values = None
+    res.defects_found = None
+    res.result = None
+    res.defect_code_id = None
+    res.gauge_id = None
+    res.gauge_reference = None
+    res.remarks = None
+    res.recorded_by_id = None
+    res.recorded_at = None
+    db.flush()
+    return res
+
+
+def recall_results(db: Session, lot: QualityInspectionLot, user: User, reason: str) -> QualityInspectionLot:
+    """Submitted results go back to the inspector (In inspection) — only before the usage decision."""
+    _require_status(lot, ("results_recorded",), "send its results back")
+    text = (reason or "").strip()
+    if not text:
+        raise LotError("Write why the results go back to the inspector — they see it on the lot.", 422)
+    inspector = lot.results_recorded_by_id or lot.assigned_to_id
+    lot.status = "in_inspection"
+    lot.results_recorded_by_id = None
+    lot.results_recorded_at = None
+    lot.remarks = ((lot.remarks or "") + f"\nResults sent back by {user.name or user.email}: {text}").strip()
+    if inspector and inspector != user.id:
+        notify_user(db, user_id=inspector, title="Inspection Results Sent Back",
+                    message=f"{user.name or user.email} sent the results of lot {lot.lot_number} ({lot.item_name}) back to you: {text}. "
+                            "Correct them and submit again.",
+                    notification_type="quality_lot_assigned", entity_type="quality_inspection_lot", entity_id=lot.id)
+    db.flush()
+    return lot
+
+
+def reopen_problem(db: Session, lot: QualityInspectionLot) -> str | None:
+    """Why a decided lot's decision can NOT be reversed cleanly (None = it can). Only a decision whose whole effect is
+    the stock move inside this lot is reversed; anything that reached another record stays (correct it there)."""
+    from app.modules.quality.models.ncr import QualityNcr
+    from app.modules.quality.services.supplier_quality import VENDOR_LOT_TYPES, vendor_key
+    from app.modules.main.models.managed_document import ManagedDocument
+    if lot.status not in ("decision_made", "closed"):
+        return f"Lot {lot.lot_number} has no usage decision to reopen."
+    if lot.source_type != "manual":
+        return (f"Lot {lot.lot_number} comes from {lot.source_reference or lot.source_type.replace('_', ' ')}: its decision was written back "
+                "to that document (GRN line, work order gate, job work or NCR), which can't be undone cleanly. Raise a re-inspection lot or an NCR instead.")
+    if lot.inspection_type == "first_article":
+        return "A first-article lot's decision feeds the first-article approval — raise a re-inspection lot instead."
+    if lot.inspection_type in VENDOR_LOT_TYPES and vendor_key(lot.vendor_name):
+        return (f"The decision of lot {lot.lot_number} already counted in {lot.vendor_name}'s sampling history (Supplier Quality), "
+                "which can't be rolled back — raise a re-inspection lot instead.")
+    if db.query(QualityNcr.id).filter(QualityNcr.lot_id == lot.id, QualityNcr.is_deleted == False).first():  # noqa: E712
+        return f"Lot {lot.lot_number} raised an NCR — correct it through the NCR (or cancel the NCR first)."
+    if db.query(ManagedDocument.id).filter(ManagedDocument.entity_type.in_(("quality_inspection_report", "quality_test_certificate")),
+                                           ManagedDocument.entity_id == lot.id).first():
+        return (f"An inspection report / test certificate was already made for lot {lot.lot_number} and may have gone out with the "
+                "material — raise a re-inspection lot instead so the documents stay true.")
+    return None
+
+
+def admin_reopen(db: Session, lot: QualityInspectionLot, user: User) -> dict:
+    """Reverse the usage decision (admin override, reason checked by the route): stock back into Quality
+    (Free → Quality for the accepted part, Blocked → Quality for the rejected part) and the lot back to
+    Results recorded, so a fresh decision can be made. Returns the old decision for the audit row."""
+    problem = reopen_problem(db, lot)
+    if problem:
+        raise LotError(problem + " This also applies to an admin.")
+    old = {"status": lot.status, "decision": lot.decision, "accepted_qty": lot.accepted_qty, "rejected_qty": lot.rejected_qty,
+           "deviation_reference": lot.deviation_reference, "decision_remarks": lot.decision_remarks, "decided_by_id": lot.decided_by_id}
+    if lot.stock_in_quality and lot.location_id:
+        if (lot.accepted_qty or 0) > 0:
+            _stock(db, lot, "quality_hold", lot.accepted_qty, user.id, f"Lot {lot.lot_number} decision reopened by admin — accepted quantity back to Quality stock")
+        if (lot.rejected_qty or 0) > 0:
+            _stock(db, lot, "blocked_to_quality", lot.rejected_qty, user.id, f"Lot {lot.lot_number} decision reopened by admin — rejected quantity back to Quality stock")
+    lot.status = "results_recorded"
+    lot.decision = None
+    lot.accepted_qty = None
+    lot.rejected_qty = None
+    lot.deviation_reference = None
+    lot.decision_remarks = None
+    lot.decided_by_id = None
+    lot.decided_at = None
+    lot.closed_by_id = None
+    lot.closed_at = None
+    db.flush()
+    return old
 
 
 def lot_age_days(lot: QualityInspectionLot, today: date | None = None) -> int:

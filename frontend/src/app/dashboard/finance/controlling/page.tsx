@@ -734,6 +734,7 @@ function OverheadTab() {
   const [form, setForm] = useState<typeof EMPTY_SHEET | null>(null)
   const [formError, setFormError] = useState<string[] | null>(null)
   const [reverse, setReverse] = useState<CoOverheadRun | null>(null)
+  const [sheetToDelete, setSheetToDelete] = useState<CoCostingSheetRow | null>(null)
   const [busy, setBusy] = useState(false)
 
   const load = useCallback(() => {
@@ -777,7 +778,10 @@ function OverheadTab() {
             <tr key={r.id}>
               <td style={tdStyle}>{r.branch_name}</td><td style={tdStyle}>{dmy(r.valid_from)} → {r.valid_to ? dmy(r.valid_to) : 'open'}</td>
               <td style={numTd}>{r.material_overhead_pct}%</td><td style={numTd}>{r.labour_overhead_pct}%</td><td style={{ ...tdStyle, color: TEXT.secondary }}>{r.notes || ''}</td>
-              <td style={tdStyle}>{can('accounts', 'overhead', 'edit') && <button style={linkBtnStyle} onClick={() => { setFormError(null); setForm({ id: r.id, branch_id: String(r.branch_id ?? ''), valid_from: r.valid_from, valid_to: r.valid_to ?? '', material_overhead_pct: String(r.material_overhead_pct), labour_overhead_pct: String(r.labour_overhead_pct), notes: r.notes ?? '' }) }}>Edit</button>}</td>
+              <td style={{ ...tdStyle, whiteSpace: 'nowrap' }}>
+                {can('accounts', 'overhead', 'edit') && <button style={linkBtnStyle} onClick={() => { setFormError(null); setForm({ id: r.id, branch_id: String(r.branch_id ?? ''), valid_from: r.valid_from, valid_to: r.valid_to ?? '', material_overhead_pct: String(r.material_overhead_pct), labour_overhead_pct: String(r.labour_overhead_pct), notes: r.notes ?? '' }) }}>Edit</button>}
+                {can('accounts', 'overhead', 'delete') && <button style={{ ...dangerLinkStyle, marginLeft: 10 }} onClick={() => setSheetToDelete(r)}>Delete</button>}
+              </td>
             </tr>
           ))}
         </tbody>
@@ -838,6 +842,9 @@ function OverheadTab() {
           </SheetSection>
         </>}
       </Modal>
+      <ConfirmDialog open={!!sheetToDelete} danger title="Delete costing-sheet row?"
+        message={`The ${sheetToDelete?.branch_name} row valid from ${sheetToDelete ? dmy(sheetToDelete.valid_from) : ''} (${sheetToDelete?.material_overhead_pct}% material / ${sheetToDelete?.labour_overhead_pct}% labour) will be deleted. A row an overhead run has used cannot be deleted — end it with a 'valid to' date instead.`} confirmLabel="Delete"
+        onCancel={() => setSheetToDelete(null)} onConfirm={async () => { const r = sheetToDelete; setSheetToDelete(null); if (!r) return; try { await financeCoApi.deleteSheetRow(r.id); setNotice('Costing-sheet row deleted.'); load() } catch (e) { setError(errMsg(e, 'Could not delete the costing-sheet row')) } }} />
       <ReasonSheet open={!!reverse} icon="undo" title="Reverse overhead run" message={`Takes the ${reverse?.accounting_period} overhead back off every work order. Blocked once that period is closed.`} placeholder="Reason" requireValue confirmLabel="Reverse"
         onCancel={() => setReverse(null)} onConfirm={async (reason) => { const r = reverse; setReverse(null); if (!r) return; try { await financeCoApi.reverseOverheadRun(r.id, reason); setNotice(`Overhead ${r.accounting_period} reversed.`); load() } catch (e) { setError(errMsg(e, 'Could not reverse the overhead run')) } }} />
     </div>

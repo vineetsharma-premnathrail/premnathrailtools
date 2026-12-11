@@ -191,6 +191,82 @@ def _verify(db: Session, document: UserDocument, payload: DocumentVerifyPayload,
     return _with_verifier(db, [document])[0]
 
 
+class DocumentDetailsUpdate(BaseModel):
+    """Change an employee document's details without re-uploading the file (2026-12-10)."""
+    document_type: str | None = None
+    document_name: str | None = None
+    document_number: str | None = None
+    issue_date: date | None = None
+    expiry_date: date | None = None
+    issuing_authority: str | None = None
+    confidentiality: str | None = None
+    tags: list[str] | None = None
+    remarks: str | None = None
+    previous_company: str | None = None
+    period_from: date | None = None
+    period_to: date | None = None
+
+
+# Changing one of these on a verified joining document sends it back to HR's check.
+_REVERIFY_FIELDS = ("document_type", "document_number", "issue_date", "expiry_date", "issuing_authority",
+                    "previous_company", "period_from", "period_to")
+_EDITABLE_DOC_FIELDS = tuple(DocumentDetailsUpdate.model_fields)
+
+
+def _edit_document(db: Session, user: User, document: UserDocument, payload: DocumentDetailsUpdate, owner_name: str) -> UserDocument:
+    """Apply a details edit to one employee document (HR). The file itself is changed with Replace."""
+    from app.core.audit import mask_value
+    from app.modules.hr.services.document_rules import validate_document_meta_change
+
+    data = payload.model_dump(exclude_unset=True)
+    for key in ("document_type", "document_name", "document_number", "issuing_authority", "confidentiality", "remarks", "previous_company"):
+        if key in data and isinstance(data[key], str):
+            data[key] = data[key].strip() or None
+    if "tags" in data:
+        data["tags"] = [t.strip() for t in (data["tags"] or []) if t and t.strip()] or None
+    if "document_type" in data and not data["document_type"]:
+        raise HTTPException(status_code=422, detail="Document type can't be empty. Pick a type (e.g. ID Proof, Offer Letter).")
+    if "document_name" in data and not data["document_name"]:
+        raise HTTPException(status_code=422, detail="Document name can't be empty. Enter a name so people can tell the files apart (e.g. 'PAN card').")
+    validate_document_meta_change(document, data)
+    merged = {k: data.get(k, getattr(document, k)) for k in _EDITABLE_DOC_FIELDS}
+    if merged["issue_date"] and merged["expiry_date"] and merged["expiry_date"] < merged["issue_date"]:
+        raise HTTPException(status_code=422, detail=(
+            f"Expiry date ({merged['expiry_date'].strftime('%d-%m-%Y')}) is before the issue date "
+            f"({merged['issue_date'].strftime('%d-%m-%Y')}). Check both dates."))
+    if merged["document_type"] == PREVIOUS_EMPLOYMENT_TYPE:
+        if not merged["previous_company"]:
+            raise HTTPException(status_code=422, detail="Enter the previous company's name — the employer that issued this document.")
+        if merged["period_from"] and merged["period_to"] and merged["period_to"] < merged["period_from"]:
+            raise HTTPException(status_code=422, detail="Period 'To' is before 'From'. Check both dates.")
+    else:
+        for key in ("previous_company", "period_from", "period_to"):
+            if getattr(document, key) is not None or data.get(key) is not None:
+                data[key] = None
+    old, new = {}, {}
+    for key, value in data.items():
+        if getattr(document, key) != value:
+            old[key], new[key] = getattr(document, key), value
+            setattr(document, key, value)
+    if not new:
+        return _with_verifier(db, [document])[0]
+    reverify = document.verification_status == "verified" and any(k in new for k in _REVERIFY_FIELDS)
+    if reverify:
+        document.verification_status, document.verified_by_id, document.verified_at = "pending", None, None
+    record_audit(
+        db, entity_type="user_document", entity_id=document.id, action="update", module_key="hr",
+        summary=f"Details of {document.document_type} '{document.document_name}' ({owner_name}) changed: {', '.join(new)}"
+                + (" — back to HR's check" if reverify else ""),
+        # Document numbers are PAN / Aadhaar / UAN / bank numbers: only the last 4 characters enter the audit trail.
+        old_value={k: mask_value(v) if k == "document_number" else str(v) if isinstance(v, date) else v for k, v in old.items()},
+        new_value={k: mask_value(v) if k == "document_number" else str(v) if isinstance(v, date) else v for k, v in new.items()},
+        user_id=user.id,
+    )
+    db.commit()
+    db.refresh(document)
+    return _with_verifier(db, [document])[0]
+
+
 async def _store_document(
     db: Session, user: User, file: UploadFile, *, owner_name: str, user_id: int | None, profile_id: int | None,
     folder_owner: str, document_type: str | None, document_name: str | None, document_number: str | None,
@@ -557,6 +633,111 @@ async def delete_worker(profile_id: int, db: Session = Depends(get_db), user: Us
     return {"ok": True}
 
 
+class AdminDeleteRecordIn(BaseModel):
+    reason: str
+
+
+# History that is never deleted, not even by an admin: it feeds attendance, leave and the ADP payroll
+# export, or is held by a database link that must stay (supervisor changes, profile change requests).
+def _admin_delete_hard_blockers(db: Session, profile: HrEmployeeProfile) -> list[str]:
+    from app.modules.hr.models.attendance import HrAttendance, HrAttendanceRegularization
+    from app.modules.hr.models.leave import HrLeaveRequest
+    from app.modules.hr.models.org_structure import HrReportingChange
+    from app.modules.hr.models.overtime import HrOvertime
+    from app.modules.hr.models.profile_change import HrProfileChangeRequest
+    from app.modules.hr.models.punch import HrPunch
+    from app.modules.hr.models.roster import HrShiftRoster
+
+    out: list[str] = []
+    team = db.query(HrEmployeeProfile.id).filter(HrEmployeeProfile.reporting_profile_id == profile.id,
+                                                 HrEmployeeProfile.id != profile.id).count()
+    if team:
+        out.append(f"they are the supervisor of {team} employee record{'s' if team != 1 else ''} — pick another supervisor on those records first")
+    for model, col, what in ((HrAttendance, HrAttendance.profile_id, "attendance day"), (HrPunch, HrPunch.profile_id, "punch"),
+                             (HrLeaveRequest, HrLeaveRequest.profile_id, "leave request"), (HrOvertime, HrOvertime.profile_id, "overtime entry"),
+                             (HrAttendanceRegularization, HrAttendanceRegularization.profile_id, "attendance correction"),
+                             (HrShiftRoster, HrShiftRoster.profile_id, "roster day"),
+                             (HrReportingChange, HrReportingChange.subject_profile_id, "supervisor change request"),
+                             (HrProfileChangeRequest, HrProfileChangeRequest.profile_id, "profile change request")):
+        n = db.query(model).filter(col == profile.id).count()
+        if n:
+            out.append(f"they have {n} {what}{'s' if n != 1 else ''}")
+    return out
+
+
+@router.post("/workers/{profile_id}/admin-delete")
+async def admin_delete_record(profile_id: int, payload: AdminDeleteRecordIn, db: Session = Depends(get_db),
+                              user: User = Depends(get_current_user)):
+    """Admin override (owner decision 2026-12-10): delete an HR record that a normal user can't delete because a
+    portal account is linked or it has lifecycle events. Still refused when the record has attendance, punches, leave,
+    overtime, corrections, roster days, supervisor / profile change requests or a team — those must stay for payroll
+    and audit (mark the person Exited instead). The linked portal account itself is NOT deleted; it simply has no HR
+    record afterwards. Admin only, with a written reason, audited."""
+    from app.core.admin_override import admin_override, is_admin
+    from app.modules.hr.models.lifecycle import HrLifecycleEvent
+
+    if not is_admin(user):
+        raise HTTPException(status_code=403, detail=(
+            "Only a portal admin can delete an employee record that has a portal account or lifecycle events. "
+            "Use Delete for a record added by mistake, or edit the record and set Employment status to Exited."))
+    profile = db.query(HrEmployeeProfile).filter(HrEmployeeProfile.id == profile_id).with_for_update().first()
+    if profile is None:
+        raise HTTPException(status_code=404, detail=f"Employee record #{profile_id} does not exist. It may already have been deleted — go back to the Employees list and refresh.")
+    name = profile.full_name or profile.employee_code or f"record #{profile_id}"
+    hard = _admin_delete_hard_blockers(db, profile)
+    if hard:
+        raise HTTPException(status_code=409, detail=(
+            f"'{name}' can't be deleted, not even by an admin, because {'; '.join(hard)}. That history feeds attendance, "
+            "leave and payroll and must stay. Edit the record and set Employment status to Exited instead."))
+    lifecycle = db.query(HrLifecycleEvent).filter(HrLifecycleEvent.profile_id == profile.id).count()
+    locks = []
+    if profile.user_id is not None:
+        locks.append("a portal account is linked to it")
+    if lifecycle:
+        locks.append(f"it has {lifecycle} lifecycle event{'s' if lifecycle != 1 else ''}")
+    lock = (f"'{name}' normally can't be deleted because {' and '.join(locks)}." if locks
+            else f"'{name}' has no history, so it can be deleted with the normal Delete button.")
+    reason = admin_override(
+        db, user, reason=payload.reason, lock=lock, entity_type="hr_employee_profile", entity_id=profile.id, module_key="hr",
+        action="delete", summary=f"Employee record {name} deleted" + (f" ({'; '.join(locks)})" if locks else ""),
+        old_value={"employee_code": profile.employee_code, "full_name": profile.full_name, "user_id": profile.user_id,
+                   "employment_status": profile.employment_status, "lifecycle_events": lifecycle},
+    )
+    # Files on the record alone go with it; files that also belong to the linked account stay on the account.
+    documents = db.query(UserDocument).filter(UserDocument.hr_profile_id == profile_id).all()
+    files: list[str] = []
+    kept = 0
+    for d in documents:
+        if d.user_id is not None:
+            d.hr_profile_id = None
+            kept += 1
+        else:
+            if d.sharepoint_path:
+                files.append(d.sharepoint_path)
+            db.delete(d)
+    balances = svc.delete_unused_balances(db, profile)
+    # Lifecycle events keep their history (profile link is SET NULL in the database) — say so in the audit.
+    db.query(HrLifecycleEvent).filter(HrLifecycleEvent.profile_id == profile.id).update({"profile_id": None}, synchronize_session=False)
+    record_audit(
+        db, entity_type="hr_employee_profile", entity_id=profile_id, action="delete", module_key="hr",
+        summary=f"Deleted employee record {name} (admin override: {reason})"
+                + (f"; {len(documents) - kept} document(s) removed" if len(documents) - kept else "")
+                + (f"; {kept} document(s) kept on the portal account" if kept else ""),
+        old_value={"leave_balances": balances, "documents": [d.document_name for d in documents]},
+        user_id=user.id,
+    )
+    db.flush()
+    db.delete(profile)
+    db.commit()
+    if files and settings.SHAREPOINT_SITE_ID:
+        for path in files:
+            try:
+                await delete_file_from_sharepoint(settings.SHAREPOINT_SITE_ID, path)
+            except HTTPException:
+                pass  # already gone in SharePoint
+    return {"ok": True, "documents_kept_on_account": kept}
+
+
 # =================================================================== admin: attach a portal account to an HR record
 # Owner, 2026-12-05 (reverses the 2026-12-04 "never linked" rule): only a portal
 # admin attaches a Microsoft account to an HR record, by hand. Never automatic,
@@ -753,6 +934,17 @@ async def delete_worker_document(profile_id: int, document_id: int, db: Session 
     return {"ok": True}
 
 
+@router.patch("/workers/{profile_id}/documents/{document_id}", response_model=UserDocumentResponse)
+async def update_worker_document(profile_id: int, document_id: int, payload: DocumentDetailsUpdate, db: Session = Depends(get_db),
+                                 user: User = Depends(require_hr_edit)):
+    """Change a document's details (type, name, number, dates, visibility, notes) — HR › Employees › Documents › Edit."""
+    ensure_feature_action(user, "hr", "employees", "documents", "edit")
+    profile = svc.get_worker(db, profile_id)
+    ensure_worker_in_scope(db, user, profile)
+    document = _worker_document_or_404(db, profile, document_id)
+    return _edit_document(db, user, document, payload, profile.full_name or f"record #{profile_id}")
+
+
 # =================================================================== HR: one employee
 
 @router.get("/{user_id}", response_model=HrEmployeeProfileResponse)
@@ -926,6 +1118,20 @@ async def delete_employee_document(user_id: int, document_id: int, db: Session =
     db.delete(document)
     db.commit()
     return {"ok": True}
+
+
+@router.patch("/{user_id}/documents/{document_id}", response_model=UserDocumentResponse)
+async def update_employee_document(user_id: int, document_id: int, payload: DocumentDetailsUpdate, db: Session = Depends(get_db),
+                                   user: User = Depends(require_hr_edit)):
+    """Change a document's details (type, name, number, dates, visibility, notes) — HR › Employees › Documents › Edit."""
+    ensure_feature_action(user, "hr", "employees", "documents", "edit")
+    target = _get_user_or_404(db, user_id)
+    ensure_employee_in_scope(db, user, target)
+    _ensure_not_own_record(user, target, "change document details")
+    document = db.query(UserDocument).filter(UserDocument.id == document_id, UserDocument.user_id == user_id).first()
+    if not document:
+        raise HTTPException(status_code=404, detail=f"Document #{document_id} isn't on this employee's record. It may have been deleted — refresh the Documents tab.")
+    return _edit_document(db, user, document, payload, target.name)
 
 
 # =================================================================== HR: History

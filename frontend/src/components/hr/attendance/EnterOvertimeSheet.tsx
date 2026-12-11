@@ -1,6 +1,8 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import ConfirmDialog from '@/components/erp/ConfirmDialog'
+import { useCan } from '@/lib/permissions'
 import { hrTimeApi } from '@/lib/api'
 import { HrAttendanceEmployee } from '@/types'
 import { extractErrorMessages } from '@/lib/validation'
@@ -11,6 +13,10 @@ import SearchableSelect from '@/components/erp/SearchableSelect'
 import { personLabel } from '@/components/hr/masters/masterUi'
 import { hrEntersFor } from '@/components/hr/attendance/NoLoginTag'
 import { FormSheet, SheetSection, SheetIcon, Req, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
+
+type HrOt = { id: number; request_no: string; work_date: string; claimed_minutes: number; approved_minutes: number | null; status: string; source: string; reason: string | null }
+const hm = (m: number) => `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`
+const dmyIso = (iso: string) => iso.split('-').reverse().join('-')
 
 function localIso(d = new Date()) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
@@ -61,6 +67,33 @@ export default function EnterOvertimeSheet({ employees, initial, onClose, onSave
     [employees],
   )
   const picked = employees.find((e) => String(e.profile_id) === profileId)
+
+  // Overtime HR already entered for the picked person in the picked month: HR can take it back while the
+  // month is not locked for payroll (POST /overtime/{id}/cancel; the server checks the period lock).
+  const { can } = useCan()
+  const canTakeBack = can('hr', 'attendance', 'edit')
+  const [entered, setEntered] = useState<HrOt[]>([])
+  const [takingBack, setTakingBack] = useState<HrOt | null>(null)
+  const [takeBackNote, setTakeBackNote] = useState('')
+  const loadEntered = () => {
+    if (!profileId || !workDate || !canTakeBack) { setEntered([]); return }
+    const [y, m] = workDate.split('-').map(Number)
+    hrTimeApi.listOvertime({ profile_id: Number(profileId), status: 'approved', year: y, month: m })
+      .then((rows: HrOt[]) => setEntered(rows.filter((r) => r.source === 'hr')))
+      .catch(() => setEntered([]))
+  }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(loadEntered, [profileId, workDate.slice(0, 7), canTakeBack])
+  const doTakeBack = async () => {
+    const ot = takingBack
+    setTakingBack(null)
+    if (!ot) return
+    try {
+      await hrTimeApi.cancelOvertime(ot.id)
+      setErrors([]); setTakeBackNote(`${ot.request_no} taken back — ${hm(ot.approved_minutes ?? ot.claimed_minutes)} h on ${dmyIso(ot.work_date)} no longer goes to payroll.`)
+      loadEntered()
+    } catch (err) { setTakeBackNote(''); setErrors(extractErrorMessages(err, `${ot.request_no} could not be taken back.`)) }
+  }
 
   const save = async () => {
     const problems: string[] = []
@@ -118,6 +151,23 @@ export default function EnterOvertimeSheet({ employees, initial, onClose, onSave
           <label style={{ ...sheetLabel, marginTop: 14 }}>Reason <Req /></label>
           <input data-tour="hr-enter-overtime-reason" style={sheetInput} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Dispatch loading till 8 pm" />
         </SheetSection>
+        {(entered.length > 0 || takeBackNote) && (
+          <SheetSection icon="history" title="Already entered this month">
+            {takeBackNote && <p style={{ ...sheetHint, color: '#166534' }}>{takeBackNote}</p>}
+            {entered.map((ot) => (
+              <div key={ot.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '6px 0', borderTop: '1px solid rgba(15,23,42,0.06)' }}>
+                <div style={{ flex: 1, minWidth: 0, fontSize: 13 }}>
+                  <b>{ot.request_no}</b> · {dmyIso(ot.work_date)} · {hm(ot.approved_minutes ?? ot.claimed_minutes)} h{ot.reason ? ` — ${ot.reason}` : ''}
+                </div>
+                <button type="button" style={sheetBtn('secondary', SHEET.INK, busy)} disabled={busy} onClick={() => setTakingBack(ot)}>Take back</button>
+              </div>
+            ))}
+            <p style={sheetHint}>Overtime entered by HR can be taken back while the month is not locked for payroll.</p>
+          </SheetSection>
+        )}
+        <ConfirmDialog open={!!takingBack} title={`Take back ${takingBack?.request_no ?? ''}?`}
+          message={takingBack ? `${hm(takingBack.approved_minutes ?? takingBack.claimed_minutes)} h of overtime on ${dmyIso(takingBack.work_date)} is cancelled and no longer goes to payroll.` : ''}
+          confirmLabel="Take back" onConfirm={doTakeBack} onCancel={() => setTakingBack(null)} />
       </div>
     </FormSheet>
   )

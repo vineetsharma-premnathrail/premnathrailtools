@@ -4,6 +4,7 @@
     GET  /p2p/purchase-orders/{po_id}/amendments          amendment history
     POST /p2p/purchase-orders/{po_id}/amendments          raise one (goes to approval)
     POST /p2p/purchase-orders/{po_id}/amendments/{id}/withdraw
+    PUT  /p2p/purchase-orders/{po_id}/amendments/{id}         correct a RETURNED amendment and send it again
     GET  /p2p/purchase-orders/{po_id}/versions            v0 (as released) .. vN (after each approved amendment)
     GET  /p2p/purchase-orders/amendments/{id}             one amendment (the approval link opens it)
 """
@@ -139,6 +140,29 @@ def withdraw_amendment(po_id: int, amendment_id: int, payload: POAmendmentWithdr
     db.commit()
     db.refresh(am)
     return _out(db, am, po)
+
+
+@router.put("/{po_id}/amendments/{amendment_id}", response_model=POAmendmentResponse,
+            dependencies=[Depends(require_tab_action("p2p", "purchase_orders", "edit"))])
+def resubmit_amendment(po_id: int, amendment_id: int, payload: POAmendmentCreate, db: Session = Depends(get_db),
+                       user: User = Depends(get_current_user)):
+    """An approver returned the amendment for changes (2026-12-10): correct it and send it again under the same
+    amendment number - same rules as raising one, a new approval round (earlier approvals carry over when the
+    approver returned it 'back to me only')."""
+    ensure_feature_action(user, "p2p", "purchase_orders", "amendments", "create")
+    po = _po(db, po_id, user)
+    am = db.query(P2PPOAmendment).filter(P2PPOAmendment.id == amendment_id, P2PPOAmendment.purchase_order_id == po.id).first()
+    if am is None:
+        raise HTTPException(status_code=404, detail="Amendment not found on this PO — refresh the page.")
+    if am.status != "returned":
+        raise HTTPException(status_code=409, detail=(
+            f"Amendment {am.amendment_no} is {am.status.replace('_', ' ')} — only an amendment returned for changes can be corrected "
+            "and sent again. Raise a new amendment instead."))
+    pr = db.get(P2PRequest, po.p2p_request_id) if po.p2p_request_id else None
+    am, warnings = svc.submit(db, po, pr, payload, user, existing=am)
+    db.commit()
+    db.refresh(am)
+    return _out(db, am, po, warnings)
 
 
 @router.get("/{po_id}/versions", dependencies=[Depends(require_tab_access("p2p", "purchase_orders"))])

@@ -72,17 +72,15 @@ def combine_ist(d: date, t: time | None) -> datetime | None:
 def resolve_check_times(d: date, check_in: time | None, check_out: time | None, shift: HrShift | None) -> tuple[datetime | None, datetime | None]:
     ci = combine_ist(d, check_in)
     co = combine_ist(d, check_out)
-    if ci and co and co <= ci:
-        if shift and shift.is_night:
-            co = co + timedelta(days=1)
-        else:
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    f"Check-out ({check_out.strftime('%H:%M')}) is not after check-in ({check_in.strftime('%H:%M')}). "
-                    "Fix the times — for a night shift, assign the employee a night shift in their profile."
-                ),
-            )
+    if ci and co and co == ci:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Check-out ({check_out.strftime('%H:%M')}) is the same as check-in. Fix one of the two times.",
+        )
+    if ci and co and co < ci:
+        # A check-out earlier than the check-in is the next morning, for every employee (owner, 2026-12-11):
+        # e.g. in 19:45, out 04:25 = 8 h 40 min ending the next day. The day stays the check-in day.
+        co = co + timedelta(days=1)
     return ci, co
 
 
@@ -309,3 +307,89 @@ def read_csv(content: bytes) -> tuple[list[str], list[dict[str, str]]]:
 
 
 IMPORT_TEMPLATE = "email,employee_code,date,status,check_in,check_out,remarks\nname@premnathrail.com,,2026-09-01,present,09:05,17:45,\n,EMP001,01-09-2026,absent,,,Uninformed\n"
+
+
+# Month grid import (owner, 2026-12-11): one row per employee for a whole month.
+# Row 1: employee_code, then the day number over each pair of columns; row 2: check_in / check_out
+# under every day; from row 3: the Employee ID in column A and the times. No email column.
+# A day with a time is imported as Present; a day with both cells empty is left as it is.
+def month_grid_template(year: int, month: int) -> str:
+    days = monthrange(year, month)[1]
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\n")
+    head, sub = ["employee_code"], [""]
+    for d in range(1, days + 1):
+        head += [str(d), ""]
+        sub += ["check_in", "check_out"]
+    w.writerow(head)
+    w.writerow(sub)
+    w.writerow(["EMP001", "09:05", "17:45"] + [""] * (2 * days - 2))
+    return buf.getvalue()
+
+
+def is_month_grid(content: bytes) -> bool:
+    """True when the file is the month grid (row 2 carries check_in / check_out under the days)."""
+    rows = _csv_rows(content, limit=2)
+    if len(rows) < 2 or not rows[0]:
+        return False
+    sub = {c.strip().lower() for c in rows[1][1:]}
+    return rows[0][0].strip().lower() == "employee_code" and "check_in" in sub
+
+
+def _csv_rows(content: bytes, limit: int | None = None) -> list[list[str]]:
+    try:
+        text = content.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = content.decode("latin-1")
+    out: list[list[str]] = []
+    for row in csv.reader(io.StringIO(text)):
+        out.append([(c or "").strip() for c in row])
+        if limit and len(out) >= limit:
+            break
+    return out
+
+
+def parse_month_grid(content: bytes, year: int, month: int) -> tuple[list[dict[str, str]], list[dict]]:
+    """Month grid -> the day-wise rows the importer already checks (employee_code, date, status,
+    check_in, check_out, remarks, _row = the CSV line), plus layout errors."""
+    rows = _csv_rows(content)
+    days_in_month = monthrange(year, month)[1]
+    mname = date(year, month, 1).strftime("%b %Y")
+    errors: list[dict] = []
+    head, sub = rows[0], rows[1]
+    cols: dict[int, dict[str, int]] = {}  # day -> {"check_in": col, "check_out": col}
+    day = 0
+    for c in range(1, max(len(head), len(sub))):
+        h = head[c] if c < len(head) else ""
+        if h:
+            if not h.isdigit():
+                errors.append({"row": 1, "identifier": h, "message": f"Row 1, column {c + 1}: '{h}' isn't a day number. Row 1 holds 1, 2, 3 … over each check_in / check_out pair — download the template."})
+                day = 0
+                continue
+            day = int(h)
+            if not 1 <= day <= days_in_month:
+                errors.append({"row": 1, "identifier": h, "message": f"Day {day} doesn't exist in {mname} (it has {days_in_month} days). Pick the right month, or remove that day's columns."})
+                day = 0
+                continue
+        kind = (sub[c] if c < len(sub) else "").strip().lower()
+        if day and kind in ("check_in", "check_out"):
+            cols.setdefault(day, {})[kind] = c
+    if not cols and not errors:
+        errors.append({"row": 2, "identifier": "", "message": "No check_in / check_out columns were found under the day numbers. Download the template for the month and copy the times into it."})
+    out: list[dict[str, str]] = []
+    for line, r in enumerate(rows[2:], start=3):
+        if not any(r):
+            continue
+        code = r[0] if r else ""
+        cell = lambda c: r[c] if c is not None and c < len(r) else ""  # noqa: E731
+        if not code:
+            if any(r[1:]):
+                errors.append({"row": line, "identifier": "", "message": f"Row {line} has times but no Employee ID in column A. Fill the Employee ID (e.g. PW189)."})
+            continue
+        for d in sorted(cols):
+            ci, co = cell(cols[d].get("check_in")), cell(cols[d].get("check_out"))
+            if not ci and not co:
+                continue
+            out.append({"employee_code": code, "date": f"{year:04d}-{month:02d}-{d:02d}", "status": "present",
+                        "check_in": ci, "check_out": co, "remarks": "", "_row": str(line)})
+    return out, errors

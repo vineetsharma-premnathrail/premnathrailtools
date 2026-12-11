@@ -1,6 +1,6 @@
 import json
 from datetime import datetime, timezone, date
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException
 from app.core.notify_rules import fire_rule
 from app.core.notification_events import notify_event
 from app.modules.crm.services.notify import broadcast_except
@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.core.like import word_prefix_filter
 
 from app.db.session import get_db
+from app.modules.crm.schemas.inquiry import DeleteOverride
 from app.core import visibility
 from app.core.permissions import ensure_can_delete, ensure_feature_action, require_feature_action, require_tab_access, require_tab_action
 from app.core.data_scope import apply_scope, can_change, ensure_can_change, ensure_in_scope
@@ -421,6 +422,7 @@ async def update_inquiry(
 @router.delete("/{inquiry_id}", status_code=204)
 async def delete_inquiry(
     inquiry_id: int,
+    payload: DeleteOverride | None = Body(None),
     db: Session = Depends(get_db),
     user: User = Depends(require_tab_access("crm", "inquiries_tenders")),
 ):
@@ -429,7 +431,8 @@ async def delete_inquiry(
         raise HTTPException(status_code=404, detail="Inquiry not found")
     ensure_in_scope(db, user, inquiry)
     ensure_can_delete(user, inquiry, "crm", "inquiries_tenders", what="inquiry")
-    ensure_deletable(db, inquiry_id=inquiry.id, label="inquiry")
+    ensure_deletable(db, inquiry_id=inquiry.id, label="inquiry", user=user,
+                     override_reason=payload.override_reason if payload else None, number=inquiry.universal_id)
 
     now = datetime.now(timezone.utc)
     inquiry.is_deleted = True

@@ -289,3 +289,61 @@ async def fulfill_stock_reservation(
 @router.get("/meta/statuses")
 async def list_statuses(_user: User = Depends(require_app_access("store"))):
     return {"statuses": STORE_RESERVATION_STATUSES}
+
+
+# ── Edit an active reservation (2026-12-10) ─────────────────────────────────
+
+from pydantic import BaseModel  # noqa: E402
+
+
+class StoreStockReservationUpdate(BaseModel):
+    quantity: float | None = None
+    required_date: date | None = None
+    remarks: str | None = None
+
+
+@router.patch("/{reservation_id}", response_model=StoreStockReservationResponse)
+async def update_stock_reservation(
+    reservation_id: int,
+    payload: StoreStockReservationUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_tab_action("store", "reservations", "edit")),
+):
+    """Change the quantity, required date or remarks of an active hold. The
+    reserved stock follows the new quantity (more must still be available)."""
+    from app.core.audit import record_audit
+    from app.core.data_scope import ensure_can_change
+
+    reservation = db.query(StoreStockReservation).filter(StoreStockReservation.id == reservation_id).with_for_update().first()
+    if not reservation:
+        raise HTTPException(status_code=404, detail="Stock reservation not found — it may have been removed. Reload Store › Reservations.")
+    ensure_in_scope(db, user, reservation)
+    ensure_can_change(db, user, reservation, action="edit")
+    if reservation.status != "active":
+        raise HTTPException(status_code=409, detail=f"Reservation {reservation.reservation_number} is {reservation.status} — only an active "
+                                                    "reservation can be changed.")
+    fields = payload.model_dump(exclude_unset=True)
+    before = f"qty {reservation.quantity:g}, required {reservation.required_date or '—'}"
+    if "quantity" in fields and fields["quantity"] is not None and abs(fields["quantity"] - reservation.quantity) > 1e-9:
+        qty = fields["quantity"]
+        if not qty > 0:
+            raise HTTPException(status_code=422, detail="Quantity must be greater than zero — to release the whole hold, use Cancel instead.")
+        if (reservation.source_type or "manual") != "manual":
+            raise HTTPException(status_code=409, detail=f"Reservation {reservation.reservation_number} was made by {reservation.source_type.replace('_', ' ')} "
+                                                        "and its quantity follows that document — change it there, or cancel this hold.")
+        try:
+            adjust_reserved_qty(db, item_id=reservation.item_id, location_id=reservation.location_id, delta=qty - reservation.quantity)
+        except ValueError as e:
+            db.rollback()
+            raise HTTPException(status_code=409, detail=f"Can't change the reserved quantity to {qty:g}: {e}")
+        reservation.quantity = qty
+    if "required_date" in fields:
+        reservation.required_date = fields["required_date"]
+    if "remarks" in fields:
+        reservation.remarks = (fields["remarks"] or "").strip() or None
+    record_audit(db, entity_type="store_stock_reservation", entity_id=reservation.id, action="edited", module_key="store",
+                 summary=f"{reservation.reservation_number} changed. Before: {before}; after: qty {reservation.quantity:g}, "
+                         f"required {reservation.required_date or '—'}", user_id=user.id)
+    db.commit()
+    db.refresh(reservation)
+    return _to_response(db, reservation)

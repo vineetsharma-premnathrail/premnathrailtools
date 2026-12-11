@@ -3,7 +3,7 @@ ABAON sale, full or partial) and the Income-tax Act block of assets used for
 the parallel tax depreciation area (Sec 32, Form 3CD clause 18)."""
 from __future__ import annotations
 from datetime import date
-from sqlalchemy import String, Integer, Boolean, Date, Text, ForeignKey, UniqueConstraint
+from sqlalchemy import String, Integer, Boolean, Date, Text, ForeignKey, UniqueConstraint, JSON
 from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base
 from app.db.mixins import TimestampMixin
@@ -44,8 +44,11 @@ class AssetRetirement(Base, TimestampMixin):
     ar_transaction_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("ar_transactions.id"), nullable=True)
     journal_entry_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("journal_entries.id"), nullable=True)
     reason: Mapped[str | None] = mapped_column(Text, nullable=True)
-    status: Mapped[str] = mapped_column(String(20), nullable=False, default="posted")
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="posted")  # posted | reversed (undone)
     created_by_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("users.id"), nullable=True)
+    # The asset as it was just before this retirement (cost, accumulated depreciation, residual value, quantity,
+    # depreciated-up-to, status) — what an undo puts back. None on rows recorded before 2026-12-10 (migration c4f1a7d9e2b6).
+    undo_snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
 class ITAssetBlock(Base, TimestampMixin):

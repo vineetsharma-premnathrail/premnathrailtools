@@ -1,5 +1,6 @@
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.permissions import require_tab_access, require_tab_action, ensure_can_delete, require_feature_action
@@ -15,6 +16,11 @@ from app.modules.accounts.routes._common import write_audit, who, service_errors
 from app.modules.accounts import access
 
 router = APIRouter(prefix="/accounts/fixed-assets", tags=["Accounts"])
+
+
+class FixedAssetUndoPayload(BaseModel):
+    reason: str
+    override_reason: str | None = None
 
 
 def _to_response(a: FixedAsset, db: Session) -> FixedAssetResponse:
@@ -73,6 +79,9 @@ async def delete_asset_route(asset_id: int, db: Session = Depends(get_db), user:
     ensure_can_delete(user, a, "accounts", "fixed_assets", what="fixed asset")
     if a.depreciated_up_to or a.status != "active":
         raise HTTPException(status_code=409, detail=f"Asset '{a.asset_code}' has depreciation or a disposal posted — it stays in the register. Dispose of it instead.")
+    if a.capitalisation_journal_entry_id:
+        raise HTTPException(status_code=409, detail=f"Asset '{a.asset_code}' was capitalised with a journal — use Undo capitalisation "
+                                                    f"(Assets › Capitalisation) so that journal is reversed too.")
     db.delete(a)
     write_audit(db, "fixed_asset", asset_id, "deleted", user, f"{who(user)} deleted asset '{a.asset_code}' (no postings).")
     db.commit()
@@ -86,6 +95,22 @@ async def dispose_asset_route(asset_id: int, payload: FixedAssetDisposePayload, 
         a = assets.dispose_asset(db, asset_id=asset_id, disposal_date=payload.disposal_date, proceeds=payload.proceeds,
                                  proceeds_gl_account_id=payload.proceeds_gl_account_id, user_id=user.id)
     write_audit(db, "fixed_asset", a.id, "disposed", user, f"{who(user)} disposed of asset '{a.asset_code}' for {payload.proceeds:,.2f}.")
+    db.commit()
+    db.refresh(a)
+    return _to_response(a, db)
+
+
+@router.post("/{asset_id}/undo-disposal", response_model=FixedAssetResponse)
+async def undo_disposal_route(asset_id: int, payload: FixedAssetUndoPayload, db: Session = Depends(get_db),
+                              user: User = Depends(require_tab_action("accounts", "fixed_assets", "edit"))):
+    """Reverse a disposal: its journal is reversed and the asset is active again with its values from just before."""
+    from app.modules.accounts.services import record_actions
+    try:
+        a = record_actions.undo_disposal(db, asset_id=asset_id, user=user, reason=payload.reason, override_reason=payload.override_reason)
+    except (ValueError, LookupError) as e:
+        db.rollback()
+        raise HTTPException(status_code=404 if isinstance(e, LookupError) else 409, detail=str(e))
+    write_audit(db, "fixed_asset", a.id, "disposal_undone", user, f"{who(user)} undid the disposal of '{a.asset_code}': {payload.reason.strip()}")
     db.commit()
     db.refresh(a)
     return _to_response(a, db)

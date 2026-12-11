@@ -10,7 +10,6 @@ import GeoPunchApprovals from '@/components/hr/approvals/GeoPunchApprovals'
 import TravelApprovals from '@/components/hr/approvals/TravelApprovals'
 import OvertimeApprovals from '@/components/hr/approvals/OvertimeApprovals'
 import ProfileChangeApprovals from '@/components/hr/approvals/ProfileChangeApprovals'
-import MyChecklistTasks from '@/components/hr/lifecycle/MyChecklistTasks'
 
 // Everything waiting for the signed-in user's decision. Requests submitted
 // since the central approval engine read its inbox (approver, delegate,
@@ -47,8 +46,6 @@ export default function HrApprovalsPage() {
       <TravelApprovals />
       <OvertimeApprovals />
       <ProfileChangeApprovals />
-      {/* Joining / exit / transfer checklist tasks assigned to me (IT, store, new manager…). */}
-      <MyChecklistTasks />
     </div>
   )
 }

@@ -3,6 +3,7 @@ orders (ABZON / AIBU), register-to-ledger reconciliation, retirement
 (ABAVN / ABAON), and the parallel Income-tax depreciation + deferred tax."""
 from datetime import date
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -18,7 +19,7 @@ from app.modules.accounts.schemas.asset_accounting import (
     ITAssetBlockCreate, ITAssetBlockUpdate, ITBlockOpeningPayload, AssetRetirementResponse, ITAssetBlockResponse,
 )
 from app.modules.accounts.schemas.fixed_asset import FixedAssetResponse
-from app.modules.accounts.services import asset_accounting, tax_depreciation
+from app.modules.accounts.services import asset_accounting, record_actions, tax_depreciation
 from app.modules.accounts.routes._common import write_audit, who, service_errors
 from app.modules.accounts.routes.fixed_assets import _to_response as _asset_response
 
@@ -102,6 +103,47 @@ async def retire_route(asset_id: int, payload: AssetRetirementCreate, db: Sessio
     write_audit(db, "fixed_asset", asset_id, "retired", user,
                 f"{who(user)} {'sold' if r.retirement_type == 'sale' else 'scrapped'} {float(r.retire_percent):g}% of the asset "
                 f"(cost {r.retired_cost:,.2f}, {'gain' if r.gain_loss >= 0 else 'loss'} {abs(r.gain_loss):,.2f}).")
+    db.commit()
+    db.refresh(r)
+    return _retirement_response(r, db)
+
+
+class UndoPayload(BaseModel):
+    reason: str
+    override_reason: str | None = None  # admin only: the original date's period is closed -> reversal dated today
+
+
+def _undo_errors(e: Exception) -> HTTPException:
+    return HTTPException(status_code=404 if isinstance(e, LookupError) else 409, detail=str(e))
+
+
+@router.post("/assets/{asset_id}/undo-capitalisation")
+async def undo_capitalisation_route(asset_id: int, payload: UndoPayload, db: Session = Depends(get_db),
+                                    user: User = Depends(require_feature_action("accounts", "fixed_assets", "capitalisation", "cancel"))):
+    """Take a capitalised asset back out of the register (its line / order returns to the queue; any capitalisation
+    journal is reversed). Refused once depreciation or a retirement is posted on the asset."""
+    try:
+        code = record_actions.undo_capitalisation(db, asset_id=asset_id, user=user, reason=payload.reason,
+                                                  override_reason=payload.override_reason)
+    except (ValueError, LookupError) as e:
+        db.rollback()
+        raise _undo_errors(e)
+    write_audit(db, "fixed_asset", asset_id, "capitalisation_undone", user, f"{who(user)} undid the capitalisation of {code}: {payload.reason.strip()}")
+    db.commit()
+    return {"ok": True, "asset_code": code}
+
+
+@router.post("/retirements/{retirement_id}/undo", response_model=AssetRetirementResponse)
+async def undo_retirement_route(retirement_id: int, payload: UndoPayload, db: Session = Depends(get_db),
+                                user: User = Depends(require_feature_action("accounts", "fixed_assets", "retirements", "cancel"))):
+    try:
+        r = record_actions.undo_retirement(db, retirement_id=retirement_id, user=user, reason=payload.reason,
+                                           override_reason=payload.override_reason)
+    except (ValueError, LookupError) as e:
+        db.rollback()
+        raise _undo_errors(e)
+    write_audit(db, "fixed_asset", r.fixed_asset_id, "retirement_undone", user,
+                f"{who(user)} undid the retirement of {r.retired_cost:,.2f} dated {r.retirement_date:%d-%b-%Y}: {payload.reason.strip()}")
     db.commit()
     db.refresh(r)
     return _retirement_response(r, db)

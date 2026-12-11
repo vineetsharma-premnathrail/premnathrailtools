@@ -44,6 +44,9 @@ from app.modules.hr.services.access import (
 from app.modules.hr.services.access import require_hr as require_hr_app
 from app.modules.hr.services.attendance import (
     IMPORT_TEMPLATE,
+    is_month_grid,
+    month_grid_template,
+    parse_month_grid,
     STATUS_ALIASES,
     STATUS_LABELS,
     SUMMARY_KEYS,
@@ -564,18 +567,35 @@ async def bulk_mark(payload: HrAttendanceBulkPayload, db: Session = Depends(get_
 
 
 # ─────────────────────────────── Import ───────────────────────────────
+def _import_month(month: str | None) -> tuple[int, int] | None:
+    """'YYYY-MM' -> (year, month); None when not given; 400 when malformed."""
+    if not month:
+        return None
+    try:
+        y, m = (int(x) for x in month.split("-", 1))
+        date(y, m, 1)
+        return y, m
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=400, detail=f"Month '{month}' isn't valid. Pick the month above the file (it is sent as YYYY-MM).")
+
+
 @router.get("/import/template")
-async def import_template(_user: User = Depends(require_hr_import)):
-    return Response(
-        content=IMPORT_TEMPLATE, media_type="text/csv",
-        headers={"Content-Disposition": 'attachment; filename="attendance_import_template.csv"'},
-    )
+async def import_template(month: str | None = Query(None, description="YYYY-MM: month grid for this month (default: this month)"),
+                          layout: str = Query("month", description="month = one row per employee for the month; day = one row per employee per day"),
+                          _user: User = Depends(require_hr_import)):
+    if layout == "day":
+        content, fname = IMPORT_TEMPLATE, "attendance_import_template.csv"
+    else:
+        ym = _import_month(month) or (today_ist().year, today_ist().month)
+        content, fname = month_grid_template(*ym), f"attendance_{ym[0]:04d}-{ym[1]:02d}.csv"
+    return Response(content=content, media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
 
 
 @router.post("/import")
 async def import_attendance(
     file: UploadFile = File(...),
     dry_run: bool = Query(False),
+    month: str | None = Query(None, description="YYYY-MM: the month of a month-grid file"),
     db: Session = Depends(get_db),
     user: User = Depends(require_hr_import),
 ):
@@ -583,7 +603,16 @@ async def import_attendance(
     if not name.endswith(".csv"):
         raise HTTPException(status_code=400, detail=f"'{file.filename}' isn't a CSV file. Save the sheet as CSV (Comma delimited) and upload that — download the template to see the columns.")
     content = await read_import_upload(file, limit=5 * 1024 * 1024)  # refused while reading; split by month if it trips
-    headers, rows = read_csv(content)
+    errors: list[dict] = []
+    if is_month_grid(content):
+        # Month grid (owner, 2026-12-11): one row per employee, check_in / check_out under each day.
+        ym = _import_month(month)
+        if ym is None:
+            raise HTTPException(status_code=400, detail="This is a month sheet (days 1, 2, 3 … across). Pick its month above the file, then check it again.")
+        rows, errors = parse_month_grid(content, *ym)
+        headers = ["employee_code", "date", "status", "check_in", "check_out"]
+    else:
+        headers, rows = read_csv(content)
     missing = [h for h in ("date", "status") if h not in headers]
     if missing or not ({"email", "employee_code"} & set(headers)):
         raise HTTPException(
@@ -609,7 +638,6 @@ async def import_attendance(
     cache = CalendarCache(db)
     ctx_cache: dict[int, EmployeeContext] = {}
     today = today_ist()
-    errors: list[dict] = []
     created = updated = 0
     seen: set[tuple[int, date]] = set()
     # HR data access (Organization › Role & Permissions): an import may only
@@ -617,8 +645,11 @@ async def import_attendance(
     scope = hr_approvals.record_scope_filter(db, user)
     in_scope = None if scope is None else {r[0] for r in db.query(HrEmployeeProfile.id).filter(scope).all()}
 
-    for idx, r in enumerate(rows, start=2):  # row 1 is the header
+    for n, r in enumerate(rows, start=2):  # row 1 is the header
+        idx = int(r.get("_row") or n)  # month grid: the sheet line the day came from
         ident = r.get("email") or r.get("employee_code") or ""
+        if r.get("_row"):
+            ident = f"{ident} · day {int(r['date'][-2:])}"
         def err(msg: str):
             errors.append({"row": idx, "identifier": ident, "message": msg})
         target: HrEmployeeProfile | None = None

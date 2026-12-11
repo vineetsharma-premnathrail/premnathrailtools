@@ -186,3 +186,9 @@ class InquiryResponse(BaseModel):
 class StageLogEntry(BaseModel):
     stage: str
     notes: str | None = None
+
+
+class DeleteOverride(BaseModel):
+    """Optional body of a CRM delete: an ADMIN's written reason to delete a record a normal user may
+    not (core/admin_override.py). Sent only by the "Delete (admin)" button."""
+    override_reason: str | None = None

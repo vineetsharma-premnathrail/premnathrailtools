@@ -17,5 +17,6 @@ class CrmDocumentCategoryResponse(BaseModel):
     label: str
     created_by_id: int | None = None
     created_at: datetime | None = None
+    is_default: bool = False
     # Number of inquiry/tender documents currently filed under this label.
     document_count: int = 0

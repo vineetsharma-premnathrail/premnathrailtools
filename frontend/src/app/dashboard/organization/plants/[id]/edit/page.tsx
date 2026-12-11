@@ -21,6 +21,8 @@ import { useCan } from '@/lib/permissions'
 import { extractErrorMessages } from '@/lib/validation'
 import { formatDate } from '@/lib/format'
 import { TIME_ZONES, isKnownTimeZone } from '@/lib/timezones'
+import DocumentMetaSheet from '@/components/organization/DocumentMetaSheet'
+import { orgRecordActionsApi } from '@/lib/orgRecordActionsApi'
 
 const { INK, BODY, MUTED, LINE, SOFT, BLUE } = SHEET
 
@@ -756,7 +758,9 @@ function DocumentsEditor({ branchId, documents, onRefresh }: { branchId: number;
   const { canFeature } = useCan()
   const mayUpload = canFeature('organization', 'branches', 'documents', 'create')
   const mayDelete = canFeature('organization', 'branches', 'documents', 'delete')
+  const mayEditMeta = canFeature('organization', 'branches', 'documents', 'edit')
   const mayOpen = canFeature('organization', 'branches', 'documents', 'export')
+  const [editTarget, setEditTarget] = useState<BranchDocument | null>(null)
   const [file, setFile] = useState<File | null>(null)
   const [meta, setMeta] = useState(emptyDocumentMeta())
   const [saving, setSaving] = useState(false)
@@ -797,6 +801,11 @@ function DocumentsEditor({ branchId, documents, onRefresh }: { branchId: number;
   return (
     <SheetSection icon="clip" title="Branch Documents">
       <ConfirmDialog open={!!deleteTarget} title="Delete this document?" message={`Delete "${deleteTarget?.document_name}"? This cannot be undone.`} onConfirm={doDelete} onCancel={() => setDeleteTarget(null)} />
+      {editTarget && (
+        <DocumentMetaSheet doc={editTarget} types={DOCUMENT_TYPES} confidentialityLevels={CONFIDENTIALITY_LEVELS} extras={['version', 'status']}
+          onSave={async (patch) => { await orgRecordActionsApi.updateBranchDocument(branchId, editTarget.id, patch); onRefresh() }}
+          onClose={() => setEditTarget(null)} />
+      )}
 
       {mayUpload && <form onSubmit={submit} style={subFormStyle}>
         <SubFormHead title="Add Branch Document" editing={false} onCancel={() => undefined} />
@@ -849,6 +858,7 @@ function DocumentsEditor({ branchId, documents, onRefresh }: { branchId: number;
                 </div>
                 <div style={{ display: 'flex', gap: 10, flexShrink: 0 }}>
                   {d.sharepoint_url && mayOpen && <a href={d.sharepoint_url} target="_blank" rel="noreferrer" style={linkBtnStyle}>Open</a>}
+                  {mayEditMeta && <button type="button" style={linkBtnStyle} onClick={() => setEditTarget(d)}>Edit details</button>}
                   {mayDelete && <button type="button" style={dangerLinkStyle} onClick={() => setDeleteTarget(d)}>Delete</button>}
                 </div>
               </div>

@@ -207,6 +207,8 @@ def dispose_asset(db: Session, *, asset_id: int, disposal_date: date, proceeds: 
     entry = post_journal_entry(db, posting_date=disposal_date, lines=lines, posting_type="asset_disposal",
                                description=f"{ref} — proceeds {proceeds:,.2f}, book value {book_value:,.2f}",
                                reference_document_type="fixed_asset", reference_document_id=a.id, created_by_id=user_id)
+    from app.modules.accounts.services.asset_accounting import asset_snapshot
+    a.disposal_snapshot = asset_snapshot(a)
     a.accumulated_depreciation = accumulated
     a.depreciated_up_to = disposal_date
     a.status = "disposed"

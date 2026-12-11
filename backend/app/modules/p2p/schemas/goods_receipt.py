@@ -101,6 +101,9 @@ class P2PGoodsReceiptItemResponse(BaseModel):
     order_project_element_no: str | None = None
     order_project_element_label: str | None = None
     order_project_display: str | None = None
+    # Edit GRN: why this line's quantity / bin can't be changed by an edit (Quality lot, heats, serials, Before-PO receipt,
+    # older Quality-stock path); None = they can. Invoice quantity and remarks stay editable.
+    qty_locked_reason: str | None = None
 
 
 class P2PGoodsReceiptCreate(BaseModel):
@@ -185,7 +188,43 @@ class P2PGoodsReceiptResponse(BaseModel):
     # Item Master entry by name, or no store_location_id on this GRN), so the
     # Store team knows exactly what to add before stock reflects the receipt.
     stock_sync_notes: list[str] = Field(default_factory=list)
+    # Edit GRN (2026-12-10): why the whole GRN can't be edited (reversed), and why its store can't change (a line whose stock
+    # can't be moved by an edit). Per line: P2PGoodsReceiptItemResponse.qty_locked_reason.
+    edit_blocked_reason: str | None = None
+    store_locked_reason: str | None = None
 
 
 class P2PGoodsReceiptReversePayload(BaseModel):
     reason: str
+
+
+class P2PGoodsReceiptEditLine(BaseModel):
+    """One line of Edit GRN (owner, 2026-12-10). Quantities are what the line should say now."""
+    item_id: int
+    received_quantity: float = Field(allow_inf_nan=False)
+    # Asset lines only (accepted / rejected on the GRN itself, no stock): accepted + rejected = received.
+    accepted_quantity: float | None = Field(default=None, allow_inf_nan=False)
+    rejected_quantity: float | None = Field(default=None, allow_inf_nan=False)
+    invoice_quantity: float | None = Field(default=None, allow_inf_nan=False)
+    bin_id: int | None = None
+    remarks: str | None = Field(default=None, max_length=2000)
+    over_receipt_reason: str | None = Field(default=None, max_length=500)
+
+
+class P2PGoodsReceiptEditPayload(BaseModel):
+    """Edit GRN (owner, 2026-12-10): every header field and every line, with the reason for the change."""
+    reason: str = Field(max_length=1000)
+    store_location_id: int
+    received_date: date
+    remarks: str | None = None
+    gate_entry_number: str | None = None
+    gate_entry_at: datetime | None = None
+    vendor_invoice_number: str | None = None
+    vendor_invoice_date: date | None = None
+    delivery_challan_number: str | None = None
+    delivery_challan_date: date | None = None
+    eway_bill_number: str | None = None
+    vehicle_number: str | None = None
+    transporter_name: str | None = None
+    lr_number: str | None = None
+    items: list[P2PGoodsReceiptEditLine] = Field(default_factory=list)

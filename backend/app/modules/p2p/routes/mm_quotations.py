@@ -4,6 +4,7 @@ of one approved requisition into several POs by vendor.
     GET  /p2p/rfqs/{id}/line-quotations            quotes with their lines
     POST /p2p/rfqs/{id}/line-quotations            record a vendor's quote (per-line prices)
     PUT  /p2p/rfqs/{id}/line-quotations/{vq_id}    replace it (until a PO uses it)
+    DELETE /p2p/rfqs/{id}/line-quotations/{vq_id}  remove it (before it is awarded / sent to Accounts)
     GET  /p2p/rfqs/{id}/comparison                 lines x vendors, landed cost, L1 per line + overall
     GET  /p2p/rfqs/{id}/comparison/export          the same as Excel
     POST /p2p/rfqs/{id}/awards                     line-level vendor choice by quantity (split across vendors; reason when not L1)
@@ -16,7 +17,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy.orm import Session, selectinload
 
 from app.modules.p2p.po_ref import label_from, po_phrase, tally_no
-from app.core.permissions import GRANT_HINT, ensure_feature_action
+from app.core.permissions import GRANT_HINT, ensure_feature_action, require_tab_action
 from app.modules.p2p.pricing import mask_for, sees_prices
 from app.db.session import get_db
 from app.modules.accounts.models.vendor import Vendor
@@ -30,7 +31,7 @@ from app.modules.p2p import po_split, quotation_compare, rfq_handoff
 from app.modules.p2p.line_progress import line_progress
 from app.modules.p2p.routes.p2p_requests import _write_audit as _write_pr_audit
 from app.modules.p2p.routes.rfq import (
-    _get_pr_for_rfq, _get_rfq_or_404, _live_po_qty_by_quote_line, _p2p_tab, _po_of_rfq, _reload_rfq, active_items,
+    _get_pr_for_rfq, _get_rfq_or_404, cancelled_error, _live_po_qty_by_quote_line, _p2p_tab, _po_of_rfq, _reload_rfq, active_items,
     ensure_po_worker, ensure_rfq_owner, ensure_rfq_readable,
 )
 from app.modules.p2p.schemas.mm_purchasing import (
@@ -59,6 +60,8 @@ def _quote_gate(db: Session, rfq: RFQ, pr: P2PRequest, user: User, what: str) ->
     """Who may quote and when: the RFQ's own buyer (or the Purchase head), on a submitted RFQ of a
     requisition that is still being bought. The requisition's header status is not a gate."""
     ensure_rfq_owner(db, rfq, user, what)
+    if rfq.status == "cancelled":
+        raise cancelled_error(db, rfq, "no quotes can be recorded on it")
     if rfq.status != "locked":
         raise HTTPException(status_code=409, detail=(
             f"RFQ {rfq.rfq_number} is still a draft. Quotes are recorded after the RFQ is submitted - submit it first."))
@@ -214,6 +217,48 @@ def replace_line_quotation(rfq_id: int, vq_id: int, payload: LineQuotationCreate
     db.commit()
     db.refresh(vq)
     return _quote_out(vq)
+
+
+@router.delete("/{rfq_id}/line-quotations/{vq_id}", dependencies=[Depends(require_tab_action("p2p", "rfq", "view"))])
+def delete_line_quotation(rfq_id: int, vq_id: int, db: Session = Depends(get_db), user: User = Depends(_p2p_tab("rfq", "view"))):
+    """Remove a vendor's recorded quote (2026-12-10) - e.g. recorded against the wrong vendor. Allowed to the RFQ's
+    purchaser (or the Purchase head) while the quotes are open: none of its lines awarded, the vendor never sent to
+    Accounts and no PO made from it. Its quotation files go with it."""
+    from app.modules.p2p.models.rfq_attachment import RFQAttachment
+    from app.modules.p2p.models.rfq_handoff import RFQVendorHandoff
+
+    ensure_feature_action(user, "p2p", "rfq", "vendor_quotes", "delete")
+    rfq, pr = _rfq_pr(db, rfq_id, user)
+    ensure_rfq_owner(db, rfq, user, "remove quotes from")
+    pr = po_split.lock_pr(db, pr.id)
+    rfq = _reload_rfq(db, rfq.id)
+    vq = next((q for q in rfq.vendor_quotations if q.id == vq_id), None)
+    if vq is None:
+        raise HTTPException(status_code=404, detail="Quotation not found on this RFQ — refresh the page.")
+    _quote_gate(db, rfq, pr, user, "remove quotes from")
+    if any((qi.awarded_qty or 0) > _EPS or qi.is_awarded for qi in vq.items):
+        raise HTTPException(status_code=409, detail=(
+            f"{vq.vendor_name}'s quote has awarded lines on {rfq.rfq_number}. Take the award back first (set its quantity to 0 "
+            "on the comparison and save, or use 'Back to quotes'), then remove the quote."))
+    if db.query(RFQVendorHandoff.id).filter(RFQVendorHandoff.vendor_quotation_id == vq.id).first() is not None:
+        raise HTTPException(status_code=409, detail=(
+            f"{vq.vendor_name}'s quote was sent to Accounts once, so it stays on the RFQ's record. Change it with 'Edit quote' instead."))
+    _release_quote_lines(db, vq, list(vq.items))   # 409 when a live PO uses it; dead PO lines let go
+    for po in db.query(P2PPurchaseOrder).filter(P2PPurchaseOrder.vendor_quotation_id == vq.id).all():
+        if po.status != "cancelled":
+            raise HTTPException(status_code=409, detail=(
+                f"{vq.vendor_name}'s quote is on {po_phrase(po)} - cancel or discard that PO before removing the quote."))
+        po.vendor_quotation_id = None
+    files = db.query(RFQAttachment).filter(RFQAttachment.vendor_quotation_id == vq.id).all()
+    for f in files:
+        db.delete(f)
+    name, total = vq.vendor_name, vq.quoted_price
+    rfq.vendor_quotations.remove(vq)   # delete-orphan: the quote and its lines go
+    _write_pr_audit(db, pr.id, "line_quotation_deleted", user,
+              summary=f"{user.name or user.email} removed {name}'s quote on {rfq.rfq_number}"
+                      + (f" ({total:,.2f})" if total is not None else "") + (f" and its {len(files)} file(s)" if files else "") + ".")
+    db.commit()
+    return {"ok": True, "vendor_name": name}
 
 
 @router.get("/{rfq_id}/comparison")

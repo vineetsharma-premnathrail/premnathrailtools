@@ -8,9 +8,11 @@ import { approvalsApi, usersApi } from '@/lib/api'
 import { ApprovalDelegationInfo, ApprovalTransactionType, DirectoryUser } from '@/types'
 import { BORDER, GLASS, SHADOWS, TEXT } from '@/lib/theme'
 import OrganizationNav from '@/components/organization/OrganizationNav'
-import { primaryBtnStyle, RowCount } from '@/components/shared/ui'
+import { primaryBtnStyle, smallSecondaryBtnStyle, RowCount } from '@/components/shared/ui'
 import DelegationForm from '@/components/organization/DelegationForm'
 import { extractErrorMessages } from '@/lib/validation'
+import ConfirmDialog from '@/components/erp/ConfirmDialog'
+import { orgRecordActionsApi } from '@/lib/orgRecordActionsApi'
 
 // Organization › Delegations — everyone's approval hand-overs. Users manage
 // their own under My Approvals; this tab lets an admin set one up for someone
@@ -34,6 +36,8 @@ export default function DelegationsPage() {
   const [showEnded, setShowEnded] = useState(false)
   const [showNew, setShowNew] = useState(false)
   const [error, setError] = useState('')
+  const [editing, setEditing] = useState<ApprovalDelegationInfo | null>(null)
+  const [ending, setEnding] = useState<ApprovalDelegationInfo | null>(null)
 
   const load = useCallback(() => {
     approvalsApi.listDelegations().then((r) => { setRows(r); setError('') }).catch((e) => setError(extractErrorMessages(e, 'Could not load delegations.').join(' ')))
@@ -53,8 +57,14 @@ export default function DelegationsPage() {
     if (!payload.delegate_id) return 'Pick the delegate.'
     try { await approvalsApi.createDelegation(payload); load(); return true } catch (e) { return extractErrorMessages(e, 'Could not add the delegation.').join(' ') }
   }
-  const end = async (id: number) => {
-    try { await approvalsApi.endDelegation(id); load() } catch (e) { setError(extractErrorMessages(e, 'Could not end the delegation.').join(' ')) }
+  const end = async () => {
+    const d = ending; setEnding(null)
+    if (!d) return
+    try { await approvalsApi.endDelegation(d.id); load() } catch (e) { setError(extractErrorMessages(e, 'Could not end the delegation.').join(' ')) }
+  }
+  const saveEdit = async (payload: Record<string, unknown>): Promise<true | string> => {
+    if (!editing) return true
+    try { await orgRecordActionsApi.updateDelegation(editing.id, payload); load(); return true } catch (e) { return extractErrorMessages(e, 'Could not save the delegation.').join(' ') }
   }
   const visible = rows.filter((r) => showEnded || r.state !== 'ended')
 
@@ -75,6 +85,12 @@ export default function DelegationsPage() {
       </div>
       {error && <div style={{ padding: '10px 14px', marginBottom: 16, borderRadius: 10, background: 'rgba(220,38,38,0.08)', border: '1px solid rgba(220,38,38,0.2)', color: '#b91c1c', fontSize: 13 }}>{error}</div>}
 
+      <ConfirmDialog open={!!ending} title="End this delegation now?" confirmLabel="End now"
+        message={ending ? `${ending.delegate_name} stops deciding ${ending.delegator_name}'s approvals at once. Decisions already taken stay as they are. This cannot be undone — add a new delegation if needed.` : ''}
+        onConfirm={end} onCancel={() => setEnding(null)} />
+      {editing && (
+        <DelegationForm users={users} types={types} forOthers initial={editing} onSubmit={saveEdit} onClose={() => setEditing(null)} />
+      )}
       {showNew && can('organization', 'delegations', 'create') && (
         <DelegationForm users={users} types={types} forOthers onSubmit={add} onClose={() => setShowNew(false)} />
       )}
@@ -98,7 +114,10 @@ export default function DelegationsPage() {
                 <td style={{ ...td, color: STATE_HEX[d.state], fontWeight: 600 }}>{d.state}</td>
                 <td style={td}>
                   {d.state !== 'ended' && can('organization', 'delegations', 'edit') && (
-                    <span style={{ color: '#DC2626', fontWeight: 600, fontSize: 12.5, cursor: 'pointer' }} onClick={() => end(d.id)}>End now</span>
+                    <span style={{ display: 'inline-flex', gap: 12, whiteSpace: 'nowrap' }}>
+                      <button type="button" style={smallSecondaryBtnStyle} onClick={() => setEditing(d)}>Edit</button>
+                      <button type="button" style={{ ...smallSecondaryBtnStyle, color: '#DC2626' }} onClick={() => setEnding(d)}>End now</button>
+                    </span>
                   )}
                 </td>
               </tr>

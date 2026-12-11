@@ -19,6 +19,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPExcepti
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.core.admin_override import admin_override, is_admin
 from app.core.permissions import ensure_feature_action
 from app.db.session import get_db
 from app.modules.crm.models.document import CrmDocument
@@ -52,6 +53,10 @@ class TechnicalOfferUpdate(BaseModel):
 
 class TechnicalOfferReturn(BaseModel):
     reason: str = Field(min_length=1)
+
+
+class AdminOverridePayload(BaseModel):
+    reason: str | None = Field(default=None, max_length=2000)
 
 
 def _used_by(db: Session, offer_ids: list[int]) -> dict[int, list[str]]:
@@ -97,6 +102,9 @@ def serialize(db: Session, offers: list[RndTechnicalOffer], user: User | None = 
             "file_name": doc.file_name if doc else (f"{o.offer_number}.docx" if to.has_file(db, o) else None),
             # R&D can delete its own upload until it is released (the uploader or the head); BD deletes its own on the inquiry / tender.
             "can_delete": bool(user and o.origin == "rnd" and o.status in ("draft", "submitted") and (head or o.created_by_id == user.id)),
+            # Admin override (2026-12-10): a released / superseded R&D offer no quotation cites.
+            "can_admin_delete": bool(user and is_admin(user) and o.origin == "rnd" and o.status in ("released", "superseded")
+                                     and not quoted.get(o.id)),
         })
     return out
 
@@ -245,6 +253,53 @@ async def delete_technical_offer(offer_id: int, db: Session = Depends(get_db), u
     db.delete(offer)
     db.commit()
     return {"ok": True}
+
+
+@router.post("/technical-offers/{offer_id}/admin-delete")
+async def admin_delete_technical_offer(offer_id: int, payload: AdminOverridePayload, db: Session = Depends(get_db),
+                                       user: User = Depends(get_current_user)):
+    """Admin override (owner 2026-12-10): delete a RELEASED or superseded R&D offer that no quotation
+    cites, with a written reason (audited). Deleting the released offer puts the R&D revision released
+    before it (now superseded) back to released, so BD keeps the last offer the head signed off.
+    A quotation that cites the offer blocks it for everyone — remove it from the quotation first."""
+    offer = _offer(db, offer_id)
+    _ensure_rnd_offer(offer, "delete")
+    if offer.status not in ("released", "superseded"):
+        raise HTTPException(status_code=409, detail=f"Technical Offer {offer.offer_number} is {STATUS_TEXT.get(offer.status, offer.status)} — "
+                                                    "it is not locked, so use the normal Delete.")
+    lock = f"Technical Offer {offer.offer_number} is {STATUS_TEXT[offer.status]}, so it can't be deleted — upload a new revision instead."
+    if not is_admin(user):  # 403 naming the lock; nothing is written
+        admin_override(db, user, reason=payload.reason, lock=lock, entity_type=f"rnd_req_{offer.source}", entity_id=offer.record_id,
+                       module_key="rnd", action="delete", summary="")
+    cited = _used_by(db, [offer.id]).get(offer.id, [])
+    cited += [q for (q,) in db.query(Quotation.quot_number).filter(
+        Quotation.technical_offer_number == offer.offer_number, Quotation.technical_offer_id.is_(None)).all()]
+    if cited:
+        raise HTTPException(status_code=409, detail=(
+            f"Technical Offer {offer.offer_number} is quoted in {', '.join(q or 'a quotation' for q in cited)}, so it can't be deleted even by an admin — "
+            "the quotation would point at a missing offer. Remove the offer from the quotation(s) first, or upload a new revision instead."))
+    # 422 without a reason; writes the admin_override_delete audit row.
+    reason = admin_override(db, user, reason=payload.reason, lock=lock, entity_type=f"rnd_req_{offer.source}", entity_id=offer.record_id,
+                            module_key="rnd", action="delete", summary=f"Technical Offer {offer.offer_number} ({offer.status}) deleted",
+                            old_value={"offer_number": offer.offer_number, "status": offer.status, "title": offer.title})
+    restored = None
+    if offer.status == "released":
+        restored = db.query(RndTechnicalOffer).filter(
+            RndTechnicalOffer.source == offer.source, RndTechnicalOffer.record_id == offer.record_id,
+            RndTechnicalOffer.origin == "rnd", RndTechnicalOffer.status == "superseded", RndTechnicalOffer.id != offer.id,
+        ).order_by(RndTechnicalOffer.revision.desc(), RndTechnicalOffer.id.desc()).first()
+        if restored is not None:
+            restored.status = "released"
+    _audit(db, offer, "technical_offer_deleted", user,
+           f"{_name(user)} (admin) deleted the {offer.status} Technical Offer {offer.offer_number}: {reason}"
+           + (f" {restored.offer_number} is the released offer again." if restored else ""))
+    if offer.document_id:
+        doc = db.get(CrmDocument, offer.document_id)
+        if doc:
+            doc.is_deleted = True
+    db.delete(offer)
+    db.commit()
+    return {"ok": True, "released_again": restored.offer_number if restored else None}
 
 
 @router.get("/technical-offers/{offer_id}/file")

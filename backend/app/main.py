@@ -527,6 +527,7 @@ from app.modules.hr.routes import time_evaluation as hr_time_evaluation_routes
 from app.modules.hr.routes import org_assignments as hr_org_assignments_routes
 from app.modules.hr.routes import roster as hr_roster_routes
 from app.modules.hr.routes import punches as hr_punches_routes
+from app.modules.hr.routes import punch_actions as hr_punch_actions_routes
 from app.modules.hr.routes import profile_changes as hr_profile_changes_routes
 from app.modules.hr.routes import attendance_periods as hr_attendance_periods_routes
 from app.modules.hr.routes import registers as hr_registers_routes
@@ -892,6 +893,7 @@ app.include_router(hr_org_assignments_routes.router, prefix="/api/v1", dependenc
 app.include_router(hr_org_assignments_routes.lifecycle_router, prefix="/api/v1", dependencies=[_Depends(require_hr_module)])
 app.include_router(hr_roster_routes.router, prefix="/api/v1", dependencies=[_Depends(require_hr_module)])
 app.include_router(hr_punches_routes.router, prefix="/api/v1", dependencies=[_Depends(require_hr_module)])
+app.include_router(hr_punch_actions_routes.router, prefix="/api/v1", dependencies=[_Depends(require_hr_module)])
 app.include_router(hr_profile_changes_routes.router, prefix="/api/v1", dependencies=[_Depends(require_hr_module)])
 app.include_router(hr_attendance_periods_routes.router, prefix="/api/v1", dependencies=[_Depends(require_hr_module)])
 app.include_router(hr_registers_routes.router, prefix="/api/v1", dependencies=[_Depends(require_hr_module)])

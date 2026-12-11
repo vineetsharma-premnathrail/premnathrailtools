@@ -4,6 +4,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, UploadFi
 from sqlalchemy import false, func, or_
 from sqlalchemy.orm import Session, selectinload
 
+from app.core.admin_override import admin_override
 from app.core.file_headers import file_headers, media_type_for
 from app.core.config import settings
 from app.db.session import get_db
@@ -37,6 +38,7 @@ from app.modules.erp.reports.letter import build_letter_pdf, build_letter_docx
 from app.modules.organization.models.company import Company
 from app.modules.main.services import managed_documents
 from fastapi.responses import Response
+from pydantic import BaseModel
 from app.utils.sharepoint import (
     upload_file_to_sharepoint, build_sharepoint_folder_path, delete_file_from_sharepoint,
     get_preview_url, download_file_content,
@@ -941,6 +943,55 @@ async def restore_project(
     db.commit()
     db.refresh(project)
     return project
+
+
+class MachinePurgePayload(BaseModel):
+    override_reason: str | None = None
+
+
+@router.post("/{project_id}/permanent-delete")
+async def permanently_delete_project(
+    project_id: int,
+    payload: MachinePurgePayload,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_tab_access("erp", "recycle_bin")),
+):
+    """Admin only (owner, 2026-12-10): remove a machine that is already in the Recycle Bin for good, with its
+    uploaded documents and letters. Refused while any other record (a service request — even one in the Recycle
+    Bin — a contract, work order, Store issue, design / R&D record …) still points at it."""
+    from app.modules.erp import purge
+
+    project = db.query(Project).filter(Project.id == project_id, Project.is_deleted == True).first()  # noqa: E712
+    if not project:
+        raise HTTPException(status_code=404, detail="That machine is not in the Recycle Bin — delete it first, or it may already be "
+                                                    "restored or permanently removed. Refresh the Recycle Bin.")
+    ensure_in_scope(db, user, project)
+    serial = project.serial_number
+    reason = admin_override(
+        db, user, reason=payload.override_reason, entity_type="project", entity_id=project.id, module_key="erp",
+        lock=f"Machine {serial} is in the Recycle Bin — it can be restored, but only an admin removes it for good.",
+        action="purge", summary=f"Machine {serial} permanently deleted from the Recycle Bin",
+        old_value={"serial_number": serial, "model_name": project.model_name, "client_company": project.client_company},
+    )
+    blockers = purge.blocking_references(db, "erp_projects", project.id, purge.MACHINE_OWN_TABLES)
+    if blockers:
+        raise HTTPException(status_code=409, detail=f"Machine {serial} can't be removed for good: other records still point at it "
+                                                    f"({'; '.join(blockers)}). Permanently delete its service requests in the Recycle "
+                                                    "Bin first; records in other modules keep the machine as history — leave it in the "
+                                                    "Recycle Bin or restore it.")
+    files = [a.sharepoint_path for a in project.attachments if a.sharepoint_path]
+    db.query(ProjectLetter).filter(ProjectLetter.project_id == project.id).delete(synchronize_session=False)
+    db.flush()
+    db.delete(project)  # cascades uploaded documents and their share rows
+    _write_audit(db, project_id, "purged", user, summary=f"Machine {serial} permanently deleted by an admin. Reason: {reason}")
+    db.commit()
+    if settings.SHAREPOINT_SITE_ID:
+        for path in files:
+            try:
+                await delete_file_from_sharepoint(settings.SHAREPOINT_SITE_ID, path)
+            except Exception:
+                pass  # the record is gone; a stray file in SharePoint is harmless
+    return {"message": f"Machine {serial} permanently deleted"}
 
 
 @router.get("/recycle-bin/list")

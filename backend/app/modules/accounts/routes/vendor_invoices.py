@@ -1,8 +1,9 @@
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from pydantic import BaseModel
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.data_scope import apply_scope, ensure_in_scope
-from app.core.permissions import require_tab_access, require_tab_action, require_feature_action, ensure_feature_action, ensure_can_delete
+from app.core.permissions import require_tab_access, require_tab_action, require_feature_action, ensure_feature_action, ensure_can_delete, require_app_access, ensure_tab_action
 from app.db.session import get_db
 from app.modules.main.models.user import User
 from app.modules.accounts.models.vendor import Vendor
@@ -257,3 +258,25 @@ async def cancel_vendor_invoice_route(
     write_audit(db, "vendor_invoice", invoice.id, "cancelled", user, f"{who(user)} cancelled vendor invoice '{invoice.invoice_number}': {payload.reason}")
     db.commit()
     return _to_response(_load(db, invoice.id), db)
+
+
+class AdminCancelPayload(BaseModel):
+    override_reason: str
+
+
+@router.post("/{vendor_invoice_id}/admin-cancel", response_model=VendorInvoiceResponse)
+async def admin_cancel_vendor_invoice_route(vendor_invoice_id: int, payload: AdminCancelPayload, db: Session = Depends(get_db),
+                                 user: User = Depends(require_app_access("accounts"))):
+    """Admin only (core.admin_override): cancel a POSTED purchase invoice with a reason — its journal is reversed (the books
+    stay balanced) and it is marked cancelled, never deleted. Refused while anything is settled against it."""
+    from app.modules.accounts.services import record_actions
+    doc = _load_in_scope(db, user, vendor_invoice_id)
+    ensure_tab_action(user, "accounts", "purchase_invoices", "delete")
+    try:
+        record_actions.admin_cancel_vendor_invoice(db, invoice_id=vendor_invoice_id, user=user, reason=payload.override_reason)
+    except (ValueError, LookupError) as e:
+        db.rollback()
+        raise HTTPException(status_code=404 if isinstance(e, LookupError) else 409, detail=str(e))
+    write_audit(db, 'vendor_invoice', doc.id, "admin_cancelled", user, f"{who(user)} (admin) cancelled the posted purchase invoice with a reversal: {payload.override_reason.strip()}")
+    db.commit()
+    return _to_response(_load(db, doc.id), db)

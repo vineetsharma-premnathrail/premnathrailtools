@@ -91,6 +91,20 @@ class StoreMaterialIssueCreate(BaseModel):
     items: list[StoreMaterialIssueItemPayload]
 
 
+class StoreMaterialIssueUpdate(BaseModel):
+    """Edit of a posted issue (owner, 2026-12-10): the old lines' stock is put back and the new
+    lines are issued again under the same number. Store, type and date stay as they are."""
+    requested_by_id: int | None = None
+    department_id: int | None = None
+    project_or_work_order: str | None = Field(default=None, max_length=150)
+    project_text: str | None = Field(default=None, max_length=150)
+    asset_text: str | None = Field(default=None, max_length=150)
+    remarks: str | None = None
+    # Why the issue is changed — kept in the history (audit) of the issue.
+    reason: str = Field(min_length=1, max_length=500)
+    items: list[StoreMaterialIssueItemPayload]
+
+
 class StoreMaterialIssueResponse(BaseModel):
     model_config = {"from_attributes": True}
 
@@ -145,4 +159,6 @@ class StoreMaterialIssueResponse(BaseModel):
     # Set when the issue fulfils a Purchase Requisition line.
     p2p_request_id: int | None = None
     p2p_number: str | None = None
+    # Why Edit is not offered for this issue (None = it can be edited, given the Edit permission).
+    edit_blocked_reason: str | None = None
     items: list[StoreMaterialIssueItemResponse] = []

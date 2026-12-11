@@ -14,7 +14,8 @@ from app.modules.store.models.stock_transaction import StoreStockTransaction
 from app.modules.store.models.valuation import StoreItemValuation
 from app.modules.store.routes.item_types import check_item_type, type_options
 from app.modules.store.models.location import StoreLocation
-from app.modules.store.schemas.item import StoreItemCreate, StoreItemUnitName, StoreItemUpdate, StoreItemResponse
+from app.modules.store import uom_rename
+from app.modules.store.schemas.item import StoreItemCreate, StoreItemUnitName, StoreItemUnitRename, StoreItemUpdate, StoreItemResponse
 from app.modules.store.service import generate_item_code, preview_item_code
 from app.modules.store.routes.uoms import uom_options
 from app.modules.store.services.stock_values import sees_standard_cost, sees_stock_values
@@ -566,7 +567,10 @@ async def update_item(
     if changes.get("uom") and changes["uom"] != item.uom and _has_stock_history(db, item.id):
         # Existing ledger quantities were counted in the old unit; switching
         # it would silently turn "10 KG" into "10 TON".
-        raise HTTPException(status_code=409, detail=f"'{item.item_name}' already has stock movements in {item.uom}, so its unit can't be changed — create a new item for the new unit.")
+        raise HTTPException(status_code=409, detail=(
+            f"'{item.item_name}' already has stock movements in {item.uom}, so its unit can't be changed here. If only the "
+            f"name of the unit is wrong (same quantity, e.g. NOS to PCS), use 'Change unit' on the item — it renames the unit "
+            f"on every document. If the measure itself is different (e.g. KG to TON), create a new item for the new unit."))
     if "uom" in changes and not changes["uom"]:
         raise HTTPException(status_code=400, detail="An item must keep a unit of measure — pick one from the UOM dropdown.")
     if "uom" in changes or "item_type" in changes:
@@ -591,8 +595,12 @@ async def update_item(
             db.add(AuditLog(entity_type="store_item", entity_id=item.id, action="quality_flag_changed", performed_by_id=user.id,
                             summary=f"{user.name or user.email} changed '{label}' of item {item.item_code} ({item.item_name}) "
                                     f"from {'Yes' if getattr(item, flag) else 'No'} to {'Yes' if changes[flag] else 'No'}."))
+    old_uom = item.uom
     for field, val in changes.items():
         setattr(item, field, val)
+    if "uom" in changes and (changes["uom"] or "") != (old_uom or ""):
+        # No stock yet, but open PR / PO / BOM lines may already copy the unit.
+        uom_rename.rename_everywhere(db, item.id, old_uom, changes["uom"])
     db.commit()
     db.refresh(item)
     return _to_response(item, db, detail=True, user=user)
@@ -600,6 +608,58 @@ async def update_item(
 
 def _has_stock_history(db: Session, item_id: int) -> bool:
     return db.query(StoreStockTransaction.id).filter(StoreStockTransaction.item_id == item_id).first() is not None
+
+
+@router.get("/{item_id}/unit-usage")
+async def unit_usage(
+    item_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_feature_action("store", "items", "change_unit", "edit")),
+):
+    """What a unit rename would touch: lines per document kind."""
+    item = db.query(StoreItem).filter(StoreItem.id == item_id).first()
+    if not item:
+        raise HTTPException(status_code=404, detail="Item not found")
+    lines = uom_rename.count_lines(db, item.id, item.uom)
+    return {
+        "uom": item.uom,
+        "has_stock_history": _has_stock_history(db, item.id),
+        "lines": [{"label": words, "count": n} for words, n in lines],
+    }
+
+
+@router.post("/{item_id}/rename-unit", response_model=StoreItemResponse)
+async def rename_unit(
+    item_id: int,
+    payload: StoreItemUnitRename,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_feature_action("store", "items", "change_unit", "edit")),
+):
+    """Rename the item's unit everywhere, same quantity (1 old = 1 new)."""
+    item = db.query(StoreItem).filter(StoreItem.id == item_id).with_for_update().first()
+    if not item:
+        raise HTTPException(status_code=404, detail="Item not found")
+    reason = (payload.reason or "").strip()
+    if len(reason) < uom_rename.MIN_REASON:
+        raise HTTPException(status_code=422, detail=f"Write why the unit is being renamed (at least {uom_rename.MIN_REASON} characters) — it goes on the item's history.")
+    new_uom = _validate_type_and_uom(item.item_type, payload.new_uom, db)
+    if not new_uom:
+        raise HTTPException(status_code=422, detail="Pick the new unit from the UOM dropdown.")
+    old_uom = item.uom
+    if (old_uom or "").strip().upper() == new_uom:
+        raise HTTPException(status_code=422, detail=f"The item is already in {new_uom} — pick a different unit, or Cancel.")
+    item.uom = new_uom
+    done = uom_rename.rename_everywhere(db, item.id, old_uom, new_uom)
+    from app.modules.main.models.audit_log import AuditLog
+    where = ", ".join(done) if done else "no document lines yet"
+    db.add(AuditLog(
+        entity_type="store_item", entity_id=item.id, action="unit_renamed", performed_by_id=user.id,
+        module_key="store", subtab_key="items", field_name="uom", old_value=old_uom, new_value=new_uom, reason=reason,
+        summary=(f"{user.name or user.email} renamed the unit of item {item.item_code} ({item.item_name}) from "
+                 f"{old_uom or '(none)'} to {new_uom}, same quantity — updated: {where}. Reason: {reason}")))
+    db.commit()
+    db.refresh(item)
+    return _to_response(item, db, detail=True, user=user)
 
 
 @router.delete("/{item_id}")

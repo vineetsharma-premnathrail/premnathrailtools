@@ -10,8 +10,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { AmendmentContext, POAmendment, POVersion, poAmendmentsApi } from '@/lib/mmPurchasingApi'
+import { p2pRecordActionsApi } from '@/lib/p2pRecordActionsApi'
+import ReasonSheet from '@/components/shared/ReasonSheet'
+import { useCan } from '@/lib/permissions'
 import { TEXT, BORDER } from '@/lib/theme'
-import { primaryBtnStyle, RowCount, secondaryBtnStyle, Pill } from '@/components/shared/ui'
+import { primaryBtnStyle, RowCount, secondaryBtnStyle, smallSecondaryBtnStyle, Pill } from '@/components/shared/ui'
 import DateField from '@/components/erp/DateField'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
 import SearchableSelect from '@/components/erp/SearchableSelect'
@@ -43,6 +46,13 @@ export default function POAmendmentPanel({ poId, canEdit, onChanged }: { poId: n
   const [error, setError] = useState('')
   const [open, setOpen] = useState(false)
   const [showVersions, setShowVersions] = useState(false)
+  // 2026-12-10: withdraw a waiting amendment; correct and resend a returned one.
+  const { canFeature } = useCan()
+  const canWithdraw = canEdit && canFeature('p2p', 'purchase_orders', 'amendments', 'cancel')
+  const canResend = canEdit && canFeature('p2p', 'purchase_orders', 'amendments', 'create')
+  const [withdrawing, setWithdrawing] = useState<POAmendment | null>(null)
+  const [resending, setResending] = useState<POAmendment | null>(null)
+  const [notice, setNotice] = useState('')
 
   const load = useCallback(async () => {
     try {
@@ -55,6 +65,7 @@ export default function POAmendmentPanel({ poId, canEdit, onChanged }: { poId: n
   return (
     <div>
       {error && <div style={{ padding: '10px 14px', marginBottom: 12, borderRadius: 10, background: 'rgba(220,38,38,0.08)', border: '1px solid rgba(220,38,38,0.2)', color: '#b91c1c', fontSize: 13 }}>{error}</div>}
+      {notice && <div role="status" style={{ padding: '10px 14px', marginBottom: 12, borderRadius: 10, background: 'rgba(22,163,74,0.08)', border: '1px solid rgba(22,163,74,0.25)', color: '#166534', fontSize: 13 }}>{notice}</div>}
       {ctx && (
         <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginBottom: 12 }}>
           <span style={{ fontSize: 13 }}>Current version: <b>{ctx.amendment_no ? `Amendment ${ctx.amendment_no}` : 'As released'}</b></span>
@@ -67,7 +78,7 @@ export default function POAmendmentPanel({ poId, canEdit, onChanged }: { poId: n
       {history.length === 0 ? <p style={{ fontSize: 12.5, color: TEXT.muted, margin: 0 }}>No amendments yet.</p> : (
         <div style={{ overflow: 'auto', border: `1px solid ${BORDER.normal}`, borderRadius: 10 }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 640 }}>
-            <thead><tr>{['No.', 'Reason', 'Changes', 'PO Value', 'Status'].map((h, i) => <th key={h} style={h === 'PO Value' ? { ...th, textAlign: 'right' } : th}>{h}{i === 0 && <RowCount count={history.length} />}</th>)}</tr></thead>
+            <thead><tr>{['No.', 'Reason', 'Changes', 'PO Value', 'Status', ''].map((h, i) => <th key={h} style={h === 'PO Value' ? { ...th, textAlign: 'right' } : th}>{h}{i === 0 && <RowCount count={history.length} />}</th>)}</tr></thead>
             <tbody>
               {history.map((a) => (
                 <tr key={a.id} onClick={() => router.push(recordPath('/dashboard/p2p/purchase-orders/amendments', a))} style={{ cursor: 'pointer' }}>
@@ -78,6 +89,15 @@ export default function POAmendmentPanel({ poId, canEdit, onChanged }: { poId: n
                   <td style={td}>
                     <Pill label={STATUS_LABELS[a.status] || a.status} hex={STATUS_HEX[a.status] || '#78716c'} />
                     {a.waiting_on.length > 0 && <div style={{ color: TEXT.muted, fontSize: 11, marginTop: 4 }}>Waiting on {a.waiting_on.join(', ')}</div>}
+                    {a.status === 'returned' && a.decision_comment && <div style={{ color: '#7c3aed', fontSize: 11, marginTop: 4 }}>{a.decision_comment}</div>}
+                  </td>
+                  <td style={{ ...td, whiteSpace: 'nowrap', textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
+                    {a.status === 'pending_approval' && canWithdraw && (
+                      <button type="button" data-tour="po-amendment-withdraw" style={{ ...smallSecondaryBtnStyle, color: '#b91c1c' }} onClick={() => { setNotice(''); setWithdrawing(a) }}>Withdraw</button>
+                    )}
+                    {a.status === 'returned' && canResend && ctx?.released && !ctx.pending_amendment_id && (
+                      <button type="button" data-tour="po-amendment-resend" style={smallSecondaryBtnStyle} onClick={() => { setNotice(''); setResending(a) }}>Edit &amp; send again</button>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -102,19 +122,46 @@ export default function POAmendmentPanel({ poId, canEdit, onChanged }: { poId: n
       )}
 
       {open && ctx && <AmendDialog ctx={ctx} onClose={() => setOpen(false)} onDone={() => { setOpen(false); load(); onChanged?.() }} />}
+      {resending && ctx && <AmendDialog ctx={ctx} returned={resending} onClose={() => setResending(null)}
+        onDone={() => { setNotice(`Amendment ${resending.amendment_no} was corrected and sent for approval again.`); setResending(null); load(); onChanged?.() }} />}
+      <ReasonSheet open={!!withdrawing} title={`Withdraw amendment ${withdrawing?.amendment_no ?? ''}?`} confirmLabel="Withdraw amendment"
+        message="The approval request is cancelled and the PO stays as it is. You can raise a new amendment afterwards." label="Reason" placeholder="Optional — e.g. Vendor withdrew the revised rate"
+        errorFallback="Could not withdraw the amendment."
+        onCancel={() => setWithdrawing(null)}
+        onConfirm={async (reason) => {
+          if (!withdrawing) return
+          await poAmendmentsApi.withdraw(poId, withdrawing.id, reason || undefined)
+          setNotice(`Amendment ${withdrawing.amendment_no} was withdrawn; the PO is unchanged.`)
+          setWithdrawing(null); load(); onChanged?.()
+        }} />
     </div>
   )
 }
 
-function AmendDialog({ ctx, onClose, onDone }: { ctx: AmendmentContext; onClose: () => void; onDone: () => void }) {
+/** A returned amendment's change of one field on one line (or the header), or undefined. */
+function changed(am: POAmendment | undefined, field: string, poItemId?: number): unknown {
+  const c = am?.changes.find((x) => (poItemId == null ? x.op === 'header' : x.op === 'change' && x.po_item_id === poItemId) && x.field === field)
+  return c ? c.new : undefined
+}
+const str = (v: unknown, fallback: string) => (v === undefined ? fallback : v == null ? '' : String(v))
+
+function AmendDialog({ ctx, returned, onClose, onDone }: { ctx: AmendmentContext; returned?: POAmendment; onClose: () => void; onDone: () => void }) {
+  // returned = an amendment an approver sent back: the form opens with its changes, and saving sends it again.
   const [edits, setEdits] = useState<Record<number, Edit>>(() => Object.fromEntries(ctx.lines.map((l) => [l.po_item_id, {
-    quantity: String(l.quantity), unit_price: l.unit_price != null ? String(l.unit_price) : '', tax_rate: l.tax_rate != null ? String(l.tax_rate) : '',
-    delivery_date: l.delivery_date || '', remove: false,
+    quantity: str(changed(returned, 'quantity', l.po_item_id), String(l.quantity)),
+    unit_price: str(changed(returned, 'unit_price', l.po_item_id), l.unit_price != null ? String(l.unit_price) : ''),
+    tax_rate: str(changed(returned, 'tax_rate', l.po_item_id), l.tax_rate != null ? String(l.tax_rate) : ''),
+    delivery_date: str(changed(returned, 'delivery_date', l.po_item_id), l.delivery_date || ''),
+    remove: !!returned?.changes.some((x) => x.op === 'delete' && x.po_item_id === l.po_item_id),
   }])))
-  const [adds, setAdds] = useState<NewLine[]>([])
+  const [adds, setAdds] = useState<NewLine[]>(() => (returned?.changes || []).filter((x) => x.op === 'add' && x.line).map((x) => {
+    const ln = x.line as Record<string, unknown>
+    return { store_item_id: str(ln.store_item_id, ''), quantity: str(ln.quantity, '1'), unit_price: str(ln.unit_price, ''), tax_rate: str(ln.tax_rate, ''), delivery_date: str(ln.delivery_date, '') }
+  }))
   const [items, setItems] = useState<StoreItem[]>([])
-  const [expected, setExpected] = useState(ctx.expected_delivery || '')
-  const [reason, setReason] = useState('')
+  const [expected, setExpected] = useState(str(changed(returned, 'expected_delivery'), ctx.expected_delivery || ''))
+  const [terms, setTerms] = useState(str(changed(returned, 'delivery_terms'), ctx.delivery_terms || ''))
+  const [reason, setReason] = useState(returned?.reason || '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [confirm, setConfirm] = useState(false)
@@ -142,8 +189,9 @@ function AmendDialog({ ctx, onClose, onDone }: { ctx: AmendmentContext; onClose:
       })),
     }
     if ((expected || null) !== (ctx.expected_delivery || null)) p.expected_delivery = expected || null
+    if ((terms.trim() || null) !== (ctx.delivery_terms || null)) p.delivery_terms = terms.trim() || null
     return p
-  }, [ctx, edits, adds, reason, expected])
+  }, [ctx, edits, adds, reason, expected, terms])
 
   const newTotal = useMemo(() => {
     let t = 0
@@ -162,7 +210,11 @@ function AmendDialog({ ctx, onClose, onDone }: { ctx: AmendmentContext; onClose:
     setConfirm(false)
     setBusy(true)
     setError('')
-    try { await poAmendmentsApi.create(ctx.po_id, payload); onDone() } catch (err) {
+    try {
+      if (returned) await p2pRecordActionsApi.resubmitAmendment(ctx.po_id, returned.id, payload)
+      else await poAmendmentsApi.create(ctx.po_id, payload)
+      onDone()
+    } catch (err) {
       setError(extractErrorMessages(err, 'Could not submit the amendment.').join(' '))
       setBusy(false)
     }
@@ -179,7 +231,7 @@ function AmendDialog({ ctx, onClose, onDone }: { ctx: AmendmentContext; onClose:
   }
 
   return (
-    <FormSheet icon="edit" title={`Amend PO ${poLabel(ctx.po_number, ctx.tally_po_number)} — Amendment ${ctx.amendment_no + 1}`}
+    <FormSheet icon="edit" title={`Amend PO ${poLabel(ctx.po_number, ctx.tally_po_number)} — Amendment ${returned ? returned.amendment_no : ctx.amendment_no + 1}${returned ? ' (returned, send again)' : ''}`}
       subtitle={`Nothing changes on the PO until the amendment is approved (PO approvers, then any one Director). The revised Word PO is then reissued as "Amendment ${ctx.amendment_no + 1}".`}
       onClose={close} busy={busy}
       footer={<>
@@ -234,6 +286,8 @@ function AmendDialog({ ctx, onClose, onDone }: { ctx: AmendmentContext; onClose:
           <SheetSection icon="calendar" title="Delivery & Reason">
             <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>
               <div style={{ flex: '0 1 180px' }}><label style={sheetLabel}>PO delivery date</label><DateField value={expected} onChange={setExpected} /></div>
+              <div style={{ flex: '1 1 220px', maxWidth: 340 }}><label style={sheetLabel}>Delivery terms</label>
+                <input value={terms} onChange={(e) => setTerms(e.target.value)} placeholder="e.g. Door delivery, freight paid" style={sheetInput} /></div>
               <div style={{ flex: '1 1 260px' }}>
                 <label style={sheetLabel}>Reason for the amendment <Req /></label>
                 <textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} style={{ ...sheetInput, resize: 'vertical' }} placeholder="e.g. Vendor revised price per letter dt. 10-10-2026" />

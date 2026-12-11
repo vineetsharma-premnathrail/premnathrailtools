@@ -2,13 +2,15 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
-import { useRequireApp } from '@/hooks/useAuth'
+import { useAuth, useRequireApp } from '@/hooks/useAuth'
 import { useCan } from '@/lib/permissions'
 import { hrApi } from '@/lib/api'
 import { HrEmployeeProfile, HrFormRules } from '@/types'
 import { TEXT } from '@/lib/theme'
 import { primaryBtnStyle, secondaryBtnStyle, dangerBtnStyle } from '@/components/shared/ui'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
+import ReasonSheet from '@/components/shared/ReasonSheet'
+import { hrRecordActionsApi } from '@/lib/hrRecordActionsApi'
 import HrNav from '@/components/hr/HrNav'
 import EmployeeProfileView, { EmployeeHeaderSummary } from '@/components/hr/employee/EmployeeProfileView'
 import { extractErrorMessages } from '@/lib/validation'
@@ -47,6 +49,11 @@ export default function HrWorkerDetailPage() {
   const [rules, setRules] = useState<HrFormRules | null>(null)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  // Admin override (2026-12-10): delete a record the normal Delete refuses (lifecycle events), never one with
+  // attendance / leave / payroll history — the server decides and says why.
+  const { user } = useAuth()
+  const isAdmin = user?.role === 'admin'
+  const [adminDeleteOpen, setAdminDeleteOpen] = useState(false)
   const owner: DocumentOwner = useMemo(() => (id ? { kind: 'worker', id } : null), [id])
   const [tab, setTab] = useState<WorkerTabKey>('profile')
   // Same sub-tabs (and role features) as the staff record page: Employees › Leave / Attendance.
@@ -120,6 +127,9 @@ export default function HrWorkerDetailPage() {
           {emp && canDelete('hr', 'employees', emp.created_by_id ?? null) && (
             <button type="button" data-tour="hr-employee-delete-btn" style={dangerBtnStyle} onClick={() => setDeleteOpen(true)} disabled={deleting}>Delete</button>
           )}
+          {emp && isAdmin && (
+            <button type="button" style={dangerBtnStyle} onClick={() => setAdminDeleteOpen(true)} disabled={deleting}>Delete (admin)</button>
+          )}
           <button onClick={() => router.push('/dashboard/hr/employees')} type="button" style={secondaryBtnStyle}>← Back</button>
         </div>
       </div>
@@ -170,6 +180,21 @@ export default function HrWorkerDetailPage() {
 
       {emp && (tab === 'profile' || !tabAllowed(tab)) && <EmployeeHistorySection profileId={emp.profile_id ?? id} reloadKey={`${emp.updated_at || ''}|${emp.documents_received?.length ?? 0}`} />}
 
+      <ReasonSheet
+        open={adminDeleteOpen}
+        title={`Delete ${emp?.name || 'this employee'} (admin)?`}
+        message="For a record the normal Delete refuses (for example it has lifecycle events). A record with attendance, punches, leave, overtime or corrections is never deleted — mark the person Exited instead. The audit log keeps the reason."
+        label="Reason for admin override"
+        placeholder="At least 10 characters, e.g. duplicate record created by the import of 05-12"
+        confirmLabel="Delete (admin)"
+        requireValue
+        onConfirm={async (reason) => {
+          await hrRecordActionsApi.adminDeleteRecord(id, reason)
+          setAdminDeleteOpen(false)
+          router.push('/dashboard/hr/employees')
+        }}
+        onCancel={() => setAdminDeleteOpen(false)}
+      />
       <ConfirmDialog
         open={deleteOpen}
         danger

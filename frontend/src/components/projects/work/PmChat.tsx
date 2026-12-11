@@ -16,6 +16,9 @@ import { formatDateTime } from '@/lib/format'
 import { extractErrorMessages } from '@/lib/validation'
 import { ErrorBanner, actionBtn, inputStyle, sectionStyle } from './pmUi'
 import { smallSecondaryBtnStyle, pillStyle } from '@/components/shared/ui'
+import ConfirmDialog from '@/components/erp/ConfirmDialog'
+import PromptDialog from '@/components/erp/PromptDialog'
+import { ownPostOpen, projectsRecordActionsApi } from '@/lib/projectsRecordActionsApi'
 
 const chip: React.CSSProperties = {
   display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 600, padding: '3px 10px',
@@ -167,6 +170,11 @@ export default function PmChat({ milestoneId, readOnly = false }: { milestoneId:
   const { user } = useAuth()
   const [items, setItems] = useState<PmMessage[]>([])
   const [error, setError] = useState<string | string[]>('')
+  // Correct / remove a message: the author the same day before anyone else writes; an admin any time with a reason.
+  const [editing, setEditing] = useState<{ id: number; text: string; admin: boolean } | null>(null)
+  const [override, setOverride] = useState<{ id: number; text: string } | null>(null)
+  const [removing, setRemoving] = useState<{ m: PmMessage; admin: boolean } | null>(null)
+  const [busy, setBusy] = useState(false)
   const listRef = useRef<HTMLDivElement>(null)
   const scrollToEnd = () => requestAnimationFrame(() => { if (listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight })
 
@@ -189,19 +197,61 @@ export default function PmChat({ milestoneId, readOnly = false }: { milestoneId:
     }
   }
 
+  const saveEdit = async (reason?: string) => {
+    if (!editing) return
+    const t = editing.text.trim()
+    if (editing.admin && !reason) { setOverride({ id: editing.id, text: t }); return }
+    setBusy(true)
+    setError('')
+    try {
+      const m: PmMessage = await projectsRecordActionsApi.editMessage(editing.id, t, reason)
+      setItems((l) => l.map((x) => (x.id === m.id ? m : x)))
+      setEditing(null)
+    } catch (err) {
+      setError(extractErrorMessages(err, 'Could not change the message.'))
+    } finally { setBusy(false) }
+  }
+  const remove = async (m: PmMessage, reason?: string) => {
+    setBusy(true)
+    setError('')
+    try {
+      await projectsRecordActionsApi.deleteMessage(m.id, reason)
+      setItems((l) => l.filter((x) => x.id !== m.id))
+    } catch (err) {
+      setError(extractErrorMessages(err, 'Could not remove the message.'))
+    } finally { setBusy(false) }
+  }
+
   return (
     <div data-tour="pm-mw-chat" style={sectionStyle}>
       <h2 style={{ fontSize: 16, fontWeight: 700, color: TEXT.heading, margin: '0 0 4px' }}>Team chat ({items.length})</h2>
       <p style={{ fontSize: 12.5, color: TEXT.muted, margin: '0 0 10px' }}>Talk with the team, share drawings, and tag anyone with <b>@</b> (e.g. Purchase, Electrical) — they get a notification and can reply here.</p>
       <div ref={listRef} style={{ maxHeight: 420, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12, padding: 12, borderRadius: 12, background: 'rgba(0,0,0,0.02)', marginBottom: 12 }}>
         {items.length === 0 && <p style={{ fontSize: 13, color: TEXT.muted, margin: 'auto', textAlign: 'center' }}>No messages yet.</p>}
-        {items.map((c) => {
+        {items.map((c, i) => {
           const mine = c.user_id === user?.id
+          const own = !readOnly && ownPostOpen(c.user_id, c.created_at, user?.id, items.slice(i + 1))
+          const admin = !own && !readOnly && user?.role === 'admin'
+          const edited = (c as PmMessage & { edited_at?: string | null }).edited_at
           return (
             <div key={c.id} style={{ display: 'flex', flexDirection: 'column', alignItems: mine ? 'flex-end' : 'flex-start' }}>
               <div style={{ fontSize: 11.5, color: TEXT.muted, marginBottom: 3 }}>
-                <b style={{ color: TEXT.heading, fontSize: 12.5 }}>{mine ? 'You' : c.user_name}</b> · {c.created_at ? formatDateTime(c.created_at) : ''}
+                <b style={{ color: TEXT.heading, fontSize: 12.5 }}>{mine ? 'You' : c.user_name}</b> · {c.created_at ? formatDateTime(c.created_at) : ''}{edited ? ' · edited' : ''}
+                {(own || admin) && editing?.id !== c.id && (
+                  <>
+                    <button type="button" disabled={busy} onClick={() => setEditing({ id: c.id, text: c.body || '', admin })} style={{ ...smallSecondaryBtnStyle, marginLeft: 8 }}>{admin ? 'Edit (admin)' : 'Edit'}</button>
+                    <button type="button" disabled={busy} onClick={() => setRemoving({ m: c, admin })} style={{ ...smallSecondaryBtnStyle, marginLeft: 6, color: '#dc2626' }}>{admin ? 'Delete (admin)' : 'Delete'}</button>
+                  </>
+                )}
               </div>
+              {editing?.id === c.id && (
+                <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end', width: 'min(640px, 85%)', marginBottom: 6 }}>
+                  <textarea value={editing.text} onChange={(e) => setEditing({ ...editing, text: e.target.value })} rows={2} aria-label="Change the message"
+                    style={{ ...inputStyle, resize: 'vertical', minHeight: 44, fontFamily: 'inherit' }} />
+                  <button type="button" disabled={busy} onClick={() => setEditing(null)} style={actionBtn('secondary', busy)}>Cancel</button>
+                  <button type="button" disabled={busy} onClick={() => saveEdit()} style={actionBtn('primary', busy)}>Save</button>
+                </div>
+              )}
               <div style={{ maxWidth: 'min(640px, 85%)', padding: '9px 13px', borderRadius: 14, borderTopRightRadius: mine ? 4 : 14, borderTopLeftRadius: mine ? 14 : 4, background: mine ? 'rgba(99,102,241,0.08)' : '#fff', border: `1px solid ${BORDER.light}` }}>
                 {c.body && <p style={{ fontSize: 13.5, color: TEXT.body, margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}><MentionText body={c.body} mentions={c.mentions} /></p>}
                 {c.files.length > 0 && (
@@ -221,6 +271,36 @@ export default function PmChat({ milestoneId, readOnly = false }: { milestoneId:
       </div>
       <ErrorBanner error={error} />
       {readOnly ? <p style={{ fontSize: 12.5, color: TEXT.muted, margin: 0 }}>The project is closed — the chat is read-only.</p> : <MentionComposer onSend={send} allowFiles />}
+      <ConfirmDialog
+        open={!!removing && !removing.admin}
+        title="Remove this message?"
+        message={`Remove your message${removing?.m.files.length ? ` and the ${removing.m.files.length} file(s) sent with it` : ''}? Its text stays in the project History.`}
+        confirmLabel="Remove"
+        danger
+        onConfirm={() => { const x = removing; setRemoving(null); if (x) remove(x.m) }}
+        onCancel={() => setRemoving(null)}
+      />
+      <PromptDialog
+        open={!!removing && removing.admin}
+        title="Remove this message (admin)?"
+        message="Messages are kept once someone has replied or the day is over. Files sent with it are removed too. Write the reason for admin override (at least 10 characters); it is recorded in the audit log."
+        placeholder="Reason for admin override"
+        confirmLabel="Remove message"
+        danger
+        requireValue
+        onConfirm={(v) => { const x = removing; setRemoving(null); if (x) remove(x.m, v) }}
+        onCancel={() => setRemoving(null)}
+      />
+      <PromptDialog
+        open={!!override}
+        title="Change this message (admin)?"
+        message="Messages are kept as written once someone has replied or the day is over. Write the reason for admin override (at least 10 characters); it is recorded in the audit log."
+        placeholder="Reason for admin override"
+        confirmLabel="Save message"
+        requireValue
+        onConfirm={(v) => { setOverride(null); saveEdit(v) }}
+        onCancel={() => setOverride(null)}
+      />
     </div>
   )
 }

@@ -74,6 +74,10 @@ class FixedAssetResponse(BaseModel):
     disposal_journal_entry_id: int | None = None
     created_by_id: int | None = None
     created_at: datetime | None = None
+    # Where it was capitalised from (Undo capitalisation is offered for these).
+    vendor_invoice_line_id: int | None = None
+    internal_order_id: int | None = None
+    capitalisation_journal_entry_id: int | None = None
 
     book_value: float = 0
     asset_gl_account_name: str | None = None

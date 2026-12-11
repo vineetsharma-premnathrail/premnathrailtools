@@ -12,12 +12,12 @@ const config: TourConfig = {
     {
       target: 'crm-settings-lists',
       title: 'Lists used in CRM forms',
-      purpose: 'The lists inquiries, tenders and quotations pick from. Changes show up in the forms straight away.',
+      purpose: 'The lists inquiries, tenders and quotations pick from. Changes show up in the forms straight away. Set as default marks the document category an upload starts on.',
     },
     {
       target: 'crm-settings-payment-terms',
       title: 'Payment Terms',
-      purpose: 'Standard payment terms offered on quotations (e.g. 100% against delivery, 30 days credit).',
+      purpose: 'Standard payment terms offered on quotations (e.g. 100% against delivery, 30 days credit). Set as default puts one term\'s clauses into every new quotation; Clear default removes that.',
     },
     {
       target: 'crm-settings-group-notify_organization_create',

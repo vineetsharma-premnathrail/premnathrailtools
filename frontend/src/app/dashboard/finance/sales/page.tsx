@@ -5,7 +5,8 @@
 import { Fragment, useCallback, useEffect, useState } from 'react'
 import ScopeNote from '@/components/shared/ScopeNote'
 import Link from 'next/link'
-import { useRequireApp } from '@/hooks/useAuth'
+import { useAuth, useRequireApp } from '@/hooks/useAuth'
+import { financeRecordActionsApi } from '@/lib/financeRecordActionsApi'
 import { useCan } from '@/lib/permissions'
 import { accountsApi, crmApi } from '@/lib/api'
 import { AccountsSetup, ARTransaction, GLAccount, GSTRate, Organization, PartyNote, TaxLine } from '@/types'
@@ -212,6 +213,8 @@ function InvoicesTab(ctx: Ctx) {
   const [settlements, setSettlements] = useState<Record<number, Settlement[]>>({})
   const [showForm, setShowForm] = useState(false)
   const [cancelId, setCancelId] = useState<number | null>(null)
+  const [adminCancelId, setAdminCancelId] = useState<number | null>(null)
+  const isAdmin = useAuth().user?.role === 'admin'
   const [eInvoiceFor, setEInvoiceFor] = useState<ARTransaction | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -256,6 +259,12 @@ function InvoicesTab(ctx: Ctx) {
         label="Reason for cancelling" placeholder="e.g. Raised for the wrong customer"
         onConfirm={(reason) => { const id = cancelId!; setCancelId(null); act(() => accountsApi.cancelARTransaction(id, reason), 'Could not cancel the invoice.') }}
         onCancel={() => (busy ? null : setCancelId(null))} />
+      <ReasonSheet open={adminCancelId != null} icon="x" requireValue title="Delete posted sales invoice (admin)" confirmLabel="Delete (admin)" label="Reason for admin override"
+        subtitle="Admin override of the posting lock — recorded in the audit log."
+        message="Its journal is reversed (the books stay balanced) and it is marked cancelled — never erased. Refused while payments, notes or assets are settled against it; remove those first. An invoice with an e-invoice IRN can never be deleted (GST law) — raise a credit note. To correct it, enter it again afterwards."
+        errorFallback="Could not delete the sales invoice."
+        onConfirm={async (reason) => { const id = adminCancelId!; await financeRecordActionsApi.adminCancelSalesInvoice(id, reason); setAdminCancelId(null); load() }}
+        onCancel={() => setAdminCancelId(null)} />
       {eInvoiceFor && (
         <EInvoiceDialog invoice={eInvoiceFor} onClose={() => setEInvoiceFor(null)} onSaved={() => { setEInvoiceFor(null); load() }} />
       )}
@@ -343,6 +352,9 @@ function InvoicesTab(ctx: Ctx) {
                       {t.status === 'pending' && canDelete('accounts', 'sales_invoices', t.created_by_id ?? null) && (
                         <button type="button" disabled={busy} style={dangerLinkStyle} onClick={() => setCancelId(t.id)}>Cancel</button>
                       )}
+                      {t.status === 'posted' && isAdmin && can('accounts', 'sales_invoices', 'delete') && (t.irn
+                        ? <span style={{ fontSize: 11, color: TEXT.muted }} title="GST law: an invoice with an e-invoice IRN is never deleted — raise a credit note.">IRN issued — correct by credit note</span>
+                        : <button type="button" disabled={busy} style={dangerLinkStyle} onClick={() => setAdminCancelId(t.id)}>Delete (admin)</button>)}
                       {t.status !== 'cancelled' && canEInvoice && (
                         <button type="button" style={linkBtnStyle} onClick={() => setEInvoiceFor(t)}>E-invoice / e-way bill</button>
                       )}
@@ -683,6 +695,8 @@ function CreditNotesTab(ctx: Ctx) {
   const [expanded, setExpanded] = useState<number | null>(null)
   const [showForm, setShowForm] = useState(false)
   const [cancelId, setCancelId] = useState<number | null>(null)
+  const [adminCancelId, setAdminCancelId] = useState<number | null>(null)
+  const isAdmin = useAuth().user?.role === 'admin'
   const [busy, setBusy] = useState(false)
 
   const load = useCallback(() => {
@@ -712,6 +726,12 @@ function CreditNotesTab(ctx: Ctx) {
         label="Reason for cancelling" placeholder="e.g. Raised against the wrong invoice"
         onConfirm={(reason) => { const id = cancelId!; setCancelId(null); act(() => accountsApi.cancelNote(id, reason), 'Could not cancel the credit note.') }}
         onCancel={() => (busy ? null : setCancelId(null))} />
+      <ReasonSheet open={adminCancelId != null} icon="x" requireValue title="Delete posted credit note (admin)" confirmLabel="Delete (admin)" label="Reason for admin override"
+        subtitle="Admin override of the posting lock — recorded in the audit log."
+        message="Its journal is reversed (the books stay balanced) and it is marked cancelled — never erased. Refused while payments, notes or assets are settled against it; remove those first. To correct it, enter it again afterwards."
+        errorFallback="Could not delete the credit note."
+        onConfirm={async (reason) => { const id = adminCancelId!; await financeRecordActionsApi.adminCancelNote(id, reason); setAdminCancelId(null); load() }}
+        onCancel={() => setAdminCancelId(null)} />
       <ErrorBanner error={error} />
 
       {can('accounts', 'credit_notes', 'create') && (
@@ -766,6 +786,9 @@ function CreditNotesTab(ctx: Ctx) {
                           : can('accounts', 'credit_notes', 'approve') && <button type="button" disabled={busy} style={linkBtnStyle} onClick={() => act(() => accountsApi.postNote(n.id), 'Could not post the credit note.')}>Post</button>}
                         {canDelete('accounts', 'credit_notes', n.created_by_id ?? null) && <button type="button" disabled={busy} style={dangerLinkStyle} onClick={() => setCancelId(n.id)}>Cancel</button>}
                       </div>
+                    )}
+                    {n.status === 'posted' && isAdmin && can('accounts', 'credit_notes', 'delete') && (
+                      <button type="button" disabled={busy} style={dangerLinkStyle} onClick={() => setAdminCancelId(n.id)}>Delete (admin)</button>
                     )}
                   </td>
                 </tr>

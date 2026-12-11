@@ -21,6 +21,8 @@ import { useRecordId, recordPath } from '@/lib/recordRef'
 import RecLink, { safePath } from '@/components/store/RecLink'
 import { RowCount, Pill, TableScroll, thStyle, tdStyle, numThStyle, numTdStyle, DetailCard, DetailSummary, DetailGroup, DetailRow } from '@/components/shared/ui'
 import { listAdjustmentApprovers } from '@/components/store/adjustmentApprovers'
+import ConfirmDialog from '@/components/erp/ConfirmDialog'
+import { storeRecordActionsApi } from '@/lib/storeRecordActionsApi'
 
 const qty = (v?: number | null) => (v == null ? '—' : v.toLocaleString('en-IN', { maximumFractionDigits: 3 }))
 const ADJ_STATUS_LABELS: Record<string, string> = { pending_approval: 'Pending Approval', approved: 'Approved', rejected: 'Rejected', cancelled: 'Withdrawn' }
@@ -51,6 +53,8 @@ export default function PhysicalCountDetailPage() {
   const [approverId, setApproverId] = useState('')
   const [reason, setReason] = useState('')
   const [cancelling, setCancelling] = useState(false)
+  const [removeLine, setRemoveLine] = useState<{ id: number; name: string } | null>(null)
+  const [discarding, setDiscarding] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | string[]>('')
   const [notice, setNotice] = useState('')
@@ -111,11 +115,20 @@ export default function PhysicalCountDetailPage() {
       onBack={() => router.push('/dashboard/store/cycle-count')} backTour="store-count-back-btn"
       footer={counting && (canEditCount || canSubmit || canCancel) ? <>
         {canCancel && <button data-tour="store-count-cancel-btn" type="button" onClick={() => setCancelling(true)} disabled={busy} style={{ ...sheetBtn('secondary', SHEET.INK, busy), color: DANGER.text }}><SheetIcon name="x" size={15} />Cancel count</button>}
+        {canEditCount && changed.length > 0 && <button data-tour="store-count-discard-btn" type="button" disabled={busy} onClick={() => setDiscarding(true)} style={sheetBtn('secondary', SHEET.INK, busy)}><SheetIcon name="x" size={15} />Discard unsaved</button>}
         {canEditCount && <button data-tour="store-count-save-btn" type="button" disabled={busy || !changed.length} onClick={save} style={sheetBtn('secondary', SHEET.INK, busy || !changed.length)}><SheetIcon name="check" size={15} />{busy ? 'Saving…' : 'Save counts'}</button>}
         {canSubmit && <button type="button" disabled={busy} onClick={submit} style={sheetBtn('primary', SHEET.BLUE, busy)}><SheetIcon name="send" size={16} />{busy ? 'Saving…' : 'Submit count'}</button>}
       </> : <span style={{ fontSize: 12.5, color: SHEET.MUTED, alignSelf: 'center' }}>{STATUS_LABELS[count.status] || count.status}</span>}>
       <MessageDialog open={!!error} variant="error" title="Physical Count" message={error} onClose={() => setError('')} />
       <MessageDialog open={!!notice} variant="success" title="Done" message={notice} onClose={() => setNotice('')} />
+      <ConfirmDialog open={discarding} title="Discard unsaved counts?"
+        message={`${changed.length} line(s) you typed but did not save go back to the last saved counts. Saved counts stay.`}
+        confirmLabel="Discard" danger onCancel={() => setDiscarding(false)}
+        onConfirm={() => { setDiscarding(false); apply(count) }} />
+      <ConfirmDialog open={!!removeLine} title="Remove this line from the count?"
+        message={removeLine ? `'${removeLine.name}' is taken off this count and is no longer frozen. Nothing is posted.` : ''}
+        confirmLabel="Remove line" danger onCancel={() => setRemoveLine(null)}
+        onConfirm={() => { const l = removeLine; setRemoveLine(null); if (l) run(() => storeRecordActionsApi.removeCountLine(count.id, l.id) as Promise<StorePhysicalCount>, 'Line removed from the count.') }} />
       <PromptDialog open={cancelling} title={`Cancel ${count.count_number}?`} message="Nothing is posted and the frozen items can move again."
         placeholder="Why is it being cancelled?" confirmLabel="Cancel count" danger requireValue
         onConfirm={(v) => { setCancelling(false); run(() => physicalCountsApi.cancel(count.id, v), 'Count cancelled.') }} onCancel={() => setCancelling(false)} />
@@ -161,6 +174,7 @@ export default function PhysicalCountDetailPage() {
                   <th style={thStyle}>UOM</th>
                   {['Book', 'Counted', 'First count', 'Difference'].map((h) => <th key={h} style={numThStyle}>{h}</th>)}
                   <th style={thStyle}>Remarks</th>
+                  {editable && count.items.length > 1 && <th style={thStyle} aria-label="Actions" />}
                 </tr></thead>
                 <tbody>
                   {count.items.map((l) => (
@@ -184,6 +198,12 @@ export default function PhysicalCountDetailPage() {
                             onChange={(e) => setEntries((s) => ({ ...s, [l.id]: { ...s[l.id], remarks: e.target.value } }))} />
                         ) : (l.remarks || '—')}
                       </td>
+                      {editable && count.items.length > 1 && (
+                        <td style={tdStyle}>
+                          <button type="button" data-tour="store-count-remove-line" disabled={busy} onClick={() => setRemoveLine({ id: l.id, name: `${l.item_code} — ${l.item_name}` })}
+                            style={{ background: 'none', border: 'none', color: DANGER.text, fontSize: 12.5, fontWeight: 600, cursor: 'pointer', padding: 0 }}>Remove</button>
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>

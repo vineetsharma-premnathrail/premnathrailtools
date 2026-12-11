@@ -2,12 +2,14 @@
 
 import { useEffect, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
-import { useRequireApp } from '@/hooks/useAuth'
+import { useAuth, useRequireApp } from '@/hooks/useAuth'
+import ReasonSheet from '@/components/shared/ReasonSheet'
+import { hrRecordActionsApi } from '@/lib/hrRecordActionsApi'
 import { useCan } from '@/lib/permissions'
 import { hrApi } from '@/lib/api'
 import { HrEmployeeProfile } from '@/types'
 import { TEXT } from '@/lib/theme'
-import { primaryBtnStyle, secondaryBtnStyle } from '@/components/shared/ui'
+import { dangerBtnStyle, primaryBtnStyle, secondaryBtnStyle } from '@/components/shared/ui'
 import HrNav from '@/components/hr/HrNav'
 import EmployeeProfileView, { EmployeeHeaderSummary } from '@/components/hr/employee/EmployeeProfileView'
 import EmployeeDocumentsTab from '@/components/hr/employee/EmployeeDocumentsTab'
@@ -49,6 +51,10 @@ export default function HrEmployeeDetailPage() {
   const id = vis.preview ? -1 : (idResolved ?? 0)
 
   const [emp, setEmp] = useState<HrEmployeeProfile | null>(vis.preview ? sampleEmployee : null)
+  // Admin override (2026-12-10): delete the HR record of a person with a portal account (normally set Exited).
+  // Refused by the server when the record has attendance / leave / payroll history. The account itself stays.
+  const { user: me } = useAuth()
+  const [adminDeleteOpen, setAdminDeleteOpen] = useState(false)
   const [loading, setLoading] = useState(!vis.preview)
   const [error, setError] = useState<string[]>([])
   const [tab, setTab] = useState<TabKey>('profile')
@@ -114,6 +120,9 @@ export default function HrEmployeeDetailPage() {
               {emp.has_profile ? 'Edit Profile' : 'Create HR Profile'}
             </button>
           )}
+          {emp && emp.has_profile && emp.profile_id && me?.role === 'admin' && (
+            <button type="button" style={dangerBtnStyle} onClick={() => setAdminDeleteOpen(true)}>Delete (admin)</button>
+          )}
           <button data-tour="hr-emp-back-btn" onClick={() => router.push('/dashboard/hr/employees')} type="button" style={secondaryBtnStyle}>← Back</button>
         </div>}
       </div>
@@ -168,6 +177,22 @@ export default function HrEmployeeDetailPage() {
           {tab === 'assets' && tabAllowed('assets') && <EmployeeAssetsTab userId={id} />}
         </>
       )}
+      <ReasonSheet
+        open={adminDeleteOpen}
+        title={`Delete the HR record of ${emp?.name || 'this employee'} (admin)?`}
+        message="Normally a person with a portal account is marked Exited instead. Their portal account is NOT deleted — it simply has no HR record afterwards; documents filed on the account stay on it. A record with attendance, punches, leave, overtime or corrections is never deleted. The audit log keeps the reason."
+        label="Reason for admin override"
+        placeholder="At least 10 characters, e.g. HR record created twice for the same person"
+        confirmLabel="Delete (admin)"
+        requireValue
+        onConfirm={async (reason) => {
+          if (!emp?.profile_id) return 'This person has no HR record to delete.'
+          await hrRecordActionsApi.adminDeleteRecord(emp.profile_id, reason)
+          setAdminDeleteOpen(false)
+          router.push('/dashboard/hr/employees')
+        }}
+        onCancel={() => setAdminDeleteOpen(false)}
+      />
     </div>
   )
 }

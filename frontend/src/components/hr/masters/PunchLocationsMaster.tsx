@@ -7,10 +7,11 @@ import { HrLookups, HrPunchLocation } from '@/types'
 import { TEXT } from '@/lib/theme'
 import { SheetSection, SheetIcon, Req, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
+import { hrRecordActionsApi } from '@/lib/hrRecordActionsApi'
 import MessageDialog from '@/components/erp/MessageDialog'
 import { extractErrorMessages } from '@/lib/validation'
 import { useCan } from '@/lib/permissions'
-import { sectionStyle, tableWrapStyle, thStyle, tdStyle, linkActionStyle, mutedActionStyle, ErrorBanner, ActiveBadge, Modal, MasterToolbar } from './masterUi'
+import { sectionStyle, tableWrapStyle, thStyle, tdStyle, linkActionStyle, mutedActionStyle, dangerActionStyle, ErrorBanner, ActiveBadge, Modal, MasterToolbar } from './masterUi'
 import { RowCount } from '@/components/shared/ui'
 import LocationMapPicker from '@/components/shared/LocationMapPicker'
 
@@ -22,7 +23,7 @@ const EMPTY: Form = { id: null, name: '', branch_id: '', latitude: '', longitude
  *  reason and the reporting manager approves. Sites added from the employee
  *  form appear here too; give them a map position to use them for punches. */
 export default function PunchLocationsMaster() {
-  const { can } = useCan()
+  const { can, canDelete } = useCan()
   const [rows, setRows] = useState<HrPunchLocation[]>([])
   const [lookups, setLookups] = useState<HrLookups | null>(null)
   const [loading, setLoading] = useState(true)
@@ -33,6 +34,7 @@ export default function PunchLocationsMaster() {
   const [saving, setSaving] = useState(false)
   const [formErrors, setFormErrors] = useState<string[]>([])
   const [toggleTarget, setToggleTarget] = useState<HrPunchLocation | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<HrPunchLocation | null>(null)
   const [actionErrors, setActionErrors] = useState<string[]>([])
   const [locating, setLocating] = useState(false)
   const [locateNote, setLocateNote] = useState<{ ok: boolean; text: string } | null>(null)
@@ -131,6 +133,19 @@ export default function PunchLocationsMaster() {
     }
   }
 
+  // Delete only when never used; the server says why otherwise (then deactivate instead).
+  const doDelete = async () => {
+    if (!deleteTarget) return
+    const t = deleteTarget
+    setDeleteTarget(null)
+    try {
+      await hrRecordActionsApi.deletePunchLocation(t.id)
+      load()
+    } catch (err) {
+      setActionErrors(extractErrorMessages(err, "Couldn't delete the location."))
+    }
+  }
+
   const doToggle = async () => {
     if (!toggleTarget) return
     const t = toggleTarget
@@ -157,6 +172,15 @@ export default function PunchLocationsMaster() {
 
       <ErrorBanner errors={loadError} />
       <MessageDialog open={actionErrors.length > 0} variant="error" title="Action Not Completed" message={actionErrors} onClose={() => setActionErrors([])} />
+      <ConfirmDialog
+        open={!!deleteTarget}
+        title={`Delete ${deleteTarget?.name ?? 'this location'}?`}
+        message={`"${deleteTarget?.name ?? ''}" is removed for good. Only a location no employee works at and no punch was recorded at can be deleted — otherwise deactivate it.`}
+        confirmLabel="Delete"
+        danger
+        onConfirm={doDelete}
+        onCancel={() => setDeleteTarget(null)}
+      />
       <ConfirmDialog
         open={!!toggleTarget}
         title={toggleTarget?.is_active ? 'Deactivate this location?' : 'Reactivate this location?'}
@@ -269,6 +293,7 @@ export default function PunchLocationsMaster() {
                   <span style={{ display: 'inline-flex', gap: 14 }}>
                     {can('hr', 'masters', 'edit') && <button type="button" style={linkActionStyle} onClick={() => openEdit(r)}>{r.map_url ? 'Edit' : 'Set position'}</button>}
                     {can('hr', 'masters', 'edit') && <button type="button" style={mutedActionStyle} onClick={() => setToggleTarget(r)}>{r.is_active ? 'Deactivate' : 'Activate'}</button>}
+                    {canDelete('hr', 'masters', null) && <button type="button" style={dangerActionStyle} onClick={() => setDeleteTarget(r)}>Delete</button>}
                   </span>
                 </td>
               </tr>

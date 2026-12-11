@@ -11,7 +11,8 @@ import { FormSheet, SheetSection, SheetIcon, Optional, Req, SHEET, sheetBtn, she
 import { grcApi, AccessReviewLineRow, AccessReviewRow } from '@/lib/basisApi'
 import { extractErrorMessages } from '@/lib/validation'
 import { BORDER, GLASS, SHADOWS, TEXT } from '@/lib/theme'
-import { primaryBtnStyle, secondaryBtnStyle, RowCount, Pill as UiPill } from '@/components/shared/ui'
+import { primaryBtnStyle, secondaryBtnStyle, smallSecondaryBtnStyle, RowCount, Pill as UiPill } from '@/components/shared/ui'
+import { orgRecordActionsApi } from '@/lib/orgRecordActionsApi'
 
 // Organization › Access Reviews (SAP GRC User Access Review). Every reporting
 // manager confirms or revokes the roles their reports hold; campaign admins
@@ -85,6 +86,10 @@ export default function AccessReviewsPage() {
   const [revokeReason, setRevokeReason] = useState('')
   const [revokeError, setRevokeError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [editingReview, setEditingReview] = useState<AccessReviewRow | null>(null)
+  const [editPeriod, setEditPeriod] = useState('')
+  const [editDue, setEditDue] = useState('')
+  const [editError, setEditError] = useState('')
 
   const load = useCallback(() => {
     grcApi.myLines().then(setMine).catch((e) => setError(extractErrorMessages(e, 'Could not load your review lines.').join(' ')))
@@ -120,6 +125,20 @@ export default function AccessReviewsPage() {
     if (!period.trim()) { setStartError('Enter the period this review covers, e.g. 2026-Q4.'); return }
     setBusy(true); setStartError('')
     try { const r = await grcApi.startReview(period.trim(), due || null); setPeriod(''); setDue(''); setStarting(false); setOpenId(r.id); load() } catch (e) { setStartError(extractErrorMessages(e, 'Could not start the review.').join(' ')) } finally { setBusy(false) }
+  }
+  const openEditReview = (r: AccessReviewRow) => { setEditingReview(r); setEditPeriod(r.period); setEditDue((r.due_date || '').slice(0, 10)); setEditError('') }
+  const saveReview = async () => {
+    const r = editingReview
+    if (!r) return
+    if (!editPeriod.trim()) { setEditError('Enter the period this review covers, e.g. 2026-Q4.'); return }
+    const payload: { period?: string; due_date?: string | null; clear_due_date?: boolean } = {}
+    if (editPeriod.trim() !== r.period) payload.period = editPeriod.trim()
+    if (editDue !== (r.due_date || '').slice(0, 10)) { if (editDue) payload.due_date = editDue; else payload.clear_due_date = true }
+    if (!Object.keys(payload).length) { setEditingReview(null); return }
+    setBusy(true); setEditError('')
+    try { await orgRecordActionsApi.updateAccessReview(r.id, payload); setEditingReview(null); refresh() }
+    catch (e) { setEditError(extractErrorMessages(e, 'Could not save the review.').join(' ')) }
+    finally { setBusy(false) }
   }
   const close = async () => {
     const r = closing; setClosing(null)
@@ -178,6 +197,29 @@ export default function AccessReviewsPage() {
           </div>
         </FormSheet>
       )}
+      {editingReview && (
+        <FormSheet width={580} icon="calendar" title="Edit access review" subtitle={editingReview.period}
+          onClose={() => setEditingReview(null)} busy={busy}
+          footer={<>
+            <button type="button" onClick={() => setEditingReview(null)} disabled={busy} style={sheetBtn('secondary', SHEET.INK, busy)}>Cancel</button>
+            <button type="button" onClick={saveReview} disabled={busy} style={sheetBtn('primary', SHEET.BLUE, busy)}><SheetIcon name="check" size={16} />{busy ? 'Saving…' : 'Save'}</button>
+          </>}>
+          <div style={{ padding: '20px 24px' }}>
+            {editError && <div style={errBox}>{editError}</div>}
+            <SheetSection icon="calendar" title="Campaign">
+              <div style={{ marginBottom: 14 }}>
+                <label style={sheetLabel}>Period <Req /></label>
+                <input style={sheetInput} value={editPeriod} onChange={(e) => setEditPeriod(e.target.value)} autoFocus />
+              </div>
+              <div>
+                <label style={sheetLabel}>Due date <Optional /></label>
+                <DateField value={editDue} onChange={setEditDue} placeholder="DD-MM-YYYY" />
+                <p style={sheetHint}>Only an open review can be changed; leave empty for no due date. Lines and decisions are not touched.</p>
+              </div>
+            </SheetSection>
+          </div>
+        </FormSheet>
+      )}
       <ConfirmDialog open={!!closing} title="Close this review?" confirmLabel="Close review"
         message={closing ? `${closing.pending} line(s) are still undecided — they stay as they are and are reported as not reviewed.` : ''}
         onConfirm={close} onCancel={() => setClosing(null)} />
@@ -204,7 +246,10 @@ export default function AccessReviewsPage() {
                     <td style={td}>{r.due_date ? new Date(r.due_date).toLocaleDateString('en-GB') : '—'}</td>
                     <td style={td}>{r.total}</td><td style={td}>{r.pending}</td><td style={td}>{r.kept}</td><td style={td}>{r.revoked}</td><td style={td}>{r.unassigned}</td>
                     <td style={td} onClick={(e) => e.stopPropagation()}>
-                      {canEdit && r.status === 'open' && <button type="button" style={{ ...secondaryBtnStyle, padding: '6px 12px' }} onClick={() => setClosing(r)}>Close</button>}
+                      {canEdit && r.status === 'open' && <span style={{ display: 'inline-flex', gap: 6 }}>
+                        <button type="button" style={smallSecondaryBtnStyle} onClick={() => openEditReview(r)}>Edit</button>
+                        <button type="button" style={{ ...secondaryBtnStyle, padding: '6px 12px' }} onClick={() => setClosing(r)}>Close</button>
+                      </span>}
                     </td>
                   </tr>
                 ))}

@@ -12,8 +12,9 @@ PM_TASK_STATUSES = ("todo", "in_progress", "blocked", "done", "cancelled")
 PM_TASK_OPEN_STATUSES = ("todo", "in_progress", "blocked")
 PM_TASK_PRIORITIES = ("standard", "urgent")
 # A milestone's task: To do → In progress ⇄ On hold → Done (its checklist
-# ticked first). Its checklist items are only todo / done.
-PM_SUBTASK_STATUSES = ("todo", "in_progress", "on_hold", "done")
+# ticked first). Its checklist items are only todo / done. Cancelled (with a reason, 2026-12-10) only
+# through POST /pm-ongoing/subtasks/{id}/cancel; reopened back to To do.
+PM_SUBTASK_STATUSES = ("todo", "in_progress", "on_hold", "done", "cancelled")
 # Milestone look on the plan timeline (Project Plan & Milestones).
 PM_MILESTONE_COLORS = ("#2563eb", "#0284c7", "#16a34a", "#f59e0b", "#7c3aed", "#e11d48", "#0d9488", "#475569", "#ea580c", "#db2777")
 PM_MILESTONE_ICONS = ("flag", "target", "star", "gear", "truck", "box", "check", "calendar", "clip", "user")
@@ -76,6 +77,8 @@ class PmTaskSubtask(Base, TimestampMixin):
     labels: Mapped[list | None] = mapped_column(JSON, nullable=True)
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Why the task was cancelled (status 'cancelled'); cleared when it is reopened.
+    cancel_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class PmTaskUpdate(Base, TimestampMixin):
@@ -95,6 +98,8 @@ class PmTaskUpdate(Base, TimestampMixin):
     comment: Mapped[str | None] = mapped_column(Text, nullable=True)
     # People tagged with @ in a comment — notified, and allowed to open the task.
     mention_user_ids: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # Set when the author (or an admin) corrected the remark afterwards.
+    edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class PmTaskTimeLog(Base, TimestampMixin):
@@ -124,3 +129,5 @@ class PmMilestoneMessage(Base, TimestampMixin):
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     body: Mapped[str | None] = mapped_column(Text, nullable=True)
     mention_user_ids: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # Set when the author (or an admin) corrected the message afterwards.
+    edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

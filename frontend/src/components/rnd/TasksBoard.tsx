@@ -1052,14 +1052,15 @@ export function TaskView({
         {tab === 'files' && (
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12, flexWrap: 'wrap' }}>
-              <span style={{ fontSize: 13, color: MUTED }}>Files given with the task, the assignee&apos;s work, and files sent with approval requests.</span>
+              <span style={{ fontSize: 13, color: MUTED }}>Files given with the task, the assignee&apos;s work, and files sent with approval requests.
+                {task.status === 'closed' && <> The task is completed, so its files can&apos;t be replaced or deleted — reopen it first.</>}</span>
               {canShare && <button type="button" onClick={() => choose('update')} style={{ ...sheetBtn('primary', BLUE), marginLeft: 'auto' }}><SheetIcon name="clip" size={15} /> Upload files</button>}
             </div>
             {docCount(task) === 0 ? <p style={{ fontSize: 13, color: MUTED }}>No files yet.{canShare ? ' Share files with “Upload files” — they are posted on the task’s activity.' : ''}</p> : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                 {fileGroups.filter(([, d]) => d.length).map(([title, docs]) => (
                   <div key={title}><p style={smallLabel}>{title} ({docs.length})</p><DocChips docs={docs} api={api} onChanged={onCreated}
-                    canChange={(d) => user?.role === 'admin' || canReview || (!!d.uploaded_by_id && d.uploaded_by_id === userId)} /></div>
+                    canChange={(d) => task.status !== 'closed' && (user?.role === 'admin' || canReview || (!!d.uploaded_by_id && d.uploaded_by_id === userId))} /></div>
                 ))}
               </div>
             )}

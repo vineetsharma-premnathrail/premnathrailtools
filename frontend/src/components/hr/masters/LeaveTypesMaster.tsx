@@ -6,10 +6,11 @@ import { HrLeaveType } from '@/types'
 import { TEXT } from '@/lib/theme'
 import { SheetSection, SheetIcon, Req, SHEET, sheetBtn, sheetInput, sheetLabel } from '@/components/shared/FormSheet'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
+import { hrRecordActionsApi } from '@/lib/hrRecordActionsApi'
 import { extractErrorMessages } from '@/lib/validation'
 import { useCan } from '@/lib/permissions'
 import {
-  sectionStyle, tableWrapStyle, thStyle, tdStyle, linkActionStyle, mutedActionStyle,
+  sectionStyle, tableWrapStyle, thStyle, tdStyle, linkActionStyle, mutedActionStyle, dangerActionStyle,
   ErrorBanner, Modal, MasterToolbar,
 } from './masterUi'
 import { RowCount } from '@/components/shared/ui'
@@ -44,7 +45,7 @@ function Check({ label, checked, onChange, hint }: { label: string; checked: boo
 }
 
 export default function LeaveTypesMaster() {
-  const { can } = useCan()
+  const { can, canDelete } = useCan()
   const [rows, setRows] = useState<HrLeaveType[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
@@ -54,6 +55,7 @@ export default function LeaveTypesMaster() {
   const [saving, setSaving] = useState(false)
   const [formErrors, setFormErrors] = useState<string[]>([])
   const [toggleTarget, setToggleTarget] = useState<HrLeaveType | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<HrLeaveType | null>(null)
   const [actionErrors, setActionErrors] = useState<string[]>([])
 
   const load = async () => {
@@ -109,6 +111,19 @@ export default function LeaveTypesMaster() {
     }
   }
 
+  // Delete only when never used; the server says why otherwise (then deactivate instead).
+  const doDelete = async () => {
+    if (!deleteTarget) return
+    const t = deleteTarget
+    setDeleteTarget(null)
+    try {
+      await hrRecordActionsApi.deleteLeaveType(t.id)
+      load()
+    } catch (err) {
+      setActionErrors(extractErrorMessages(err, "Couldn't delete the leave type."))
+    }
+  }
+
   const doToggle = async () => {
     if (!toggleTarget) return
     const t = toggleTarget
@@ -134,6 +149,15 @@ export default function LeaveTypesMaster() {
 
       <ErrorBanner errors={loadError} />
       <ErrorBanner errors={actionErrors} />
+      <ConfirmDialog
+        open={!!deleteTarget}
+        title={`Delete ${deleteTarget ? `${deleteTarget.code} — ${deleteTarget.name}` : 'this leave type'}?`}
+        message={`"${deleteTarget?.name ?? ''}" is removed for good. Only a leave type with no balances allotted and no leave applied can be deleted — otherwise deactivate it.`}
+        confirmLabel="Delete"
+        danger
+        onConfirm={doDelete}
+        onCancel={() => setDeleteTarget(null)}
+      />
       <ConfirmDialog
         open={!!toggleTarget}
         title={toggleTarget?.is_active ? 'Deactivate this leave type?' : 'Reactivate this leave type?'}
@@ -207,6 +231,7 @@ export default function LeaveTypesMaster() {
                   <span data-tour="hr-mst-lt-row-actions" style={{ display: 'inline-flex', gap: 14 }}>
                     {can('hr', 'masters', 'edit') && <button type="button" style={linkActionStyle} onClick={() => openEdit(r)}>Edit</button>}
                     {can('hr', 'masters', 'edit') && <button type="button" style={mutedActionStyle} onClick={() => setToggleTarget(r)}>{r.is_active ? 'Deactivate' : 'Activate'}</button>}
+                    {canDelete('hr', 'masters', null) && <button type="button" style={dangerActionStyle} onClick={() => setDeleteTarget(r)}>Delete</button>}
                   </span>
                 </td>
               </tr>

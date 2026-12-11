@@ -62,8 +62,13 @@ def generate_receipt_number(db: Session) -> str:
     from app.modules.store.service import _lock_number_series
     prefix = f"JWR-{date.today().year}-"
     _lock_number_series(db, prefix)
+    # A reversed (cancelled) receipt is removed, but its ledger rows keep its number: count those too so a
+    # number is never given out twice (2026-12-11 review H2).
     last = db.query(func.max(StoreJobWorkReceipt.receipt_number)).filter(StoreJobWorkReceipt.receipt_number.like(f"{prefix}%")).scalar()
-    return f"{prefix}{(int(last.rsplit('-', 1)[-1]) + 1) if last else 1:04d}"
+    last_ledger = db.query(func.max(StoreStockTransaction.reference_number)).filter(StoreStockTransaction.reference_type == RECEIPT_REFERENCE,
+                                                                 StoreStockTransaction.reference_number.like(f"{prefix}%")).scalar()
+    nums = [int(n.rsplit('-', 1)[-1]) for n in (last, last_ledger) if n and n.rsplit('-', 1)[-1].isdigit()]
+    return f"{prefix}{(max(nums) + 1) if nums else 1:04d}"
 
 
 # ---------------------------------------------------------------------------

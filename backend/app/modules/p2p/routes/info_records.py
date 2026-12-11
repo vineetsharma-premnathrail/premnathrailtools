@@ -4,6 +4,7 @@ history — all keyed by Item Master id (store_item_id) + vendor.
     GET   /p2p/info-records                       list (store_item_id / vendor_id / unlinked / search)
     POST  /p2p/info-records                       create for vendor + item
     PATCH /p2p/info-records/{id}                  change price / lead time / MOQ / validity
+    DELETE /p2p/info-records/{id}                 delete a saved rate never used on a PO (else End contract)
     POST  /p2p/info-records/{id}/link             one-time link of an old name-only catalog line to its item
     GET   /p2p/info-records/default-price         vendor + item -> proposed PO price
     GET   /p2p/info-records/price-history         released PO prices for an item (optionally one vendor)
@@ -157,6 +158,34 @@ def update_info_record(record_id: int, payload: InfoRecordPayload, db: Session =
         _audit(db, c.id, "updated", user, f"{user.name or user.email} changed item rate #{c.id}: " + "; ".join(changed))
     db.commit()
     return _row(c, db.get(Vendor, c.vendor_id), db.get(StoreItem, c.store_item_id) if c.store_item_id else None, svc.tally_by_po_id(db, [c.last_po_id]))
+
+
+@router.delete("/{record_id}")
+def delete_info_record(record_id: int, db: Session = Depends(get_db), user: User = Depends(require_tab_action("p2p", "vendors", "delete"))):
+    """Delete a saved item rate (2026-12-10) - only one never used on a purchase order (e.g. typed for the wrong item or
+    vendor). A rate a PO already used is part of the price history: it is ended (End contract) instead."""
+    from app.modules.p2p.models.purchase_order import P2PPurchaseOrder, P2PPurchaseOrderItem
+
+    ensure_feature_action(user, "p2p", "vendors", "info_records", "delete")
+    c = db.get(VendorCatalogItem, record_id)
+    if c is None:
+        raise HTTPException(status_code=404, detail="That item rate no longer exists — refresh the page.")
+    used = c.last_po_id is not None or bool(c.last_po_number)
+    if not used and c.store_item_id is not None:
+        used = (db.query(P2PPurchaseOrderItem.id).join(P2PPurchaseOrder, P2PPurchaseOrder.id == P2PPurchaseOrderItem.purchase_order_id)
+                .filter(P2PPurchaseOrder.vendor_id == c.vendor_id, P2PPurchaseOrderItem.store_item_id == c.store_item_id,
+                        P2PPurchaseOrder.status != "cancelled").first()) is not None
+    if used:
+        raise HTTPException(status_code=409, detail=(
+            "This rate was already used on a purchase order, so it stays as part of the price history and can't be deleted. "
+            "Use 'End contract' to stop it being offered from today."))
+    v = db.get(Vendor, c.vendor_id)
+    item = db.get(StoreItem, c.store_item_id) if c.store_item_id else None
+    _audit(db, c.id, "deleted", user, f"{user.name or user.email} deleted the item rate {v.name if v else f'vendor #{c.vendor_id}'} / "
+                                      f"{item.item_code if item else c.item_name} ({c.unit_price}).")
+    db.delete(c)
+    db.commit()
+    return {"ok": True}
 
 
 @router.post("/{record_id}/link")

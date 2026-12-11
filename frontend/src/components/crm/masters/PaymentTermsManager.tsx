@@ -11,21 +11,35 @@ import MessageDialog from '@/components/erp/MessageDialog'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
 import { extractErrorMessages } from '@/lib/validation'
 import { useCan } from '@/lib/permissions'
-import { RowCount } from '@/components/shared/ui'
+import { RowCount, Pill } from '@/components/shared/ui'
+import { crmRecordActionsApi } from '@/lib/crmRecordActionsApi'
 
 interface PaymentTerm {
   created_by_id?: number | null
   id: number
   label: string
   description: string | null
+  is_default?: boolean
 }
 
 const emptyForm = { label: '', description: '' }
 
 export default function PaymentTermsManager() {
   // Settings › Edit adds/edits/removes list entries; removing also needs to be your own entry (or admin).
-  const { user, can } = useCan()
+  const { user, can, canFeature } = useCan()
   const canEditList = can('crm', 'settings', 'edit')
+  // CRM › Settings › Set as default (feature; inherits Settings › Edit).
+  const canSetDefault = canFeature('crm', 'settings', 'defaults', 'edit')
+  const toggleDefault = async (t: PaymentTerm) => {
+    try {
+      if (t.is_default) await crmRecordActionsApi.clearDefaultPaymentTerm(t.id)
+      else await crmRecordActionsApi.setDefaultPaymentTerm(t.id)
+      load(false)
+    } catch (err) {
+      setErrorTitle('Cannot Change Default Payment Term')
+      setError(extractErrorMessages(err, 'Could not change the default payment term. Reload the page and try again.'))
+    }
+  }
   const canRemove = (createdById?: number | null) => canEditList && (user?.role === 'admin' || (createdById != null && createdById === user?.id))
   const [terms, setTerms] = useState<PaymentTerm[]>([])
   const [loading, setLoading] = useState(true)
@@ -158,10 +172,11 @@ export default function PaymentTermsManager() {
             ) : (
               terms.map((t, rowIdx) => (
                 <tr key={t.id} style={{ borderTop: '1px solid rgba(0,0,0,0.06)' }}>
-                  <td style={{ padding: '10px 14px', fontSize: 13, fontWeight: 600 }}>{t.label}</td>
+                  <td style={{ padding: '10px 14px', fontSize: 13, fontWeight: 600 }}>{t.label}{t.is_default && <> <Pill label="Default" hex="#16A34A" title="A new quotation starts with this payment term" /></>}</td>
                   <td style={{ padding: '10px 14px', fontSize: 13 }}>{t.description || '—'}</td>
                   <td style={{ padding: '10px 14px', display: 'flex', gap: 8 }}>
                     {canEditList && <button onClick={() => startEdit(t)} data-tour={rowIdx === 0 ? 'pt-row-edit-btn' : undefined} style={{ ...smallSecondaryBtnStyle }}>Edit</button>}
+                    {canSetDefault && <button onClick={() => toggleDefault(t)} data-tour={rowIdx === 0 ? 'pt-row-default-btn' : undefined} title={t.is_default ? 'New quotations will start with an empty terms box' : 'New quotations start with this term'} style={{ ...smallSecondaryBtnStyle }}>{t.is_default ? 'Clear default' : 'Set as default'}</button>}
                     {canRemove(t.created_by_id) && <button onClick={() => setPendingDelete(t)} data-tour={rowIdx === 0 ? 'pt-row-delete-btn' : undefined} style={{ ...smallDangerBtnStyle }}>Delete</button>}
                   </td>
                 </tr>

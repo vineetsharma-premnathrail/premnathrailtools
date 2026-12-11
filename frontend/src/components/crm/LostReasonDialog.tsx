@@ -17,6 +17,9 @@ type Props = {
   open: boolean
   title?: string
   initial?: Partial<LostDetails>
+  /** Confirm button text (default "Close as not ordered"; "Save lost reason" when changing a recorded one). */
+  confirmLabel?: string
+  subtitle?: string
   onConfirm: (d: LostDetails) => void
   onCancel: () => void
 }
@@ -27,7 +30,7 @@ export default function LostReasonDialog(props: Props) {
   return <LostReasonSheet {...props} />
 }
 
-function LostReasonSheet({ title, onConfirm, onCancel, initial }: Props) {
+function LostReasonSheet({ title, onConfirm, onCancel, initial, confirmLabel, subtitle }: Props) {
   const [reasons, setReasons] = useState<{ value: string; label: string }[]>([])
   const [code, setCode] = useState(initial?.lost_reason_code || '')
   const [competitor, setCompetitor] = useState(initial?.lost_to_competitor || '')
@@ -41,12 +44,12 @@ function LostReasonSheet({ title, onConfirm, onCancel, initial }: Props) {
 
   return (
     <FormSheet tour="inq-lost-dialog" width={560} icon="flag" iconColor="#dc2626" title={title || 'Close inquiry as not ordered'}
-      subtitle="Why was it lost? This feeds the CRM win / loss report. If it was set by mistake, the status can be changed back later."
+      subtitle={subtitle || 'Why was it lost? This feeds the CRM win / loss report. If it was set by mistake, the status can be changed back later.'}
       onClose={onCancel} busy={false}
       footer={<>
         <button type="button" onClick={onCancel} style={sheetBtn('secondary', SHEET.INK)}>Cancel</button>
         <button type="button" disabled={!!missing} onClick={() => onConfirm({ lost_reason_code: code, lost_to_competitor: competitor.trim() || null, lost_remarks: remarks.trim() || null })}
-          style={sheetBtn('primary', '#dc2626', !!missing)}><SheetIcon name="flag" size={16} />Close as not ordered</button>
+          style={sheetBtn('primary', '#dc2626', !!missing)}><SheetIcon name="flag" size={16} />{confirmLabel || 'Close as not ordered'}</button>
       </>}>
       <div style={{ padding: '20px 24px' }}>
         <SheetSection icon="alert" title="Lost Reason" color="#dc2626">

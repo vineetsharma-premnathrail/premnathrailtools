@@ -25,8 +25,8 @@ register_features(
         "view": "view", "create": "edit",
     }, "Post a voucher straight from an unmatched statement line (bank charges, interest, direct credits)."),
     _feature("completion", "Complete reconciliation", "action", {
-        "view": "view", "approve": "edit",
-    }, "Lock a balanced BRS as the record for its statement date."),
+        "view": "view", "approve": "edit", "cancel": "edit",
+    }, "Lock a balanced BRS as the record for its statement date, and reopen the latest completed one (with a reason)."),
 )
 
 register_features(
@@ -50,11 +50,13 @@ register_features(
 register_features(
     "accounts", "fixed_assets",
     _feature("capitalisation", "Capitalisation", "subtab", {
-        "view": "view", "create": "create",
-    }, "The Capitalisation sub-tab: invoice lines and internal orders waiting to become assets, and capitalising them."),
+        "view": "view", "create": "create", "cancel": "create",
+    }, "The Capitalisation sub-tab: invoice lines and internal orders waiting to become assets, capitalising them, and "
+       "undoing a capitalisation while no depreciation is charged on the asset (its journal is reversed)."),
     _feature("retirements", "Retirements", "subtab", {
-        "view": "view", "create": "edit",
-    }, "The Retirements sub-tab: retire (sell / scrap) all or part of an asset and see past retirements."),
+        "view": "view", "create": "edit", "cancel": "edit",
+    }, "The Retirements sub-tab: retire (sell / scrap) all or part of an asset, see past retirements, and undo the latest "
+       "one (its journal is reversed and the asset restored)."),
     _feature("asset_reconciliation", "Asset reconciliation", "subtab", {
         "view": "view",
     }, "The Reconciliation sub-tab: asset register vs the fixed-asset ledgers."),
@@ -83,8 +85,9 @@ register_features(
 register_features(
     "accounts", "currencies",
     _feature("exchange_rates", "Exchange rates", "action", {
-        "view": "view", "create": "create",
-    }, "Record a new exchange rate for a currency (used to convert foreign-currency invoices and payments)."),
+        "view": "view", "create": "create", "delete": "edit",
+    }, "Record a new exchange rate for a currency (used to convert foreign-currency invoices and payments), and delete a "
+       "rate no bill, invoice, voucher or revaluation has used yet."),
     _feature("revaluation", "FX revaluation", "subtab", {
         "view": "view", "approve": "approve", "cancel": "approve",
     }, "The Revaluation sub-tab: preview, post and cancel month-end revaluation of open foreign-currency items."),
@@ -113,6 +116,9 @@ register_features(
 
 register_features(
     "accounts", "collections",
+    _feature("notes", "Change & delete collection notes", "action", {
+        "view": "view", "edit": "edit", "delete": "edit",
+    }, "Correct or delete your own collection note on the day you wrote it (an admin any time, with a reason)."),
     _feature("dunning", "Dunning & reminder letters", "action", {
         "view": "view", "create": "create", "edit": "edit", "cancel": "edit", "print": "view",
     }, "Run dunning, see / print / edit (Word) the reminder letters and cancel a letter."),

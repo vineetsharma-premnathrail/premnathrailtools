@@ -10,6 +10,11 @@ import { FormSheet, SheetSection, SheetIcon, Req, SHEET, sheetBtn, sheetInput, s
 import { MonthPicker } from '@/components/hr/attendance/AttendanceCalendar'
 import TimeDaysTable from './TimeDaysTable'
 import { TimeDay, TimeEmployeeMonth, hhmm } from '@/components/hr/safety/types'
+import ConfirmDialog from '@/components/erp/ConfirmDialog'
+import { RowCount } from '@/components/shared/ui'
+
+type MyOt = { id: number; request_no: string; work_date: string; claimed_minutes: number; approved_minutes: number | null; status: string; reason: string | null; decision_remarks: string | null; approver_name?: string | null }
+const OT_STATUS: Record<string, string> = { pending: 'Waiting for approval', approved: 'Approved', rejected: 'Rejected', cancelled: 'Withdrawn' }
 
 const card: React.CSSProperties = {
   borderRadius: 16, background: GLASS.card, backdropFilter: GLASS.blur, WebkitBackdropFilter: GLASS.blur,
@@ -31,6 +36,8 @@ export default function MyTimeEvaluation() {
   const setClaim = (d: TimeDay | null) => { setOtReason(''); setClaimDay(d) }
   // Claiming overtime is self-service create (backend require_me_create).
   const canClaim = can('hr', 'me', 'create')
+  const [claims, setClaims] = useState<MyOt[]>([])
+  const [withdrawing, setWithdrawing] = useState<MyOt | null>(null)
 
   const load = useCallback(() => {
     hrTimeApi.me({ year: ym.y, month: ym.m }).then(setData).catch((err) => {
@@ -38,8 +45,22 @@ export default function MyTimeEvaluation() {
       if (noHrRecordMessage(err)) setNoRecord(true)
       else setError(extractErrorMessages(err, 'Could not load your time evaluation.'))
     })
+    hrTimeApi.myOvertime().then((rows: MyOt[]) => setClaims(rows)).catch(() => setClaims([]))
   }, [ym])
   useEffect(() => { load() }, [load])
+
+  const doWithdraw = async () => {
+    const ot = withdrawing
+    setWithdrawing(null)
+    if (!ot) return
+    try {
+      await hrTimeApi.cancelOvertime(ot.id)
+      setError([]); setNotice(`${ot.request_no} withdrawn. You can claim the day again if the hours change.`)
+      load()
+    } catch (err) { setError(extractErrorMessages(err, `${ot.request_no} could not be withdrawn.`)) }
+  }
+  const monthPrefix = `${ym.y}-${String(ym.m).padStart(2, '0')}`
+  const monthClaims = claims.filter((c) => c.work_date.startsWith(monthPrefix))
 
   const doClaim = async (reason: string) => {
     const d = claim
@@ -87,6 +108,38 @@ export default function MyTimeEvaluation() {
         </div>
       )}
       {data && <TimeDaysTable days={data.days} onClaim={canClaim ? setClaim : undefined} />}
+      {monthClaims.length > 0 && (
+        <div style={{ ...card, marginTop: 12, padding: 0, overflowX: 'auto' }}>
+          <div style={{ padding: '10px 14px', fontSize: 13.5, fontWeight: 700, color: TEXT.heading }}>My overtime claims this month</div>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
+            <thead>
+              <tr style={{ textAlign: 'left', color: TEXT.muted }}>
+                {['Request', 'Day', 'Claimed', 'Approved', 'Status', ''].map((h, hi) => <th key={h} style={{ padding: '6px 14px', fontWeight: 700 }}>{h}{hi === 0 && <RowCount count={monthClaims.length} />}</th>)}
+              </tr>
+            </thead>
+            <tbody>
+              {monthClaims.map((c) => (
+                <tr key={c.id} style={{ borderTop: `1px solid ${GLASS.border}` }}>
+                  <td style={{ padding: '6px 14px', fontWeight: 600 }}>{c.request_no}</td>
+                  <td style={{ padding: '6px 14px' }}>{c.work_date.split('-').reverse().join('-')}</td>
+                  <td style={{ padding: '6px 14px' }}>{hhmm(c.claimed_minutes)} h</td>
+                  <td style={{ padding: '6px 14px' }}>{c.approved_minutes != null ? `${hhmm(c.approved_minutes)} h` : '—'}</td>
+                  <td style={{ padding: '6px 14px' }}>{OT_STATUS[c.status] || c.status}{c.status === 'pending' && c.approver_name ? ` (${c.approver_name})` : ''}{c.decision_remarks ? ` — ${c.decision_remarks}` : ''}</td>
+                  <td style={{ padding: '6px 14px', textAlign: 'right' }}>
+                    {c.status === 'pending' && canClaim && (
+                      <button type="button" style={sheetBtn('secondary', SHEET.INK)} onClick={() => setWithdrawing(c)}>Withdraw</button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p style={{ ...sheetHint, padding: '0 14px 10px' }}>A claim can be withdrawn while it waits for approval. To change the hours, withdraw it and claim the day again.</p>
+        </div>
+      )}
+      <ConfirmDialog open={!!withdrawing} title={`Withdraw ${withdrawing?.request_no ?? ''}?`}
+        message={withdrawing ? `Your overtime claim of ${hhmm(withdrawing.claimed_minutes)} h for ${withdrawing.work_date.split('-').reverse().join('-')} is taken back from your manager. You can claim the day again later.` : ''}
+        confirmLabel="Withdraw" onConfirm={doWithdraw} onCancel={() => setWithdrawing(null)} />
       {claim && (
         <FormSheet width={580} icon="clock" title={`Claim ${hhmm(claim.ot_minutes)} h overtime`}
           subtitle={`For ${claim.date.split('-').reverse().join('-')}. Your reporting manager approves it; only approved hours go to payroll.`}

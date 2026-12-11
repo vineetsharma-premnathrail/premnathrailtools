@@ -15,6 +15,8 @@ import { QualityDefectCode, QualityInspectionLot, QualityLotResult } from '@/typ
 import { TEXT } from '@/lib/theme'
 import QualityNav from '@/components/quality/QualityNav'
 import PromptDialog from '@/components/erp/PromptDialog'
+import ConfirmDialog from '@/components/erp/ConfirmDialog'
+import { qualityRecordActionsApi } from '@/lib/qualityRecordActionsApi'
 import MessageDialog from '@/components/erp/MessageDialog'
 import { qualityPrintApi } from '@/lib/qualityPrintApi'
 import { downloadBlob } from '@/lib/reports/download'
@@ -102,6 +104,17 @@ export default function LotDetailPage() {
   const [printing, setPrinting] = useState(false)
   const [cancelOpen, setCancelOpen] = useState(false)
   const [gauges, setGauges] = useState<QualityGauge[]>([])
+  // Drafts as last loaded — "Discard unsaved" goes back to them.
+  const [savedDrafts, setSavedDrafts] = useState<Record<number, Draft>>({})
+  // One confirm for one-click changes (sampling state, inspector, clear a row).
+  const [confirm, setConfirm] = useState<{ title: string; message: string; label: string; danger?: boolean; go: () => void } | null>(null)
+  const [details, setDetails] = useState<{ quantity: string; batch_number: string; vendor_name: string; remarks: string } | null>(null)
+  const [recallOpen, setRecallOpen] = useState(false)
+  const [reopenOpen, setReopenOpen] = useState(false)
+  const [adminCancelOpen, setAdminCancelOpen] = useState(false)
+  const isAdmin = !preview && user?.role === 'admin'
+  const canEditDetails = !preview && canFeature('quality', 'inspection_lots', 'lot_details', 'edit')
+  const canRecall = !preview && (isAdmin || canFeature('quality', 'inspection_lots', 'recall_results', 'approve'))
 
   const apply = (l: QualityInspectionLot) => {
     setLot(l)
@@ -115,6 +128,7 @@ export default function LotDetailPage() {
       }
     }
     setDrafts(d)
+    setSavedDrafts(d)
   }
 
   useEffect(() => {
@@ -165,6 +179,25 @@ export default function LotDetailPage() {
   // The results grid follows Inspection Lots › Inspection results › Edit (or My Inspections › Edit on your lot).
   const resultsEditable = editable && canRecord
   const setDraft = (id: number, patch: Partial<Draft>) => setDrafts((d) => ({ ...d, [id]: { ...d[id], ...patch } }))
+  const draftsDirty = JSON.stringify(drafts) !== JSON.stringify(savedDrafts)
+  // Lot details: manual lots only (GRN / work order / job work lots take them from their source document).
+  const detailsEditable = lotOpen && lot.source_type === 'manual' && (canEditDetails || myLot)
+  const saveDetails = async () => {
+    if (!details) return
+    const payload: Record<string, unknown> = {}
+    const qty = Number(details.quantity)
+    if (details.quantity.trim() === '' || Number.isNaN(qty) || qty <= 0) { setError('Quantity must be a number above zero.'); return }
+    if (qty !== lot.quantity) payload.quantity = qty
+    if ((details.batch_number.trim() || null) !== (lot.batch_number || null)) payload.batch_number = details.batch_number
+    if ((details.vendor_name.trim() || null) !== (lot.vendor_name || null)) payload.vendor_name = details.vendor_name
+    if ((details.remarks.trim() || null) !== (lot.remarks || null)) payload.remarks = details.remarks
+    if (!Object.keys(payload).length) { setDetails(null); return }
+    if (await run(() => qualityRecordActionsApi.updateLotDetails(lot.id, payload), 'The lot details could not be saved.')) setDetails(null)
+  }
+  const userName = (id: string) => users.find((u) => String(u.id) === id)?.name || 'this user'
+  // Admin may cancel a production gate lot (no stock behind it; the gate is released) — with a reason, audited.
+  // Other sources (GRN / Before-PO line, work order output, job work, NCR) wait for the lot's decision, so they are never cancelled.
+  const adminCancellable = isAdmin && lotOpen && lot.source_type === 'work_order_operation' && !lot.stock_in_quality
 
   const saveResults = () => {
     const entries = lot.results.map((r) => {
@@ -232,12 +265,27 @@ export default function LotDetailPage() {
         confirmLabel="Cancel lot" danger onCancel={() => setCancelOpen(false)}
         onConfirm={(reason) => { setCancelOpen(false); run(() => qualityApi.cancelLot(lot.id, reason), 'Failed to cancel the lot.') }} />
 
+      <ConfirmDialog open={!!confirm} title={confirm?.title || ''} message={confirm?.message || ''} confirmLabel={confirm?.label || 'Confirm'}
+        danger={confirm?.danger ?? true} onCancel={() => setConfirm(null)} onConfirm={() => { const c = confirm; setConfirm(null); c?.go() }} />
+      <PromptDialog open={recallOpen} title="Send the results back?" requireValue danger={false} confirmLabel="Send back" placeholder="Why the results go back…"
+        message={`Lot ${lot.lot_number} goes back to In inspection so the inspector can correct the results and submit again. The inspector sees your reason.`}
+        onCancel={() => setRecallOpen(false)}
+        onConfirm={(reason) => { setRecallOpen(false); run(() => qualityRecordActionsApi.recallResults(lot.id, reason), 'The results could not be sent back.') }} />
+      <PromptDialog open={reopenOpen} title="Reopen this decision (admin)?" requireValue confirmLabel="Reopen decision" placeholder="Reason for admin override (at least 10 characters)…"
+        message={`A decision is final for normal users (they raise a re-inspection lot or an NCR). As admin you can reverse it: the accepted / rejected stock moves back to Quality stock and the lot waits for a new decision. Refused when the decision already reached a GRN, work order, NCR, vendor history or a document. Reason for admin override — it is recorded in the audit log.`}
+        onCancel={() => setReopenOpen(false)}
+        onConfirm={(reason) => { setReopenOpen(false); run(() => qualityRecordActionsApi.adminReopenLot(lot.id, reason), 'The decision could not be reopened.') }} />
+      <PromptDialog open={adminCancelOpen} title="Cancel this lot (admin)?" requireValue confirmLabel="Cancel lot" placeholder="Reason for admin override (at least 10 characters)…"
+        message={`Normally only manual lots are cancelled. Lot ${lot.lot_number} is the quality gate of ${lot.source_reference || 'a work order operation'} and holds no stock, so an admin may cancel it — the gate is released and Production can request a fresh inspection. Reason for admin override — it is recorded in the audit log.`}
+        onCancel={() => setAdminCancelOpen(false)}
+        onConfirm={(reason) => { setAdminCancelOpen(false); run(() => qualityRecordActionsApi.cancelLot(lot.id, reason, reason), 'The lot could not be cancelled.') }} />
+
       <PageHeader title={lot.lot_number} subtitle={`Quality · ${INSPECTION_TYPE_LABELS[lot.inspection_type] || lot.inspection_type} lot`}>
         {canPrint && <button type="button" disabled={printing} onClick={printReport} style={secondaryBtnStyle}>{printing ? 'Preparing…' : 'Print F/STR/01 (Excel)'}</button>}
         {!preview && <button type="button" onClick={() => router.push('/dashboard/quality/lots')} style={secondaryBtnStyle}>← Back</button>}
       </PageHeader>
       {/* Server refusals (no permission, same person decides, stock rules…) come back with the real reason and the fix. */}
-      <MessageDialog open={!sheet && !cancelOpen && !!error} variant="error" title="This could not be done"
+      <MessageDialog open={!sheet && !cancelOpen && !details && !!error} variant="error" title="This could not be done"
         message={error || ''} onClose={() => setError('')} />
 
       <DetailCard>
@@ -299,7 +347,12 @@ export default function LotDetailPage() {
           <div style={{ flex: '0 1 200px', minWidth: 170 }}>
             <Field label="Sampling state">
               <Select style={inputStyle} value={lot.sampling_severity} disabled={lot.status !== 'created' || busy || !canWork}
-                onChange={(e) => run(() => qualityApi.setLotSampling(lot.id, e.target.value), 'Failed to change sampling.')}>
+                onChange={(e) => {
+                  const v = e.target.value
+                  setConfirm({ title: 'Change the sampling state?', label: 'Change sampling', danger: false,
+                    message: `Sampling of lot ${lot.lot_number} becomes ${v}. The sample size of every characteristic is worked out again.`,
+                    go: () => run(() => qualityApi.setLotSampling(lot.id, v), 'The sampling state could not be changed.') })
+                }}>
                 <option value="normal">Normal</option><option value="tightened">Tightened</option><option value="reduced">Reduced</option>
               </Select>
             </Field>
@@ -308,7 +361,18 @@ export default function LotDetailPage() {
             <Field label="Inspector">
               <Select style={inputStyle} value={lot.assigned_to_id ? String(lot.assigned_to_id) : ''} disabled={!lotOpen || !canAssign || busy}
                 title={!canAssign && !preview ? 'Assigning the inspector needs Quality › Inspection Lots › Assign inspector › Edit — ask an admin.' : undefined}
-                onChange={(e) => e.target.value && run(() => qualityApi.assignLot(lot.id, Number(e.target.value)), 'Failed to assign the lot.')}>
+                onChange={(e) => {
+                  const v = e.target.value
+                  setConfirm(v ? {
+                    title: 'Assign the inspector?', label: 'Assign', danger: false,
+                    message: `Lot ${lot.lot_number} goes to ${userName(v)}, who is told about it.`,
+                    go: () => run(() => qualityRecordActionsApi.assignLot(lot.id, Number(v)), 'The inspector could not be assigned.'),
+                  } : {
+                    title: 'Make the lot unassigned?', label: 'Unassign', danger: false,
+                    message: `Lot ${lot.lot_number} leaves ${lot.assigned_to_name || 'its inspector'} and goes back to "Unassigned" — any inspector can pick it up from My Inspections.`,
+                    go: () => run(() => qualityRecordActionsApi.assignLot(lot.id, null), 'The inspector could not be removed.'),
+                  })
+                }}>
                 <option value="">Unassigned</option>
                 {users.filter((u) => allowInspector(u.id) || u.id === lot.assigned_to_id).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
               </Select>
@@ -332,8 +396,17 @@ export default function LotDetailPage() {
           {canWork && lot.status === 'created' && (
             <button type="button" disabled={busy} style={primaryBtnStyle} onClick={() => run(() => qualityApi.lotAction(lot.id, 'start'), 'Failed to start the inspection.')}>Start inspection</button>
           )}
+          {lotOpen && lot.source_type === 'manual' && (detailsEditable ? (
+            <button type="button" disabled={busy} style={secondaryBtnStyle} onClick={() => { setError(''); setDetails({ quantity: String(lot.quantity), batch_number: lot.batch_number || '', vendor_name: lot.vendor_name || '', remarks: lot.remarks || '' }) }}>Edit lot details</button>
+          ) : !preview && <span style={{ fontSize: 12, color: TEXT.muted, alignSelf: 'center' }}>Changing the lot details needs Quality › Inspection Lots › Lot details › Edit (or My Inspections › Edit on your own lot) — ask an admin.</span>)}
           {lot.source_type === 'manual' && !lot.stock_in_quality && editable && (
             <button type="button" disabled={busy} style={dangerBtnStyle} onClick={() => setCancelOpen(true)}>Cancel lot</button>
+          )}
+          {adminCancellable && (
+            <button type="button" disabled={busy} style={dangerBtnStyle} onClick={() => setAdminCancelOpen(true)}>Cancel lot (admin)</button>
+          )}
+          {isAdmin && (lot.status === 'decision_made' || lot.status === 'closed') && (
+            <button type="button" disabled={busy} style={dangerBtnStyle} onClick={() => setReopenOpen(true)}>Reopen decision (admin)</button>
           )}
           {canEdit && lot.status === 'decision_made' && (
             <button type="button" disabled={busy} style={primaryBtnStyle} onClick={() => run(() => qualityApi.lotAction(lot.id, 'close'), 'Failed to close the lot.')}>Close lot</button>
@@ -346,6 +419,7 @@ export default function LotDetailPage() {
       <VisSection vis={vis} k="detail_results">
       <SheetBlock icon="list" title={`Results (${lot.results.length} characteristics)`}
         extra={resultsEditable && (lot.results.length > 0 || (lot.skip_lot && !!lot.plan_id)) ? <>
+          {draftsDirty && <button type="button" disabled={busy} style={sheetBtn('secondary', SHEET.INK, busy)} onClick={() => setDrafts(savedDrafts)}><SheetIcon name="x" size={14} />Discard unsaved</button>}
           <button type="button" disabled={busy} style={sheetBtn('secondary', SHEET.INK, busy)} onClick={saveResults}><SheetIcon name="check" size={14} />{busy ? 'Saving…' : 'Save results'}</button>
           {lot.status === 'in_inspection' && canSubmitResults && (
             <button type="button" disabled={busy} style={sheetBtn('primary', SHEET.BLUE, busy)} onClick={() => run(() => qualityApi.lotAction(lot.id, 'submit-results'), 'Failed to submit results.')}><SheetIcon name="send" size={14} />Submit results for decision</button>
@@ -416,6 +490,13 @@ export default function LotDetailPage() {
                       <td style={cell}>
                         {r.result ? <Pill text={r.result === 'pass' ? 'Pass' : 'Fail'} hex={r.result === 'pass' ? '#16A34A' : '#DC2626'} /> : <span style={{ color: TEXT.muted }}>Pending</span>}
                         {r.recorded_by_name && <div style={{ fontSize: 11, color: TEXT.muted, marginTop: 4 }}>{r.recorded_by_name}</div>}
+                        {resultsEditable && lot.status === 'in_inspection' && r.result && (
+                          <button type="button" disabled={busy} onClick={() => setConfirm({
+                            title: 'Clear this result?', label: 'Clear row',
+                            message: `The recorded result of "${r.characteristic_name}" is removed (values, defects, defect code, gauge and remarks). Record it again before submitting.`,
+                            go: () => run(() => qualityRecordActionsApi.clearResult(lot.id, r.id), 'The result could not be cleared.'),
+                          })} style={{ background: 'none', border: 'none', padding: 0, marginTop: 4, color: '#DC2626', cursor: 'pointer', fontWeight: 600, fontSize: 11.5 }}>Clear</button>
+                        )}
                       </td>
                     </tr>
                   )
@@ -446,9 +527,11 @@ export default function LotDetailPage() {
               {lot.failed_count} characteristic(s) failed.{lot.critical_failed ? ' A critical characteristic failed — the lot can only be rejected (rule 4).' : ''}
             </p>
           )}
-          {canDecide
-            ? <div><button type="button" disabled={busy} style={primaryBtnStyle} onClick={() => openSheet('decision')}>Record decision</button></div>
-            : <p style={{ fontSize: 13, color: TEXT.muted, margin: 0 }}>Results are in — waiting for a Quality engineer / head to record the decision.</p>}
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            {canDecide && <button type="button" disabled={busy} style={primaryBtnStyle} onClick={() => openSheet('decision')}>Record decision</button>}
+            {canRecall && !preview && <button type="button" disabled={busy} style={secondaryBtnStyle} onClick={() => setRecallOpen(true)}>Send results back</button>}
+          </div>
+          {!canDecide && <p style={{ fontSize: 13, color: TEXT.muted, margin: 0 }}>Results are in — waiting for a Quality engineer / head to record the decision (Quality › Inspection Lots › Usage decision › Approve).</p>}
         </Section>
         </VisSection>
       )}
@@ -495,6 +578,30 @@ export default function LotDetailPage() {
           </>}
         </Section>
         </VisSection>
+      )}
+      {details && (
+        <ActionSheet icon="edit" title="Edit lot details" subtitle={`${lot.lot_number} · ${lot.item_name}`} onClose={() => { if (!busy) { setDetails(null); setError('') } }}
+          busy={busy} error={error} submitLabel="Save details" onSubmit={saveDetails}>
+          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+            <div style={{ flex: '1 1 150px' }}>
+              <label style={sheetLabel}>Quantity{lot.uom ? ` (${lot.uom})` : ''} <Req /></label>
+              <input type="number" min={0} style={sheetInput} value={details.quantity} disabled={lot.results.some((r) => !!r.result)}
+                onChange={(e) => setDetails({ ...details, quantity: e.target.value })} />
+            </div>
+            <div style={{ flex: '1 1 150px' }}>
+              <label style={sheetLabel}>Batch / serial <Optional /></label>
+              <input style={sheetInput} value={details.batch_number} disabled={lot.stock_in_quality} onChange={(e) => setDetails({ ...details, batch_number: e.target.value })} />
+            </div>
+          </div>
+          <p style={sheetHint}>
+            {lot.results.some((r) => !!r.result) ? 'Quantity is locked: results are recorded and the sample sizes follow it — clear those rows first. ' : lot.stock_in_quality ? 'A new quantity moves the difference between Free and Quality stock. ' : ''}
+            {lot.stock_in_quality ? 'Batch is locked while Quality stock is held under it — cancel the lot and raise a new one to change it.' : ''}
+          </p>
+          <label style={{ ...sheetLabel, marginTop: 14 }}>Vendor <Optional /></label>
+          <input style={sheetInput} value={details.vendor_name} onChange={(e) => setDetails({ ...details, vendor_name: e.target.value })} />
+          <label style={{ ...sheetLabel, marginTop: 14 }}>Remarks <Optional /></label>
+          <textarea style={{ ...sheetInput, minHeight: 60 }} value={details.remarks} onChange={(e) => setDetails({ ...details, remarks: e.target.value })} />
+        </ActionSheet>
       )}
       {sheet === 'cert' && (
         <ActionSheet icon="doc" title="Test certificate / MTC" subtitle={`${lot.lot_number} · ${lot.item_name}`} onClose={closeSheet} busy={busy} error={error}

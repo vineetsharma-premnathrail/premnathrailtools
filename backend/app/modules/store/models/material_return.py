@@ -19,7 +19,7 @@ from app.db.mixins import TimestampMixin
 # engine approves it. `cancelled` = the requester withdrew it. Returns raised
 # before the move keep one StoreMaterialReturnApproval step per approver group
 # (history, and the old decide path for any still pending).
-STORE_RETURN_STATUSES = ("pending_approval", "approved", "rejected", "cancelled")
+STORE_RETURN_STATUSES = ("pending_approval", "approved", "rejected", "cancelled", "reversed")  # reversed = admin reversal (2026-12-10)
 
 
 class StoreMaterialReturn(Base, TimestampMixin):

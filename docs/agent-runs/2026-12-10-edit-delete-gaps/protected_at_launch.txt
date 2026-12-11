@@ -1,0 +1,75 @@
+ M backend/app/core/events/direct_supply_finance.py
+ M backend/app/core/features/store.py
+ M backend/app/modules/hr/routes/attendance.py
+ M backend/app/modules/hr/routes/lifecycle.py
+ M backend/app/modules/hr/routes/time_evaluation.py
+ M backend/app/modules/hr/schemas/lifecycle.py
+ M backend/app/modules/hr/services/attendance.py
+ M backend/app/modules/hr/services/biometric.py
+ M backend/app/modules/hr/services/calendar.py
+ M backend/app/modules/hr/services/employee_history.py
+ M backend/app/modules/hr/services/geo_punch.py
+ M backend/app/modules/hr/services/lifecycle.py
+ M backend/app/modules/hr/services/punches.py
+ M backend/app/modules/hr/services/time_evaluation.py
+ M backend/app/modules/hr/settings.py
+ M backend/app/modules/p2p/grn_documents.py
+ M backend/app/modules/p2p/routes/goods_receipts.py
+ M backend/app/modules/p2p/routes/po_terms.py
+ M backend/app/modules/p2p/schemas/goods_receipt.py
+ M backend/app/modules/rnd/routes/documents.py
+ M backend/app/modules/rnd/routes/requirement_work.py
+ M backend/app/modules/store/routes/items.py
+ M backend/app/modules/store/routes/material_issues.py
+ M backend/app/modules/store/schemas/item.py
+ M backend/app/modules/store/schemas/material_issue.py
+ M backend/app/tasks/hr_reminders.py
+ M backend/app/tests/test_assignee_rules_hr.py
+ M backend/app/tests/test_rnd_task_file_change.py
+ M frontend/src/app/dashboard/hr/approvals/page.tsx
+ M frontend/src/app/dashboard/hr/attendance/time-evaluation/page.tsx
+ M frontend/src/app/dashboard/hr/employees/page.tsx
+ M frontend/src/app/dashboard/hr/lifecycle/[id]/page.tsx
+ M frontend/src/app/dashboard/hr/lifecycle/page.tsx
+ M frontend/src/app/dashboard/store/[id]/page.tsx
+ M frontend/src/app/dashboard/store/grn/[id]/page.tsx
+ M frontend/src/app/dashboard/store/grn/new/page.tsx
+ M frontend/src/app/dashboard/store/issues/[id]/page.tsx
+ M frontend/src/components/hr/attendance/AttendanceCalendar.tsx
+ M frontend/src/components/hr/employee/EmployeeHistorySection.tsx
+ M frontend/src/components/hr/lifecycle/ChecklistPanel.tsx
+ M frontend/src/components/hr/lifecycle/CompletionPanel.tsx
+ M frontend/src/components/hr/masters/ChecklistTemplatesMaster.tsx
+ M frontend/src/components/p2p/POTrackingDetail.tsx
+ M frontend/src/components/rnd/RequirementDocumentsTab.tsx
+ M frontend/src/components/rnd/TasksBoard.tsx
+ M frontend/src/components/shared/TableFit.tsx
+ M frontend/src/lib/api.ts
+ M frontend/src/lib/tour/configs/hrLifecycleDetail.ts
+ M frontend/src/lib/tour/configs/hrLifecycleList.ts
+ M frontend/src/lib/tour/configs/hrMastersChecklists.ts
+ M frontend/src/styles/globals.css
+ M frontend/src/types/index.ts
+ M mobile/lib/modules/maintenance/mt_common.dart
+ M mobile/lib/modules/production/prod_common.dart
+?? .idea/
+?? .playwright-mcp/
+?? backend/app/modules/hr/services/attendance_rules.py
+?? backend/app/modules/hr/services/exit_stop.py
+?? backend/app/modules/hr/services/status_report.py
+?? backend/app/modules/p2p/grn_edit.py
+?? backend/app/modules/store/uom_rename.py
+?? backend/app/tests/test_grn_edit.py
+?? backend/app/tests/test_hr_attendance_rules.py
+?? backend/app/tests/test_hr_lifecycle_year_probation_exit.py
+?? backend/app/tests/test_p2p_admin_replace_tally.py
+?? backend/app/tests/test_store_issue_edit.py
+?? backend/app/tests/test_store_item_unit_rename.py
+?? docs/videos/
+?? docs/videos_en/
+?? frontend/src/components/p2p/AdminReplaceTallyDialog.tsx
+?? frontend/src/components/store/EditGrnSheet.tsx
+?? frontend/src/components/store/EditIssueSheet.tsx
+?? frontend/src/components/store/GrnPoPreview.tsx
+?? frontend/src/components/store/RenameUnitDialog.tsx
+?? user_guides_en/

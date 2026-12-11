@@ -113,6 +113,12 @@ register_direct(
     default_channels=BELL_TEAMS, kind="assignment",
 )
 register_direct(
+    "p2p", "p2p_po_tally_replaced", "Approved PO's Tally file replaced by an admin",
+    "The PO's purchaser, the Accounts users, whoever uploaded the old file and the PO's approvers",
+    "an admin replaces the Tally PO number and PDF of a PO that was already approved (with the admin's remarks)",
+    default_channels=BELL_TEAMS, kind="info",
+)
+register_direct(
     "p2p", "p2p_po_desk_po_ready", "PO approved - send it to the store", "The Accounts users",
     "a PO Accounts uploaded is fully approved (it goes to the store with that approval)", default_channels=BELL_TEAMS, kind="assignment",
 )
@@ -135,6 +141,10 @@ register_direct(
 register_direct(
     "p2p", "p2p_rfq_awards_cleared", "Your awards were taken back", "The RFQ purchaser",
     "someone else takes the awards of your RFQ back to the quotes", default_channels=BELL, kind="info",
+)
+register_direct(
+    "p2p", "p2p_rfq_cancelled", "RFQ cancelled", "The RFQ purchaser",
+    "someone else cancels your RFQ (its requisition lines go back to open)", default_channels=BELL, kind="info",
 )
 
 # ── Procurement: purchase order approval and receiving ──────────────────────

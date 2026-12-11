@@ -13,7 +13,7 @@ from app.modules.store.services.plant_access import ensure_location_allowed
 from app.modules.store.models.item import StoreItem
 from app.modules.store.models.location import StoreLocation
 from app.modules.store.models.material_issue import StoreMaterialIssue, StoreMaterialIssueItem
-from app.modules.store.schemas.material_issue import StoreMaterialIssueCreate, StoreMaterialIssueResponse
+from app.modules.store.schemas.material_issue import StoreMaterialIssueCreate, StoreMaterialIssueResponse, StoreMaterialIssueUpdate
 from app.modules.store.service import generate_material_issue_number
 from app.modules.store.services.stock_ledger import post_stock_transaction
 from app.modules.store.routes.doc_types import doc_type_labels, get_doc_type
@@ -403,7 +403,9 @@ async def get_material_issue(
         raise HTTPException(status_code=404, detail="Material issue not found")
     ensure_any_store_action(user, ("issues", "view"), ("returns", "create"))
     ensure_in_scope(db, user, issue)
-    return _to_response(db, issue)
+    resp = _to_response(db, issue)
+    resp.edit_blocked_reason = _edit_blocked_reason(db, issue)
+    return resp
 
 
 @router.post("", response_model=StoreMaterialIssueResponse)
@@ -620,3 +622,197 @@ async def create_material_issue(
     db.refresh(issue)
     issue = db.query(StoreMaterialIssue).options(selectinload(StoreMaterialIssue.items)).filter(StoreMaterialIssue.id == issue.id).first()
     return _to_response(db, issue)
+
+
+# ─────────────────────────────── Edit (owner, 2026-12-10) ───────────────────────────────
+# A posted issue is edited by putting the old lines' stock back (return_in, at the cost it left
+# with) and issuing the new lines again under the same number and date. Types whose issue drives
+# another module (job work challan, dispatch, service spares), PR issues, serialised items and
+# issues with returns are not edited here — each gets a reason telling the user what to do.
+_NO_EDIT_TYPES = {
+    "job_work": "it is a job work challan (stock is with the vendor) — use Job Work to receive back, or Returns",
+    "dispatch": "it is a dispatch to a customer (Quality / Finance cleared it) — use Returns for material that came back",
+    "service": "its spares are booked on the service request — use Returns for spares that came back",
+}
+
+
+def _edit_blocked_reason(db: Session, issue: StoreMaterialIssue) -> str | None:
+    if issue.issue_type in _NO_EDIT_TYPES:
+        return f"This issue can't be edited because {_NO_EDIT_TYPES[issue.issue_type]}."
+    if issue.p2p_request_id:
+        return ("This issue was made from a Purchase Requisition (stock issued against the PR), so it can't be edited here. "
+                "Use Returns for material that came back.")
+    if any(line.serial_numbers for line in issue.items):
+        return "This issue has serial-numbered units, so it can't be edited. Use Returns to take units back."
+    from app.modules.store.models.material_return import StoreMaterialReturn
+    ret = db.query(StoreMaterialReturn.return_number).filter(StoreMaterialReturn.source_issue_id == issue.id).first()
+    if ret:
+        return f"Material has already been returned against this issue ({ret[0]}), so it can't be edited. Use Returns for further changes."
+    return None
+
+
+def _issued_cost(db: Session, issue: StoreMaterialIssue, line: StoreMaterialIssueItem) -> float | None:
+    """The unit cost the line's stock left the store at (its latest issue posting)."""
+    from app.modules.store.models.stock_transaction import StoreStockTransaction as T
+    q = db.query(T.unit_cost).filter(T.reference_type == "material_issue", T.reference_number == issue.issue_number,
+                                     T.transaction_type == "issue", T.item_id == line.item_id, T.location_id == issue.location_id)
+    q = q.filter(T.batch_number == line.batch_number) if line.batch_number else q.filter(T.batch_number.is_(None))
+    row = q.order_by(T.id.desc()).first()
+    return float(row[0]) if row and row[0] is not None else None
+
+
+def _line_text(lines, items_by_id) -> str:
+    out = []
+    for ln in lines:
+        it = items_by_id.get(ln.item_id)
+        out.append(f"{it.item_code if it else ln.item_id} × {float(ln.quantity):g}" + (f" (batch {ln.batch_number})" if ln.batch_number else ""))
+    return ", ".join(out) or "none"
+
+
+@router.put("/{issue_id}", response_model=StoreMaterialIssueResponse)
+async def update_material_issue(
+    issue_id: int,
+    payload: StoreMaterialIssueUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_tab_action("store", "issues", "edit")),
+):
+    from app.core.audit import record_audit
+    from app.core.data_scope import ensure_can_change
+    from app.modules.store.services import serials as serial_svc
+    from app.modules.store.services.batches import allocate_issue
+    from app.modules.store.services.bins import BinError, ensure_pick_possible, validate_bin
+
+    issue = (db.query(StoreMaterialIssue).options(selectinload(StoreMaterialIssue.items))
+             .filter(StoreMaterialIssue.id == issue_id).with_for_update().first())
+    if not issue:
+        raise HTTPException(status_code=404, detail=f"Material issue #{issue_id} doesn't exist. Open it again from the Issues list.")
+    ensure_in_scope(db, user, issue)
+    ensure_can_change(db, user, issue, action="edit")
+    ensure_location_allowed(db, user, issue.location_id)
+    blocked = _edit_blocked_reason(db, issue)
+    if blocked:
+        raise HTTPException(status_code=409, detail=blocked)
+    if not payload.items:
+        raise HTTPException(status_code=422, detail="Keep at least one item line. To take everything back, use Returns instead.")
+    reason = payload.reason.strip()
+    if not reason:
+        raise HTTPException(status_code=422, detail="Say why the issue is being changed (Reason for the change) — it is kept in the issue's history.")
+
+    location = db.get(StoreLocation, issue.location_id)
+    items_by_id = {i.id: i for i in db.query(StoreItem).filter(
+        StoreItem.id.in_({p.item_id for p in payload.items} | {ln.item_id for ln in issue.items})).all()}
+    for p in payload.items:
+        it = items_by_id.get(p.item_id)
+        if it is None:
+            raise HTTPException(status_code=422, detail=f"Item #{p.item_id} wasn't found — pick it again from the list.")
+        if not (p.quantity > 0):
+            raise HTTPException(status_code=422, detail=f"Quantity for '{it.item_name}' must be greater than zero.")
+        if serial_svc.is_serialised(it):
+            raise HTTPException(status_code=422, detail=(
+                f"'{it.item_name}' is serial-numbered, so it can't be added by editing an issue. Issue it on a new issue, where the units are picked."))
+
+    # Header: the type's own rules (e.g. General needs a department) still apply.
+    header = {"department_id": payload.department_id, "project_or_work_order": (payload.project_or_work_order or "").strip() or None,
+              "project_text": (payload.project_text or "").strip() or None, "asset_text": (payload.asset_text or "").strip() or None}
+    if issue.issue_type:
+        type_row = get_doc_type(db, "issue", issue.issue_type, field="issue type")
+        current = {k: getattr(issue, k, None) for k in ("challan_number", "vendor_id", "maintenance_work_order_id", "asset_id", "ncr_id",
+                                                       "inspection_lot_id", "customer_id", "process", "purpose", "returnable", "destructive",
+                                                       "site_address", "vehicle_number", "transporter", "lr_number", "scrap_buyer",
+                                                       "erp_project_id", "service_request_id", "expected_return_date")}
+        form = validate_issue(db, type_row.value, type_row.label, {**current, **header, "items": []}, issue.issue_date)
+        header = {k: form.get(k, header[k]) for k in header}
+        spec = ISSUE_FORMS.get(type_row.value, {})
+        if spec.get("remarks_label") and not (payload.remarks or "").strip():
+            raise HTTPException(status_code=422, detail=f"Issue type '{type_row.label}' needs Remarks: {spec['remarks_label'].lower()}.")
+    if payload.department_id and db.get(Department, payload.department_id) is None:
+        raise HTTPException(status_code=422, detail=f"Department #{payload.department_id} wasn't found — pick it again from the list.")
+
+    old_lines = list(issue.items)
+    before = _line_text(old_lines, items_by_id)
+
+    # 1) Put the old lines' stock back, at the cost it left with; project holds the old lines used are held again.
+    try:
+        for ln in sorted(old_lines, key=lambda x: x.item_id):
+            post_stock_transaction(
+                db, item_id=ln.item_id, location_id=issue.location_id, transaction_type="return_in", quantity=float(ln.quantity),
+                batch_number=ln.batch_number, bin_id=ln.bin_id, reference_type="material_issue_edit",
+                reference_number=issue.issue_number, transaction_date=issue.issue_date, created_by_id=user.id,
+                unit_cost=_issued_cost(db, issue, ln), cost_source="issue_rate",
+                remarks=f"Issue {issue.issue_number} edited by {user.name or user.email} — old line put back. {reason}"[:1000],
+            )
+            el = ln.order_project_element_id or issue.order_project_element_id
+            if el or issue.order_project_id:
+                project_stock.reserve_for_element(
+                    db, item_id=ln.item_id, location_id=issue.location_id, qty=float(ln.quantity), element_id=el,
+                    project_id=issue.order_project_id, user_id=user.id, source_type="material_issue_edit", source_id=issue.id,
+                    source_reference=issue.issue_number, remarks=f"Held again — issue {issue.issue_number} edited")
+            db.delete(ln)
+        db.flush()
+    except ValueError as e:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=f"The old lines of {issue.issue_number} could not be put back: {e}")
+
+    # 2) Check and issue the new lines (same checks as a new issue).
+    taken_from: dict[tuple[int, int | None], float] = {}
+    try:
+        for p in payload.items:
+            it = items_by_id[p.item_id]
+            validate_bin(db, p.bin_id, issue.location_id, what=f"'{it.item_name}'")
+            ensure_pick_possible(db, item=it, location_id=issue.location_id, qty=p.quantity, bin_id=p.bin_id,
+                                 already=taken_from.get((it.id, p.bin_id), 0.0))
+            taken_from[(it.id, p.bin_id)] = taken_from.get((it.id, p.bin_id), 0.0) + p.quantity
+    except BinError as e:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(e))
+    except HTTPException:
+        db.rollback()
+        raise
+
+    new_lines: list[StoreMaterialIssueItem] = []
+    taken: dict[int, dict[str, float]] = {}
+    try:
+        for p in payload.items:
+            for batch_no, qty in allocate_issue(db, items_by_id[p.item_id], issue.location_id, p.quantity,
+                                                (p.batch_number or "").strip() or None, taken.setdefault(p.item_id, {})):
+                line = StoreMaterialIssueItem(issue_id=issue.id, item_id=p.item_id, quantity=qty, batch_number=batch_no,
+                                              remarks=(p.remarks or "").strip() or None, dc_name=(p.dc_name or "").strip() or None,
+                                              bin_id=p.bin_id, order_project_element_id=issue.order_project_element_id)
+                db.add(line)
+                new_lines.append(line)
+        need: dict[int, float] = {}
+        for ln in new_lines:
+            need[ln.item_id] = need.get(ln.item_id, 0.0) + ln.quantity
+        for item_id, qty in sorted(need.items()):
+            project_stock.secure_issue_qty(db, item_id=item_id, location_id=issue.location_id, qty=qty,
+                                           element_id=issue.order_project_element_id, user=user, location=location,
+                                           document=f"issue {issue.issue_number} (edit)", project_id=issue.order_project_id)
+        for ln in sorted(new_lines, key=lambda x: x.item_id):
+            post_stock_transaction(
+                db, item_id=ln.item_id, location_id=issue.location_id, transaction_type="issue", quantity=ln.quantity,
+                batch_number=ln.batch_number, reference_type="material_issue", reference_number=issue.issue_number,
+                transaction_date=issue.issue_date, bin_id=ln.bin_id, created_by_id=user.id,
+                remarks=f"Issue {issue.issue_number} edited by {user.name or user.email}",
+            )
+    except HTTPException:
+        db.rollback()
+        raise
+    except ValueError as e:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=f"{e} The issue was not changed.")
+
+    issue.requested_by_id = payload.requested_by_id
+    issue.department_id = header["department_id"]
+    issue.project_or_work_order = header["project_or_work_order"]
+    issue.project_text = header["project_text"]
+    issue.asset_text = header["asset_text"]
+    issue.remarks = (payload.remarks or "").strip() or None
+    after = _line_text(new_lines, items_by_id)
+    record_audit(db, entity_type="store_material_issue", entity_id=issue.id, action="edited", module_key="store",
+                 summary=(f"{issue.issue_number} edited — items before: {before}; after: {after}. Reason: {reason}")[:2000],
+                 user_id=user.id)
+    db.commit()
+    issue = db.query(StoreMaterialIssue).options(selectinload(StoreMaterialIssue.items)).filter(StoreMaterialIssue.id == issue.id).first()
+    resp = _to_response(db, issue)
+    resp.edit_blocked_reason = _edit_blocked_reason(db, issue)
+    return resp

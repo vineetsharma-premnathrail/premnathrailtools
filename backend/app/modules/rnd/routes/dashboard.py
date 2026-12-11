@@ -13,6 +13,12 @@ from app.modules.rnd.services import requirement_access as ra
 
 router = APIRouter(tags=["RnD Dashboard"], dependencies=[Depends(require_app_access("rnd"))])
 
+# PATCH /rnd/documents/{id} (edit a document's title / type / version, 2026-12-10) rides on this
+# prefix-less router so it needs no new mount in main.py (routes/documents.py is not touched).
+from app.modules.rnd.routes.document_meta import router as _document_meta_router  # noqa: E402
+
+router.include_router(_document_meta_router)
+
 
 @router.get("/dashboard")
 async def rnd_dashboard(

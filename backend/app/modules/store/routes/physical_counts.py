@@ -316,3 +316,25 @@ async def cancel_count(count_id: int, payload: StorePhysicalCountCancelPayload, 
     count.status, count.cancel_reason, count.closed_at = "cancelled", reason, datetime.now(timezone.utc)
     db.commit()
     return _to_response(db, _get(db, count.id, user), user)
+
+
+@router.delete("/{count_id}/items/{line_id}", response_model=StorePhysicalCountResponse)
+async def remove_item(count_id: int, line_id: int, db: Session = Depends(get_db),
+                      user: User = Depends(require_feature_action("store", "adjustments", "cycle_count", "edit"))):
+    """Take a line off a count that is still being counted (added by mistake) —
+    that item is no longer frozen at this store. At least one line stays."""
+    from app.core.audit import record_audit
+
+    count = _get(db, count_id, user, for_update=True)
+    _require_counting(count, "remove lines")
+    line = next((ln for ln in count.items if ln.id == line_id), None)
+    if line is None:
+        raise HTTPException(status_code=404, detail=f"That line isn't on count {count.count_number} any more — reload the count.")
+    if len(count.items) <= 1:
+        raise HTTPException(status_code=409, detail=f"It's the only line on {count.count_number} — cancel the count instead.")
+    what = f"{line.item.item_code} {line.item.item_name}"
+    count.items.remove(line)
+    record_audit(db, entity_type="store_physical_count", entity_id=count.id, action="line_removed", module_key="store",
+                 summary=f"{what} removed from count {count.count_number}", user_id=user.id)
+    db.commit()
+    return _to_response(db, _get(db, count.id, user), user)

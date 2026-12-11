@@ -12,6 +12,7 @@ import OrganizationNav from '@/components/organization/OrganizationNav'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
 import MessageDialog from '@/components/erp/MessageDialog'
 import { extractErrorMessages } from '@/lib/validation'
+import { orgRecordActionsApi } from '@/lib/orgRecordActionsApi'
 
 // Organization › Security & Sessions. Sign-in is Microsoft Entra ID SSO, so
 // MFA / password / lockout policy is set in Entra — this page owns what the
@@ -42,7 +43,7 @@ function device(ua?: string | null) {
 
 export default function SecurityPage() {
   const { isAuthorized, isLoading } = useRequireOrgTab('security')
-  const { can } = useCan()
+  const { can, canFeature } = useCan()
   const userPath = useUserPath()
   const [values, setValues] = useState<SecuritySettings | null>(null)
   const [defaults, setDefaults] = useState<SecuritySettings | null>(null)
@@ -56,6 +57,8 @@ export default function SecurityPage() {
   const [revokeAll, setRevokeAll] = useState<UserSessionInfo | null>(null)
   const [resetFor, setResetFor] = useState<UserSessionInfo | null>(null)
   const canEdit = can('organization', 'security', 'edit')
+  const canReset = canFeature('organization', 'security', 'reset', 'edit')
+  const [confirmReset, setConfirmReset] = useState(false)
 
   const loadSessions = useCallback(() => {
     securityApi.sessions().then(setSessions).catch((e) => setError(extractErrorMessages(e, 'Could not load sessions.').join(' ')))
@@ -92,6 +95,18 @@ export default function SecurityPage() {
       setError(extractErrorMessages(e, 'Could not save security settings.').join(' '))
     }
   }
+  const doResetDefaults = async () => {
+    setConfirmReset(false)
+    try {
+      const r = await orgRecordActionsApi.resetSecuritySettings()
+      setValues(r.values)
+      setSavedValues(r.values)
+      setDefaults(r.defaults)
+      setNotice('Security settings are back to the defaults. New lifetimes apply from each user’s next sign-in or token refresh.')
+    } catch (e) {
+      setError(extractErrorMessages(e, 'Could not reset the security settings to the defaults.').join(' '))
+    }
+  }
   const doRevoke = async () => {
     const s = revoke; setRevoke(null)
     if (!s) return
@@ -117,6 +132,7 @@ export default function SecurityPage() {
   }
 
   const dirty = !!values && !!savedValues && JSON.stringify(values) !== JSON.stringify(savedValues)
+  const atDefaults = !!savedValues && !!defaults && (Object.keys(defaults) as (keyof SecuritySettings)[]).every((k) => savedValues[k] === defaults[k])
   const num = (k: Exclude<keyof SecuritySettings, 'app_lock_enabled'>, label: string, help: string, min: number, max: number) => (
     <div style={{ minWidth: 0 }}>
       <Field label={label}>
@@ -135,6 +151,9 @@ export default function SecurityPage() {
       <h1 style={{ fontSize: 22, fontWeight: 700, color: TEXT.heading, margin: '0 0 14px' }}>Security &amp; Sessions</h1>
       <MessageDialog open={!!error} variant="error" title="Security" message={error} onClose={() => setError('')} />
       <MessageDialog open={!!notice} variant="success" title="Done" message={notice} onClose={() => setNotice('')} />
+      <ConfirmDialog open={confirmReset} title="Reset to default?" confirmLabel="Reset to default"
+        message={defaults ? `Every saved change on this page goes back to the built-in value: access token ${defaults.access_token_minutes} min, stay signed in ${defaults.refresh_token_days} days, idle sign-out ${defaults.idle_timeout_minutes || 'off'}, devices per user ${defaults.max_sessions_per_user || 'unlimited'}, app password lock ${defaults.app_lock_enabled ? 'on' : 'off'} after ${defaults.app_lock_idle_minutes} min idle, minimum length ${defaults.app_password_min_length}.` : ''}
+        onConfirm={doResetDefaults} onCancel={() => setConfirmReset(false)} />
       <ConfirmDialog open={!!revoke} title="Sign out this session?" confirmLabel="Sign out"
         message={revoke ? `${revoke.user_name} will be signed out on ${device(revoke.user_agent)} at their next request.` : ''}
         onConfirm={doRevoke} onCancel={() => setRevoke(null)} />
@@ -185,6 +204,10 @@ export default function SecurityPage() {
             <div style={{ position: 'sticky', bottom: 0, zIndex: 5, display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 12, marginTop: 14, padding: '10px 0', background: dirty ? 'rgba(255,247,237,0.96)' : 'transparent', borderTop: dirty ? '1px solid rgba(194,65,12,0.25)' : '1px solid transparent' }}>
               {dirty && <span role="status" style={{ fontSize: 13, fontWeight: 600, color: '#c2410c' }}>Unsaved changes</span>}
               {dirty && <button type="button" style={secondaryBtnStyle} onClick={() => setValues(savedValues)}>Discard</button>}
+              {canReset && !dirty && (
+                <button type="button" style={{ ...secondaryBtnStyle, opacity: atDefaults ? 0.55 : 1 }} disabled={atDefaults}
+                  title={atDefaults ? 'Already at the defaults' : 'Go back to the built-in values'} onClick={() => setConfirmReset(true)}>Reset to default</button>
+              )}
               <button type="button" style={{ ...primaryBtnStyle, opacity: dirty ? 1 : 0.55 }} disabled={!dirty} onClick={save}>Save policy</button>
             </div>
           )}

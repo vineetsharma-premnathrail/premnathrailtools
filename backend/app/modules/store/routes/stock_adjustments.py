@@ -224,13 +224,8 @@ async def get_stock_adjustment(
     return _to_response(db, adjustment)
 
 
-@router.post("", response_model=StoreStockAdjustmentResponse)
-async def create_stock_adjustment(
-    payload: StoreStockAdjustmentCreate,
-    background_tasks: BackgroundTasks,
-    db: Session = Depends(get_db),
-    user: User = Depends(require_tab_action("store", "adjustments", "create")),
-):
+def _check_payload(db: Session, payload: StoreStockAdjustmentCreate, user: User):
+    """Every check of a new adjustment (also used when one is edited)."""
     if not payload.items:
         raise HTTPException(status_code=422, detail="At least one item is required")
     if payload.adjustment_date and payload.adjustment_date > date.today():
@@ -265,6 +260,18 @@ async def create_stock_adjustment(
             raise HTTPException(status_code=422, detail=f"Item {p.item_id} not found")
         if p.actual_quantity < 0:
             raise HTTPException(status_code=422, detail=f"Actual quantity for '{items_by_id[p.item_id].item_name}' cannot be negative")
+
+    return location, approver
+
+
+@router.post("", response_model=StoreStockAdjustmentResponse)
+async def create_stock_adjustment(
+    payload: StoreStockAdjustmentCreate,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_tab_action("store", "adjustments", "create")),
+):
+    location, approver = _check_payload(db, payload, user)
 
     adjustment = StoreStockAdjustment(
         adjustment_number=generate_stock_adjustment_number(db),
@@ -376,3 +383,151 @@ async def reject_stock_adjustment(
     db.commit()
     adjustment = db.query(StoreStockAdjustment).options(selectinload(StoreStockAdjustment.items)).filter(StoreStockAdjustment.id == adjustment_id).first()
     return _to_response(db, adjustment)
+
+
+# ── Edit / cancel / admin reverse (2026-12-10) ──────────────────────────────
+
+from pydantic import BaseModel  # noqa: E402
+
+
+class AdjustmentReasonPayload(BaseModel):
+    reason: str | None = None
+
+
+def _load_locked(db: Session, adjustment_id: int) -> StoreStockAdjustment:
+    adjustment = db.query(StoreStockAdjustment).options(selectinload(StoreStockAdjustment.items)).filter(
+        StoreStockAdjustment.id == adjustment_id).with_for_update().first()
+    if not adjustment:
+        raise HTTPException(status_code=404, detail="Stock adjustment not found — it may have been removed. Reload Store › Adjustments.")
+    return adjustment
+
+
+def _count_of(db: Session, adjustment: StoreStockAdjustment):
+    from app.modules.store.models.physical_count import StorePhysicalCount
+    return db.query(StorePhysicalCount).filter(StorePhysicalCount.adjustment_id == adjustment.id).first()
+
+
+@router.put("/{adjustment_id}", response_model=StoreStockAdjustmentResponse)
+async def update_stock_adjustment(
+    adjustment_id: int,
+    payload: StoreStockAdjustmentCreate,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_tab_action("store", "adjustments", "edit")),
+):
+    """Correct an adjustment waiting for approval (or returned for changes)
+    and send it again. The difference is taken again against the live balance."""
+    from app.core.audit import record_audit
+    from app.core.data_scope import ensure_can_change
+    from app.modules.store.services.record_actions import editable_reason, withdraw_for_edit
+
+    adjustment = _load_locked(db, adjustment_id)
+    ensure_in_scope(db, user, adjustment)
+    ensure_can_change(db, user, adjustment, action="edit")
+    count = _count_of(db, adjustment)
+    if count is not None:
+        raise HTTPException(status_code=409, detail=f"{adjustment.adjustment_number} holds the differences of physical count {count.count_number} — "
+                                                    "change the counted quantities on that count instead (Store › Physical Count).")
+    if engine.latest_request(db, ADJUSTMENT_ENTITY, adjustment.id) is None:
+        raise HTTPException(status_code=409, detail=f"{adjustment.adjustment_number} was raised before the central approval workflow and can't be "
+                                                    "edited — let the approver reject it and raise a new adjustment.")
+    blocked = editable_reason(db, adjustment.status, ADJUSTMENT_ENTITY, adjustment.id, adjustment.adjustment_number)
+    if blocked:
+        raise HTTPException(status_code=409, detail=blocked)
+    location, approver = _check_payload(db, payload, user)
+    before = ", ".join(f"item {ln.item_id}: {ln.existing_quantity:g} → {ln.actual_quantity:g}" for ln in adjustment.items)
+    if adjustment.status == "pending_approval":
+        withdraw_for_edit(db, ADJUSTMENT_ENTITY, adjustment.id, user, adjustment.adjustment_number)
+    adjustment.location_id, adjustment.approved_by_id = payload.location_id, approver.id
+    adjustment.adjustment_date = payload.adjustment_date or adjustment.adjustment_date
+    adjustment.reason, adjustment.remarks = payload.reason, payload.remarks
+    adjustment.items.clear()
+    db.flush()
+    for p in payload.items:
+        balance = get_locked_balance(db, p.item_id, payload.location_id)
+        adjustment.items.append(StoreStockAdjustmentItem(
+            item_id=p.item_id, existing_quantity=balance.on_hand_qty, actual_quantity=p.actual_quantity,
+            difference=p.actual_quantity - balance.on_hand_qty, remarks=p.remarks,
+        ))
+    adjustment.status, adjustment.rejected_reason, adjustment.decided_at = "pending_approval", None, None
+    db.flush()
+    try:
+        req = engine.submit(db, ADJUSTMENT_KEY, entity_id=adjustment.id, requester=user,
+                            title=f"Stock adjustment {adjustment.adjustment_number} — {location.name} (edited)",
+                            reference=adjustment.adjustment_number, context={"approver_id": approver.id}, branch_id=location.branch_id)
+    except HTTPException:
+        db.rollback()
+        raise
+    record_audit(db, entity_type="store_stock_adjustment", entity_id=adjustment.id, action="edited", module_key="store",
+                 summary=f"{adjustment.adjustment_number} edited and sent for approval again. Before: {before}"[:2000], user_id=user.id)
+    if req.status == "pending":
+        notify_event(
+            db, background_tasks, "store", "adjustment_submitted",
+            title=f"Stock adjustment {adjustment.adjustment_number} waiting for approval",
+            message=f"{user.name or user.email} edited stock adjustment {adjustment.adjustment_number} at {location.name} and sent it again.",
+            entity_type="stock_adjustment", entity_id=adjustment.id, actor=user,
+            can_open=location_opener(db, location.id), skip_user_ids=pending_approvers(req),
+        )
+    db.commit()
+    return _to_response(db, _load_locked(db, adjustment.id))
+
+
+@router.post("/{adjustment_id}/cancel", response_model=StoreStockAdjustmentResponse)
+async def cancel_stock_adjustment(
+    adjustment_id: int,
+    payload: AdjustmentReasonPayload | None = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_tab_access("store", "adjustments")),
+):
+    """Withdraw an adjustment waiting for approval (or returned for changes) — nothing was posted."""
+    from app.core.audit import record_audit
+    from app.core.permission_registry import can_perform, is_admin_user
+    from app.modules.store.services.record_actions import returned_for_changes
+
+    adjustment = _load_locked(db, adjustment_id)
+    ensure_in_scope(db, user, adjustment)
+    if not (adjustment.status == "pending_approval"
+            or (adjustment.status == "rejected" and returned_for_changes(db, ADJUSTMENT_ENTITY, adjustment.id))):
+        raise HTTPException(status_code=409, detail=f"{adjustment.adjustment_number} is {adjustment.status.replace('_', ' ')} — only an adjustment "
+                                                    "waiting for approval (or returned for changes) can be cancelled.")
+    if adjustment.created_by_id != user.id and not is_admin_user(user) and not can_perform(user, "store", "adjustments", "delete"):
+        raise HTTPException(status_code=403, detail=f"Only the person who raised {adjustment.adjustment_number}, or someone with "
+                                                    "Store › Adjustments › Delete, can cancel it.")
+    reason = ((payload.reason if payload else None) or "").strip() or None
+    engine.cancel_for_entity(db, ADJUSTMENT_ENTITY, adjustment.id, user, reason or "Adjustment cancelled")
+    adjustment.status, adjustment.decided_at = "cancelled", datetime.now(timezone.utc)
+    count = _count_of(db, adjustment)
+    if count is not None and count.status == "submitted":
+        count.status, count.adjustment_id = "counting", None
+    record_audit(db, entity_type="store_stock_adjustment", entity_id=adjustment.id, action="cancelled", module_key="store",
+                 summary=f"{adjustment.adjustment_number} cancelled" + (f": {reason}" if reason else ""), user_id=user.id)
+    db.commit()
+    return _to_response(db, _load_locked(db, adjustment.id))
+
+
+@router.post("/{adjustment_id}/reverse", response_model=StoreStockAdjustmentResponse)
+async def reverse_stock_adjustment(
+    adjustment_id: int,
+    payload: AdjustmentReasonPayload,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_tab_access("store", "adjustments")),
+):
+    """Admin override: undo an approved (posted) adjustment by posting the opposite of each line at its cost."""
+    from app.core.admin_override import admin_override, is_admin
+    if not is_admin(user):  # admin check first, before any status message (review L3)
+        raise HTTPException(status_code=403, detail="Only a portal admin can reverse a posted adjustment, with a written reason.")
+    from app.modules.store.services.record_actions import posted_rows, reverse_rows
+
+    adjustment = _load_locked(db, adjustment_id)
+    if adjustment.status != "approved":
+        raise HTTPException(status_code=409, detail=f"{adjustment.adjustment_number} is {adjustment.status.replace('_', ' ')} — only an approved "
+                                                    "(posted) adjustment can be reversed.")
+    reason = admin_override(db, user, reason=payload.reason, entity_type="store_stock_adjustment", entity_id=adjustment.id, module_key="store",
+                            lock="An approved stock adjustment has already corrected book stock — normally you raise a new adjustment.",
+                            action="reverse", summary=f"Approved stock adjustment {adjustment.adjustment_number} reversed")
+    reverse_rows(db, posted_rows(db, "stock_adjustment", adjustment.adjustment_number), user=user, reason=reason,
+                 label=f"stock adjustment {adjustment.adjustment_number}")
+    adjustment.status = "reversed"
+    adjustment.remarks = ((adjustment.remarks or "") + f"\nReversed by admin {user.name or user.email}: {reason}").strip()
+    db.commit()
+    return _to_response(db, _load_locked(db, adjustment.id))

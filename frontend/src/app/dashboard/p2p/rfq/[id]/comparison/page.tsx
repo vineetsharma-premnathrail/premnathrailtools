@@ -24,6 +24,8 @@ import { extractErrorMessages } from '@/lib/validation'
 import { recordPath, useRecordId } from '@/lib/recordRef'
 import InvalidRecordLink from '@/components/erp/InvalidRecordLink'
 import { SheetSection, Req, SHEET, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
+import ConfirmDialog from '@/components/erp/ConfirmDialog'
+import { p2pRecordActionsApi } from '@/lib/p2pRecordActionsApi'
 
 const card: React.CSSProperties = {
   borderRadius: 18, background: GLASS.card, backdropFilter: GLASS.blur, WebkitBackdropFilter: GLASS.blur,
@@ -82,6 +84,8 @@ export default function QuotationComparisonPage() {
   const [savedMsg, setSavedMsg] = useState('')
   // Comparison grid shown again after every line is awarded ("Change awards").
   const [showGrid, setShowGrid] = useState(false)
+  // Bumped to throw away what was typed in a vendor's quote form (Discard changes).
+  const [formNonce, setFormNonce] = useState(0)
 
   // Saved awards fill the quantity boxes. A line with no award yet gets its whole open quantity on L1 as a starting point
   // (unsaved until "Save awards" is pressed); the buyer edits or splits it.
@@ -150,6 +154,8 @@ export default function QuotationComparisonPage() {
   const allAwarded = !!cmp && cmp.lines.length > 0 && !awardsUnsaved && cmp.lines.every((l) => (l.awarded_total ?? 0) + EPS >= l.quantity)
   const invitedQuoted = inviteList.filter((i) => i.quote_status === 'quoted').length
   const canEditQuote = canEdit && canFeature('p2p', 'rfq', 'vendor_quotes', 'edit')
+  // Remove a recorded quote / its files (2026-12-10): only while nothing is awarded on the RFQ (the server checks again).
+  const canRemoveQuote = canEdit && canFeature('p2p', 'rfq', 'vendor_quotes', 'delete') && awardedLines === 0
   // One tab per vendor on this RFQ (every invited vendor, plus any vendor already quoted). An old RFQ with nobody
   // invited also gets a "Pick a vendor" tab, so a quote can still be recorded against the vendor master.
   const vendorTabs: VendorTab[] = [
@@ -240,9 +246,12 @@ export default function QuotationComparisonPage() {
                 {/* Every vendor's form stays mounted, so switching tabs keeps what was typed until it is saved. */}
                 {vendorTabs.map((t) => (
                   <div key={t.key} role="tabpanel" hidden={t.key !== activeTab}>
-                    <QuoteForm key={t.key === 'pick' ? `pick${pickKey}` : t.key} rfq={rfq} pr={pr} quote={t.quote} vendorId={t.vendorId} vendorName={t.name}
+                    <QuoteForm key={`${t.key === 'pick' ? `pick${pickKey}` : t.key}-${formNonce}`} rfq={rfq} pr={pr} quote={t.quote} vendorId={t.vendorId} vendorName={t.name}
                       files={t.quote ? quoteFiles[t.quote.id] || [] : []}
                       readOnly={t.quote ? !canEditQuote : !canRecordQuote}
+                      canRemove={!!t.quote && canRemoveQuote}
+                      onDiscard={() => { setFormNonce((n) => n + 1); setActiveVendor('') }}
+                      onRemoved={(msg) => { setActiveVendor(''); setSavedMsg(msg); load() }}
                       onSaved={(warning) => { if (t.key === 'pick') setPickKey((k) => k + 1); setActiveVendor(''); setSavedMsg(warning ? '' : `${t.key === 'pick' ? 'Quote' : `${t.name}'s quote`} saved.`); load().then(() => { if (warning) setError(warning) }) }} />
                   </div>
                 ))}
@@ -366,7 +375,13 @@ export default function QuotationComparisonPage() {
                 </tbody>
               </table>
             </div>
-            {canAward && cmp.lines.length > 0 && <button type="button" data-tour="rfq-cmp-save-awards" disabled={busy || !awardsUnsaved} style={{ ...primaryBtnStyle, marginTop: 12, opacity: busy || !awardsUnsaved ? 0.6 : 1 }} onClick={saveAwards}>{busy ? 'Saving…' : 'Save awards'}</button>}
+            {canAward && cmp.lines.length > 0 && (
+              <div style={{ display: 'flex', gap: 10, marginTop: 12 }}>
+                <button type="button" data-tour="rfq-cmp-save-awards" disabled={busy || !awardsUnsaved} style={{ ...primaryBtnStyle, opacity: busy || !awardsUnsaved ? 0.6 : 1 }} onClick={saveAwards}>{busy ? 'Saving…' : 'Save awards'}</button>
+                <button type="button" data-tour="rfq-cmp-discard-awards" disabled={busy || !awardsUnsaved} style={{ ...secondaryBtnStyle, opacity: busy || !awardsUnsaved ? 0.6 : 1 }}
+                  title="Put the award quantities back to what is saved" onClick={() => { setReasons({}); seedAwards(cmp) }}>Discard changes</button>
+              </div>
+            )}
             </>)}
           </div>
 
@@ -401,8 +416,13 @@ type AskLine = { id: number; item_code: string | null; item_name: string; unit: 
 type VendorTab = { key: string; vendorId: string; name: string; status: string; quote: LineQuotation | null }
 
 /** The quote of one vendor, inline in that vendor's tab (no popup). */
-function QuoteForm({ rfq, pr, quote, vendorId: fixedVendorId, vendorName, files: savedFiles, readOnly, onSaved }: {
+function QuoteForm({ rfq, pr, quote, vendorId: fixedVendorId, vendorName, files: savedFiles, readOnly, canRemove, onSaved, onDiscard, onRemoved }: {
   rfq: RFQ; pr: P2PRequest; quote: LineQuotation | null; vendorId: string; vendorName: string; files: RfqQuoteFile[]; readOnly: boolean
+  /** May remove this recorded quote and its files (nothing awarded on the RFQ yet). */
+  canRemove: boolean
+  /** Throw away what was typed (the form reloads from the saved quote). */
+  onDiscard: () => void
+  onRemoved: (message: string) => void
   /** warning = the quote saved but the vendor's file didn't upload. */
   onSaved: (warning: string | undefined, vendorId: number) => void
 }) {
@@ -429,6 +449,23 @@ function QuoteForm({ rfq, pr, quote, vendorId: fixedVendorId, vendorName, files:
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [fileKey, setFileKey] = useState(0)
+  const [confirmRemove, setConfirmRemove] = useState(false)
+  const [removeFile, setRemoveFile] = useState<RfqQuoteFile | null>(null)
+  const removeQuote = async () => {
+    if (!quote) return
+    setConfirmRemove(false); setBusy(true); setError('')
+    try { await p2pRecordActionsApi.deleteLineQuotation(rfq.id, quote.id); onRemoved(`${vendorName}'s quote was removed.`) } catch (err) {
+      setError(extractErrorMessages(err, `Could not remove ${vendorName}'s quote.`).join(' ')); setBusy(false)
+    }
+  }
+  const removeQuoteFile = async () => {
+    const f = removeFile
+    if (!f) return
+    setRemoveFile(null); setBusy(true); setError('')
+    try { await p2pRecordActionsApi.deleteRfqFile(rfq.id, f.id); onRemoved(`${f.filename} was removed from ${vendorName}'s quote.`) } catch (err) {
+      setError(extractErrorMessages(err, `Could not remove ${f.filename}.`).join(' ')); setBusy(false)
+    }
+  }
   useEffect(() => {
     if (!pickVendor || readOnly) return
     vendorsApi.list({ status: 'active' })
@@ -517,10 +554,11 @@ function QuoteForm({ rfq, pr, quote, vendorId: fixedVendorId, vendorName, files:
         </SheetSection>
         <SheetSection icon="clip" title="Vendor's quotation (PDF)">
           {savedFiles.map((f) => (
-            <div key={f.id}>
+            <div key={f.id} style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
               <FileViewDownload file={f}
                 getBlob={() => rfqApi.getAttachmentBlob(rfq.id, f.id)}
                 getPreviewUrl={() => rfqApi.previewAttachment(rfq.id, f.id)} />
+              {canRemove && <button type="button" onClick={() => setRemoveFile(f)} style={{ ...smallSecondaryBtnStyle, color: '#b91c1c' }}>Remove file</button>}
             </div>
           ))}
           {!readOnly && <>
@@ -535,8 +573,16 @@ function QuoteForm({ rfq, pr, quote, vendorId: fixedVendorId, vendorName, files:
       {!readOnly && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 4 }}>
           <button type="button" data-tour="rfq-cmp-save-quote" onClick={save} disabled={busy} style={{ ...primaryBtnStyle, opacity: busy ? 0.6 : 1 }}>{busy ? 'Saving…' : 'Save quote'}</button>
+          <button type="button" data-tour="rfq-cmp-discard-quote" onClick={onDiscard} disabled={busy} style={secondaryBtnStyle} title="Close the form without saving what was typed">Cancel</button>
+          {canRemove && <button type="button" data-tour="rfq-cmp-remove-quote" onClick={() => setConfirmRemove(true)} disabled={busy} style={{ ...secondaryBtnStyle, color: '#b91c1c', marginLeft: 'auto' }}>Remove quote</button>}
         </div>
       )}
+      <ConfirmDialog open={confirmRemove} title={`Remove ${vendorName}'s quote?`} confirmLabel="Remove quote"
+        message={`${vendorName}'s prices on ${rfq.rfq_number} and its quotation files are deleted. Record the quote again if it was removed by mistake.`}
+        onConfirm={removeQuote} onCancel={() => setConfirmRemove(false)} />
+      <ConfirmDialog open={!!removeFile} title="Remove this quotation file?" confirmLabel="Remove file"
+        message={`${removeFile?.filename || 'The file'} is taken off ${vendorName}'s quote. The prices stay.`}
+        onConfirm={removeQuoteFile} onCancel={() => setRemoveFile(null)} />
     </div>
   )
 }

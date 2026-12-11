@@ -286,8 +286,8 @@ def test_hr_mark_rules(client, db, org):
     r = client.put(f"{A}/entries", json={"user_id": emp.id, "attendance_date": "2026-10-20", "status": "on_duty"}, headers=hdr(hr))
     assert r.status_code == 200
     r = client.put(f"{A}/entries", json={"user_id": emp.id, "attendance_date": "2026-10-06", "status": "present",
-                                        "check_in": "18:00", "check_out": "09:00"}, headers=hdr(hr))
-    assert r.status_code == 400 and "not after check-in" in r.json()["detail"]
+                                        "check_in": "09:00", "check_out": "09:00"}, headers=hdr(hr))
+    assert r.status_code == 400 and "same as check-in" in r.json()["detail"]
 
 
 def test_hr_cannot_overwrite_leave_day(client, db, org):
@@ -305,6 +305,14 @@ def test_night_shift_check_out_rolls_to_next_day(db):
     night = type("S", (), {"is_night": True})()
     ci, co = resolve_check_times(date(2026, 10, 5), time(22, 0), time(6, 0), night)
     assert (co - ci).total_seconds() == 8 * 3600
+
+
+def test_check_out_before_check_in_is_next_morning_for_every_shift():
+    """Owner, 2026-12-11: not only night shifts - in 19:45, out 04:25 is the next morning."""
+    day = type("S", (), {"is_night": False})()
+    for shift in (day, None):
+        ci, co = resolve_check_times(date(2026, 10, 5), time(19, 45), time(4, 25), shift)
+        assert (co - ci).total_seconds() == (8 * 60 + 40) * 60 and co.date() == date(2026, 10, 6)
 
 
 def test_bulk_mark_skips_self_leave_and_existing(client, db, org):

@@ -9,14 +9,18 @@ import { extractErrorMessages } from '@/lib/validation'
 import { CrmDocument } from '@/types'
 import { inputStyle } from '@/components/crm/ui'
 import { FormSheet, SheetSection, SheetIcon, FileDropZone, SHEET, sheetBtn, sheetInput, sheetHint, SheetError } from '@/components/shared/FormSheet'
-import { pillStyle } from '@/components/shared/ui'
+import { pillStyle, smallSecondaryBtnStyle, smallDangerBtnStyle } from '@/components/shared/ui'
+import ConfirmDialog from '@/components/erp/ConfirmDialog'
+import { useAuth } from '@/hooks/useAuth'
+import { useCan } from '@/lib/permissions'
+import { crmRecordActionsApi } from '@/lib/crmRecordActionsApi'
 
 /** A document the system generates from a record (e.g. a quotation PDF) —
  * listed with the uploaded files but opened live and never deleted from here. */
 export type GeneratedDoc = { key: string; name: string; category: string; createdAt?: string; open: () => void }
 
 // rnd: 'shared' = R&D has it, 'can' = one-click Share with R&D, 'from' = a file R&D shared with BD.
-type Row = { key: string; name: string; category: string; createdAt?: string; by?: string; size?: number; generated?: boolean; open: () => void; docId?: number; rnd?: 'shared' | 'can' | 'from' }
+type Row = { key: string; name: string; category: string; createdAt?: string; by?: string; size?: number; generated?: boolean; open: () => void; docId?: number; rnd?: 'shared' | 'can' | 'from'; doc?: CrmDocument }
 
 // related_sub_module values of files that belong to R&D (shown here only once R&D shares them).
 const RND_SUB_MODULES = new Set(['rnd_task', 'rnd_requirement', 'technical_offer', 'rnd_request'])
@@ -73,17 +77,60 @@ export default function CrmDocumentFolder({ tourId, title, folderType, docs, gen
   const [files, setFiles] = useState<File[]>([])
   const [uploadError, setUploadError] = useState<string | string[]>('')
   const [sharing, setSharing] = useState<number | null>(null)
+  const { user } = useAuth()
+  const { canFeature } = useCan()
+  // Re-file (category / folder / note): Documents › Edit + the record in the user's Edit scope (canModify).
+  // Delete: Documents › Delete, own uploads only unless admin (the server checks the same).
+  const canEditDocs = canModify && canFeature('crm', 'inquiries_tenders', 'documents', 'edit')
+  const canDeleteDoc = (d: CrmDocument) => canFeature('crm', 'inquiries_tenders', 'documents', 'delete')
+    && (user?.role === 'admin' || d.created_by_id == null || d.created_by_id === user?.id)
+  const [editingDoc, setEditingDoc] = useState<CrmDocument | null>(null)
+  const [editForm, setEditForm] = useState({ doc_category: '', folder_type: 'client' as 'client' | 'internal', description: '' })
+  const [savingEdit, setSavingEdit] = useState(false)
+  const [editError, setEditError] = useState<string | string[]>('')
+  const [deletingDoc, setDeletingDoc] = useState<CrmDocument | null>(null)
+  const startEditDoc = (d: CrmDocument) => {
+    setEditForm({ doc_category: d.doc_category || FALLBACK_CATEGORY, folder_type: d.folder_type === 'internal' ? 'internal' : 'client', description: d.description || '' })
+    setEditError('')
+    setEditingDoc(d)
+    if (!categories.length) crmApi.listDocumentCategories().then((rows) => setCategories(rows.map((r) => r.label))).catch(() => {})
+  }
+  const saveEditDoc = async () => {
+    if (!editingDoc) return
+    setSavingEdit(true)
+    setEditError('')
+    try {
+      await crmRecordActionsApi.updateDocument(editingDoc.id, { doc_category: editForm.doc_category, folder_type: editForm.folder_type, description: editForm.description.trim() || null })
+      setEditingDoc(null)
+      onUploaded()
+    } catch (err) {
+      setEditError(extractErrorMessages(err, `Could not save the details of ${editingDoc.file_name}. Reload the page and try again.`))
+    } finally {
+      setSavingEdit(false)
+    }
+  }
+  const deleteDoc = async (d: CrmDocument) => {
+    setDeletingDoc(null)
+    try {
+      await crmRecordActionsApi.deleteDocument(d.id)
+      onUploaded()
+    } catch (err) {
+      setError(extractErrorMessages(err, `Could not delete ${d.file_name}. Reload the page and try again.`))
+    }
+  }
   const closeUpload = () => { if (!uploading) { setShowUpload(false); setFiles([]); setUploadError('') } }
 
   useEffect(() => {
     if (!canModify) return
     crmApi.listDocumentCategories()
       .then((rows) => {
-        // Alphabetical, with the catch-all "Other" last; it's also the default pick.
+        // Alphabetical, with the catch-all "Other" last. The first pick is the category marked default in
+        // CRM › Settings › Lists (Set as default), else "Other".
         const labels = rows.map((r) => r.label)
           .sort((a, b) => (a === FALLBACK_CATEGORY ? 1 : b === FALLBACK_CATEGORY ? -1 : a.localeCompare(b)))
         setCategories(labels)
-        setDocCategory(labels.includes(FALLBACK_CATEGORY) || labels.length === 0 ? FALLBACK_CATEGORY : labels[0])
+        const preset = (rows as { label: string; is_default?: boolean }[]).find((r) => r.is_default)?.label
+        setDocCategory(preset || (labels.includes(FALLBACK_CATEGORY) || labels.length === 0 ? FALLBACK_CATEGORY : labels[0]))
       })
       .catch((err) => setError(extractErrorMessages(err, 'Could not load the document categories, so uploads will be filed as "Other". Reload the page to try again.')))
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -127,6 +174,7 @@ export default function CrmDocumentFolder({ tourId, title, folderType, docs, gen
       return {
       key: `doc-${d.id}`,
       docId: d.id,
+      doc: fromRnd ? undefined : d,  // R&D's files are not re-filed or deleted from here
       rnd: (fromRnd ? 'from' : d.shared_via_tor ? 'shared' : sentToRnd && canModify ? 'can' : undefined) as Row['rnd'],
       name: d.file_name,
       category: d.doc_category === 'rnd_response' ? 'R&D Response' : fromRnd ? 'Shared by R&D' : (d.doc_category || 'Other'),
@@ -187,6 +235,12 @@ export default function CrmDocumentFolder({ tourId, title, folderType, docs, gen
                 </span>
                 <ArrowSquareOut size={15} color="#a8a29e" style={{ flex: 'none' }} />
               </button>
+              {r.doc && canEditDocs && (
+                <button type="button" data-tour="crm-doc-edit" onClick={() => startEditDoc(r.doc as CrmDocument)} title={`Change the category, folder or note of ${r.name}`} style={{ ...smallSecondaryBtnStyle, flex: 'none', marginRight: 6 }}>Edit</button>
+              )}
+              {r.doc && canDeleteDoc(r.doc) && (
+                <button type="button" data-tour="crm-doc-delete" onClick={() => setDeletingDoc(r.doc as CrmDocument)} title={`Delete ${r.name}`} style={{ ...smallDangerBtnStyle, flex: 'none', marginRight: 10 }}>Delete</button>
+              )}
               {r.rnd === 'shared' && <span title="R&D can open this file" style={{ ...pillStyle('#15803d'), flex: 'none', marginRight: 12, fontSize: 10.5, padding: '1px 7px' }}>With R&amp;D</span>}
               {r.rnd === 'can' && r.docId != null && (
                 <button type="button" data-tour="crm-doc-share-rnd" disabled={sharing === r.docId} onClick={() => shareWithRnd(r.docId as number, r.name)}
@@ -206,6 +260,46 @@ export default function CrmDocumentFolder({ tourId, title, folderType, docs, gen
           <SheetIcon name="upload" size={16} color={SHEET.BLUE} />Upload to {title}
         </button>
       )}
+
+      {editingDoc && (
+        <FormSheet width={560} icon="edit" title={`Edit ${editingDoc.file_name}`} subtitle="Re-file this document: its category, the folder it sits in, and a note. The file itself is not changed."
+          onClose={() => { if (!savingEdit) setEditingDoc(null) }} busy={savingEdit}
+          footer={<>
+            <button type="button" onClick={() => setEditingDoc(null)} disabled={savingEdit} style={sheetBtn('secondary', SHEET.INK, savingEdit)}>Cancel</button>
+            <button type="button" onClick={saveEditDoc} disabled={savingEdit} style={sheetBtn('primary', SHEET.BLUE, savingEdit)}>
+              <SheetIcon name="check" size={16} />{savingEdit ? 'Saving…' : 'Save changes'}
+            </button>
+          </>}>
+          <div style={{ padding: '20px 24px' }}>
+            <SheetError error={editError} />
+            <SheetSection icon="tag" title="Category & folder">
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+                <div style={{ flex: '1 1 200px', maxWidth: 300 }}>
+                  <Select value={editForm.doc_category} onChange={(e) => setEditForm((f) => ({ ...f, doc_category: e.target.value }))} style={sheetInput}>
+                    {Array.from(new Set([...(categories.length ? categories : [FALLBACK_CATEGORY]), editForm.doc_category].filter(Boolean))).map((c) => <option key={c} value={c}>{c}</option>)}
+                  </Select>
+                </div>
+                <div style={{ flex: '0 1 200px' }}>
+                  <Select value={editForm.folder_type} onChange={(e) => setEditForm((f) => ({ ...f, folder_type: e.target.value as 'client' | 'internal' }))} style={sheetInput}>
+                    <option value="client">Client Documents</option>
+                    <option value="internal">Internal Documents</option>
+                  </Select>
+                </div>
+              </div>
+            </SheetSection>
+            <SheetSection icon="doc" title="Note">
+              <textarea value={editForm.description} onChange={(e) => setEditForm((f) => ({ ...f, description: e.target.value }))} rows={3} style={{ ...sheetInput, resize: 'vertical' }} placeholder="Optional note about this file" />
+            </SheetSection>
+          </div>
+        </FormSheet>
+      )}
+      <ConfirmDialog
+        open={!!deletingDoc}
+        title={`Delete ${deletingDoc?.file_name || 'this document'}?`}
+        message={`${deletingDoc?.file_name || 'The file'} is removed from this ${related.module}'s documents. This cannot be undone.`}
+        onConfirm={() => deletingDoc && deleteDoc(deletingDoc)}
+        onCancel={() => setDeletingDoc(null)}
+      />
 
       {canModify && showUpload && (
         <FormSheet width={580} icon="upload" title={`Upload to ${title}`} subtitle={`Files are filed under this ${related.module}'s ${title} with the category you pick.`} onClose={closeUpload} busy={uploading}

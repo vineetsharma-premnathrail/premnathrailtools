@@ -71,7 +71,8 @@ class QualityLotRecordResultsPayload(BaseModel):
 
 
 class QualityLotAssignPayload(BaseModel):
-    user_id: int
+    # None = take the lot off its inspector (back to "Unassigned" — anyone who inspects may pick it up).
+    user_id: int | None = None
 
 
 class QualityLotSeverityPayload(BaseModel):
@@ -93,6 +94,30 @@ class QualityLotDecisionPayload(BaseModel):
 
 class QualityLotCancelPayload(BaseModel):
     reason: str
+    # Admin only: cancel a lot from a GRN / work order / gate that has no stock behind it (core/admin_override.py).
+    override_reason: str | None = None
+
+
+class QualityLotHeaderUpdate(BaseModel):
+    """Correct a MANUAL lot while it is waiting or in inspection (unset fields are left alone)."""
+    quantity: float | None = None
+    batch_number: str | None = None
+    vendor_name: str | None = None
+    remarks: str | None = None
+
+
+class QualityLotRecallPayload(BaseModel):
+    reason: str
+
+
+class QualityLotAdminReopenPayload(BaseModel):
+    override_reason: str
+
+
+class QualityLotPhotoUpdate(BaseModel):
+    caption: str | None = None
+    # None = the whole lot; else a result row of this lot.
+    result_id: int | None = None
 
 
 class QualityInspectionLotResponse(BaseModel):

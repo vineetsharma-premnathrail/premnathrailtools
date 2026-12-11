@@ -38,6 +38,11 @@ from app.modules.organization.schemas.branch import BranchUserAssignmentResponse
 from app.utils.sharepoint import (
     upload_file_to_sharepoint, sanitize_folder_name, delete_file_from_sharepoint, download_file_content,
 )
+from app.core.admin_override import admin_override
+from app.core.audit import record_audit
+from app.modules.organization.services.document_meta import (
+    DocumentMetaUpdate, apply_document_meta, describe_changes, masked_for_audit,
+)
 
 router = APIRouter(prefix="/users", tags=["Users & Roles"])
 
@@ -717,6 +722,56 @@ async def get_user_document_content(
     )
 
 
+@router.patch("/{user_id}/documents/{document_id}", response_model=UserDocumentResponse)
+async def update_user_document(
+    user_id: int,
+    document_id: int,
+    payload: DocumentMetaUpdate,
+    db: Session = Depends(get_db),
+    _user: User = Depends(require_feature_action("organization", "users", "documents", "edit")),
+):
+    """Correct a user document's details (type, name, number, dates, confidentiality …). The file stays.
+
+    Same rule as delete: nobody edits their own identity / joining papers (admins excepted). A document
+    HR already verified is locked - only an admin may change it, with a written reason (audited)."""
+    target = _document_owner(db, _user, user_id)
+    document = db.query(UserDocument).filter(UserDocument.id == document_id, UserDocument.user_id == user_id).first()
+    if not document or not _may_open_document(_user, user_id, document):
+        raise HTTPException(status_code=404, detail=_HIDDEN_DOCUMENT.format(doc=document_id, user=user_id))
+    if user_id == _user.id and not is_admin_user(_user):
+        raise HTTPException(status_code=403, detail="You can't change your own documents (identity and joining papers are HR's record) — "
+                                                    "ask HR, or another user with Users › Documents › Edit, to correct it.")
+    # Same guards as HR › Employees › Documents (shared HR validator): a joining document keeps its type,
+    # and a statutory / identity one stays HR Only.
+    from app.modules.hr.services.document_rules import validate_document_meta_change
+
+    sent = {k: (v.strip() if isinstance(v, str) else v) for k, v in payload.model_dump(exclude_unset=True).items()
+            if k != "override_reason"}
+    validate_document_meta_change(document, sent)
+    before = {k: getattr(document, k) for k in DocumentMetaUpdate.model_fields if hasattr(document, k)}
+    # A verified document's number or dates can still be corrected by an admin override (reason + audit, number masked);
+    # HR's verification status is left as it was.
+    old, new = apply_document_meta(document, payload)
+    if new and (document.verification_status or "").lower() == "verified":
+        try:
+            admin_override(db, _user, reason=payload.override_reason,
+                           lock=f"Document '{before.get('document_name')}' was already verified by HR, so its details are locked. "
+                                "Upload a corrected document instead (HR verifies it again).",
+                           entity_type="user_document", entity_id=document.id, module_key="organization", action="edit",
+                           summary=f"Verified document '{before.get('document_name')}' of {target.name or target.email} edited",
+                           old_value=masked_for_audit(old), new_value=masked_for_audit(new))
+        except HTTPException:
+            db.rollback()
+            raise
+    elif new:
+        record_audit(db, entity_type="user_document", entity_id=document.id, action="updated", module_key="organization",
+                     summary=f"Document '{document.document_name}' of {target.name or target.email} changed: {describe_changes(new)}",
+                     old_value=masked_for_audit(old), new_value=masked_for_audit(new), user_id=_user.id)
+    db.commit()
+    db.refresh(document)
+    return document
+
+
 @router.delete("/{user_id}/documents/{document_id}")
 async def delete_user_document(
     user_id: int,
@@ -739,6 +794,34 @@ async def delete_user_document(
     db.delete(document)
     db.commit()
     return {"ok": True}
+
+
+class HrUnlinkPayload(BaseModel):
+    reason: str | None = None
+
+
+def _require_portal_admin(user: User = Depends(get_current_user)) -> User:
+    """Gate for admin-only overrides (the reason check itself is admin_override in the service)."""
+    if not is_admin_user(user):
+        raise HTTPException(status_code=403, detail="An HR record linked to a portal account stays linked: its attendance, leave and My HR "
+                                                    "belong to that account. Only a portal admin can unlink it, with a written reason.")
+    return user
+
+
+@router.post("/{user_id}/hr-record/unlink")
+async def unlink_hr_record(user_id: int, payload: HrUnlinkPayload, db: Session = Depends(get_db),
+                           actor: User = Depends(_require_portal_admin)):
+    """Admin only, with a written reason: detach this account from its HR employee record (a link made
+    by mistake). The record keeps its attendance, leave and documents and becomes a no-login record again
+    (main/services/hr_record_unlink.py)."""
+    from app.modules.main.services.hr_record_unlink import unlink_hr_record as _unlink
+
+    account = db.query(User).filter(User.id == user_id).first()
+    if not account:
+        raise HTTPException(status_code=404, detail="User not found")
+    out = _unlink(db, actor, account, payload.reason)
+    db.commit()
+    return out
 
 
 @router.patch("/{user_id}", response_model=UserResponse)

@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.core.data_scope import apply_scope, ensure_in_scope
@@ -154,6 +155,52 @@ async def complete_bank_reconciliation_route(
         raise HTTPException(status_code=400, detail=str(e))
 
     _write_audit(db, bank_reconciliation_id, "completed", user, summary=f"{user.name or user.email} completed the bank reconciliation.")
+    db.commit()
+    recon = db.query(BankReconciliation).filter(BankReconciliation.id == bank_reconciliation_id).first()
+    return _to_response(recon, db)
+
+
+class ReconciliationUndoPayload(BaseModel):
+    reason: str
+
+
+@router.post("/{bank_reconciliation_id}/reopen", response_model=BankReconciliationResponse)
+async def reopen_bank_reconciliation_route(
+    bank_reconciliation_id: int,
+    payload: ReconciliationUndoPayload,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_feature_action("accounts", "reconciliation", "completion", "cancel")),
+):
+    """Reopen the latest completed reconciliation of an account (ticks stay; untick / re-tick, then complete again)."""
+    from app.modules.accounts.services import record_actions
+    _in_scope(db, user, bank_reconciliation_id)
+    try:
+        recon = record_actions.reopen_reconciliation(db, recon_id=bank_reconciliation_id, reason=payload.reason)
+    except (ValueError, LookupError) as e:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(e))
+    _write_audit(db, recon.id, "reopened", user, summary=f"{user.name or user.email} reopened the bank reconciliation: {payload.reason.strip()}")
+    db.commit()
+    return _to_response(recon, db)
+
+
+@router.post("/{bank_reconciliation_id}/cancel", response_model=BankReconciliationResponse)
+async def cancel_bank_reconciliation_route(
+    bank_reconciliation_id: int,
+    payload: ReconciliationUndoPayload,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_tab_action("accounts", "reconciliation", "delete")),
+):
+    """Cancel the latest reconciliation of an account: every voucher it ticked as cleared is pending again."""
+    from app.modules.accounts.services import record_actions
+    _in_scope(db, user, bank_reconciliation_id)
+    try:
+        n = record_actions.cancel_reconciliation(db, recon_id=bank_reconciliation_id, reason=payload.reason)
+    except (ValueError, LookupError) as e:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(e))
+    _write_audit(db, bank_reconciliation_id, "cancelled", user,
+                 summary=f"{user.name or user.email} cancelled the bank reconciliation ({n} voucher side(s) back to pending): {payload.reason.strip()}")
     db.commit()
     recon = db.query(BankReconciliation).filter(BankReconciliation.id == bank_reconciliation_id).first()
     return _to_response(recon, db)

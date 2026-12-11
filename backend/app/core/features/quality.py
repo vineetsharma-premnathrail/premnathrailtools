@@ -31,8 +31,19 @@ register_features(
              "Take the usage decision on a lot (accept / reject / partial / deviation) — releases or blocks the stock."),
     _feature("assign", "Assign inspector", "picker", {"view": "view", "create": "create", "edit": "edit"},
              "Pick the inspector of a lot: when raising a manual lot (create) and assign / reassign it later (edit)."),
-    _feature("photos", "Photos", "section", {"view": "view", "create": "edit", "delete": "edit"},
-             "The lot's photo evidence: see, add (create) and remove (delete) photos."),
+    _feature("photos", "Photos", "section", {"view": "view", "create": "edit", "edit": "edit", "delete": "edit"},
+             "The lot's photo evidence: see, add (create), change the caption / linked characteristic (edit) and remove (delete) photos."),
+    _feature("lot_details", "Lot details", "action", {"view": "view", "edit": "edit"},
+             "Correct the quantity, batch, vendor and remarks of a manual lot while it is waiting or in inspection (edit). "
+             "Lots from a GRN, work order or job work take these from their source document."),
+    _feature("recall_results", "Send results back", "action", {"view": "view", "approve": "approve"},
+             "Send submitted results back to the inspector (back to In inspection) before the usage decision — the inspector's lead."),
+)
+
+register_features(
+    "quality", "settings",
+    _feature("reset_default", "Reset to default", "action", {"view": "view", "edit": "edit"},
+             "Put a Quality setting back to its system default value (edit)."),
 )
 
 register_features(

@@ -6,7 +6,9 @@
  *  left out everywhere on this page. */
 import { RecLink, customerHref, rowOpen } from '@/components/finance/RecordLink'
 import { Fragment, useEffect, useState } from 'react'
-import { useRequireApp } from '@/hooks/useAuth'
+import { useAuth, useRequireApp } from '@/hooks/useAuth'
+import { financeRecordActionsApi } from '@/lib/financeRecordActionsApi'
+import ConfirmDialog from '@/components/erp/ConfirmDialog'
 import { accountsApi } from '@/lib/api'
 import { CollectionNote, CollectionOverdueItem, CollectionWorklistRow, DunningLetter, DunningProposalCustomer } from '@/types'
 import { TEXT, BRAND } from '@/lib/theme'
@@ -208,6 +210,17 @@ function CustomerPanel({ customerId, customerName, onClose, onChanged }: { custo
   const [error, setError] = useState<string[] | null>(null)
   const [showNote, setShowNote] = useState(false)
   const [reload, setReload] = useState(0)
+  const [editNote, setEditNote] = useState<CollectionNote | null>(null)
+  const [deleteNote, setDeleteNote] = useState<CollectionNote | null>(null)
+  const { user } = useAuth()
+  const isAdmin = user?.role === 'admin'
+  const today = todayIso()
+  // Own note, written today = normal edit / delete; anything else only an admin, with a reason (server decides too).
+  const ownToday = (n: CollectionNote) => (n as CollectionNote & { created_by_id?: number | null }).created_by_id === user?.id
+    && (n.created_at ? n.created_at.slice(0, 10) : n.note_date) === today
+  const noteEditable = (n: CollectionNote) => n.note_type !== 'reminder_sent' && !n.dunning_letter_id && (ownToday(n) || isAdmin)
+  const canEditNotes = canFeature('accounts', 'collections', 'notes', 'edit')
+  const canDeleteNotes = canFeature('accounts', 'collections', 'notes', 'delete')
 
   useEffect(() => {
     accountsApi.collectionsCustomer(customerId)
@@ -286,7 +299,9 @@ function CustomerPanel({ customerId, customerName, onClose, onChanged }: { custo
                 </td>
                 <td style={tdStyle}>{n.follow_up_date ? dmy(n.follow_up_date) : '—'}</td>
                 <td style={tdStyle}>{n.created_by_name || '—'}</td>
-                <td style={tdStyle}>
+                <td style={{ ...tdStyle, whiteSpace: 'nowrap' }}>
+                  {canEditNotes && noteEditable(n) && <button style={{ ...linkBtnStyle, marginRight: 10 }} onClick={() => setEditNote(n)}>Edit{ownToday(n) ? '' : ' (admin)'}</button>}
+                  {canDeleteNotes && noteEditable(n) && <button style={{ ...dangerLinkStyle, marginRight: 10 }} onClick={() => setDeleteNote(n)}>Delete{ownToday(n) ? '' : ' (admin)'}</button>}
                   {canEdit && n.promise_status === 'open' && (
                     <button style={dangerLinkStyle} onClick={() => accountsApi.cancelPromise(n.id).then(() => { setReload((k) => k + 1); onChanged() })
                       .catch((err: unknown) => setError(extractErrorMessages(err, 'Could not cancel the promise.')))}>Cancel promise</button>
@@ -306,21 +321,35 @@ function CustomerPanel({ customerId, customerName, onClose, onChanged }: { custo
 
       {showNote && <NoteDialog customerId={customerId} customerName={customerName} invoices={items}
         onClose={() => setShowNote(false)} onDone={() => { setShowNote(false); setReload((k) => k + 1); onChanged() }} />}
+      {editNote && <NoteDialog customerId={customerId} customerName={customerName} invoices={items} existing={editNote} adminOverride={!ownToday(editNote)}
+        onClose={() => setEditNote(null)} onDone={() => { setEditNote(null); setReload((k) => k + 1); onChanged() }} />}
+      <ConfirmDialog open={!!deleteNote && ownToday(deleteNote)} danger title="Delete this collection note?"
+        message={`The ${deleteNote ? NOTE_TYPES[deleteNote.note_type] || deleteNote.note_type : ''} note of ${deleteNote ? dmy(deleteNote.note_date) : ''} will be deleted.`}
+        confirmLabel="Delete" onCancel={() => setDeleteNote(null)}
+        onConfirm={() => { const n = deleteNote; setDeleteNote(null); if (n) financeRecordActionsApi.deleteCollectionNote(n.id).then(() => { setReload((k) => k + 1); onChanged() }).catch((err: unknown) => setError(extractErrorMessages(err, 'Could not delete the note.'))) }} />
+      <ReasonSheet open={!!deleteNote && !ownToday(deleteNote)} requireValue title="Delete collection note (admin)" label="Reason for admin override"
+        message={`Not your own note from today — as an admin you can still delete it; the reason (at least 10 characters) goes on the audit log.`}
+        confirmLabel="Delete" errorFallback="Could not delete the note." onCancel={() => setDeleteNote(null)}
+        onConfirm={async (reason) => { if (!deleteNote) return; await financeRecordActionsApi.deleteCollectionNote(deleteNote.id, reason); setDeleteNote(null); setReload((k) => k + 1); onChanged() }} />
     </div>
   )
 }
 
-function NoteDialog({ customerId, customerName, invoices, onClose, onDone }: {
+function NoteDialog({ customerId, customerName, invoices, onClose, onDone, existing, adminOverride }: {
   customerId: number; customerName: string; invoices: CollectionOverdueItem[]; onClose: () => void; onDone: () => void
+  /** Edit an existing note (type, date and invoice stay as logged). */
+  existing?: CollectionNote; adminOverride?: boolean
 }) {
-  const [noteType, setNoteType] = useState('call')
-  const [noteDate, setNoteDate] = useState(todayIso())
-  const [contact, setContact] = useState('')
-  const [remarks, setRemarks] = useState('')
-  const [invoiceId, setInvoiceId] = useState('')
-  const [promisedDate, setPromisedDate] = useState('')
-  const [promisedAmount, setPromisedAmount] = useState('')
-  const [followUp, setFollowUp] = useState('')
+  const [noteType, setNoteType] = useState(existing?.note_type || 'call')
+  const [noteDate, setNoteDate] = useState(existing?.note_date || todayIso())
+  const [contact, setContact] = useState(existing?.contact_person || '')
+  const [remarks, setRemarks] = useState(existing?.remarks || '')
+  const [invoiceId, setInvoiceId] = useState(existing?.ar_transaction_id ? String(existing.ar_transaction_id) : '')
+  const [promisedDate, setPromisedDate] = useState(existing?.promised_date || '')
+  const [promisedAmount, setPromisedAmount] = useState(existing?.promised_amount != null ? String(existing.promised_amount) : '')
+  const [followUp, setFollowUp] = useState(existing?.follow_up_date || '')
+  const [overrideReason, setOverrideReason] = useState('')
+  const promiseLocked = !!existing && (existing.promise_status !== 'open' || (existing.promise_received ?? 0) > 0)
   const [error, setError] = useState<string[] | null>(null)
   const [saving, setSaving] = useState(false)
   const promise = noteType === 'promise_to_pay'
@@ -329,8 +358,17 @@ function NoteDialog({ customerId, customerName, invoices, onClose, onDone }: {
     setError(null)
     if (!remarks.trim()) { setError(['Write what was discussed.']); return }
     if (promise && (!promisedDate || !Number(promisedAmount))) { setError(['A promise to pay needs the promised date and amount.']); return }
+    if (existing && adminOverride && overrideReason.trim().length < 10) { setError(['Write the reason for the admin override (at least 10 characters).']); return }
     setSaving(true)
     try {
+      if (existing) {
+        const patch: Record<string, unknown> = { contact_person: contact || null, remarks, follow_up_date: followUp || null }
+        if (promise && !promiseLocked) { patch.promised_date = promisedDate; patch.promised_amount = Number(promisedAmount) }
+        if (adminOverride) patch.override_reason = overrideReason.trim()
+        await financeRecordActionsApi.editCollectionNote(existing.id, patch)
+        onDone()
+        return
+      }
       await accountsApi.addCollectionNote({
         customer_id: customerId, note_type: noteType, note_date: noteDate || undefined, contact_person: contact || undefined,
         remarks, ar_transaction_id: invoiceId ? Number(invoiceId) : undefined,
@@ -346,26 +384,26 @@ function NoteDialog({ customerId, customerName, invoices, onClose, onDone }: {
   }
 
   return (
-    <FormSheet width={960} tour="fin-coll-note-dialog" icon="chat" title="Log contact" subtitle={customerName} onClose={onClose} busy={saving}
-      footer={<SheetFooter onCancel={onClose} onSubmit={save} busy={saving} label="Save" />}>
+    <FormSheet width={960} tour="fin-coll-note-dialog" icon="chat" title={existing ? `Edit contact of ${dmy(existing.note_date)}${adminOverride ? ' (admin)' : ''}` : 'Log contact'} subtitle={customerName} onClose={onClose} busy={saving}
+      footer={<SheetFooter onCancel={onClose} onSubmit={save} busy={saving} label={existing ? 'Save changes' : 'Save'} />}>
       <SheetColumns
         left={<>
           <SheetError error={error} />
           <SheetSection icon="chat" title="Contact">
             <SRow>
               <SField label="Type" req style={sw(190)}>
-                <Select style={sheetInput} value={noteType} onChange={(e) => setNoteType(e.target.value)}>
+                <Select style={sheetInput} value={noteType} disabled={!!existing} onChange={(e) => setNoteType(e.target.value)}>
                   {Object.entries(NOTE_TYPES).filter(([k]) => k !== 'reminder_sent').map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                 </Select>
               </SField>
-              <SField label="Date" style={sw(160)}><DateField value={noteDate} onChange={setNoteDate} /></SField>
+              <SField label="Date" style={sw(160)}>{existing ? <input style={sheetInput} disabled value={dmy(noteDate)} /> : <DateField value={noteDate} onChange={setNoteDate} />}</SField>
             </SRow>
             <SRow>
               <SField label="Spoke to" optional style={sg(180, 280)}>
                 <input style={sheetInput} value={contact} onChange={(e) => setContact(e.target.value)} placeholder="Name / designation" />
               </SField>
               <SField label="Invoice" optional style={sg(200, 300)}>
-                <Select style={sheetInput} value={invoiceId} onChange={(e) => setInvoiceId(e.target.value)}>
+                <Select style={sheetInput} value={invoiceId} disabled={!!existing} onChange={(e) => setInvoiceId(e.target.value)}>
                   <option value="">Whole account</option>
                   {invoices.map((i) => <option key={i.ar_transaction_id} value={i.ar_transaction_id}>{i.invoice_number} — {inr(i.undisputed_due)}</option>)}
                 </Select>
@@ -374,15 +412,20 @@ function NoteDialog({ customerId, customerName, invoices, onClose, onDone }: {
             <SField label="What was said" req>
               <textarea style={{ ...sheetInput, minHeight: 90, resize: 'vertical' }} value={remarks} onChange={(e) => setRemarks(e.target.value)} />
             </SField>
+            {existing && adminOverride && (
+              <SField label="Reason for admin override" req hint="Not your own note from today — the reason goes on the audit log." style={{ marginTop: 14 }}>
+                <input style={sheetInput} value={overrideReason} onChange={(e) => setOverrideReason(e.target.value)} />
+              </SField>
+            )}
           </SheetSection>
         </>}
         right={<>
           {promise && (
             <SheetSection icon="rupee" title="Promise to pay">
               <SRow mb={0}>
-                <SField label="Promised date" req style={sw(160)}><DateField value={promisedDate} onChange={setPromisedDate} /></SField>
+                <SField label="Promised date" req style={sw(160)}>{promiseLocked ? <input style={sheetInput} disabled value={dmy(promisedDate)} /> : <DateField value={promisedDate} onChange={setPromisedDate} />}</SField>
                 <SField label="Promised amount (₹)" req style={sw(170)}>
-                  <input type="number" min={0} step="0.01" style={{ ...sheetInput, textAlign: 'right' }} value={promisedAmount} onChange={(e) => setPromisedAmount(e.target.value)} />
+                  <input type="number" min={0} step="0.01" style={{ ...sheetInput, textAlign: 'right' }} value={promisedAmount} disabled={promiseLocked} onChange={(e) => setPromisedAmount(e.target.value)} />
                 </SField>
               </SRow>
               <p style={{ fontSize: 12, color: SHEET.MUTED, margin: '10px 0 0' }}>Checked against receipts after its date: kept if the amount came in, otherwise broken (you are reminded).</p>

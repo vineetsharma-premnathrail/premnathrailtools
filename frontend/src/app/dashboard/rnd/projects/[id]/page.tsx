@@ -9,7 +9,7 @@ import { DirectoryUser, RndDocument, RndProjectDetail } from '@/types'
 import { PRIORITY_OPTIONS, normalizePriority, priorityLabel, type Priority } from '@/lib/priority'
 import { TEXT } from '@/lib/theme'
 import DateField from '@/components/erp/DateField'
-import { secondaryBtnStyle, smallSecondaryBtnStyle, dangerBtnStyle } from '@/components/shared/ui'
+import { secondaryBtnStyle, smallSecondaryBtnStyle, dangerBtnStyle, Pill } from '@/components/shared/ui'
 import { formatDate } from '@/lib/format'
 import RndNav from '@/components/rnd/RndNav'
 import InvalidRecordLink from '@/components/erp/InvalidRecordLink'
@@ -20,6 +20,9 @@ import TasksBoard, { TaskApi, TaskLabels, projectDocSource } from '@/components/
 import RndProjectHistory from '@/components/rnd/RndProjectHistory'
 import RndProjectMembers from '@/components/rnd/RndProjectMembers'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
+import ReasonSheet from '@/components/shared/ReasonSheet'
+import { FormSheet, SheetError } from '@/components/shared/FormSheet'
+import { rndRecordActionsApi, type RndProjectStatus } from '@/lib/rndRecordActionsApi'
 import { extractErrorMessages } from '@/lib/validation'
 import { useCan } from '@/lib/permissions'
 import { useEscapeKey } from '@/hooks/useEscapeKey'
@@ -43,6 +46,14 @@ const TASK_LABELS: TaskLabels = {
 }
 
 // Overview · Members · Tasks · Documents · Timeline (Timeline was History). No milestones.
+const STATUS_LABEL: Record<string, string> = { active: 'Active', on_hold: 'On hold', cancelled: 'Cancelled' }
+const STATUS_HEX: Record<string, string> = { active: '#16A34A', on_hold: '#D97706', cancelled: '#DC2626' }
+const STAGES: { value: string; label: string; signOff?: boolean }[] = [
+  { value: 'initiation', label: 'Initiation' }, { value: 'research', label: 'Research' }, { value: 'development', label: 'Development' },
+  { value: 'feasibility', label: 'Feasibility' }, { value: 'handover', label: 'Handover to Production', signOff: true }, { value: 'closed', label: 'Closed', signOff: true },
+]
+const stageLabel = (v: string) => STAGES.find((x) => x.value === v)?.label || v
+
 const TABS = ['Overview', 'Members', 'Tasks', 'Documents', 'Timeline'] as const
 type Tab = typeof TABS[number]
 function tabBtnStyle(active: boolean): React.CSSProperties {
@@ -65,8 +76,10 @@ function ErrorBanner({ error }: { error: string | string[] }) {
 // Shows exactly what the New Project form captures — title, priority, dates,
 // objective, scope, leads, team, remarks and attachments. Read-only by
 // default; Edit (header) switches the details to the form, same pattern as
-// the HR lifecycle / P2P vendor detail pages. Stage / status / budget /
-// feasibility / handover are not shown.
+// the HR lifecycle / P2P vendor detail pages. Status (Active / On hold / Cancelled) and
+// stage show next to the number; Hold / Cancel (reason) / Resume and Change stage sit in the
+// header (owner 2026-12-10, gated by Prototype / Research › Hold / cancel / resume & stage).
+// Feasibility / handover checklists are not shown.
 // One line of the Overview list: fixed-width label on the left, value on the
 // right (wraps under itself), "—" when empty. Stacks on a phone.
 function DetailRow({ label, children }: { label: string; children: React.ReactNode }) {
@@ -159,6 +172,12 @@ export default function RndProjectDetailPage() {
 
   const [deleting, setDeleting] = useState(false)
   const [confirmOpen, setConfirmOpen] = useState(false)
+  // Hold / Cancel ask for a reason; Resume and a stage move ask for a confirm.
+  const [statusAsk, setStatusAsk] = useState<RndProjectStatus | null>(null)
+  const [stageOpen, setStageOpen] = useState(false)
+  const [stagePick, setStagePick] = useState('')
+  const [stageError, setStageError] = useState<string | string[]>('')
+  const [stageSaving, setStageSaving] = useState(false)
   // Project lead / admin — hands out tasks and is the only one who may delete files.
   const [isManager, setIsManager] = useState(false)
   // ?tab=tasks (R&D Tasks rows; also the old ?tab=milestones and #tasks links) opens the Tasks tab; ?tab=timeline / history the Timeline.
@@ -251,6 +270,29 @@ export default function RndProjectDetailPage() {
   const priorityChoices = PRIORITY_OPTIONS.filter((o) => vis.options('priority', PRIORITY_OPTIONS, (x) => x.value).includes(o) || o.value === normalizePriority(project.priority))
   const tab: Tab = visibleTabs.includes(chosenTab) ? chosenTab : 'Overview'
   const canDeleteProject = !vis.preview && canDelete('rnd', 'projects', project.created_by_id ?? null)
+
+  const canStatus = canEdit && canFeature('rnd', 'projects', 'status', 'edit')
+  const canCancelProject = canEdit && canFeature('rnd', 'projects', 'status', 'cancel')
+  const canSignOff = can('rnd', 'projects', 'approve')
+  const stageChoices = STAGES.filter((x) => x.value !== project.stage && (!x.signOff || canSignOff))
+  const setStatus = async (status: RndProjectStatus, reason?: string) => {
+    await rndRecordActionsApi.setProjectStatus(projectId, status, reason)
+    applyProject(await rndApi.getProject(projectId))
+  }
+  const saveStage = async () => {
+    if (!stagePick) { setStageError('Pick the stage to move the project to.'); return }
+    setStageSaving(true)
+    setStageError('')
+    try {
+      await rndApi.changeProjectStage(projectId, stagePick)
+      applyProject(await rndApi.getProject(projectId))
+      setStageOpen(false)
+    } catch (err) {
+      setStageError(extractErrorMessages(err, `${project.project_number} was not moved to ${stageLabel(stagePick)}.`))
+    } finally {
+      setStageSaving(false)
+    }
+  }
 
   const startEdit = () => { setError(''); setSaved(false); applyProject(project); setEditing(true) }
   const discardEdit = () => { setError(''); setFiles([]); applyProject(project); setEditing(false) }
@@ -436,11 +478,25 @@ export default function RndProjectDetailPage() {
         <div data-tour="rnd-pd-badges">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', margin: '0 0 20px' }}>
             <h1 style={{ fontSize: 24, fontWeight: 700, color: TEXT.heading, margin: 0 }}>{project.project_number}</h1>
+            {!vis.preview && <Pill label={STATUS_LABEL[project.status] || project.status} hex={STATUS_HEX[project.status] || '#78716c'} />}
+            {!vis.preview && <span style={{ fontSize: 12.5, color: TEXT.muted }}>Stage: <strong style={{ color: TEXT.body }}>{stageLabel(project.stage)}</strong></span>}
           </div>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           {!editing && canEdit && (
             <button data-tour="rnd-pd-edit-btn" type="button" onClick={startEdit} style={secondaryBtnStyle}>Edit</button>
+          )}
+          {!editing && canStatus && project.status === 'active' && (
+            <button data-tour="rnd-pd-stage-btn" type="button" onClick={() => { setStageError(''); setStagePick(''); setStageOpen(true) }} style={secondaryBtnStyle}>Change stage</button>
+          )}
+          {!editing && canStatus && project.status === 'active' && (
+            <button data-tour="rnd-pd-hold-btn" type="button" onClick={() => setStatusAsk('on_hold')} style={secondaryBtnStyle}>Hold</button>
+          )}
+          {!editing && canStatus && project.status !== 'active' && (
+            <button data-tour="rnd-pd-resume-btn" type="button" onClick={() => setStatusAsk('active')} style={secondaryBtnStyle}>Resume</button>
+          )}
+          {!editing && canCancelProject && project.status !== 'cancelled' && (
+            <button data-tour="rnd-pd-cancel-btn" type="button" onClick={() => setStatusAsk('cancelled')} style={dangerBtnStyle}>Cancel project</button>
           )}
           {!editing && canDeleteProject && (
             <button data-tour="rnd-pd-delete-btn" type="button" onClick={() => setConfirmOpen(true)} disabled={deleting} style={{ ...dangerBtnStyle, opacity: deleting ? 0.6 : 1 }}>
@@ -579,6 +635,71 @@ export default function RndProjectDetailPage() {
       )}
 
       {tab === 'Timeline' && <RndProjectHistory projectId={project.id} />}
+
+      {project.status !== 'active' && !vis.preview && (
+        <div style={{ padding: '10px 14px', marginBottom: 16, borderRadius: 10, background: `${STATUS_HEX[project.status] || '#78716c'}12`, border: `1px solid ${STATUS_HEX[project.status] || '#78716c'}33`, color: TEXT.body, fontSize: 13 }}>
+          {project.status === 'cancelled'
+            ? 'This project is cancelled — the stage can’t change and it can’t be linked to a requirement. '
+            : 'This project is on hold. '}
+          {canStatus ? 'Use Resume to make it active again; the reason is on the Timeline.' : 'Someone with Edit on Prototype / Research can resume it; the reason is on the Timeline.'}
+        </div>
+      )}
+
+      <ReasonSheet
+        open={statusAsk === 'on_hold' || statusAsk === 'cancelled'}
+        title={statusAsk === 'cancelled' ? `Cancel ${project.project_number}?` : `Put ${project.project_number} on hold?`}
+        message={statusAsk === 'cancelled'
+          ? 'The project stops: its stage can’t change and it can’t be linked to a requirement until someone resumes it. Tasks and files stay.'
+          : 'The project pauses until someone resumes it. Tasks and files stay.'}
+        label={statusAsk === 'cancelled' ? 'Reason for cancelling' : 'Reason for the hold'}
+        placeholder={statusAsk === 'cancelled' ? 'e.g. Customer dropped the requirement' : 'e.g. Waiting for the customer drawings'}
+        requireValue
+        confirmLabel={statusAsk === 'cancelled' ? 'Cancel project' : 'Put on hold'}
+        cancelLabel="Keep as is"
+        danger={statusAsk === 'cancelled'}
+        onCancel={() => setStatusAsk(null)}
+        onConfirm={async (reason) => {
+          if (reason.length < 10) return 'Write the reason in at least 10 characters — it is shown on the project’s Timeline.'
+          await setStatus(statusAsk as RndProjectStatus, reason)
+          setStatusAsk(null)
+        }}
+      />
+      <ConfirmDialog
+        open={statusAsk === 'active'}
+        title={`Resume ${project.project_number}?`}
+        message="The project becomes Active again and its stage can move on."
+        confirmLabel="Resume"
+        danger={false}
+        onConfirm={async () => {
+          setStatusAsk(null)
+          setError('')
+          try { await setStatus('active') } catch (err) { setError(extractErrorMessages(err, `${project.project_number} was not resumed.`)) }
+        }}
+        onCancel={() => setStatusAsk(null)}
+      />
+      {stageOpen && (
+        <FormSheet icon="flag" title="Change stage" subtitle={`${project.project_number} is in ${stageLabel(project.stage)}.`} width={480}
+          onClose={() => setStageOpen(false)} busy={stageSaving}
+          footer={<>
+            <button type="button" onClick={() => setStageOpen(false)} disabled={stageSaving} style={sheetBtn('secondary', SHEET.INK, stageSaving)}>Cancel</button>
+            <button type="button" onClick={saveStage} disabled={stageSaving || !stagePick} style={sheetBtn('primary', SHEET.BLUE, stageSaving || !stagePick)}>
+              <SheetIcon name="check" size={16} />{stageSaving ? 'Moving…' : 'Move project'}
+            </button>
+          </>}>
+          <div style={{ padding: 24 }}>
+            <SheetError error={stageError} />
+            <label style={labelStyle}>New stage <Req /></label>
+            <Select style={inputStyle} value={stagePick} onChange={(e) => setStagePick(e.target.value)}>
+              <option value="">Pick a stage…</option>
+              {stageChoices.map((x) => <option key={x.value} value={x.value}>{x.label}</option>)}
+            </Select>
+            <p style={sheetHint}>
+              Moving back is always allowed. Handover to Production and Closed are a sign-off{canSignOff ? '' : ' (they need Approve on Prototype / Research, so they are not listed for you)'}:
+              Handover needs a Go feasibility recommendation and Closed a complete handover checklist.
+            </p>
+          </div>
+        </FormSheet>
+      )}
 
       <ConfirmDialog
         open={confirmOpen}

@@ -16,6 +16,8 @@ import StockEntryDialog from '@/components/store/StockEntryDialog'
 import { useCan } from '@/lib/permissions'
 import FilterMenu from '@/components/shared/FilterMenu'
 import ScopeNote from '@/components/shared/ScopeNote'
+import AdminReverseButton from '@/components/store/AdminReverseButton'
+import { storeRecordActionsApi } from '@/lib/storeRecordActionsApi'
 
 // The stock ledger — every posting from Record Stock Entry, issues, returns,
 // transfers, adjustments, GRNs and quarantine clears. Read-only.
@@ -63,7 +65,7 @@ const linkStyle: React.CSSProperties = { color: '#2563eb', fontWeight: 600, text
 
 // Tells the reader what kind of document the reference number is.
 const REF_TYPE_LABELS: Record<string, string> = {
-  p2p_request: 'PR', grn: 'GRN', material_issue: 'Issue', material_return: 'Return', quarantine: 'Quarantine',
+  p2p_request: 'PR', grn: 'GRN', material_issue: 'Issue', material_return: 'Return', quarantine: 'Quarantine', quarantine_reversal: 'Quarantine reversal',
   stock_adjustment: 'Adjustment', stock_transfer: 'Transfer', stock_entry: 'Entry', maintenance_work_order: 'Work Order',
   pre_po_receipt: 'Before PO', pre_po_receipt_cancelled: 'Before PO cancelled', grn_settlement: 'GRN rate correction',
   grn_settlement_unvalued: 'GRN rate correction', grn_settlement_reversed: 'GRN rate correction undone',
@@ -85,6 +87,7 @@ export default function StoreMovementsPage() {
   const [transactions, setTransactions] = useState<StoreStockTransaction[]>([])
   const [items, setItems] = useState<StoreItem[]>([])
   const [locations, setLocations] = useState<StoreLocation[]>([])
+  const [reloadKey, setReloadKey] = useState(0)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
 
@@ -135,7 +138,7 @@ export default function StoreMovementsPage() {
     }, 300)
     return () => clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isAuthorized, page, filterLocation, filterType, dateFrom, dateTo, refNo, userId, vendor])
+  }, [isAuthorized, page, filterLocation, filterType, dateFrom, dateTo, refNo, userId, vendor, reloadKey])
   useEffect(() => { setPage(0) }, [filterLocation, filterType, dateFrom, dateTo, refNo, userId, vendor])
 
   const exportExcel = async () => {
@@ -307,6 +310,13 @@ export default function StoreMovementsPage() {
                         ) : docHref ? <a href={docHref} onClick={go(docHref)} style={linkStyle}>{t.reference_number}</a> : t.reference_number}
                       </span>
                     ) : '—'}
+                    {t.reference_type === 'quarantine' && t.transaction_type === 'quarantine_out' && !rows.some((o) => o.reference_type === 'quarantine_reversal' && o.reference_number === `#${t.id}`) && (
+                      <span onClick={(e) => e.stopPropagation()} style={{ marginLeft: 10 }}>
+                        <AdminReverseButton compact what="this quarantine clear" tour="store-quarantine-clear-reverse"
+                          message={`${Number(t.quantity).toLocaleString('en-IN', { maximumFractionDigits: 3 })} of ${t.item_code || 'the item'} goes back into Blocked stock at ${t.location_name || 'the store'} (a release also takes the same quantity back out of Free stock), at the same cost.`}
+                          onReverse={async (reason) => { await storeRecordActionsApi.reverseQuarantineClear(t.id, reason); setReloadKey((k) => k + 1) }} />
+                      </span>
+                    )}
                   </td>
                   <td style={td}>{t.created_by_name || '—'}</td>
                 </tr>

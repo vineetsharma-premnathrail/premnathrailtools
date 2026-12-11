@@ -142,6 +142,7 @@ export default function ApprovalPanel({ entityType, entityId, onChanged, title =
   const [forbidden, setForbidden] = useState(false)
   const [busy, setBusy] = useState(false)
   const [confirmCancel, setConfirmCancel] = useState(false)
+  const [confirmDecision, setConfirmDecision] = useState<'approve' | 'reject' | null>(null)
   const [showHistory, setShowHistory] = useState(false)
   const [showReassign, setShowReassign] = useState(false)
   const [showReturn, setShowReturn] = useState(false)
@@ -203,9 +204,9 @@ export default function ApprovalPanel({ entityType, entityId, onChanged, title =
           <textarea style={{ ...inputStyle, minHeight: 60, resize: 'vertical' }} value={comment} onChange={(e) => setComment(e.target.value)}
             placeholder="Comment (required to reject or return)" />
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button type="button" style={primaryBtnStyle} disabled={busy} onClick={() => act(() => approvalsApi.decide(req.id, 'approve', comment))}>Approve</button>
+            <button type="button" style={primaryBtnStyle} disabled={busy} onClick={() => setConfirmDecision('approve')}>Approve</button>
             <button type="button" style={secondaryBtnStyle} disabled={busy} onClick={() => setShowReturn(true)}>Return for changes</button>
-            <button type="button" style={dangerBtnStyle} disabled={busy} onClick={() => act(() => approvalsApi.decide(req.id, 'reject', comment))}>Reject</button>
+            <button type="button" style={dangerBtnStyle} disabled={busy} onClick={() => setConfirmDecision('reject')}>Reject</button>
           </div>
         </div>
       )}
@@ -254,6 +255,15 @@ export default function ApprovalPanel({ entityType, entityId, onChanged, title =
         confirmLabel="Withdraw"
         onConfirm={() => { setConfirmCancel(false); if (req) act(() => approvalsApi.cancel(req.id)) }}
         onCancel={() => setConfirmCancel(false)}
+      />
+      <ConfirmDialog
+        open={!!confirmDecision}
+        danger={confirmDecision === 'reject'}
+        title={confirmDecision === 'reject' ? 'Reject this request?' : 'Approve this request?'}
+        message={req ? `${confirmDecision === 'reject' ? 'Reject' : 'Approve'} ${req.title}${req.acting_for ? ` on behalf of ${req.acting_for}` : ''}? A decision is final.` : ''}
+        confirmLabel={confirmDecision === 'reject' ? 'Reject' : 'Approve'}
+        onConfirm={() => { const d = confirmDecision; setConfirmDecision(null); if (req && d) act(() => approvalsApi.decide(req.id, d, comment)) }}
+        onCancel={() => setConfirmDecision(null)}
       />
     </Section>
   )

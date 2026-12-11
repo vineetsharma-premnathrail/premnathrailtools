@@ -182,6 +182,8 @@ async def update_defect_code(row_id: int, payload: QualityDefectCodeUpdate, db: 
     if not row:
         raise HTTPException(status_code=404, detail=f"Defect code #{row_id} not found")
     data = payload.model_dump(exclude_unset=True)
+    if "name" in data and not (data["name"] or "").strip():
+        raise HTTPException(status_code=422, detail="Defect name is required.")
     if data.get("category") is not None and data["category"] not in QUALITY_DEFECT_CATEGORIES:
         raise HTTPException(status_code=422, detail=f"Category must be one of: {', '.join(QUALITY_DEFECT_CATEGORIES)}.")
     for k, v in data.items():
@@ -224,7 +226,10 @@ async def update_disposition_code(row_id: int, payload: QualityDispositionCodeUp
     row = db.query(QualityDispositionCode).filter(QualityDispositionCode.id == row_id).first()
     if not row:
         raise HTTPException(status_code=404, detail=f"Disposition code #{row_id} not found")
-    for k, v in payload.model_dump(exclude_unset=True).items():
+    data = payload.model_dump(exclude_unset=True)
+    if "name" in data and not (data["name"] or "").strip():
+        raise HTTPException(status_code=422, detail="Disposition name is required.")
+    for k, v in data.items():
         setattr(row, k, v)
     db.commit()
     db.refresh(row)
@@ -275,7 +280,14 @@ async def update_master_value(row_id: int, payload: QualityMasterValueUpdate, db
     row = db.query(QualityMasterValue).filter(QualityMasterValue.id == row_id).first()
     if not row:
         raise HTTPException(status_code=404, detail=f"Master value #{row_id} not found")
-    for k, v in payload.model_dump(exclude_unset=True).items():
+    data = payload.model_dump(exclude_unset=True)
+    if "label" in data:
+        if not (data["label"] or "").strip():
+            raise HTTPException(status_code=422, detail="The label can't be empty — type the name people see in the list.")
+        data["label"] = data["label"].strip()
+    if data.get("sort_order") is not None and data["sort_order"] < 0:
+        raise HTTPException(status_code=422, detail="Sort order must be 0 or more (lower numbers show first).")
+    for k, v in data.items():
         setattr(row, k, v)
     db.commit()
     db.refresh(row)

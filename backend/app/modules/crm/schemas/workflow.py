@@ -129,6 +129,16 @@ class QuotationUpdate(BaseModel):
     customer_response: CustomerResponse | None = None
     submitted_date: date | None = None
     items: list[QuotationLineItemPayload] | None = None
+    # Admin only: edit a finalised (approved / sent / closed) quotation anyway, with a written reason
+    # (core/admin_override.py). The edit is a revision as always: back to draft, approval again.
+    override_reason: str | None = None
+
+
+class BdOfferUpdate(BaseModel):
+    """Correct BD's own Technical Offer (the file is not replaced). Only fields sent change."""
+    title: str | None = None
+    offer_date: date | None = None
+    notes: str | None = None
 
 
 class QuotationResponse(BaseModel):

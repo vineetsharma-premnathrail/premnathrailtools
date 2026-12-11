@@ -591,7 +591,9 @@ async def all_documents(source: Source, record_id: int, category: str | None = N
             # Same rule as replace_task_document: uploader, the person who gave the task (or its main task), the head.
             main = mains.get(t.parent_task_id) if t.parent_task_id else None
             givers = {t.created_by_id} | ({main.created_by_id, main.assigned_to_id} if main else set())
-            can_replace = head or d.created_by_id == user.id or user.id in givers
+            # A completed task's files are final until the task is reopened (owner, 2026-12-10).
+            can_replace = t.status != "closed" and (head or d.created_by_id == user.id or user.id in givers)
+            row["task_closed"] = t.status == "closed"
         elif sub == REQ_DOC:
             row = _req_doc_dict(d, cats.get(d.id), _can_change_category(user, d, head))
             group, context = "rnd", "R&D document"
@@ -614,6 +616,9 @@ async def all_documents(source: Source, record_id: int, category: str | None = N
         row["shared_with_bd"] = group != "crm" and _with_bd(d)
         row["can_unshare_bd"] = d.shared_with_bd_at is not None and (head or d.shared_with_bd_by_id == user.id)
         row["can_replace"] = can_replace
+        # Delete follows Replace (task files: the task-file rule; R&D documents: uploader or head),
+        # except an R&D document still shared with BD — stop sharing first so it doesn't vanish from CRM.
+        row["can_delete"] = can_replace and not (sub == REQ_DOC and d.shared_with_bd_at is not None)
         out.append({**row, "group": group, "context": context, "_key": d.sharepoint_path or f"id:{d.id}",
                     "_alt": ((d.file_name or "").lower(), d.file_size), "_task": tasks[d.related_sub_id].title if sub == TASK_DOC else None})
     # One file = one row. A file shared from the main task onto sub-tasks is the same file (same
@@ -717,6 +722,11 @@ def _task_doc_for_change(db: Session, user: User, document_id: int, verb: str) -
         raise HTTPException(status_code=400, detail=f"'{doc.file_name}' isn't a task file. Requirement documents are managed on the requirement's Documents tab.")
     _ensure_can_open(db, user, doc)
     task = db.query(RndRequirementTask).filter(RndRequirementTask.id == doc.related_sub_id).first()
+    if task is not None and task.status == "closed":
+        # Owner, 2026-12-10: a completed task's files are final — reopen the task first.
+        raise HTTPException(status_code=409, detail=(
+            f"Task \"{task.title}\" is completed, so its files can't be {'deleted' if verb == 'delete' else 'replaced'}. "
+            "Ask the person who gave the task to reopen it, then change the file."))
     givers = _task_givers(db, task)
     if not (doc.created_by_id == user.id or user.id in givers or ra.is_head(db, user)):
         raise HTTPException(status_code=403, detail=(
@@ -785,6 +795,42 @@ async def replace_requirement_document(document_id: int, file: UploadFile = File
                     summary=f"{_name(user)} replaced \"{old_name}\" with \"{doc.file_name}\".{shared}", performed_by_id=user.id))
     db.commit()
     return _doc_dict(doc)
+
+
+@router.delete("/documents/{document_id}")
+async def delete_requirement_document(document_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Delete from the requirement's Documents tab (owner, 2026-12-10). Task files: the task-file
+    rule (refused while the task is completed). R&D documents: the uploader or the R&D head, with
+    Upload on the requirement; a file shared with BD is unshared first. Technical Offers, files
+    from the BD team and R&D's response files sent to CRM are not deleted here."""
+    doc = db.query(CrmDocument).filter(CrmDocument.id == document_id, CrmDocument.is_deleted == False).first()  # noqa: E712
+    if not doc:
+        raise HTTPException(status_code=404, detail="This file was already deleted — refresh the page.")
+    if doc.related_sub_module == TASK_DOC:
+        return await delete_task_document(document_id, db, user)
+    if doc.related_sub_module == OFFER_DOC:
+        raise HTTPException(status_code=409, detail=f"\"{doc.file_name}\" is a Technical Offer — delete it on the Technical Offers tab "
+                                                    "(only while it isn't released; a released offer is changed by uploading a new revision).")
+    if doc.related_sub_module != REQ_DOC:
+        raise HTTPException(status_code=409, detail=f"\"{doc.file_name}\" can't be deleted here — files from the BD team are managed in CRM, "
+                                                    "and R&D's response files already sent to CRM stay as sent.")
+    _ensure_can_open(db, user, doc)
+    ra.ensure(db, user, doc.related_module, doc.related_id, "upload")
+    if ra.is_rnd_side(user):
+        ensure_feature_action(user, "rnd", "requirements", "documents", "create")  # same right as Upload / Replace
+    if doc.created_by_id != user.id and not ra.is_head(db, user):
+        raise HTTPException(status_code=403, detail=(
+            f"You can delete only the files you uploaded — \"{doc.file_name}\" was added by {doc.uploaded_by_name or 'someone else'}. "
+            "Ask them or the R&D head to delete it."))
+    if doc.shared_with_bd_at is not None:
+        raise HTTPException(status_code=409, detail=(
+            f"\"{doc.file_name}\" is shared with the BD team. Click \"Shared with BD\" to stop sharing it first, then delete it — "
+            "so it doesn't disappear from CRM without notice."))
+    doc.is_deleted, doc.deleted_at = True, datetime.now(timezone.utc)
+    db.add(AuditLog(entity_type=f"rnd_req_{doc.related_module}", entity_id=doc.related_id, action="document_deleted", module_key="rnd",
+                    summary=f"{_name(user)} deleted \"{doc.file_name}\" from the requirement's documents.", performed_by_id=user.id))
+    db.commit()
+    return {"message": f"'{doc.file_name}' deleted"}
 
 
 @router.delete("/task-documents/{document_id}")

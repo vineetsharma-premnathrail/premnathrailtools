@@ -16,6 +16,8 @@ import { OrganizationDetail, Inquiry, Tender, OrgContact } from '@/types'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
 import SearchableSelect from '@/components/erp/SearchableSelect'
 import MessageDialog from '@/components/erp/MessageDialog'
+import ReasonSheet from '@/components/shared/ReasonSheet'
+import { crmRecordActionsApi } from '@/lib/crmRecordActionsApi'
 import { extractErrorMessages, isValidEmail } from '@/lib/validation'
 import { orgTypeHasRailwayFields, inquiryStatusColor, tenderStatusColor, CONTACT_DESIGNATIONS, CONTACT_DEPARTMENTS } from '@/components/crm/constants'
 import { primaryBtnStyle, secondaryBtnStyle, dangerBtnStyle, handleEnterAsTab, smallSecondaryBtnStyle } from '@/components/crm/ui'
@@ -56,6 +58,7 @@ export default function OrganizationDetailPanel({ orgId, onDeleted, showEditLink
     TABS.includes(t as typeof TABS[number]) ? (t as typeof TABS[number]) : 'Overview'
   const [tab, setTab] = useState<typeof TABS[number]>(() => initialTab(searchParams.get('tab')))
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
+  const [showAdminDelete, setShowAdminDelete] = useState(false)
 
   const load = async () => {
     setLoading(true)
@@ -92,6 +95,9 @@ export default function OrganizationDetailPanel({ orgId, onDeleted, showEditLink
     || ((t === 'Inquiries' || t === 'Tenders') && canFeature('crm', 'organizations', 'linked_records', 'view') && canViewTab('crm', 'inquiries_tenders', user))
     || (t === 'Audit Trail' && canFeature('crm', 'organizations', 'audit_trail', 'view')))
   const canDeleteOrg = !!org && canDelete('crm', 'organizations', org.created_by_id ?? null) && !vis.preview
+  // Admin override (2026-12-10): delete although historic sales orders name it as the customer. Never while
+  // inquiries / tenders are still under it — the server refuses that for everyone.
+  const isAdmin = user?.role === 'admin' && !vis.preview
 
   const handleDelete = async () => {
     try {
@@ -120,6 +126,7 @@ export default function OrganizationDetailPanel({ orgId, onDeleted, showEditLink
           </button>}
           {canModify && showEditLink && <button type="button" onClick={() => router.push(`${recordPath('/dashboard/crm/organizations', org)}/edit`)} data-tour="orgdetail-edit-link" style={secondaryBtnStyle}>Edit</button>}
           {canDeleteOrg && <button onClick={() => setShowDeleteConfirm(true)} data-tour="orgdetail-delete-btn" style={dangerBtnStyle}>Delete</button>}
+          {isAdmin && <button onClick={() => setShowAdminDelete(true)} data-tour="orgdetail-admin-delete-btn" title="Delete although old sales orders name this customer — needs a reason, recorded in the audit log." style={dangerBtnStyle}>Delete (admin)</button>}
         </div>
       </div></VisSection>
 
@@ -159,9 +166,25 @@ export default function OrganizationDetailPanel({ orgId, onDeleted, showEditLink
       <ConfirmDialog
         open={showDeleteConfirm}
         title="Delete this customer organization?"
-        message={`Delete customer organization ${org.name}? Its inquiries and tenders will also be deleted. This action cannot be undone.`}
+        message={`Delete customer organization ${org.name}? This works only when nothing is linked to it: no inquiries or tenders (delete those first) and no sales orders. This action cannot be undone.`}
         onConfirm={() => { setShowDeleteConfirm(false); handleDelete() }}
         onCancel={() => setShowDeleteConfirm(false)}
+      />
+      <ReasonSheet
+        open={showAdminDelete}
+        title={`Delete ${org.name} (admin)`}
+        subtitle="Admin override: deletes the organization although old sales orders name it as their customer. Organizations that still have inquiries or tenders are never deleted."
+        label="Reason for admin override"
+        requireValue
+        confirmLabel="Delete (admin)"
+        hint="At least 10 characters. It is recorded in the audit log."
+        onConfirm={async (reason) => {
+          await crmRecordActionsApi.deleteOrganization(orgId, reason)
+          setShowAdminDelete(false)
+          if (onDeleted) onDeleted()
+          else router.push('/dashboard/crm/organizations')
+        }}
+        onCancel={() => setShowAdminDelete(false)}
       />
       <MessageDialog open={!!error} variant="error" title="Customer Organization Action Failed" message={error} onClose={() => setError('')} />
     </div>
@@ -233,6 +256,26 @@ function ContactsTab({ org, canModify, canEditContact, canCreate, onRefresh }: {
   const [saving, setSaving] = useState(false)
   const submittingRef = useRef(false)
   const [dupeConfirm, setDupeConfirm] = useState(false)
+  const [deletingContact, setDeletingContact] = useState(false)
+  const { user: me } = useAuth()
+  const { canFeature: canFeatureC } = useCan()
+  // Contacts › Delete tick; the server also keeps "only who added it, or an admin" and refuses a contact still in use.
+  const canDeleteContact = (c?: OrgContact) => !!c && canFeatureC('crm', 'organizations', 'contacts', 'delete')
+    && (me?.role === 'admin' || c.created_by_id == null || c.created_by_id === me?.id)
+  const deleteContact = async () => {
+    if (!editingId) return
+    setDeletingContact(false)
+    setSaving(true)
+    try {
+      await crmApi.deleteOrgContact(org.id, editingId)
+      cancelForm()
+      onRefresh()
+    } catch (err) {
+      setErrorDialog(extractErrorMessages(err, 'Could not delete this contact. Reload the page and try again.'))
+    } finally {
+      setSaving(false)
+    }
+  }
   const [errorDialog, setErrorDialog] = useState<string[] | null>(null)
   const [inquiries, setInquiries] = useState<Inquiry[]>([])
   const [tenders, setTenders] = useState<Tender[]>([])
@@ -334,6 +377,11 @@ function ContactsTab({ org, canModify, canEditContact, canCreate, onRefresh }: {
             <FormSheet tour="orgdetail-contact-form" width={640} icon={editingId ? 'edit' : 'user'} title={editingId ? 'Edit Contact' : 'Add Contact'}
               subtitle={`Contact person at ${org.name}.`} onClose={cancelForm} busy={saving}
               footer={<>
+                {editingId && canDeleteContact(org.contacts.find((c) => c.id === editingId)) && (
+                  <button type="button" onClick={() => setDeletingContact(true)} disabled={saving} data-tour="orgdetail-contact-delete-btn" style={{ ...sheetBtn('secondary', '#DC2626', saving), marginRight: 'auto' }}>
+                    <SheetIcon name="trash" size={16} color="#DC2626" />Delete
+                  </button>
+                )}
                 <button type="button" onClick={cancelForm} disabled={saving} data-tour="orgdetail-contact-cancel-btn" style={sheetBtn('secondary', SHEET.INK, saving)}>Cancel</button>
                 <button type="submit" form="orgdetail-contact-form" disabled={saving || dupMobile || dupEmail} data-tour="orgdetail-contact-save" style={sheetBtn('primary', SHEET.BLUE, saving || dupMobile || dupEmail)}>
                   <SheetIcon name={editingId ? 'check' : 'plus'} size={16} />{saving ? 'Saving…' : editingId ? 'Save Changes' : 'Save Contact'}
@@ -482,6 +530,13 @@ function ContactsTab({ org, canModify, canEditContact, canCreate, onRefresh }: {
         </div>
       )}
 
+      <ConfirmDialog
+        open={deletingContact}
+        title="Delete this contact?"
+        message={`Delete ${form.name || 'this contact'} from ${org.name}? A contact still used on an inquiry, tender or follow-up can't be deleted — pick another contact on those first.`}
+        onConfirm={deleteContact}
+        onCancel={() => setDeletingContact(false)}
+      />
       <ConfirmDialog
         open={dupeConfirm}
         title="Possible duplicate contact"

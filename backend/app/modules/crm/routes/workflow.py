@@ -11,7 +11,7 @@ from app.core.permissions import ensure_can_delete, ensure_feature_action, requi
 from app.core.data_scope import apply_scope, ensure_in_scope
 import app.modules.crm.access  # noqa: F401 — registers the CRM data-scope models
 from app.modules.crm.access import (
-    QUOTATION_LINE_MONEY_FIELDS, QUOTATION_MONEY_FIELDS, blank, ensure_can_change_quotation, sees_quotation_prices,
+    QUOTATION_LINE_MONEY_FIELDS, QUOTATION_MONEY_FIELDS, blank, sees_quotation_prices,
 )
 from app.modules.main.models.user import User
 from app.modules.main.models.audit_log import AuditLog
@@ -20,8 +20,9 @@ from app.modules.crm.models.organization import Organization as OrgModel
 from app.modules.crm.models.document import CrmDocument
 from app.modules.crm.models.tender import Tender
 from app.modules.crm.schemas.workflow import (
-    QuotationCreate, QuotationUpdate, QuotationResponse, QuotationLineItemPayload,
+    BdOfferUpdate, QuotationCreate, QuotationUpdate, QuotationResponse, QuotationLineItemPayload,
 )
+from app.core.admin_override import admin_override
 from app.modules.products.models.product import FinishedProduct
 from app.modules.crm.reports.quotation_pdf import build_quotation_pdf
 from app.modules.crm.reports.quotation_docx import build_quotation_docx
@@ -389,6 +390,46 @@ async def delete_bd_technical_offer(offer_id: int, db: Session = Depends(get_db)
     return {"message": f"Technical Offer {offer.offer_number} deleted."}
 
 
+@router.patch("/technical-offers/{offer_id}")
+async def update_bd_technical_offer(offer_id: int, payload: BdOfferUpdate, db: Session = Depends(get_db),
+                                    user: User = Depends(require_feature_action("crm", "inquiries_tenders", "technical_offer", "edit"))):
+    """Correct BD's own offer: title, notes, and the offer date while no quotation quotes it yet (a quotation
+    printed the date it was given). R&D's offers are corrected in R&D."""
+    offer = db.query(RndTechnicalOffer).filter(RndTechnicalOffer.id == offer_id).first()
+    if not offer:
+        raise HTTPException(status_code=404, detail="This Technical Offer was deleted — refresh the page.")
+    record = _load_live_inquiry(db, offer.record_id, user) if offer.source == "inquiry" else _load_live_tender(db, offer.record_id, user)
+    if offer.origin != "bd":
+        raise HTTPException(status_code=403, detail=f"{offer.offer_number} is R&D's offer — only R&D corrects it (R&D › Requirements › Technical Offers).")
+    data = payload.model_dump(exclude_unset=True)
+    before = {"title": offer.title, "offer_date": offer.offer_date.isoformat() if offer.offer_date else None, "notes": offer.notes}
+    if "title" in data:
+        title = (data["title"] or "").strip()
+        if not title:
+            raise HTTPException(status_code=422, detail="Give the offer a title — what it is for, e.g. 'Rail Grinding Machine RGM-25'.")
+        if len(title) > 255:
+            raise HTTPException(status_code=422, detail=f"Title is {len(title)} characters — keep it under 255.")
+        offer.title = title
+    if "notes" in data:
+        offer.notes = (data["notes"] or "").strip() or None
+    if data.get("offer_date") is not None and data["offer_date"] != offer.offer_date:
+        using = [q.quot_number or f"quotation #{q.id}" for q in db.query(Quotation).filter(Quotation.technical_offer_id == offer.id).all()]
+        if using:
+            raise HTTPException(status_code=409, detail=(
+                f"The offer date can't change: quotation {', '.join(using)} already printed {offer.offer_number} with its date. "
+                "Remove the offer from that quotation first, or upload a new offer."))
+        offer.offer_date = data["offer_date"]
+    after = {"title": offer.title, "offer_date": offer.offer_date.isoformat() if offer.offer_date else None, "notes": offer.notes}
+    changed = {k: v for k, v in after.items() if before[k] != v}
+    if changed:
+        db.add(AuditLog(entity_type=offer.source, entity_id=record.id, action="technical_offer_updated", module_key="crm",
+                        summary=f"{user.name or user.email} corrected BD's Technical Offer {offer.offer_number} ({', '.join(changed)}).",
+                        old_value=json.dumps({k: before[k] for k in changed}), new_value=json.dumps(changed), performed_by_id=user.id))
+    db.commit()
+    db.refresh(offer)
+    return _offer_dict(db, offer, user)
+
+
 async def _offer_response(db: Session, offer: RndTechnicalOffer):
     content, filename, mime = await technical_offers.offer_file(db, offer)
     return Response(content=content, media_type=mime, headers={"Content-Disposition": f'attachment; filename="{filename}"'})
@@ -586,28 +627,57 @@ def _ensure_not_ordered(db: Session, quot: Quotation, action: str) -> None:
             "make a new quotation instead."))
 
 
+# Statuses / stages that mean the opportunity is closed (won, lost or cancelled) — inquiry and tender spellings.
+_CLOSED_MARKERS = ("closed", "order received", "loa / order received", "tender cancelled")
+
+
+def _closed_outcome(record) -> str | None:
+    """'<status>' when the inquiry / tender is won, lost or cancelled (by status or pipeline stage), else None."""
+    for value in (getattr(record, "status", None), getattr(record, "current_stage", None)):
+        v = (value or "").strip().lower()
+        if v and any(v.startswith(m) for m in _CLOSED_MARKERS):
+            return value
+    return None
+
+
 def _update_quotation(db: Session, user: User, kind: str, parent_id: int, quot_id: int, payload: QuotationUpdate) -> QuotationResponse:
     inquiry = qparent.load_live(db, kind, parent_id, user)
     quot = qparent.find_quotation(db, kind, parent_id, quot_id)
 
-    updates = payload.model_dump(exclude_unset=True, exclude={"items"})
+    updates = payload.model_dump(exclude_unset=True, exclude={"items", "override_reason"})
     for f in QUOTATION_NON_NULL_FIELDS:
         if updates.get(f, "") is None:
             updates.pop(f)
     # customer_response / submitted_date are status tracking, not content: the inquiry owner
     # may record them too. Any content revision stays with the quotation creator or an admin.
     tracking_only = set(updates) <= QUOTATION_TRACKING_FIELDS and payload.items is None
-    # A finalised (approved) quotation is locked for everyone, admins included —
-    # a changed offer is a new quotation (Create Quote), never an edit of this one.
+    # A finalised (approved) quotation is locked — a changed offer is a new quotation (Create Quote),
+    # never an edit of this one. Only a portal admin may still edit it, with a written reason (owner,
+    # 2026-12-10); the edit is a normal revision (back to draft, approval again) and is audited.
+    finalised_lock = None
     if not tracking_only and quot.status not in ("draft", "submitted"):
-        raise HTTPException(status_code=409, detail=(
-            f"Quotation {quot.quot_number} is finalised ({quot.status}) and can't be edited by anyone. "
-            f"To offer different prices or terms, use 'Create revision from this quotation' (or + Create Quote) on this {kind}."))
+        finalised_lock = (
+            f"Quotation {quot.quot_number} is finalised ({quot.status}) and can't be edited. "
+            f"To offer different prices or terms, use 'Create revision from this quotation' (or + Create Quote) on this {kind}.")
+        if not payload.override_reason:
+            raise HTTPException(status_code=409, detail=finalised_lock)
     qparent.ensure_can_change(db, user, quot, inquiry,
                               "record the customer response on" if tracking_only else "revise")
+    if finalised_lock:
+        # ERP rule: a won / lost / cancelled inquiry or tender is closed business — re-opening its quotation as a
+        # draft would put a new offer on a closed opportunity. Even an admin re-opens the record first.
+        closed_how = _closed_outcome(inquiry)
+        if closed_how:
+            raise HTTPException(status_code=409, detail=(
+                f"{finalised_lock} Even an admin can't edit it: this {kind} is closed ({closed_how}). "
+                f"Change the {kind}'s status / stage back to an open one first (with a reason), then edit the quotation."))
+        admin_override(db, user, reason=payload.override_reason, lock=finalised_lock, entity_type=QUOTATION_ENTITY,
+                       entity_id=quot.id, module_key="crm", action="edit",
+                       summary=f"Finalised quotation {quot.quot_number} ({quot.status}) edited",
+                       old_value={"status": quot.status, "revision_number": quot.revision_number})
 
     # The quotation as it will be after this revision — validated as a whole.
-    after = {f: updates.get(f, getattr(quot, f)) for f in QuotationUpdate.model_fields if f != "items"}
+    after = {f: updates.get(f, getattr(quot, f)) for f in QuotationUpdate.model_fields if f not in ("items", "override_reason")}
     if after["valid_until"] and after["quote_date"] and after["valid_until"] < after["quote_date"]:
         raise HTTPException(status_code=422, detail=(
             f"Valid Until ({after['valid_until'].isoformat()}) is before the Quote Date ({after['quote_date'].isoformat()}). "

@@ -1,17 +1,15 @@
 'use client'
 
 import Select from '@/components/shared/Select'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { hrApi } from '@/lib/api'
-import { HrChecklistTemplate, HrLifecycleEventType, HrLifecycleMeta } from '@/types'
+import { HrChecklistTemplate, HrLifecycleEventType } from '@/types'
 import { TEXT, GLASS, SHADOWS, BORDER } from '@/lib/theme'
 import { extractErrorMessages } from '@/lib/validation'
 import { primaryBtnStyle, smallSecondaryBtnStyle, RowCount, pillStyle } from '@/components/shared/ui'
 import { FormSheet, SheetSection, SheetIcon, Optional, Req, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint, SheetError } from '@/components/shared/FormSheet'
-import SearchableSelect from '@/components/erp/SearchableSelect'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
 import { useCan } from '@/lib/permissions'
-import { personLabel } from './masterUi'
 
 const TYPES: { value: HrLifecycleEventType; label: string; hex: string }[] = [
   { value: 'joining', label: 'Joining', hex: '#16A34A' },
@@ -37,7 +35,6 @@ export default function ChecklistTemplatesMaster() {
   const { can, canDelete } = useCan()
   const [type, setType] = useState<HrLifecycleEventType>('joining')
   const [rows, setRows] = useState<HrChecklistTemplate[]>([])
-  const [meta, setMeta] = useState<HrLifecycleMeta | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string[]>([])
   const [form, setForm] = useState<FormState | null>(null)
@@ -52,20 +49,6 @@ export default function ChecklistTemplatesMaster() {
   }, [type])
 
   useEffect(() => { load() }, [load])
-  useEffect(() => { hrApi.getLifecycleMeta().then(setMeta).catch(() => setMeta(null)) }, [])
-  // Work ID per person (from the HR lookups) so owners show as "Name (Work ID)".
-  const [codes, setCodes] = useState<Record<number, string>>({})
-  useEffect(() => {
-    hrApi.getLookups()
-      .then((lk) => setCodes(Object.fromEntries(lk.users.filter((u) => u.employee_code).map((u) => [u.id, u.employee_code as string]))))
-      .catch(() => setCodes({}))
-  }, [])
-
-  const userOptions = useMemo(
-    () => [{ value: '', label: '— No fixed owner —' }, ...(meta?.users || []).map((u) => ({ value: String(u.id), label: `${personLabel(u.name, codes[u.id])} — ${u.designation || u.email}` }))],
-    [meta, codes],
-  )
-
   const save = async () => {
     if (!form) return
     setError([])
@@ -74,7 +57,7 @@ export default function ChecklistTemplatesMaster() {
     setSaving(true)
     const payload: Record<string, unknown> = {
       event_type: type, category: form.category, title: form.title.trim(), description: form.description.trim() || null,
-      default_owner_user_id: form.default_owner_user_id ? Number(form.default_owner_user_id) : null,
+      default_owner_user_id: null,  // HR-only checklist (owner, 2026-12-10)
       is_active: form.is_active,
     }
     if (form.sort_order) payload.sort_order = Number(form.sort_order)
@@ -170,13 +153,9 @@ export default function ChecklistTemplatesMaster() {
                 <textarea style={{ ...sheetInput, minHeight: 56, resize: 'vertical' }} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="What exactly has to be checked" />
               </div>
             </SheetSection>
-            <SheetSection icon="user" title="Ownership">
-              <div data-tour="hr-mst-cl-owner">
-                <label style={sheetLabel}>Default owner</label>
-                <SearchableSelect value={form.default_owner_user_id} onChange={(v) => setForm({ ...form, default_owner_user_id: v })} options={userOptions} placeholder="— No fixed owner —" />
-                <p style={sheetHint}>Manager items with no fixed owner go to the employee&apos;s (new) manager.</p>
-              </div>
-              <label data-tour="hr-mst-cl-active" style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13, color: SHEET.BODY, cursor: 'pointer', marginTop: 14 }}>
+            <SheetSection icon="check" title="Status">
+              <p style={{ ...sheetHint, marginTop: 0 }}>The checklist is handled by HR only — no item is given to anyone outside HR.</p>
+              <label data-tour="hr-mst-cl-active" style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13, color: SHEET.BODY, cursor: 'pointer', marginTop: 10 }}>
                 <input type="checkbox" checked={form.is_active} onChange={(e) => setForm({ ...form, is_active: e.target.checked })} /> Active (copied onto new events)
               </label>
             </SheetSection>
@@ -187,13 +166,13 @@ export default function ChecklistTemplatesMaster() {
       <div data-tour="hr-mst-cl-table" style={{ borderRadius: 14, border: `1px solid ${BORDER.light}`, overflow: 'auto', maxHeight: 'calc(100vh - 380px)' }}>
         <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 760 }}>
           <thead>
-            <tr>{['#', 'Category', 'Item', 'Default owner', 'Status', ''].map((h, hi) => <th key={h} style={th}>{h}{hi === 0 && <RowCount count={rows.length} />}</th>)}</tr>
+            <tr>{['#', 'Category', 'Item', 'Status', ''].map((h, hi) => <th key={h} style={th}>{h}{hi === 0 && <RowCount count={rows.length} />}</th>)}</tr>
           </thead>
           <tbody>
             {loading ? (
-              <tr><td colSpan={6} style={{ padding: 20, textAlign: 'center', fontSize: 13, color: TEXT.muted }}>Loading…</td></tr>
+              <tr><td colSpan={5} style={{ padding: 20, textAlign: 'center', fontSize: 13, color: TEXT.muted }}>Loading…</td></tr>
             ) : rows.length === 0 ? (
-              <tr><td colSpan={6} style={{ padding: 20, textAlign: 'center', fontSize: 13, color: TEXT.muted }}>No {activeType.label.toLowerCase()} checklist items yet. Use + Add item.</td></tr>
+              <tr><td colSpan={5} style={{ padding: 20, textAlign: 'center', fontSize: 13, color: TEXT.muted }}>No {activeType.label.toLowerCase()} checklist items yet. Use + Add item.</td></tr>
             ) : rows.map((t) => (
               <tr key={t.id} style={{ opacity: t.is_active ? 1 : 0.55 }}>
                 <td style={{ ...td, width: 50, color: TEXT.muted }}>{t.sort_order}</td>
@@ -206,7 +185,6 @@ export default function ChecklistTemplatesMaster() {
                   <div style={{ fontWeight: 600, color: TEXT.heading }}>{t.title}</div>
                   {t.description && <div style={{ fontSize: 12, color: TEXT.muted, marginTop: 2 }}>{t.description}</div>}
                 </td>
-                <td style={td}>{t.default_owner_name ? personLabel(t.default_owner_name, t.default_owner_user_id ? codes[t.default_owner_user_id] : null) : <span style={{ color: TEXT.muted }}>{t.category === 'manager' ? "Employee's manager" : '—'}</span>}</td>
                 <td style={td}>
                   <span style={pillStyle(t.is_active ? '#16A34A' : '#78716C')}>
                     {t.is_active ? 'Active' : 'Inactive'}

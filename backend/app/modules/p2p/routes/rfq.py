@@ -8,9 +8,10 @@ from sqlalchemy.orm import Session, object_session, selectinload
 
 from app.modules.p2p.po_ref import file_safe, po_label, po_phrase
 from app.core import assignee_rules
+from app.core.admin_override import admin_override
 from app.core.config import settings
 from app.core.permission_registry import can_perform
-from app.core.permissions import ensure_can_delete, ensure_feature_action, ensure_tab_action
+from app.core.permissions import ensure_can_delete, ensure_feature_action, ensure_tab_action, require_tab_action
 from app.modules.p2p.pricing import mask_for
 from app.db.session import get_db
 from app.modules.main.models.user import User
@@ -29,7 +30,7 @@ from app.modules.p2p.line_progress import LineProgress, line_progress
 from app.modules.p2p import rfq_handoff, rfq_notify_people
 from app.modules.p2p.models.rfq_handoff import RFQVendorHandoff
 from app.modules.p2p.schemas.rfq import (
-    RFQCreate, RFQLinesUpdate, RFQUpdate, RFQResponse, RFQItemResponse, RFQAttachmentResponse, RFQAttachmentVendorUpdate,
+    RFQCancelPayload, RFQCreate, RFQLinesUpdate, RFQUpdate, RFQResponse, RFQItemResponse, RFQAttachmentResponse, RFQAttachmentVendorUpdate,
     RFQHandoffOut, RFQNotifyPeoplePayload, RFQNotifyPersonOut, RFQReopenRequestOut, VendorQuotationResponse,
 )
 from app.modules.p2p.schemas.purchase_order import (
@@ -182,10 +183,24 @@ def ensure_rfq_readable(db: Session, rfq: RFQ, user: User, pr: P2PRequest | None
         f"Ask {who} to share the comparison, or ask the Purchase head."))
 
 
+def cancelled_error(db: Session | None, rfq: RFQ, what: str = "it can't be changed any more") -> HTTPException:
+    """409 for any change on a cancelled RFQ (for everyone, admins too): when it was cancelled and the way forward."""
+    when = ""
+    if db is not None:
+        row = (db.query(AuditLog.performed_at).filter(AuditLog.entity_type == "rfq", AuditLog.entity_id == rfq.id,
+                                                       AuditLog.action == "cancelled").order_by(AuditLog.id.desc()).first())
+        if row is not None and row[0] is not None:
+            when = f" on {row[0]:%d-%m-%Y}"
+    return HTTPException(status_code=409, detail=(
+        f"RFQ {rfq.rfq_number} was cancelled{when} — {what}; raise a new RFQ from the purchase requisition."))
+
+
 def _assert_editable(rfq: RFQ, user: User) -> None:
     session = object_session(rfq)
     if session is not None:
         ensure_rfq_owner(session, rfq, user, "change")
+    if rfq.status == "cancelled":
+        raise cancelled_error(session, rfq)
     if rfq.status != "draft" and not _is_admin(user):
         raise HTTPException(status_code=409, detail="This RFQ has been submitted and is locked. Only an admin can edit it.")
 
@@ -262,6 +277,13 @@ def _to_response(db: Session, rfq: RFQ, progress_cache: dict[int, dict[int, Line
     view = (views if views is not None else rfq_handoff.handoff_views(db, [rfq])).get(rfq.id) or {}
     resp.handoffs = [RFQHandoffOut(**h) for h in view.get("handoffs", [])]
     resp.reopen_request = RFQReopenRequestOut(**view["reopen_request"]) if view.get("reopen_request") else None
+    if rfq.status == "cancelled":
+        row = (db.query(AuditLog).filter(AuditLog.entity_type == "rfq", AuditLog.entity_id == rfq.id, AuditLog.action == "cancelled")
+               .order_by(AuditLog.id.desc()).first())
+        if row is not None:
+            resp.cancel_reason = row.new_value
+            resp.cancelled_by_name = _user_label(db, row.performed_by_id)
+            resp.cancelled_at = row.performed_at
     return resp
 
 
@@ -750,15 +772,37 @@ async def delete_rfq_attachment(
 ):
     ensure_feature_action(user, "p2p", "rfq", "vendor_quotes", "delete")
     rfq = _get_rfq_or_404(db, rfq_id, user)
-    _assert_editable(rfq, user)
     attachment = db.query(RFQAttachment).filter(RFQAttachment.id == attachment_id, RFQAttachment.rfq_id == rfq_id).first()
     if not attachment:
         raise HTTPException(status_code=404, detail="Attachment not found")
+    _ensure_file_removable(db, rfq, attachment, user)
     # Company delete rule: 'Delete' on R.F.Q AND only a file you uploaded (admins any).
     ensure_can_delete(user, attachment, "p2p", "rfq", what="quotation file")
     db.delete(attachment)
     db.commit()
     return {"detail": "Attachment deleted"}
+
+
+def _rfq_awarded(rfq: RFQ) -> bool:
+    return any((qi.awarded_qty or 0) > _EPS or qi.is_awarded for vq in rfq.vendor_quotations for qi in vq.items)
+
+
+def _ensure_file_removable(db: Session, rfq: RFQ, attachment: RFQAttachment, user: User) -> None:
+    """Who may take a file off an RFQ (2026-12-10): on a draft, its purchaser (or the Purchase head). On a sent RFQ the
+    vendor's quotation files (those on a recorded quote) can still be removed by the purchaser while the quotes are
+    open - before any award is saved and before that vendor went to Accounts. An admin may remove any file (as before)."""
+    ensure_rfq_owner(db, rfq, user, "change")
+    if rfq.status == "draft" or _is_admin(user):
+        return
+    if rfq.status != "locked" or attachment.vendor_quotation_id is None:
+        raise HTTPException(status_code=409, detail=(
+            f"RFQ {rfq.rfq_number} is {'cancelled' if rfq.status == 'cancelled' else 'sent'}, so this file is part of its record and "
+            "stays. Only a vendor's quotation file on a recorded quote can be removed, while the quotes are still open."))
+    if _rfq_awarded(rfq):
+        raise HTTPException(status_code=409, detail=(
+            f"Awards are saved on RFQ {rfq.rfq_number}, so its quotes and their files are locked. Use 'Back to quotes' on the RFQ "
+            "first, then remove the file."))
+    rfq_handoff.ensure_no_live_handoff(db, rfq.id, [attachment.vendor_quotation_id], "remove its quotation file")
 
 
 def _readable_rfq_attachment(db: Session, rfq_id: int, attachment_id: int, user: User) -> RFQAttachment:
@@ -898,6 +942,136 @@ async def submit_rfq(
         # Email every invited vendor now; failures stay on the invite row (Resend).
         from app.modules.p2p.routes.rfq_invites import send_invites
         await send_invites(db, rfq, invites, user)
+    db.refresh(rfq)
+    return mask_for(user, "rfq", _to_response(db, rfq))
+
+
+# ---------------------------------------------------------------------------
+# Discard a draft RFQ / cancel a sent one (2026-12-10). Both free the RFQ's requisition lines: a line on a
+# cancelled (or deleted) RFQ is open to go on a new RFQ again (_on_other_rfqs, line_progress count live RFQs only).
+# ---------------------------------------------------------------------------
+
+def _live_pos_of_rfq(db: Session, rfq: RFQ) -> list[P2PPurchaseOrder]:
+    """Every not-cancelled PO made on this RFQ (by its rfq_id, or from one of its quote lines)."""
+    qi_ids = [qi.id for vq in rfq.vendor_quotations for qi in vq.items if qi.id]
+    q = db.query(P2PPurchaseOrder).filter(P2PPurchaseOrder.status != "cancelled")
+    by_rfq = q.filter(P2PPurchaseOrder.rfq_id == rfq.id).all()
+    by_line = (q.join(P2PPurchaseOrderItem, P2PPurchaseOrderItem.purchase_order_id == P2PPurchaseOrder.id)
+               .filter(P2PPurchaseOrderItem.vendor_quotation_item_id.in_(qi_ids)).all()) if qi_ids else []
+    seen: dict[int, P2PPurchaseOrder] = {}
+    for po in [*by_rfq, *by_line]:
+        seen.setdefault(po.id, po)
+    return sorted(seen.values(), key=lambda p: p.id)
+
+
+def _refresh_pr_rfq_numbers(db: Session, pr: P2PRequest) -> None:
+    numbers = [n for (n,) in db.query(RFQ.rfq_number).filter(RFQ.p2p_request_id == pr.id, RFQ.status != "cancelled",
+                                                              RFQ.source.is_(None) | (RFQ.source != "before_po")).order_by(RFQ.id).all()]
+    pr.rfq_number = ", ".join(numbers)[:100] or None
+
+
+@router.delete("/{rfq_id}", dependencies=[Depends(require_tab_action("p2p", "rfq", "edit"))])
+def discard_rfq_draft(
+    rfq_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(_p2p_tab("rfq", "edit")),
+):
+    """Throw a DRAFT RFQ away (never sent to any vendor): it and its lines are deleted, so its requisition lines can go
+    on another RFQ. A sent RFQ is cancelled instead (POST /cancel) - its record stays."""
+    ensure_feature_action(user, "p2p", "rfq", "cancel_rfq", "delete")
+    rfq = _get_rfq_or_404(db, rfq_id, user)
+    ensure_rfq_owner(db, rfq, user, "discard")
+    if rfq.status != "draft":
+        raise HTTPException(status_code=409, detail=(
+            f"RFQ {rfq.rfq_number} was already sent to vendors, so it can't be discarded - it stays on record. "
+            "Use 'Cancel RFQ' with a reason instead."))
+    pr = po_split.lock_pr(db, rfq.p2p_request_id)
+    rfq = _reload_rfq(db, rfq.id)
+    if db.query(P2PPurchaseOrder.id).filter(P2PPurchaseOrder.rfq_id == rfq.id).first() is not None:
+        raise HTTPException(status_code=409, detail=(
+            f"A purchase order points at draft RFQ {rfq.rfq_number}, so it can't be deleted. Ask an admin to check the PO first."))
+    from app.modules.p2p.models.rfq_invite import RFQVendorInvite
+    names = ", ".join(sorted(i.pr_item.item_name for i in rfq.items if i.pr_item is not None)) or "no lines"
+    number = rfq.rfq_number
+    db.query(RFQVendorInvite).filter(RFQVendorInvite.rfq_id == rfq.id).delete(synchronize_session=False)
+    for a in list(rfq.attachments):
+        db.delete(a)
+    db.delete(rfq)
+    db.flush()
+    _refresh_pr_rfq_numbers(db, pr)
+    _write_pr_audit(db, pr.id, "rfq_draft_discarded", user,
+                    summary=f"{user.name or user.email} discarded draft RFQ '{number}' ({names}). Its lines can go on another RFQ.")
+    db.commit()
+    return {"ok": True, "rfq_number": number, "p2p_request_id": pr.id}
+
+
+@router.post("/{rfq_id}/cancel", response_model=RFQResponse, dependencies=[Depends(require_tab_action("p2p", "rfq", "edit"))])
+def cancel_rfq(
+    rfq_id: int,
+    payload: RFQCancelPayload,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    user: User = Depends(_p2p_tab("rfq", "edit")),
+):
+    """Cancel a SENT RFQ with a reason: status 'cancelled', no more quotes / awards on it, and its requisition lines are
+    open for a new RFQ. Refused once a PO exists on it (for everyone - cancel or discard the PO first). Once awards are
+    saved or a vendor went to Accounts a normal user is refused (use Back to quotes / Ask to reopen first); an admin may
+    still cancel with an override reason - the awards are cleared and the vendors taken back from Accounts."""
+    ensure_feature_action(user, "p2p", "rfq", "cancel_rfq", "cancel")
+    first = _get_rfq_or_404(db, rfq_id, user)
+    ensure_rfq_owner(db, first, user, "cancel")
+    if first.status == "draft":
+        raise HTTPException(status_code=409, detail=(
+            f"RFQ {first.rfq_number} is still a draft (never sent) - discard it instead of cancelling it."))
+    if first.status == "cancelled":
+        raise HTTPException(status_code=409, detail=f"RFQ {first.rfq_number} is already cancelled.")
+    reason = (payload.reason or "").strip()
+    if len(reason) < 5:
+        raise HTTPException(status_code=422, detail=(
+            "Write why the RFQ is cancelled (at least 5 characters), e.g. 'Requirement changed - new specification coming'. "
+            "It is kept on the RFQ and the requisition history."))
+    pr = po_split.lock_pr(db, first.p2p_request_id)
+    rfq = _reload_rfq(db, first.id)
+    pos = _live_pos_of_rfq(db, rfq)
+    if pos:
+        raise HTTPException(status_code=409, detail=(
+            f"RFQ {rfq.rfq_number} already has PO {', '.join(po_label(p) for p in pos)}. Cancel or discard that PO first "
+            "(an admin can use 'Revert awards'), then cancel the RFQ."))
+    pending = rfq_handoff.pending_reopen(db, rfq.id)
+    if pending is not None:
+        raise rfq_handoff.reopen_pending_error(db, pending)
+    live = db.query(RFQVendorHandoff).filter(RFQVendorHandoff.rfq_id == rfq.id, RFQVendorHandoff.withdrawn_at.is_(None)).all()
+    awarded = _rfq_awarded(rfq)
+    who = user.name or user.email
+    if awarded or live:
+        lock = (f"RFQ {rfq.rfq_number} has " + ("vendors with Accounts" if live else "awards saved")
+                + " - take them back first ('Back to quotes', or 'Ask to reopen' for a vendor with Accounts), then cancel the RFQ.")
+        admin_override(db, user, reason=payload.override_reason, lock=lock, entity_type="rfq", entity_id=rfq.id,
+                       module_key="p2p", action="cancel",
+                       summary=f"RFQ {rfq.rfq_number} cancelled past its lock ({'vendors with Accounts' if live else 'awards saved'})",
+                       old_value={"status": rfq.status, "stage": rfq.stage, "live_handoffs": [h.vendor_name for h in live]})
+        from app.modules.p2p.rfq_reopen import _clear_awards
+        now = datetime.now(timezone.utc)
+        for h in live:
+            h.withdrawn_at = now
+            h.withdrawn_reason = f"RFQ cancelled by {who} (admin): {reason}"
+        for vq in rfq.vendor_quotations:
+            _clear_awards(vq)
+    old_status = pr.status
+    rfq.status = "cancelled"
+    db.add(AuditLog(entity_type="rfq", entity_id=rfq.id, action="cancelled", performed_by_id=user.id, new_value=reason,
+                    summary=f"{who} cancelled RFQ '{rfq.rfq_number}': {reason}"))
+    db.flush()
+    _refresh_pr_rfq_numbers(db, pr)
+    rollup(db, pr, user)
+    names = ", ".join(sorted(i.pr_item.item_name for i in active_items(rfq) if i.pr_item is not None)) or "its lines"
+    _write_pr_audit(db, pr.id, "rfq_cancelled", user, old_status=old_status, new_status=pr.status,
+                    summary=f"{who} cancelled RFQ '{rfq.rfq_number}' ({names}): {reason}. The lines can go on a new RFQ.")
+    if rfq.buyer_id and rfq.buyer_id != user.id:
+        notify_user(db, user_id=rfq.buyer_id, title=f"RFQ {rfq.rfq_number} cancelled",
+                    message=f"{who} cancelled RFQ {rfq.rfq_number} of {pr.p2p_number}: {reason}. Its lines can go on a new RFQ.",
+                    notification_type="p2p_rfq_cancelled", entity_type="rfq", entity_id=rfq.id)
+    db.commit()
     db.refresh(rfq)
     return mask_for(user, "rfq", _to_response(db, rfq))
 

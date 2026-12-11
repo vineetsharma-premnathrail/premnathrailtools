@@ -320,6 +320,8 @@ export default function MyP2PRequestDetailPage() {
   // Draft PO being discarded (reason asked in a popup) and the notice shown after it.
   const [discardPoTarget, setDiscardPoTarget] = useState<DiscardPoDraftTarget | null>(null)
   const [poNotice, setPoNotice] = useState('')
+  // A requisition file being removed (2026-12-10); the server says why when it is locked (approved, not your file).
+  const [removeFile, setRemoveFile] = useState<{ id: number; filename: string } | null>(null)
   // The requisition's timeline; an uploaded Tally PO keeps its own PDF on its entry.
   // From a PR approval link the approver lands on Details first (owner, 2026-12-02); a PO approval link opens Procurement.
   const [lineDelivery, setLineDelivery] = useState<Record<number, { po: string; date: string; late: number }[]>>({})
@@ -343,6 +345,7 @@ export default function MyP2PRequestDetailPage() {
   const seePrices = viaPrTab ? canFeature('p2p', 'purchase_requisitions', 'prices', 'view') : canFeature('p2p', 'purchase_orders', 'prices', 'view')
   const seePoBlock = prFeature('purchase_order', 'view')
   const seeAttachments = prFeature('attachments', 'view')
+  const canRemoveFiles = can('p2p', 'purchase_requisitions', 'delete') && canFeature('p2p', 'purchase_requisitions', 'attachments', 'delete')
   const seeStockCheck = prFeature('fulfilment', 'view')
   const seeHistory = prFeature('history', 'view')
   const seePoDocument = canFeature('p2p', 'purchase_orders', 'po_document', 'view')
@@ -764,6 +767,16 @@ export default function MyP2PRequestDetailPage() {
       )}
 
       <MessageDialog open={!!error} variant="error" title="Cannot Complete Action" message={error} onClose={() => setError('')} />
+      <ConfirmDialog open={!!removeFile} title="Remove this file?" confirmLabel="Remove file"
+        message={`${removeFile?.filename || 'The file'} is taken off ${pr?.p2p_number || 'the requisition'}. The removal is kept in its history.`}
+        onConfirm={async () => {
+          const f = removeFile
+          setRemoveFile(null)
+          if (!f || !pr) return
+          try { await p2pApi.deleteAttachment(pr.id, f.id); await load() } catch (err) {
+            setError(extractErrorMessages(err, `Could not remove ${f.filename}.`))
+          }
+        }} onCancel={() => setRemoveFile(null)} />
 
       {isDraft && (
         <div data-tour="pr-detail-draft-note" style={{ padding: '10px 14px', marginBottom: 16, borderRadius: 10, background: 'rgba(100,116,139,0.08)', border: '1px solid rgba(100,116,139,0.25)', color: TEXT.secondary, fontSize: 13 }}>
@@ -890,10 +903,12 @@ export default function MyP2PRequestDetailPage() {
                 <td style={{ ...tdStyle, fontSize: 12.5 }}>
                   {(it.attachments.length === 0 || !seeAttachments) && <span style={{ color: TEXT.muted }}>—</span>}
                   {seeAttachments && it.attachments.map((a) => (
-                    <div key={a.id} title={a.filename}>
+                    <div key={a.id} title={a.filename} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                       <FileViewDownload compact hideName file={a}
                         getBlob={() => p2pApi.getAttachmentBlob(pr.id, a.id)}
                         getPreviewUrl={() => p2pApi.previewAttachment(pr.id, a.id)} />
+                      {canRemoveFiles && <button type="button" aria-label={`Remove ${a.filename}`} title={`Remove ${a.filename}`} onClick={() => setRemoveFile(a)}
+                        style={{ ...smallSecondaryBtnStyle, color: '#b91c1c' }}>Remove</button>}
                     </div>
                   ))}
                 </td>
@@ -1498,6 +1513,7 @@ export default function MyP2PRequestDetailPage() {
                   getBlob={() => p2pApi.getAttachmentBlob(pr.id, a.id)}
                   getPreviewUrl={() => p2pApi.previewAttachment(pr.id, a.id)} />
                 <span style={{ color: TEXT.muted, fontSize: 11 }}>({a.doc_type})</span>
+                {canRemoveFiles && <button type="button" onClick={() => setRemoveFile(a)} style={{ ...smallSecondaryBtnStyle, color: '#b91c1c' }}>Remove</button>}
               </div>
             ))}
           </div>

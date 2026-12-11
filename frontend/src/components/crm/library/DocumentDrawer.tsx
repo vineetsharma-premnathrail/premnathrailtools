@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Star, X } from '@phosphor-icons/react'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
+import { crmRecordActionsApi } from '@/lib/crmRecordActionsApi'
 import { DetailGroup, DetailRow, Pill, smallSecondaryBtnStyle, smallPrimaryBtnStyle, smallDangerBtnStyle, pillStyle } from '@/components/shared/ui'
 import { useEscapeKey } from '@/hooks/useEscapeKey'
 import { useCan } from '@/lib/permissions'
@@ -35,6 +36,21 @@ export default function DocumentDrawer({ docId, folders, onClose, onChanged, onN
   const [previewVersion, setPreviewVersion] = useState<number | undefined>(undefined)
   const [sheet, setSheet] = useState<'edit' | 'share' | 'version' | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [deletingVersion, setDeletingVersion] = useState<LibVersion | null>(null)
+  const removeVersion = async () => {
+    const v = deletingVersion
+    setDeletingVersion(null)
+    if (!v) return
+    try {
+      await crmRecordActionsApi.deleteLibraryVersion(docId, v.version_no)
+      setPreviewVersion(undefined)
+      onNotice(`Version ${v.version_no} removed.`)
+      load()
+      onChanged()
+    } catch (err) {
+      setError(await errorText(err, `Version ${v.version_no} could not be removed. Reload the panel and try again.`))
+    }
+  }
   const [busy, setBusy] = useState(false)
   const titleRef = useRef<HTMLHeadingElement>(null)
 
@@ -181,7 +197,8 @@ export default function DocumentDrawer({ docId, folders, onClose, onChanged, onN
                   <div data-tour="lib-versions" style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
                     {(doc.versions ?? []).slice().sort((a, b) => b.version_no - a.version_no).map((v) => (
                       <VersionRow key={v.id} v={v} current={v.version_no === doc.current_version_no} previewing={(previewVersion ?? doc.current_version_no) === v.version_no}
-                        onDownload={() => download(v.version_no)} onPreview={() => setPreviewVersion(v.version_no === doc.current_version_no ? undefined : v.version_no)} />
+                        onDownload={() => download(v.version_no)} onPreview={() => setPreviewVersion(v.version_no === doc.current_version_no ? undefined : v.version_no)}
+                        onDelete={allowDelete && (doc.versions?.length ?? 0) > 1 ? () => setDeletingVersion(v) : undefined} />
                     ))}
                   </div>
                 </DetailGroup>
@@ -206,12 +223,15 @@ export default function DocumentDrawer({ docId, folders, onClose, onChanged, onN
       <ConfirmDialog open={confirmDelete} title="Delete document?"
         message={doc ? `“${doc.title}” and all ${doc.versions?.length ?? doc.current_version_no} of its versions will be removed from the Knowledge Hub. This can't be undone from here.` : ''}
         onConfirm={remove} onCancel={() => setConfirmDelete(false)} />
+      <ConfirmDialog open={!!deletingVersion} title={`Remove version ${deletingVersion?.version_no ?? ''}?`}
+        message={doc && deletingVersion ? `v${deletingVersion.version_no} (${deletingVersion.file_name}) of “${doc.title}” is removed; the other versions stay.${deletingVersion.version_no === doc.current_version_no ? ' The newest remaining version becomes the current one.' : ''} This can't be undone from here.` : ''}
+        confirmLabel="Remove version" onConfirm={removeVersion} onCancel={() => setDeletingVersion(null)} />
     </>,
     document.body,
   )
 }
 
-function VersionRow({ v, current, previewing, onDownload, onPreview }: { v: LibVersion; current: boolean; previewing: boolean; onDownload: () => void; onPreview: () => void }) {
+function VersionRow({ v, current, previewing, onDownload, onPreview, onDelete }: { v: LibVersion; current: boolean; previewing: boolean; onDownload: () => void; onPreview: () => void; onDelete?: () => void }) {
   return (
     <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', padding: '8px 10px', borderRadius: 10, border: `1px solid ${previewing ? '#ffc3a8' : '#e2e8f0'}`, background: previewing ? '#fff7f2' : '#fff' }}>
       <div style={{ flex: '1 1 200px', minWidth: 0 }}>
@@ -228,6 +248,7 @@ function VersionRow({ v, current, previewing, onDownload, onPreview }: { v: LibV
       <div style={{ display: 'flex', gap: 6 }}>
         {!current && <button type="button" style={smallSecondaryBtnStyle} onClick={onPreview} aria-pressed={previewing}>Preview</button>}
         <button type="button" style={smallSecondaryBtnStyle} onClick={onDownload}>Download</button>
+        {onDelete && <button type="button" data-tour="lib-version-delete" style={smallDangerBtnStyle} onClick={onDelete}>Remove</button>}
       </div>
     </div>
   )

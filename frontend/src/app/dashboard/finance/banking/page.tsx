@@ -5,6 +5,8 @@
 import { useEffect, useState } from 'react'
 import ScopeNote from '@/components/shared/ScopeNote'
 import { useRequireApp } from '@/hooks/useAuth'
+import { financeRecordActionsApi } from '@/lib/financeRecordActionsApi'
+import ReasonSheet from '@/components/shared/ReasonSheet'
 import { useCan } from '@/lib/permissions'
 import { accountsApi } from '@/lib/api'
 import { BankAccount, BankReconciliation, GLLedger, UnreconciledPayment } from '@/types'
@@ -41,8 +43,8 @@ const TAB_PARAM: Record<string, Tab> = { guarantees: 'Guarantees & EMD', liquidi
 
 const KIND_HEX: Record<string, string> = { bank: '#2563eb', cash: '#16a34a' }
 const KIND_LABELS: Record<string, string> = { bank: 'Bank', cash: 'Cash' }
-const RECON_LABELS: Record<string, string> = { in_progress: 'In Progress', completed: 'Completed' }
-const RECON_HEX: Record<string, string> = { in_progress: '#f59e0b', completed: '#16a34a' }
+const RECON_LABELS: Record<string, string> = { in_progress: 'In Progress', completed: 'Completed', cancelled: 'Cancelled' }
+const RECON_HEX: Record<string, string> = { in_progress: '#f59e0b', completed: '#16a34a', cancelled: '#94a3b8' }
 const DIR_LABELS: Record<string, string> = { in: 'Deposit', out: 'Withdrawal' }
 const DIR_HEX: Record<string, string> = { in: '#16a34a', out: '#dc2626' }
 const VOUCHER_LABELS: Record<string, string> = {
@@ -291,6 +293,10 @@ function ReconciliationTab({ accounts }: { accounts: BankAccount[] }) {
   const [error, setError] = useState<string[] | null>(null)
   const [showStart, setShowStart] = useState(false)
   const [startError, setStartError] = useState<string[] | null>(null)
+  const [undoRecon, setUndoRecon] = useState<'reopen' | 'cancel' | null>(null)
+  // Reopen / cancel only the latest reconciliation of an account (the server refuses older ones with the reason).
+  const canReopen = canFeature('accounts', 'reconciliation', 'completion', 'cancel')
+  const canCancelRecon = can('accounts', 'reconciliation', 'delete')
 
   const loadRecons = () => {
     accountsApi.listBankReconciliations()
@@ -424,6 +430,8 @@ function ReconciliationTab({ accounts }: { accounts: BankAccount[] }) {
             </div>
             <div data-tour="fin-bk-brs-status" style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
               <StatusPill status={active.status} labels={RECON_LABELS} colors={RECON_HEX} />
+              {active.status === 'completed' && canReopen && <button type="button" style={secondaryBtnStyle} disabled={busy} onClick={() => setUndoRecon('reopen')}>Reopen</button>}
+              {(active.status as string) !== 'cancelled' && canCancelRecon && <button type="button" style={{ ...secondaryBtnStyle, color: '#dc2626' }} disabled={busy} onClick={() => setUndoRecon('cancel')}>Cancel reconciliation</button>}
               <button type="button" data-tour="fin-bk-brs-close" style={secondaryBtnStyle} onClick={() => setActive(null)}>Close</button>
             </div>
           </div>
@@ -546,6 +554,22 @@ function ReconciliationTab({ accounts }: { accounts: BankAccount[] }) {
         onConfirm={complete}
         onCancel={() => setConfirmComplete(false)}
       />
+      <ReasonSheet open={!!undoRecon && !!active} icon="undo" requireValue danger={undoRecon === 'cancel'}
+        title={undoRecon === 'reopen' ? 'Reopen this reconciliation?' : 'Cancel this reconciliation?'}
+        message={undoRecon === 'reopen'
+          ? 'It goes back to In Progress: the ticks stay, you can tick more and complete it again. Only the latest reconciliation of the account can be reopened.'
+          : 'Every voucher it ticked as cleared goes back to uncleared and the reconciliation is marked cancelled. Remove an imported statement first. Only the latest reconciliation of the account can be cancelled.'}
+        confirmLabel={undoRecon === 'reopen' ? 'Reopen' : 'Cancel reconciliation'} cancelLabel="Keep it" errorFallback="Could not change the reconciliation."
+        onCancel={() => setUndoRecon(null)}
+        onConfirm={async (reason) => {
+          if (!active) return
+          const updated = undoRecon === 'reopen'
+            ? await financeRecordActionsApi.reopenReconciliation(active.id, reason)
+            : await financeRecordActionsApi.cancelReconciliation(active.id, reason)
+          setUndoRecon(null)
+          replace(updated)
+          if (updated.status === 'in_progress') loadItems(updated)
+        }} />
     </>
   )
 }

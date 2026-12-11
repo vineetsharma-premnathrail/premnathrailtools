@@ -16,6 +16,9 @@ import RequirementDocumentsTab from '@/components/rnd/RequirementDocumentsTab'
 import RequirementTechnicalOffersTab from '@/components/rnd/RequirementTechnicalOffersTab'
 import RequirementReviewBar from '@/components/rnd/RequirementReviewBar'
 import RequirementRevisionList from '@/components/rnd/RequirementRevisionList'
+import RequirementLinkedProjects from '@/components/rnd/RequirementLinkedProjects'
+import ReasonSheet from '@/components/shared/ReasonSheet'
+import { rndRecordActionsApi } from '@/lib/rndRecordActionsApi'
 import { secondaryBtnStyle, primaryBtnStyle, pillStyle, DetailCard, DetailGroup, DetailRow } from '@/components/shared/ui'
 import { SheetIcon } from '@/components/shared/FormSheet'
 import { rndRequestBadge, RndRequestCloseSheet, openQuery, daysSince, QUERY_CHANNEL_LABEL } from '@/components/crm/RndRequestBlock'
@@ -55,6 +58,8 @@ export default function RndRequirementDetailPage() {
   const [error, setError] = useState<string | string[]>('')
   const [closeOpen, setCloseOpen] = useState(false)
   const [docError, setDocError] = useState<string | string[]>('')
+  // Admin override: reopen a request R&D closed without a response (2026-12-10).
+  const [reopenOpen, setReopenOpen] = useState(false)
   // ?tab=tasks|documents|technical-offers|timeline (e.g. from a notification) opens that tab.
   const [tab, setTab] = useState<Tab>(() => (typeof window !== 'undefined' && TAB_PARAMS[new URLSearchParams(window.location.search).get('tab') || '']) || 'Requirement')
 
@@ -204,6 +209,12 @@ export default function RndRequirementDetailPage() {
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
               <span style={pillStyle(badge.hex)}>{badge.label}</span>
+              {closed && user?.role === 'admin' && (
+                <button data-tour="rnd-reqd-reopen-btn" type="button" onClick={() => setReopenOpen(true)} style={secondaryBtnStyle}
+                  title="Closed requests are locked — BD normally sends the requirement again. As an admin you can reopen it, with a reason.">
+                  Reopen (admin)
+                </button>
+              )}
               {mine && open && see('crm_request') && (
                 acceptFirst ? (
                   <button data-tour="rnd-reqd-respond-btn" type="button" disabled title={acceptFirst} style={{ ...primaryBtnStyle, opacity: 0.5, cursor: 'not-allowed' }}>
@@ -319,6 +330,30 @@ export default function RndRequirementDetailPage() {
           </div>}
         </DetailCard>
       )}
+
+      {shownTab === 'Requirement' && (
+        <RequirementLinkedProjects source={data.source} recordId={data.record_id} isHead={!!data.my_access.is_head} />
+      )}
+
+      <ReasonSheet
+        open={reopenOpen && !!currentReq}
+        title={`Reopen ${currentReq?.offer_number || 'this request'} (admin)?`}
+        message="R&D closed it without a response. Reopening puts it back to waiting for R&D's response, and BD's requester is told. The reason is recorded in the audit log."
+        label="Reason for admin override"
+        placeholder="e.g. Closed by mistake — the customer needs a deviation study"
+        requireValue
+        danger={false}
+        confirmLabel="Reopen"
+        busyLabel="Reopening…"
+        onCancel={() => setReopenOpen(false)}
+        onConfirm={async (reason) => {
+          if (!currentReq) return
+          if (reason.length < 10) return 'Write the reason in at least 10 characters — it is recorded in the audit log.'
+          await rndRecordActionsApi.adminReopenRequest(currentReq.id, reason)
+          setReopenOpen(false)
+          load()
+        }}
+      />
 
       {shownTab === 'Tasks' && user && (
         <div data-tour="rnd-req-tasks-tab">

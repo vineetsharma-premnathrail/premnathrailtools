@@ -24,6 +24,7 @@ import { useEscapeKey } from '@/hooks/useEscapeKey'
 import { useFormDraft } from '@/lib/formDraft'
 import DraftBanner from '@/components/shared/DraftBanner'
 import FileViewDownload from '@/components/shared/FileViewDownload'
+import ConfirmDialog from '@/components/erp/ConfirmDialog'
 import { FormSheet, SheetSection, SheetIcon, FileDropZone, Req, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
 import { RND_DOC_CATEGORIES, RND_DOC_CATEGORY_LABELS } from '@/types/rndIntake'
 
@@ -35,7 +36,7 @@ const sectionStyle: React.CSSProperties = {
 const inputStyle: React.CSSProperties = { ...sharedInputStyle, background: 'rgba(255,255,255,.7)' }
 
 type Group = 'all' | 'crm' | 'task' | 'rnd'
-type Doc = RndWorkDocument & { category_label?: string | null; can_change_category?: boolean; can_replace?: boolean }
+type Doc = RndWorkDocument & { category_label?: string | null; can_change_category?: boolean; can_replace?: boolean; can_delete?: boolean; task_closed?: boolean }
 const GROUP_LABELS: Record<string, string> = { crm: 'Business team (CRM)', task: 'Tasks', rnd: 'R&D' }
 const GROUP_HEX: Record<string, string> = { crm: '#2563EB', task: '#7C3AED', rnd: '#16A34A' }
 
@@ -51,6 +52,8 @@ export default function RequirementDocumentsTab({ source, recordId, access }: { 
   const [changing, setChanging] = useState<number | null>(null)
   const [sharing, setSharing] = useState<number | null>(null)
   const [replacing, setReplacing] = useState<number | null>(null)
+  const [deleting, setDeleting] = useState<number | null>(null)
+  const [confirmDelete, setConfirmDelete] = useState<Doc | null>(null)
   const [uploadOpen, setUploadOpen] = useState(false)
   const [files, setFiles] = useState<File[]>([])
   const [category, setCategory] = useState('')
@@ -121,6 +124,19 @@ export default function RequirementDocumentsTab({ source, recordId, access }: { 
       setError(extractErrorMessages(err, `Could not replace "${d.name}". Check the file and try again.`))
     } finally {
       setReplacing(null)
+    }
+  }
+
+  const deleteFile = async (d: Doc) => {
+    setDeleting(d.id)
+    setError('')
+    try {
+      await rndApi.deleteRequirementDocument(d.id)
+      await load()
+    } catch (err) {
+      setError(extractErrorMessages(err, `Could not delete "${d.name}". Refresh the page and try again.`))
+    } finally {
+      setDeleting(null)
     }
   }
 
@@ -231,6 +247,16 @@ export default function RequirementDocumentsTab({ source, recordId, access }: { 
                     }} />
                   </label>
                 )}
+                {d.can_delete && (d.group === 'task' || access.upload) && (
+                  <button type="button" data-tour="rnd-req-doc-delete" disabled={deleting === d.id} onClick={() => setConfirmDelete(d)}
+                    aria-label={`Delete ${d.name}`} title="Delete this file"
+                    style={{ ...secondaryBtnStyle, color: '#b91c1c', ...(deleting === d.id ? { opacity: 0.6, cursor: 'wait' } : {}) }}>
+                    <SheetIcon name="trash" size={14} />{deleting === d.id ? 'Deleting…' : 'Delete'}
+                  </button>
+                )}
+                {d.task_closed && (
+                  <span style={{ fontSize: 11.5, color: TEXT.muted }} title="The task is completed — reopen it to replace or delete its files">Task completed</span>
+                )}
                 {access.download && (
                   <FileViewDownload hideName file={{ id: d.id, filename: d.name, size: d.file_size }}
                     getBlob={() => rndApi.getWorkDocumentBlob(d.id)} getPreviewUrl={() => rndApi.previewWorkDocument(d.id)} />
@@ -243,6 +269,10 @@ export default function RequirementDocumentsTab({ source, recordId, access }: { 
       {!access.download && all.length > 0 && (
         <p style={{ fontSize: 12, color: TEXT.muted, margin: '0 0 12px' }}>You can see the list but not open files — ask the R&amp;D head for the Download right.</p>
       )}
+      <ConfirmDialog open={!!confirmDelete} title="Delete file" danger confirmLabel="Delete"
+        message={confirmDelete ? `Delete “${confirmDelete.name}” from this requirement? It can't be brought back from here.` : ''}
+        onCancel={() => setConfirmDelete(null)}
+        onConfirm={() => { const d = confirmDelete; setConfirmDelete(null); if (d) deleteFile(d) }} />
       {access.upload && uploadOpen && (
         <FormSheet tour="rnd-req-doc-upload-form" width={580} icon="upload" title="Upload Documents" subtitle="Added to this requirement's documents — shown in CRM only after you click Share with BD."
           onClose={() => setUploadOpen(false)} busy={uploading}

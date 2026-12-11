@@ -68,6 +68,9 @@ class ServiceContractUpdate(BaseModel):
     customer_po_date: date | None = None
     terms: str | None = None
     machine_ids: list[int] | None = None
+    # Admin override (owner, 2026-12-10): an admin may correct an ACTIVE contract with no invoiced period,
+    # with a written reason. Ignored on a draft.
+    override_reason: str | None = None
 
 
 class ServiceContractReasonPayload(BaseModel):

@@ -27,9 +27,10 @@ register_features(
              "The dated org-assignment history (department, designation, grade, plant, cost center, manager): see it, "
              "record a dated change (transfer / promotion) and withdraw a future change."),
     _feature("documents", "Documents", "subtab", {
-        "view": "view", "create": "edit", "approve": "edit", "delete": "delete", "export": "view",
-    }, "Employee documents (joining papers, statutory and identity copies): list, upload, verify / reject, delete "
-       "(only your own uploads) and download."),
+        "view": "view", "create": "edit", "edit": "edit", "approve": "edit", "delete": "delete", "export": "view",
+    }, "Employee documents (joining papers, statutory and identity copies): list, upload, change a document's details "
+       "(edit — a verified joining document goes back to HR's check when its number or dates change), verify / reject, "
+       "delete (only your own uploads) and download."),
     _feature("lifecycle", "Lifecycle sub-tab", "subtab", {"view": "view"},
              "The employee's joining / confirmation / transfer / exit events on the employee record."),
     _feature("leave", "Leave sub-tab", "subtab", {"view": "view"},
@@ -53,8 +54,9 @@ register_features(
     "hr", "attendance",
     _feature("roster", "Shift roster", "subtab", {"view": "view", "edit": "edit", "import": "import"},
              "The shift roster grid: see it, set shifts / weekly offs and generate from a pattern (edit), import a roster CSV (import)."),
-    _feature("punches", "Biometric punches", "subtab", {"view": "view", "import": "import"},
-             "Raw biometric punch log: see punches, import a punch file and evaluate punches into attendance (import)."),
+    _feature("punches", "Biometric punches", "subtab", {"view": "view", "import": "import", "delete": "delete"},
+             "Raw biometric punch log: see punches, import a punch file and evaluate punches into attendance, link / unlink "
+             "machine User IDs (import), and delete a biometric machine that never sent a punch (delete)."),
     _feature("periods", "Payroll periods", "subtab", {"view": "view", "create": "export", "cancel": "view", "export": "export"},
              "Lock a month's attendance for the ADP payroll cut-off (create), unlock it (cancel — Directors only, with a reason) "
              "and download the ADP export of a locked month (export)."),
@@ -62,6 +64,12 @@ register_features(
              "The Time evaluation & overtime page (link on Attendance): worked hours per employee and month and the "
              "overtime requests. Its ADP export needs Attendance › Export, raising overtime needs Attendance › Edit. "
              "Each employee's own time view (My HR) is not affected."),
+)
+
+register_features(
+    "hr", "masters",
+    _feature("shift_default", "Default shift", "action", {"view": "view", "edit": "edit"},
+             "Mark one shift as the company default (meant for an employee whose record has no shift) or clear it."),
 )
 
 register_features(

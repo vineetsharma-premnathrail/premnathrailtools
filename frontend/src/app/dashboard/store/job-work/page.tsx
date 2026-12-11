@@ -21,6 +21,9 @@ import { extractErrorMessages } from '@/lib/validation'
 import { useCan } from '@/lib/permissions'
 import Select from '@/components/shared/Select'
 import RecLink, { safePath } from '@/components/store/RecLink'
+import ReasonSheet from '@/components/shared/ReasonSheet'
+import { storeRecordActionsApi } from '@/lib/storeRecordActionsApi'
+import { useAuthStore } from '@/store/authStore'
 
 // Job work / subcontracting (SAP item category L, ME2O, GST ITC-04): the
 // challan is a Material Issue of type Job work; its material sits in
@@ -93,6 +96,12 @@ export default function JobWorkPage() {
   const seeReceipts = canFeature('store', 'issues', 'job_work_receipts', 'view')
   const canReceive = canFeature('store', 'issues', 'job_work_receipts', 'create')
   const seeValues = canFeature('store', 'items', 'stock_values', 'view')
+  // Cancel a posted receipt (takes the processed item out, puts the material back with the vendor). A normal user
+  // needs Cancel on Job Work Receipts and no later movement of the item; the admin may override with a reason.
+  const isAdmin = useAuthStore((s) => s.user?.role === 'admin')
+  const canCancelReceipt = isAdmin || canFeature('store', 'issues', 'job_work_receipts', 'cancel')
+  const [cancelReceipt, setCancelReceipt] = useState<Receipt | null>(null)
+  const [cancelledMsg, setCancelledMsg] = useState('')
   const router = useRouter()
   const [tab, setTab] = useState<Tab>('challans')
   const [showAll, setShowAll] = useState(false)
@@ -152,6 +161,7 @@ export default function JobWorkPage() {
 
       <MessageDialog open={!!error} variant="error" title="Job Work" message={error} onClose={() => setError('')} />
       <MessageDialog open={!!done} variant="success" title="Job Work Receipt Posted" message={done} onClose={() => setDone('')} />
+      <MessageDialog open={!!cancelledMsg} variant="success" title="Job Work Receipt Cancelled" message={cancelledMsg} onClose={() => setCancelledMsg('')} />
       <MessageDialog open={!!returned} variant="success" title="Return Recorded" message={returned} onClose={() => setReturned('')} />
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12, marginBottom: 16 }}>
@@ -243,7 +253,7 @@ export default function JobWorkPage() {
       {tab === 'receipts' && seeReceipts && (
         <div style={card}>
           <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 1000 }}>
-            <thead><tr>{['Receipt', 'Date', 'Challan', 'Vendor', 'Processed items', 'Batch', ...(seeValues ? ['Component value'] : []), 'Job charge', ...(seeValues ? ['Unit cost'] : []), 'Inspection'].map((h, hi) => <th key={h} style={thFor(h)}>{h}{hi === 0 && <RowCount count={receipts.length} />}</th>)}</tr></thead>
+            <thead><tr>{['Receipt', 'Date', 'Challan', 'Vendor', 'Processed items', 'Batch', ...(seeValues ? ['Component value'] : []), 'Job charge', ...(seeValues ? ['Unit cost'] : []), 'Inspection', ...(canCancelReceipt ? [''] : [])].map((h, hi) => <th key={h} style={thFor(h)}>{h}{hi === 0 && <RowCount count={receipts.length} />}</th>)}</tr></thead>
             <tbody>
               {loading && <tr><td colSpan={10} style={{ ...td, textAlign: 'center' }}>Loading…</td></tr>}
               {!loading && receipts.length === 0 && <tr><td colSpan={10} style={{ ...td, textAlign: 'center' }}>No job work receipts yet — use “Receive processed item” on an open challan.</td></tr>}
@@ -259,12 +269,38 @@ export default function JobWorkPage() {
                   <td style={tdNum}>{outsOf(r).map((o, i) => <div key={i}>{o.job_charge_rate != null ? `${money(o.job_charge_rate)} / ${o.uom || 'unit'}` : '—'}</div>)}</td>
                   {seeValues && <td style={tdNum}>{outsOf(r).map((o, i) => <div key={i}>{money(o.unit_cost)}</div>)}</td>}
                   <td style={td}>{outsOf(r).map((o, i) => <div key={i}>{o.inspection_lot_number ? <RecLink href={can('quality', 'inspection_lots', 'view') && o.inspection_lot_id ? safePath('/dashboard/quality/lots', o, 'inspection_lot_id') : null} title="Open the quality lot">{o.inspection_lot_number}</RecLink> : '—'}</div>)}</td>
+                  {canCancelReceipt && (
+                    <td style={{ ...td, whiteSpace: 'nowrap' }}>
+                      {outsOf(r).some((o) => o.inspection_lot_number) || r.inspection_lot_id
+                        ? <span title="This receipt went to a Quality inspection lot — decide the lot in Quality instead." style={{ fontSize: 12, color: TEXT.muted }}>In Quality</span>
+                        : <button type="button" data-tour="store-jw-receipt-cancel" onClick={() => setCancelReceipt(r)} style={{ background: 'none', border: 'none', padding: 0, color: '#b91c1c', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}>{isAdmin ? 'Cancel (admin)' : 'Cancel'}</button>}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       )}
+
+      <ReasonSheet
+        open={!!cancelReceipt}
+        title={`Cancel job work receipt ${cancelReceipt?.receipt_number || ''}?`}
+        subtitle="The processed item is taken out of stock and the material goes back to the vendor's balance on its challan, at the same cost. The receipt is removed from the challan and ITC-04."
+        label={isAdmin ? 'Reason for admin override' : 'Reason'}
+        placeholder={isAdmin ? 'Why this posted receipt must be undone (at least 10 characters)…' : 'Why is this receipt being cancelled?'}
+        requireValue confirmLabel="Cancel receipt" cancelLabel="Keep" busyLabel="Cancelling…"
+        hint={isAdmin ? 'Admin override: allowed even if the item has moved since, as long as enough stock is still there. Kept in the audit log.' : 'Allowed only while the processed item has not been issued or moved since.'}
+        onCancel={() => setCancelReceipt(null)}
+        onConfirm={async (reason) => {
+          if (!cancelReceipt) return
+          if (reason.length < (isAdmin ? 10 : 5)) return `Write at least ${isAdmin ? 10 : 5} characters — the reason is kept in the audit log.`
+          const res = await storeRecordActionsApi.reverseJobWorkReceipt(cancelReceipt.id, reason)
+          setCancelReceipt(null)
+          setCancelledMsg(`${res.receipt_number} was cancelled — the material is back with the vendor on its challan.`)
+          load()
+        }}
+      />
 
       {tab === 'itc04' && <Itc04 canExport={canFeature('store', 'issues', 'job_work', 'export')} onError={setError} />}
 

@@ -323,6 +323,86 @@ def update_device(device_id: int, payload: DevicePatch, db: Session = Depends(ge
     return _device_out(db, d, datetime.now(timezone.utc))
 
 
+require_punch_delete = require_feature_action("hr", "attendance", "punches", "delete")
+
+
+@router.delete("/devices/{device_id}")
+def delete_device(device_id: int, db: Session = Depends(get_db), user: User = Depends(require_punch_import),
+                  _d: User = Depends(require_punch_delete)):
+    """Delete a machine that never sent a punch (wrong serial, test unit). A machine with punches is kept —
+    switch it off instead, so the punches keep their machine. If a deleted machine connects again it shows
+    up as a new machine waiting for approval."""
+    from app.modules.hr.models.biometric import HrBiometricCode
+    from app.modules.hr.models.punch import HrPunch
+
+    d = _get_device(db, device_id)
+    label = d.name or d.serial_no
+    punches = db.query(HrPunch).filter(HrPunch.device_id == d.serial_no).count()
+    uploads = (db.query(HrAdmsRequest.id).filter(HrAdmsRequest.serial_no == d.serial_no, HrAdmsRequest.endpoint == "cdata",
+                                                 HrAdmsRequest.method == "POST", HrAdmsRequest.table_name == "ATTLOG").first())
+    if punches or uploads is not None:
+        what = f"{punches} punch{'' if punches == 1 else 'es'} came from it" if punches else "it has already sent punch uploads"
+        raise HTTPException(status_code=409, detail=(
+            f"Machine {label} can't be deleted because {what}. Switch it off instead (Active = No) so it is no longer "
+            "read, while its punches keep their machine."))
+    codes = db.query(HrBiometricCode).filter(HrBiometricCode.device_id == d.id).all()
+    if codes:
+        # Removing an Attendance ID link changes someone's record: only for records inside the caller's HR data access.
+        from app.modules.hr.models.employee_profile import HrEmployeeProfile
+        from app.modules.hr.services.approvals import worker_scope_filter
+
+        scope = worker_scope_filter(db, user)
+        if scope is not None:
+            ids = {c.profile_id for c in codes}
+            ok = {r[0] for r in db.query(HrEmployeeProfile.id).filter(HrEmployeeProfile.id.in_(ids), scope).all()}
+            outside = ids - ok
+            if outside:
+                raise HTTPException(status_code=403, detail=(
+                    f"Machine {label} can't be deleted by you: {len(outside)} employee record(s) outside your HR data access "
+                    "have an Attendance ID on it. Ask HR with access to those records (or an admin) to delete it."))
+    for c in codes:
+        db.delete(c)
+    record_audit(db, entity_type="hr_biometric_device", entity_id=d.id, action="delete", module_key="hr",
+                 summary=f"Biometric machine {d.serial_no} ({label}) deleted (never sent a punch)"
+                         + (f"; {len(codes)} Attendance ID link(s) removed" if codes else ""), user_id=user.id)
+    db.delete(d)
+    db.commit()
+    return {"ok": True}
+
+
+class CodeUnlink(BaseModel):
+    device_id: int
+    code: str = Field(..., min_length=1, max_length=20)
+
+
+@router.post("/codes/unlink")
+def unlink_machine_code(payload: CodeUnlink, db: Session = Depends(get_db), user: User = Depends(require_punch_import)):
+    """Take a machine User ID away from the employee record it was given to (wrong person picked).
+    Punches already read stay where they are; new punches with this User ID wait as 'not linked'
+    until it is linked again."""
+    from app.modules.hr.models.biometric import HrBiometricCode
+    from app.modules.hr.models.employee_profile import HrEmployeeProfile
+    from app.modules.hr.services.approvals import ensure_worker_in_scope
+    from app.modules.hr.services.biometric_codes import clean_code
+
+    d = _get_device(db, payload.device_id)
+    code = clean_code(payload.code)
+    row = db.query(HrBiometricCode).filter(HrBiometricCode.device_id == d.id, HrBiometricCode.code == code).first() if code else None
+    if row is None:
+        raise HTTPException(status_code=404, detail=(
+            f"User ID {payload.code} on machine {d.name or d.serial_no} isn't linked to anyone. Refresh the list."))
+    profile = db.get(HrEmployeeProfile, row.profile_id)
+    if profile is not None:
+        ensure_worker_in_scope(db, user, profile)
+    who = (profile.full_name or profile.employee_code) if profile else f"record #{row.profile_id}"
+    record_audit(db, entity_type="hr_biometric_code", entity_id=row.id, action="delete", module_key="hr",
+                 summary=f"Attendance ID {row.code} on machine {d.name or d.serial_no} unlinked from {who}",
+                 old_value={"profile_id": row.profile_id, "device_id": d.id, "code": row.code}, user_id=user.id)
+    db.delete(row)
+    db.commit()
+    return {"ok": True}
+
+
 @router.post("/reprocess")
 def reprocess(db: Session = Depends(get_db), user: User = Depends(require_punch_import)):
     """Read every stored machine punch again - after fixing Attendance IDs, or if a batch failed to convert."""

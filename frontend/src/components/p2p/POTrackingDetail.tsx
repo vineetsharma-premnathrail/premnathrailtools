@@ -23,6 +23,7 @@ import PoAccountsSection from '@/components/p2p/PoAccountsSection'
 import PoVendorActions from '@/components/p2p/PoVendorActions'
 import PoNo, { poDisplay, poLabel } from '@/components/p2p/PoNo'
 import ReuploadTallyPoDialog from '@/components/p2p/ReuploadTallyPoDialog'
+import AdminReplaceTallyDialog from '@/components/p2p/AdminReplaceTallyDialog'
 import PoFiles from '@/components/p2p/PoFiles'
 import RecordLink, { RECORD_BASE } from '@/components/p2p/RecordLink'
 
@@ -51,7 +52,7 @@ export default function POTrackingDetail({ row, narrow, onClose, onChanged }: {
   onChanged?: () => void
 }) {
   const router = useRouter()
-  const { can, canFeature } = useCan()
+  const { can, canFeature, user } = useCan()
   const poId = row.po_id as number
   const poRef = row.po_id_ref || ''
   const poNumber = row.po_number || ''
@@ -74,6 +75,11 @@ export default function POTrackingDetail({ row, narrow, onClose, onChanged }: {
   // A corrected upload replaces the PO's document and lines: needs Create and Edit on Purchase Orders.
   const canReupload = can('p2p', 'purchase_orders', 'create') && can('p2p', 'purchase_orders', 'edit')
   const [reuploadOpen, setReuploadOpen] = useState(false)
+  // Admin only (owner, 2026-12-10): replace a wrong Tally PO on an approved PO, with remarks.
+  const APPROVED_STAGES = ['approved', 'with_vendor', 'partly_received', 'received', 'short_closed', 'closed']
+  const canAdminReplace = user?.role === 'admin' && APPROVED_STAGES.includes(row.stage) && !!po?.document_filename
+  const [replaceOpen, setReplaceOpen] = useState(false)
+  const [replaceNote, setReplaceNote] = useState('')
 
   // The parent mounts this per PO (key = po_id), so every opened row starts clean.
   useEffect(() => {
@@ -184,7 +190,12 @@ export default function POTrackingDetail({ row, narrow, onClose, onChanged }: {
             <button type="button" data-tour="p2p-pot-reupload" disabled={!po?.rfq_id} onClick={() => setReuploadOpen(true)} style={{ ...smallPrimaryBtnStyle, opacity: po?.rfq_id ? 1 : 0.55, cursor: po?.rfq_id ? 'pointer' : 'not-allowed' }}
               title={po?.rfq_id ? 'Upload the corrected Tally PO (number and PDF); the PO then goes to the purchaser for the terms pages' : poError || 'Loading the PO…'}>Upload corrected Tally PO</button>
           )}
+          {canAdminReplace && (
+            <button type="button" data-tour="p2p-pot-admin-replace" onClick={() => setReplaceOpen(true)} style={smallSecondaryBtnStyle}
+              title="Admin only: the approved PO has the wrong Tally PO - replace its number and PDF, with remarks">Replace Tally PO</button>
+          )}
         </div>
+        {replaceNote && <p role="status" style={{ ...note, color: '#15803d', margin: '4px 0' }}>{replaceNote}</p>}
         <div role="tablist" aria-label="Purchase order details" style={{ display: 'flex', flexWrap: 'wrap', gap: 2, borderBottom: `1px solid ${BORDER.light}` }}>
           {tabs.map((t) => (
             <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} onClick={() => setTab(t.key)}
@@ -318,6 +329,18 @@ export default function POTrackingDetail({ row, narrow, onClose, onChanged }: {
       {reuploadOpen && po?.rfq_id && (
         <ReuploadTallyPoDialog poId={poId} rfqId={po.rfq_id} poNumber={poText} currentTallyNo={po.external_ref}
           onClose={() => setReuploadOpen(false)} onDone={() => { setReuploadOpen(false); onChanged?.() }} />
+      )}
+      {replaceOpen && po && (
+        <AdminReplaceTallyDialog poId={poId} poNumber={poText} currentTallyNo={po.external_ref}
+          onClose={() => setReplaceOpen(false)}
+          onDone={(wasSent) => {
+            setReplaceOpen(false)
+            setReplaceNote(wasSent
+              ? 'Tally PO replaced. This PO had already gone to the vendor - send the corrected PO to the vendor again.'
+              : 'Tally PO replaced. The purchaser, Accounts and the approvers have been told.')
+            purchaseOrdersApi.get(poId).then(setPo).catch(() => { /* the list reload below shows the new number */ })
+            onChanged?.()
+          }} />
       )}
     </div>
   )

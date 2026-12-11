@@ -9,6 +9,9 @@ import { secondaryBtnStyle, primaryBtnStyle, RowCount } from '@/components/share
 import { SheetSection, SheetIcon, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
 import { TEXT } from '@/lib/theme'
 import { Banner, Pill, PortalModal, h3, hint, sectionStyle, tableWrap, td, th } from '@/components/hr/hcmUi'
+import ConfirmDialog from '@/components/erp/ConfirmDialog'
+import { useCan } from '@/lib/permissions'
+import { hrRecordActionsApi } from '@/lib/hrRecordActionsApi'
 
 type Test = { result: 'passed' | 'failed' | 'waiting'; seconds?: number; at: string; picked_up?: boolean } | null
 type Device = {
@@ -73,6 +76,14 @@ export default function BiometricMachinesPanel({ mode }: { mode: 'connection' | 
   const [linking, setLinking] = useState<{ c: Code; profileId: string } | null>(null)
   const [people, setPeople] = useState<Person[] | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // Delete a machine that never sent a punch (HR › Attendance › Biometric punches › Delete);
+  // take a machine User ID away from the wrong employee (Biometric punches › Import, like Link).
+  const { canFeature } = useCan()
+  const canDeleteDevice = canFeature('hr', 'attendance', 'punches', 'delete')
+  const canUnlink = canFeature('hr', 'attendance', 'punches', 'import')
+  const [deleting, setDeleting] = useState<Device | null>(null)
+  const [unlinking, setUnlinking] = useState<Code | null>(null)
+  const [showLinked, setShowLinked] = useState(false)
 
   const load = useCallback(async () => {
     try { setStatus(await hrBiometricApi.status()); setError([]) }
@@ -146,7 +157,33 @@ export default function BiometricMachinesPanel({ mode }: { mode: 'connection' | 
     finally { setBusy(false) }
   }
 
+  const doDeleteDevice = async () => {
+    const d = deleting
+    setDeleting(null)
+    if (!d) return
+    setBusy(true); setOk('')
+    try {
+      await hrRecordActionsApi.deleteBiometricDevice(d.id)
+      setEdit(null); setOk(`Machine ${d.name || d.serial_no} deleted. If it contacts the portal again it shows up as a new machine waiting for approval.`)
+      setError([]); await load()
+    } catch (err) { setEdit(null); setError(extractErrorMessages(err, `Couldn't delete machine ${d.name || d.serial_no}.`)) }
+    finally { setBusy(false) }
+  }
+  const doUnlink = async () => {
+    const c = unlinking
+    setUnlinking(null)
+    if (!c || c.device_id == null) return
+    setBusy(true); setOk('')
+    try {
+      await hrRecordActionsApi.unlinkBiometricCode({ device_id: c.device_id, code: c.code })
+      setOk(`User ID ${c.code} on ${c.device_name} is no longer ${c.employee?.name ?? 'the employee'}'s Attendance ID. Punches already in attendance stay; new ones wait as not linked.`)
+      setError([]); await loadCodes()
+    } catch (err) { setError(extractErrorMessages(err, `Couldn't unlink User ID ${c.code}.`)) }
+    finally { setBusy(false) }
+  }
+
   const devices = status?.devices ?? []
+  const linkedCodes = (codes?.items ?? []).filter((c) => !!c.employee && c.device_id != null)
   const notLinked = (codes?.items ?? []).filter((c) => !c.employee)
   return (
     <div style={{ marginBottom: 20 }}>
@@ -213,6 +250,36 @@ export default function BiometricMachinesPanel({ mode }: { mode: 'connection' | 
               : <span style={{ color: '#166534' }}>All {codes.items.length} User IDs on the machines match an employee.</span>}
           </div>
         )}
+        {!connection && canUnlink && linkedCodes.length > 0 && (
+          <div style={{ fontSize: 12.5, marginTop: 8 }}>
+            <button type="button" style={secondaryBtnStyle} onClick={() => setShowLinked(!showLinked)}>{linkedCodes.length} linked User ID(s) {showLinked ? '▲' : '▼'}</button>
+          </div>
+        )}
+        {!connection && canUnlink && showLinked && linkedCodes.length > 0 && (
+          <div style={{ ...tableWrap, maxHeight: 280, marginTop: 10 }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 480 }}>
+              <thead><tr><th style={th}>User ID on machine <RowCount count={linkedCodes.length} /></th><th style={th}>Machine</th><th style={th}>Employee</th><th style={th}>Punches</th><th style={th} /></tr></thead>
+              <tbody>
+                {linkedCodes.map((c) => (
+                  <tr key={`${c.serial_no}-${c.code}`}>
+                    <td style={td}>{c.code}</td><td style={td}>{c.device_name}</td>
+                    <td style={td}>{c.employee?.name}{c.employee?.employee_code ? ` (${c.employee.employee_code})` : ''}</td>
+                    <td style={td}>{c.punches}</td>
+                    <td style={{ ...td, textAlign: 'right' }}>
+                      <button type="button" style={secondaryBtnStyle} disabled={busy} onClick={() => setUnlinking(c)}>Unlink</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <ConfirmDialog open={!!unlinking} title={unlinking ? `Unlink User ID ${unlinking.code}?` : ''}
+          message={unlinking ? `User ID ${unlinking.code} on ${unlinking.device_name} stops being ${unlinking.employee?.name ?? 'the employee'}'s Attendance ID. Punches already in attendance stay; new punches with this User ID wait as not linked until you link it again.` : ''}
+          confirmLabel="Unlink" onConfirm={doUnlink} onCancel={() => setUnlinking(null)} />
+        <ConfirmDialog open={!!deleting} title={deleting ? `Delete machine ${deleting.name || deleting.serial_no}?` : ''}
+          message="Only a machine that never sent a punch can be deleted (a wrong serial or a test unit) — otherwise switch it off. Its Attendance ID links are removed too. If it contacts the portal again it shows up as a new machine waiting for approval."
+          confirmLabel="Delete machine" onConfirm={doDeleteDevice} onCancel={() => setDeleting(null)} />
         {!connection && showCodes && notLinked.length > 0 && (
           <>
             <p style={{ ...hint, marginTop: 10 }}>These punches are kept but not in attendance. Press Link and pick the employee: the User ID becomes their Attendance ID on that machine and their stored punches move into attendance.</p>
@@ -257,6 +324,7 @@ export default function BiometricMachinesPanel({ mode }: { mode: 'connection' | 
       <PortalModal open={!!edit} icon="edit" title={edit ? `Machine ${edit.d.serial_no}` : ''} subtitle="Name it after where it is, and say whether it is for coming in, going out, or both."
         onClose={() => setEdit(null)} busy={busy}
         footer={<>
+          {canDeleteDevice && edit && <button type="button" style={{ ...sheetBtn('secondary', '#b91c1c'), color: '#b91c1c', marginRight: 'auto' }} disabled={busy} onClick={() => setDeleting(edit.d)}><SheetIcon name="trash" size={15} />Delete machine</button>}
           <button type="button" style={sheetBtn('secondary', SHEET.INK)} onClick={() => setEdit(null)}>Cancel</button>
           <button type="button" style={sheetBtn('primary', SHEET.BLUE)} disabled={busy} onClick={save}><SheetIcon name="check" size={16} />Save</button>
         </>}>

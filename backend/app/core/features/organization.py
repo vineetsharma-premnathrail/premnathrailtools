@@ -19,8 +19,8 @@ register_features(
         "view": "view", "edit": "edit",
     }, "The Financial Year tab of Company Info: see, add, change and remove financial years."),
     _feature("documents", "Company documents", "subtab", {
-        "view": "view", "create": "edit", "delete": "edit", "export": "view",
-    }, "The Documents tab of Company Info: see the list, upload, delete and download / open documents."),
+        "view": "view", "create": "edit", "edit": "edit", "delete": "edit", "export": "view",
+    }, "The Documents tab of Company Info: see the list, upload, correct a document's details, delete and download / open documents."),
 )
 
 register_features(
@@ -30,8 +30,8 @@ register_features(
     }, "The Branch Users tab of a branch: who works at the branch, and adding / changing / removing them "
        "(a user's own Assignments tab is granted under Users)."),
     _feature("documents", "Branch › Documents", "subtab", {
-        "view": "view", "create": "edit", "delete": "edit", "export": "view",
-    }, "The Branch Documents tab of a branch: see the list, upload, delete and download documents."),
+        "view": "view", "create": "edit", "edit": "edit", "delete": "edit", "export": "view",
+    }, "The Branch Documents tab of a branch: see the list, upload, correct a document's details, delete and download documents."),
 )
 
 register_features(
@@ -40,8 +40,9 @@ register_features(
         "view": "view", "edit": "edit",
     }, "The Assignments tab of a user: the plants / departments they work in, and changing them."),
     _feature("documents", "User › Documents", "subtab", {
-        "view": "view", "create": "edit", "delete": "edit", "export": "view",
-    }, "The User Documents tab: see the list, upload, delete and download a user's documents."),
+        "view": "view", "create": "edit", "edit": "edit", "delete": "edit", "export": "view",
+    }, "The User Documents tab: see the list, upload, correct a document's details, delete and download a user's documents "
+       "(nobody changes or deletes their own; a document HR verified is changed only by an admin, with a reason)."),
     _feature("login_history", "User › Login history", "subtab", {
         "view": "view",
     }, "The Login History tab of a user: their sessions, devices and sign-ins."),
@@ -78,4 +79,11 @@ register_features(
     _feature("history", "Change history", "subtab", {
         "view": "view",
     }, "Who changed a workflow, when, and what changed."),
+)
+
+register_features(
+    "organization", "security",
+    _feature("reset", "Reset to default", "action", {
+        "view": "view", "edit": "edit",
+    }, "Throw away the saved session policy and app password lock settings and go back to the built-in defaults."),
 )

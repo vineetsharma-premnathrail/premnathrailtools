@@ -2065,6 +2065,15 @@ export const poTermsApi = {
   pdf: async (poId: number, withTerms = true): Promise<Blob> => {
     const { data } = await apiClient.get(`/p2p/purchase-orders/${poId}/terms/pdf`, { responseType: 'blob', timeout: 180000, params: withTerms ? undefined : { with_terms: false } }); return data
   },
+  /** Admin only: replace the Tally PO (number + PDF) of an approved PO, with remarks. Approval, lines and receipts stay. */
+  adminReplaceTally: async (poId: number, tallyPoNo: string, remarks: string, file: File): Promise<PoTermsState & { was_sent_to_vendor: boolean }> => {
+    const formData = new FormData()
+    formData.append('tally_po_no', tallyPoNo)
+    formData.append('remarks', remarks)
+    formData.append('file', file)
+    const { data } = await apiClient.post(`/p2p/purchase-orders/${poId}/admin-replace-tally`, formData, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 120000 })
+    return data
+  },
   mailDraft: async (poId: number): Promise<PoVendorMailDraft> => { const { data } = await apiClient.get(`/p2p/purchase-orders/${poId}/vendor-mail`); return data },
   sendMail: async (poId: number, payload: { to: string[]; cc: string[]; subject: string; body: string; line_file_ids?: number[] }) => {
     const { data } = await apiClient.post(`/p2p/purchase-orders/${poId}/vendor-mail`, payload, { timeout: 180000 }); return data
@@ -2157,6 +2166,11 @@ export const goodsReceiptsApi = {
   /** Cancels a wrongly entered GRN as a whole (stock taken back out at the PO rate). */
   reverse: async (id: number, reason: string) => {
     const { data } = await apiClient.post(`/p2p/goods-receipts/${id}/reverse`, { reason })
+    return data
+  },
+  /** Edit GRN (also a completed one): every header field and line, with the reason; stock is corrected at the PO rate. */
+  update: async (id: number, payload: Record<string, unknown>) => {
+    const { data } = await apiClient.put(`/p2p/goods-receipts/${id}`, payload, { timeout: 60000 })
     return data
   },
   /** Vendor invoice / delivery challan file that came with the goods (2026-11-19). */
@@ -2422,6 +2436,16 @@ export const storeApi = {
   deleteItem: async (id: number) => {
     await apiClient.delete(`/store/items/${id}`)
   },
+  /** What renaming the item's unit would touch (lines per document kind). */
+  itemUnitUsage: async (id: number): Promise<{ uom: string | null; has_stock_history: boolean; lines: { label: string; count: number }[] }> => {
+    const { data } = await apiClient.get(`/store/items/${id}/unit-usage`)
+    return data
+  },
+  /** Rename the item's unit everywhere, same quantity (NOS to PCS). */
+  renameItemUnit: async (id: number, newUom: string, reason: string) => {
+    const { data } = await apiClient.post(`/store/items/${id}/rename-unit`, { new_uom: newUom, reason })
+    return data
+  },
 
   listBins: async (locationId?: number, parentId?: number) => {
     const { data } = await apiClient.get('/store/bins', { params: { location_id: locationId, parent_id: parentId } })
@@ -2505,6 +2529,11 @@ export const storeApi = {
   /** Names on vendor bills per item (latest first), for "Name on DC" on an issue line. */
   itemBillNames: async (itemIds: number[]): Promise<Record<string, string[]>> =>
     (await apiClient.get('/store/material-issues/bill-names', { params: { item_ids: itemIds.join(',') } })).data,
+  /** Edit a posted issue: old lines' stock goes back, the new lines are issued again (same number). */
+  updateMaterialIssue: async (id: number, payload: Record<string, unknown>) => {
+    const { data } = await apiClient.put(`/store/material-issues/${id}`, payload)
+    return data
+  },
   createMaterialIssue: async (payload: Record<string, unknown>) => {
     const { data } = await apiClient.post('/store/material-issues', payload)
     return data
@@ -3711,6 +3740,8 @@ export const rndApi = {
     const { data } = await apiClient.post(`/rnd/requirement-work/documents/${id}/replace`, fd, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 300000 })
     return data
   },
+  /** Delete a file on a requirement's Documents tab (R&D documents and task files; not while its task is completed). */
+  deleteRequirementDocument: async (id: number) => { const { data } = await apiClient.delete(`/rnd/requirement-work/documents/${id}`); return data },
   // Tasks
   listTasks: async (source: string, id: number): Promise<import('@/types').RndTask[]> => { const { data } = await apiClient.get(`/rnd/requirement-work/${source}/${id}/tasks`); return data },
   myTasks: async (includeDone = false): Promise<import('@/types').RndTask[]> => { const { data } = await apiClient.get('/rnd/requirement-work/tasks/mine', { params: includeDone ? { include_done: true } : undefined }); return data },
@@ -4495,11 +4526,12 @@ export const hrApi = {
   markAttendance: async (payload: Record<string, unknown>) => { const { data } = await apiClient.put('/hr/attendance/entries', payload); return data },
   deleteAttendance: async (id: number) => { const { data } = await apiClient.delete(`/hr/attendance/entries/${id}`); return data },
   bulkMarkAttendance: async (payload: Record<string, unknown>) => { const { data } = await apiClient.put('/hr/attendance/register/bulk', payload); return data },
-  getAttendanceImportTemplate: async () => { const { data } = await apiClient.get('/hr/attendance/import/template', { responseType: 'blob' }); return data as Blob },
-  importAttendance: async (file: File, dryRun = false) => {
+  /** Month grid template for `month` (YYYY-MM): Employee ID, then check_in / check_out under every day. */
+  getAttendanceImportTemplate: async (month?: string) => { const { data } = await apiClient.get('/hr/attendance/import/template', { params: month ? { month } : undefined, responseType: 'blob' }); return data as Blob },
+  importAttendance: async (file: File, dryRun = false, month?: string) => {
     const formData = new FormData()
     formData.append('file', file)
-    const { data } = await apiClient.post('/hr/attendance/import', formData, { params: { dry_run: dryRun }, headers: { 'Content-Type': 'multipart/form-data' } })
+    const { data } = await apiClient.post('/hr/attendance/import', formData, { params: { dry_run: dryRun, ...(month ? { month } : {}) }, headers: { 'Content-Type': 'multipart/form-data' } })
     return data
   },
   getAttendanceSummary: async (params: Record<string, unknown> = {}) => { const { data } = await apiClient.get('/hr/attendance/summary', { params }); return data },

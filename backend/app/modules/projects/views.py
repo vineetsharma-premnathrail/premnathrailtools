@@ -348,7 +348,7 @@ def message_list(db: Session, messages: list[PmMilestoneMessage]) -> list[PmMess
     return [
         PmMessageResponse(
             id=x.id, milestone_id=x.milestone_id, user_id=x.user_id, user_name=cache.user(x.user_id), body=x.body,
-            mentions=people(cache, x.mention_user_ids), files=files.get(x.id, []), created_at=x.created_at,
+            mentions=people(cache, x.mention_user_ids), files=files.get(x.id, []), created_at=x.created_at, edited_at=x.edited_at,
         )
         for x in messages
     ]

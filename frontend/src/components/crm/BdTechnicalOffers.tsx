@@ -11,7 +11,9 @@ import { formatDate, formatDateTime } from '@/lib/format'
 import { extractErrorMessages } from '@/lib/validation'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
 import TechnicalOfferUploadSheet from '@/components/rnd/TechnicalOfferUploadSheet'
-import { SheetIcon, sheetBtn, SHEET } from '@/components/shared/FormSheet'
+import { FormSheet, SheetSection, SheetError, Req, SheetIcon, sheetBtn, sheetInput, sheetLabel, SHEET } from '@/components/shared/FormSheet'
+import DateField from '@/components/erp/DateField'
+import { crmRecordActionsApi } from '@/lib/crmRecordActionsApi'
 import { Pill, TableScroll, RowCount, thStyle, tdStyle, smallSecondaryBtnStyle, smallDangerBtnStyle } from '@/components/shared/ui'
 import type { CrmOfferV2 } from '@/types/rndIntake'
 
@@ -21,6 +23,31 @@ export default function BdTechnicalOffers({ kind, recordId }: { kind: 'inquiry' 
   const { canFeature } = useCan()
   const canUpload = canFeature('crm', 'inquiries_tenders', 'technical_offer', 'create')
   const canRemove = canFeature('crm', 'inquiries_tenders', 'technical_offer', 'delete')
+  const canCorrect = canFeature('crm', 'inquiries_tenders', 'technical_offer', 'edit')
+  const [editing, setEditing] = useState<CrmOfferV2 | null>(null)
+  const [editForm, setEditForm] = useState({ title: '', offer_date: '', notes: '' })
+  const [editError, setEditError] = useState<string | string[]>('')
+  const [savingEdit, setSavingEdit] = useState(false)
+  const startEdit = (o: CrmOfferV2) => {
+    setEditForm({ title: o.title || '', offer_date: (o.offer_date || '').slice(0, 10), notes: o.notes || '' })
+    setEditError('')
+    setEditing(o)
+  }
+  const saveEdit = async () => {
+    if (!editing) return
+    if (!editForm.title.trim()) { setEditError('Give the offer a title — what it is for.'); return }
+    setSavingEdit(true)
+    setEditError('')
+    try {
+      const p: { title: string; notes: string | null; offer_date?: string } = { title: editForm.title.trim(), notes: editForm.notes.trim() || null }
+      if (editForm.offer_date && editForm.offer_date !== (editing.offer_date || '').slice(0, 10)) p.offer_date = editForm.offer_date
+      await crmRecordActionsApi.updateBdTechnicalOffer(editing.id, p)
+      setEditing(null)
+      await load()
+    } catch (err) {
+      setEditError(extractErrorMessages(err, `Could not save ${editing.offer_number}. Refresh the page and try again.`))
+    } finally { setSavingEdit(false) }
+  }
   const [offers, setOffers] = useState<CrmOfferV2[] | null>(null)
   const [error, setError] = useState<string | string[]>('')
   const [uploading, setUploading] = useState(false)
@@ -114,6 +141,9 @@ export default function BdTechnicalOffers({ kind, recordId }: { kind: 'inquiry' 
                 <td style={{ ...tdStyle, whiteSpace: 'nowrap' }}>
                   <span style={{ display: 'inline-flex', gap: 8 }}>
                     {o.file_name && <button type="button" disabled={busy === o.id} onClick={() => download(o)} style={smallSecondaryBtnStyle}>Download</button>}
+                    {o.origin === 'bd' && canCorrect && (
+                      <button type="button" data-tour="crm-bd-offer-edit-btn" disabled={busy === o.id} onClick={() => startEdit(o)} style={smallSecondaryBtnStyle}>Edit</button>
+                    )}
                     {o.origin === 'bd' && canRemove && (
                       <button type="button" disabled={busy === o.id || !o.can_delete} onClick={() => setDeleting(o)}
                         title={o.can_delete ? undefined : `Used by quotation ${o.quoted_in.join(', ')} — remove it from the quotation first.`} style={{ ...smallDangerBtnStyle, opacity: o.can_delete ? 1 : 0.5 }}>Delete</button>
@@ -134,6 +164,27 @@ export default function BdTechnicalOffers({ kind, recordId }: { kind: 'inquiry' 
           onClose={() => setUploading(false)}
           onSubmit={async (p) => { await crmApi.uploadBdTechnicalOffer(kind, recordId, p); setUploading(false); await load() }}
         />
+      )}
+      {editing && (
+        <FormSheet width={560} icon="edit" title={`Edit ${editing.offer_number}`} subtitle="Correct the title, offer date or notes. The uploaded file stays as it is — upload a new offer to replace the file."
+          onClose={() => { if (!savingEdit) setEditing(null) }} busy={savingEdit}
+          footer={<>
+            <button type="button" onClick={() => setEditing(null)} disabled={savingEdit} style={sheetBtn('secondary', SHEET.INK, savingEdit)}>Cancel</button>
+            <button type="button" onClick={saveEdit} disabled={savingEdit} style={sheetBtn('primary', SHEET.BLUE, savingEdit)}><SheetIcon name="check" size={16} />{savingEdit ? 'Saving…' : 'Save changes'}</button>
+          </>}>
+          <div style={{ padding: '20px 24px' }}>
+            <SheetError error={editError} />
+            <SheetSection icon="doc" title="Offer">
+              <label style={sheetLabel}>Title <Req /></label>
+              <input value={editForm.title} onChange={(e) => setEditForm((f) => ({ ...f, title: e.target.value }))} maxLength={255} style={sheetInput} />
+              <label style={{ ...sheetLabel, marginTop: 12 }}>Offer date <Req /></label>
+              <div style={{ maxWidth: 200 }}><DateField value={editForm.offer_date} onChange={(v) => setEditForm((f) => ({ ...f, offer_date: v }))} /></div>
+              {editing.quoted_in.length > 0 && <p style={{ fontSize: 12, color: '#78716c', margin: '6px 0 0' }}>Used by quotation {editing.quoted_in.join(', ')} — its date can&apos;t change while a quotation prints it.</p>}
+              <label style={{ ...sheetLabel, marginTop: 12 }}>Notes</label>
+              <textarea value={editForm.notes} onChange={(e) => setEditForm((f) => ({ ...f, notes: e.target.value }))} rows={3} style={{ ...sheetInput, resize: 'vertical' }} />
+            </SheetSection>
+          </div>
+        </FormSheet>
       )}
       <ConfirmDialog
         open={!!deleting}

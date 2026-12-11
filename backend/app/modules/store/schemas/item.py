@@ -1,6 +1,6 @@
 from datetime import date
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class StoreItemUnitName(BaseModel):
@@ -9,6 +9,12 @@ class StoreItemUnitName(BaseModel):
     name: str
     # Response only: the unit's name.
     unit: str | None = None
+
+
+class StoreItemUnitRename(BaseModel):
+    """Rename the item's unit everywhere, same quantity (NOS to PCS)."""
+    new_uom: str = Field(..., max_length=20)
+    reason: str = Field("", max_length=1000)
 
 
 class StoreItemCreate(BaseModel):

@@ -22,6 +22,7 @@ import { OrderProjectChip } from '@/components/sales/ProjectUnitPicker'
 import Select from '@/components/shared/Select'
 import FileViewDownload from '@/components/shared/FileViewDownload'
 import PoNo, { poLabel } from '@/components/p2p/PoNo'
+import EditGrnSheet from '@/components/store/EditGrnSheet'
 
 const sectionStyle: React.CSSProperties = {
   borderRadius: 18, background: GLASS.card, backdropFilter: GLASS.blur, WebkitBackdropFilter: GLASS.blur,
@@ -91,6 +92,9 @@ export default function StoreGrnDetailPage() {
   // Return to vendor › View / Create. RTV value = Items › Stock value & rates.
   const canInspect = !!user && canFeature('store', 'grn', 'inspection', 'approve')
   const canReverseGrn = canFeature('store', 'grn', 'reverse', 'approve')
+  // Edit GRN, also a completed one (owner, 2026-12-10): Role & Permissions › Store › GRN & Quality check › Edit a GRN › Edit.
+  const canEditGrn = canFeature('store', 'grn', 'edit_grn', 'edit')
+  const [editing, setEditing] = useState(false)
   const seeReturns = canFeature('store', 'grn', 'return_to_vendor', 'view')
   const seeValues = canFeature('store', 'items', 'stock_values', 'view')
   const router = useRouter()
@@ -261,6 +265,9 @@ export default function StoreGrnDetailPage() {
           <h1 style={{ fontSize: 22, fontWeight: 700, color: TEXT.heading, margin: 0 }}>{grn.grn_number}</h1>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          {!isReversed && canEditGrn && !grn.edit_blocked_reason && (
+            <button data-tour="store-grn-detail-edit-btn" type="button" onClick={() => { setError(''); setEditing(true) }} disabled={busy} style={secondaryBtnStyle}>Edit GRN</button>
+          )}
           {!isReversed && canReturn && returnable.length > 0 && (
             <button data-tour="store-grn-detail-return-btn" type="button" onClick={() => { setError(''); setShowReturn(true) }} style={secondaryBtnStyle}>↩ Return to Vendor</button>
           )}
@@ -283,6 +290,10 @@ export default function StoreGrnDetailPage() {
         onCancel={() => setReversing(false)}
       />
       <MessageDialog open={!!notice} variant="success" title="Done" message={notice} onClose={() => setNotice('')} />
+      {editing && (
+        <EditGrnSheet grn={grn} onClose={() => setEditing(false)}
+          onSaved={() => { setEditing(false); setNotice(`${grn.grn_number} saved — stock and the PO were corrected, and the change is on the GRN history.`); load() }} />
+      )}
 
       <MessageDialog open={!!error && !showReturn} variant="error" title="Cannot Complete" message={error} onClose={() => setError('')} />
 

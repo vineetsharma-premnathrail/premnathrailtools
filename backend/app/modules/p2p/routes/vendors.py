@@ -543,6 +543,31 @@ async def document_content(vendor_id: int, doc_id: int, db: Session = Depends(ge
     return Response(content=content, media_type=media_type_for(d.file_name), headers=file_headers(d.file_name, inline=True, default="vendor-file"))
 
 
+class VendorDocumentTypePayload(BaseModel):
+    doc_type: str
+
+
+@router.patch("/{vendor_id}/documents/{doc_id}")
+def change_document_type(vendor_id: int, doc_id: int, payload: VendorDocumentTypePayload, db: Session = Depends(get_db),
+                         user: User = Depends(_edit)):
+    """Correct the type of an uploaded vendor document (e.g. a PAN card saved as 'Other'), 2026-12-10. The file itself
+    is not touched; a copy already shared with Accounts keeps the type it was sent with."""
+    ensure_feature_action(user, "p2p", "vendors", "documents", "create")
+    d = db.query(VendorDocument).filter(VendorDocument.id == doc_id, VendorDocument.vendor_id == vendor_id).first()
+    if not d:
+        raise HTTPException(status_code=404, detail="Document not found on this vendor — refresh the page.")
+    if payload.doc_type not in VENDOR_DOC_TYPES:
+        raise HTTPException(status_code=422, detail=f"Document type must be one of: {', '.join(VENDOR_DOC_TYPES.values())}.")
+    if payload.doc_type != d.doc_type:
+        old = VENDOR_DOC_TYPES.get(d.doc_type, d.doc_type)
+        d.doc_type = payload.doc_type
+        _audit(db, vendor_id, "document_type_changed", user,
+               f"{user.name or user.email} changed '{d.file_name}' from {old} to {VENDOR_DOC_TYPES[payload.doc_type]}.")
+        db.commit()
+        db.refresh(d)
+    return _doc_row(d)
+
+
 @router.delete("/{vendor_id}/documents/{doc_id}")
 def delete_document(vendor_id: int, doc_id: int, db: Session = Depends(get_db), user: User = Depends(_lookup)):
     ensure_feature_action(user, "p2p", "vendors", "documents", "delete")

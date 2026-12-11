@@ -30,6 +30,14 @@ class CrmDocumentResponse(BaseModel):
     shared_with_bd_at: datetime | None = None
 
 
+class CrmDocumentUpdate(BaseModel):
+    """Correct a filed document's details (the file itself is not replaced): its category,
+    the folder (Client / Internal) and the note. Only fields sent are changed."""
+    doc_category: str | None = None
+    folder_type: Literal["client", "internal"] | None = None
+    description: str | None = None
+
+
 class TechnicalOfferRequestBody(BaseModel):
     document_ids: list[int] = []
     # CRM <-> R&D channel: by when R&D must answer, and CRM's note to them.

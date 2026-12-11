@@ -8,6 +8,7 @@
 import { useState } from 'react'
 import Select from '@/components/shared/Select'
 import PromptDialog from '@/components/erp/PromptDialog'
+import ConfirmDialog from '@/components/erp/ConfirmDialog'
 import { projectsApi } from '@/lib/api'
 import { useAuth } from '@/hooks/useAuth'
 import { extractErrorMessages } from '@/lib/validation'
@@ -26,6 +27,8 @@ export default function StageControl({ project, canMove, onChanged }: { project:
   const [error, setError] = useState<string | string[]>('')
   const [backTo, setBackTo] = useState<string | null>(null)
   const [cancelAsk, setCancelAsk] = useState(false)
+  // A stage picked in the list is saved only after Confirm (2026-12-10: the pick used to save at once).
+  const [forwardTo, setForwardTo] = useState<string | null>(null)
 
   const move = async (stage: string, reason?: string) => {
     setBackTo(null)
@@ -45,7 +48,7 @@ export default function StageControl({ project, canMove, onChanged }: { project:
     if (!stage || stage === current) return
     if (LIFECYCLE_ORDER.indexOf(stage as typeof LIFECYCLE_ORDER[number]) < idx) setBackTo(stage)
     else if (stage === 'cancelled') setCancelAsk(true)
-    else move(stage)
+    else setForwardTo(stage)
   }
 
   return (
@@ -72,6 +75,14 @@ export default function StageControl({ project, canMove, onChanged }: { project:
         requireValue
         onConfirm={(v) => backTo && move(backTo, v)}
         onCancel={() => setBackTo(null)}
+      />
+      <ConfirmDialog
+        open={!!forwardTo}
+        title={`Move ${project.project_code} to ${forwardTo ? LIFECYCLE_LABELS[forwardTo] : ''}?`}
+        message={`The stage moves from ${LIFECYCLE_LABELS[current] || current} to ${forwardTo ? LIFECYCLE_LABELS[forwardTo] : ''}. The change is saved in the project history and the machines linked to it follow the new stage.`}
+        confirmLabel="Move stage"
+        onConfirm={() => { const st = forwardTo; setForwardTo(null); if (st) move(st) }}
+        onCancel={() => setForwardTo(null)}
       />
       <PromptDialog
         open={cancelAsk}

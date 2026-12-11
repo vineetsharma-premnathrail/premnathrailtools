@@ -15,6 +15,7 @@ import { extractErrorMessages } from '@/lib/validation'
 import { formatDate } from '@/lib/format'
 import { useCan } from '@/lib/permissions'
 import Select from '@/components/shared/Select'
+import { p2pRecordActionsApi } from '@/lib/p2pRecordActionsApi'
 
 const sectionStyle: React.CSSProperties = {
   borderRadius: 18, background: GLASS.card, backdropFilter: GLASS.blur, WebkitBackdropFilter: GLASS.blur,
@@ -33,6 +34,9 @@ export default function PoDeliveryCostsPanel({ poId, onChanged }: { poId: number
   // Purchase Orders › Delivery costs: adding / posting needs its 'create', removing its 'delete'.
   const canEdit = can('p2p', 'purchase_orders', 'edit') && canFeature('p2p', 'purchase_orders', 'delivery_costs', 'create')
   const canRemove = can('p2p', 'purchase_orders', 'edit') && canFeature('p2p', 'purchase_orders', 'delivery_costs', 'delete')
+  const canChange = can('p2p', 'purchase_orders', 'edit') && canFeature('p2p', 'purchase_orders', 'delivery_costs', 'edit')
+  // The planned cost being changed (2026-12-10); null = the sheet adds a new one.
+  const [editId, setEditId] = useState<number | null>(null)
   const [view, setView] = useState<PoChargesView | null>(null)
   const [form, setForm] = useState({ ...EMPTY })
   const [error, setError] = useState('')
@@ -62,7 +66,9 @@ export default function PoDeliveryCostsPanel({ poId, onChanged }: { poId: number
       gst_rate: form.gst_rate === '' ? null : Number(form.gst_rate), description: form.description || null,
     }
     try {
-      if (voucherMode) {
+      if (editId != null) {
+        setView(await p2pRecordActionsApi.updatePoCharge(poId, editId, payload) as PoChargesView)
+      } else if (voucherMode) {
         await landedCostApi.postVoucher(poId, { ...payload, bill_reference: form.bill_reference || null, voucher_date: form.voucher_date || null })
         load()
       } else {
@@ -70,6 +76,7 @@ export default function PoDeliveryCostsPanel({ poId, onChanged }: { poId: number
       }
       setForm({ ...EMPTY })
       setAdding(false)
+      setEditId(null)
       onChanged?.()
     } catch (e) {
       setFormError(extractErrorMessages(e, 'The delivery cost could not be saved.').join(' '))
@@ -107,7 +114,13 @@ export default function PoDeliveryCostsPanel({ poId, onChanged }: { poId: number
                 <td style={cell}>{c.basis === 'quantity' ? 'By quantity' : 'By value'}</td>
                 <td style={num}>{money(c.amount)}</td>
                 <td style={num}>{c.gst_rate != null ? `${c.gst_rate}%` : '—'}</td>
-                <td style={{ ...cell, textAlign: 'right' }}>{view.editable && canRemove && <button type="button" onClick={() => setRemoveId(c.id)} style={smallSecondaryBtnStyle}>Remove</button>}</td>
+                <td style={{ ...cell, textAlign: 'right', whiteSpace: 'nowrap' }}>
+                  {view.editable && canChange && <button type="button" style={{ ...smallSecondaryBtnStyle, marginRight: 6 }} onClick={() => {
+                    setForm({ ...EMPTY, charge_type: c.charge_type, basis: c.basis, amount: String(c.amount), gst_rate: c.gst_rate != null ? String(c.gst_rate) : '', description: c.description || '' })
+                    setFormError(''); setEditId(c.id); setAdding(true)
+                  }}>Edit</button>}
+                  {view.editable && canRemove && <button type="button" onClick={() => setRemoveId(c.id)} style={smallSecondaryBtnStyle}>Remove</button>}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -153,17 +166,17 @@ export default function PoDeliveryCostsPanel({ poId, onChanged }: { poId: number
       )}
 
       {canEdit && (
-        <button type="button" onClick={() => { setForm({ ...EMPTY }); setFormError(''); setAdding(true) }} style={primaryBtnStyle}>
+        <button type="button" onClick={() => { setForm({ ...EMPTY }); setFormError(''); setEditId(null); setAdding(true) }} style={primaryBtnStyle}>
           {voucherMode ? '+ Post landed-cost voucher' : '+ Add delivery cost'}
         </button>
       )}
-      {adding && canEdit && (
-        <FormSheet width={580} icon={voucherMode ? 'doc' : 'truck'} title={voucherMode ? 'Post landed-cost voucher' : 'Add delivery cost'}
+      {adding && (canEdit || (editId != null && canChange)) && (
+        <FormSheet width={580} icon={voucherMode && editId == null ? 'doc' : 'truck'} title={editId != null ? 'Change delivery cost' : voucherMode ? 'Post landed-cost voucher' : 'Add delivery cost'}
           subtitle={voucherMode ? 'A cost billed after receipt — posted into the stock still on hand.' : 'A planned cost — spread over the stock lines; every GRN is valued at the landed rate.'}
-          onClose={() => { if (!busy) setAdding(false) }} busy={busy}
+          onClose={() => { if (!busy) { setAdding(false); setEditId(null) } }} busy={busy}
           footer={<>
-            <button type="button" onClick={() => setAdding(false)} disabled={busy} style={sheetBtn('secondary', SHEET.INK, busy)}>Cancel</button>
-            <button type="button" onClick={submit} disabled={busy} style={sheetBtn('primary', SHEET.BLUE, busy)}><SheetIcon name={voucherMode ? 'check' : 'plus'} size={16} />{busy ? 'Saving…' : voucherMode ? 'Post landed-cost voucher' : 'Add delivery cost'}</button>
+            <button type="button" onClick={() => { setAdding(false); setEditId(null) }} disabled={busy} style={sheetBtn('secondary', SHEET.INK, busy)}>Cancel</button>
+            <button type="button" onClick={submit} disabled={busy} style={sheetBtn('primary', SHEET.BLUE, busy)}><SheetIcon name={voucherMode || editId != null ? 'check' : 'plus'} size={16} />{busy ? 'Saving…' : editId != null ? 'Save changes' : voucherMode ? 'Post landed-cost voucher' : 'Add delivery cost'}</button>
           </>}>
           <div style={{ padding: '20px 24px' }}>
             {formError && <div style={{ padding: '10px 14px', marginBottom: 16, borderRadius: 10, background: 'rgba(220,38,38,0.08)', border: '1px solid rgba(220,38,38,0.2)', color: '#b91c1c', fontSize: 13 }}>{formError}</div>}

@@ -54,6 +54,31 @@ def test_task_file_replace_and_delete(client, db, tor_env, files):
     assert client.delete(f"{WORK}/task-documents/{doc['id']}", headers=auth(head)).status_code == 404
 
 
+def test_completed_task_files_are_locked_until_reopened(client, db, tor_env, files):
+    """Owner, 2026-12-10: once a task is completed nobody replaces or deletes its files — reopen it first."""
+    from app.modules.rnd.models.requirement_work import RndRequirementTask
+    bd, head, eng, other, inq = _setup(client, db)
+    task = _new_task(client, inq, head, eng).json()
+    r = client.post(f"{WORK}/tasks/{task['id']}/update", data={"remarks": "Drawing"},
+                    files={"files": ("ga.pdf", b"%PDF r0", "application/pdf")}, headers=auth(eng))
+    assert r.status_code == 200, r.text
+    doc = next(d for d in _task_files(client, inq, eng) if d["name"] == "ga.pdf")
+    t = db.get(RndRequirementTask, task["id"])
+    t.status = "closed"
+    db.commit()
+    for who in (eng, head):
+        r = client.delete(f"{WORK}/task-documents/{doc['id']}", headers=auth(who))
+        assert r.status_code == 409 and "reopen" in r.json()["detail"]
+        r = client.post(f"{WORK}/documents/{doc['id']}/replace", files={"file": ("x.pdf", b"%PDF x", "application/pdf")}, headers=auth(who))
+        assert r.status_code == 409
+    listed = next(d for d in client.get(f"{WORK}/inquiry/{inq.id}/all-documents", headers=auth(head)).json() if d["id"] == doc["id"])
+    assert listed["can_replace"] is False and listed["can_delete"] is False and listed["task_closed"] is True
+    # Reopened → the file can be deleted again (through the Documents tab route too).
+    t.status = "open"
+    db.commit()
+    assert client.delete(f"{WORK}/documents/{doc['id']}", headers=auth(head)).status_code == 200
+
+
 def test_reports_to_manager_hears_when_their_person_gets_a_task(client, db, tor_env):
     from app.modules.main.models.notification import Notification
 

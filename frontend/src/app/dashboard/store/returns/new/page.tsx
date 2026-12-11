@@ -3,13 +3,14 @@
 import { useEffect, useState } from 'react'
 import { useFormDraft } from '@/lib/formDraft'
 import DraftBanner from '@/components/shared/DraftBanner'
-import { useRouter } from 'next/navigation'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { useRequireApp } from '@/hooks/useAuth'
 import { organizationApi, storeApi } from '@/lib/api'
 import { Department, StoreDocType, StoreItem, StoreLocation, StoreMaterialIssue } from '@/types'
 import { FormPage, SheetColumns, SheetSection, SheetIcon, Optional, Req, SHEET, sheetBtn, sheetInput, sheetLabel } from '@/components/shared/FormSheet'
 import StoreNav from '@/components/store/StoreNav'
-import { recordPath } from '@/lib/recordRef'
+import { recordPath, useRecordId } from '@/lib/recordRef'
+import { storeRecordActionsApi } from '@/lib/storeRecordActionsApi'
 import MessageDialog from '@/components/erp/MessageDialog'
 import SearchableSelect from '@/components/erp/SearchableSelect'
 import { extractErrorMessages } from '@/lib/validation'
@@ -29,6 +30,10 @@ const RULE_LABELS: Record<string, string> = {
 export default function NewMaterialReturnPage() {
   const { isAuthorized, isLoading } = useRequireApp('store')
   const router = useRouter()
+  // ?edit=<ref>: correct a return waiting for approval (or returned for changes) and send it again.
+  const editRef = useSearchParams().get('edit')
+  const { id: editId, error: editLinkError } = useRecordId(editRef)
+  const [editNumber, setEditNumber] = useState('')
 
   const [items, setItems] = useState<StoreItem[]>([])
   const [locations, setLocations] = useState<StoreLocation[]>([])
@@ -51,7 +56,7 @@ export default function NewMaterialReturnPage() {
   const [errors, setErrors] = useState<string[]>([])
   const [loadErrors, setLoadErrors] = useState<string[]>([])
   // Off until the source / condition defaults are loaded, so an untouched form is not seen as typed.
-  const draft = useFormDraft(sources.length && conditions.length ? 'store-return-new' : null,
+  const draft = useFormDraft(!editRef && sources.length && conditions.length ? 'store-return-new' : null,
     { locationId, sourceType, sourceIssueId, sourceDescription, departmentId, reason, remarks, lines },
     (d) => {
       setLocationId(d.locationId ?? ''); setSourceType(d.sourceType || sourceType); setSourceIssueId(d.sourceIssueId ?? ''); setSourceDescription(d.sourceDescription ?? '')
@@ -76,6 +81,19 @@ export default function NewMaterialReturnPage() {
       setLines((prev) => prev.map((l) => (l.condition ? l : { ...l, condition: c[0]?.value || '' })))
     }).catch(loadFailed('return conditions'))
   }, [isAuthorized])
+
+  useEffect(() => {
+    if (!isAuthorized || !editId) return
+    storeApi.getMaterialReturn(editId).then((r) => {
+      setEditNumber(r.return_number)
+      setLocationId(String(r.location_id)); setSourceType(r.source_type)
+      setSourceIssueId(r.source_issue_id ? String(r.source_issue_id) : ''); setSourceDescription(r.source_description || '')
+      setDepartmentId(r.department_id ? String(r.department_id) : ''); setReason(r.reason || ''); setRemarks(r.remarks || '')
+      setLines(r.items.map((l: { item_id: number; quantity: number; condition: string; batch_number?: string | null }) => ({ itemId: String(l.item_id), quantity: String(l.quantity), condition: l.condition, batchNumber: l.batch_number || '' })))
+    }).catch(loadFailed('the return to edit'))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAuthorized, editId])
+  useEffect(() => { if (editLinkError) setLoadErrors((prev) => [...prev, editLinkError]) }, [editLinkError])
 
   const source = sources.find((s) => s.value === sourceType)
   const defaultCondition = conditions[0]?.value || ''
@@ -122,7 +140,7 @@ export default function NewMaterialReturnPage() {
     setBusy(true)
     setErrors([])
     try {
-      const ret = await storeApi.createMaterialReturn({
+      const body = {
         location_id: Number(locationId),
         source_type: sourceType,
         source_issue_id: sourceIssueId ? Number(sourceIssueId) : undefined,
@@ -136,7 +154,8 @@ export default function NewMaterialReturnPage() {
           condition: l.condition,
           batch_number: l.batchNumber.trim() || undefined,
         })),
-      })
+      }
+      const ret = editId ? await storeRecordActionsApi.updateMaterialReturn(editId, body) : await storeApi.createMaterialReturn(body)
       draft.clear()
       router.push(recordPath('/dashboard/store/returns', ret))
     } catch (err) {
@@ -149,7 +168,7 @@ export default function NewMaterialReturnPage() {
   if (isLoading || !isAuthorized) return null
 
   return (
-    <FormPage nav={<StoreNav />} icon="undo" title="New Material Return" subtitle="Material coming back into a store — from an issue, a site or a vendor challan."
+    <FormPage nav={<StoreNav />} icon="undo" title={editId ? `Edit Material Return ${editNumber}` : 'New Material Return'} subtitle={editId ? 'Correct it and send it for approval again — nothing has been posted to stock yet.' : 'Material coming back into a store — from an issue, a site or a vendor challan.'}
       onBack={() => router.push('/dashboard/store/returns')} backTour="return-back-btn"
       footer={<>
         <button data-tour="return-cancel-btn" type="button" disabled={busy} onClick={() => router.push('/dashboard/store/returns')} style={sheetBtn('secondary', SHEET.INK, busy)}>Cancel</button>

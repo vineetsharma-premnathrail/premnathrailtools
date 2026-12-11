@@ -18,6 +18,7 @@ import { FormPage, SheetColumns, SheetSection, SheetIcon, Optional, Req, SHEET, 
 import StoreNav from '@/components/store/StoreNav'
 import ItemPlantData from '@/components/store/ItemPlantData'
 import ItemBillNames from '@/components/store/ItemBillNames'
+import RenameUnitDialog from '@/components/store/RenameUnitDialog'
 import InvalidRecordLink from '@/components/erp/InvalidRecordLink'
 import { useRecordId } from '@/lib/recordRef'
 import MessageDialog from '@/components/erp/MessageDialog'
@@ -70,6 +71,8 @@ export default function StoreItemDetailPage() {
   const [reviewing, setReviewing] = useState(false)
   const [reviewError, setReviewError] = useState('')
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
+  const [renamingUnit, setRenamingUnit] = useState(false)
+  const [unitNote, setUnitNote] = useState('')
 
   const load = async () => {
     setLoading(true)
@@ -338,7 +341,16 @@ export default function StoreItemDetailPage() {
               <VisSection vis={vis} k="detail_details"><DetailGroup title="Item Details">
                 <DetailRow label="Item Type">{typeLabel(item.item_type)}</DetailRow>
                 <DetailRow label="Category">{item.category ? `${item.category}${item.subcategory ? ` › ${item.subcategory}` : ''}` : null}</DetailRow>
-                <DetailRow label="UOM">{item.uom}</DetailRow>
+                <DetailRow label="UOM">
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    {item.uom}
+                    {canFeature('store', 'items', 'change_unit', 'edit') && !vis.preview && (
+                      <button type="button" data-tour="item-detail-change-unit-btn" onClick={() => { setUnitNote(''); setRenamingUnit(true) }}
+                        style={{ ...secondaryBtnStyle, height: 28, padding: '0 10px', fontSize: 12 }}>Change unit</button>
+                    )}
+                  </span>
+                  {unitNote && <span role="status" style={{ display: 'block', marginTop: 4, fontSize: 12.5, color: '#15803d' }}>{unitNote}</span>}
+                </DetailRow>
                 {(item.unit_names || []).map((u) => <DetailRow key={u.branch_id} label={`Name at ${u.unit || 'unit'}`}>{u.name}</DetailRow>)}
                 <DetailRow label="Technical Specification">{item.description}</DetailRow>
               </DetailGroup></VisSection>
@@ -357,6 +369,13 @@ export default function StoreItemDetailPage() {
           {(seeVendors || vis.preview) && <VisSection vis={vis} k="detail_vendors"><ItemVendorSuggestions itemId={item.id} preview={vis.preview} /></VisSection>}
           {/* Needs Store › GRN › Before PO › View, where the names are learnt. */}
           {!vis.preview && can('store', 'grn', 'view') && canFeature('store', 'grn', 'before_po', 'view') && <ItemBillNames itemId={item.id} />}
+          {renamingUnit && (
+            <RenameUnitDialog item={item} uoms={uoms} onUomsChange={setUoms} onClose={() => setRenamingUnit(false)}
+              onDone={(updated) => {
+                setUnitNote(`Unit changed from ${item.uom || '(none)'} to ${updated.uom} on the item and every document of it.`)
+                setItem(updated); setRenamingUnit(false)
+              }} />
+          )}
         </>
       )}
     </div>

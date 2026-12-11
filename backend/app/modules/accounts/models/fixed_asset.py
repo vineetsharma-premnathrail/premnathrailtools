@@ -1,6 +1,6 @@
 from __future__ import annotations
 from datetime import date
-from sqlalchemy import String, Integer, Date, Text, ForeignKey, Index, text
+from sqlalchemy import String, Integer, Date, Text, ForeignKey, Index, text, JSON
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base
 from app.db.mixins import TimestampMixin
@@ -52,6 +52,9 @@ class FixedAsset(Base, TimestampMixin):
     disposal_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     disposal_proceeds: Mapped[float | None] = mapped_column(Money, nullable=True)
     disposal_journal_entry_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("journal_entries.id"), nullable=True)
+    # Accumulated depreciation / depreciated-up-to before a disposal (Dispose) — what Undo disposal puts back
+    # (migration c4f1a7d9e2b6; None for disposals recorded before it).
+    disposal_snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_by_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("users.id"), nullable=True)
 
     # Integrated acquisition (ABZON / F-90) — services/asset_accounting.py.

@@ -10,7 +10,9 @@ import { formatDate, formatDateTime } from '@/lib/format'
 import { primaryBtnStyle, secondaryBtnStyle, RowCount, Pill, TableScroll, thStyle, tdStyle, numThStyle, numTdStyle, DetailCard, DetailSummary, DetailGroup, DetailRow } from '@/components/shared/ui'
 import StoreNav from '@/components/store/StoreNav'
 import InvalidRecordLink from '@/components/erp/InvalidRecordLink'
-import { useRecordId } from '@/lib/recordRef'
+import { recordHref, useRecordId } from '@/lib/recordRef'
+import AdminReverseButton from '@/components/store/AdminReverseButton'
+import { storeRecordActionsApi } from '@/lib/storeRecordActionsApi'
 import RecLink, { safePath } from '@/components/store/RecLink'
 import MessageDialog from '@/components/erp/MessageDialog'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
@@ -24,7 +26,7 @@ import { useCan } from '@/lib/permissions'
 // transit) → receipt at the receiving store. The Stock Transfer Note is a
 // managed Word document from approval on (PDF secondary).
 const TRANSFER_STATUS_HEX: Record<string, string> = {
-  pending_approval: '#f59e0b', approved: '#2563EB', in_transit: '#7c3aed', received: '#16a34a', rejected: '#dc2626', cancelled: '#78716c',
+  pending_approval: '#f59e0b', approved: '#2563EB', in_transit: '#7c3aed', received: '#16a34a', rejected: '#dc2626', cancelled: '#78716c', reversed: '#78716c',
 }
 const STEPS = [
   { key: 'pending_approval', label: 'Approval' },
@@ -105,9 +107,9 @@ export default function StoreStockTransferDetailPage() {
   if (linkError) return (<div><StoreNav /><InvalidRecordLink message={linkError} listHref={listHref} listLabel="Back to transfers" /></div>)
   if (!transferId) return <div><StoreNav /></div>
 
-  const status = transfer?.status || ''
+  const status: string = transfer?.status || ''
   const stepIndex = STEPS.findIndex((s) => s.key === status)
-  const closed = status === 'rejected' || status === 'cancelled'
+  const closed = status === 'rejected' || status === 'cancelled' || status === 'reversed'
   const noteReady = ['approved', 'in_transit', 'received'].includes(status)
   const canEditDoc = can('store', 'transfers', 'edit')
 
@@ -135,6 +137,16 @@ export default function StoreStockTransferDetailPage() {
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               {transfer.can_dispatch && <button data-tour="transfer-dispatch-btn" onClick={() => { setActionError(''); setDispatchOpen(true) }} disabled={!!busy} style={primaryBtnStyle}>Dispatch</button>}
               {transfer.can_receive && <button data-tour="transfer-receive-btn" onClick={() => { setActionError(''); setReceiveOpen(true) }} disabled={!!busy} style={primaryBtnStyle}>Confirm Receipt</button>}
+              {can('store', 'transfers', 'edit') && (status === 'pending_approval' || (status === 'rejected' && (transfer.rejected_reason || '').startsWith('Returned for changes'))) && (
+                <button type="button" data-tour="transfer-edit-btn" onClick={() => router.push(recordHref('/dashboard/store/transfers/new', transfer, 'id', undefined, 'edit'))} disabled={!!busy} style={secondaryBtnStyle}>Edit</button>
+              )}
+              {(status === 'in_transit' || status === 'received') && (
+                <AdminReverseButton tour="transfer-reverse-btn" what={`transfer ${transfer.transfer_number}`}
+                  message={status === 'received'
+                    ? `The stock comes out of ${transfer.to_location_name} and goes back into ${transfer.from_location_name} at the value it left with.`
+                    : `The stock in transit goes back into ${transfer.from_location_name} at the value it left with.`}
+                  onReverse={async (reason) => setTransfer(await storeRecordActionsApi.reverseStockTransfer(transfer.id, reason))} />
+              )}
               {transfer.can_cancel && <button data-tour="transfer-cancel-btn" onClick={() => setConfirmCancel(true)} disabled={!!busy} style={secondaryBtnStyle}>{busy === 'cancel' ? 'Cancelling…' : 'Cancel Transfer'}</button>}
               <button type="button" data-tour="transfer-detail-back-btn" onClick={() => router.push(listHref)} style={secondaryBtnStyle}>← Back</button>
             </div>

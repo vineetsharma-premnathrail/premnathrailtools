@@ -97,6 +97,13 @@ class BackToQuotesPayload(BaseModel):
     vendor_quotation_ids: list[int] | None = None
 
 
+class RFQCancelPayload(BaseModel):
+    """Cancel a sent RFQ (2026-12-10): why (5+ characters, checked in the route). override_reason = an admin's
+    reason for cancelling past the lock (awards saved / a vendor with Accounts), 10+ characters (core/admin_override.py)."""
+    reason: str = ""
+    override_reason: str | None = None
+
+
 class ReopenRequestPayload(BaseModel):
     """Ask to take vendors back from Accounts: the vendors' quotes and why (10+ characters, checked in the route)."""
     vendor_quotation_ids: list[int] = Field(default_factory=list)
@@ -261,6 +268,10 @@ class RFQResponse(BaseModel):
     notify_people: list[RFQNotifyPersonOut] = Field(default_factory=list)
     handoffs: list[RFQHandoffOut] = Field(default_factory=list)
     reopen_request: RFQReopenRequestOut | None = None
+    # A cancelled RFQ: why, who and when (from its history).
+    cancel_reason: str | None = None
+    cancelled_by_name: str | None = None
+    cancelled_at: datetime | None = None
 
 
 class RFQMailOut(BaseModel):

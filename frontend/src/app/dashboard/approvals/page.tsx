@@ -7,11 +7,13 @@ import { useAuth } from '@/hooks/useAuth'
 import { approvalsApi, usersApi } from '@/lib/api'
 import { ApprovalDelegationInfo, ApprovalRequestInfo, ApprovalTransactionType, DirectoryUser } from '@/types'
 import { BORDER, GLASS, SHADOWS, TEXT } from '@/lib/theme'
-import { primaryBtnStyle, secondaryBtnStyle, Pill } from '@/components/shared/ui'
+import { primaryBtnStyle, secondaryBtnStyle, smallSecondaryBtnStyle, Pill } from '@/components/shared/ui'
 import NotificationBell from '@/components/erp/NotificationBell'
 import ApprovalPanel from '@/components/shared/ApprovalPanel'
 import DelegationForm from '@/components/organization/DelegationForm'
 import { extractErrorMessages } from '@/lib/validation'
+import ConfirmDialog from '@/components/erp/ConfirmDialog'
+import { orgRecordActionsApi } from '@/lib/orgRecordActionsApi'
 
 // My Approvals (own Sidebar entry, not an Organization tab — 2026-10-31) —
 // open to every signed-in user: what waits for me (as
@@ -40,6 +42,8 @@ export default function MyApprovalsPage() {
   const [types, setTypes] = useState<ApprovalTransactionType[]>([])
   const [open, setOpen] = useState<number | null>(null)
   const [showNew, setShowNew] = useState(false)
+  const [editing, setEditing] = useState<ApprovalDelegationInfo | null>(null)
+  const [ending, setEnding] = useState<ApprovalDelegationInfo | null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   // Only the latest request may fill the list — a slow answer for the tab
@@ -79,8 +83,14 @@ export default function MyApprovalsPage() {
       return extractErrorMessages(e, 'Could not add the delegation.').join(' ')
     }
   }
-  const endDelegation = async (id: number) => {
-    try { await approvalsApi.endDelegation(id); load() } catch (e) { setError(extractErrorMessages(e, 'Could not end the delegation.').join(' ')) }
+  const endDelegation = async () => {
+    const d = ending; setEnding(null)
+    if (!d) return
+    try { await approvalsApi.endDelegation(d.id); load() } catch (e) { setError(extractErrorMessages(e, 'Could not end the delegation.').join(' ')) }
+  }
+  const saveDelegation = async (payload: Record<string, unknown>): Promise<true | string> => {
+    if (!editing) return true
+    try { await orgRecordActionsApi.updateDelegation(editing.id, payload); load(); return true } catch (e) { return extractErrorMessages(e, 'Could not save the delegation.').join(' ') }
   }
 
   const TABS: [Tab, string][] = [['inbox', 'Waiting for me'], ['mine', 'My submissions'], ['decided', 'Decided by me'], ['delegations', 'My delegations']]
@@ -156,6 +166,12 @@ export default function MyApprovalsPage() {
           {showNew && (
             <DelegationForm users={users} types={types} forOthers={false} onSubmit={addDelegation} onClose={() => setShowNew(false)} />
           )}
+          {editing && (
+            <DelegationForm users={users} types={types} forOthers={false} initial={editing} onSubmit={saveDelegation} onClose={() => setEditing(null)} />
+          )}
+          <ConfirmDialog open={!!ending} title="End this delegation now?" confirmLabel="End now"
+            message={ending ? `${ending.delegate_name} stops deciding your approvals at once. Decisions already taken stay as they are. This cannot be undone — add a new delegation if needed.` : ''}
+            onConfirm={endDelegation} onCancel={() => setEnding(null)} />
           <div style={cardStyle}>
             {delegations.length === 0 && <p style={{ fontSize: 13, color: TEXT.muted, margin: 0 }}>{loading ? 'Loading…' : 'No delegations.'}</p>}
             {delegations.map((d) => (
@@ -167,7 +183,10 @@ export default function MyApprovalsPage() {
                 </div>
                 <span style={{ fontSize: 12, fontWeight: 700, color: d.state === 'active' ? '#16A34A' : d.state === 'upcoming' ? '#2563EB' : '#78716c' }}>{d.state}</span>
                 {d.state !== 'ended' && d.delegator_id === user.id && (
-                  <span style={{ color: '#DC2626', fontWeight: 600, fontSize: 12.5, cursor: 'pointer' }} onClick={() => endDelegation(d.id)}>End now</span>
+                  <>
+                    <button type="button" style={smallSecondaryBtnStyle} onClick={() => setEditing(d)}>Edit</button>
+                    <button type="button" style={{ ...smallSecondaryBtnStyle, color: '#DC2626' }} onClick={() => setEnding(d)}>End now</button>
+                  </>
                 )}
               </div>
             ))}

@@ -215,3 +215,29 @@ async def download_tc(batch_id: int, db: Session = Depends(get_db), user: User =
     content, content_type = await download_file_content(settings.SHAREPOINT_SITE_ID, b.tc_file_path)
     return Response(content=content, media_type=b.tc_content_type or content_type,
                     headers={"Content-Disposition": f'inline; filename="{b.tc_file_name}"'})
+
+
+@router.delete("/{batch_id}/tc")
+async def remove_tc(batch_id: int, db: Session = Depends(get_db),
+                    user: User = Depends(require_feature_action("store", "grn", "mill_tc", "create"))):
+    """Remove a wrongly attached mill TC: only the person who uploaded it, or an admin (2026-12-10)."""
+    from app.core.permission_registry import is_admin_user
+    b = _get_or_404(db, batch_id)
+    _ensure_batch_plant(db, user, b)
+    if not b.tc_file_path:
+        raise HTTPException(status_code=404, detail=f"Batch {b.batch_number} has no mill TC attached — nothing to remove. Reload the page.")
+    if b.tc_uploaded_by_id != user.id and not is_admin_user(user):
+        raise HTTPException(status_code=403, detail="You can only remove a mill TC you uploaded yourself. Ask the person who attached it, or an admin.")
+    old_path, old_name = b.tc_file_path, b.tc_file_name
+    b.tc_file_name = b.tc_file_path = b.tc_content_type = None
+    b.tc_uploaded_by_id = b.tc_uploaded_at = None
+    db.add(AuditLog(entity_type="store_batch", entity_id=b.id, action="batch_tc_removed", performed_by_id=user.id,
+                    summary=f"{user.name or user.email} removed mill TC '{old_name}' from batch {b.batch_number}."))
+    db.commit()
+    if settings.SHAREPOINT_SITE_ID:
+        try:
+            from app.utils.sharepoint import delete_file_from_sharepoint
+            await delete_file_from_sharepoint(settings.SHAREPOINT_SITE_ID, old_path)
+        except Exception:  # noqa: BLE001 — the link is gone from the batch; a stray file in storage is harmless
+            pass
+    return _scoped(db, user, batch_service.batch_dict(db, b))

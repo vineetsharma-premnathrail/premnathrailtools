@@ -7,9 +7,9 @@ import { useParams, useRouter } from 'next/navigation'
 import { hasErpPermission, useRequireAnyApp } from '@/hooks/useAuth'
 import { PermissionAction, useCan } from '@/lib/permissions'
 import { openAttachmentBlob } from '@/hooks/useAttachmentBlobUrl'
-import { erpApi, productionApi } from '@/lib/api'
+import { erpApi, productionApi, usersApi } from '@/lib/api'
 import { formatDate, formatDateTime } from '@/lib/format'
-import { AuditEntry, ProductionScheduleEntry, Project, ProjectLetter, ServiceRequest } from '@/types'
+import { AuditEntry, DirectoryUser, ProductionScheduleEntry, Project, ProjectAttachment, ProjectLetter, ServiceRequest } from '@/types'
 import ProjectsNav from '@/components/projects/ProjectsNav'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
 import ApprovalBanner from '@/components/erp/ApprovalBanner'
@@ -26,6 +26,9 @@ import ContractChip from '@/components/erp/ContractChip'
 import Select from '@/components/shared/Select'
 import { LIFECYCLE_HEX, LIFECYCLE_IN_SERVICE, LIFECYCLE_LABELS, LIFECYCLE_ORDER, inputStyle } from '@/components/projects/work/pmUi'
 import PromptDialog from '@/components/erp/PromptDialog'
+import SharePicker, { useShareSelection } from '@/components/erp/SharePicker'
+import { FormSheet, SHEET, SheetIcon, sheetBtn } from '@/components/shared/FormSheet'
+import { useAuthStore } from '@/store/authStore'
 import { PurchasesHistory, StoreIssuesHistory, TaskHistory, projectHistoryApi } from '@/components/projects/ProjectHistoryTables'
 
 // Machine status pill: in service = green, under service = amber, parked or retired = grey.
@@ -51,6 +54,8 @@ const TAB_FEATURES: Partial<Record<typeof TABS[number], string[]>> = {
 
 type MachineDocAccess = {
   seeUploaded: boolean; upload: boolean; deleteUploaded: (ownerId?: number | null) => boolean
+  /** Change who a private uploaded file is shared with (Documents › Edit; the server also needs uploader or admin). */
+  shareUploaded: (ownerId?: number | null) => boolean
   seeLetters: boolean; createLetter: boolean; editLetter: boolean; deleteLetter: (ownerId?: number | null) => boolean; printLetter: boolean
 }
 
@@ -66,6 +71,7 @@ export default function ProjectDetailPage() {
   const docAccess: MachineDocAccess = {
     seeUploaded: feat('documents'), upload: canEdit && feat('documents', 'create'),
     deleteUploaded: (o) => canDeleteRecord(o) && feat('documents', 'delete'),
+    shareUploaded: (o) => feat('documents', 'edit') && (user?.role === 'admin' || (o != null && o === user?.id)),
     seeLetters: feat('letters'), createLetter: canEdit && feat('letters', 'create'), editLetter: canEdit && feat('letters', 'edit'),
     deleteLetter: (o) => canDeleteRecord(o) && feat('letters', 'delete'), printLetter: canPrint && feat('letters', 'print'),
   }
@@ -248,11 +254,13 @@ function MachineStage({ machine, canSet, onChanged }: { machine: Project; canSet
   const [error, setError] = useState('')
   const stage = machine.lifecycle_stage || 'planned'
   const linked = !!machine.pm_project_id
-  // Moving back to an earlier stage needs an admin / Partner and a reason.
+  // Moving back to an earlier stage needs an admin / Partner and a reason; moving forward asks to confirm first.
   const [backTo, setBackTo] = useState<string | null>(null)
-  const set = async (next: string, reason?: string) => {
+  const [forwardTo, setForwardTo] = useState<string | null>(null)
+  const set = async (next: string, reason?: string, confirmed = false) => {
     if (!next || next === stage) return
     if (!reason && (next === 'cancelled' || (LIFECYCLE_ORDER as readonly string[]).indexOf(next) < (LIFECYCLE_ORDER as readonly string[]).indexOf(stage))) { setBackTo(next); return }
+    if (!reason && !confirmed) { setForwardTo(next); return }
     setBusy(true)
     setError('')
     try {
@@ -284,6 +292,17 @@ function MachineStage({ machine, canSet, onChanged }: { machine: Project; canSet
         requireValue
         onConfirm={(reason) => { const to = backTo; setBackTo(null); if (to) set(to, reason) }}
         onCancel={() => setBackTo(null)}
+      />
+      <ConfirmDialog
+        open={!!forwardTo}
+        title={forwardTo ? `Move ${machine.serial_number} to ${LIFECYCLE_LABELS[forwardTo] || forwardTo}?` : ''}
+        danger={false}
+        confirmLabel="Save"
+        message={forwardTo
+          ? `Change the stage of machine ${machine.serial_number} from "${LIFECYCLE_LABELS[stage] || stage}" to "${LIFECYCLE_LABELS[forwardTo] || forwardTo}"? Moving back later needs an admin or a Director and a reason.`
+          : ''}
+        onConfirm={() => { const to = forwardTo; setForwardTo(null); if (to) set(to, undefined, true) }}
+        onCancel={() => setForwardTo(null)}
       />
     </div>
   )
@@ -551,7 +570,7 @@ function DocumentsTab({ project, signatory, access }: { project: Project; signat
       </div>
 
       {view === 'uploaded' ? (
-        <UploadedDocuments projectId={projectId} attachments={attachments} loading={loadingAttachments} reload={loadAttachments} canEdit={access.upload} canDelete={access.deleteUploaded} />
+        <UploadedDocuments projectId={projectId} attachments={attachments} loading={loadingAttachments} reload={loadAttachments} canEdit={access.upload} canDelete={access.deleteUploaded} canShare={access.shareUploaded} />
       ) : (
         <CreatedDocuments
           projectId={projectId}
@@ -680,19 +699,33 @@ function CreatedDocuments({ projectId, letters, loading, error, setError, reload
   )
 }
 
-function UploadedDocuments({ projectId, attachments, loading, reload, canEdit, canDelete }: {
+function UploadedDocuments({ projectId, attachments, loading, reload, canEdit, canDelete, canShare }: {
   projectId: number
-  attachments: import('@/types').ProjectAttachment[]
+  attachments: ProjectAttachment[]
   loading: boolean
   reload: () => void
   canEdit: boolean
   canDelete: (ownerId?: number | null) => boolean
+  canShare: (ownerId?: number | null) => boolean
 }) {
   const fileRef = useRef<HTMLInputElement>(null)
   const [uploading, setUploading] = useState(false)
   const [dragOver, setDragOver] = useState(false)
   const [error, setError] = useState('')
   const [staged, setStaged] = useState<File[]>([])
+  const currentUserId = useAuthStore((s) => s.user?.id)
+  // Who may open the files being uploaded (everyone with Documents access, or private + shared picks).
+  const uploadShare = useShareSelection()
+  const [directory, setDirectory] = useState<DirectoryUser[]>([])
+  const [directoryLoaded, setDirectoryLoaded] = useState(false)
+  const loadDirectory = () => {
+    if (directoryLoaded) return
+    setDirectoryLoaded(true)
+    usersApi.directory().then(setDirectory).catch(() => setDirectory([]))
+  }
+  useEffect(() => { if (staged.length > 0) loadDirectory() }, [staged.length]) // eslint-disable-line react-hooks/exhaustive-deps
+  const [managing, setManaging] = useState<ProjectAttachment | null>(null)
+  const [pendingDelete, setPendingDelete] = useState<ProjectAttachment | null>(null)
 
   // Stage the picked files for user review instead of uploading immediately.
   const stageFiles = (files: FileList | null) => {
@@ -705,11 +738,15 @@ function UploadedDocuments({ projectId, attachments, loading, reload, canEdit, c
     setUploading(true)
     setError('')
     try {
-      await erpApi.uploadProjectAttachments(projectId, staged)
+      await erpApi.uploadProjectAttachments(projectId, staged, {
+        isPrivate: uploadShare.isPrivate, sharedWithUserIds: uploadShare.userIds,
+        sharedDepartments: uploadShare.departments, sharedDesignations: uploadShare.designations,
+      })
       setStaged([])
+      uploadShare.reset()
       reload()
-    } catch (err: any) {
-      setError(err?.response?.data?.detail || 'Upload failed.')
+    } catch (err) {
+      setError(extractErrorMessages(err, 'Upload failed — check your connection and that the files are under the size limit, then try again.').join(' '))
     } finally {
       setUploading(false)
       if (fileRef.current) fileRef.current.value = ''
@@ -720,8 +757,8 @@ function UploadedDocuments({ projectId, attachments, loading, reload, canEdit, c
     try {
       await erpApi.deleteProjectAttachment(projectId, attachmentId)
       reload()
-    } catch (err: any) {
-      setError(err?.response?.data?.detail || 'Failed to delete document.')
+    } catch (err) {
+      setError(extractErrorMessages(err, 'Could not delete the document — check your connection and that you uploaded it (or are an admin), then try again.').join(' '))
     }
   }
 
@@ -769,8 +806,25 @@ function UploadedDocuments({ projectId, attachments, loading, reload, canEdit, c
           uploading={uploading}
           onRemove={(i) => setStaged((prev) => prev.filter((_, idx) => idx !== i))}
           onConfirm={confirmUpload}
-          onCancel={() => { setStaged([]); if (fileRef.current) fileRef.current.value = '' }}
+          onCancel={() => { setStaged([]); uploadShare.reset(); if (fileRef.current) fileRef.current.value = '' }}
         />
+      )}
+      {canEdit && staged.length > 0 && (
+        <div data-tour="erp-proj-docs-share" style={{ padding: 14, borderRadius: 12, background: '#fff', border: '1px solid rgba(0,0,0,0.06)' }}>
+          <SharePicker
+            directory={directory}
+            currentUserId={currentUserId}
+            isPrivate={uploadShare.isPrivate}
+            onTogglePrivate={uploadShare.setIsPrivate}
+            selectedUserIds={uploadShare.userIds}
+            onToggleUser={uploadShare.toggleUser}
+            selectedDepartments={uploadShare.departments}
+            onToggleDepartment={uploadShare.toggleDepartment}
+            selectedDesignations={uploadShare.designations}
+            onToggleDesignation={uploadShare.toggleDesignation}
+            disabled={uploading}
+          />
+        </div>
       )}
 
       {error && <p style={{ fontSize: 12.5, color: '#b91c1c', margin: 0 }}>{error}</p>}
@@ -790,17 +844,96 @@ function UploadedDocuments({ projectId, attachments, loading, reload, canEdit, c
               >
                 {a.filename}
               </a>
-              {canDelete(a.created_by_id) && (
-                <button onClick={() => handleDelete(a.id)} style={smallDangerBtnStyle}>
-                  Delete
-                </button>
-              )}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                {a.is_private && <Pill label="Private" hex="#7c3aed" />}
+                {canShare(a.created_by_id) && (
+                  <button type="button" onClick={() => { loadDirectory(); setManaging(a) }} style={smallSecondaryBtnStyle} aria-label={`Manage access to ${a.filename}`}>
+                    Manage access
+                  </button>
+                )}
+                {canDelete(a.created_by_id) && (
+                  <button type="button" onClick={() => setPendingDelete(a)} style={smallDangerBtnStyle}>
+                    Delete
+                  </button>
+                )}
+              </div>
             </div>
           ))}
         </div>
       )}
+      <ConfirmDialog
+        open={!!pendingDelete}
+        title="Delete this document?"
+        message={pendingDelete ? `Delete "${pendingDelete.filename}" from this machine? The file is also removed from SharePoint and can't be restored.` : ''}
+        onConfirm={() => { const a = pendingDelete; setPendingDelete(null); if (a) handleDelete(a.id) }}
+        onCancel={() => setPendingDelete(null)}
+      />
+      {managing && (
+        <ManageAccessSheet projectId={projectId} attachment={managing} directory={directory} currentUserId={currentUserId}
+          onClose={() => setManaging(null)} onSaved={() => { setManaging(null); reload() }} />
+      )}
     </div>
 )
+}
+
+/** "Manage access" of one uploaded machine document: everyone with Documents access, or private + shared with
+ * picked people / departments / designations. Only the uploader or an admin (server-checked). */
+function ManageAccessSheet({ projectId, attachment, directory, currentUserId, onClose, onSaved }: {
+  projectId: number; attachment: ProjectAttachment; directory: DirectoryUser[]; currentUserId?: number
+  onClose: () => void; onSaved: () => void
+}) {
+  const share = useShareSelection()
+  const [ready, setReady] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    share.setAll({
+      isPrivate: !!attachment.is_private, userIds: attachment.shared_with_user_ids || [],
+      departments: attachment.shared_departments || [], designations: attachment.shared_designations || [],
+    })
+    setReady(true)
+  }, [attachment.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  const save = async () => {
+    setSaving(true)
+    setError('')
+    try {
+      await erpApi.updateProjectAttachmentPermissions(projectId, attachment.id, share.isPrivate, share.userIds, share.departments, share.designations)
+      onSaved()
+    } catch (err) {
+      setError(extractErrorMessages(err, `Could not change who can open "${attachment.filename}" — check your connection and try again.`).join(' '))
+    } finally {
+      setSaving(false)
+    }
+  }
+  return (
+    <FormSheet icon="user" title={`Manage access — ${attachment.filename}`} width={620} busy={saving} onClose={onClose}
+      subtitle="Not private: everyone who can see this machine's documents can open it. Private: only you, the people / departments / designations picked here, and admins."
+      footer={<>
+        {error && <span role="alert" style={{ fontSize: 12.5, color: '#b91c1c', fontWeight: 600, marginRight: 'auto' }}>{error}</span>}
+        <button type="button" style={sheetBtn('secondary')} disabled={saving} onClick={onClose}>Cancel</button>
+        <button type="button" style={sheetBtn('primary', SHEET.BLUE, saving)} disabled={saving || !ready} onClick={save}>
+          <SheetIcon name="check" size={16} />{saving ? 'Saving…' : 'Save'}
+        </button>
+      </>}>
+      <div style={{ padding: '20px 24px' }}>
+        {ready && (
+          <SharePicker
+            directory={directory}
+            currentUserId={currentUserId}
+            isPrivate={share.isPrivate}
+            onTogglePrivate={share.setIsPrivate}
+            selectedUserIds={share.userIds}
+            onToggleUser={share.toggleUser}
+            selectedDepartments={share.departments}
+            onToggleDepartment={share.toggleDepartment}
+            selectedDesignations={share.designations}
+            onToggleDesignation={share.toggleDesignation}
+            disabled={saving}
+          />
+        )}
+      </div>
+    </FormSheet>
+  )
 }
 
 function AuditTab({ projectId }: { projectId: number }) {

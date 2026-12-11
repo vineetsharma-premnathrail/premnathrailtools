@@ -6,7 +6,7 @@ from app.db.base import Base
 from app.db.mixins import TimestampMixin
 from app.modules.accounts.models._types import Money
 
-BANK_RECONCILIATION_STATUSES = ("in_progress", "completed")
+BANK_RECONCILIATION_STATUSES = ("in_progress", "completed", "cancelled")  # cancelled = undone; its vouchers are pending again
 
 
 class BankReconciliation(Base, TimestampMixin):

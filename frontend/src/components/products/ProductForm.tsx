@@ -1,5 +1,6 @@
 'use client'
 
+import { smallSecondaryBtnStyle } from '@/components/shared/ui'
 import Select from '@/components/shared/Select'
 import { useEffect, useState } from 'react'
 import { useFormDraft } from '@/lib/formDraft'
@@ -266,6 +267,10 @@ export default function ProductForm({ initial, onSaved, onCancel, nav }: {
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
               <div style={{ flex: '0 1 90px', minWidth: 80 }}>
                 <L>Unit</L><input style={sheetInput} value={form.uom} onChange={(e) => set('uom', e.target.value)} />
+                {/* The system default unit is Nos (products.uom server default). */}
+                {form.uom.trim() !== 'Nos' && !vis.preview && (
+                  <button type="button" data-tour="product-unit-reset" onClick={() => set('uom', 'Nos')} title="Set the unit back to the default, Nos" style={{ ...smallSecondaryBtnStyle, marginTop: 6 }}>Reset to Nos</button>
+                )}
               </div>
               <div style={{ flex: '0 1 110px', minWidth: 100 }}>
                 <L>HSN code</L><input style={sheetInput} value={form.hsn_code} onChange={(e) => set('hsn_code', e.target.value)} placeholder="8604" maxLength={20} />

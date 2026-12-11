@@ -170,7 +170,7 @@ async def add_stock_entry_attachments(
     user: User = Depends(require_tab_action("store", "adjustments", "create")),
 ):
     """Add a document that came later (e.g. the supplier's invoice). Files
-    are never removed — the entry and its evidence are a record."""
+    can be removed only by their uploader or an admin (see below)."""
     entry = _get(db, entry_id, user)
     if len(entry.attachments) + len([f for f in files if f.filename]) > MAX_FILES:
         raise HTTPException(status_code=400, detail=f"{entry.entry_number} already has {len(entry.attachments)} file(s) — at most {MAX_FILES} per entry.")
@@ -201,3 +201,27 @@ async def download_stock_entry_attachment(entry_id: int, attachment_id: int, db:
     content, content_type = await download_file_content(settings.SHAREPOINT_SITE_ID, att.file_path)
     return Response(content=content, media_type=media_type_for(att.file_name),
                     headers=file_headers(att.file_name, default="attachment"))
+
+
+@router.delete("/{entry_id}/attachments/{attachment_id}")
+async def delete_stock_entry_attachment(entry_id: int, attachment_id: int, db: Session = Depends(get_db),
+                                        user: User = Depends(require_tab_action("store", "adjustments", "create"))):
+    """Remove a file attached to an old stock entry by mistake: only its uploader or an admin (2026-12-10).
+    The entry and its stock movements stay as they are."""
+    from app.core.audit import record_audit
+    from app.core.permission_registry import is_admin_user
+    entry = _get(db, entry_id, user)
+    att = db.query(StoreStockEntryAttachment).filter(StoreStockEntryAttachment.id == attachment_id,
+                                                     StoreStockEntryAttachment.entry_id == entry_id).first()
+    if not att:
+        raise HTTPException(status_code=404, detail="That file is not on this entry any more — reload the entry.")
+    if att.uploaded_by_id != user.id and not is_admin_user(user):
+        raise HTTPException(status_code=403, detail="You can only remove a file you attached yourself. Ask the person who attached it, or an admin.")
+    path, name = att.file_path, att.file_name
+    db.delete(att)
+    record_audit(db, entity_type="store_stock_entry", entity_id=entry.id, action="attachment_removed", module_key="store",
+                 summary=f"File '{name}' removed from stock entry {entry.entry_number}", user_id=user.id)
+    db.commit()
+    await _discard_files([path])
+    db.expire_all()
+    return mask_for(user, _detail(db, _get(db, entry.id, user)), _ENTRY_VALUE_KEYS)

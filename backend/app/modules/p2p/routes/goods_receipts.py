@@ -16,6 +16,7 @@ from app.modules.p2p.models.purchase_order import P2PPurchaseOrder, P2PPurchaseO
 from app.modules.p2p.models.goods_receipt import GRN_ATTACHMENT_TYPES, P2PGoodsReceipt, P2PGoodsReceiptAttachment, P2PGoodsReceiptItem
 from app.modules.p2p.schemas.goods_receipt import (
     P2PGoodsReceiptCreate,
+    P2PGoodsReceiptEditPayload,
     P2PGoodsReceiptInspectPayload,
     P2PGoodsReceiptResponse,
     P2PGoodsReceiptReversePayload,
@@ -322,6 +323,13 @@ def _to_response(db: Session, grn: P2PGoodsReceipt) -> P2PGoodsReceiptResponse:
             # An open lot wins: Store should read "in quality check" while any heat is still waiting.
             lead = next((l for l in line_lots if l.status in ("created", "in_inspection", "results_recorded")), line_lots[0])
             it.quality_lot_id, it.quality_lot_status, it.quality_lot_decision = lead.id, lead.status, lead.decision
+    # Edit GRN (2026-12-10): what an edit can't change, with the reason.
+    from app.modules.p2p import grn_edit
+    resp.edit_blocked_reason = grn_edit.edit_blocked_reason(grn)
+    if resp.edit_blocked_reason is None:
+        locks, resp.store_locked_reason = grn_edit.lock_info(db, grn)
+        for it in resp.items:
+            it.qty_locked_reason = locks.get(it.id)
     return resp
 
 
@@ -519,6 +527,24 @@ async def list_pending_purchase_orders(
     branch_ids = {po.plant_branch_id for po in pos} | {s_.branch_id for s_ in stores.values()}
     branches = dict(db.query(Branch.id, Branch.name).filter(Branch.id.in_((branch_ids - {None}) or {-1})).all())
 
+    # Rate, discount and rate after discount per line (owner, 2026-12-10), for those who may see purchase rates: Store > Items >
+    # Stock value & rates, or the Purchase Orders prices. The PO line's rate is the agreed rate (after discount); the awarded
+    # quote line gives the rate before the discount and the discount %.
+    from app.core.permission_registry import can_feature
+    from app.modules.p2p.models.vendor_quotation import VendorQuotationItem
+    from app.modules.p2p.pricing import sees_prices_strict
+    show_rates = can_feature(user, "store", "items", "stock_values", "view") or sees_prices_strict(user, "purchase_orders")
+    quote_lines = {q.id: q for q in db.query(VendorQuotationItem).filter(VendorQuotationItem.id.in_(
+        {i.vendor_quotation_item_id for po in pos for i in po.items if i.vendor_quotation_item_id} or {-1})).all()} if show_rates else {}
+
+    def _rates(i) -> dict:
+        if not show_rates:
+            return {"rate": None, "discount_pct": None, "net_price": None, "gst_rate": None}
+        qi = quote_lines.get(i.vendor_quotation_item_id) if i.vendor_quotation_item_id else None
+        disc = qi.discount_pct if qi is not None and (qi.discount_pct or 0) > 0 else None
+        before = qi.unit_price if disc and qi.unit_price is not None else i.unit_price
+        return {"rate": before, "discount_pct": disc, "net_price": i.unit_price, "gst_rate": i.tax_rate}
+
     result = []
     for po in pos:
         if _po_approval_block_reason(db, po):
@@ -609,7 +635,7 @@ async def list_pending_purchase_orders(
                      (li.category for li in lines if li.id == i.pr_item_id), None),
                  "pre_po_receipt_number": pre_po_number if pre_po_left.get(i.id) else None,
                  "pre_po_unsettled_qty": pre_po_left.get(i.id, 0.0),
-                 "delivery_date": i.delivery_date}
+                 "delivery_date": i.delivery_date, **_rates(i)}
                 # Service lines are confirmed on a service entry, never on a GRN.
                 for i in po.items if i.category != "service"
             ],
@@ -1335,6 +1361,41 @@ def apply_quality_decision(db: Session, *, grn_item_id: int, accepted: float, re
     if po.p2p_request_id:
         db.add(AuditLog(entity_type="p2p_request", entity_id=po.p2p_request_id, action="grn_inspected", performed_by_id=user_id,
                         summary=f"Goods receipt '{grn.grn_number}' completed by Quality inspection lot decisions."))
+
+
+@router.put("/{grn_id}", response_model=P2PGoodsReceiptResponse)
+async def edit_goods_receipt(
+    grn_id: int,
+    payload: P2PGoodsReceiptEditPayload,
+    db: Session = Depends(get_db),
+    user: User = Depends(_grn_tab("view")),
+):
+    """Edit a GRN - also a completed one (owner, 2026-12-10). Role & Permissions decide who: Store > GRN & Quality check > 'Edit a
+    GRN' > Edit (inherits the tab's Edit until customised). See p2p/grn_edit.py for what changes and how stock follows."""
+    from app.modules.p2p import grn_edit
+    ensure_feature_action(user, "store", "grn", "edit_grn", "edit")
+    # Lock order as everywhere: the GRN, then its PO.
+    grn = _get_grn_or_404(db, grn_id, for_update=True, user=user)
+    scope = _grn_store_scope(db, user)
+    if scope is not None:
+        ensure_location_allowed(db, user, grn.store_location_id, allowed=scope)
+    po = db.query(P2PPurchaseOrder).options(selectinload(P2PPurchaseOrder.items)).filter(
+        P2PPurchaseOrder.id == grn.purchase_order_id).with_for_update().first()
+    changes = grn_edit.apply_edit(db, grn, po, payload, user)
+    if not changes:
+        db.rollback()
+        raise HTTPException(status_code=422, detail="Nothing was changed - edit a field first, or Cancel.")
+    db.flush()
+    if grn.status == "completed":
+        _sync_po_and_pr_status(db, po, user.id)
+    reason = payload.reason.strip()
+    summary = f"{user.name or user.email} edited GRN '{grn.grn_number}': " + "; ".join(changes) + f". Reason: {reason}"
+    db.add(AuditLog(entity_type="p2p_goods_receipt", entity_id=grn.id, action="grn_edited", performed_by_id=user.id, summary=summary[:4000]))
+    if po.p2p_request_id:
+        _write_audit(db, po.p2p_request_id, "grn_edited", user, summary=summary[:4000])
+    db.commit()
+    db.refresh(grn)
+    return _to_response(db, grn)
 
 
 @router.post("/{grn_id}/reverse", response_model=P2PGoodsReceiptResponse)

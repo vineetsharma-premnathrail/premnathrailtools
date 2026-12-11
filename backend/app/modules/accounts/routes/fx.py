@@ -93,6 +93,60 @@ async def set_rate_route(payload: ExchangeRateCreate, db: Session = Depends(get_
     return r
 
 
+def _rate_used_by(db: Session, r: ExchangeRate) -> str | None:
+    """The first document / revaluation that booked at this rate while it was in force, or None.
+
+    Documents copy the rate onto themselves (no link back), so "used" = a bill, invoice or voucher in that currency,
+    dated from this rate's date until the next rate of the same type, carrying exactly this rate — or a revaluation
+    run in that window that applied it."""
+    from app.modules.accounts.models.ar_transaction import ARTransaction
+    from app.modules.accounts.models.payment_transaction import PaymentTransaction
+    from app.modules.accounts.models.vendor_invoice import VendorInvoice
+
+    nxt = (db.query(ExchangeRate.rate_date).filter(ExchangeRate.currency == r.currency, ExchangeRate.rate_type == r.rate_type,
+                                                   ExchangeRate.rate_date > r.rate_date)
+           .order_by(ExchangeRate.rate_date.asc()).first())
+    until = nxt[0] if nxt else None
+    rate = round(float(r.rate), 6)
+    for model, date_col, number_col, what in (
+            (VendorInvoice, VendorInvoice.invoice_date, VendorInvoice.invoice_number, "purchase invoice"),
+            (ARTransaction, ARTransaction.invoice_date, ARTransaction.invoice_number, "sales invoice"),
+            (PaymentTransaction, PaymentTransaction.payment_date, PaymentTransaction.payment_number, "voucher")):
+        q = db.query(number_col).filter(model.currency == r.currency, date_col >= r.rate_date, model.exchange_rate == rate)
+        if until is not None:
+            q = q.filter(date_col < until)
+        hit = q.first()
+        if hit:
+            return f"{what} {hit[0] or '(draft)'}"
+    q = db.query(FxRevaluation).filter(FxRevaluation.revaluation_date >= r.rate_date)
+    if until is not None:
+        q = q.filter(FxRevaluation.revaluation_date < until)
+    for run in q.all():
+        used = (run.rates or {}).get(r.currency)
+        if used is not None and round(float(used), 6) == rate:
+            return f"the {run.accounting_period} revaluation"
+    return None
+
+
+@router.delete("/rates/{rate_id}")
+async def delete_rate_route(rate_id: int, db: Session = Depends(get_db),
+                            user: User = Depends(require_feature_action("accounts", "currencies", "exchange_rates", "delete"))):
+    r = db.query(ExchangeRate).filter(ExchangeRate.id == rate_id).first()
+    if not r:
+        raise HTTPException(status_code=404, detail="Exchange rate not found — it may already be deleted. Reload the page.")
+    used = _rate_used_by(db, r)
+    if used:
+        raise HTTPException(status_code=409, detail=(
+            f"The {r.rate_type} rate of {r.currency} on {r.rate_date:%d-%b-%Y} ({float(r.rate):g}) was used by {used}, so it stays "
+            f"for the audit trail. If it was wrong, enter the correct rate for the same date (it replaces this one for new "
+            f"documents) and correct the document itself."))
+    write_audit(db, "exchange_rate", r.id, "deleted", user,
+                f"{who(user)} deleted the {r.rate_type} rate of {r.currency} on {r.rate_date:%d-%b-%Y} ({float(r.rate):g}).")
+    db.delete(r)
+    db.commit()
+    return {"ok": True}
+
+
 @router.get("/rate")
 async def rate_lookup(currency: str = Query(...), on: date = Query(...), rate_type: str = Query("bank"), db: Session = Depends(get_db),
                       _user: User = Depends(require_any_accounts_tab("currencies", "purchase_invoices", "sales_invoices", "payments"))):

@@ -52,6 +52,9 @@ class HrShift(Base, TimestampMixin):
     is_night: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
     branch_id: Mapped[int | None] = mapped_column(ForeignKey("branches.id"), index=True, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true", nullable=False)
+    # The company's default shift (at most one, active): meant for an employee whose record has no shift
+    # (HR › Masters › Shifts › Set as default, 2026-12-10).
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
 
 
 class HrWorkSite(Base, TimestampMixin):

@@ -12,6 +12,9 @@ import DateField from '@/components/erp/DateField'
 import SearchableSelect from '@/components/erp/SearchableSelect'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
 import TaskActivity from './TaskActivity'
+import PromptDialog from '@/components/erp/PromptDialog'
+import { useAuth } from '@/hooks/useAuth'
+import { projectsRecordActionsApi, type PmSubtaskExtra } from '@/lib/projectsRecordActionsApi'
 import { ErrorBanner, usePmFeature } from './pmUi'
 import { useAssigneeFilter } from '@/hooks/useAssigneeFilter'
 import { FileDropZone, FormSheet, Optional, Req, SHEET, SheetColumns, SheetIcon, SheetSection, sheetBtn, sheetHint, sheetInput, sheetLabel } from '@/components/shared/FormSheet'
@@ -130,9 +133,10 @@ function taskPercent(m: PmDeptTask, s: PmDeptSubtask) {
   const k = kidsOf(m, s.id)
   return k.length ? Math.round(k.filter((x) => x.status === 'done').length * 100 / k.length) : 0
 }
-type TaskState = 'completed' | 'in_progress' | 'pending' | 'overdue' | 'on_hold'
+type TaskState = 'completed' | 'in_progress' | 'pending' | 'overdue' | 'on_hold' | 'cancelled'
 function taskState(m: PmDeptTask, s: PmDeptSubtask): TaskState {
   if (s.status === 'done') return 'completed'
+  if ((s.status as string) === 'cancelled') return 'cancelled'
   if (s.is_overdue) return 'overdue'
   if (s.status === 'on_hold') return 'on_hold'
   return s.status === 'in_progress' || kidsOf(m, s.id).some((k) => k.status === 'done') ? 'in_progress' : 'pending'
@@ -143,7 +147,11 @@ const STATE: Record<TaskState, { text: string; c: string; bg: string }> = {
   pending: { text: 'To Do', c: '#475569', bg: '#f1f5f9' },
   overdue: { text: 'Overdue', c: '#be123c', bg: '#ffe4e6' },
   on_hold: { text: 'On Hold', c: '#b45309', bg: '#fef3c7' },
+  cancelled: { text: 'Cancelled', c: '#78716c', bg: '#f5f5f4' },
 }
+/** A task the server cancelled (status 'cancelled', 2026-12-10) and its extra flags. */
+const isCancelled = (s: PmDeptSubtask) => (s.status as string) === 'cancelled'
+const extra = (s: PmDeptSubtask) => s as PmDeptSubtask & PmSubtaskExtra
 const MS_STATE: Record<string, { text: string; c: string; bg: string }> = {
   todo: { text: 'Not Started', c: '#475569', bg: '#f1f5f9' },
   in_progress: { text: 'In Progress', c: '#1d4ed8', bg: '#dbeafe' },
@@ -244,6 +252,10 @@ export default function ProjectPlan({ project }: { project?: PmProject }) {
   const setReason = (r: { m: PmDeptTask; action: 'reopen' | 'cancel' } | null) => { setReasonState(r); setReasonText(''); setReasonError('') }
   const [delMs, setDelMs] = useState<PmDeptTask | null>(null)
   const [delTask, setDelTask] = useState<{ m: PmDeptTask; s: PmDeptSubtask } | null>(null)
+  // Cancel a task (reason), reopen it, and the admin override of deleting a milestone with completed tasks.
+  const [cancelTask, setCancelTask] = useState<{ m: PmDeptTask; s: PmDeptSubtask } | null>(null)
+  const [adminDelMs, setAdminDelMs] = useState<PmDeptTask | null>(null)
+  const { user } = useAuth()
   const pmf = usePmFeature()
   // Projects › Overview › Milestones › Create (core/features/projects.py) on top of the PM rule.
   const canAdd = !!project && project.can_manage && !['closed', 'cancelled'].includes(project.status) && pmf('milestones', 'create')
@@ -269,7 +281,7 @@ export default function ProjectPlan({ project }: { project?: PmProject }) {
   const replace = (m: PmDeptTask) => setRows((rs) => rs.map((x) => (x.id === m.id ? m : x)))
 
   const live = ms.filter((m) => m.status !== 'cancelled')
-  const allTasks = live.flatMap((m) => tasksOf(m).map((s) => ({ m, s })))
+  const allTasks = live.flatMap((m) => tasksOf(m).filter((s) => !isCancelled(s)).map((s) => ({ m, s })))
   const stats = {
     total: allTasks.length,
     done: allTasks.filter(({ s }) => s.status === 'done').length,
@@ -340,11 +352,11 @@ export default function ProjectPlan({ project }: { project?: PmProject }) {
       setFormError(extractErrorMessages(err, 'Could not save the milestone.'))
     } finally { setBusy(false) }
   }
-  const deleteMs = async (m: PmDeptTask) => {
+  const deleteMs = async (m: PmDeptTask, overrideReason?: string) => {
     setBusy(true)
     setError('')
     try {
-      await projectsApi.deleteProjectTask(project?.id ?? m.project_id, m.id)
+      await projectsRecordActionsApi.deleteMilestone(project?.id ?? m.project_id, m.id, overrideReason)
       setRows((rs) => rs.filter((x) => x.id !== m.id))
       if (selId === m.id) { setSelId(null); setTaskId(null) }
     } catch (err) { setError(extractErrorMessages(err, `Could not delete '${m.title}'.`)) } finally { setBusy(false) }
@@ -532,6 +544,10 @@ export default function ProjectPlan({ project }: { project?: PmProject }) {
               onCounts={(id, remarks, files) => replace({ ...sel, subtasks: sel.subtasks.map((x) => (x.id === id ? { ...x, remarks_count: remarks, files_count: files } : x)) })}
               onStatus={(s, status) => run(() => pmOngoingApi.editSubtask(s.id, { status }), `Could not change the status of '${s.title}'.`)}
               onAddChecklist={(task, title) => run(() => pmOngoingApi.addChildSubtask(task.id, { title }), `Could not add '${title}' to the checklist.`)}
+              onRenameItem={(k, title) => run(() => projectsRecordActionsApi.renameChecklistItem(k.id, title), `Could not change '${k.title}'.`)}
+              onCancelTask={(s) => setCancelTask({ m: sel, s })}
+              onReopenTask={(s) => run(() => projectsRecordActionsApi.reopenTask(s.id), `Could not reopen '${s.title}'.`)}
+              onAdminDelete={user?.role === 'admin' && !sel.can_delete && project && !['closed', 'cancelled'].includes(project.status) ? () => setAdminDelMs(sel) : undefined}
             />
           )}
 
@@ -814,6 +830,28 @@ export default function ProjectPlan({ project }: { project?: PmProject }) {
         onConfirm={() => { const m = delMs; setDelMs(null); if (m) deleteMs(m) }}
         onCancel={() => setDelMs(null)}
       />
+      <PromptDialog
+        open={!!cancelTask}
+        title={`Cancel task '${cancelTask?.s.title || ''}'?`}
+        message="The task stays on record as Cancelled (unlike Remove) and no longer counts towards the milestone. Its assignee and collaborators are told the reason. It can be reopened later."
+        placeholder="Why is it cancelled?"
+        confirmLabel="Cancel task"
+        danger
+        requireValue
+        onConfirm={(v) => { const c = cancelTask; setCancelTask(null); if (c) run(() => projectsRecordActionsApi.cancelTask(c.s.id, v), `Could not cancel '${c.s.title}'.`) }}
+        onCancel={() => setCancelTask(null)}
+      />
+      <PromptDialog
+        open={!!adminDelMs}
+        title={`Delete milestone '${adminDelMs?.title || ''}' (admin)?`}
+        message="Normally a milestone with completed tasks is cancelled, not deleted, so the completed work stays on record. As an admin you can still delete it with all its tasks, remarks and files — this can't be undone. Write the reason for admin override (at least 10 characters); it is recorded in the audit log."
+        placeholder="Reason for admin override"
+        confirmLabel="Delete milestone"
+        danger
+        requireValue
+        onConfirm={(v) => { const m = adminDelMs; setAdminDelMs(null); if (m) deleteMs(m, v) }}
+        onCancel={() => setAdminDelMs(null)}
+      />
       <ConfirmDialog
         open={!!delTask}
         title={delTask?.s.parent_id ? 'Remove sub-task' : 'Remove task'}
@@ -932,6 +970,10 @@ function MilestonePanel(props: {
   onToggle: (s: PmDeptSubtask, done: boolean) => void; onCounts: (id: number, remarks: number, files: number) => void
   onStatus: (s: PmDeptSubtask, status: string) => void
   onAddChecklist: (task: PmDeptSubtask, title: string) => void
+  onRenameItem: (item: PmDeptSubtask, title: string) => void
+  onCancelTask: (s: PmDeptSubtask) => void; onReopenTask: (s: PmDeptSubtask) => void
+  /** Admin only: delete a milestone the normal rule keeps (completed tasks), with a reason. */
+  onAdminDelete?: () => void
 }) {
   const { m, n, col, busy, taskId, setTaskId } = props
   const pmf = usePmFeature()
@@ -942,7 +984,7 @@ function MilestonePanel(props: {
   const pct = msPercent(m)
   const st = MS_STATE[m.status] || MS_STATE.todo
   const open = ['todo', 'in_progress', 'blocked'].includes(m.status)
-  const shown = ts.filter((s) => (filter === 'all' || (filter === 'completed' ? s.status === 'done' : s.status !== 'done')) && (!q.trim() || s.title.toLowerCase().includes(q.trim().toLowerCase())))
+  const shown = ts.filter((s) => (filter === 'all' || (filter === 'completed' ? s.status === 'done' : s.status !== 'done' && !isCancelled(s))) && (!q.trim() || s.title.toLowerCase().includes(q.trim().toLowerCase())))
   const task = ts.find((s) => s.id === taskId) || null
   // Milestone actions: the server's record rules (can_*) AND the role's features.
   const mayAchieve = m.can_work && open && pmf('milestone_status', 'approve')
@@ -950,7 +992,7 @@ function MilestonePanel(props: {
   const mayReopen = m.can_edit && m.status === 'done' && pmf('milestone_status', 'edit')
   const mayCancel = m.can_edit && open && pmf('milestone_status', 'cancel')
   const chips: { k: Filter; t: string }[] = [
-    { k: 'all', t: `All (${ts.length})` }, { k: 'completed', t: `Completed (${doneN})` }, { k: 'pending', t: `Pending (${ts.length - doneN})` },
+    { k: 'all', t: `All (${ts.length})` }, { k: 'completed', t: `Completed (${doneN})` }, { k: 'pending', t: `Pending (${ts.filter((s) => s.status !== 'done' && !isCancelled(s)).length})` },
   ]
 
   return (
@@ -990,13 +1032,14 @@ function MilestonePanel(props: {
       </div>
 
       {/* Milestone actions */}
-      {(mayAchieve || mayEdit || mayReopen || mayCancel || m.can_delete) && (
+      {(mayAchieve || mayEdit || mayReopen || mayCancel || m.can_delete || props.onAdminDelete) && (
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', padding: '10px 20px', borderBottom: `1px solid ${LINE}`, background: '#fff' }}>
           {mayAchieve && <button type="button" disabled={busy} onClick={props.onAchieve} style={{ ...btn('secondary', INK, busy), color: '#15803d' }}><Icon name="check" size={15} /> Mark achieved</button>}
           {mayEdit && <button type="button" disabled={busy} onClick={props.onEdit} style={btn('secondary', INK, busy)}><Icon name="edit" size={15} /> Edit milestone</button>}
           {mayReopen && <button type="button" disabled={busy} onClick={() => props.onReason('reopen')} style={{ ...btn('secondary', INK, busy), color: '#b45309' }}>Reopen</button>}
           {mayCancel && <button type="button" disabled={busy} onClick={() => props.onReason('cancel')} style={btn('secondary', INK, busy)}>Cancel milestone</button>}
           {m.can_delete && <button type="button" disabled={busy} onClick={props.onDelete} style={{ ...btn('danger', INK, busy), marginLeft: 'auto' }}><Icon name="trash" size={15} /> Delete</button>}
+          {!m.can_delete && props.onAdminDelete && <button type="button" disabled={busy} onClick={props.onAdminDelete} style={{ ...btn('danger', INK, busy), marginLeft: 'auto' }}><Icon name="trash" size={15} /> Delete (admin)</button>}
         </div>
       )}
 
@@ -1147,12 +1190,16 @@ function TaskSplit(props: Parameters<typeof MilestonePanel>[0] & { list: PmDeptS
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 6, fontSize: 12.5, color: MUTED }}>
               <span>Created on {fmt(task.created_at)} by {task.created_by_name || '—'}</span>
             </div>
+            {isCancelled(task) && extra(task).cancel_reason && <div style={{ fontSize: 12.5, color: MUTED, marginTop: 6 }}>Cancelled: {extra(task).cancel_reason}</div>}
           </div>
           <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-            {canStatus && (
+            {canStatus && !isCancelled(task) && (
               <StatusRadios value={task.status} disabled={busy} onChange={(v) => props.onStatus(task, v)} name={`task-status-${task.id}`} />
             )}
+            {isCancelled(task) && <Chip text="Cancelled" c="#78716c" bg="#f5f5f4" />}
             {task.can_edit && <button type="button" disabled={busy} onClick={() => props.onEditTask(task)} style={btn('secondary', INK, busy)}><Icon name="edit" size={15} /> Edit</button>}
+            {extra(task).can_cancel && pmf('tasks', 'cancel') && <button type="button" disabled={busy} onClick={() => props.onCancelTask(task)} style={btn('secondary', INK, busy)}>Cancel task</button>}
+            {extra(task).can_reopen && pmf('tasks', 'edit') && <button type="button" disabled={busy} onClick={() => props.onReopenTask(task)} style={{ ...btn('secondary', INK, busy), color: '#b45309' }}>Reopen task</button>}
             <button type="button" aria-label="Previous task" disabled={idx <= 0} onClick={() => go(-1)} style={{ ...btn('secondary', INK, idx <= 0), padding: '8px 9px' }}><Icon name="left" size={15} /></button>
             <button type="button" aria-label="Next task" disabled={idx >= ts.length - 1} onClick={() => go(1)} style={{ ...btn('secondary', INK, idx >= ts.length - 1), padding: '8px 9px' }}><Icon name="right" size={15} /></button>
             <button type="button" aria-label="Close task" title="Back to the task table" onClick={() => setTaskId(null)} style={btn('ghost', MUTED)}><Icon name="x" size={18} /></button>
@@ -1284,7 +1331,16 @@ function Box({ icon, title, color, extra, children }: { icon: IconName; title: s
 /** A task's checklist: lines to tick off — no person, dates or comments of their own. */
 function SubtaskList(props: Parameters<typeof MilestonePanel>[0] & { task: PmDeptSubtask; kids: PmDeptSubtask[]; compact?: boolean }) {
   const { busy, task, kids, compact } = props
+  const pmf = usePmFeature()
   const [text, setText] = useState('')
+  // Correcting one item's text: its id and the typed text, saved with Save (Cancel puts it back).
+  const [editing, setEditing] = useState<{ id: number; text: string } | null>(null)
+  const saveEdit = (k: PmDeptSubtask) => {
+    const t = (editing?.text || '').trim()
+    if (!t || t === k.title) { setEditing(null); return }
+    props.onRenameItem(k, t)
+    setEditing(null)
+  }
   const done = kids.filter((k) => k.status === 'done').length
   const add = () => {
     const t = text.trim()
@@ -1305,8 +1361,21 @@ function SubtaskList(props: Parameters<typeof MilestonePanel>[0] & { task: PmDep
         <div key={k.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 2px', borderTop: `1px solid ${LINE}` }}>
           <input type="checkbox" checked={k.status === 'done'} disabled={!k.can_toggle || busy} onChange={(e) => props.onToggle(k, e.target.checked)}
             aria-label={`Tick ${k.title}`} style={{ width: 16, height: 16, accentColor: '#16a34a', cursor: k.can_toggle ? 'pointer' : 'not-allowed', flexShrink: 0 }} />
-          <span style={{ flex: 1, minWidth: 0, fontSize: 13, color: k.status === 'done' ? MUTED : INK, textDecoration: k.status === 'done' ? 'line-through' : 'none', wordBreak: 'break-word' }}>{k.title}</span>
-          {k.can_delete && <button type="button" aria-label={`Remove ${k.title}`} disabled={busy} onClick={() => props.onRemoveTask(k)} style={btn('ghost', MUTED, busy)}><Icon name="x" size={14} /></button>}
+          {editing?.id === k.id ? (
+            <>
+              <input style={{ ...sheetInput, padding: '6px 10px', flex: 1 }} value={editing.text} autoFocus aria-label={`Change ${k.title}`}
+                onChange={(e) => setEditing({ id: k.id, text: e.target.value })}
+                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); saveEdit(k) } if (e.key === 'Escape') setEditing(null) }} />
+              <button type="button" disabled={busy || !editing.text.trim()} onClick={() => saveEdit(k)} style={btn('secondary', INK, busy || !editing.text.trim())}>Save</button>
+              <button type="button" disabled={busy} onClick={() => setEditing(null)} style={btn('ghost', MUTED, busy)}>Cancel</button>
+            </>
+          ) : (
+            <>
+              <span style={{ flex: 1, minWidth: 0, fontSize: 13, color: k.status === 'done' ? MUTED : INK, textDecoration: k.status === 'done' ? 'line-through' : 'none', wordBreak: 'break-word' }}>{k.title}</span>
+              {k.can_edit && pmf('task_checklist', 'edit') && <button type="button" aria-label={`Change ${k.title}`} title="Change the text" disabled={busy} onClick={() => setEditing({ id: k.id, text: k.title })} style={btn('ghost', MUTED, busy)}><Icon name="edit" size={14} /></button>}
+            </>
+          )}
+          {editing?.id !== k.id && k.can_delete && <button type="button" aria-label={`Remove ${k.title}`} disabled={busy} onClick={() => props.onRemoveTask(k)} style={btn('ghost', MUTED, busy)}><Icon name="x" size={14} /></button>}
         </div>
       ))}
       {task.can_add_child && (

@@ -165,6 +165,8 @@ export const fxApi = {
   updateCurrency: async (id: number, payload: Record<string, unknown>): Promise<Currency> => (await apiClient.patch(`${FX}/currencies/${id}`, payload)).data,
   rates: async (params: Record<string, unknown> = {}): Promise<ExchangeRate[]> => (await apiClient.get(`${FX}/rates`, { params })).data,
   setRate: async (payload: Record<string, unknown>): Promise<ExchangeRate> => (await apiClient.post(`${FX}/rates`, payload)).data,
+  /** Refused (409, with the reason) when a bill, invoice, voucher or revaluation already used the rate. */
+  deleteRate: async (id: number): Promise<{ ok: boolean }> => (await apiClient.delete(`${FX}/rates/${id}`)).data,
   rateOn: async (currency: string, on: string): Promise<{ rate: number }> => (await apiClient.get(`${FX}/rate`, { params: { currency, on } })).data,
   revaluationPreview: async (period: string): Promise<FxRevaluationPreview> => (await apiClient.get(`${FX}/revaluations/preview`, { params: { period } })).data,
   revaluations: async (): Promise<FxRevaluation[]> => (await apiClient.get(`${FX}/revaluations`)).data,

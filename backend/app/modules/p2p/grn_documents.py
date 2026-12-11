@@ -70,9 +70,9 @@ def find_duplicate_invoice(db: Session, po, invoice_number: str, exclude_grn_id:
     return None
 
 
-def validate_grn_documents(db: Session, po, payload) -> dict:
+def validate_grn_documents(db: Session, po, payload, exclude_grn_id: int | None = None) -> dict:
     """The GRN header document fields, cleaned and checked; 422 / 409 with the
-    reason otherwise."""
+    reason otherwise. exclude_grn_id: the GRN being edited (its own invoice no. is no duplicate)."""
     out: dict = {}
     for field, (label, limit) in _HEADER_TEXT.items():
         v = _clean(getattr(payload, field, None))
@@ -97,7 +97,7 @@ def validate_grn_documents(db: Session, po, payload) -> dict:
     if out["delivery_challan_number"] and not out["delivery_challan_date"]:
         raise HTTPException(status_code=422, detail="Enter the delivery challan date too — it is printed next to the challan number.")
     if out["vendor_invoice_number"]:
-        dup = find_duplicate_invoice(db, po, out["vendor_invoice_number"])
+        dup = find_duplicate_invoice(db, po, out["vendor_invoice_number"], exclude_grn_id=exclude_grn_id)
         if dup:
             raise HTTPException(status_code=409, detail=(
                 f"Vendor invoice no. '{out['vendor_invoice_number']}' of {po.vendor_name or 'this vendor'} is already received on "

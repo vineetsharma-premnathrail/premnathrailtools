@@ -10,6 +10,7 @@ import { Branch, Department, DepartmentMember, DirectoryUser } from '@/types'
 import { TEXT, GLASS, SHADOWS, BRAND } from '@/lib/theme'
 import OrganizationNav from '@/components/organization/OrganizationNav'
 import MessageDialog from '@/components/erp/MessageDialog'
+import ConfirmDialog from '@/components/erp/ConfirmDialog'
 import { extractErrorMessages } from '@/lib/validation'
 import { useCan } from '@/lib/permissions'
 import { RecordLink, useBranchPath, useUserPath } from '@/components/crm/RecordLink'
@@ -24,6 +25,7 @@ export default function OrganizationDepartmentPage() {
   const branchPath = useBranchPath()
   const canCreate = can('organization', 'department', 'create')
   const canEdit = can('organization', 'department', 'edit')
+  const canDelete = can('organization', 'department', 'delete')
   const [departments, setDepartments] = useState<Department[]>([])
   const [branches, setBranches] = useState<Branch[]>([])
   const [directory, setDirectory] = useState<DirectoryUser[]>([])
@@ -173,10 +175,12 @@ export default function OrganizationDepartmentPage() {
   const [addMemberSaving, setAddMemberSaving] = useState(false)
   const [memberDept, setMemberDept] = useState<Department | null>(null)
   const [memberError, setMemberError] = useState('')
+  const [memberNotice, setMemberNotice] = useState('')
 
   const openAddMember = (d: Department) => {
     setAddMemberSearch('')
     setMemberError('')
+    setMemberNotice('')
     setMemberDept(d)
   }
 
@@ -192,9 +196,11 @@ export default function OrganizationDepartmentPage() {
   const handleAddMember = async (deptId: number, userId: number) => {
     setAddMemberSaving(true)
     setMemberError('')
+    setMemberNotice('')
     try {
-      await organizationApi.addDepartmentMember(deptId, userId)
+      const added = await organizationApi.addDepartmentMember(deptId, userId)
       setAddMemberSearch('')
+      setMemberNotice(`${added?.name || directory.find((u) => u.id === userId)?.name || 'The person'} is now a member of this department (saved).`)
       await refreshMembers(deptId)
     } catch (err) {
       setMemberError(extractErrorMessages(err, 'Could not add this person to the department. Reload the page and try again; if it keeps failing, check they are still an active user.').join(' '))
@@ -203,12 +209,74 @@ export default function OrganizationDepartmentPage() {
     }
   }
 
-  const handleRemoveMember = async (deptId: number, userId: number) => {
+  // Remove a member: asks first, and shows the server's real reason when it is refused.
+  const [removeFor, setRemoveFor] = useState<{ dept: Department; member: DepartmentMember } | null>(null)
+  const [removing, setRemoving] = useState(false)
+  const [actionError, setActionError] = useState('')
+  const handleRemoveMember = async () => {
+    if (!removeFor) return
+    const { dept, member } = removeFor
+    setRemoving(true)
     try {
-      await organizationApi.removeDepartmentMember(deptId, userId)
-      await refreshMembers(deptId)
-    } catch {
-      // swallow — member list simply won't reflect the change
+      await organizationApi.removeDepartmentMember(dept.id, member.id)
+      await refreshMembers(dept.id)
+      setRemoveFor(null)
+    } catch (err) {
+      setRemoveFor(null)
+      setActionError(extractErrorMessages(err, `Could not remove ${member.name} from ${dept.name}. Reload the page and try again; they may already have been moved to another department.`).join(' '))
+    } finally {
+      setRemoving(false)
+    }
+  }
+
+  // Edit a department: rename it or move it to another branch (heads have their own popup).
+  const [editFor, setEditFor] = useState<Department | null>(null)
+  const [editName, setEditName] = useState('')
+  const [editBranchId, setEditBranchId] = useState('')
+  const [editSaving, setEditSaving] = useState(false)
+  const [editError, setEditError] = useState('')
+  const openEdit = (d: Department) => {
+    setEditFor(d)
+    setEditName(d.name)
+    setEditBranchId(d.branch_id ? String(d.branch_id) : '')
+    setEditError('')
+  }
+  const editUnchanged = !!editFor && editName.trim() === editFor.name && editBranchId === (editFor.branch_id ? String(editFor.branch_id) : '')
+  const handleSaveEdit = async () => {
+    if (!editFor) return
+    if (!editName.trim()) {
+      setEditError('Department name is required.')
+      return
+    }
+    setEditSaving(true)
+    setEditError('')
+    try {
+      const payload: Record<string, unknown> = {}
+      if (editName.trim() !== editFor.name) payload.name = editName.trim()
+      if (editBranchId !== (editFor.branch_id ? String(editFor.branch_id) : '')) payload.branch_id = editBranchId ? Number(editBranchId) : null
+      await organizationApi.updateDepartment(editFor.id, payload)
+      await Promise.all([load(), refreshMembers(editFor.id)])
+      setEditFor(null)
+    } catch (err) {
+      setEditError(extractErrorMessages(err, `Could not save department '${editFor.name}'. Reload the page and try again.`).join(' '))
+    } finally {
+      setEditSaving(false)
+    }
+  }
+
+  // Delete a department: the server refuses while it still has members, heads or records using it,
+  // and says which — shown as is.
+  const [deleteFor, setDeleteFor] = useState<Department | null>(null)
+  const handleDelete = async () => {
+    if (!deleteFor) return
+    const d = deleteFor
+    setDeleteFor(null)
+    try {
+      await organizationApi.deleteDepartment(d.id)
+      if (expandedId === d.id) setExpandedId(null)
+      await load()
+    } catch (err) {
+      setActionError(extractErrorMessages(err, `Could not delete department '${d.name}'. Reload the page and try again.`).join(' '))
     }
   }
 
@@ -296,6 +364,58 @@ export default function OrganizationDepartmentPage() {
         actionLabel="Reload"
         onAction={() => window.location.reload()}
       />
+      <MessageDialog open={!!actionError} variant="error" title="Not saved" message={actionError} onClose={() => setActionError('')} />
+      <ConfirmDialog
+        open={!!removeFor}
+        title="Remove from department"
+        message={removeFor ? `Remove ${removeFor.member.name} from department '${removeFor.dept.name}'? They will have no department until they are added to another one, and 'Department head' approvals for their documents stop going to this department's head.` : ''}
+        confirmLabel={removing ? 'Removing…' : 'Remove'}
+        onConfirm={handleRemoveMember}
+        onCancel={() => !removing && setRemoveFor(null)}
+      />
+      <ConfirmDialog
+        open={!!deleteFor}
+        title="Delete department"
+        message={deleteFor ? `Delete department '${deleteFor.name}'${deleteFor.branch_name ? ` (${deleteFor.branch_name})` : ''}? This cannot be undone. It is refused while the department still has members or heads, or records use it.` : ''}
+        confirmLabel="Delete department"
+        onConfirm={handleDelete}
+        onCancel={() => setDeleteFor(null)}
+      />
+      {editFor && (
+        <FormSheet width={580} icon="building" title="Edit Department" subtitle={editFor.name}
+          onClose={() => setEditFor(null)} busy={editSaving}
+          footer={<>
+            <button type="button" onClick={() => setEditFor(null)} disabled={editSaving} style={sheetBtn('secondary', SHEET.INK, editSaving)}>Cancel</button>
+            <button type="button" onClick={handleSaveEdit} disabled={editSaving || editUnchanged} style={sheetBtn('primary', SHEET.BLUE, editSaving || editUnchanged)}>
+              <SheetIcon name="check" size={16} />{editSaving ? 'Saving…' : 'Save'}
+            </button>
+          </>}>
+          <div style={{ padding: '20px 24px' }}>
+            {editError && (
+              <div role="alert" style={{ padding: '10px 14px', marginBottom: 16, borderRadius: 10, background: 'rgba(220,38,38,0.08)', border: '1px solid rgba(220,38,38,0.2)', color: '#b91c1c', fontSize: 13 }}>
+                {editError}
+              </div>
+            )}
+            <SheetSection icon="building" title="Department">
+              <div style={{ marginBottom: 14 }}>
+                <label style={sheetLabel}>Name <Req /></label>
+                <input style={sheetInput} value={editName} onChange={(e) => setEditName(e.target.value)} disabled={editSaving} autoFocus />
+                <p style={sheetHint}>Renaming also renames the department on every member&apos;s record.</p>
+              </div>
+              <div>
+                <label style={sheetLabel}>Branch <Optional /></label>
+                <Select style={sheetInput} value={editBranchId} onChange={(e) => setEditBranchId(e.target.value)} disabled={editSaving}>
+                  <option value="">— All branches —</option>
+                  {branches.map((b) => (
+                    <option key={b.id} value={b.id}>{b.name}</option>
+                  ))}
+                </Select>
+                <p style={sheetHint}>Leave empty for a department that spans all branches. Heads are changed with the Heads button.</p>
+              </div>
+            </SheetSection>
+          </div>
+        </FormSheet>
+      )}
 
       {showAddModal && (
         <FormSheet width={580} icon="building" title="Add Department" subtitle="Create a department Azure AD sync didn't already populate"
@@ -361,6 +481,11 @@ export default function OrganizationDepartmentPage() {
                   {memberError}
                 </div>
               )}
+              {memberNotice && (
+                <div role="status" style={{ padding: '10px 14px', marginBottom: 16, borderRadius: 10, background: 'rgba(22,163,74,0.08)', border: '1px solid rgba(22,163,74,0.25)', color: '#15803d', fontSize: 13 }}>
+                  {memberNotice}
+                </div>
+              )}
               <SheetSection icon="search" title="Find a person">
                 <label style={sheetLabel}>Name or email <Req /></label>
                 <input
@@ -384,7 +509,7 @@ export default function OrganizationDepartmentPage() {
                     ))}
                   </div>
                 )}
-                <p style={sheetHint}>Click a match to link that person to this department — it is saved at once and shows in the member list. Add as many as you need, then click Done.</p>
+                <p style={sheetHint}>Clicking a match moves that person into this department at once (their plant and department head change with it) — a green note confirms each one. To undo, use Remove on their line in the member list. Add as many as you need, then click Done.</p>
               </SheetSection>
             </div>
           </FormSheet>
@@ -601,26 +726,30 @@ export default function OrganizationDepartmentPage() {
                                   </button>
                                 )}
                                 {!m.is_head && canEdit && (
-                                  <span
-                                    onClick={() => handleRemoveMember(d.id, m.id)}
-                                    style={{ color: '#b91c1c', cursor: 'pointer', fontSize: 11, fontWeight: 600 }}
-                                  >
+                                  <button type="button" onClick={() => setRemoveFor({ dept: d, member: m })}
+                                    style={{ border: 'none', background: 'none', padding: 0, color: '#b91c1c', cursor: 'pointer', fontSize: 11, fontWeight: 600 }}>
                                     Remove
-                                  </span>
+                                  </button>
                                 )}
                               </div>
                             ))}
                           </div>
                         )}
 
-                        {canEdit && (
+                        {(canEdit || canDelete) && (
                           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                            <button type="button" data-tour="org-dept-add-member" onClick={() => openAddMember(d)} style={sheetBtn('secondary', SHEET.INK)}>
+                            {canEdit && <button type="button" data-tour="org-dept-add-member" onClick={() => openAddMember(d)} style={sheetBtn('secondary', SHEET.INK)}>
                               <SheetIcon name="plus" size={14} />Add member
-                            </button>
-                            <button type="button" data-tour="org-dept-edit-heads" onClick={() => openHeads(d)} style={sheetBtn('secondary', SHEET.INK)}>
+                            </button>}
+                            {canEdit && <button type="button" data-tour="org-dept-edit-heads" onClick={() => openHeads(d)} style={sheetBtn('secondary', SHEET.INK)}>
                               <SheetIcon name="users" size={14} />Heads
-                            </button>
+                            </button>}
+                            {canEdit && <button type="button" data-tour="org-dept-edit" onClick={() => openEdit(d)} style={sheetBtn('secondary', SHEET.INK)}>
+                              <SheetIcon name="edit" size={14} />Edit
+                            </button>}
+                            {canDelete && <button type="button" data-tour="org-dept-delete" onClick={() => setDeleteFor(d)} style={sheetBtn('danger')}>
+                              Delete
+                            </button>}
                           </div>
                         )}
                       </td>

@@ -11,9 +11,10 @@ import SearchableSelect from '@/components/erp/SearchableSelect'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
 import { extractErrorMessages } from '@/lib/validation'
 import { useCan } from '@/lib/permissions'
+import { rndRecordActionsApi } from '@/lib/rndRecordActionsApi'
 import { RecordLink, useUserPath } from '@/components/crm/RecordLink'
 import { useEscapeKey } from '@/hooks/useEscapeKey'
-import { FormSheet, SheetColumns, SheetSection, SheetIcon, FileDropZone, Req, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
+import { FormSheet, SheetError, SheetColumns, SheetSection, SheetIcon, FileDropZone, Req, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
 
 const TYPE_LABELS: Record<RndDocumentType, string> = {
   specification: 'Specification', drawing: 'Drawing', test_report: 'Test Report',
@@ -57,7 +58,7 @@ export default function RndDocumentsPanel({
   canManageFiles?: boolean
 }) {
   const [docs, setDocs] = useState<RndDocument[]>([])
-  const { can, canDelete } = useCan()
+  const { can, canDelete, canFeature } = useCan()
   const userPath = useUserPath()
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | string[]>('')
@@ -152,6 +153,36 @@ export default function RndDocumentsPanel({
   }
 
   const [replacingId, setReplacingId] = useState<number | null>(null)
+  // Replace swaps the stored file at once and deletes the old one — confirm first (2026-12-10).
+  const [pendingReplace, setPendingReplace] = useState<{ doc: RndDocument; file: File } | null>(null)
+  // Edit details (title / type / version / description) — the file stays.
+  const [editingDoc, setEditingDoc] = useState<RndDocument | null>(null)
+  const [editForm, setEditForm] = useState({ title: '', doc_type: 'other' as RndDocumentType, version: '', description: '' })
+  const [editError, setEditError] = useState<string | string[]>('')
+  const [editSaving, setEditSaving] = useState(false)
+  useEscapeKey(!!editingDoc && !editSaving, () => setEditingDoc(null))
+  const openEdit = (d: RndDocument) => {
+    setEditError('')
+    setEditForm({ title: d.title, doc_type: d.doc_type as RndDocumentType, version: d.version || '', description: d.description || '' })
+    setEditingDoc(d)
+  }
+  const saveEdit = async () => {
+    if (!editingDoc) return
+    if (!editForm.title.trim()) { setEditError('Title is required — say what the document is.'); return }
+    setEditSaving(true)
+    setEditError('')
+    try {
+      await rndRecordActionsApi.updateDocumentDetails(editingDoc.id, {
+        title: editForm.title.trim(), doc_type: editForm.doc_type, version: editForm.version.trim() || null, description: editForm.description.trim() || null,
+      })
+      setEditingDoc(null)
+      setReloadKey((k) => k + 1)
+    } catch (err) {
+      setEditError(extractErrorMessages(err, `Could not save the details of "${editingDoc.title}".`))
+    } finally {
+      setEditSaving(false)
+    }
+  }
   const handleReplace = async (doc: RndDocument, file: File) => {
     setReplacingId(doc.id)
     setError('')
@@ -295,9 +326,14 @@ export default function RndDocumentsPanel({
                       <input type="file" hidden disabled={replacingId === d.id} onChange={(e) => {
                         const f = e.target.files?.[0]
                         e.target.value = ''
-                        if (f) handleReplace(d, f)
+                        if (f) setPendingReplace({ doc: d, file: f })
                       }} />
                     </label>
+                  )}
+                  {mayDelete && canFeature('rnd', 'documents', 'details', 'edit') && (
+                    // ui-audit-ignore-next-line custom-button — inline row link, same look as View / Replace / Delete
+                    <span role="button" tabIndex={0} onClick={() => openEdit(d)} onKeyDown={(e) => { if (e.key === 'Enter') openEdit(d) }}
+                      style={{ fontSize: 12, fontWeight: 600, color: TEXT.secondary, cursor: 'pointer' }}>Edit</span>
                   )}
                   {mayDelete && (
                     <span onClick={() => setDeletingDoc(d)} style={{ fontSize: 12, fontWeight: 600, color: '#b91c1c', cursor: 'pointer' }}>Delete</span>
@@ -308,6 +344,46 @@ export default function RndDocumentsPanel({
           })}
         </div>
       )}
+
+      {editingDoc && (
+        <FormSheet icon="edit" title="Edit document details" subtitle={`${editingDoc.file_name} — the file stays; use Replace to change it.`} width={560}
+          onClose={() => setEditingDoc(null)} busy={editSaving}
+          footer={<>
+            <button type="button" onClick={() => setEditingDoc(null)} disabled={editSaving} style={sheetBtn('secondary', SHEET.INK, editSaving)}>Cancel</button>
+            <button type="button" onClick={saveEdit} disabled={editSaving} style={sheetBtn('primary', SHEET.BLUE, editSaving)}>
+              <SheetIcon name="check" size={16} />{editSaving ? 'Saving…' : 'Save'}
+            </button>
+          </>}>
+          <div style={{ padding: 24 }}>
+            <SheetError error={editError} />
+            <label style={labelStyle}>Title <Req /></label>
+            <input style={inputStyle} value={editForm.title} maxLength={255} onChange={(e) => setEditForm((f) => ({ ...f, title: e.target.value }))} autoFocus />
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginTop: 14 }}>
+              <div style={{ flex: '0 1 220px', minWidth: 170 }}>
+                <label style={labelStyle}>Type</label>
+                <Select style={inputStyle} value={editForm.doc_type} onChange={(e) => setEditForm((f) => ({ ...f, doc_type: e.target.value as RndDocumentType }))}>
+                  {Object.entries(TYPE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                </Select>
+              </div>
+              <div style={{ flex: '0 1 110px', minWidth: 90 }}>
+                <label style={labelStyle}>Version</label>
+                <input style={inputStyle} value={editForm.version} maxLength={20} onChange={(e) => setEditForm((f) => ({ ...f, version: e.target.value }))} placeholder="A" />
+              </div>
+            </div>
+            <label style={{ ...labelStyle, marginTop: 14 }}>Description</label>
+            <textarea style={{ ...inputStyle, minHeight: 64, resize: 'vertical' }} value={editForm.description} onChange={(e) => setEditForm((f) => ({ ...f, description: e.target.value }))} />
+          </div>
+        </FormSheet>
+      )}
+
+      <ConfirmDialog
+        open={!!pendingReplace}
+        title="Replace this file?"
+        message={pendingReplace ? `"${pendingReplace.doc.file_name}" is replaced by "${pendingReplace.file.name}" and the old file is deleted from SharePoint. Title, type and version stay.` : ''}
+        confirmLabel="Replace"
+        onConfirm={() => { const p = pendingReplace; setPendingReplace(null); if (p) handleReplace(p.doc, p.file) }}
+        onCancel={() => setPendingReplace(null)}
+      />
 
       <ConfirmDialog
         open={!!deletingDoc}

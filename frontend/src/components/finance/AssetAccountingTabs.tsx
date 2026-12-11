@@ -21,6 +21,10 @@ import {
   inr, dmy, todayIso, Field, ErrorBanner, InfoBanner, StatusPill, TableWrap, EmptyRow, StatCard, ledgerOptions,
 } from '@/components/finance/financeUi'
 import { RowCount } from '@/components/shared/ui'
+import ReasonSheet from '@/components/shared/ReasonSheet'
+import { useAuth } from '@/hooks/useAuth'
+import { useCan } from '@/lib/permissions'
+import { financeRecordActionsApi, undoBody } from '@/lib/financeRecordActionsApi'
 import {
   assetAccountingApi, CapitalisationQueue, CapitalisationLine, CapitalOrderOpen, AssetReconciliation, AssetRetirement,
   ITAssetBlock, ITSchedule, DeferredTaxReport,
@@ -279,6 +283,10 @@ export function RetirementsTab({ canManage }: { canManage: boolean }) {
   const [rows, setRows] = useState<AssetRetirement[] | null>(null)
   const [error, setError] = useState<string[] | null>(null)
   const [open, setOpen] = useState(false)
+  const [undoing, setUndoing] = useState<AssetRetirement | null>(null)
+  const { canFeature } = useCan()
+  const canUndo = canFeature('accounts', 'fixed_assets', 'retirements', 'cancel')
+  const isAdmin = useAuth().user?.role === 'admin'
   const load = () => assetAccountingApi.retirements().then((r) => { setRows(r); setError(null) })
     .catch((err: unknown) => setError(extractErrorMessages(err, 'Could not load retirements')))
   useEffect(() => { load() }, [])
@@ -294,10 +302,10 @@ export function RetirementsTab({ canManage }: { canManage: boolean }) {
       <TableWrap minWidth={1100}>
         <thead><tr>
           <th style={thStyle}>Date <RowCount count={rows?.length ?? 0} /></th><th style={thStyle}>Asset</th><th style={thStyle}>Type</th><th style={numTh}>Share</th><th style={numTh}>Cost retired</th>
-          <th style={numTh}>Dep. retired</th><th style={numTh}>Sale value</th><th style={numTh}>Gain / (loss)</th><th style={thStyle}>Buyer / invoice</th><th style={thStyle}>Journal</th>
+          <th style={numTh}>Dep. retired</th><th style={numTh}>Sale value</th><th style={numTh}>Gain / (loss)</th><th style={thStyle}>Buyer / invoice</th><th style={thStyle}>Journal</th><th style={thStyle}></th>
         </tr></thead>
         <tbody>
-          {!rows ? <EmptyRow colSpan={10} text="Loading…" /> : rows.length === 0 ? <EmptyRow colSpan={10} text="No retirements yet." /> : rows.map((r) => (
+          {!rows ? <EmptyRow colSpan={11} text="Loading…" /> : rows.length === 0 ? <EmptyRow colSpan={11} text="No retirements yet." /> : rows.map((r) => (
             <tr key={r.id}>
               <td style={tdStyle}>{dmy(r.retirement_date)}</td><td style={tdStyle}>{r.asset_code} — {r.asset_name}</td>
               <td style={tdStyle}><StatusPill status={r.retirement_type} labels={RET_LABELS} colors={RET_HEX} /></td>
@@ -307,11 +315,20 @@ export function RetirementsTab({ canManage }: { canManage: boolean }) {
               <td style={{ ...numTd, color: r.gain_loss >= 0 ? '#15803d' : '#b91c1c' }}>{r.gain_loss >= 0 ? inr(r.gain_loss) : `(${inr(-r.gain_loss)})`}</td>
               <td style={tdStyle}>{r.customer_name ? <><RecLink href={customerHref(r)}>{r.customer_name}</RecLink>{` · ${r.ar_status === 'pending' ? 'invoice draft — post under Sales' : r.ar_invoice_number}`}</> : '—'}</td>
               <td style={tdStyle}>{r.journal_entry_number ? <RecLink href={voucherHref(r)}>{r.journal_entry_number}</RecLink> : null}</td>
+              <td style={tdStyle}>
+                {r.status === 'reversed' ? <StatusPill status="reversed" labels={{ reversed: 'Undone' }} colors={{ reversed: '#b91c1c' }} />
+                  : canUndo && <button style={{ ...linkBtnStyle, color: '#dc2626' }} onClick={() => setUndoing(r)}>Undo</button>}
+              </td>
             </tr>
           ))}
         </tbody>
       </TableWrap>
       {open && <RetireDialog onClose={() => setOpen(false)} onDone={() => { setOpen(false); load() }} />}
+      <ReasonSheet open={!!undoing} icon="undo" requireValue confirmLabel="Undo retirement" title={`Undo retirement of ${undoing?.asset_code}`}
+        message="The retirement journal is reversed and the asset gets back the cost, depreciation and units it had before. A draft sale invoice is cancelled; an issued one blocks the undo (GST — raise a credit note instead). Undo the latest retirement of an asset first."
+        hint={isAdmin ? 'As an admin, at least 10 characters: if the retirement date is in a closed period the reversal is dated today, recorded as an admin override.' : undefined}
+        errorFallback="Could not undo the retirement." onCancel={() => setUndoing(null)}
+        onConfirm={async (reason) => { if (!undoing) return; await financeRecordActionsApi.undoRetirement(undoing.id, undoBody(reason, isAdmin)); setUndoing(null); load() }} />
     </div>
   )
 }
@@ -448,6 +465,7 @@ export function TaxDepreciationTab({ canEdit }: { canEdit: boolean }) {
   const [dt, setDt] = useState<DeferredTaxReport | null>(null)
   const [error, setError] = useState<string[] | null>(null)
   const [openingFor, setOpeningFor] = useState<{ id: number; code: string } | null>(null)
+  const [showBlocks, setShowBlocks] = useState(false)
   const { blockOpts } = useBlocksAndLedgers()
   const [mapping, setMapping] = useState<Record<number, string>>({})
 
@@ -479,6 +497,8 @@ export function TaxDepreciationTab({ canEdit }: { canEdit: boolean }) {
       <div style={{ display: 'flex', gap: 12, alignItems: 'flex-end', flexWrap: 'wrap', marginBottom: 14 }}>
         <Field label="Financial year" style={{ flex: '0 1 120px', minWidth: 110 }}><input style={inputStyle} value={fy} onChange={(e) => setFy(e.target.value.trim())} placeholder="2026-27" /></Field>
         <Field label="Tax rate for deferred tax %" style={{ flex: '0 1 190px', minWidth: 170 }}><input type="number" min={0} step="any" style={inputStyle} value={taxRate} onChange={(e) => setTaxRate(e.target.value)} /></Field>
+        <div style={{ flex: 1 }} />
+        <button type="button" style={secondaryBtnStyle} onClick={() => setShowBlocks(true)}>Income-tax blocks</button>
       </div>
       <InfoBanner>
         Income-tax Act depreciation on each block&apos;s written-down value (Sec 32, Rule 5) — report only, nothing is posted. Additions put to use for
@@ -552,7 +572,83 @@ export function TaxDepreciationTab({ canEdit }: { canEdit: boolean }) {
       )}
 
       {openingFor && <OpeningWdvSheet fy={fy} code={openingFor.code} onConfirm={saveOpening} onCancel={() => setOpeningFor(null)} />}
+      {showBlocks && <BlocksSheet canEdit={canEdit} onClose={() => { setShowBlocks(false); load() }} />}
     </div>
+  )
+}
+
+/** The Income-tax Act block master (Rule 5 rates): list, add, rename / change the rate, switch off. A block already
+ *  holding assets is never deleted — switch it off instead (it then stops being offered for new assets). */
+function BlocksSheet({ canEdit, onClose }: { canEdit: boolean; onClose: () => void }) {
+  const [blocks, setBlocks] = useState<ITAssetBlock[] | null>(null)
+  const [error, setError] = useState<string[] | null>(null)
+  const [editing, setEditing] = useState<ITAssetBlock | 'new' | null>(null)
+  const load = () => assetAccountingApi.blocks().then((b) => { setBlocks(b); setError(null) })
+    .catch((err: unknown) => setError(extractErrorMessages(err, 'Could not load the Income-tax blocks')))
+  useEffect(() => { load() }, [])
+  return (
+    <PortalModal title="Income-tax blocks" subtitle="Block of assets and its depreciation rate (Income-tax Act, Rule 5)" onClose={onClose} maxWidth={760} icon="box"
+      footer={<>
+        <button type="button" style={secondaryBtnStyle} onClick={onClose}>Close</button>
+        {canEdit && <button type="button" style={primaryBtnStyle} onClick={() => setEditing('new')}>+ New block</button>}
+      </>}>
+      <SheetBody>
+        <SheetError error={error} />
+        <TableWrap minWidth={600} maxHeight="420px">
+          <thead><tr><th style={thStyle}>Code <RowCount count={blocks?.length ?? 0} /></th><th style={thStyle}>Name</th><th style={numTh}>Rate</th><th style={numTh}>Assets</th><th style={thStyle}>Status</th><th style={thStyle}></th></tr></thead>
+          <tbody>
+            {!blocks ? <EmptyRow colSpan={6} text="Loading…" /> : blocks.length === 0 ? <EmptyRow colSpan={6} text="No blocks yet — add one with + New block." /> :
+              blocks.map((b) => (
+                <tr key={b.id}>
+                  <td style={{ ...tdStyle, fontWeight: 700 }}>{b.code}</td><td style={tdStyle}>{b.name}</td><td style={numTd}>{b.rate_pct}%</td>
+                  <td style={numTd}>{b.asset_count}</td>
+                  <td style={tdStyle}><StatusPill status={b.is_active ? 'active' : 'inactive'} labels={{ active: 'Active', inactive: 'Inactive' }} colors={{ active: '#16a34a', inactive: '#94a3b8' }} /></td>
+                  <td style={tdStyle}>{canEdit && <button type="button" style={linkBtnStyle} onClick={() => setEditing(b)}>Edit</button>}</td>
+                </tr>
+              ))}
+          </tbody>
+        </TableWrap>
+      </SheetBody>
+      {editing && <BlockForm block={editing === 'new' ? null : editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load() }} />}
+    </PortalModal>
+  )
+}
+
+function BlockForm({ block, onClose, onSaved }: { block: ITAssetBlock | null; onClose: () => void; onSaved: () => void }) {
+  const [f, setF] = useState({ code: block?.code || '', name: block?.name || '', rate_pct: block ? String(block.rate_pct) : '', is_active: block ? block.is_active : true })
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string[] | null>(null)
+  const save = async () => {
+    setError(null)
+    if (!block && !f.code.trim()) { setError(['Enter the block code (e.g. PM-15).']); return }
+    if (!f.name.trim()) { setError(['Enter the block name (e.g. Plant & machinery — general).']); return }
+    const rate = Number(f.rate_pct)
+    if (!(rate > 0 && rate <= 100)) { setError(['Enter the rate as a percentage between 0 and 100 (e.g. 15).']); return }
+    setBusy(true)
+    try {
+      if (block) await assetAccountingApi.updateBlock(block.id, { name: f.name.trim(), rate_pct: rate, is_active: f.is_active })
+      else await assetAccountingApi.createBlock({ code: f.code.trim(), name: f.name.trim(), rate_pct: rate, is_active: f.is_active })
+      onSaved()
+    } catch (err: unknown) { setError(extractErrorMessages(err, 'Could not save the block')) } finally { setBusy(false) }
+  }
+  return (
+    <PortalModal title={block ? `Edit block ${block.code}` : 'New Income-tax block'} subtitle={block && block.asset_count > 0 ? `${block.asset_count} asset(s) in this block — a new rate applies to every year's schedule worked out from now.` : 'Block of assets (Income-tax Act, Rule 5)'}
+      onClose={onClose} maxWidth={620} icon="box" busy={busy}
+      footer={<SheetFooter onCancel={onClose} onSubmit={save} busy={busy} label={block ? 'Save changes' : 'Add block'} icon={block ? 'check' : 'plus'} />}>
+      <SheetBody>
+        <SheetError error={error} />
+        <SRow>
+          <SField label="Code" req style={sw(140)}><input style={sheetInput} value={f.code} disabled={!!block} maxLength={20} onChange={(e) => setF((p) => ({ ...p, code: e.target.value }))} placeholder="PM-15" /></SField>
+          <SField label="Rate %" req style={sw(110)}><input type="number" min={0} max={100} step="any" style={{ ...sheetInput, textAlign: 'right' }} value={f.rate_pct} onChange={(e) => setF((p) => ({ ...p, rate_pct: e.target.value }))} /></SField>
+        </SRow>
+        <SRow>
+          <SField label="Name" req style={sg(300, 520)}><input style={sheetInput} value={f.name} maxLength={150} onChange={(e) => setF((p) => ({ ...p, name: e.target.value }))} /></SField>
+        </SRow>
+        <label style={{ fontSize: 13, color: TEXT.body, display: 'flex', gap: 8, alignItems: 'center' }}>
+          <input type="checkbox" checked={f.is_active} onChange={(e) => setF((p) => ({ ...p, is_active: e.target.checked }))} /> Active (offered when an asset is mapped to a block)
+        </label>
+      </SheetBody>
+    </PortalModal>
   )
 }
 

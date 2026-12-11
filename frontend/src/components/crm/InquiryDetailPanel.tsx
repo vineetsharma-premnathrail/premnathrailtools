@@ -37,6 +37,8 @@ import LostReasonDialog, { LOST_STATUS } from '@/components/crm/LostReasonDialog
 import { inquiryStatusOptions, inquiryStatusColor, priorityOptions, priorityLabel, QUOTE_CONDITIONS, FOLLOW_UP_STATUSES } from '@/components/crm/constants'
 import { inputStyle, primaryBtnStyle, secondaryBtnStyle, dangerBtnStyle, ActivityPhotos, RevisionSelector, SpecDetailRow, SpecRevision, ComboBox, handleEnterAsTab, smallDangerBtnStyle, smallSecondaryBtnStyle, AnchoredMenu } from '@/components/crm/ui'
 import MessageDialog from '@/components/erp/MessageDialog'
+import ReasonSheet from '@/components/shared/ReasonSheet'
+import { crmRecordActionsApi } from '@/lib/crmRecordActionsApi'
 import { extractErrorMessages } from '@/lib/validation'
 import { refOf } from '@/lib/recordRef'
 import { segmentBtnStyle, RowCount, Pill, pillStyle, DetailCard, DetailSummary, DetailGroup, DetailRow } from '@/components/shared/ui'
@@ -82,6 +84,11 @@ export default function InquiryDetailPanel({ inquiryId, onDeleted }: { inquiryId
   const [tab, setTab] = useState<typeof TABS[number]>(tabFromUrl)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   const [lostStatusPending, setLostStatusPending] = useState(false)
+  const [changingLostReason, setChangingLostReason] = useState(false)
+  // A status that closes the inquiry is confirmed first (one click on the dropdown used to save it at once).
+  const [pendingStatus, setPendingStatus] = useState<string | null>(null)
+  const [showAdminDelete, setShowAdminDelete] = useState(false)
+  const [notice, setNotice] = useState('')
   const [editing, setEditing] = useState(false)
   const [revisions, setRevisions] = useState<SpecRevision[]>([])
   const [selectedRevId, setSelectedRevId] = useState<number | null>(null)
@@ -152,12 +159,13 @@ export default function InquiryDetailPanel({ inquiryId, onDeleted }: { inquiryId
   // Status/Priority are quick lead-info toggles, not a requirement change — keep
   // updated_at as it was so they don't re-arm the "Send Technical Requirement"
   // button (that button only cares about the requirement details changing).
-  const patchLeadInfo = async (payload: Record<string, unknown>) => {
+  const patchLeadInfo = async (payload: Record<string, unknown>, savedText?: string) => {
     if (!inquiry) return
     try {
       const prevUpdatedAt = inquiry.updated_at
       const updated = await crmApi.updateInquiry(inquiry.id, payload)
       setInquiry({ ...updated, updated_at: prevUpdatedAt })
+      if (savedText) { setNotice(savedText); setTimeout(() => setNotice(''), 3000) }
     } catch (err) {
       setError(extractErrorMessages(err, 'Could not save the change to this inquiry — reload the page and try again; if it keeps failing, check your connection.'))
     }
@@ -284,6 +292,7 @@ export default function InquiryDetailPanel({ inquiryId, onDeleted }: { inquiryId
               </button>}
               {canEditRecord && <button onClick={() => { setEditing(true); setTab('Info') }} data-tour="inq-edit-btn" style={secondaryBtnStyle}>Edit</button>}
               {canDeleteRecord && <button onClick={() => setShowDeleteConfirm(true)} data-tour="inq-delete-btn" style={dangerBtnStyle}>Delete</button>}
+              {isAdmin && !vis.preview && <button onClick={() => setShowAdminDelete(true)} data-tour="inq-admin-delete-btn" title="Delete although an old sales order refers to it — needs a reason, recorded in the audit log." style={dangerBtnStyle}>Delete (admin)</button>}
             </div>
             {inquiry.technical_offer_number && (
               <span style={{ fontSize: 11, color: '#78716c' }}>
@@ -349,9 +358,15 @@ export default function InquiryDetailPanel({ inquiryId, onDeleted }: { inquiryId
           }}
         />
       )}
+      {notice && <div role="status" style={{ padding: '8px 14px', marginBottom: 12, borderRadius: 10, background: 'rgba(22,163,74,0.08)', border: '1px solid rgba(22,163,74,0.2)', color: '#15803d', fontSize: 13 }}>{notice}</div>}
       {(tab === 'Info' || !seeTab(tab)) && !editing && (
         <InfoTab inquiry={inquiry} org={org} contact={contact} revisions={revisions} selectedRevId={selectedRevId} canModify={canEditRecord}
-          onChangeLeadInfo={(p) => (p.status === LOST_STATUS && !inquiry.lost_reason_code ? setLostStatusPending(true) : patchLeadInfo(p))} />
+          onChangeLostReason={() => setChangingLostReason(true)}
+          onChangeLeadInfo={(p) => {
+            if (p.status === LOST_STATUS && !inquiry.lost_reason_code) setLostStatusPending(true)
+            else if (typeof p.status === 'string' && INQ_CLOSING_STATUSES.includes(p.status)) setPendingStatus(p.status)
+            else patchLeadInfo(p, p.priority ? `Priority saved: ${priorityLabel(String(p.priority))}.` : p.status ? `Status saved: ${p.status}.` : undefined)
+          }} />
       )}
       {/* Role editor preview: the sub-tabs load their own records, so the preview only shows a note under them. */}
       {tab !== 'Info' && seeTab(tab) && vis.preview && <p style={{ fontSize: 13, color: '#78716c', padding: '14px 16px', borderRadius: 12, background: '#fff', border: '1px dashed rgba(0,0,0,0.12)', margin: 0 }}>Shown with the real records on the page; the preview only decides whether this tab is offered.</p>}
@@ -397,13 +412,50 @@ export default function InquiryDetailPanel({ inquiryId, onDeleted }: { inquiryId
 
       <LostReasonDialog
         open={lostStatusPending}
-        onConfirm={(d) => { setLostStatusPending(false); patchLeadInfo({ status: LOST_STATUS, ...d }) }}
+        onConfirm={(d) => { setLostStatusPending(false); patchLeadInfo({ status: LOST_STATUS, ...d }, 'Inquiry closed as not ordered.') }}
         onCancel={() => setLostStatusPending(false)}
+      />
+      <LostReasonDialog
+        open={changingLostReason}
+        title="Change lost reason"
+        subtitle="Correct why this inquiry was lost. The status stays Closed - Not Ordered; the change is kept in the inquiry's history."
+        confirmLabel="Save lost reason"
+        initial={{ lost_reason_code: inquiry.lost_reason_code || '', lost_to_competitor: inquiry.lost_to_competitor || null, lost_remarks: inquiry.lost_remarks || null }}
+        onConfirm={(d) => { setChangingLostReason(false); patchLeadInfo({ ...d }, 'Lost reason saved.') }}
+        onCancel={() => setChangingLostReason(false)}
+      />
+      <ConfirmDialog
+        open={!!pendingStatus}
+        title="Close this inquiry?"
+        message={`Set the status of ${inquiry.universal_id} to "${pendingStatus}"? This closes the inquiry in the pipeline. You can change the status back later if it was a mistake.`}
+        confirmLabel="Change status"
+        danger={false}
+        onConfirm={() => { const s = pendingStatus; setPendingStatus(null); if (s) patchLeadInfo({ status: s }, `Status saved: ${s}.`) }}
+        onCancel={() => setPendingStatus(null)}
+      />
+      <ReasonSheet
+        open={showAdminDelete}
+        title={`Delete ${inquiry.universal_id} (admin)`}
+        subtitle="Admin override: deletes the inquiry although an old sales order refers to it. An inquiry that a project or R&D work still uses is never deleted."
+        label="Reason for admin override"
+        requireValue
+        confirmLabel="Delete (admin)"
+        hint="At least 10 characters. It is recorded in the audit log."
+        onConfirm={async (reason) => {
+          await crmRecordActionsApi.deleteInquiry(inquiry.id, reason)
+          setShowAdminDelete(false)
+          if (onDeleted) onDeleted()
+          else router.push('/dashboard/crm/inquiries')
+        }}
+        onCancel={() => setShowAdminDelete(false)}
       />
     </div>
   )
 }
 
+
+// Statuses that close the inquiry: picked from the Info tab they ask for a confirm first.
+const INQ_CLOSING_STATUSES = ['Closed - Ordered', 'Closed - Not Ordered']
 
 const LOST_REASON_LABELS: Record<string, string> = {
   price: 'Price too high', technical: 'Technical / specification', delivery: 'Delivery period', budget_dropped: 'Budget dropped',
@@ -413,7 +465,7 @@ const LOST_REASON_LABELS: Record<string, string> = {
 /** A role's allowed choices, plus the record's own current value so an existing record never shows a blank. */
 const keepCurrent = (choices: string[], current?: string | null) => (current && !choices.includes(current) ? [...choices, current] : choices)
 
-function InfoTab({ inquiry, org, contact, revisions, selectedRevId, canModify, onChangeLeadInfo }: { inquiry: Inquiry; org: Organization | null; contact: OrgContact | null; revisions: SpecRevision[]; selectedRevId: number | null; canModify: boolean; onChangeLeadInfo: (payload: Record<string, unknown>) => void }) {
+function InfoTab({ inquiry, org, contact, revisions, selectedRevId, canModify, onChangeLeadInfo, onChangeLostReason }: { inquiry: Inquiry; org: Organization | null; contact: OrgContact | null; revisions: SpecRevision[]; selectedRevId: number | null; canModify: boolean; onChangeLeadInfo: (payload: Record<string, unknown>) => void; onChangeLostReason?: () => void }) {
   const selectedRev = revisions.find((r) => r.id === selectedRevId) || null
   const changeFor = (field: string) => selectedRev?.changes.find((c) => c.field === field)
   const { canFeature } = useCan()
@@ -492,7 +544,12 @@ function InfoTab({ inquiry, org, contact, revisions, selectedRevId, canModify, o
           {seePrices && inquiry.expected_value != null && <DetailRow label="Expected value">₹{Number(inquiry.expected_value).toLocaleString('en-IN')}</DetailRow>}
           {inquiry.probability != null && <DetailRow label="Win probability">{inquiry.probability}%</DetailRow>}
           {inquiry.expected_order_date && <DetailRow label="Expected order">{formatDate(inquiry.expected_order_date)}</DetailRow>}
-          {lostReason && <DetailRow label="Lost reason">{lostReason}</DetailRow>}
+          {lostReason && <DetailRow label="Lost reason">
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              {lostReason}
+              {canModify && onChangeLostReason && <button type="button" onClick={onChangeLostReason} data-tour="inq-change-lost-reason-btn" style={smallSecondaryBtnStyle}>Change lost reason</button>}
+            </span>
+          </DetailRow>}
         </DetailGroup></VisSection>
 
         <VisSection vis={vis} k="inq_detail_product"><DetailGroup title="Product Requirement" last>
@@ -644,7 +701,15 @@ export function QuotationsTab({ parent, record, org, contact }: { parent: { kind
   // Product master (active + in development): products, and applications / attachments (type 'application'): every quotation line is chosen from it.
   const [quotationProducts, setQuotationProducts] = useState<CrmQuotationProduct[]>([])
   const [quotationApplications, setQuotationApplications] = useState<CrmQuotationApplication[]>([])
-  const [paymentTerms, setPaymentTerms] = useState<{ id: number; label: string; description?: string | null }[]>([])
+  const [paymentTerms, setPaymentTerms] = useState<{ id: number; label: string; description?: string | null; is_default?: boolean }[]>([])
+  // Admin override (2026-12-10): a finalised quotation can still be edited / any quotation deleted by an admin.
+  const isAdminQ = me?.role === 'admin'
+  const [adminEditFor, setAdminEditFor] = useState<QuotationItem | null>(null)
+  const [overrideReason, setOverrideReason] = useState('')
+  const [deletingQuot, setDeletingQuot] = useState<QuotationItem | null>(null)
+  // CRM › Settings › Payment Terms › Set as default: a new quotation starts with that term's clauses.
+  const defaultTerm = paymentTerms.find((t) => t.is_default)
+  const defaultTermsHtml = () => (defaultTerm ? clauseListHtml(clausesOf(defaultTerm.description || defaultTerm.label)) : '')
   const [quotRevisions, setQuotRevisions] = useState<Record<number, SpecRevision[]>>({})
   const [selectedQuotRev, setSelectedQuotRev] = useState<Record<number, number | null>>({})
   const [saving, setSaving] = useState(false)
@@ -772,6 +837,17 @@ export function QuotationsTab({ parent, record, org, contact }: { parent: { kind
     setRevisingQuot(null)
     setRevisionSource(null)
     setPastQuery('')
+    setOverrideReason('')
+  }
+
+  const deleteQuot = async (q: QuotationItem) => {
+    setDeletingQuot(null)
+    try {
+      await crmRecordActionsApi.deleteQuotation(parent, q.id)
+      load()
+    } catch (err) {
+      setTabError({ title: 'Quotation Not Deleted', message: extractErrorMessages(err, `Could not delete ${q.quot_number || 'this quotation'}. Refresh the page and try again.`) })
+    }
   }
 
   // The commercial part of a quotation (pricing, items' terms) — shared by Revise and "Fill from a past quotation".
@@ -996,6 +1072,7 @@ export function QuotationsTab({ parent, record, org, contact }: { parent: { kind
       }
       delete payload.customer_response
       delete payload.submitted_date
+      if (overrideReason) payload.override_reason = overrideReason
     }
     setSaving(true)
     try {
@@ -1015,7 +1092,7 @@ export function QuotationsTab({ parent, record, org, contact }: { parent: { kind
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       {(canCreateQuote || canModify || quotations.some(canModifyQuot)) && (
         <div>
-          {canCreateQuote && <button onClick={() => { setFormError(''); setForm(emptyForm); setItems([{ ...emptyLineItem }]); setRevisingQuot(null); setRevisionSource(null); setShowForm(true) }} data-tour="quotation-create-btn" style={primaryBtnStyle}>+ Create Quote</button>}
+          {canCreateQuote && <button onClick={() => { setFormError(''); setForm({ ...emptyForm, terms_html: defaultTermsHtml() }); setItems([{ ...emptyLineItem }]); setRevisingQuot(null); setRevisionSource(null); setShowForm(true) }} data-tour="quotation-create-btn" style={primaryBtnStyle}>+ Create Quote</button>}
           {/* Create and Revise both open the form as a popup (FormSheet is portalled to body —
               the glass cards' backdrop-filter would clip a fixed overlay), so the saved
               quotation card is never shown side by side with an inline edit copy. */}
@@ -1420,10 +1497,45 @@ export function QuotationsTab({ parent, record, org, contact }: { parent: { kind
                   Edit
                 </button>
               )}
+              {isAdminQ && !['draft', 'submitted'].includes(q.status || 'draft') && (
+                <button onClick={() => setAdminEditFor(q)} data-tour={qIdx === 0 ? 'quot-admin-edit-btn' : undefined} title="Edit this finalised quotation anyway — needs a reason; saving makes it a draft revision that needs approval again." style={{ ...smallSecondaryBtnStyle }}>
+                  Edit (admin)
+                </button>
+              )}
+              {/* Quotations are legal offers: only an admin deletes one (the server also refuses one an order was raised from). */}
+              {isAdminQ && canFeature('crm', 'inquiries_tenders', 'quotations', 'delete') && (
+                <button onClick={() => setDeletingQuot(q)} data-tour={qIdx === 0 ? 'quot-delete-btn' : undefined} style={{ ...smallDangerBtnStyle }}>
+                  Delete
+                </button>
+              )}
             </div>
           </div>
         ))
       )}
+      <ConfirmDialog
+        open={!!deletingQuot}
+        title={`Delete ${deletingQuot?.quot_number || 'this quotation'}?`}
+        message={`Quotation ${deletingQuot?.quot_number || ''} and its revision history are removed; its number is never re-used. A quotation an order was raised from can't be deleted. This cannot be undone.`}
+        onConfirm={() => deletingQuot && deleteQuot(deletingQuot)}
+        onCancel={() => setDeletingQuot(null)}
+      />
+      <ReasonSheet
+        open={!!adminEditFor}
+        title={`Edit ${adminEditFor?.quot_number || 'quotation'} (admin)`}
+        subtitle={`Admin override: ${adminEditFor?.quot_number || 'this quotation'} is finalised (${adminEditFor?.status || ''}). Saving the edit makes it a new draft revision that needs approval again before it is sent.`}
+        label="Reason for admin override"
+        requireValue
+        danger={false}
+        confirmLabel="Continue to edit"
+        hint="At least 10 characters. It is recorded in the audit log when you save."
+        onConfirm={(reason) => {
+          if (reason.length < 10) return 'Write at least 10 characters — why this finalised quotation must change.'
+          const q = adminEditFor
+          setAdminEditFor(null)
+          if (q) { startRevise(q); setOverrideReason(reason) }
+        }}
+        onCancel={() => setAdminEditFor(null)}
+      />
       <MessageDialog open={!!pdfError} variant="error" title="Download Failed" message={pdfError} onClose={() => setPdfError('')} />
       <MessageDialog open={!!tabError} variant="error" title={tabError?.title || 'Quotation Action Failed'} message={tabError?.message || ''} onClose={() => setTabError(null)} />
     </div>
@@ -1564,6 +1676,9 @@ function ActivitiesTab({ inquiry, org }: { inquiry: Inquiry; org: Organization |
   // (default = its creator and the person it is assigned to).
   const canEditActivity = (a: CrmActivity) => canFeature('crm', 'inquiries_tenders', 'followups', 'edit') && activityChangeable(user, a)
   const changeStatus = (a: CrmActivity, status: string) => crmApi.updateActivity(a.id, { status }).then(load)
+  // Closing a follow-up is confirmed first (it used to save on one click); Open / Hold save at once.
+  const [closingActivity, setClosingActivity] = useState<CrmActivity | null>(null)
+  const pickStatus = (a: CrmActivity, status: string) => (status === 'Closed' ? setClosingActivity(a) : changeStatus(a, status))
 
   const handleDelete = async () => {
     if (!deletingActivity) return
@@ -1652,7 +1767,7 @@ function ActivitiesTab({ inquiry, org }: { inquiry: Inquiry; org: Organization |
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <button onClick={() => setViewingActivity(a)} data-tour={idx === 0 ? 'activity-row-view-btn' : undefined} style={{ ...smallSecondaryBtnStyle }}>View</button>
               {canEditActivity(a) && <button onClick={() => startEdit(a)} data-tour={idx === 0 ? 'activity-row-edit-btn' : undefined} style={{ ...smallSecondaryBtnStyle }}>Edit</button>}
-              {canEditActivity(a) && <ChangeStatusButton currentStatus={a.status || FOLLOW_UP_STATUSES[0]} statuses={FOLLOW_UP_STATUSES} onSelect={(s) => changeStatus(a, s)} tourId={idx === 0 ? 'inq-followup-change-status-btn' : undefined} />}
+              {canEditActivity(a) && <ChangeStatusButton currentStatus={a.status || FOLLOW_UP_STATUSES[0]} statuses={FOLLOW_UP_STATUSES} onSelect={(s) => pickStatus(a, s)} tourId={idx === 0 ? 'inq-followup-change-status-btn' : undefined} />}
               {canFeature('crm', 'inquiries_tenders', 'followups', 'print') && <button disabled={exportingMomId === a.id} onClick={() => exportMom(a)} data-tour={idx === 0 ? 'activity-row-export-mom-btn' : undefined} style={{ ...smallSecondaryBtnStyle, opacity: exportingMomId === a.id ? 0.7 : 1 }}>
                 {exportingMomId === a.id ? 'Exporting…' : 'Export MoM'}
               </button>}
@@ -1672,6 +1787,15 @@ function ActivitiesTab({ inquiry, org }: { inquiry: Inquiry; org: Organization |
         message="Delete this follow-up entry? This action cannot be undone."
         onConfirm={handleDelete}
         onCancel={() => setDeletingActivity(null)}
+      />
+      <ConfirmDialog
+        open={!!closingActivity}
+        title="Close this follow-up?"
+        message={`Mark the follow-up "${closingActivity?.subject || closingActivity?.activity_type || ''}" as Closed? It leaves the open follow-up lists; you can set it back to Open later.`}
+        confirmLabel="Close follow-up"
+        danger={false}
+        onConfirm={() => { const a = closingActivity; setClosingActivity(null); if (a) changeStatus(a, 'Closed') }}
+        onCancel={() => setClosingActivity(null)}
       />
     </div>
   )

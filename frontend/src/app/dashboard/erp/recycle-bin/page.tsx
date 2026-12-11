@@ -4,7 +4,9 @@ import { useEffect, useState } from 'react'
 import { canChangeRecord, useCan } from '@/lib/permissions'
 import { erpApi } from '@/lib/api'
 import ErpNav, { useErpTabAccess } from '@/components/erp/ErpNav'
-import { Section, smallPrimaryBtnStyle } from '@/components/shared/ui'
+import { Section, smallDangerBtnStyle, smallPrimaryBtnStyle } from '@/components/shared/ui'
+import ReasonSheet from '@/components/shared/ReasonSheet'
+import { erpRecordActionsApi } from '@/lib/erpRecordActionsApi'
 import MessageDialog from '@/components/erp/MessageDialog'
 import { extractErrorMessages } from '@/lib/validation'
 import { formatDate } from '@/lib/format'
@@ -43,6 +45,20 @@ export default function RecycleBinPage() {
   const [srs, setSrs] = useState<DeletedSR[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | string[]>('')
+  // Admin only (owner, 2026-12-10): remove a Recycle Bin item for good, with a reason (audited).
+  const isAdmin = user?.role === 'admin'
+  const [purging, setPurging] = useState<{ kind: 'machine' | 'sr'; id: number; label: string } | null>(null)
+  const purge = async (reason: string) => {
+    if (!purging) return
+    try {
+      if (purging.kind === 'machine') await erpRecordActionsApi.purgeMachine(purging.id, reason)
+      else await erpRecordActionsApi.purgeServiceRequest(purging.id, reason)
+    } catch (err) {
+      return extractErrorMessages(err, `Could not delete ${purging.label} for good — check your connection and try again.`)
+    }
+    setPurging(null)
+    load()
+  }
 
   const load = async () => {
     setLoading(true)
@@ -107,6 +123,7 @@ export default function RecycleBinPage() {
                   secondary={[p.model_name, p.client_company].filter(Boolean).join(' · ')}
                   deletedAt={p.deleted_at}
                   onRestore={canRestoreProjects ? () => restoreProject(p.id) : undefined}
+                  onPurge={isAdmin ? () => setPurging({ kind: 'machine', id: p.id, label: `machine ${p.serial_number}` }) : undefined}
                 />
               ))
             )}
@@ -125,6 +142,7 @@ export default function RecycleBinPage() {
                   secondary={`${sr.issue_description || ''} — ${sr.days_remaining} day(s) left`}
                   deletedAt={sr.deleted_at}
                   onRestore={canRestoreSr(sr) ? () => restoreSr(sr.id) : undefined}
+                  onPurge={isAdmin ? () => setPurging({ kind: 'sr', id: sr.id, label: `service request ${sr.request_number}` }) : undefined}
                 />
               ))
             )}
@@ -132,11 +150,24 @@ export default function RecycleBinPage() {
           </div>
         </div>
       )}
+      <ReasonSheet
+        open={!!purging}
+        icon="trash"
+        title={purging ? `Delete ${purging.label} for good (admin)` : ''}
+        message={purging ? `This removes ${purging.label}${purging.kind === 'machine' ? ', its uploaded documents and letters' : ', its materials, visits and files'} permanently — it can't be restored. Refused while another record still points at it.` : ''}
+        label="Reason for admin override"
+        placeholder="Why must it be removed for good? (at least 10 characters)"
+        confirmLabel="Delete for good"
+        requireValue
+        danger
+        onConfirm={purge}
+        onCancel={() => setPurging(null)}
+      />
     </div>
   )
 }
 
-function RecycleRow({ primary, secondary, deletedAt, onRestore }: { primary: string; secondary?: string; deletedAt: string | null; onRestore?: () => void }) {
+function RecycleRow({ primary, secondary, deletedAt, onRestore, onPurge }: { primary: string; secondary?: string; deletedAt: string | null; onRestore?: () => void; onPurge?: () => void }) {
   return (
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px', borderRadius: 12, background: 'rgba(255,255,255,.16)', backdropFilter: 'blur(28px)', WebkitBackdropFilter: 'blur(28px)', border: '1px solid rgba(255,255,255,.24)', boxShadow: '0 12px 32px rgba(15,23,42,0.16), 0 2px 6px rgba(15,23,42,.08), inset 0 1px 0 rgba(255,255,255,.35)' }}>
       <div>
@@ -145,15 +176,22 @@ function RecycleRow({ primary, secondary, deletedAt, onRestore }: { primary: str
           {secondary} {deletedAt ? `· Deleted ${formatDate(deletedAt)}` : ''}
         </p>
       </div>
-      {onRestore && (
-        <button
-          data-tour="erp-bin-restore-btn"
-          onClick={onRestore}
-          style={smallPrimaryBtnStyle}
-        >
-          Restore
-        </button>
-      )}
+      <div style={{ display: 'flex', gap: 6 }}>
+        {onRestore && (
+          <button
+            data-tour="erp-bin-restore-btn"
+            onClick={onRestore}
+            style={smallPrimaryBtnStyle}
+          >
+            Restore
+          </button>
+        )}
+        {onPurge && (
+          <button type="button" onClick={onPurge} style={smallDangerBtnStyle} aria-label={`Delete ${primary} for good (admin)`}>
+            Delete for good (admin)
+          </button>
+        )}
+      </div>
     </div>
   )
 }

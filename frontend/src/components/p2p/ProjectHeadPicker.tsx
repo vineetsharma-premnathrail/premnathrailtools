@@ -10,6 +10,9 @@ import { p2pApi, usersApi } from '@/lib/api'
 import SearchableSelect from '@/components/erp/SearchableSelect'
 import { FormSheet, SheetSection, SheetIcon, SheetError, Req, SHEET, sheetBtn, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
 import { extractErrorMessages } from '@/lib/validation'
+import { p2pRecordActionsApi } from '@/lib/p2pRecordActionsApi'
+import ConfirmDialog from '@/components/erp/ConfirmDialog'
+import MessageDialog from '@/components/erp/MessageDialog'
 
 export const PROJECT_HEAD_PURPOSES = ['customer_order', 'machine_project', 'stock']
 
@@ -29,6 +32,9 @@ export default function ProjectHeadPicker({ pr, canChange, onChanged, tour, hide
   const [pick, setPick] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | string[]>('')
+  // Remove the Project Head (2026-12-10) - refused by the server once they approved the requisition.
+  const [confirmClear, setConfirmClear] = useState(false)
+  const [clearError, setClearError] = useState<string | string[]>('')
 
   useEffect(() => {
     if (!open || people) return
@@ -66,7 +72,20 @@ export default function ProjectHeadPicker({ pr, canChange, onChanged, tour, hide
             <SheetIcon name={pr.project_head_name ? 'edit' : 'plus'} size={13} />{pr.project_head_name ? 'Change' : 'Add Project Head'}
           </button>
         )}
+        {canChange && pr.project_head_id && (
+          <button type="button" onClick={() => setConfirmClear(true)}
+            style={{ ...sheetBtn('secondary', '#b91c1c'), height: 28, padding: '0 10px', fontSize: 12 }}>Remove</button>
+        )}
       </div>
+      <ConfirmDialog open={confirmClear} title="Remove the Project Head?" confirmLabel="Remove"
+        message={`${pr.project_head_name || 'The Project Head'} is taken off ${pr.p2p_number || 'this requisition'}; the PO approval's Project head stage is skipped from now on. Not possible once they approved the requisition.`}
+        onConfirm={async () => {
+          setConfirmClear(false)
+          try { await p2pRecordActionsApi.clearProjectHead(pr.id); onChanged() } catch (err) {
+            setClearError(extractErrorMessages(err, 'The Project Head could not be removed.'))
+          }
+        }} onCancel={() => setConfirmClear(false)} />
+      <MessageDialog open={!!clearError} variant="error" title="Project Head not removed" message={clearError} onClose={() => setClearError('')} />
       {open && (
         <FormSheet width={560} icon="user" title={pr.project_head_name ? 'Change Project Head' : 'Add Project Head'}
           subtitle={`${pr.p2p_number || 'This requisition'} — the PO's "Project head" approval goes to this person the next time it is sent for approval.`}

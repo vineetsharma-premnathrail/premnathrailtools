@@ -15,7 +15,7 @@ AND the caller's role on the record (see workflow.py for who counts as what).
 """
 from datetime import date
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, UploadFile
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -40,9 +40,10 @@ from app.modules.projects.schemas.milestone import PmMilestoneSubmitPayload, PmM
 from app.modules.projects.schemas.task import (
     PmMessageResponse, PmMilestoneWorkspaceResponse, PmProjectTaskResponse, PmSelfTaskCreate, PmSubtaskCreate,
     PmSubtaskResponse, PmSubtaskUpdate, PmTaskCommentPayload, PmTaskCompletePayload, PmTaskCreate, PmTaskDetailResponse, PmTaskReasonPayload,
-    PmTaskUpdatePayload, PmTimeLogCreate,
+    PmTaskUpdatePayload, PmTimeLogCreate, PmTimeLogUpdate, PmPostEdit, PmOverrideReason,
 )
-from app.modules.projects import views, workflow as wf
+from app.modules.projects import record_actions, views, workflow as wf
+from app.core.admin_override import admin_override
 from app.modules.projects import access as pm_access
 from app.core.data_scope import apply_scope, ensure_in_scope
 from app.utils.value_diff import changed as value_changed
@@ -895,6 +896,97 @@ async def delete_time(log_id: int, db: Session = Depends(get_db), user: User = D
     return views.task_detail(db, t, user)
 
 
+@router.patch("/time/{log_id}", response_model=PmTaskDetailResponse)
+async def update_time(log_id: int, payload: PmTimeLogUpdate, db: Session = Depends(get_db), user: User = Depends(_work_access(("my_tasks",), "edit"))):
+    """Correct your own time entry (date, hours, note) while the project is active — same rules as logging it."""
+    lg = db.get(PmTaskTimeLog, log_id)
+    if not lg:
+        raise HTTPException(status_code=404, detail=f"Time entry #{log_id} not found — refresh the page.")
+    if lg.user_id != user.id and not wf.is_admin(user):
+        raise HTTPException(status_code=403, detail="You can only correct your own time entries.")
+    t = _task_or_404(db, lg.task_id, user)
+    wf.require_project_active(_project(db, t.project_id))
+    updates = payload.model_dump(exclude_unset=True)
+    work_date = updates.get("work_date") or lg.work_date
+    hours = updates["hours"] if updates.get("hours") is not None else lg.hours
+    if work_date > date.today():
+        raise HTTPException(status_code=422, detail="You can't log time for a future date.")
+    if not (0 < hours <= 24):
+        raise HTTPException(status_code=422, detail="Hours must be more than 0 and at most 24.")
+    day_total = db.query(func.coalesce(func.sum(PmTaskTimeLog.hours), 0)).filter(
+        PmTaskTimeLog.user_id == lg.user_id, PmTaskTimeLog.work_date == work_date, PmTaskTimeLog.id != lg.id).scalar() or 0
+    if day_total + hours > 24:
+        raise HTTPException(status_code=422, detail=f"{day_total:g} h are already logged on {work_date:%d-%m-%Y} across other tasks; {hours:g} h more would pass 24 h.")
+    before = f"{lg.work_date:%d-%m-%Y} {lg.hours:g} h"
+    lg.work_date, lg.hours = work_date, hours
+    if "note" in updates:
+        lg.note = (updates["note"] or "").strip() or None
+    wf.audit(db, t.project_id, user, "time_log_edited", f"Time on '{t.title}' corrected by {wf.user_label(user)}: {before} → {lg.work_date:%d-%m-%Y} {lg.hours:g} h.", subtab_key="tasks")
+    db.commit()
+    return views.task_detail(db, t, user)
+
+
+def _post_lock(db: Session, user: User, author_id: int | None, created_at, replied: bool, override: str | None, *, what: str,
+               action: str, entity_type: str, entity_id: int, project_id: int, old_text: str | None) -> str | None:
+    """The own-post rule (record_actions.own_post_lock) or the admin override. Returns the override reason when used."""
+    lock = record_actions.own_post_lock(author_id, created_at, user, replied)
+    if not lock:
+        return None
+    if not override:
+        raise HTTPException(status_code=409 if author_id == user.id else 403,
+                            detail=f"This {what} can't be {'changed' if action == 'edit' else 'removed'}: {lock} Write a new one to correct it.")
+    return admin_override(db, user, reason=override, lock=f"This {what} is locked: {lock}", entity_type=entity_type, entity_id=entity_id,
+                          module_key="projects", action=action, summary=f"{what.capitalize()} #{entity_id} {'edited' if action == 'edit' else 'removed'}",
+                          old_value={"text": old_text})
+
+
+def _comment_for_change(db: Session, comment_id: int, user: User) -> tuple[PmTaskUpdate, PmProjectTask, bool]:
+    c = db.get(PmTaskUpdate, comment_id)
+    if not c or c.kind != "comment":
+        raise HTTPException(status_code=404, detail=f"Comment #{comment_id} not found — it may have been removed. Reload the task.")
+    t = _task_or_404(db, c.task_id, user)
+    _require_view_task(db, user, t)
+    project = _project(db, t.project_id)
+    if project.status in ("closed", "cancelled"):
+        raise HTTPException(status_code=409, detail=f"Project {project.project_code} is {wf.PROJECT_STATUS_LABELS[project.status]}; its comments are kept as they are.")
+    replied = db.query(PmTaskUpdate.id).filter(PmTaskUpdate.task_id == c.task_id, PmTaskUpdate.kind == "comment", PmTaskUpdate.id > c.id,
+                                               PmTaskUpdate.user_id != c.user_id).first() is not None
+    return c, t, replied
+
+
+@router.patch("/comments/{comment_id}", response_model=PmTaskDetailResponse)
+async def edit_comment(comment_id: int, payload: PmPostEdit, db: Session = Depends(get_db),
+                       user: User = Depends(_work_access(("my_tasks", "department_work"), "edit"))):
+    """Correct your own task comment the same day, before anyone else comments; an admin any time with a reason."""
+    c, t, replied = _comment_for_change(db, comment_id, user)
+    used = _post_lock(db, user, c.user_id, c.created_at, replied, payload.override_reason, what="comment", action="edit",
+                      entity_type="pm_task_comment", entity_id=c.id, project_id=t.project_id, old_text=c.comment)
+    text = (payload.comment or "").strip()
+    if not text:
+        raise HTTPException(status_code=422, detail="The comment can't be empty — remove it instead.")
+    if text != c.comment:
+        old = c.comment or ""
+        c.comment, c.edited_at = text, wf.now()
+        wf.audit(db, t.project_id, user, "task_comment_edited", f"Comment on '{t.title}' edited by {wf.user_label(user)}. Before: {old[:200]}"
+                 + (f" (admin override: {used})" if used else ""), subtab_key="tasks")
+    db.commit()
+    return views.task_detail(db, t, user)
+
+
+@router.delete("/comments/{comment_id}", response_model=PmTaskDetailResponse)
+async def delete_comment(comment_id: int, payload: PmOverrideReason | None = Body(None), db: Session = Depends(get_db),
+                         user: User = Depends(_work_access(("my_tasks", "department_work"), "edit"))):
+    """Remove your own task comment the same day, before anyone else comments; an admin any time with a reason. Its text stays in History."""
+    c, t, replied = _comment_for_change(db, comment_id, user)
+    used = _post_lock(db, user, c.user_id, c.created_at, replied, payload.override_reason if payload else None, what="comment", action="delete",
+                      entity_type="pm_task_comment", entity_id=c.id, project_id=t.project_id, old_text=c.comment)
+    wf.audit(db, t.project_id, user, "task_comment_deleted", f"Comment on '{t.title}' by {wf.name_of(db, c.user_id) or 'someone'} removed by "
+             f"{wf.user_label(user)}: {(c.comment or '')[:300]}" + (f" (admin override: {used})" if used else ""), subtab_key="tasks")
+    db.delete(c)
+    db.commit()
+    return views.task_detail(db, t, user)
+
+
 # ── Milestone team chat ────────────────────────────────────────────────
 
 @router.get("/milestones/{milestone_id}/messages", response_model=list[PmMessageResponse])
@@ -944,6 +1036,61 @@ async def post_message(milestone_id: int, body: str = Form(""), mention_user_ids
                    "pm_mention", "pm_milestone", m.id)
     db.commit()
     return views.message_list(db, [msg])[0]
+
+
+def _message_for_change(db: Session, message_id: int, user: User) -> tuple[PmMilestoneMessage, PmProjectMilestone, bool]:
+    msg = db.get(PmMilestoneMessage, message_id)
+    if not msg:
+        raise HTTPException(status_code=404, detail=f"Message #{message_id} not found — it may have been removed. Reload the chat.")
+    m = _milestone_or_404(db, msg.milestone_id, user)
+    _require_view_milestone(db, user, m)
+    project = _project(db, m.project_id)
+    if project.status in ("closed", "cancelled"):
+        raise HTTPException(status_code=409, detail=f"Project {project.project_code} is {wf.PROJECT_STATUS_LABELS[project.status]}; its chat is read-only.")
+    replied = db.query(PmMilestoneMessage.id).filter(PmMilestoneMessage.milestone_id == msg.milestone_id, PmMilestoneMessage.id > msg.id,
+                                                     PmMilestoneMessage.user_id != msg.user_id).first() is not None
+    return msg, m, replied
+
+
+@router.patch("/messages/{message_id}", response_model=PmMessageResponse)
+async def edit_message(message_id: int, payload: PmPostEdit, db: Session = Depends(get_db),
+                       user: User = Depends(_work_access(("my_tasks", "department_work"), "edit"))):
+    """Correct your own chat message the same day, before anyone else writes; an admin any time with a reason."""
+    msg, m, replied = _message_for_change(db, message_id, user)
+    used = _post_lock(db, user, msg.user_id, msg.created_at, replied, payload.override_reason, what="message", action="edit",
+                      entity_type="pm_milestone_message", entity_id=msg.id, project_id=m.project_id, old_text=msg.body)
+    text = (payload.body or "").strip()
+    has_files = db.query(PmProjectDocument.id).filter(PmProjectDocument.message_id == msg.id, PmProjectDocument.is_deleted.is_(False)).first()
+    if not text and not has_files:
+        raise HTTPException(status_code=422, detail="The message can't be empty — remove it instead.")
+    if text != (msg.body or ""):
+        old = msg.body or ""
+        msg.body, msg.edited_at = text or None, wf.now()
+        wf.audit(db, m.project_id, user, "chat_message_edited", f"Message in '{m.title}' edited by {wf.user_label(user)}. Before: {old[:200]}"
+                 + (f" (admin override: {used})" if used else ""))
+    db.commit()
+    return views.message_list(db, [msg])[0]
+
+
+@router.delete("/messages/{message_id}")
+async def delete_message(message_id: int, payload: PmOverrideReason | None = Body(None), db: Session = Depends(get_db),
+                         user: User = Depends(_work_access(("my_tasks", "department_work"), "edit"))):
+    """Remove your own chat message (and the files sent with it) the same day, before anyone else writes;
+    an admin any time with a reason. Its text stays in History."""
+    msg, m, replied = _message_for_change(db, message_id, user)
+    used = _post_lock(db, user, msg.user_id, msg.created_at, replied, payload.override_reason if payload else None, what="message", action="delete",
+                      entity_type="pm_milestone_message", entity_id=msg.id, project_id=m.project_id, old_text=msg.body)
+    docs = db.query(PmProjectDocument).filter(PmProjectDocument.message_id == msg.id).all()
+    for doc in docs:
+        if not doc.is_deleted:
+            await soft_delete(db, doc, user)
+        doc.message_id = None
+    wf.audit(db, m.project_id, user, "chat_message_deleted", f"Message in '{m.title}' by {wf.name_of(db, msg.user_id) or 'someone'} removed by "
+             f"{wf.user_label(user)}: {(msg.body or '')[:300]}" + (f" ({len(docs)} file(s) removed)" if docs else "")
+             + (f" (admin override: {used})" if used else ""))
+    db.delete(msg)
+    db.commit()
+    return {"message": "Message removed"}
 
 
 # ── User: sub-tasks ────────────────────────────────────────────────────

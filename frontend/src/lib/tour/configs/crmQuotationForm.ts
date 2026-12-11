@@ -43,6 +43,16 @@ const config: TourConfig = {
       why: 'Each save adds a new revision number (r1, r2…) and keeps the old values in the revision history, so you can always show what was quoted when.',
     },
     {
+      target: 'quot-admin-edit-btn',
+      title: 'Edit (admin)',
+      purpose: 'Admins only, on a finalised quotation (approved, sent, accepted, lost or expired). Asks for a reason, then opens the form; saving makes a new draft revision that needs approval again. The reason is recorded in the audit log.',
+    },
+    {
+      target: 'quot-delete-btn',
+      title: 'Delete',
+      purpose: 'Admins only. Deletes the quotation after a confirm; its number is never re-used. A quotation an order was raised from can\'t be deleted.',
+    },
+    {
       target: 'quot-new-revision-btn',
       title: 'Create revision from this quotation',
       purpose: 'Shown on every quotation that is no longer a draft (awaiting approval, approved, sent, accepted, lost or expired). Opens the new-quotation form already filled with this quotation\'s items, prices and terms, with the quote date and Valid Until reset.',

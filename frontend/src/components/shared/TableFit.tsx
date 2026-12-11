@@ -5,7 +5,10 @@ import { useEffect } from 'react'
 /*
  * TableFit - one mechanism that keeps EVERY table inside its card: long cell text is
  * cut with an ellipsis (full text on hover via the title attribute) instead of
- * scrolling sideways. Mount once in the dashboard layout; it renders nothing.
+ * scrolling sideways. When the card is too narrow for every column to stay readable
+ * (small window), columns keep a readable width and the card scrolls sideways
+ * (table-fit-scroll) - columns are never squeezed to a letter or two.
+ * Mount once in the dashboard layout; it renders nothing.
  *
  * How it works: a MutationObserver finds new/changed tables, a ResizeObserver on each
  * table's parent re-fits when the width changes. A fitted table gets the `table-fit`
@@ -23,7 +26,6 @@ const OFF_ROUTES = /^\/dashboard\/rnd\/(braking|hydraulic|load-distribution|qmax
 const TITLE_ROWS = 300
 const NEVER_CUT_PX = 170 // columns whose natural width is up to this are never truncated
 const MIN_TEXT_COL_PX = 80
-const HARD_MIN_PX = 40 // below this per flexible column the whole table shrinks proportionally
 const COMFORT_PX = 170 // a long-text column is first given up to this much before the rest is shared
 
 const clean = (s: string | null | undefined) => (s || '').replace(/\s+/g, ' ').trim()
@@ -65,7 +67,7 @@ function readGrid(table: HTMLTableElement): { head: HTMLTableCellElement[]; rows
  * badges and buttons included. Short columns (IDs, dates, status, actions...) get
  * their full natural width and are never cut; only wide text columns share what is left.
  */
-function measure(table: HTMLTableElement, avail: number): number[] | null {
+function measure(table: HTMLTableElement, avail: number): { pct: number[]; minPx: number } | null {
   const grid = readGrid(table)
   if (!grid) return null
   const { head, rows, ncols } = grid
@@ -125,12 +127,13 @@ function measure(table: HTMLTableElement, avail: number): number[] | null {
     // Tables that did not mark their cut columns (data-fit-cut) keep the old safe rule: when the text
     // columns cannot all stay readable the table is left alone and scrolls, instead of squeezing to "…".
     if (!cutCol.some(Boolean) && (!flexIdx.length || rem < flexIdx.length * MIN_TEXT_COL_PX)) return null
-    if (!flexIdx.length || rem < flexIdx.length * HARD_MIN_PX) {
-      // Extreme case (very many columns): everything shrinks in proportion, text is cut with "...".
-      px = natural.map((n) => (n * avail) / total)
-    } else if (rem < floorSum) {
-      // The floors do not fit: flexible columns share what is left in proportion to their floors.
-      flexIdx.forEach((i, k) => { px[i] = (rem * floors[k]) / floorSum })
+    if (!flexIdx.length || rem < floorSum) {
+      // Too narrow (small window / many columns): columns are never squeezed below a readable width
+      // (that left one-letter columns). Short columns keep their full width, text columns a comfortable
+      // one, and the table gets that as its minimum width - the card scrolls sideways.
+      flexIdx.forEach((i, k) => { px[i] = Math.max(floors[k], wrapMin[i] ? wrapMin[i] : Math.min(natural[i], COMFORT_PX)) })
+      const minPx = Math.ceil(px.reduce((x, y) => x + y, 0))
+      return { pct: px.map((w) => (w / minPx) * 100), minPx }
     } else {
       // Fair share first: every flexible column is guaranteed its floor, then a comfortable reading
       // width (wrapping columns their declared minimum, long-text columns up to COMFORT_PX, never
@@ -145,17 +148,32 @@ function measure(table: HTMLTableElement, avail: number): number[] | null {
         const wantSum = wants.reduce((x, y) => x + y, 0)
         flexIdx.forEach((i, k) => { px[i] = comfort[k] + (wantSum > 0 ? (extra * wants[k]) / wantSum : extra / flexIdx.length) })
       } else {
-        const gap = comfortSum - floorSum
-        flexIdx.forEach((i, k) => { px[i] = floors[k] + (gap > 0 ? ((rem - floorSum) * (comfort[k] - floors[k])) / gap : 0) })
+        // Narrow window: text columns are not squeezed below their comfortable width ("PO-P1-…",
+        // "MNE…" was unreadable). They keep it and the card scrolls sideways instead.
+        flexIdx.forEach((i, k) => { px[i] = comfort[k] })
+        const minPx = Math.ceil(px.reduce((x, y) => x + y, 0))
+        return { pct: px.map((w) => (w / minPx) * 100), minPx }
       }
     }
   }
   const sum = px.reduce((x, y) => x + y, 0)
-  return px.map((w) => (w / sum) * 100)
+  return { pct: px.map((w) => (w / sum) * 100), minPx: 0 }
+}
+
+/** Scroll mode: the table keeps a readable minimum width and its card scrolls sideways. */
+function setMinWidth(table: HTMLTableElement, minPx: number) {
+  if (minPx > 0) {
+    table.classList.add('table-fit-scroll')
+    table.style.setProperty('--table-fit-min', `${minPx}px`)
+  } else {
+    table.classList.remove('table-fit-scroll')
+    table.style.removeProperty('--table-fit-min')
+  }
 }
 
 function unfit(table: HTMLTableElement) {
   table.classList.remove('table-fit', 'table-fit-measure')
+  setMinWidth(table, 0)
   table.querySelector(':scope > colgroup[data-table-fit-cols]')?.remove()
 }
 
@@ -229,10 +247,12 @@ export default function TableFit() {
         return
       }
       mine?.remove() // measure without our old column widths
+      setMinWidth(table, 0) // measure against the card's real width, not the old scroll width
       const avail = table.getBoundingClientRect().width
-      const pct = avail > 0 ? measure(table, avail) : null
-      if (!pct) { unfit(table); return } // irregular, or too narrow to be readable: leave as it was
-      applyColgroup(table, pct)
+      const fitted = avail > 0 ? measure(table, avail) : null
+      if (!fitted) { unfit(table); return } // irregular, or too narrow to be readable: leave as it was
+      applyColgroup(table, fitted.pct)
+      setMinWidth(table, fitted.minPx)
       updateTitles(table)
     }
 

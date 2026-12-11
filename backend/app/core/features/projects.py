@@ -71,18 +71,24 @@ register_features(
     }, "Approve = Mark achieved, Edit = Reopen an achieved milestone, Cancel = cancel an open one "
        "(also limited to the milestone's owner / creator and the project manager)."),
     _feature("tasks", "Tasks in a milestone", "action", {
-        "view": "view", "create": "view", "edit": "view", "delete": "view",
-    }, "Create tasks inside a milestone, edit them (incl. status) and remove them "
-       "(also limited to the milestone owner, whoever created the task, its assignee for status)."),
+        "view": "view", "create": "view", "edit": "view", "delete": "view", "cancel": "view",
+    }, "Create tasks inside a milestone, edit them (incl. status and reopening a cancelled task), cancel them "
+       "with a reason and remove them (also limited to the milestone owner, whoever created the task, its assignee for status)."),
     _feature("task_checklist", "Task › Checklist", "subtab", {
         "view": "view", "create": "view", "edit": "view", "delete": "view",
-    }, "The Checklist tab of a task: see it, add items, tick / untick (Edit) and remove items."),
+    }, "The Checklist tab of a task: see it, add items, tick / untick and correct an item's text (Edit) and remove items."),
     _feature("task_files", "Task › Files", "subtab", {
         "view": "view", "create": "view", "delete": "view", "export": "view",
     }, "The Files tab of a task: see the list, attach (Create), remove (Delete — uploader only) and download (Export)."),
     _feature("task_comments", "Task › Comments", "subtab", {
-        "view": "view", "create": "view",
-    }, "The Comments tab of a task: read the remarks and post new ones."),
+        "view": "view", "create": "view", "edit": "view", "delete": "view",
+    }, "The Comments tab of a task: read the remarks, post new ones, and correct (Edit) or remove (Delete) your own "
+       "remark the same day until someone else replies."),
+    # Lifecycle buttons in the project header (2026-12-10). They rode on Overview › Edit before.
+    _feature("project_status", "Hold, cancel & reopen the project", "action", {
+        "view": "view", "edit": "edit", "cancel": "edit", "approve": "edit",
+    }, "Edit = put the project on hold / resume it, Cancel = cancel the project with a reason, Approve = reopen a "
+       "closed or cancelled project with a reason (also limited to management and the project manager)."),
     _feature("task_log", "Task › Activity Log", "subtab", {
         "view": "view",
     }, "The Activity Log tab of a task: everything that happened to it (created, edited, status changes)."),

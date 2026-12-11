@@ -72,6 +72,20 @@ register_features(
     # Moved here from the removed Prototypes tab (2026-11-17); the migration carries old rnd:prototypes.costs grants over.
     _feature("costs", "Budget & costs", "sensitive", {"view": "view"},
              "The project's budget card: budget, committed (open POs), actual spend and available. People with 'edit' on Prototype / Research always see it."),
+    # 2026-12-10 (owner: every record can be held / cancelled / moved, gated by the matrix). Inherits
+    # the project 'edit' tick that guarded PATCH status / POST stage before, so nobody gains or loses access.
+    _feature("status", "Hold / cancel / resume & stage", "action", {"view": "view", "edit": "edit", "cancel": "edit"},
+             "Edit = put the project On hold, resume it, or move it to another stage (Handover / Closed also need Approve). "
+             "Cancel = cancel the project with a reason."),
+)
+
+# R&D › Documents has no 'edit' tick: changing a file's title / type / version rides on the same
+# 'delete' tick that already guards Replace and Delete of that file (owner 2026-12-10).
+register_features(
+    "rnd", "documents",
+    _feature("details", "Edit file details", "action", {"view": "view", "edit": "delete"},
+             "Edit = change a document's title, type, version and description (the file itself stays). "
+             "Same people as Replace / Delete: your own uploads, or any file on a project you lead."),
 )
 
 # "Assign to" rules per role (core/assignee_rules.py).

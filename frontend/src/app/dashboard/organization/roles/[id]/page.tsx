@@ -283,6 +283,14 @@ export default function RoleDetailPage() {
             <button type="button" data-tour="org-role-delete" onClick={() => setAskDelete(true)} style={{ ...sheetBtn('secondary'), color: '#b91c1c', borderColor: 'rgba(220,38,38,0.3)' }}><SheetIcon name="trash" size={15} />Delete</button>
           )}
         </div>
+        {view === 'Users' && !isNew && role && membersChanged && (
+          <button type="button" data-tour="org-role-users-discard" onClick={() => applyRole(role, 'members')} disabled={saving} style={sheetBtn('secondary', SHEET.INK, saving)}
+            title="Throw away the unsaved changes on the Users tab">Discard changes</button>
+        )}
+        {view !== 'Users' && !isNew && role && roleDirty && !readOnly && (
+          <button type="button" data-tour="org-role-discard" onClick={() => applyRole(role, 'role')} disabled={saving} style={sheetBtn('secondary', SHEET.INK, saving)}
+            title="Throw away the unsaved changes on the Permissions, Data access, Notifications tabs and the role details">Discard changes</button>
+        )}
         {view === 'Users' && !isNew && role && !role.is_default && canEditMembers && (
           <button type="button" onClick={() => saveMembers()} disabled={saving || !membersChanged} data-tour="org-role-users-save" style={sheetBtn('primary', SHEET.BLUE, saving || !membersChanged)}>
             <SheetIcon name="users" size={16} />{saving ? 'Saving…' : 'Save Users'}

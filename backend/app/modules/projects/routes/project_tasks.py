@@ -17,11 +17,12 @@ fall back to the department head as owner.
 Every status change is kept in the task history and the project History."""
 from datetime import date, datetime
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, UploadFile, File, Form
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, UploadFile, File, Form
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.core import assignee_rules, visibility
+from app.core.admin_override import admin_override
 from app.core.priority import map_legacy_priority, parse_priority
 from app.core.permissions import ensure_feature_action, require_feature_action
 from app.core.permission_registry import can_feature, can_view_tab
@@ -29,7 +30,7 @@ from app.db.session import get_db
 from app.modules.main.models.user import User
 from app.modules.main.routes.auth import get_current_user
 from app.modules.organization.models.department import Department
-from app.modules.projects import views, workflow as wf
+from app.modules.projects import record_actions, views, workflow as wf
 from app.modules.projects.events import pm_event
 from app.modules.projects.main_guard import assert_workable_project
 from app.modules.projects.models.milestone import PmProjectMilestone
@@ -194,7 +195,10 @@ class SubtaskOut(BaseModel):
     can_delete: bool = False
     can_write: bool = False     # add remarks and attachments to this sub-task
     can_add_child: bool = False  # split this task into sub-tasks
-    can_edit: bool = False       # change name / person / due date
+    can_edit: bool = False       # change name / person / due date (a checklist item: its text)
+    cancel_reason: str | None = None
+    can_cancel: bool = False     # cancel the task with a reason (stays on record)
+    can_reopen: bool = False     # bring a cancelled task back to To do
     remarks_count: int = 0
     files_count: int = 0
 
@@ -250,6 +254,22 @@ class RemarkOut(BaseModel):
     user_name: str | None = None
     comment: str | None = None
     created_at: datetime | None = None
+    edited_at: datetime | None = None
+    can_edit: bool = False      # its author, the same day, until someone else replies
+    can_delete: bool = False
+
+
+class RemarkEdit(BaseModel):
+    comment: str
+    override_reason: str | None = None   # admin override of the "own remark, same day, no reply yet" lock
+
+
+class OverrideReason(BaseModel):
+    override_reason: str | None = None
+
+
+class SubtaskReason(BaseModel):
+    reason: str | None = None
 
 
 class LogOut(BaseModel):
@@ -335,7 +355,7 @@ def _require_ms_creator(db: Session, project: PmProject, t: PmProjectTask, user:
 
 
 def _subtask_overdue(s: PmTaskSubtask) -> bool:
-    return s.status != "done" and s.due_date is not None and s.due_date < date.today()
+    return s.status not in ("done", "cancelled") and s.due_date is not None and s.due_date < date.today()
 
 
 def _feature_flags(user: User) -> dict[str, bool]:
@@ -344,7 +364,7 @@ def _feature_flags(user: User) -> dict[str, bool]:
     pm_role = _pm_role(user)
     return {f"{feat}.{action}": not pm_role or can_feature(user, "projects", "overview", feat, action)
             for feat, action in (("tasks", "create"), ("tasks", "edit"), ("tasks", "delete"), ("task_checklist", "create"),
-                                 ("task_checklist", "edit"), ("task_checklist", "delete"), ("milestones", "delete"))}
+                                 ("task_checklist", "edit"), ("task_checklist", "delete"), ("milestones", "delete"), ("tasks", "cancel"))}
 
 
 def _task_out(db: Session, t: PmProjectTask, project: PmProject, user: User, cache, subs: list[PmTaskSubtask],
@@ -386,6 +406,11 @@ def _task_out(db: Session, t: PmProjectTask, project: PmProject, user: User, cac
         parent = by_id.get(s.parent_id) if s.parent_id else None
         return parent is not None and (parent_holder(s) or task_creator(parent))
 
+    def stopped(s: PmTaskSubtask) -> bool:
+        """Cancelled — or a checklist item of a cancelled task."""
+        parent = by_id.get(s.parent_id) if s.parent_id else None
+        return s.status == "cancelled" or (parent is not None and parent.status == "cancelled")
+
     def files_of(s: PmTaskSubtask) -> int:
         return (sub_counts or {}).get(s.id, (0, 0))[1]
 
@@ -411,17 +436,22 @@ def _task_out(db: Session, t: PmProjectTask, project: PmProject, user: User, cac
             status=s.status, progress=progress(s),
             labels=list(s.labels or []),
             is_overdue=_subtask_overdue(s), completed_at=s.completed_at, mine=s.assignee_id == user.id,
-            can_toggle=open_project and task_open and (f_item_edit if s.parent_id else f_task_edit)
+            can_toggle=open_project and task_open and not stopped(s) and (f_item_edit if s.parent_id else f_task_edit)
                        and (owner or manage or s.assignee_id == user.id or parent_holder(s) or collab(s)),
-            can_delete=open_project and task_open and s.status != "done" and (
+            can_delete=open_project and task_open and s.status != "done" and not (s.parent_id and stopped(s)) and (
                 (f_item_delete and item_keeper(s)) if s.parent_id else (f_task_delete and task_creator(s) and files_of(s) == 0)),
             can_write=open_project and (manage or owner or s.assignee_id == user.id or parent_holder(s) or collab(s)),
-            can_add_child=open_project and task_open and s.parent_id is None and s.status != "done" and f_item_create
+            can_add_child=open_project and task_open and s.parent_id is None and s.status not in ("done", "cancelled") and f_item_create
                           and (s.assignee_id == user.id or collab(s) or task_creator(s)),
-            can_edit=open_project and task_open and s.parent_id is None and s.status != "done" and task_creator(s) and f_task_edit,
+            can_edit=open_project and task_open and s.status != "done" and not stopped(s) and (
+                (f_item_edit and item_keeper(s)) if s.parent_id else (task_creator(s) and f_task_edit)),
             remarks_count=(sub_counts or {}).get(s.id, (0, 0))[0], files_count=(sub_counts or {}).get(s.id, (0, 0))[1],
+            cancel_reason=s.cancel_reason,
+            can_cancel=open_project and task_open and s.parent_id is None and s.status not in ("done", "cancelled")
+                       and task_creator(s) and flags.get("tasks.cancel", True),
+            can_reopen=open_project and task_open and s.parent_id is None and s.status == "cancelled" and task_creator(s) and f_task_edit,
         ) for s in shown],
-        tasks_total=len(top), tasks_done=sum(1 for x in top if x.status == "done"),
+        tasks_total=sum(1 for x in top if x.status != "cancelled"), tasks_done=sum(1 for x in top if x.status == "done"),
         can_edit=open_project and ms_creator and t.status != "cancelled",
         can_delete=open_project and ms_creator and not ms_has_done and f_ms_delete,
         can_work=open_project and task_open and (manage or owner),
@@ -548,7 +578,7 @@ def _home_department_id(db: Session, person: User) -> int | None:
 
 
 MS_FORM_STATUSES = {"todo": "Not started", "in_progress": "In progress", "blocked": "On hold"}
-SUB_STATUS_LABELS = {"todo": "To do", "in_progress": "In progress", "on_hold": "On hold", "done": "Done"}
+SUB_STATUS_LABELS = {"todo": "To do", "in_progress": "In progress", "on_hold": "On hold", "done": "Done", "cancelled": "Cancelled"}
 
 
 def _check_ms_look(updates: dict) -> None:
@@ -675,6 +705,8 @@ def _describe_changes(db: Session, before: dict, s: PmTaskSubtask) -> list[str]:
 
 def _set_sub_status(db: Session, t: PmProjectTask, s: PmTaskSubtask, status: str) -> None:
     """Task status with its rule: its checklist ticked before Done. Does not commit."""
+    if status == "cancelled" or s.status == "cancelled":
+        raise HTTPException(status_code=409, detail=f"'{s.title}' is cancelled or being cancelled — use Cancel task (with a reason) or Reopen task instead of the status.")
     if status not in PM_SUBTASK_STATUSES:
         raise HTTPException(status_code=422, detail=f"'{status}' is not a task status. Use one of: {', '.join(SUB_STATUS_LABELS.values())}.")
     if status == "done" and s.id:
@@ -807,30 +839,41 @@ async def edit_task(project_id: int, task_id: int, payload: DeptTaskEdit, backgr
 
 
 @router.delete("/{task_id}")
-async def delete_task(project_id: int, task_id: int, db: Session = Depends(get_db),
+async def delete_task(project_id: int, task_id: int, payload: OverrideReason | None = Body(None), db: Session = Depends(get_db),
                       user: User = Depends(require_feature_action("projects", "overview", "milestones", "delete"))):
     """The project manager removes a milestone outright — with its sub-tasks,
     remarks, time logs and files. The deletion is kept in History."""
     project = _project_or_404(db, project_id, user)
     _require_open(project)
     t = _task(db, task_id, project_id)
-    _require_ms_creator(db, project, t, user, "delete")
+    if not (payload and payload.override_reason and wf.is_admin(user)):  # an admin override is not limited to the creator
+        _require_ms_creator(db, project, t, user, "delete")
     done = [x.title for x in db.query(PmTaskSubtask).filter(PmTaskSubtask.task_id == t.id, PmTaskSubtask.parent_id.is_(None),
                                                              PmTaskSubtask.status == "done").all()]
+    override_used = None
     if done:
-        raise HTTPException(status_code=409, detail=f"'{t.title}' can't be deleted — {len(done)} of its tasks are completed ({', '.join(done[:3])}"
-                                                    f"{'…' if len(done) > 3 else ''}) and are kept as a record. Cancel the milestone instead.")
+        lock = (f"'{t.title}' can't be deleted — {len(done)} of its tasks are completed ({', '.join(done[:3])}"
+                f"{'…' if len(done) > 3 else ''}) and are kept as a record. Cancel the milestone instead.")
+        if not (payload and payload.override_reason):
+            raise HTTPException(status_code=409, detail=lock)
+        # Admin override (2026-12-10): the completed work goes with the milestone; the reason is audited.
+        override_used = admin_override(db, user, reason=payload.override_reason, lock=lock, entity_type="pm_project_task", entity_id=t.id,
+                                       module_key="projects", action="delete", summary=f"Milestone '{t.title}' ({project.project_code}) with completed tasks deleted",
+                                       old_value={"title": t.title, "completed_tasks": done[:20]})
     linked = db.query(DesignTaskDeliverable.id).filter(DesignTaskDeliverable.pm_task_id == t.id).first()
     if linked:
         raise HTTPException(status_code=409, detail=f"'{t.title}' is linked to a Design drawing/BOM deliverable. Remove that link in Design first, or cancel the milestone instead.")
     for doc in db.query(PmProjectDocument).filter(PmProjectDocument.task_id == t.id, PmProjectDocument.is_deleted.is_(False)).all():
         await soft_delete(db, doc, user)
     db.query(PmProjectDocument).filter(PmProjectDocument.task_id == t.id).update({PmProjectDocument.task_id: None}, synchronize_session=False)
+    db.query(PmTaskSubtask).filter(PmTaskSubtask.task_id == t.id, PmTaskSubtask.parent_id.isnot(None)).delete(synchronize_session=False)
     for model in (PmTaskUpdate, PmTaskTimeLog, PmTaskSubtask):
         db.query(model).filter(model.task_id == t.id).delete(synchronize_session=False)
     wf.audit(db, project.id, user, "task_deleted",
              f"Milestone '{t.title}' ({_owner_label(db, t)}, due {t.due_date:%d-%m-%Y}) deleted by {wf.user_label(user)}." if t.due_date
              else f"Milestone '{t.title}' deleted by {wf.user_label(user)}.", subtab_key="tasks")
+    if override_used:
+        wf.audit(db, project.id, user, "task_deleted", f"Milestone '{t.title}' had {len(done)} completed task(s); deleted by admin override. Reason: {override_used}", subtab_key="tasks")
     if t.assignee_id and t.assignee_id != user.id and t.status in PM_TASK_OPEN_STATUSES:
         # Points at the project — the milestone itself is gone.
         wf.notify_many(db, _owner_ids(db, t), user, "Milestone removed",
@@ -939,7 +982,9 @@ async def change_status(task_id: int, payload: TaskStatusPayload, background_tas
     elif action == "done":
         if t.status not in PM_TASK_OPEN_STATUSES:
             raise HTTPException(status_code=409, detail=f"'{t.title}' is {label}; it can't be marked done.")
-        pending = [s.title for s in db.query(PmTaskSubtask).filter(PmTaskSubtask.task_id == t.id, PmTaskSubtask.status != "done").all()]
+        all_subs = db.query(PmTaskSubtask).filter(PmTaskSubtask.task_id == t.id).all()
+        cancelled_ids = {x.id for x in all_subs if x.status == "cancelled"}
+        pending = [x.title for x in all_subs if x.status not in ("done", "cancelled") and x.parent_id not in cancelled_ids]
         if pending:
             raise HTTPException(status_code=409, detail=f"{len(pending)} sub-task(s) are not done yet: {', '.join(pending[:5])}. Finish or remove them first.")
         t.started_at = t.started_at or wf.now()
@@ -1055,6 +1100,8 @@ async def add_child_subtask(subtask_id: int, payload: ChecklistItemCreate, db: S
         raise HTTPException(status_code=409, detail=f"'{t.title}' is {wf.TASK_STATUS_LABELS[t.status]}; its tasks can't change.")
     if parent.status == "done":
         raise HTTPException(status_code=409, detail=f"'{parent.title}' is done. Set it back to In progress first to add checklist items.")
+    if parent.status == "cancelled":
+        raise HTTPException(status_code=409, detail=f"'{parent.title}' is cancelled. Reopen it first to add checklist items.")
     if _pm_role(user):
         ensure_feature_action(user, "projects", "overview", "task_checklist", "create")
     title = " ".join((payload.title or "").split())
@@ -1086,7 +1133,9 @@ async def edit_subtask(subtask_id: int, payload: SubtaskEdit, db: Session = Depe
     parent = db.get(PmTaskSubtask, s.parent_id) if s.parent_id else None
     updates = payload.model_dump(exclude_unset=True)
     if parent:
-        raise HTTPException(status_code=422, detail=f"'{s.title}' is a checklist item — tick it, or remove it and add it again.")
+        return _edit_checklist_item(db, project, t, parent, s, updates, user)
+    if s.status == "cancelled":
+        raise HTTPException(status_code=409, detail=f"'{s.title}' is cancelled. Reopen it first to change it.")
     if _pm_role(user):
         ensure_feature_action(user, "projects", "overview", "tasks", "edit")
     # Only whoever created the task edits it; its assignee / collaborators change its status.
@@ -1165,6 +1214,8 @@ async def toggle_subtask(subtask_id: int, payload: SubtaskStatus, db: Session = 
         raise HTTPException(status_code=403, detail=f"Only {wf.name_of(db, s.assignee_id) or 'the person it was given to'}, its collaborators, the milestone owner ({_owner_label(db, t)}) or the project manager can tick off '{s.title}'.")
     if t.status not in PM_TASK_OPEN_STATUSES:
         raise HTTPException(status_code=409, detail=f"'{t.title}' is {wf.TASK_STATUS_LABELS[t.status]}; its sub-tasks can't change.")
+    if s.status == "cancelled" or (parent is not None and parent.status == "cancelled"):
+        raise HTTPException(status_code=409, detail=f"'{(parent or s).title}' is cancelled. Reopen it first to tick it off.")
     old_status = s.status
     _set_sub_status(db, t, s, "done" if payload.done else ("in_progress" if parent is None and old_status == "done" else "todo"))
     if s.status != old_status:
@@ -1220,6 +1271,95 @@ async def delete_subtask(subtask_id: int, db: Session = Depends(get_db), user: U
     return _one(db, t, user)
 
 
+def _edit_checklist_item(db: Session, project: PmProject, t: PmProjectTask, parent: PmTaskSubtask, s: PmTaskSubtask,
+                         updates: dict, user: User) -> DeptTaskOut:
+    """Correct a checklist item's text — whoever works on its task or created the task (same people who
+    add / remove items), Task › Checklist › Edit."""
+    if set(updates) - {"title"}:
+        raise HTTPException(status_code=422, detail=f"'{s.title}' is a checklist item — only its text can be changed. Tick it to mark it done.")
+    if _pm_role(user):
+        ensure_feature_action(user, "projects", "overview", "task_checklist", "edit")
+    parent_creator = parent.created_by_id == user.id if parent.created_by_id else wf.can_manage(project, user)
+    if not (_works_on(user, parent) or parent_creator):
+        raise HTTPException(status_code=403, detail=f"Only whoever works on '{parent.title}' or created it can change its checklist items.")
+    if t.status not in PM_TASK_OPEN_STATUSES or parent.status == "cancelled":
+        raise HTTPException(status_code=409, detail=f"'{parent.title if parent.status == 'cancelled' else t.title}' is closed or cancelled, so its checklist can't change.")
+    if s.status == "done":
+        raise HTTPException(status_code=409, detail=f"'{s.title}' is ticked off. Untick it first to correct its text.")
+    title = " ".join((updates.get("title") or "").split())
+    if not title:
+        raise HTTPException(status_code=422, detail="The checklist item can't be empty — remove it instead.")
+    if len(title) > 255:
+        raise HTTPException(status_code=422, detail=f"The checklist item is {len(title)} characters — keep it under 255.")
+    if title != s.title:
+        _log(db, t, parent, user, f"Checklist item changed: '{s.title}' → '{title}'")
+        wf.audit(db, project.id, user, "subtask_updated", f"Checklist item '{s.title}' of '{parent.title}' renamed to '{title}' by {wf.user_label(user)}.", subtab_key="tasks")
+        s.title = title
+    db.commit()
+    return _one(db, t, user)
+
+
+def _top_task(db: Session, subtask_id: int) -> tuple[PmTaskSubtask, PmProjectTask, PmProject]:
+    s = _subtask(db, subtask_id)
+    if s.parent_id is not None:
+        raise HTTPException(status_code=422, detail=f"'{s.title}' is a checklist item — remove it instead of cancelling it.")
+    t = _task(db, s.task_id)
+    project = _project(db, t.project_id)
+    _require_open(project)
+    if t.status not in PM_TASK_OPEN_STATUSES:
+        raise HTTPException(status_code=409, detail=f"Milestone '{t.title}' is {wf.TASK_STATUS_LABELS.get(t.status, t.status)}; its tasks can't change.")
+    return s, t, project
+
+
+def _require_task_creator(db: Session, project: PmProject, s: PmTaskSubtask, user: User, action: str) -> None:
+    creator = s.created_by_id == user.id if s.created_by_id else wf.can_manage(project, user)
+    if not (creator or wf.is_admin(user)):
+        raise HTTPException(status_code=403, detail=f"Only {wf.name_of(db, s.created_by_id) or 'whoever created it'}, who created '{s.title}', can {action} it.")
+
+
+@ongoing_router.post("/subtasks/{subtask_id}/cancel", response_model=DeptTaskOut)
+async def cancel_subtask(subtask_id: int, payload: SubtaskReason, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Cancel a milestone's task with a reason — it stays on record (Cancelled), unlike Remove."""
+    s, t, project = _top_task(db, subtask_id)
+    if _pm_role(user):
+        ensure_feature_action(user, "projects", "overview", "tasks", "cancel")
+    _require_task_creator(db, project, s, user, "cancel")
+    if s.status in ("done", "cancelled"):
+        raise HTTPException(status_code=409, detail=f"'{s.title}' is {SUB_STATUS_LABELS[s.status]}; only an open task can be cancelled.")
+    reason = (payload.reason or "").strip()
+    if not reason:
+        raise HTTPException(status_code=422, detail=f"Say why '{s.title}' is cancelled — its assignee and collaborators see the reason.")
+    old = s.status
+    s.status, s.cancel_reason, s.completed_at = "cancelled", reason, None
+    _log(db, t, s, user, f"Cancelled. Reason: {reason}", old, "cancelled")
+    wf.audit(db, project.id, user, "subtask_cancelled", f"Task '{s.title}' of '{t.title}' cancelled by {wf.user_label(user)}. Reason: {reason}", subtab_key="tasks")
+    wf.notify_many(db, [s.assignee_id, *(s.collaborator_ids or [])], user, "Task cancelled",
+                   f"{project.project_code}: '{s.title}' (milestone '{t.title}') was cancelled by {wf.user_label(user)}. Reason: {reason}",
+                   "pm_subtask", "pm_task", t.id)
+    db.commit()
+    return _one(db, t, user)
+
+
+@ongoing_router.post("/subtasks/{subtask_id}/reopen", response_model=DeptTaskOut)
+async def reopen_subtask(subtask_id: int, payload: SubtaskReason, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Bring a cancelled task back to To do."""
+    s, t, project = _top_task(db, subtask_id)
+    if _pm_role(user):
+        ensure_feature_action(user, "projects", "overview", "tasks", "edit")
+    _require_task_creator(db, project, s, user, "reopen")
+    if s.status != "cancelled":
+        raise HTTPException(status_code=409, detail=f"'{s.title}' is {SUB_STATUS_LABELS.get(s.status, s.status)}; only a cancelled task can be reopened.")
+    reason = (payload.reason or "").strip()
+    s.status, s.cancel_reason = "todo", None
+    _log(db, t, s, user, "Reopened" + (f". Reason: {reason}" if reason else "."), "cancelled", "todo")
+    wf.audit(db, project.id, user, "subtask_reopened", f"Task '{s.title}' of '{t.title}' reopened by {wf.user_label(user)}." + (f" Reason: {reason}" if reason else ""), subtab_key="tasks")
+    wf.notify_many(db, [s.assignee_id], user, "Task reopened",
+                   f"{project.project_code}: '{s.title}' (milestone '{t.title}') is open again — reopened by {wf.user_label(user)}.",
+                   "pm_subtask", "pm_task", t.id)
+    db.commit()
+    return _one(db, t, user)
+
+
 # ── Remarks and attachments on a department task or one sub-task ───────
 
 def _subtask(db: Session, subtask_id: int) -> PmTaskSubtask:
@@ -1227,6 +1367,77 @@ def _subtask(db: Session, subtask_id: int) -> PmTaskSubtask:
     if not st:
         raise HTTPException(status_code=404, detail=f"Sub-task #{subtask_id} not found — it may have been deleted.")
     return st
+
+
+def _remarks_out(rows: list[PmTaskUpdate], user: User, cache, open_project: bool) -> list[RemarkOut]:
+    """Remarks oldest first; can_edit / can_delete = the author's own, the same day, before anyone else wrote
+    after it (record_actions.own_post_lock), on a running project, with Task › Comments › Edit / Delete."""
+    pm_role = _pm_role(user)
+    f_edit = not pm_role or can_feature(user, "projects", "overview", "task_comments", "edit")
+    f_delete = not pm_role or can_feature(user, "projects", "overview", "task_comments", "delete")
+    out = []
+    for i, r in enumerate(rows):
+        replied = any(x.user_id != r.user_id for x in rows[i + 1:])
+        mine = open_project and record_actions.own_post_lock(r.user_id, r.created_at, user, replied) is None
+        out.append(RemarkOut(id=r.id, user_id=r.user_id, user_name=cache.user(r.user_id), comment=r.comment, created_at=r.created_at,
+                             edited_at=r.edited_at, can_edit=mine and f_edit, can_delete=mine and f_delete))
+    return out
+
+
+def _remark_for_change(db: Session, remark_id: int, user: User, action: str, override: str | None) -> tuple[PmTaskUpdate, PmProjectTask, PmProject, str | None]:
+    """The remark, its milestone and project, after the record rule; the admin override reason when used."""
+    r = db.get(PmTaskUpdate, remark_id)
+    if not r or r.kind != "comment":
+        raise HTTPException(status_code=404, detail=f"Remark #{remark_id} not found — it may have been removed. Reload the task.")
+    t = _task(db, r.task_id)
+    project = _project(db, t.project_id)
+    _require_open(project)
+    if _pm_role(user):
+        ensure_feature_action(user, "projects", "overview", "task_comments", action)
+    later = db.query(PmTaskUpdate.id).filter(PmTaskUpdate.task_id == r.task_id, PmTaskUpdate.kind == "comment", PmTaskUpdate.id > r.id,
+                                            PmTaskUpdate.user_id != r.user_id)
+    later = later.filter(PmTaskUpdate.subtask_id == r.subtask_id) if r.subtask_id else later.filter(PmTaskUpdate.subtask_id.is_(None))
+    lock = record_actions.own_post_lock(r.user_id, r.created_at, user, later.first() is not None)
+    used = None
+    if lock:
+        if not override:
+            raise HTTPException(status_code=409 if r.user_id == user.id else 403, detail=f"This remark can't be {'changed' if action == 'edit' else 'removed'}: {lock}"
+                                                                                    " Add a new remark to correct it.")
+        used = admin_override(db, user, reason=override, lock=f"This remark is locked: {lock}", entity_type="pm_task_remark", entity_id=r.id,
+                              module_key="projects", action=action, summary=f"Remark on '{t.title}' ({project.project_code}) {'edited' if action == 'edit' else 'removed'}",
+                              old_value={"comment": r.comment})
+    return r, t, project, used
+
+
+@ongoing_router.patch("/remarks/{remark_id}", response_model=TaskActivityOut)
+async def edit_remark(remark_id: int, payload: RemarkEdit, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Correct your own remark (same day, before anyone replies); an admin any time with a reason."""
+    r, t, project, used = _remark_for_change(db, remark_id, user, "edit", payload.override_reason)
+    text = (payload.comment or "").strip()
+    if not text:
+        raise HTTPException(status_code=422, detail="The remark can't be empty — remove it instead.")
+    if text != r.comment:
+        old = r.comment or ""
+        r.comment, r.edited_at = text, wf.now()
+        wf.audit(db, project.id, user, "task_remark_edited",
+                 f"Remark on '{t.title}' edited by {wf.user_label(user)}. Before: {old[:200]}" + (f" (admin override: {used})" if used else ""), subtab_key="tasks")
+    db.commit()
+    st = db.get(PmTaskSubtask, r.subtask_id) if r.subtask_id else None
+    return _activity(db, t, user, st)
+
+
+@ongoing_router.delete("/remarks/{remark_id}", response_model=TaskActivityOut)
+async def delete_remark(remark_id: int, payload: OverrideReason | None = Body(None), db: Session = Depends(get_db),
+                        user: User = Depends(get_current_user)):
+    """Remove your own remark (same day, before anyone replies); an admin any time with a reason. The text is kept in History."""
+    r, t, project, used = _remark_for_change(db, remark_id, user, "delete", payload.override_reason if payload else None)
+    wf.audit(db, project.id, user, "task_remark_deleted",
+             f"Remark on '{t.title}' by {wf.name_of(db, r.user_id) or 'someone'} removed by {wf.user_label(user)}: {(r.comment or '')[:300]}"
+             + (f" (admin override: {used})" if used else ""), subtab_key="tasks")
+    st = db.get(PmTaskSubtask, r.subtask_id) if r.subtask_id else None
+    db.delete(r)
+    db.commit()
+    return _activity(db, t, user, st)
 
 
 def _activity(db: Session, t: PmProjectTask, user: User, st: PmTaskSubtask | None = None) -> TaskActivityOut:
@@ -1246,8 +1457,7 @@ def _activity(db: Session, t: PmProjectTask, user: User, st: PmTaskSubtask | Non
                .order_by(PmTaskUpdate.id.desc()).limit(200).all()]
     out = TaskActivityOut(
         log=log,
-        remarks=[RemarkOut(id=r.id, user_id=r.user_id, user_name=cache.user(r.user_id), comment=r.comment, created_at=r.created_at)
-                 for r in rq.order_by(PmTaskUpdate.id).all()],
+        remarks=_remarks_out(rq.order_by(PmTaskUpdate.id).all(), user, cache, project.status in OPEN_PROJECT),
         files=[views.document_response(d, cache) for d in dq.order_by(PmProjectDocument.id).all()],
         can_write=_can_write(db, project, t, user, st),
     )

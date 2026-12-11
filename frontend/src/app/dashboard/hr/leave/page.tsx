@@ -2,7 +2,8 @@
 
 import Select from '@/components/shared/Select'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useRequireApp } from '@/hooks/useAuth'
+import { useAuth, useRequireApp } from '@/hooks/useAuth'
+import ReasonSheet from '@/components/shared/ReasonSheet'
 import { useCan } from '@/lib/permissions'
 import { useVisibility } from '@/lib/visibility'
 import { VisTd, VisTh } from '@/lib/visibilityComponents'
@@ -68,6 +69,13 @@ export default function HrLeavePage() {
   // HR › Leave › Allot & adjust balances feature (allot = create, adjust = edit)
   const canAllot = canFeature('hr', 'leave', 'balance_admin', 'create')
   const canAdjust = canFeature('hr', 'leave', 'balance_admin', 'edit')
+  // Admin override (2026-12-10): an approved leave that has already started is normally corrected by HR, not cancelled.
+  // An admin may still cancel it with a reason; the server restores the balance and clears the leave days
+  // (never inside a month locked for payroll).
+  const { user: me } = useAuth()
+  const isAdmin = me?.role === 'admin'
+  const todayIso = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)
+  const [adminCancel, setAdminCancel] = useState<HrLeaveRequest | null>(null)
   // Role-wise visibility (Organization › Role & Permissions › HR › Leave › Visibility): hidden list columns.
   // In the Role editor's "Preview & choose" (vis.preview) the lists draw made-up rows and every column, with toggles.
   const vis = useVisibility('hr:leave')
@@ -377,6 +385,7 @@ export default function HrLeavePage() {
                       {r.can_decide && <button type="button" style={linkBtn('#16A34A')} onClick={() => setDecision({ kind: 'approve', req: r })}>Approve</button>}
                       {r.can_decide && <button type="button" style={linkBtn('#DC2626')} onClick={() => setDecision({ kind: 'reject', req: r })}>Reject</button>}
                       {r.can_cancel && <button type="button" style={linkBtn(TEXT.secondary)} onClick={() => setDecision({ kind: 'cancel', req: r })}>Cancel</button>}
+                      {isAdmin && !r.can_cancel && r.status === 'approved' && r.from_date <= todayIso && <button type="button" style={linkBtn('#DC2626')} onClick={() => setAdminCancel(r)}>Cancel (admin)</button>}
                     </td>
                   </tr>
                 ))}
@@ -437,6 +446,25 @@ export default function HrLeavePage() {
         </>
       )}
 
+      <ReasonSheet
+        open={!!adminCancel}
+        title={adminCancel ? `Cancel ${adminCancel.request_no} (admin)?` : ''}
+        message={adminCancel ? `${adminCancel.user_name} · ${adminCancel.leave_type_name} · ${num(adminCancel.days)} day(s) from ${dmy(adminCancel.from_date)}. This leave has already started: the days go back to the balance and the leave days are cleared from attendance (HR then marks what the person actually did). Not possible in a month locked for payroll.` : ''}
+        label="Reason for admin override"
+        placeholder="At least 10 characters, e.g. employee came back to work on the first day"
+        confirmLabel="Cancel leave (admin)"
+        cancelLabel="Keep it"
+        requireValue
+        onConfirm={async (reason) => {
+          if (!adminCancel) return
+          const req = adminCancel
+          await hrApi.cancelLeaveRequest(req.id, reason)
+          setAdminCancel(null)
+          setError([]); setNotice(`${req.request_no} cancelled by admin override; the balance is restored.`)
+          loadRequests()
+        }}
+        onCancel={() => setAdminCancel(null)}
+      />
       <PromptDialog
         open={!!decision}
         title={decision ? `${decision.kind === 'approve' ? 'Approve' : decision.kind === 'reject' ? 'Reject' : 'Cancel'} ${decision.req.request_no}?` : ''}

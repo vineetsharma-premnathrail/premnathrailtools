@@ -4,6 +4,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Form, HTTPException, Qu
 from sqlalchemy import func
 from sqlalchemy.orm import Session, object_session, selectinload
 
+from app.core.admin_override import admin_override
 from app.core.config import settings
 from app.core.priority import parse_priority
 from app.core.permissions import (
@@ -1106,6 +1107,65 @@ async def restore_service_request(
     _write_audit(db, sr.id, "restored", user, summary=f"Service request {sr.request_number} restored from recycle bin.")
     db.commit()
     return {"message": "Service request restored"}
+
+
+class AdminOverridePayload(BaseModel):
+    override_reason: str | None = None
+
+
+@router.post("/{sr_id}/permanent-delete")
+async def permanently_delete_service_request(
+    sr_id: int,
+    payload: AdminOverridePayload,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_tab_access("erp", "recycle_bin")),
+):
+    """Admin only (owner, 2026-12-10): remove a service request that is already in the Recycle Bin for good.
+    Refused while any other document (Store issue, serial number, sales order …) still points at it."""
+    from app.modules.erp import purge
+    from app.modules.erp.models.service_visit import ServiceVisit
+
+    sr = db.query(ServiceRequest).filter(ServiceRequest.id == sr_id, ServiceRequest.is_deleted == True).first()  # noqa: E712
+    if not sr:
+        raise HTTPException(status_code=404, detail="That service request is not in the Recycle Bin — delete it first, or it may "
+                                                    "already be restored or permanently removed. Refresh the Recycle Bin.")
+    ensure_in_scope(db, user, sr)
+    number = sr.request_number
+    reason = admin_override(
+        db, user, reason=payload.override_reason, entity_type="service_request", entity_id=sr.id, module_key="erp",
+        lock=f"{number} is in the Recycle Bin — it can be restored, but only an admin removes it for good.",
+        action="purge", summary=f"Service request {number} permanently deleted from the Recycle Bin",
+        old_value={"request_number": number, "project_id": sr.project_id, "status": sr.status},
+    )
+    if sr.ar_transaction_id:
+        raise HTTPException(status_code=409, detail=f"{number} has a service invoice in Finance, so it can't be removed for good — "
+                                                    "restore it instead, or cancel the invoice in Finance › Sales first.")
+    linked_pr = db.query(ServiceMaterial).filter(ServiceMaterial.service_request_id == sr.id, ServiceMaterial.pr_id.isnot(None)).first()
+    if linked_pr:
+        raise HTTPException(status_code=409, detail=f"{number} has materials raised on a purchase requisition, which keeps the purchase "
+                                                    "trail — it can't be removed for good. Leave it in the Recycle Bin or restore it.")
+    blockers = purge.blocking_references(db, "erp_service_requests", sr.id, purge.SR_OWN_TABLES)
+    if blockers:
+        raise HTTPException(status_code=409, detail=f"{number} can't be removed for good: other records still point at it "
+                                                    f"({'; '.join(blockers)}). Leave it in the Recycle Bin or restore it.")
+
+    files: list[str] = [a.sharepoint_path for a in sr.attachments if a.sharepoint_path]
+    for mat in sr.materials:
+        files += [a.sharepoint_path for a in mat.attachments if a.sharepoint_path]
+        for a in list(mat.attachments):
+            db.delete(a)
+    db.query(ServiceVisit).filter(ServiceVisit.service_request_id == sr.id).delete(synchronize_session=False)
+    db.flush()
+    db.delete(sr)  # cascades materials + attachments
+    _write_audit(db, sr_id, "purged", user, summary=f"Service request {number} permanently deleted by an admin. Reason: {reason}")
+    db.commit()
+    if settings.SHAREPOINT_SITE_ID:
+        for path in files:
+            try:
+                await delete_file_from_sharepoint(settings.SHAREPOINT_SITE_ID, path)
+            except Exception:
+                pass  # the record is gone; a stray file in SharePoint is harmless
+    return {"message": f"Service request {number} permanently deleted"}
 
 
 @router.get("/{sr_id}/audit")

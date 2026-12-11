@@ -34,7 +34,7 @@ const config: TourConfig = {
         { value: 'IT', meaning: 'Email, laptop and system access.' },
         { value: 'Admin', meaning: 'ID card, seat, canteen and transport.' },
         { value: 'Finance', meaning: 'Bank account, advances and final settlement.' },
-        { value: 'Manager', meaning: 'Tasks for the employee\'s manager. With no fixed owner, the task goes to the employee\'s (new) manager automatically.' },
+        { value: 'Manager', meaning: 'Steps about the employee\'s manager, for example the induction plan. HR ticks them like every other step.' },
         { value: 'Store', meaning: 'Tools, PPE and uniform issue or return.' },
       ],
     },
@@ -45,13 +45,6 @@ const config: TourConfig = {
       whatToEnter: 'A short action that starts with a verb.',
       validExample: 'Return ID / access card',
       invalidExample: 'ID card',
-    },
-    {
-      target: 'hr-mst-cl-owner',
-      title: 'Default owner',
-      purpose: 'The person who normally does this task, for example the IT administrator for "Create email ID".',
-      whatToEnter: 'Pick a person, or leave "No fixed owner" (HR then assigns the task on each event).',
-      after: 'The owner is notified when an event starts and sees the task under "My checklist tasks".',
     },
     {
       target: 'hr-mst-cl-order',
@@ -85,7 +78,7 @@ const config: TourConfig = {
     {
       target: 'hr-mst-cl-table',
       title: 'Template items',
-      purpose: 'The items for the selected event type in order, showing the category, title, default owner and status (Active or Inactive).',
+      purpose: 'The items for the selected event type in order, showing the category, title and status (Active or Inactive).',
     },
     {
       target: 'hr-mst-cl-row-actions',

@@ -7,7 +7,7 @@ from app.db.mixins import TimestampMixin
 
 
 # cancelled = the creator withdrew it from approval (central approval engine).
-STOCK_ADJUSTMENT_STATUSES = ("pending_approval", "approved", "rejected", "cancelled")
+STOCK_ADJUSTMENT_STATUSES = ("pending_approval", "approved", "rejected", "cancelled", "reversed")  # reversed = admin reversal (2026-12-10)
 
 
 class StoreStockAdjustment(Base, TimestampMixin):

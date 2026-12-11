@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.auth.jwt_handler import create_upload_token, verify_upload_token
+from app.core.audit import record_audit
 from app.core.config import settings
 from app.core.permission_registry import can_view_tab, is_admin_user
 from app.core.permissions import ensure_can_delete, ensure_tab_action, require_tab_access, require_tab_action
@@ -509,6 +510,34 @@ async def delete_document(document_id: int, db: Session = Depends(get_db), user:
     doc.deleted_at = lib.now_utc()
     db.commit()
     return {"message": f"Document '{doc.title}' deleted"}
+
+
+@router.delete("/documents/{document_id}/versions/{version_no}", response_model=LibraryDocumentResponse)
+async def delete_document_version(document_id: int, version_no: int, db: Session = Depends(get_db), user: User = Depends(_VIEW)):
+    """Remove one version of a document (e.g. a wrong file uploaded as a new version). Same rule as deleting the
+    document (Knowledge Hub › Delete, own uploads unless the role may delete any). The last remaining version can't
+    go — delete the document instead. Removing the current version makes the newest remaining one current."""
+    folders = lib.live_folders(db)
+    doc = _get_doc(db, user, document_id, folders)
+    ensure_can_delete(user, doc, MODULE, TAB, what="document")
+    versions = db.query(LibraryDocumentVersion).filter(LibraryDocumentVersion.document_id == doc.id).all()
+    version = next((v for v in versions if v.version_no == version_no), None)
+    if version is None:
+        raise HTTPException(status_code=404, detail=f"'{doc.title}' has no version {version_no} — it may already be removed. Refresh the page.")
+    if len(versions) <= 1:
+        raise HTTPException(status_code=409, detail=(
+            f"v{version_no} is the only version of '{doc.title}', so it can't be removed on its own. Delete the document instead."))
+    record_audit(db, entity_type=SHARE_ENTITY, entity_id=doc.id, action="version_deleted", module_key=MODULE,
+                 summary=f"{user.name or user.email} removed version {version_no} ({version.file_name}) of '{doc.title}'.",
+                 old_value={"version_no": version_no, "file_name": version.file_name, "sharepoint_path": version.sharepoint_path},
+                 user_id=user.id)
+    db.delete(version)
+    if doc.current_version_no == version_no:
+        doc.current_version_no = max(v.version_no for v in versions if v.version_no != version_no)
+    doc.updated_at = lib.now_utc()
+    db.commit()
+    db.refresh(doc)
+    return _document_response(db, user, doc, folders)
 
 
 # ── Documents: download, preview ─────────────────────────────────────────
