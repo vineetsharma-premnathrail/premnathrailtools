@@ -86,6 +86,18 @@ function displayValue(spec: SettingSpecDto, value: unknown, users: DirectoryUser
   return String(value)
 }
 
+/** What a render-prop section (leadSections / extraSections as a function) gets: the loaded settings
+ *  and a save that refreshes the page, e.g. a rules overview or a scenario tester with "Apply". */
+export interface SettingsSectionCtx {
+  payload: SettingsPayload
+  canEdit: boolean
+  /** Fields edited on the page but not saved yet: a section's own save would discard them. */
+  unsaved: number
+  /** Saves these values; returns false (and shows the error banner) when the server refuses. */
+  saveValues: (values: Record<string, unknown>, notice?: string) => Promise<boolean>
+}
+type SectionSlot = ReactNode | ((ctx: SettingsSectionCtx) => ReactNode)
+
 export default function ModuleSettingsPage({
   title,
   nav,
@@ -103,9 +115,9 @@ export default function ModuleSettingsPage({
   load: () => Promise<SettingsPayload>
   save: (values: Record<string, unknown>) => Promise<SettingsPayload>
   reset: (key: string) => Promise<SettingsPayload>
-  extraSections?: ReactNode
+  extraSections?: SectionSlot
   /** Rendered above the setting groups (extraSections go below the Save bar). */
-  leadSections?: ReactNode
+  leadSections?: SectionSlot
   /** Emits data-tour="<prefix>-group-<group>", "<prefix>-field-<key>" and "<prefix>-save" for a guided tour. */
   tourPrefix?: string
 }) {
@@ -286,6 +298,23 @@ export default function ModuleSettingsPage({
     } finally {
       setSaving(false)
     }
+  }
+
+  const saveValues = async (values: Record<string, unknown>, okNotice?: string): Promise<boolean> => {
+    setError(null)
+    setNotice('')
+    try {
+      apply(await save(values))
+      setNotice(okNotice || 'Settings saved.')
+      return true
+    } catch (err) {
+      setError(extractErrorMessages(err, 'Could not save the settings — try again.'))
+      return false
+    }
+  }
+  const slot = (s: SectionSlot): ReactNode => {
+    if (typeof s !== 'function') return s
+    return payload ? s({ payload, canEdit, unsaved: dirtyCount, saveValues }) : null
   }
 
   const handleReset = async () => {
@@ -492,7 +521,7 @@ export default function ModuleSettingsPage({
         </div>
       )}
 
-      {leadSections}
+      {slot(leadSections)}
 
       {payload && payload.groups.filter((g) => specsByGroup[g.key]?.length).map((g) => notifyGroups.has(g.key) ? (
         g.key === firstNotifyGroup ? (
@@ -553,7 +582,7 @@ export default function ModuleSettingsPage({
         </div>
       )}
 
-      {extraSections}
+      {slot(extraSections)}
 
       <ConfirmDialog
         open={!!resetReq}

@@ -4108,6 +4108,14 @@ export const hrApi = {
     days: { label: string; status: string; status_label: string; leave: number; sandwich: boolean; counted: number }[]
     leave_days: number; sandwich_days: number; total: number; verdict: string; scope: string; half_day: string; rule_on: boolean
   }> => { const { data } = await apiClient.post('/hr/settings/sandwich-scenario', body); return data },
+  lateScenario: async (body: {
+    days: { label: string; check_in: string; off?: boolean }[]; shift_start?: string; grace?: number
+    action?: string; every?: number; period?: string; after?: string; after_time?: string
+  }): Promise<{
+    days: { label: string; late_minutes: number; counts: boolean; count: number | null; marked: boolean; result: string }[]
+    marked: number; verdict: string; rule: string; action: string; every: number; period: string; after: string
+    after_time: string; grace: number; rule_on: boolean
+  }> => { const { data } = await apiClient.post('/hr/settings/late-scenario', body); return data },
   // ── hr:employees (A) ──
   listEmployees: async (params: Record<string, unknown> = {}): Promise<import('@/types').HrEmployeeListResponse> => {
     const { data } = await apiClient.get('/hr/employees', { params })
@@ -4352,10 +4360,16 @@ export const hrApi = {
     const { data } = await apiClient.get('/hr/lifecycle/events', { params })
     return data
   },
-  getLifecycleCounts: async () => {
-    const { data } = await apiClient.get('/hr/lifecycle/events/counts')
+  getLifecycleCounts: async (year?: number | null) => {
+    const { data } = await apiClient.get('/hr/lifecycle/events/counts', { params: year ? { year } : {} })
     return data
   },
+  /** Everyone on probation, waiting for confirmation (earliest end date first). */
+  getLifecycleProbation: async (): Promise<import('@/types').HrProbationPerson[]> => {
+    const { data } = await apiClient.get('/hr/lifecycle/events/probation')
+    return data
+  },
+  /** HR marks every pending checklist step of an event Done. */
   listUserLifecycleEvents: async (userId: number) => {
     const { data } = await apiClient.get(`/hr/lifecycle/users/${userId}/events`)
     return data
@@ -4622,6 +4636,7 @@ export const hrTimeApi = {
   /** HR enters overtime for a record with no portal login: {profile_id, work_date, claimed_minutes, reason}; saved approved at once. A record with a login answers 409. */
   overtimeForEmployee: async (payload: Record<string, unknown>) => { const { data } = await apiClient.post('/hr/time-evaluation/overtime/for-employee', payload); return data },
   exportMonth: async (params: Record<string, unknown> = {}) => { const { data } = await apiClient.get('/hr/time-evaluation/export', { params, responseType: 'blob' }); return data as Blob },
+  statusReport: async (params: Record<string, unknown> = {}) => { const { data } = await apiClient.get('/hr/time-evaluation/status-report', { params, responseType: 'blob' }); return data as Blob },
   claimOvertime: async (payload: Record<string, unknown>) => { const { data } = await apiClient.post('/hr/time-evaluation/overtime/me', payload); return data },
   generateOvertime: async (payload: Record<string, unknown>) => { const { data } = await apiClient.post('/hr/time-evaluation/overtime/generate', payload); return data },
   myOvertime: async () => { const { data } = await apiClient.get('/hr/time-evaluation/overtime/me'); return data },
@@ -4695,6 +4710,10 @@ export const hrRegisterApi = {
   generate: async (payload: Record<string, unknown>) => { const { data } = await apiClient.post('/hr/registers', payload); return data },
   preview: async (id: number) => { const { data } = await apiClient.get(`/hr/registers/${id}/preview`); return data },
   xlsx: async (id: number) => { const { data } = await apiClient.get(`/hr/registers/${id}/xlsx`, { responseType: 'blob' }); return data as Blob },
+  pdf: async (id: number) => { const { data } = await apiClient.get(`/hr/registers/${id}/pdf`, { responseType: 'blob' }); return data as Blob },
+  // Date-range attendance reports: built live, downloaded as Excel / PDF / Word (nothing stored).
+  reportTypes: async () => { const { data } = await apiClient.get('/hr/registers/reports/types'); return data as { key: string; label: string; with_ot: boolean }[] },
+  downloadReport: async (params: Record<string, unknown>) => { const { data } = await apiClient.get('/hr/registers/reports/download', { params, responseType: 'blob' }); return data as Blob },
 }
 
 export const hrClaimFinanceApi = {
@@ -4733,10 +4752,6 @@ export const maintenanceApi = {
   putAssetSpares: async (assetId: number, lines: import('@/types').MaintenanceAssetSpareInput[]): Promise<import('@/types').MaintenanceAssetSpare[]> => { const { data } = await apiClient.put(`/maintenance/assets/${assetId}/spares`, { lines }); return data },
   listSpares: async (params: Record<string, unknown> = {}): Promise<import('@/types').MaintenanceSpare[]> => { const { data } = await apiClient.get('/maintenance/spares', { params }); return data },
 
-  pdf: async (id: number) => { const { data } = await apiClient.get(`/hr/registers/${id}/pdf`, { responseType: 'blob' }); return data as Blob },
-  // Date-range attendance reports: built live, downloaded as Excel / PDF / Word (nothing stored).
-  reportTypes: async () => { const { data } = await apiClient.get('/hr/registers/reports/types'); return data as { key: string; label: string; with_ot: boolean }[] },
-  downloadReport: async (params: Record<string, unknown>) => { const { data } = await apiClient.get('/hr/registers/reports/download', { params, responseType: 'blob' }); return data as Blob },
   // ── Assets ──
   listAssets: async (params: Record<string, unknown> = {}): Promise<import('@/types').MaintenanceAsset[]> => { const { data } = await apiClient.get('/maintenance/assets', { params }); return data },
   getAsset: async (id: number): Promise<import('@/types').MaintenanceAsset> => { const { data } = await apiClient.get(`/maintenance/assets/${id}`); return data },

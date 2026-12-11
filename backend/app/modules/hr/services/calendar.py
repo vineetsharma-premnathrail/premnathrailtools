@@ -133,8 +133,34 @@ class CalendarCache:
         self._shifts: dict[int, HrShift] | None = None
         # Shift roster rows (models/roster.py) per (profile_id, year, month).
         self._roster: dict[tuple[int, int, int], dict[date, object]] = {}
+        self._att_rules = None
+        # Stored attendance rows per (profile_id, year, month) — neighbour lookups (Attendance rules).
+        self._att_rows: dict[tuple[int, int, int], dict[date, object]] = {}
         # Dates covered by a PENDING leave request, per HR record (leave_pending).
         self._pending_leave: dict[int, set[date]] = {}
+
+    @property
+    def att_rules(self):
+        """HR › Settings › Attendance rules, loaded once per request."""
+        if self._att_rules is None:
+            from app.modules.hr.services.attendance_rules import AttendanceRules
+
+            self._att_rules = AttendanceRules.load(self.db)
+        return self._att_rules
+
+    def attendance_row(self, profile_id: int, d: date):
+        key = (profile_id, d.year, d.month)
+        if key not in self._att_rows:
+            from app.modules.hr.models.attendance import HrAttendance
+
+            first = date(d.year, d.month, 1)
+            nxt = date(d.year + (d.month == 12), d.month % 12 + 1, 1)
+            rows = self.db.query(HrAttendance).filter(HrAttendance.profile_id == profile_id,
+                                                      HrAttendance.attendance_date >= first,
+                                                      HrAttendance.attendance_date < nxt).all()
+            self._att_rows[key] = {r.attendance_date: r for r in rows}
+        return self._att_rows[key].get(d)
+
 
     def prefetch_pending_leave(self, profile_ids) -> None:
         """Load the pending leave requests of many employees (HR record ids) in one query."""

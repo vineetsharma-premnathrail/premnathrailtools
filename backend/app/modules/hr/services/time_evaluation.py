@@ -32,6 +32,7 @@ from sqlalchemy.orm import Session
 from app.modules.hr.models.attendance import HrAttendance
 from app.modules.hr.models.masters import HrShift
 from app.modules.hr.services.attendance import day_view, rows_for
+from app.modules.hr.services.attendance_rules import AttendanceRules
 from app.modules.hr.services.calendar import IST, CalendarCache, EmployeeContext, daterange, today_ist
 
 WORKED_STATUSES = ("present", "half_day", "on_duty", "work_from_home")
@@ -48,6 +49,7 @@ class TimeRules:
     ot_daily_cap: int = 0          # 0 = no daily limit
     ot_quarter_cap: int = 3000     # Factories Act s.64 rules: 50 h a quarter; 0 = no limit
     ot_cap_action: str = "block"   # block | warn
+    att: AttendanceRules = field(default_factory=AttendanceRules)  # HR › Settings › Attendance rules
 
     @classmethod
     def load(cls, db: Session) -> "TimeRules":
@@ -70,6 +72,7 @@ class TimeRules:
             ot_daily_cap=val("ot_daily_cap_minutes", d.ot_daily_cap),
             ot_quarter_cap=val("ot_quarter_cap_minutes", d.ot_quarter_cap),
             ot_cap_action=_text(db, "ot_quarter_cap_action", d.ot_cap_action, ("block", "warn")),
+            att=AttendanceRules.load(db),
         )
 
 
@@ -124,8 +127,24 @@ def shift_planned_minutes(shift: HrShift | None, rules: TimeRules) -> int:
     return span - rules.rest if span > REST_AFTER_MINUTES else span
 
 
-def worked_minutes(check_in: datetime | None, check_out: datetime | None, rules: TimeRules) -> int | None:
+def counted_times(check_in: datetime | None, check_out: datetime | None, shift: HrShift | None, work_date: date | None,
+                  rules: TimeRules) -> tuple[datetime | None, datetime | None]:
+    """Check-in / check-out as they count for worked time: clipped to the
+    shift when early coming / late going are not counted (Attendance rules)."""
     ci, co = as_ist(check_in), as_ist(check_out)
+    if shift is None or work_date is None or (rules.att.count_early_in and rules.att.count_late_out):
+        return ci, co
+    start, end = _shift_window(work_date, shift)
+    if ci and not rules.att.count_early_in and ci < start:
+        ci = start
+    if co and not rules.att.count_late_out and co > end:
+        co = end
+    return ci, co
+
+
+def worked_minutes(check_in: datetime | None, check_out: datetime | None, rules: TimeRules,
+                   shift: HrShift | None = None, work_date: date | None = None) -> int | None:
+    ci, co = counted_times(check_in, check_out, shift, work_date, rules)
     if not ci or not co or co <= ci:
         return None
     gross = _minutes(co - ci)
@@ -140,20 +159,42 @@ def _shift_window(anchor: date, shift: HrShift) -> tuple[datetime, datetime]:
     return start, end
 
 
-def late_by(check_in: datetime | None, shift: HrShift | None, work_date: date) -> int:
+def late_by(check_in: datetime | None, shift: HrShift | None, work_date: date, rules: TimeRules | None = None) -> int:
     ci = as_ist(check_in)
     if not ci or not shift:
         return 0
     start, _ = _shift_window(work_date, shift)
-    return max(0, _minutes(ci - start) - (shift.grace_minutes or 0))
+    grace = rules.att.late_grace_for(shift) if rules is not None else (shift.grace_minutes or 0)
+    return max(0, _minutes(ci - start) - grace)
 
 
-def early_by(check_out: datetime | None, shift: HrShift | None, work_date: date) -> int:
+def early_by(check_out: datetime | None, shift: HrShift | None, work_date: date, rules: TimeRules | None = None) -> int:
     co = as_ist(check_out)
     if not co or not shift:
         return 0
     _, end = _shift_window(work_date, shift)
-    return max(0, _minutes(end - co) - (shift.grace_minutes or 0))
+    grace = rules.att.early_grace_for(shift) if rules is not None else (shift.grace_minutes or 0)
+    return max(0, _minutes(end - co) - grace)
+
+
+def formula_ot(worked: int, planned: int, day_kind: str, check_in: datetime | None, check_out: datetime | None,
+               shift: HrShift | None, work_date: date, rules: TimeRules) -> int:
+    """A day's overtime by the chosen formula (Attendance rules › Overtime formula).
+    'statutory' = beyond the daily limit; the weekly limit is added by evaluate_range."""
+    formula = rules.att.ot_formula
+    if formula == "statutory":
+        return max(0, worked - rules.daily_ot)
+    if day_kind != "working":
+        return worked  # all time on a weekly off / holiday is extra
+    if formula == "total_minus_shift" or shift is None:
+        return max(0, worked - planned)
+    ci, co = counted_times(check_in, check_out, shift, work_date, rules)
+    start, end = _shift_window(work_date, shift)
+    late_going = max(0, _minutes(co - end)) if co else 0
+    if formula == "late_going":
+        return late_going
+    early_coming = max(0, _minutes(start - ci)) if ci else 0
+    return early_coming + late_going
 
 
 @dataclass
@@ -212,7 +253,7 @@ def evaluate_day(d: date, status: str | None, day_kind: str, row: HrAttendance |
     if status == "half_day":
         planned //= 2
     ev.planned_minutes = planned
-    worked = worked_minutes(ev.check_in, ev.check_out, rules)
+    worked = worked_minutes(ev.check_in, ev.check_out, rules, shift, d)
     if worked is None:
         # Marked worked without both punches: assume the plan, no OT / short.
         ev.worked_minutes = planned
@@ -225,12 +266,12 @@ def evaluate_day(d: date, status: str | None, day_kind: str, row: HrAttendance |
     if day_kind == "working":
         ev.short_minutes = max(0, planned - worked)
         if status != "half_day":
-            ev.late_minutes = late_by(ev.check_in, shift, d)
-            ev.early_minutes = early_by(ev.check_out, shift, d)
+            ev.late_minutes = late_by(ev.check_in, shift, d, rules)
+            ev.early_minutes = early_by(ev.check_out, shift, d, rules)
     else:
         ev.notes.append("Worked on a " + ("holiday" if day_kind == "holiday" else "weekly off")
                         + " — a compensatory day off is due (Factories Act s.52/53).")
-    ev.ot_daily_minutes = max(0, worked - rules.daily_ot)
+    ev.ot_daily_minutes = formula_ot(worked, planned, day_kind, ev.check_in, ev.check_out, shift, d, rules)
     return ev
 
 
@@ -253,7 +294,7 @@ def evaluate_range(cache: CalendarCache, ctx: EmployeeContext, start: date, end:
         before = regular.get(wk, 0)
         after = before + ev.worked_minutes - ev.ot_daily_minutes
         regular[wk] = after
-        if ev.has_punches:
+        if ev.has_punches and rules.att.ot_formula == "statutory":  # the 48 h week is the Factories Act formula only
             ev.ot_weekly_minutes = max(0, after - rules.weekly_ot) - max(0, before - rules.weekly_ot)
         total = ev.ot_daily_minutes + ev.ot_weekly_minutes
         if rules.ot_daily_cap > 0 and total > rules.ot_daily_cap:
@@ -269,6 +310,30 @@ def evaluate_range(cache: CalendarCache, ctx: EmployeeContext, start: date, end:
 def evaluation_rows(db: Session, profile_ids: list[int], start: date, end: date) -> dict[tuple[int, date], HrAttendance]:
     """Attendance rows of HR records (ids) from the Monday of start's week to end, keyed (profile_id, date)."""
     return rows_for(db, profile_ids, start - timedelta(days=start.weekday()), end)
+
+
+def live_overtime(db: Session, profile_ids: list[int], start: date, end: date) -> dict[int, dict[date, object]]:
+    """Each HR record's overtime request per day (start..end): the latest one, a live
+    (pending / approved) request beating a rejected one. Cancelled requests are ignored."""
+    from app.modules.hr.models.overtime import HrOvertime
+
+    out: dict[int, dict[date, object]] = {}
+    if not profile_ids:
+        return out
+    rows = (
+        db.query(HrOvertime)
+        .filter(HrOvertime.profile_id.in_(profile_ids), HrOvertime.work_date >= start, HrOvertime.work_date <= end,
+                HrOvertime.status.in_(("pending", "approved", "rejected")))
+        .order_by(HrOvertime.id.asc())
+        .all()
+    )
+    live = ("pending", "approved")
+    for r in rows:  # ascending id → the latest wins; a live one beats a rejected one
+        per = out.setdefault(r.profile_id, {})
+        cur = per.get(r.work_date)
+        if cur is None or r.status in live or cur.status not in live:
+            per[r.work_date] = r
+    return out
 
 
 def attach_overtime(days: list[DayEval], requests: dict[date, object]) -> None:
@@ -337,7 +402,7 @@ def man_minutes(db: Session, start: date, end: date, branch_id: int | None = Non
         if branch_id and ctx.branch_id != branch_id:
             continue
         shift = cache.shift(row.shift_id) or cache.shift_on(ctx, row.attendance_date)
-        worked = worked_minutes(row.check_in, row.check_out, rules)
+        worked = worked_minutes(row.check_in, row.check_out, rules, shift, row.attendance_date)
         if worked is None:
             worked = shift_planned_minutes(shift, rules)
             if row.status == "half_day":

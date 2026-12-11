@@ -6,12 +6,11 @@ import { useRouter } from 'next/navigation'
 import { useRequireApp } from '@/hooks/useAuth'
 import { useCan } from '@/lib/permissions'
 import { hrApi } from '@/lib/api'
-import { HrLifecycleCounts, HrLifecycleEvent, HrLifecycleEventType } from '@/types'
+import { HrLifecycleCounts, HrLifecycleEvent, HrLifecycleEventType, HrProbationPerson } from '@/types'
 import { TEXT, GLASS, SHADOWS, BORDER } from '@/lib/theme'
 import { primaryBtnStyle, RowCount, pillStyle } from '@/components/shared/ui'
 import { extractErrorMessages } from '@/lib/validation'
 import HrNav from '@/components/hr/HrNav'
-import MyChecklistTasks from '@/components/hr/lifecycle/MyChecklistTasks'
 import { recordPath } from '@/lib/recordRef'
 
 const TYPE_LABELS: Record<string, string> = { joining: 'Joining', confirmation: 'Confirmation', transfer: 'Transfer', promotion: 'Promotion', exit: 'Exit' }
@@ -48,7 +47,11 @@ export default function HrLifecyclePage() {
   const [search, setSearch] = useState('')
   const [debounced, setDebounced] = useState('')
   const [typeFilter, setTypeFilter] = useState('')
-  const [statusFilter, setStatusFilter] = useState('open')
+  // The list shows everything by default - all years, all types, all statuses (owner, 2026-12-10).
+  const [statusFilter, setStatusFilter] = useState('')
+  const thisYear = new Date().getFullYear()
+  const [yearFilter, setYearFilter] = useState('')
+  const [probation, setProbation] = useState<HrProbationPerson[] | null>(null)
 
   useEffect(() => {
     const t = setTimeout(() => setDebounced(search), 300)
@@ -57,11 +60,19 @@ export default function HrLifecyclePage() {
 
   useEffect(() => {
     if (!isAuthorized) return
-    hrApi.getLifecycleCounts().then(setCounts).catch(() => setCounts(null))
-  }, [isAuthorized])
+    hrApi.getLifecycleCounts(yearFilter ? Number(yearFilter) : null).then(setCounts).catch(() => setCounts(null))
+  }, [isAuthorized, yearFilter])
+
+  // People on probation — shown when the Confirmation card is picked.
+  useEffect(() => {
+    if (!isAuthorized || typeFilter !== 'confirmation' || probation !== null) return
+    hrApi.getLifecycleProbation().then(setProbation).catch(() => setProbation([]))
+  }, [isAuthorized, typeFilter, probation])
+
+  const years = Array.from(new Set([thisYear, ...(counts?.years || [])])).sort((a, b) => b - a)
 
   // The list API returns 200 events by default — ask for its maximum (1000) so the list and its count aren't cut short.
-  const queryKey = JSON.stringify({ limit: 1000, event_type: typeFilter || undefined, open_only: statusFilter === 'open' || undefined,
+  const queryKey = JSON.stringify({ limit: 1000, year: yearFilter ? Number(yearFilter) : undefined, event_type: typeFilter || undefined, open_only: statusFilter === 'open' || undefined,
     status: statusFilter && statusFilter !== 'open' ? statusFilter : undefined, q: debounced.trim() || undefined })
   // Loading until the answer for the current filters has arrived (no setState inside the effect body).
   const [loadedKey, setLoadedKey] = useState<string | null>(null)
@@ -104,22 +115,75 @@ export default function HrLifecyclePage() {
       <div data-tour="hr-lc-type-cards" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12, marginBottom: 18 }}>
         {TYPES.map((t) => {
           const active = typeFilter === t
+          const inYear = counts?.year_by_type?.[t] ?? 0
+          const openN = counts?.open_by_type[t] ?? 0
           return (
             <button
               key={t}
               type="button"
-              onClick={() => { setTypeFilter(active ? '' : t); setStatusFilter('open') }}
+              data-tour={`hr-lc-card-${t}`}
+              aria-pressed={active}
+              // Picking a card lists every event of that type in the year (all statuses).
+              onClick={() => { setTypeFilter(active ? '' : t); setStatusFilter('') }}
               style={{ ...cardStyle, border: active ? `1px solid ${TYPE_HEX[t]}` : cardStyle.border }}
             >
               <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '.04em', textTransform: 'uppercase', color: TYPE_HEX[t] }}>{TYPE_LABELS[t]}</div>
-              <div style={{ fontSize: 24, fontWeight: 700, color: TEXT.heading, marginTop: 4 }}>{counts ? counts.open_by_type[t] ?? 0 : '—'}</div>
-              <div style={{ fontSize: 11.5, color: TEXT.muted }}>open</div>
+              <div style={{ fontSize: 24, fontWeight: 700, color: TEXT.heading, marginTop: 4 }}>{counts ? inYear : '—'}</div>
+              <div style={{ fontSize: 11.5, color: TEXT.muted }}>
+                {yearFilter ? `in ${yearFilter}` : 'all years'}{counts ? ` · ${openN} open` : ''}
+              </div>
+              {t === 'confirmation' && counts && (counts.on_probation ?? 0) > 0 && (
+                <div style={{ fontSize: 11.5, fontWeight: 600, color: (counts.probation_due_soon ?? 0) > 0 ? '#B45309' : TYPE_HEX[t], marginTop: 2 }}>
+                  {counts.on_probation} on probation{(counts.probation_due_soon ?? 0) > 0 ? ` · ${counts.probation_due_soon} due in 7 days` : ''}
+                </div>
+              )}
             </button>
           )
         })}
       </div>
 
-      <MyChecklistTasks compact />
+      {typeFilter === 'confirmation' && (
+        <div data-tour="hr-lc-probation" style={{ borderRadius: 18, background: GLASS.card, backdropFilter: GLASS.blur, WebkitBackdropFilter: GLASS.blur, border: `1px solid ${GLASS.border}`, boxShadow: SHADOWS.glass(), padding: '14px 16px', marginBottom: 18 }}>
+          <div style={{ fontSize: 13, fontWeight: 700, color: TEXT.heading }}>On probation — waiting for confirmation{probation ? ` (${probation.length})` : ''}</div>
+          <p style={{ fontSize: 12.5, color: TEXT.muted, margin: '2px 0 10px' }}>
+            On the probation end date HR gets a notification and the employee is confirmed automatically. To keep someone on probation longer, change the Probation End Date on their record before that day.
+          </p>
+          {probation === null ? <p style={{ fontSize: 13, color: TEXT.muted, margin: 0 }}>Loading…</p>
+            : probation.length === 0 ? <p style={{ fontSize: 13, color: TEXT.muted, margin: 0 }}>Nobody is on probation right now.</p>
+            : (
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 620 }}>
+                  <thead>
+                    <tr>{['Employee', 'Joined', 'Probation ends', 'Confirmation'].map((h, hi) => (
+                      <th key={h} style={{ textAlign: 'left', padding: '6px 14px', fontSize: 11, fontWeight: 600, letterSpacing: '.03em', textTransform: 'uppercase', color: TEXT.muted }}>
+                        {h}{hi === 0 && <RowCount count={probation.length} />}
+                      </th>
+                    ))}</tr>
+                  </thead>
+                  <tbody>
+                    {probation.map((p) => {
+                      const due = p.days_left !== null && p.days_left <= 7
+                      return (
+                        <tr key={p.profile_id} style={{ cursor: 'pointer' }}
+                          onClick={() => router.push(p.has_login ? recordPath('/dashboard/hr/employees', p, 'user_id') : recordPath('/dashboard/hr/employees/workers', p, 'profile_id'))}>
+                          <td style={td}><span style={{ fontWeight: 600, color: TEXT.heading }}>{p.name}</span>{p.employee_code ? ` (${p.employee_code})` : ''}</td>
+                          <td style={{ ...td, whiteSpace: 'nowrap' }}>{fmtDate(p.date_of_joining)}</td>
+                          <td style={{ ...td, whiteSpace: 'nowrap' }}>{fmtDate(p.probation_end_date)}</td>
+                          <td style={{ ...td, whiteSpace: 'nowrap', color: due ? '#B45309' : TEXT.body, fontWeight: due ? 600 : 400 }}>
+                            {p.days_left === null ? 'No end date — set it on the record'
+                              : p.days_left < 0 ? 'Due — confirmed on the next daily run'
+                              : p.days_left === 0 ? 'Today' : `In ${p.days_left} day${p.days_left === 1 ? '' : 's'}`}
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+        </div>
+      )}
+
 
       {error.length > 0 && (
         <div style={{ padding: '10px 14px', marginBottom: 16, borderRadius: 10, background: 'rgba(220,38,38,0.08)', border: '1px solid rgba(220,38,38,0.2)', color: '#b91c1c', fontSize: 13 }}>
@@ -135,13 +199,17 @@ export default function HrLifecyclePage() {
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
+        <Select data-tour="hr-lc-year-filter" aria-label="Year" style={{ ...inputStyle, flex: '0 1 130px' }} value={yearFilter} onChange={(e) => setYearFilter(e.target.value)}>
+          {years.map((y) => <option key={y} value={String(y)}>{y}</option>)}
+          <option value="">All years</option>
+        </Select>
         <Select data-tour="hr-lc-type-filter" style={{ ...inputStyle, flex: '0 1 170px' }} value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
           <option value="">All types</option>
           {TYPES.map((t) => <option key={t} value={t}>{TYPE_LABELS[t]}</option>)}
         </Select>
         <Select data-tour="hr-lc-status-filter" style={{ ...inputStyle, flex: '0 1 170px' }} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
-          <option value="open">Open (draft + in progress)</option>
           <option value="">All statuses</option>
+          <option value="open">Open (draft + in progress)</option>
           <option value="draft">Draft</option>
           <option value="in_progress">In Progress</option>
           <option value="completed">Completed</option>
@@ -168,7 +236,7 @@ export default function HrLifecyclePage() {
               <tr><td colSpan={7} style={{ padding: 20, textAlign: 'center', fontSize: 13, color: TEXT.muted }}>Loading…</td></tr>
             ) : events.length === 0 ? (
               <tr><td colSpan={7} style={{ padding: 20, textAlign: 'center', fontSize: 13, color: TEXT.muted }}>
-                {debounced || typeFilter || statusFilter !== 'open' ? 'No lifecycle events match these filters.' : 'No open lifecycle events. Use + New Event to start a joining, transfer or exit.'}
+                {debounced || typeFilter || statusFilter ? 'No lifecycle events match these filters.' : `No lifecycle events ${yearFilter ? `in ${yearFilter}` : 'yet'}. Use + New Event to start a joining, confirmation, transfer, promotion or exit.`}
               </td></tr>
             ) : (
               events.map((e) => {

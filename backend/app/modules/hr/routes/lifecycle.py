@@ -7,13 +7,12 @@ the hr app (IT, store, the new manager…) can still see the event they have
 a task on and mark their own items done. Business logic lives in
 app/modules/hr/services/lifecycle.py."""
 from app.core.like import like_escape
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import and_, func, or_, select, true
 from sqlalchemy.orm import Session
 
-from app.core import assignee_rules
 from app.core.audit import record_audit
 from app.db.session import get_db
 from app.modules.hr.models.employee_profile import HrEmployeeProfile, EMPLOYMENT_TYPES, PII_FIELDS
@@ -33,7 +32,7 @@ from app.modules.hr.schemas.lifecycle import (
 from app.modules.hr.services import lifecycle as svc
 from app.core.data_scope import apply_scope, ensure_in_scope
 from app.core.permission_registry import can_feature
-from app.core.permissions import ensure_can_delete, ensure_tab_action, require_feature_action
+from app.core.permissions import ensure_can_delete, require_feature_action
 from app.modules.hr.services import approvals as _hr_scope  # noqa: F401 — registers HR data-scope tables
 from app.modules.hr.services.access import is_hr_for, require_hr_tab, require_me_view
 from app.modules.hr.services.access import require_hr as require_hr_app
@@ -179,7 +178,8 @@ def _item_response(item: HrChecklistItem, names: dict[int, str], user: User, hr:
     resp = HrChecklistItemResponse.model_validate(item)
     resp.owner_name = names.get(item.owner_user_id) if item.owner_user_id else None
     resp.done_by_name = names.get(item.done_by_id) if item.done_by_id else None
-    resp.can_edit = event_open and (hr or item.owner_user_id == user.id)
+    # The checklist is HR's alone (owner, 2026-12-10): only HR ticks it, nobody else owns a line.
+    resp.can_edit = event_open and hr
     return resp
 
 
@@ -346,7 +346,9 @@ async def my_checklist_tasks(
     db: Session = Depends(get_db),
     user: User = Depends(require_me_view),
 ):
-    """Checklist items assigned to me on open lifecycle events."""
+    """Checklist items assigned to me on open lifecycle events. The checklist is HR's alone since
+    2026-12-10 (owner), so nobody outside HR has checklist tasks any more: always empty."""
+    return []
     q = (
         db.query(HrChecklistItem, HrLifecycleEvent)
         .join(HrLifecycleEvent, HrLifecycleEvent.id == HrChecklistItem.event_id)
@@ -369,15 +371,47 @@ async def my_checklist_tasks(
 
 # ── Events ──────────────────────────────────────────────────────────────
 
+def _event_day():
+    """The day an event belongs to for the year filter: the last working day (exit), else the
+    effective date (joining date, confirmation date, move date), else the day it was raised."""
+    return func.coalesce(HrLifecycleEvent.last_working_day, HrLifecycleEvent.effective_date, func.date(HrLifecycleEvent.created_at))
+
+
+def _in_year(query, year: int | None):
+    if not year:
+        return query
+    if year < 2000 or year > 2100:
+        raise HTTPException(status_code=400, detail=f"Year {year} isn't valid. Pick a year from the list.")
+    return query.filter(_event_day() >= date(year, 1, 1), _event_day() <= date(year, 12, 31))
+
+
 @router.get("/events/counts")
-async def lifecycle_counts(db: Session = Depends(get_db), _user: User = Depends(require_hr)):
-    by_type = dict(apply_scope(db.query(HrLifecycleEvent.event_type, func.count()), _user, HrLifecycleEvent).filter(HrLifecycleEvent.status.in_(OPEN_STATUSES)).group_by(HrLifecycleEvent.event_type).all())
-    by_status = dict(apply_scope(db.query(HrLifecycleEvent.status, func.count()), _user, HrLifecycleEvent).group_by(HrLifecycleEvent.status).all())
+async def lifecycle_counts(year: int | None = Query(None), db: Session = Depends(get_db), _user: User = Depends(require_hr)):
+    """Card numbers: per type, events of the year (all statuses) and the ones still open;
+    plus who is on probation (waiting for confirmation) and the years that have events."""
+    base = lambda cols: apply_scope(db.query(*cols), _user, HrLifecycleEvent)  # noqa: E731
+    by_type = dict(base((HrLifecycleEvent.event_type, func.count())).filter(HrLifecycleEvent.status.in_(OPEN_STATUSES)).group_by(HrLifecycleEvent.event_type).all())
+    year_by_type = dict(_in_year(base((HrLifecycleEvent.event_type, func.count())), year)
+                        .filter(HrLifecycleEvent.status != "cancelled").group_by(HrLifecycleEvent.event_type).all())
+    by_status = dict(_in_year(base((HrLifecycleEvent.status, func.count())), year).group_by(HrLifecycleEvent.status).all())
+    years = sorted({int(str(d)[:4]) for (d,) in base((_event_day(),)).distinct().all() if d}, reverse=True)
+    probation = svc.probation_overview(db, _user)
     return {
         "open_by_type": {t: by_type.get(t, 0) for t in LIFECYCLE_EVENT_TYPES},
+        "year_by_type": {t: year_by_type.get(t, 0) for t in LIFECYCLE_EVENT_TYPES},
         "by_status": {s: by_status.get(s, 0) for s in LIFECYCLE_STATUSES},
         "total": sum(by_status.values()),
+        "year": year,
+        "years": years,
+        "on_probation": probation["on_probation"],
+        "probation_due_soon": probation["due_soon"],
     }
+
+
+@router.get("/events/probation")
+async def probation_list(db: Session = Depends(get_db), _user: User = Depends(require_hr)):
+    """Everyone on probation (waiting for confirmation), earliest end date first."""
+    return svc.probation_overview(db, _user)["people"]
 
 
 @router.get("/events", response_model=list[HrLifecycleEventResponse])
@@ -388,6 +422,7 @@ async def list_events(
     profile_id: int | None = None,
     q: str | None = None,
     open_only: bool = False,
+    year: int | None = Query(None, description="Events of this year (by last working day / effective date / raised date)"),
     limit: int = Query(200, ge=1, le=1000),
     db: Session = Depends(get_db),
     user: User = Depends(require_hr),
@@ -401,6 +436,7 @@ async def list_events(
         query = query.filter(HrLifecycleEvent.status == status_filter)
     elif open_only:
         query = query.filter(HrLifecycleEvent.status.in_(OPEN_STATUSES))
+    query = _in_year(query, year)
     if user_id:
         query = query.filter(HrLifecycleEvent.user_id == user_id)
     if profile_id:
@@ -738,17 +774,13 @@ async def add_item(event_id: int, payload: HrChecklistItemCreate, db: Session = 
     _ensure_not_own(ev, user, "add checklist items to")
     _ensure_open(ev, "given new checklist items")
     _validate_choice(payload.category, CHECKLIST_CATEGORIES, "category")
-    if payload.owner_user_id:
-        assignee_rules.ensure_allowed(db, user, OWNER_RULE_KEY, svc.load_active_user(db, payload.owner_user_id, "task owner"))
     sort_order = payload.sort_order if payload.sort_order is not None else (max((i.sort_order for i in ev.items), default=0) + 10)
     item = HrChecklistItem(
-        category=payload.category, title=payload.title.strip(), owner_user_id=payload.owner_user_id,
+        category=payload.category, title=payload.title.strip(), owner_user_id=None,  # HR-only checklist (owner, 2026-12-10)
         remarks=payload.remarks, sort_order=sort_order, status="pending",
     )
     ev.items.append(item)
     db.flush()
-    if ev.status == "in_progress":
-        svc.notify_item_owners(db, ev, [item], user.id)
     db.commit()
     db.refresh(item)
     names = {x.id: (x.name or x.email) for x in db.query(User).filter(User.id.in_({item.owner_user_id} - {None})).all()} if item.owner_user_id else {}
@@ -764,27 +796,18 @@ async def update_item(item_id: int, payload: HrChecklistItemUpdate, db: Session 
     _ensure_open(ev, "changed")
     hr = can_feature(user, "hr", "lifecycle", "checklist", "edit")  # HR managing the checklist
     updates = payload.model_dump(exclude_unset=True)
-    if hr and item.owner_user_id != user.id:
-        ensure_in_scope(db, user, ev)  # HR data access on the parent event (task owners keep their own line)
+    updates.pop("owner_user_id", None)  # HR-only checklist (owner, 2026-12-10): lines have no owner
     if not hr:
-        # A task owner ticking off their own checklist line is self-service.
-        ensure_tab_action(user, "hr", "me", "edit")
-        if item.owner_user_id != user.id:
-            raise HTTPException(status_code=403, detail="Only the task owner or HR can update this checklist item. Ask HR to reassign it to you if it's yours.")
-        extra = set(updates) - {"status", "remarks"}
-        if extra:
-            raise HTTPException(status_code=403, detail=f"As the task owner you can change only the status and remarks, not {', '.join(sorted(extra))}. Ask HR for other changes.")
+        raise HTTPException(status_code=403, detail=(
+            "The lifecycle checklist is handled by HR only. You need Edit on HR › Lifecycle › Checklist in "
+            "Organization › Role & Permissions, or ask HR to update this step."))
+    ensure_in_scope(db, user, ev)  # HR data access on the parent event
     if ev.user_id and ev.user_id == user.id and updates.get("status") in ("done", "not_applicable"):
-        raise HTTPException(status_code=403, detail="You can't sign off checklist items on your own lifecycle event. The task owner or another HR user has to do it.")
+        raise HTTPException(status_code=403, detail="You can't sign off checklist items on your own lifecycle event. Another HR user has to do it.")
     _validate_choice(updates.get("status"), CHECKLIST_ITEM_STATUSES, "item status")
     _validate_choice(updates.get("category"), CHECKLIST_CATEGORIES, "category")
     if updates.get("status") == "not_applicable" and not (updates.get("remarks") or item.remarks):
         raise HTTPException(status_code=400, detail="Say why this item doesn't apply — add a remark when marking it Not applicable.")
-    if updates.get("owner_user_id"):
-        owner = svc.load_active_user(db, updates["owner_user_id"], "task owner")
-        if owner.id != item.owner_user_id:
-            assignee_rules.ensure_allowed(db, user, OWNER_RULE_KEY, owner)
-    old_owner = item.owner_user_id
     if "title" in updates and updates["title"]:
         updates["title"] = updates["title"].strip()
     for k, v in updates.items():
@@ -796,8 +819,6 @@ async def update_item(item_id: int, payload: HrChecklistItemUpdate, db: Session 
         else:
             item.done_by_id = None
             item.done_at = None
-    if item.owner_user_id and item.owner_user_id != old_owner and item.owner_user_id != user.id and ev.status == "in_progress":
-        svc.notify_item_owners(db, ev, [item], user.id)
     db.commit()
     db.refresh(item)
     ids = {item.owner_user_id, item.done_by_id} - {None}

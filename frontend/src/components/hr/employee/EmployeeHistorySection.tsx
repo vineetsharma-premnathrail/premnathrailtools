@@ -64,8 +64,10 @@ export default function EmployeeHistorySection({ profileId, reloadKey }: { profi
                   </div>
                   {r.changes.length > 0 && (
                     <ul style={{ margin: '6px 0 0', padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 3 }}>
-                      {r.changes.map((c) => (
-                        <li key={c.field} style={{ fontSize: 12.5, color: TEXT.body }}>
+                      {r.changes.map((c, ci) => c.note ? (
+                        <li key={ci} style={{ fontSize: 12.5, color: TEXT.body }}>{c.note}</li>
+                      ) : (
+                        <li key={ci} style={{ fontSize: 12.5, color: TEXT.body }}>
                           <span style={{ color: TEXT.muted }}>{c.field}:</span>{' '}
                           <span style={{ textDecoration: c.from === '—' ? 'none' : 'line-through', color: TEXT.muted }}>{c.from}</span>
                           {' → '}

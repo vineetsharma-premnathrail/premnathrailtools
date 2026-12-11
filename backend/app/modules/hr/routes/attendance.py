@@ -68,6 +68,7 @@ from app.modules.hr.services.calendar import (
 )
 from app.modules.hr.services.leave import fmt_date
 from app.modules.hr.services import period_lock
+from app.modules.hr.services.exit_stop import attendance_stopped, ensure_attendance_open, stopped_reason
 from app.modules.hr.services import geo_punch
 from app.modules.hr.services.lookup import department_names, user_department_name, users_by_id
 from app.utils.notifications import notify_user
@@ -94,7 +95,7 @@ def _row_response(row: HrAttendance, cache: CalendarCache | None = None, ctx: Em
     shift = (cache.shift(row.shift_id) if cache else None) or (ctx.shift if ctx else None)
     return HrAttendanceResponse.model_validate(row).model_copy(update={
         "check_in_time": fmt_time(row.check_in), "check_out_time": fmt_time(row.check_out),
-        "late_minutes": late_minutes(row.check_in, shift),
+        "late_minutes": late_minutes(row.check_in, shift, cache.att_rules.late_grace_for(shift) if cache else None),
     })
 
 
@@ -340,7 +341,7 @@ async def my_day(attendance_date: date = Query(..., alias="date"), db: Session =
     row = db.query(HrAttendance).filter(HrAttendance.profile_id == profile.id, HrAttendance.attendance_date == attendance_date).first()
     view = day_view(cache, ctx, attendance_date, row, today)
     shift = (cache.shift(row.shift_id) if row is not None else None) or cache.shift_on(ctx, attendance_date)
-    worked = worked_minutes(row.check_in, row.check_out, TimeRules.load(db)) if row and row.check_in and row.check_out else None
+    worked = worked_minutes(row.check_in, row.check_out, TimeRules.load(db), shift, attendance_date) if row and row.check_in and row.check_out else None
     sites = geo_punch.site_names(db)
     regs = (db.query(HrAttendanceRegularization)
             .filter(HrAttendanceRegularization.profile_id == profile.id, HrAttendanceRegularization.attendance_date == attendance_date)
@@ -366,11 +367,27 @@ def _month_payload(db: Session, profile: HrEmployeeProfile, year: int, month: in
     rows = rows_for(db, [profile.id], start, end)
     cache.prefetch_pending_leave([profile.id])
     days = month_days(cache, ctx, start, end, rows)
+    # Overtime per day on the month calendar: computed from check-in / check-out by the
+    # time-evaluation rules, plus the day's overtime request (pending / approved / rejected).
+    from app.modules.hr.services.time_evaluation import TimeRules, attach_overtime, evaluate_range, evaluation_rows, live_overtime
+
+    evals = evaluate_range(cache, ctx, start, end, evaluation_rows(db, [profile.id], start, end), TimeRules.load(db))
+    attach_overtime(evals, live_overtime(db, [profile.id], start, end).get(profile.id, {}))
+    ot_by_date = {
+        ev.date: {"ot_minutes": ev.ot_minutes, "ot_status": ev.ot_status, "ot_request_no": ev.ot_request_no,
+                  "ot_claimed_minutes": ev.ot_claimed_minutes, "ot_approved_minutes": ev.ot_approved_minutes}
+        for ev in evals
+    }
+    out_days = []
+    for d in days:
+        row = d.as_dict()
+        row.update(ot_by_date.get(d.date, {}))
+        out_days.append(row)
     return {
         "profile_id": profile.id, "user_id": ctx.user_id, "has_login": ctx.user is not None,
         "login_active": login_active(ctx.user), "user_name": ctx.name, "employee_name": ctx.name, "employee_code": ctx.employee_code,
         "department_name": ctx.department_name, "shift_name": ctx.shift.name if ctx.shift else None,
-        "year": year, "month": month, "days": [d.as_dict() for d in days], "counts": summarize(days),
+        "year": year, "month": month, "days": out_days, "counts": summarize(days),
     }
 
 
@@ -437,6 +454,7 @@ async def mark_attendance(payload: HrAttendanceCreate, db: Session = Depends(get
         raise HTTPException(status_code=403, detail=OWN_RECORD_MSG)
     hr_approvals.ensure_record_in_scope(db, user, profile)
     who = person_name(profile, _account(db, profile))
+    ensure_attendance_open(profile, payload.attendance_date, who)
     if payload.attendance_date > today_ist() and payload.status not in ("on_duty", "work_from_home", "absent"):
         raise HTTPException(
             status_code=400,
@@ -519,6 +537,9 @@ async def bulk_mark(payload: HrAttendanceBulkPayload, db: Session = Depends(get_
             continue
         if not is_admin_user(user) and is_own_record(user, prof):
             skipped.append({**base, "reason": OWN_RECORD_MSG})
+            continue
+        if attendance_stopped(prof, payload.attendance_date):
+            skipped.append({**base, "reason": stopped_reason(prof, name)})
             continue
         row = existing.get((pid, payload.attendance_date))
         if row is not None and row.source == "leave":
@@ -627,6 +648,9 @@ async def import_attendance(
             continue
         if d > today:
             err(f"{fmt_date(d)} is in the future. Only past or today's attendance can be imported.")
+            continue
+        if attendance_stopped(target, d):
+            err(stopped_reason(target, tname) + " Remove the row.")
             continue
         status = STATUS_ALIASES.get((r.get("status") or "").strip().lower())
         if not status:

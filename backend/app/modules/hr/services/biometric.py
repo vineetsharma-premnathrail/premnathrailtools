@@ -22,6 +22,8 @@ from sqlalchemy.orm import Session
 from app.modules.hr.models.biometric import HrAdmsRequest, HrBiometricDevice
 from app.modules.hr.models.employee_profile import HrEmployeeProfile
 from app.modules.hr.models.punch import HrPunch
+from app.modules.hr.services.calendar import IST
+from app.modules.hr.services.exit_stop import attendance_stopped
 from app.modules.hr.services.punches import derive_days, parse_timestamp
 
 _log = logging.getLogger(__name__)
@@ -39,6 +41,7 @@ class IngestResult:
     duplicates: int = 0
     unlinked: dict[str, int] = field(default_factory=dict)  # machine User ID -> punches (days hold (HR record id, date))
     bad_lines: int = 0
+    after_exit: int = 0  # punches of people after their exit date: not stored
     days: set = field(default_factory=set)
 
 
@@ -76,8 +79,11 @@ def ingest_attlog(db: Session, device: HrBiometricDevice, body: str, codes: dict
         if key in seen or db.query(HrPunch.id).filter(HrPunch.profile_id == pid, HrPunch.punched_at == ts).first():
             res.duplicates += 1
             continue
-        seen.add(key)
         prof = db.get(HrEmployeeProfile, pid)
+        if attendance_stopped(prof, ts.astimezone(IST).date()):
+            res.after_exit += 1  # exited: the machine still knows the code, the portal no longer records it
+            continue
+        seen.add(key)
         db.add(HrPunch(profile_id=pid, user_id=prof.user_id if prof is not None else None, punched_at=ts,
                        direction=direction, device_id=device.serial_no,
                        source="biometric", import_batch=f"ADMS-{device.serial_no}"[:40]))

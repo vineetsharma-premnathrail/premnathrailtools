@@ -124,6 +124,9 @@ class HrLifecycleEventCompletePayload(BaseModel):
     # Joining
     employment_type: str | None = None
     employee_code: str | None = Field(default=None, max_length=30)
+    # Probation: True / False = HR's explicit choice (True needs probation_end_date);
+    # None = the old rule (trainee / intern, or an end date given).
+    probation: bool | None = None
     probation_end_date: date | None = None
     # Transfer / promotion: approval-authority clean-up
     clear_head_flags: list[str] = Field(default_factory=list)  # is_department_head / is_project_head / is_plant_head

@@ -18,22 +18,10 @@ const config: TourConfig = {
     },
     {
       target: 'hr-lc-type-cards',
-      title: 'Open events by type',
-      purpose: 'How many events of each type are still open (Draft or In Progress).',
+      title: 'Events by type',
+      purpose: 'How many events of each type there are, with how many are still open (Draft or In Progress).',
       after: 'Click a card to show only that type in the list below; click it again to clear the filter.',
       why: 'A quick health check. For example, many open Exits usually means assets or handovers are still pending for people who have already left.',
-    },
-    {
-      target: 'hr-appr-checklist-section',
-      title: 'My checklist tasks',
-      purpose: 'Checklist tasks from any lifecycle event that are assigned to you. Examples: "Create email ID" for IT, or "Collect ID card" for Admin.',
-      after: 'Mark a task done here without opening the event. HR sees the event\'s progress go up.',
-    },
-    {
-      target: 'hr-lc-my-task-done',
-      title: 'Mark task done',
-      purpose: 'Closes one of your checklist tasks.',
-      after: 'The task is stamped with your name and the time, and the event\'s checklist progress updates.',
     },
     {
       target: 'hr-lc-search',
@@ -61,7 +49,7 @@ const config: TourConfig = {
       options: [
         { value: 'Open (draft + in progress)', meaning: 'Everything still needing action. This is the default.' },
         { value: 'All statuses', meaning: 'Full history, including completed and cancelled events.' },
-        { value: 'Draft', meaning: 'Saved but not started. Checklist owners have not been notified yet.' },
+        { value: 'Draft', meaning: 'Saved but not started.' },
         { value: 'In Progress', meaning: 'Checklist started. Owners have been notified and are working on their tasks.' },
         { value: 'Completed', meaning: 'Done. The change has been applied to the employee\'s profile.' },
         { value: 'Cancelled', meaning: 'Withdrawn, with a recorded reason. Nothing was applied.' },
@@ -84,8 +72,8 @@ const config: TourConfig = {
       title: 'Status badge',
       purpose: 'Where the event currently is.',
       options: [
-        { value: 'Draft (grey)', meaning: 'Saved only. Use "Start checklist" on the event to notify owners.' },
-        { value: 'In Progress (amber)', meaning: 'Checklist owners are working on their tasks.' },
+        { value: 'Draft (grey)', meaning: 'Saved only. Use "Start checklist" on the event to begin.' },
+        { value: 'In Progress (amber)', meaning: 'HR is working through the checklist.' },
         { value: 'Completed (green)', meaning: 'Applied to the employee record. It can no longer be edited.' },
         { value: 'Cancelled (red)', meaning: 'Withdrawn. The reason is kept on record.' },
       ],

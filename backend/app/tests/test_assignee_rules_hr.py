@@ -4,7 +4,7 @@ from datetime import timedelta
 
 from app.modules.main.models.role import Role
 from app.tests.test_cov_hr_lifecycle import LC, leaver_world, masters, raise_exit  # noqa: F401
-from app.tests.test_cov_hr_support import TODAY, frozen_hr_clock, hdr  # noqa: F401
+from app.tests.test_cov_hr_support import TODAY, frozen_hr_clock, hdr, make_user  # noqa: F401
 from app.tests.test_hr_safety_time_eval import EHS, S, _freeze_more, _report, ehs  # noqa: F401
 
 
@@ -43,16 +43,22 @@ def test_safety_lead_and_capa_owner_follow_the_role_rule(client, db, ehs):
     assert r.status_code == 200, r.text
 
 
-def test_checklist_owner_follows_the_role_rule(client, db, leaver_world):
+def test_checklist_is_hr_only_no_owner(client, db, leaver_world):
+    """Owner, 2026-12-10: the lifecycle checklist is HR's alone - an owner sent is ignored, nobody
+    outside HR may tick a line, and nobody gets checklist tasks."""
     w = leaver_world
     ev = raise_exit(client, w)
-    _give_role(db, w["hr"], ["hr:lifecycle:view", "hr:lifecycle:create", "hr:lifecycle:edit"],
-               {"hr:lifecycle.checklist": {"mode": "self"}})
     r = client.post(f"{LC}/events/{ev['id']}/items", json={"category": "it", "title": "Disable VPN", "owner_user_id": w["successor"].id},
                     headers=hdr(w["hr"]))
-    assert r.status_code == 403 and "Checklist task owner" in r.json()["detail"]
-    r = client.post(f"{LC}/events/{ev['id']}/items", json={"category": "it", "title": "Disable VPN", "owner_user_id": w["hr"].id},
-                    headers=hdr(w["hr"]))
     assert r.status_code == 200, r.text
-    r = client.patch(f"{LC}/items/{r.json()['id']}", json={"owner_user_id": w["successor"].id}, headers=hdr(w["hr"]))
-    assert r.status_code == 403
+    item = r.json()
+    assert item["owner_user_id"] is None
+    assert all(i["owner_user_id"] is None for i in client.get(f"{LC}/events/{ev['id']}", headers=hdr(w["hr"])).json()["items"])
+    r = client.patch(f"{LC}/items/{item['id']}", json={"owner_user_id": w["successor"].id}, headers=hdr(w["hr"]))
+    assert r.status_code == 200 and r.json()["owner_user_id"] is None
+    outsider = make_user(db, "it.desk@premnathrail.com", apps=())  # not HR
+    r = client.patch(f"{LC}/items/{item['id']}", json={"status": "done"}, headers=hdr(outsider))
+    assert r.status_code == 403, r.text
+    assert client.get(f"{LC}/my-tasks", headers=hdr(w["successor"])).json() == []
+    r = client.patch(f"{LC}/items/{item['id']}", json={"status": "done"}, headers=hdr(w["hr"]))
+    assert r.status_code == 200 and r.json()["status"] == "done"

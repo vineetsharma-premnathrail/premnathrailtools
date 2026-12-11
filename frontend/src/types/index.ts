@@ -6395,7 +6395,8 @@ export interface HrEmployeeHistoryEntry {
   id: number
   kind: 'record' | 'lifecycle' | 'document'
   title: string
-  changes: { field: string; from: string; to: string }[]
+  /** A field change (field: from → to), or a plain line when `note` is set. */
+  changes: { field: string; from: string; to: string; note?: string }[]
   by: string
   at: string | null
 }
@@ -6516,8 +6517,29 @@ export interface HrLifecycleEvent {
 
 export interface HrLifecycleCounts {
   open_by_type: Record<HrLifecycleEventType, number>
+  /** Events of the picked year (cancelled left out); all years when no year is picked. */
+  year_by_type?: Record<HrLifecycleEventType, number>
   by_status: Record<HrLifecycleStatus, number>
   total: number
+  year?: number | null
+  /** Years that have lifecycle events, newest first. */
+  years?: number[]
+  /** People on probation, waiting for confirmation; due_soon = ending within 7 days. */
+  on_probation?: number
+  probation_due_soon?: number
+}
+
+/** One person on probation (HR › Lifecycle › Confirmation). */
+export interface HrProbationPerson {
+  profile_id: number
+  user_id: number | null
+  has_login: boolean
+  name: string
+  employee_code: string | null
+  employment_type: string | null
+  date_of_joining: string | null
+  probation_end_date: string | null
+  days_left: number | null
 }
 
 /** One family member on an HR employee record (hr_employee_profiles.family_members). */
@@ -6734,6 +6756,13 @@ export interface HrAttendanceDay {
   /** No attendance on a working day but a leave request still pending: counted absent, shown "Absent (leave pending)". */
   leave_pending?: boolean
   status_label?: string | null
+  /** Overtime worked out for the day from check-in / check-out (time-evaluation rules); 0 = none. */
+  ot_minutes?: number
+  /** The day's overtime request, if any. */
+  ot_status?: 'pending' | 'approved' | 'rejected' | null
+  ot_request_no?: string | null
+  ot_claimed_minutes?: number | null
+  ot_approved_minutes?: number | null
 }
 
 /** A raw time event (biometric machine or phone GPS punch). */

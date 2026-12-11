@@ -47,8 +47,8 @@ from app.modules.hr.services.leave import fmt_date
 from app.modules.hr.services.period_lock import assert_open
 from app.modules.hr.services.lookup import department_names, user_department_name, users_by_id
 from app.modules.hr.services.time_evaluation import (
-    WORKED_STATUSES, TimeRules, attach_overtime, evaluate_range, evaluation_rows, fmt_hours, quarter_bounds, quarter_label, supervisor_account_id,
-    totals,
+    WORKED_STATUSES, TimeRules, attach_overtime, evaluate_range, evaluation_rows, fmt_hours, live_overtime, quarter_bounds, quarter_label,
+    supervisor_account_id, totals,
 )
 from app.modules.main.models.user import User
 from app.modules.main.routes.auth import get_current_user
@@ -103,28 +103,10 @@ def _quarter_check(rules: TimeRules, used: int, minutes: int, d: date, who: str)
     return msg
 
 
-def _live_ot(db: Session, profile_ids: list[int], start: date, end: date) -> dict[int, dict[date, HrOvertime]]:
-    out: dict[int, dict[date, HrOvertime]] = defaultdict(dict)
-    if not profile_ids:
-        return out
-    rows = (
-        db.query(HrOvertime)
-        .filter(HrOvertime.profile_id.in_(profile_ids), HrOvertime.work_date >= start, HrOvertime.work_date <= end,
-                HrOvertime.status.in_(("pending", "approved", "rejected")))
-        .order_by(HrOvertime.id.asc())
-        .all()
-    )
-    for r in rows:  # ascending id → the latest wins; a live one beats a rejected one
-        cur = out[r.profile_id].get(r.work_date)
-        if cur is None or r.status in LIVE or cur.status not in LIVE:
-            out[r.profile_id][r.work_date] = r
-    return out
-
-
 def _evaluate(db: Session, cache: CalendarCache, ctxs: list[EmployeeContext], start: date, end: date, rules: TimeRules):
     ids = [c.pid for c in ctxs]
     rows = evaluation_rows(db, ids, start, end)
-    ot = _live_ot(db, ids, start, end)
+    ot = live_overtime(db, ids, start, end)
     result = []
     for ctx in ctxs:
         days = evaluate_range(cache, ctx, start, end, rows, rules)
@@ -253,6 +235,48 @@ async def export_time_evaluation(
     db.commit()
     return Response(content=buf.getvalue(), media_type="text/csv",
                     headers={"Content-Disposition": f'attachment; filename="time_evaluation_{y}_{m:02d}.csv"'})
+
+
+@router.get("/status-report")
+async def status_report_xlsx(
+    from_date: date | None = Query(None), to_date: date | None = Query(None),
+    year: int | None = Query(None), month: int | None = Query(None), branch_id: int | None = Query(None),
+    department_id: int | None = Query(None), search: str | None = Query(None),
+    db: Session = Depends(get_db), user: User = Depends(require_hr_export), _f: User = Depends(_TIME_EVAL),
+):
+    """Monthly Status Report (Detailed Work Duration) as Excel: one block per employee, grouped by department,
+    one column per day. Range = from_date..to_date (at most 62 days), else the month (up to today)."""
+    from app.modules.hr.services.status_report import build_status_report
+    from app.modules.organization.models.company import Company
+
+    if from_date or to_date:
+        if not (from_date and to_date):
+            raise HTTPException(status_code=400, detail="Pick both a From and a To date, or leave both empty for the month.")
+        start, end = from_date, to_date
+        if end < start:
+            raise HTTPException(status_code=400, detail="The To date is before the From date — pick a To date on or after it.")
+        if (end - start).days > 61:
+            raise HTTPException(status_code=400, detail="The report covers at most 62 days — pick a shorter range (one month fits).")
+    else:
+        _, _, start, end = _month(year, month)
+        end = min(end, max(start, today_ist()))
+    cache = CalendarCache(db)
+    rules = TimeRules.load(db)
+    ctxs = _employees(db, cache, branch_id, department_id, search, viewer=user)
+    blocks = []
+    for ctx, days, rows in _evaluate(db, cache, ctxs, start, end, rules):
+        counts = summarize(month_days(cache, ctx, start, end, rows))
+        blocks.append({"department": ctx.department_name or "", "code": ctx.employee_code, "name": ctx.name,
+                       "days": days, "counts": counts})
+    blocks.sort(key=lambda b: (b["department"].lower() or "~", (b["code"] or "").zfill(12), b["name"].lower()))
+    company = db.query(Company).first()
+    data = build_status_report(getattr(company, "name", None) or "Premnath Rail Tools", start, end, blocks)
+    record_audit(db, entity_type="hr_time_evaluation", entity_id=None, action="exported", module_key="hr",
+                 summary=f"Exported the monthly status report {start:%d-%m-%Y} to {end:%d-%m-%Y} ({len(blocks)} employees)",
+                 user_id=user.id)
+    db.commit()
+    return Response(content=data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="status_report_{start:%Y%m%d}_{end:%Y%m%d}.xlsx"'})
 
 
 # ─────────────────────────────── Overtime ───────────────────────────────

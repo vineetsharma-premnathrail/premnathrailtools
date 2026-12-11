@@ -114,11 +114,14 @@ def _send_probation_reminders(db: Session, today: date, hr_ids: list[int], staff
     record confirmations."""
     staff_ids = hr_ids if staff_ids is None else staff_ids
     staff = set(staff_ids)
+    # Every HR record on probation, with or without a portal login (owner, 2026-12-10: workers
+    # without a login are confirmed too, so HR must hear about them as well).
     rows = (
         db.query(HrEmployeeProfile, User)
-        .join(User, User.id == HrEmployeeProfile.user_id)
+        .outerjoin(User, User.id == HrEmployeeProfile.user_id)
         .filter(
-            User.is_active.is_(True),
+            or_(HrEmployeeProfile.user_id.is_(None), User.is_active.is_(True)),
+            HrEmployeeProfile.employment_status != "exited",
             or_(HrEmployeeProfile.employment_status == "onboarding", HrEmployeeProfile.probation_status == "on_probation"),
             HrEmployeeProfile.probation_end_date.isnot(None),
             HrEmployeeProfile.probation_end_date >= today,
@@ -131,25 +134,29 @@ def _send_probation_reminders(db: Session, today: date, hr_ids: list[int], staff
         end = profile.probation_end_date
         days = (end - today).days
         when = "today" if days == 0 else ("tomorrow" if days == 1 else f"in {days} days")
+        name = (emp.name if emp is not None else None) or profile.full_name or profile.employee_code or f"Employee record #{profile.id}"
         # once per probation end date: anything sent in the window counts
         since = end - timedelta(days=PROBATION_WINDOW_DAYS + 1)
-        recipients = {emp.id}
-        if emp.reporting_manager_id:
-            recipients.add(emp.reporting_manager_id)
+        manager_id = (emp.reporting_manager_id if emp is not None else None) or profile.reporting_manager_id
+        recipients = {emp.id} if emp is not None else set()
+        if manager_id:
+            recipients.add(manager_id)
         recipients &= set(hr_ids)  # only users who can open HR
         recipients |= staff
         for rid in recipients:
             if _sent_since(db, rid, "hr_employee_profile", profile.id, PROBATION_ENDING, since):
                 continue
-            if rid == emp.id:
+            if emp is not None and rid == emp.id:
                 title = "Your probation is ending"
                 msg = f"Your probation period ends {when} ({_fmt(end)}). HR and your manager will review your confirmation."
-            elif rid == emp.reporting_manager_id and rid not in staff:
+            elif rid == manager_id and rid not in staff:
                 title = "Team member's probation ending"
-                msg = f"{emp.name}'s probation ends {when} ({_fmt(end)}). Share your confirmation recommendation with HR."
+                msg = f"{name}'s probation ends {when} ({_fmt(end)}). Share your confirmation recommendation with HR."
             else:
-                title = "Probation ending"
-                msg = f"{emp.name}'s probation ends {when} ({_fmt(end)}). Record the confirmation under HR > Lifecycle (New > Confirmation) or extend the probation end date."
+                title = "Confirmation due" if days == 0 else "Probation ending"
+                msg = (f"{name}'s probation ends {when} ({_fmt(end)}) and they are confirmed on that date. "
+                       "To keep them on probation longer, change the Probation End Date on their record before then. "
+                       "HR > Lifecycle > Confirmation lists everyone on probation.")
             notify_user(db, user_id=rid, title=title, message=msg, notification_type=PROBATION_ENDING,
                         entity_type="hr_employee_profile", entity_id=profile.id, teams=True)
             sent += 1

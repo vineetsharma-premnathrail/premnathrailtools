@@ -3,6 +3,7 @@
 import { HrAttendanceCounts, HrAttendanceDay } from '@/types'
 import { TEXT, BORDER, GLASS, SHADOWS } from '@/lib/theme'
 import { iconBtnStyle, pillStyle } from '@/components/shared/ui'
+import { hhmm } from '@/components/hr/safety/types'
 
 // Month grid of attendance statuses, shared by My Attendance, the HR month
 // view and the employee-detail Attendance tab. Days without a stored row show
@@ -15,6 +16,9 @@ const STATUS_HEX: Record<string, string> = {
   present: '#16A34A', absent: '#DC2626', half_day: '#F59E0B', on_leave: '#7C3AED', holiday: '#0EA5E9',
   weekly_off: '#94A3B8', on_duty: '#2563EB', work_from_home: '#0D9488', unmarked: '#CBD5E1',
 }
+// Overtime chip on a day: orange = worked out but not claimed; else the request's state.
+const OT_LABELS: Record<string, string> = { pending: 'pending', approved: 'approved', rejected: 'rejected' }
+const OT_HEX: Record<string, string> = { pending: '#F59E0B', approved: '#16A34A', rejected: '#DC2626' }
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 
 export const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
@@ -106,6 +110,20 @@ export default function AttendanceCalendar({
               {(d.check_in_time || d.check_out_time) && (
                 <span style={{ fontSize: 10, color: TEXT.secondary }}>{d.check_in_time || '--'} – {d.check_out_time || '--'}</span>
               )}
+              {(d.ot_minutes || d.ot_status) ? (() => {
+                const st = d.ot_status || ''
+                const mins = st === 'approved' ? (d.ot_approved_minutes ?? d.ot_minutes ?? 0)
+                  : st === 'pending' || st === 'rejected' ? (d.ot_claimed_minutes ?? d.ot_minutes ?? 0) : (d.ot_minutes ?? 0)
+                const c = OT_HEX[st] || '#FF6A2A'
+                return (
+                  <span
+                    title={`Overtime ${hhmm(mins)} h${st ? ` — ${OT_LABELS[st]}` : ' — not claimed yet'}${d.ot_request_no ? ` (${d.ot_request_no})` : ''}`}
+                    style={{ alignSelf: 'flex-start', fontSize: 10, fontWeight: 700, color: c, background: `${c}1A`, border: `1px solid ${c}55`, borderRadius: 6, padding: '0 5px', lineHeight: '15px', textDecoration: st === 'rejected' ? 'line-through' : undefined }}
+                  >
+                    OT {hhmm(mins)}{st ? ` · ${OT_LABELS[st]}` : ''}
+                  </span>
+                )
+              })() : null}
             </div>
           )
         })}

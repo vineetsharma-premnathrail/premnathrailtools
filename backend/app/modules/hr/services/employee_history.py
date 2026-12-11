@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import or_
@@ -24,6 +25,7 @@ from sqlalchemy.orm import Session
 from app.modules.hr.models.employee_profile import HrEmployeeProfile
 from app.modules.hr.models.lifecycle import HrLifecycleEvent
 from app.modules.hr.models.masters import HrDesignation, HrGrade, HrShift, HrWorkSite
+from app.modules.hr.services.calendar import IST
 from app.modules.hr.services.workforce_rules import FIELDS
 from app.modules.main.models.audit_log import AuditLog
 from app.modules.main.models.user import User
@@ -34,15 +36,22 @@ from app.modules.organization.models.department import Department
 
 MAX_ROWS = 500
 
-# Bookkeeping columns that say nothing to a reader.
-_SKIP = {"id", "created_at", "updated_at", "created_by_id", "updated_by_id", "record_status", "lock_version", "deleted_at"}
+# Bookkeeping columns that say nothing to a reader. profile_id / event_id point
+# at this very record and its event; template / sort order are checklist set-up.
+_SKIP = {"id", "created_at", "updated_at", "created_by_id", "updated_by_id", "record_status", "lock_version", "deleted_at",
+         "profile_id", "event_id", "template_id", "sort_order", "completion_summary"}
 
 _EXTRA_LABELS = {
     "user_id": "Portal account", "reporting_profile_id": "Supervisor", "work_site_id": "Site",
     "cost_center_id": "Cost centre", "date_of_exit": "Date of exit", "notes": "HR remarks",
     "biometric_code": "Biometric code", "profile_photo_url": "Photo", "portal_role_id": "Portal role",
     "employment_status": "Employment status", "aadhaar_last4": "Aadhaar (last 4)",
+    "owner_user_id": "Owner", "done_by_id": "Done by", "done_at": "Done at",
+    "completed_by_id": "Completed by", "completed_at": "Completed at", "handover_to_id": "Handover to",
 }
+
+# Short codes shown upper-case (checklist categories), not as "It" / "Hr".
+_UPPER = {"hr": "HR", "it": "IT", "id": "ID", "pf": "PF", "esi": "ESI"}
 
 _LIFECYCLE_TYPES = {"joining": "Joining", "confirmation": "Confirmation", "transfer": "Transfer", "promotion": "Promotion", "exit": "Exit"}
 
@@ -75,6 +84,10 @@ _REFS: dict[str, tuple[Any, str]] = {
     # lifecycle event targets
     "to_department_id": (Department, "name"), "to_branch_id": (Branch, "name"), "to_designation_id": (HrDesignation, "name"),
     "to_grade_id": (HrGrade, "code"), "to_manager_id": (User, "name"),
+    "from_department_id": (Department, "name"), "from_branch_id": (Branch, "name"), "from_designation_id": (HrDesignation, "name"),
+    "from_grade_id": (HrGrade, "code"), "from_manager_id": (User, "name"), "handover_to_id": (User, "name"),
+    # people on lifecycle events and checklist steps
+    "completed_by_id": (User, "name"), "done_by_id": (User, "name"), "owner_user_id": (User, "name"),
 }
 
 
@@ -121,12 +134,44 @@ def _fmt(value: Any) -> str:
     if isinstance(value, dict):
         return "updated"
     text = str(value)
-    # ISO dates -> dd/mm/yyyy (the app's date style)
+    # ISO dates -> dd/mm/yyyy (the app's date style); times are stored in UTC -> shown in IST
     if len(text) >= 10 and text[4] == "-" and text[7] == "-" and text[:4].isdigit():
-        text = f"{text[8:10]}/{text[5:7]}/{text[:4]}" + (f" {text[11:16]}" if len(text) > 11 and text[10] in "T " else "")
-    else:
-        text = text.replace("_", " ") if text.islower() and " " not in text and len(text) < 30 else text
+        if len(text) > 11 and text[10] in "T ":
+            try:
+                dt = datetime.fromisoformat(text)
+                if dt.tzinfo is not None:
+                    dt = dt.astimezone(IST)
+                return dt.strftime("%d/%m/%Y %H:%M")
+            except ValueError:
+                return f"{text[8:10]}/{text[5:7]}/{text[:4]} {text[11:16]}"
+        return f"{text[8:10]}/{text[5:7]}/{text[:4]}"
+    # stored codes (permanent, on_probation, it) -> "Permanent", "On probation", "IT"
+    if text.islower() and "@" not in text and "/" not in text and len(text) < 30:
+        if text in _UPPER:
+            return _UPPER[text]
+        text = text.replace("_", " ")
+        text = text[:1].upper() + text[1:]
     return text if len(text) <= 80 else text[:77] + "…"
+
+
+_ARROW_LINE = re.compile(r"^([^:→]{1,60}):\s*(.*?)\s*→\s*(.*)$")
+
+
+def _note_line(text: str) -> dict:
+    """A completion line ("Department: — → Accounts" or a plain sentence) as a change entry."""
+    m = _ARROW_LINE.match(str(text))
+    if m:
+        return {"field": m.group(1).strip(), "from": m.group(2).strip() or "—", "to": m.group(3).strip() or "—"}
+    return {"field": "", "from": "", "to": "", "note": str(text)}
+
+
+def _item_title(log: AuditLog, old: dict, new: dict) -> str:
+    """Checklist step name: from the row values, else from the summary ("Checklist item 'X' added")."""
+    title = new.get("title") or old.get("title")
+    if not title and log.summary:
+        m = re.search(r"'(.+)'", log.summary)
+        title = m.group(1) if m else None
+    return str(title) if title else "a checklist step"
 
 
 def employee_history(db: Session, profile: HrEmployeeProfile, hidden_fields: set[str]) -> list[dict]:
@@ -210,10 +255,49 @@ def employee_history(db: Session, profile: HrEmployeeProfile, hidden_fields: set
         out.sort(key=lambda c: c["field"])
         return out
 
+    # Events whose completion has its own "completed" entry (with the list of what
+    # changed): their automatic status → completed row would only repeat it.
+    completed_logged = {log.entity_id for log, _o, _n in parsed
+                        if log.entity_type == "hr_lifecycle_event" and log.action == "completed"}
+
     rows: list[dict] = []
     for log, old, new in parsed:
         when = log.performed_at.isoformat() if log.performed_at else None
         who = names.get(User, log.performed_by_id) if log.performed_by_id else "System"
+        if log.entity_type == "hr_lifecycle_event" and log.action.startswith("checklist_item"):
+            ev = events.get(log.entity_id)
+            kind = _LIFECYCLE_TYPES.get(ev.event_type, "Lifecycle") if ev else "Lifecycle"
+            ref = f" {ev.event_no}" if ev and getattr(ev, "event_no", None) else ""
+            step = _item_title(log, old, new)
+            verb = log.action.removeprefix("checklist_item_")
+            if verb == "added":
+                # The checklist is copied in step by step when an event starts:
+                # one entry for the whole set, not one per step.
+                key = (log.entity_id, when[:19] if when else None, log.performed_by_id)
+                prev = rows[-1] if rows else None
+                line = {"field": "", "from": "", "to": "", "note": step}
+                if prev is not None and prev.get("_group") == key:
+                    prev["changes"].insert(0, line)  # newest first in the log -> keep checklist order
+                    n = len(prev["changes"])
+                    prev["title"] = f"{kind}{ref}: checklist set up ({n} steps)"
+                else:
+                    rows.append({"id": log.id, "kind": "lifecycle", "title": f"{kind}{ref}: checklist step added",
+                                 "changes": [line], "by": who, "at": when, "_group": key})
+                continue
+            if verb == "removed":
+                rows.append({"id": log.id, "kind": "lifecycle", "title": f"{kind}{ref}: step '{step}' removed",
+                             "changes": [], "by": who, "at": when})
+                continue
+            status_changed = "status" in new and new.get("status") != old.get("status")
+            # The entry's own time and person already say when / who ticked it.
+            drop = {"Status", "Done at", "Done by"} if status_changed else set()
+            changes = [c for c in field_changes(old, new) if c["field"] not in drop]
+            title = (f"{kind}{ref}: '{step}' marked {_fmt(new.get('status')).lower()}" if status_changed
+                     else f"{kind}{ref}: step '{step}' updated")
+            if not status_changed and not changes:
+                continue
+            rows.append({"id": log.id, "kind": "lifecycle", "title": title, "changes": changes, "by": who, "at": when})
+            continue
         if log.entity_type == "hr_employee_profile":
             if log.action == "created":
                 title, changes = "Employee record created", []
@@ -231,16 +315,25 @@ def employee_history(db: Session, profile: HrEmployeeProfile, hidden_fields: set
             ref = f" {ev.event_no}" if ev and getattr(ev, "event_no", None) else ""
             if log.action == "created":
                 title, changes = f"{kind}{ref} started", []
+            elif log.action == "completed":
+                # new_value is the completion result: its "changes" lines say what was applied.
+                lines = new.get("changes") if isinstance(new.get("changes"), list) else []
+                title, changes = f"{kind}{ref} completed", [_note_line(x) for x in lines if x]
             elif "status" in new and new.get("status") != old.get("status"):
-                title = f"{kind}{ref} {_fmt(new.get('status'))}"
-                changes = [c for c in field_changes(old, new) if c["field"] != "Status"]
-            elif log.action.startswith("checklist_item"):
-                verb = log.action.removeprefix("checklist_item_")
-                title, changes = f"{kind}{ref}: checklist item {verb}", []
+                if new.get("status") == "completed" and log.entity_id in completed_logged:
+                    continue  # the "completed" entry above carries it, with what changed
+                title = f"{kind}{ref} {_fmt(new.get('status')).lower()}"
+                drop = {"Status", "Completed at", "Completed by"}
+                changes = [c for c in field_changes(old, new) if c["field"] not in drop]
             else:
-                title, changes = f"{kind}{ref} updated", field_changes(old, new)
+                changes = field_changes(old, new)
+                if not changes and log.action in ("update", "updated"):
+                    continue
+                title = f"{kind}{ref} {log.action.replace('_', ' ')}" if log.action not in ("update", "updated") else f"{kind}{ref} updated"
             rows.append({"id": log.id, "kind": "lifecycle", "title": title, "changes": changes, "by": who, "at": when})
         else:  # user_document — its summary is already a plain sentence
             title = re.sub(r"\s*\((user|record) #\d+\)$", "", log.summary or f"Document {log.action}")
             rows.append({"id": log.id, "kind": "document", "title": title, "changes": [], "by": who, "at": when})
+    for r in rows:
+        r.pop("_group", None)
     return rows

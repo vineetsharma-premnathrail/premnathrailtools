@@ -7,13 +7,13 @@ import { HrLifecycleEvent, HrLifecycleImpact, HrLifecycleMeta } from '@/types'
 import { TEXT, GLASS, SHADOWS, BORDER } from '@/lib/theme'
 import { extractErrorMessages } from '@/lib/validation'
 import { primaryBtnStyle } from '@/components/shared/ui'
-import { sheetInput, sheetLabel } from '@/components/shared/FormSheet'
+import { reqText, sheetInput, sheetLabel } from '@/components/shared/FormSheet'
 import SearchableSelect from '@/components/erp/SearchableSelect'
 import DateField from '@/components/erp/DateField'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
 
 const EMPLOYMENT_TYPE_LABELS: Record<string, string> = {
-  permanent: 'Permanent', probation: 'On probation', contract: 'Contract', trainee: 'Trainee', intern: 'Intern', consultant: 'Consultant',
+  permanent: 'Permanent', fixed_term: 'Fixed term', contract: 'Contract', trainee: 'Trainee', intern: 'Intern', consultant: 'Consultant',
 }
 const SLOT_LABELS: Record<string, string> = { head: 'Head', secondary: 'Second head', additional: 'Additional head' }
 
@@ -24,7 +24,7 @@ const sectionStyle: React.CSSProperties = {
 const inputStyle: React.CSSProperties = sheetInput
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return <div><label style={sheetLabel}>{label}</label>{children}</div>
+  return <div><label style={sheetLabel}>{reqText(label)}</label>{children}</div>
 }
 const errorBox: React.CSSProperties = { padding: '10px 14px', marginBottom: 16, borderRadius: 10, background: 'rgba(220,38,38,0.08)', border: '1px solid rgba(220,38,38,0.2)', color: '#b91c1c', fontSize: 13 }
 const completeBtn: React.CSSProperties = { ...primaryBtnStyle, boxShadow: `0 8px 20px ${SHADOWS.glowOrange}` }
@@ -62,6 +62,8 @@ export default function CompletionPanel({
   const [employmentType, setEmploymentType] = useState('permanent')
   const [employeeCode, setEmployeeCode] = useState(event.employee_code || '')
   const [probationEnd, setProbationEnd] = useState('')
+  // Probation is HR's explicit choice on every joining (owner, 2026-12-10); Yes needs the end date.
+  const [probation, setProbation] = useState<'yes' | 'no'>('no')
   const [clearFlags, setClearFlags] = useState<string[]>([])
   const [headSlots, setHeadSlots] = useState<'keep' | 'remove' | 'reassign'>('keep')
   const [reassignApprovals, setReassignApprovals] = useState(false)
@@ -86,6 +88,9 @@ export default function CompletionPanel({
   const handoverName = meta?.users.find((u) => String(u.id) === handover)?.name
 
   const validate = (): string | null => {
+    if (t === 'joining' && probation === 'yes' && !probationEnd) {
+      return 'Probation Status is On probation, so enter the Probation End Date — on that date HR is notified and the employee is confirmed. Or pick Not applicable.'
+    }
     if (t === 'exit') {
       if (blocked && !force) return 'There are pending checklist items or unreturned assets. Close them first, or tick "Complete anyway" and give the reason.'
       if (force && !forceReason.trim()) return 'Write why the exit is being completed with items still open.'
@@ -110,7 +115,7 @@ export default function CompletionPanel({
     setError([])
     const payload: Record<string, unknown> = {}
     if (t === 'exit') Object.assign(payload, { handover_to_id: handover ? Number(handover) : null, force, force_reason: force ? forceReason.trim() : null })
-    if (t === 'joining') Object.assign(payload, { employment_type: employmentType, employee_code: employeeCode.trim() || null, probation_end_date: probationEnd || null })
+    if (t === 'joining') Object.assign(payload, { employment_type: employmentType, employee_code: employeeCode.trim() || null, probation: probation === 'yes', probation_end_date: probation === 'yes' ? probationEnd || null : null })
     if (t === 'transfer' || t === 'promotion') {
       Object.assign(payload, {
         clear_head_flags: clearFlags, department_head_slots: headSlots, reassign_pending_approvals: reassignApprovals,
@@ -133,7 +138,9 @@ export default function CompletionPanel({
     if (t === 'exit') {
       return `This closes ${who}'s employment in one step: their approvals, reportees and department head slots move to ${handoverName || 'nobody'}, their own pending requests are cancelled, the portal account is deactivated and every signed-in session is ended. It can't be undone — a rehire needs a new joining event.`
     }
-    if (t === 'joining') return `This creates/updates ${who}'s employee profile, sets the date of joining and applies the department, designation, plant and manager. The portal account is activated.`
+    if (t === 'joining') return event.user_id
+      ? `This creates/updates ${who}'s employee profile, sets the date of joining and applies the department, designation, plant and manager. The portal account is activated.`
+      : `This creates ${who}'s HR employee record (no portal login), sets the date of joining and applies the department, designation, plant and manager. A login can be linked later by an admin.`
     if (t === 'confirmation') return `${who} will be confirmed and moved from probation to active.`
     return `The new department, plant, designation, grade and manager on this event will be applied to ${who}'s profile and portal account.`
   })()
@@ -168,11 +175,24 @@ export default function CompletionPanel({
               <input style={inputStyle} value={employeeCode} onChange={(e) => setEmployeeCode(e.target.value)} placeholder="e.g. PRL-1042" />
             </Field>
           </div>
-          <div data-tour="hr-lcd-join-probation-end" style={{ flex: '0 1 170px', minWidth: 170 }}>
-            <Field label="Probation ends"><DateField value={probationEnd} onChange={setProbationEnd} /></Field>
+          {/* Same fields as the employee record (owner, 2026-12-10): Probation Status, then Probation End Date when On probation. */}
+          <div data-tour="hr-lcd-join-probation" style={{ flex: '0 1 190px', minWidth: 170 }}>
+            <Field label="Probation Status *">
+              <Select style={inputStyle} value={probation} onChange={(e) => setProbation(e.target.value as 'yes' | 'no')}>
+                <option value="no">Not applicable</option>
+                <option value="yes">On probation</option>
+              </Select>
+            </Field>
           </div>
+          {probation === 'yes' && (
+            <div data-tour="hr-lcd-join-probation-end" style={{ flex: '0 1 170px', minWidth: 170 }}>
+              <Field label="Probation End Date *"><DateField value={probationEnd} onChange={setProbationEnd} /></Field>
+            </div>
+          )}
           <p style={{ flex: '1 1 220px', fontSize: 12, color: TEXT.muted, margin: '22px 0 0' }}>
-            Probation, trainee and intern types (or a probation end date) start the employee on probation; others start active.
+            {probation === 'yes'
+              ? 'On the Probation End Date HR gets a notification and the employee is confirmed.'
+              : 'Pick On probation to start a probation period.'}
           </p>
         </div>
       )}
@@ -185,7 +205,7 @@ export default function CompletionPanel({
             {t === 'exit' && (
               <>
                 <ImpactGroup title="Pending checklist items" count={impact.pending_checklist_items.length} tone="block">
-                  {impact.pending_checklist_items.map((i) => <div key={i.id}>• {i.title} <span style={{ color: TEXT.muted }}>({i.owner_name || 'unassigned'})</span></div>)}
+                  {impact.pending_checklist_items.map((i) => <div key={i.id}>• {i.title}</div>)}
                 </ImpactGroup>
                 <ImpactGroup title="Company assets not returned" count={impact.unreturned_assets.length} tone="block">
                   {impact.unreturned_assets.map((a) => <div key={a.id}>• {a.asset_code} — {a.name}{a.serial_number ? ` (S/N ${a.serial_number})` : ''}</div>)}
@@ -337,12 +357,12 @@ export default function CompletionPanel({
         <button
           type="button"
           data-tour="hr-lcd-complete-btn"
-          disabled={saving || (t === 'joining' && !event.user_id)}
+          disabled={saving}
           onClick={openConfirm}
           style={{
             ...completeBtn,
             background: t === 'exit' ? 'linear-gradient(135deg,#ef4444,#b91c1c)' : completeBtn.background,
-            opacity: saving || (t === 'joining' && !event.user_id) ? 0.6 : 1,
+            opacity: saving ? 0.6 : 1,
             cursor: saving ? 'wait' : completeBtn.cursor,
           }}
         >

@@ -95,6 +95,10 @@ export default function TimeEvaluationPage() {
     try { downloadBlob(await hrTimeApi.exportMonth(params()), `time_evaluation_${ym.y}_${String(ym.m).padStart(2, '0')}.csv`) } catch (err) { setError(extractErrorMessages(err, 'The export could not be downloaded.')) }
   }
 
+  const statusReport = async () => {
+    try { downloadBlob(await hrTimeApi.statusReport(params()), `status_report_${ym.y}_${String(ym.m).padStart(2, '0')}.xlsx`) } catch (err) { setError(extractErrorMessages(err, 'The status report could not be downloaded.')) }
+  }
+
   const generate = async () => {
     setConfirmGen(false)
     setError([])
@@ -143,6 +147,7 @@ export default function TimeEvaluationPage() {
         </Select>
         <input style={{ ...inputStyle, flex: '1 1 200px', maxWidth: 280 }} placeholder="Search employee…" value={search} onChange={(e) => setSearch(e.target.value)} />
         {can('hr', 'attendance', 'export') && <button type="button" style={secondaryBtnStyle} onClick={exportCsv}>Export for ADP (CSV)</button>}
+        {can('hr', 'attendance', 'export') && <button type="button" style={secondaryBtnStyle} onClick={statusReport} title="Monthly Status Report (Detailed Work Duration): every employee, day by day — status, in / out, duration, late, early, OT, shift">Status report (Excel)</button>}
             {can('hr', 'attendance', 'edit') && <button type="button" style={primaryBtnStyle} onClick={() => setConfirmGen(true)}>Raise OT for approval</button>}
             {can('hr', 'attendance', 'edit') && <button type="button" data-tour="hr-enter-overtime-btn" style={secondaryBtnStyle} onClick={() => { setEnterInitial(undefined); setEnterOt(true); setNotice('') }}>Enter overtime for employee</button>}
       </div>

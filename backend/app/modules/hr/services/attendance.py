@@ -86,14 +86,14 @@ def resolve_check_times(d: date, check_in: time | None, check_out: time | None, 
     return ci, co
 
 
-def late_minutes(check_in: datetime | None, shift: HrShift | None) -> int | None:
+def late_minutes(check_in: datetime | None, shift: HrShift | None, grace: int | None = None) -> int | None:
     """Minutes after (shift start + grace). None when there is no check-in or
-    no shift; 0 when on time."""
+    no shift; 0 when on time. grace None = the shift's own grace time."""
     if not check_in or not shift:
         return None
     local = check_in.astimezone(IST)
     start = datetime.combine(local.date(), shift.start_time).replace(tzinfo=IST)
-    diff = (local - start).total_seconds() / 60 - (shift.grace_minutes or 0)
+    diff = (local - start).total_seconds() / 60 - (shift.grace_minutes or 0 if grace is None else grace)
     return max(0, int(diff))
 
 
@@ -182,8 +182,13 @@ def day_view(cache: CalendarCache, ctx: EmployeeContext, d: date, row: HrAttenda
         return DayView(
             date=d, status=row.status, computed=False, source=row.source, id=row.id, check_in=row.check_in,
             check_out=row.check_out, remarks=row.remarks, holiday_name=hol_name, day_kind=kind, marked_by_id=row.marked_by_id,
-            late_minutes=late_minutes(row.check_in, shift) if row.status in ("present", "half_day") else None,
+            late_minutes=(late_minutes(row.check_in, shift, cache.att_rules.late_grace_for(shift))
+                          if row.status in ("present", "half_day") else None),
         )
+    if kind in ("holiday", "weekly_off") and off_day_absent(cache, ctx, d, today):
+        what = "Holiday" if kind == "holiday" else "Weekly off"
+        return DayView(date=d, status="absent", computed=True, holiday_name=hol_name, day_kind=kind,
+                       remarks=f"{what} counted as absent — absent next to it (HR › Settings › Attendance rules).")
     if kind == "holiday":
         return DayView(date=d, status="holiday", computed=True, holiday_name=hol_name, day_kind=kind)
     if kind == "weekly_off":
@@ -191,6 +196,45 @@ def day_view(cache: CalendarCache, ctx: EmployeeContext, d: date, row: HrAttenda
     if d <= today and cache.leave_pending(ctx.pid, d):
         return DayView(date=d, status="absent", computed=True, day_kind=kind, leave_pending=True)
     return DayView(date=d, status="unmarked" if d <= today else None, computed=True, day_kind=kind)
+
+
+def _absent_on(cache: CalendarCache, ctx: EmployeeContext, d: date, step: int, today: date) -> bool:
+    """Was the employee absent on the nearest working day before (step -1) /
+    after (step 1) d? A past working day with no attendance counts as absent;
+    a day still to come never does."""
+    nd = d
+    for _ in range(21):
+        nd += timedelta(days=step)
+        if cache.day_kind(ctx, nd)[0] == "working":
+            break
+    else:
+        return False
+    if nd >= today:  # today is not judged yet
+        return False
+    row = cache.attendance_row(ctx.pid, nd)
+    if row is None:
+        # Nothing recorded: absent only once the person had joined.
+        joined = (ctx.user.date_of_joining if ctx.user is not None else None) or \
+            (ctx.profile.date_of_joining if ctx.profile is not None else None)
+        return joined is not None and nd >= joined
+    return row.status == "absent"
+
+
+def off_day_absent(cache: CalendarCache, ctx: EmployeeContext, d: date, today: date) -> bool:
+    """Attendance rules › 'Weekly off and holiday counted absent'."""
+    rule = cache.att_rules.off_day_absent
+    if rule == "off" or ctx.pid == 0 or d >= today:
+        return False
+    if rule == "prefix":
+        return _absent_on(cache, ctx, d, -1, today)
+    if rule == "suffix":
+        return _absent_on(cache, ctx, d, 1, today)
+    before = _absent_on(cache, ctx, d, -1, today)
+    if rule == "either" and before:
+        return True
+    if rule == "both" and not before:
+        return False
+    return _absent_on(cache, ctx, d, 1, today)
 
 
 def rows_for(db: Session, profile_ids: list[int], start: date, end: date) -> dict[tuple[int, date], HrAttendance]:

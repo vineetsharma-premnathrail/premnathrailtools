@@ -1,7 +1,7 @@
 import { TourConfig } from '../types'
 
 // Lifecycle event detail (view mode). Which panels show depends on the event's
-// type and status, and on whether the viewer is HR or a checklist owner —
+// type and status, and on whether the viewer is HR —
 // steps whose target isn't on screen are skipped automatically.
 const config: TourConfig = {
   id: 'hr-lifecycle-detail',
@@ -29,8 +29,8 @@ const config: TourConfig = {
       title: 'Status',
       purpose: 'Where the event is in its life.',
       options: [
-        { value: 'Draft', meaning: 'Saved only. Checklist owners have not been notified yet.' },
-        { value: 'In Progress', meaning: 'The checklist has started and owners are closing their tasks. HR completes the event at the end.' },
+        { value: 'Draft', meaning: 'Saved only. The checklist has not started yet.' },
+        { value: 'In Progress', meaning: 'The checklist has started and HR is closing its steps. HR completes the event at the end.' },
         { value: 'Completed', meaning: 'The change has been applied to the employee\'s profile and portal account. It is locked.' },
         { value: 'Cancelled', meaning: 'Withdrawn with a reason. Nothing was applied. A cancelled exit puts the employee back to active.' },
       ],
@@ -44,7 +44,7 @@ const config: TourConfig = {
       target: 'hr-lcd-start-btn',
       title: 'Start checklist',
       purpose: 'Shown only while the event is a Draft. It moves the event to In Progress.',
-      after: 'Every checklist owner is notified of their tasks.',
+      after: 'The checklist starts. HR ticks each step as it is done.',
     },
     {
       target: 'hr-lcd-edit-btn',
@@ -88,7 +88,7 @@ const config: TourConfig = {
     {
       target: 'hr-lcd-item-actions',
       title: 'Task status',
-      purpose: 'Each task is Pending (amber), Done (green) or Not applicable (grey). You can change a task only if you are its owner or in HR.',
+      purpose: 'Each task is Pending (amber), Done (green) or Not applicable (grey). Only HR can change a task.',
     },
     {
       target: 'hr-lcd-item-done',
@@ -119,16 +119,10 @@ const config: TourConfig = {
       after: 'You are asked to confirm. Done tasks cannot be removed.',
     },
     {
-      target: 'hr-lcd-item-owner-change',
-      title: 'Change owner',
-      purpose: 'HR only. Assigns the task to a different person.',
-      after: 'The new owner sees the task under "My checklist tasks".',
-    },
-    {
       target: 'hr-lcd-add-open-btn',
       title: '+ Add item',
       purpose: 'HR only, while the event is open. Adds a one-off task that is not in the template.',
-      after: 'A popup opens with Category, What needs doing and Owner.',
+      after: 'A popup opens with Category and What needs doing. The checklist is handled by HR only.',
       autoActivateOnAdvance: true,
     },
     {
@@ -152,11 +146,6 @@ const config: TourConfig = {
       validExample: 'Hand over site keys to the plant head',
       invalidExample: 'keys',
       after: 'Press Enter or "Add item" to add it.',
-    },
-    {
-      target: 'hr-lcd-add-owner',
-      title: 'Add an item: Owner',
-      purpose: 'Who must do the task. It can stay Unassigned, but then nobody is notified.',
     },
     {
       target: 'hr-lcd-add-btn',

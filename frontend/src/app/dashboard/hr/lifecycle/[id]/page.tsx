@@ -181,6 +181,8 @@ export default function HrLifecycleDetailPage() {
 
       {loading && <div style={sectionStyle}><p style={{ fontSize: 13, color: TEXT.muted, margin: 0 }}>Loading…</p></div>}
 
+      {event && !editing && <NextStepBanner event={event} canEdit={canEditLc} canComplete={canCompleteLc} />}
+
       {event && (
         <>
           {event.status === 'cancelled' && event.cancelled_reason && (
@@ -198,6 +200,19 @@ export default function HrLifecycleDetailPage() {
                   {event.completed_by_name ? `by ${event.completed_by_name} ` : ''}{event.completed_at ? `on ${fmtDate(event.completed_at)}` : ''}
                 </span>
               </div>
+              {isHr && event.event_type === 'joining' && (event.user_id || event.profile_id) && (
+                <div data-tour="hr-lcd-open-employee" style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', padding: '10px 12px', marginBottom: 10, borderRadius: 12, background: 'rgba(22,163,74,0.06)', border: '1px solid rgba(22,163,74,0.2)' }}>
+                  <span style={{ flex: '1 1 260px', fontSize: 13, color: TEXT.body }}>
+                    Next step: open the new employee&apos;s record and fill in the remaining details (personal, bank, statutory IDs, documents).
+                  </span>
+                  <button type="button" style={primaryBtnStyle}
+                    onClick={() => router.push(event.user_id
+                      ? recordPath('/dashboard/hr/employees', event, 'user_id')
+                      : recordPath('/dashboard/hr/employees/workers', event, 'profile_id'))}>
+                    Open employee record →
+                  </button>
+                </div>
+              )}
               {summary ? (
                 <div style={{ fontSize: 13, color: TEXT.body, display: 'flex', flexDirection: 'column', gap: 4 }}>
                   {(summary.changes || []).map((c, i) => <div key={i}>✓ {c}</div>)}
@@ -267,7 +282,7 @@ export default function HrLifecycleDetailPage() {
           )}
           {isHr && event.status === 'draft' && (
             <div data-tour="hr-lcd-draft-note" style={sectionStyle}>
-              <p style={{ fontSize: 13, color: TEXT.muted, margin: 0 }}>This event is a draft — checklist owners haven&apos;t been notified yet. Use <b>Start checklist</b> when it&apos;s ready.</p>
+              <p style={{ fontSize: 13, color: TEXT.muted, margin: 0 }}>This event is a draft — the checklist hasn&apos;t started yet. Use <b>Start checklist</b> when it&apos;s ready.</p>
             </div>
           )}
         </>
@@ -307,6 +322,47 @@ export default function HrLifecycleDetailPage() {
         onCancel={() => setCancelOpen(false)}
         onConfirm={cancel}
       />
+    </div>
+  )
+}
+
+
+/** Always say what happens next and, when the user can't move it, where it is stuck and who can. */
+function NextStepBanner({ event, canEdit, canComplete }: { event: HrLifecycleEvent; canEdit: boolean; canComplete: boolean }) {
+  const NEED_APPROVE = 'Completing applies the event to the employee’s record, so it needs Approve on HR & Administration › Lifecycle. You don’t have it — ask someone whose role has it (for example the HR Manager) or an admin to complete it, or ask an admin to add Approve to one of your roles (Organization › Role & Permissions).'
+  let tone: 'next' | 'stuck' = 'next'
+  let head = ''
+  let body: React.ReactNode = ''
+  if (event.status === 'draft') {
+    head = 'Draft — checklist not started'
+    if (canEdit) body = 'Next: press Start checklist (top right). HR then ticks each step as it is done.'
+    else { tone = 'stuck'; body = 'Waiting for HR to start the checklist — starting it needs Edit on HR & Administration › Lifecycle.' }
+  } else if (event.status === 'in_progress' && event.items_pending > 0) {
+    const open = (event.items || []).filter((it) => it.status === 'pending')
+    head = `Waiting on ${event.items_pending} of ${event.items_total} checklist item(s)`
+    body = (
+      <>
+        {open.slice(0, 5).map((it) => <div key={it.id}>• {it.title}</div>)}
+        {open.length > 5 && <div>…and {open.length - 5} more</div>}
+        <div style={{ marginTop: 4 }}>
+          {canComplete ? 'Next: HR marks them Done (or Not applicable). You can also complete now with a reason in the Complete section below.' : 'Next: HR marks them Done (or Not applicable). ' + NEED_APPROVE}
+        </div>
+      </>
+    )
+  } else if (event.status === 'in_progress') {
+    head = `Checklist done (${event.items_total} of ${event.items_total}) — one step left: Complete`
+    if (canComplete) body = 'Next: press Complete in the section below — the joining / change is then applied to the employee’s record and the event closes.'
+    else { tone = 'stuck'; body = 'Your part is done. The last step, Complete, is not a checklist item — it is a separate approval. ' + NEED_APPROVE }
+  } else if (event.status === 'scheduled') {
+    head = `Scheduled — takes effect on ${fmtDate(event.effective_date)}`
+    if (canComplete) body = 'Nothing to do now: it is applied to the employee’s record on that date (see the section below).'
+    else body = 'It is applied to the employee’s record on that date. Applying it earlier needs Approve on HR & Administration › Lifecycle.'
+  } else return null
+  const c = tone === 'stuck' ? { bg: 'rgba(220,38,38,0.06)', bd: 'rgba(220,38,38,0.3)', fg: '#b91c1c' } : { bg: 'rgba(245,158,11,0.08)', bd: 'rgba(245,158,11,0.35)', fg: '#92400E' }
+  return (
+    <div data-tour="hr-lcd-next-step" role="status" style={{ ...sectionStyle, background: c.bg, border: `1px solid ${c.bd}` }}>
+      <div style={{ fontSize: 13, fontWeight: 700, color: c.fg, marginBottom: 4 }}>{tone === 'stuck' ? 'Can’t move ahead: ' : 'Next step: '}{head}</div>
+      <div style={{ fontSize: 13, color: TEXT.body, lineHeight: 1.55 }}>{body}</div>
     </div>
   )
 }

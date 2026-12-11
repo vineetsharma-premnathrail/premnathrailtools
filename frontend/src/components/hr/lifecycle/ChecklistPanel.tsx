@@ -7,9 +7,7 @@ import { HrChecklistItem, HrLifecycleEvent, HrLifecycleMeta } from '@/types'
 import { TEXT, GLASS, SHADOWS, BORDER } from '@/lib/theme'
 import { extractErrorMessages } from '@/lib/validation'
 import { primaryBtnStyle, pillStyle } from '@/components/shared/ui'
-import { FormSheet, SheetSection, SheetIcon, Optional, Req, SHEET, sheetBtn, sheetInput, sheetLabel, sheetHint } from '@/components/shared/FormSheet'
-import SearchableSelect from '@/components/erp/SearchableSelect'
-import { useAssigneeFilter } from '@/hooks/useAssigneeFilter'
+import { FormSheet, SheetSection, SheetIcon, Req, SHEET, sheetBtn, sheetInput, sheetLabel } from '@/components/shared/FormSheet'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
 
 const CATEGORY_ORDER = ['hr', 'manager', 'it', 'admin', 'store', 'finance']
@@ -41,8 +39,7 @@ export default function ChecklistPanel({
   const [naItem, setNaItem] = useState<HrChecklistItem | null>(null)
   const [remarkItem, setRemarkItem] = useState<HrChecklistItem | null>(null)
   const [deleteItem, setDeleteItem] = useState<HrChecklistItem | null>(null)
-  const [ownerEditId, setOwnerEditId] = useState<number | null>(null)
-  const [newItem, setNewItem] = useState({ category: 'hr', title: '', owner_user_id: '' })
+  const [newItem, setNewItem] = useState({ category: 'hr', title: '' })
   const [adding, setAdding] = useState(false)
   const [addOpen, setAddOpen] = useState(false)
   const [text, setText] = useState('')
@@ -69,13 +66,6 @@ export default function ChecklistPanel({
     return keys.map((k) => ({ key: k, items: by[k] }))
   }, [event.items])
 
-  // The role's "Assign to" rule (Role & Permissions) narrows who can be made task owner.
-  const allowOwner = useAssigneeFilter('hr:lifecycle.checklist')
-  const userOptions = useMemo(
-    () => [{ value: '', label: '— Unassigned —' }, ...(meta?.users || []).filter((u) => allowOwner(u.id)).map((u) => ({ value: String(u.id), label: `${u.name} — ${u.designation || u.email}` }))],
-    [meta, allowOwner],
-  )
-
   const update = async (item: HrChecklistItem, payload: Record<string, unknown>) => {
     setBusyId(item.id)
     setError([])
@@ -96,9 +86,8 @@ export default function ChecklistPanel({
     try {
       await hrApi.addLifecycleItem(event.id, {
         category: newItem.category, title: newItem.title.trim(),
-        owner_user_id: newItem.owner_user_id ? Number(newItem.owner_user_id) : null,
       })
-      setNewItem({ category: newItem.category, title: '', owner_user_id: '' })
+      setNewItem({ category: newItem.category, title: '' })
       setAddOpen(false)
       onChanged()
     } catch (err) {
@@ -155,25 +144,8 @@ export default function ChecklistPanel({
                         {it.title}
                       </div>
                       <div style={{ fontSize: 11.5, color: TEXT.muted, marginTop: 2 }}>
-                        Owner: {ownerEditId === it.id ? null : (it.owner_name || <span style={{ color: '#B45309' }}>unassigned</span>)}
-                        {isHr && open && ownerEditId !== it.id && (
-                          <span data-tour="hr-lcd-item-owner-change" onClick={() => setOwnerEditId(it.id)} style={{ marginLeft: 6, color: '#FF6A2A', fontWeight: 600, cursor: 'pointer' }}>change</span>
-                        )}
-                        {it.status !== 'pending' && it.done_by_name && <> · {ITEM_STATUS_LABELS[it.status]} by {it.done_by_name} {fmtDateTime(it.done_at)}</>}
+                        {it.status !== 'pending' && it.done_by_name ? <>{ITEM_STATUS_LABELS[it.status]} by {it.done_by_name} {fmtDateTime(it.done_at)}</> : 'Pending — HR'}
                       </div>
-                      {ownerEditId === it.id && (
-                        <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6, maxWidth: 380 }}>
-                          <div style={{ flex: 1 }}>
-                            <SearchableSelect
-                              value={it.owner_user_id ? String(it.owner_user_id) : ''}
-                              onChange={(v) => { setOwnerEditId(null); update(it, { owner_user_id: v ? Number(v) : null }) }}
-                              options={userOptions}
-                              placeholder="Pick owner…"
-                            />
-                          </div>
-                          <span onClick={() => setOwnerEditId(null)} style={{ fontSize: 12, color: TEXT.muted, cursor: 'pointer' }}>cancel</span>
-                        </div>
-                      )}
                       {it.remarks && <div style={{ fontSize: 12, color: TEXT.body, marginTop: 4, whiteSpace: 'pre-wrap' }}>“{it.remarks}”</div>}
                     </div>
                     <div data-tour="hr-lcd-item-actions" style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -231,12 +203,6 @@ export default function ChecklistPanel({
                   <label style={sheetLabel}>What needs doing <Req /></label>
                   <input autoFocus style={sheetInput} value={newItem.title} onChange={(e) => setNewItem({ ...newItem, title: e.target.value })} placeholder="e.g. Hand over site keys" onKeyDown={(e) => { if (e.key === 'Enter') addItem() }} />
                 </div>
-              </div>
-            </SheetSection>
-            <SheetSection icon="user" title="Owner" extra={<Optional />}>
-              <div data-tour="hr-lcd-add-owner">
-                <SearchableSelect value={newItem.owner_user_id} onChange={(v) => setNewItem({ ...newItem, owner_user_id: v })} options={userOptions} placeholder="— Unassigned —" />
-                <p style={sheetHint}>The owner is notified and sees the task under &quot;My checklist tasks&quot;.</p>
               </div>
             </SheetSection>
           </div>

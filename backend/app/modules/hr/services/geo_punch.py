@@ -172,6 +172,9 @@ def record_punch(db: Session, user: User, direction: str, now: datetime, *, lati
     ensure_phone(client, is_mocked)
     validate_fix(latitude, longitude, accuracy_m)
     profile = my_record(db, user)  # 404 with the fix when no HR record is attached to the account
+    from app.modules.hr.services.exit_stop import ensure_attendance_open
+
+    ensure_attendance_open(profile, now.astimezone(IST).date(), "You")
     chk = check_position(db, latitude, longitude)
     reason = (reason or "").strip() or None
     if not chk["inside"] and not reason:

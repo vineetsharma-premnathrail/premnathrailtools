@@ -37,7 +37,8 @@ from app.modules.hr.models.punch import HrPunch
 from app.modules.hr.services import period_lock
 from app.modules.hr.services.attendance import parse_date_cell, parse_time_cell, read_csv
 from app.modules.hr.services.calendar import IST, CalendarCache, person_name
-from app.modules.hr.services.time_evaluation import TimeRules, as_ist, worked_minutes
+from app.modules.hr.services.exit_stop import attendance_stopped, stopped_reason
+from app.modules.hr.services.time_evaluation import TimeRules, as_ist, early_by, late_by, worked_minutes
 from app.modules.main.models.user import User
 
 MAX_ROWS = 100_000
@@ -210,6 +211,9 @@ def import_punches(db: Session, rows: list[dict], actor: User, *, dry_run: bool,
             err(f"Direction '{raw_dir}' isn't recognised. Use in / out (or leave it blank when the device doesn't record it).")
             continue
         ts = ts.replace(second=0, microsecond=0)
+        if attendance_stopped(prof, ts.astimezone(IST).date()):
+            err(stopped_reason(prof, person_name(prof, accounts.get(prof.user_id) if prof.user_id else None)) + " Remove the row.")
+            continue
         key = (pid, ts)
         if key in seen or db.query(HrPunch.id).filter(HrPunch.profile_id == pid, HrPunch.punched_at == ts).first():
             res.duplicates += 1
@@ -261,6 +265,10 @@ class DayResult:
 def derive_day(db: Session, cache: CalendarCache, profile: HrEmployeeProfile, d: date, rules: PunchRules, trules: TimeRules,
                actor: User | None) -> DayResult:
     pid = profile.id
+    if attendance_stopped(profile, d):
+        # After the exit no attendance is built, even from punches already stored.
+        return DayResult(profile_id=pid, user_id=profile.user_id, date=d, action="skipped",
+                         exceptions=["Employee exited before this day — attendance is no longer recorded."])
     ctx = cache.context(None, profile)
     shift = cache.shift_on(ctx, d)
     w_start, w_end = _window(d, shift, cache.shift_on(ctx, d + timedelta(days=1)), rules)
@@ -293,6 +301,12 @@ def derive_day(db: Session, cache: CalendarCache, profile: HrEmployeeProfile, d:
     # A day is judged (Absent / Half day / missing OUT) only once its window is
     # over; until then a short day is just "in progress", never Absent.
     day_open = datetime.now(IST) < w_end
+    att = trules.att
+    if (att.ignore_last_in and not day_open and len(kept) >= 3 and len(kept) % 2 == 1
+            and kept[-1].direction == "in"):
+        dropped = kept.pop()
+        res.exceptions.append(f"Last IN punch at {as_ist(dropped.punched_at):%H:%M} ignored — its OUT punch is missing "
+                              "(HR › Settings › Attendance rules).")
     ci_t = as_ist(kept[0].punched_at)
     # The check-out is the day's LAST punch, so it is known only once the day is
     # over (owner, 2026-12-09): while the day is open only the check-in shows;
@@ -316,7 +330,7 @@ def derive_day(db: Session, cache: CalendarCache, profile: HrEmployeeProfile, d:
         res.exceptions.append("The month is locked for payroll for this plant — the day wasn't changed.")
         return res
     kind, _ = cache.day_kind(ctx, d)
-    worked = worked_minutes(ci_t, co_t, trules) if ci_t and co_t else None
+    worked = worked_minutes(ci_t, co_t, trules, shift, d) if ci_t and co_t else None
     if worked is None:
         status = "present"  # one punch: present, flagged; time evaluation reports the missing punch
         if day_open:
@@ -333,6 +347,8 @@ def derive_day(db: Session, cache: CalendarCache, profile: HrEmployeeProfile, d:
     else:
         status = "absent"
         res.exceptions.append(f"Only {worked} minutes between the first IN and last OUT — marked Absent (below the half-day {rules.half_day} min).")
+    if worked is not None and kind == "working" and not day_open and shift is not None:
+        status = _late_early_rules(db, cache, ctx, profile, d, shift, ci_t, co_t, status, trules, res)
     created = row is None
     if created:
         row = HrAttendance(profile_id=pid, user_id=profile.user_id, attendance_date=d)
@@ -348,6 +364,52 @@ def derive_day(db: Session, cache: CalendarCache, profile: HrEmployeeProfile, d:
     res.action = "created" if created else "updated"
     res.status = status
     return res
+
+
+def _late_early_rules(db: Session, cache: CalendarCache, ctx, profile: HrEmployeeProfile, d: date, shift, ci_t, co_t,
+                      status: str, trules: TimeRules, res: DayResult) -> str:
+    """Attendance rules on a judged working day: half day when late / early by
+    X minutes, and every Nth late day of the month half day / absent."""
+    att = trules.att
+    if status == "absent":
+        return status
+    late = late_by(ci_t, shift, d, trules)
+    early = early_by(co_t, shift, d, trules)
+    if status == "present" and att.half_day_late_by > 0 and late >= att.half_day_late_by:
+        status = "half_day"
+        res.exceptions.append(f"Late by {late} min (half day from {att.half_day_late_by} min) — marked Half day.")
+    if status == "present" and att.half_day_early_by > 0 and early >= att.half_day_early_by:
+        status = "half_day"
+        res.exceptions.append(f"Left {early} min early (half day from {att.half_day_early_by} min) — marked Half day.")
+    if att.late_count_action != "off" and att.counts_late(as_ist(ci_t), late):
+        n = 1 + _late_days_before(db, cache, ctx, profile.id, d, trules)
+        if n % att.late_count_days == 0:
+            target = att.late_count_action
+            if target == "absent" or status == "present":
+                status = target
+            per = "week" if att.late_count_period == "week" else "month"
+            res.exceptions.append(f"Late day {n} of the {per} (rule: {att.late_count_text()} = "
+                                  f"{'Absent' if target == 'absent' else 'Half day'}) — marked "
+                                  f"{'Absent' if status == 'absent' else 'Half day'}.")
+    return status
+
+
+def _late_days_before(db: Session, cache: CalendarCache, ctx, pid: int, d: date, trules: TimeRules) -> int:
+    """Days of d's week / month (Attendance rules) before d whose check-in counts as late for the rule."""
+    att = trules.att
+    first = att.late_period_start(d)
+    rows = (db.query(HrAttendance)
+            .filter(HrAttendance.profile_id == pid, HrAttendance.attendance_date >= first, HrAttendance.attendance_date < d,
+                    HrAttendance.check_in.isnot(None), HrAttendance.status.in_(("present", "half_day", "absent")))
+            .all())
+    n = 0
+    for r in rows:
+        if cache.day_kind(ctx, r.attendance_date)[0] != "working":
+            continue
+        sh = cache.shift(r.shift_id) or cache.shift_on(ctx, r.attendance_date)
+        if att.counts_late(as_ist(r.check_in), late_by(r.check_in, sh, r.attendance_date, trules)):
+            n += 1
+    return n
 
 
 def derive_days(db: Session, pairs, actor: User | None) -> list[DayResult]:

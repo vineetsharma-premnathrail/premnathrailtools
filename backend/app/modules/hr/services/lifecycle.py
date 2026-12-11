@@ -115,6 +115,57 @@ def event_profile(db: Session, event: HrLifecycleEvent) -> HrEmployeeProfile | N
     return get_profile(db, event.user_id)
 
 
+PROBATION_DUE_DAYS = 7  # "due soon" on the Confirmation card = probation ends within this many days
+
+
+def probation_overview(db: Session, viewer: User) -> dict:
+    """Who is on probation and waiting for confirmation (owner, 2026-12-10), inside the
+    viewer's HR data access. The probation end date is the confirmation date: on that day HR
+    is notified and the person is confirmed (app/tasks/hr_reminders.py)."""
+    q = db.query(HrEmployeeProfile).filter(HrEmployeeProfile.probation_status == "on_probation",
+                                           HrEmployeeProfile.employment_status != "exited")
+    scope = hr_approvals_svc.record_scope_filter(db, viewer)
+    if scope is not None:
+        q = q.filter(scope)
+    rows = q.all()
+    today = date.today()
+    accounts = {u.id: u for u in db.query(User).filter(User.id.in_({p.user_id for p in rows if p.user_id} or {-1})).all()}
+    people = []
+    for p in rows:
+        acc = accounts.get(p.user_id) if p.user_id else None
+        end = p.probation_end_date
+        people.append({
+            "profile_id": p.id, "user_id": p.user_id, "has_login": p.user_id is not None,
+            "name": (acc.name if acc is not None else None) or p.full_name or p.employee_code or f"Employee record #{p.id}",
+            "employee_code": p.employee_code, "employment_type": p.employment_type,
+            "date_of_joining": p.date_of_joining.isoformat() if p.date_of_joining else None,
+            "probation_end_date": end.isoformat() if end else None,
+            "days_left": (end - today).days if end else None,
+        })
+    people.sort(key=lambda x: (x["probation_end_date"] is None, x["probation_end_date"] or "", x["name"].lower()))
+    due = sum(1 for x in people if x["days_left"] is not None and x["days_left"] <= PROBATION_DUE_DAYS)
+    return {"on_probation": len(people), "due_soon": due, "people": people}
+
+
+def _probation_choice(payload, employment_type: str) -> bool:
+    """Probation on a joining: HR's explicit Yes / No (payload.probation) decides; a Yes needs
+    the end date (= the confirmation date). Without the choice: the old rule (probation-type
+    employment, or an end date given)."""
+    choice = getattr(payload, "probation", None)
+    if choice is None:
+        return employment_type in PROBATION_TYPES or bool(payload.probation_end_date)
+    if choice and not payload.probation_end_date:
+        raise HTTPException(status_code=400, detail=(
+            "Probation Status is On probation, so enter the Probation End Date — on that date HR is notified and the employee is "
+            "confirmed. Or set Probation Status to Not applicable."))
+    return bool(choice)
+
+
+def _probation_text(profile: HrEmployeeProfile) -> str:
+    end = profile.probation_end_date
+    return f", on probation until {end.strftime('%d-%m-%Y')}" if end else ", on probation (no end date yet — set it on the record)"
+
+
 def profile_label(db: Session, profile: HrEmployeeProfile | None) -> str:
     """Name of an HR record: the account holder's name, else the record's full name."""
     if profile is None:
@@ -177,23 +228,18 @@ def snapshot_from_profile(event: HrLifecycleEvent, profile: HrEmployeeProfile) -
 
 
 def seed_checklist(db: Session, event: HrLifecycleEvent) -> list[HrChecklistItem]:
-    """Copy every active template for this event type onto the event.
-    Manager-category lines go to the relevant manager when the template has
-    no fixed owner."""
+    """Copy every active template for this event type onto the event. The checklist is HR's alone
+    (owner, 2026-12-10): no line gets an owner, nobody outside HR is given a task."""
     templates = (
         db.query(HrChecklistTemplate)
         .filter(HrChecklistTemplate.event_type == event.event_type, HrChecklistTemplate.is_active == True)  # noqa: E712
         .order_by(HrChecklistTemplate.sort_order, HrChecklistTemplate.id)
         .all()
     )
-    manager_id = event.to_manager_id or event.from_manager_id
     items = []
     for idx, t in enumerate(templates):
-        owner = t.default_owner_user_id
-        if owner is None and t.category == "manager":
-            owner = manager_id
         item = HrChecklistItem(
-            template_id=t.id, category=t.category, title=t.title, owner_user_id=owner,
+            template_id=t.id, category=t.category, title=t.title, owner_user_id=None,
             status="pending", sort_order=t.sort_order if t.sort_order is not None else idx,
         )
         event.items.append(item)
@@ -202,35 +248,9 @@ def seed_checklist(db: Session, event: HrLifecycleEvent) -> list[HrChecklistItem
 
 
 def notify_item_owners(db: Session, event: HrLifecycleEvent, items: list[HrChecklistItem], actor_id: int | None) -> None:
-    subject = subject_name(db, event)
-    per_owner: dict[int, list[str]] = {}
-    for it in items:
-        if it.owner_user_id and it.owner_user_id != actor_id:
-            per_owner.setdefault(it.owner_user_id, []).append(it.title)
-    for owner_id, titles in per_owner.items():
-        listed = "; ".join(titles[:5]) + (f" and {len(titles) - 5} more" if len(titles) > 5 else "")
-        notify_user(
-            db, owner_id,
-            title=f"{EVENT_TYPE_LABELS.get(event.event_type, event.event_type)} checklist: {subject}",
-            message=f"{event.event_no} — you own {len(titles)} task(s): {listed}. Mark them done in HR > Lifecycle.",
-            notification_type="hr_checklist_assigned", entity_type=ENTITY_TYPE, entity_id=event.id,
-        )
-    if per_owner:
-        # Role event (HR coordinators following joining / exit checklists);
-        # the owners got the direct notice above.
-        from app.core.data_scope import in_scope
-        from app.core.notification_events import notify_event
-
-        names = {u.id: u.name for u in db.query(User).filter(User.id.in_(list(per_owner))).all()}
-        who = ", ".join(f"{names.get(o, 'someone')} ({len(t)})" for o, t in per_owner.items())
-        notify_event(
-            db, None, "hr", "checklist_item_assigned",
-            title=f"{EVENT_TYPE_LABELS.get(event.event_type, event.event_type)} checklist assigned: {subject}",
-            message=f"{event.event_no} — checklist tasks went to {who}. Follow them up in HR > Lifecycle.",
-            entity_type=ENTITY_TYPE, entity_id=event.id, actor=db.get(User, actor_id) if actor_id else None,
-            can_open=lambda u: in_scope(db, u, event), skip_user_ids=set(per_owner),
-        )
-
+    """Checklist lines carry no owner since 2026-12-10 (HR-only checklist), so nobody is told;
+    lines made before that keep their old owner but are not notified again."""
+    return
 
 def subject_name(db: Session, event: HrLifecycleEvent) -> str:
     if event.user_id:
@@ -697,16 +717,18 @@ def complete_worker_joining(db: Session, event: HrLifecycleEvent, payload, actor
                   grade_id=event.to_grade_id, manager_id=event.to_manager_id, actor=actor)
     validate_department_plant(db, event.to_department_id, event.to_branch_id, profile, None)
     rehire = profile.employment_status == "exited"
-    on_probation = employment_type in PROBATION_TYPES or bool(payload.probation_end_date)
+    on_probation = _probation_choice(payload, employment_type)
     doj = event.effective_date or date.today()
     profile.employment_type = employment_type
     profile.employment_status = "active"
     profile.probation_status = "on_probation" if on_probation else "not_applicable"
     if payload.employee_code:
         profile.employee_code = payload.employee_code.strip()
-    if payload.probation_end_date:
+    if on_probation and payload.probation_end_date:
         profile.probation_end_date = payload.probation_end_date
-    changes = [f"Employee record updated — status active, employment type {employment_type}{', on probation' if on_probation else ''}",
+    elif not on_probation:
+        profile.probation_end_date = None
+    changes = [f"Employee record updated — status active, employment type {employment_type}{_probation_text(profile) if on_probation else ', no probation'}",
                f"Date of joining set to {doj.strftime('%d-%m-%Y')}"]
     changes += _apply_worker_org(db, event, profile)
     profile.date_of_joining = doj
@@ -773,14 +795,16 @@ def complete_joining(db: Session, event: HrLifecycleEvent, payload, actor: User)
     if profile.employment_status == "onboarding":
         # Raised/linked joinings leave Azure in charge of org fields until now.
         profile.org_fields_locked = True
-    on_probation = employment_type in PROBATION_TYPES or bool(payload.probation_end_date)
+    on_probation = _probation_choice(payload, employment_type)
     profile.employment_type = employment_type
     profile.employment_status = "active"
     profile.probation_status = "on_probation" if on_probation else "not_applicable"
     if payload.employee_code:
         profile.employee_code = payload.employee_code.strip()
-    if payload.probation_end_date:
+    if on_probation and payload.probation_end_date:
         profile.probation_end_date = payload.probation_end_date
+    elif not on_probation:
+        profile.probation_end_date = None
     if event.to_department_id:
         profile.department_id = event.to_department_id
     if event.to_designation_id:
@@ -808,7 +832,7 @@ def complete_joining(db: Session, event: HrLifecycleEvent, payload, actor: User)
     _audit_user(db, user, f"Joining {event.event_no} completed for {user_label(user)}", old_user, new_user, actor)
 
     changes = [
-        f"Employee profile {'created' if created else 'updated'} — status active, employment type {employment_type}{', on probation' if on_probation else ''}",
+        f"Employee profile {'created' if created else 'updated'} — status active, employment type {employment_type}{_probation_text(profile) if on_probation else ', no probation'}",
         f"Date of joining set to {doj.strftime('%d-%m-%Y')}",
     ]
     if rehire:

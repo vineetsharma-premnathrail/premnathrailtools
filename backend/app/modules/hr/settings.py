@@ -5,6 +5,7 @@ from app.core.settings_framework import ModuleSettingsDef, SettingSpec, register
 HR_SETTING_GROUPS = {
     "leave": "Leave",
     "time": "Time evaluation & overtime",
+    "attendance": "Attendance rules",
 }
 
 _SPECS = [
@@ -88,11 +89,94 @@ _SPECS = [
                          ("warn", "Warn only — allow it, but show and record a warning")],
                 help="Block: claims and approvals beyond the remaining quarterly overtime are refused with the hours "
                      "left. Warn: they go through, the approver sees the warning and the audit log records it."),
+    # Attendance rules (services/attendance_rules.py). Defaults = behaviour before these settings.
+    SettingSpec("ot_formula", "attendance", "Overtime formula", "select", "statutory",
+                options=[("statutory", "Factories Act — beyond 9 h a day or 48 h a week"),
+                         ("total_minus_shift", "Total time worked − shift hours"),
+                         ("late_going", "Late going only (time after the shift ends)"),
+                         ("early_plus_late", "Early coming + late going")],
+                help="How a day's overtime is worked out from the punches. 'Factories Act': work beyond the daily or "
+                     "weekly limit above. 'Total − shift hours': e.g. 10 h worked on an 8 h shift = 2 h. 'Late going': "
+                     "only the time after the shift end counts. 'Early coming + late going': time before the shift start "
+                     "plus time after the shift end. On a weekly off or holiday all time worked is overtime. The "
+                     "minimum and the daily / quarterly limits above still apply."),
+    SettingSpec("att_grace_from", "attendance", "Grace time taken from", "select", "shift",
+                options=[("shift", "Each shift's own grace time (HR › Masters › Shifts)"),
+                         ("setting", "The two values below, for every shift")],
+                help="Grace = minutes after the shift start that are not counted as late, and before the shift end "
+                     "that are not counted as early going."),
+    SettingSpec("att_late_grace_minutes", "attendance", "Grace time for late coming", "int", 15, min=0, max=240, unit="minutes",
+                help="Used only when 'Grace time taken from' is 'The two values below'. Checking in within this "
+                     "time after the shift start is not late."),
+    SettingSpec("att_early_grace_minutes", "attendance", "Grace time for early going", "int", 15, min=0, max=240, unit="minutes",
+                help="Used only when 'Grace time taken from' is 'The two values below'. Checking out within this "
+                     "time before the shift end is not early going."),
+    SettingSpec("att_count_early_coming", "attendance", "Count time before the shift start (early coming)", "bool", True,
+                help="On: worked time starts at the check-in, even when it is before the shift start. Off: worked "
+                     "time starts at the shift start (coming early adds nothing). Employees without a shift always "
+                     "count from the check-in."),
+    SettingSpec("att_count_late_going", "attendance", "Count time after the shift end (late going)", "bool", True,
+                help="On: worked time runs to the check-out, even when it is after the shift end. Off: worked time "
+                     "stops at the shift end, so staying late adds no hours and no overtime."),
+    SettingSpec("att_ignore_last_in_punch", "attendance", "Ignore the last IN punch when the OUT punch is missed", "bool", False,
+                help="When a day has an odd number of punches and the last one is an IN (e.g. IN 9:00, OUT 13:00, "
+                     "IN 13:30 and no OUT), that last IN is ignored and the check-out is the punch before it. Off: "
+                     "the last punch is always the check-out. The day still shows an exception for HR to check."),
+    SettingSpec("att_half_day_late_by_minutes", "attendance", "Mark half day if late by (0 = off)", "int", 0, min=0, max=600, unit="minutes",
+                help="A day built from punches is marked Half day when the check-in is this late or more (after the "
+                     "grace time). 0 = never."),
+    SettingSpec("att_half_day_early_by_minutes", "attendance", "Mark half day if early going by (0 = off)", "int", 0, min=0, max=600, unit="minutes",
+                help="A day built from punches is marked Half day when the check-out is this early or more (after the "
+                     "grace time). 0 = never."),
+    SettingSpec("att_late_count_action", "attendance", "Repeated late coming", "select", "off",
+                options=[("off", "No action (rule off)"), ("half_day", "Mark Half day"), ("absent", "Mark Absent")],
+                help="Every time the number of late days in the period below (week or month) reaches a multiple of the "
+                     "number below, that day is marked Half day or Absent. Example: 4 days, a month, late after 10:00 — "
+                     "the 4th, 8th and 12th day of the month the employee checks in after 10:00 becomes Half day. "
+                     "Try it below in 'Try a late-coming scenario'."),
+    SettingSpec("att_late_count_days", "attendance", "Repeated late coming: every (late days)", "int", 3, min=1, max=31,
+                help="Used with 'Repeated late coming'. 4 = the 4th, 8th, 12th… late day of the period."),
+    SettingSpec("att_late_count_period", "attendance", "Repeated late coming: counted per", "select", "month",
+                options=[("month", "Calendar month (count restarts on the 1st)"),
+                         ("week", "Week, Monday to Sunday (count restarts every Monday)")],
+                help="Used with 'Repeated late coming'. The late days are counted inside this period only."),
+    SettingSpec("att_late_count_after", "attendance", "Repeated late coming: a day counts as late when", "select", "grace",
+                options=[("grace", "Check-in is after the shift start + grace time"),
+                         ("time", "Check-in is after the clock time below")],
+                help="Used with 'Repeated late coming'. 'After the clock time': e.g. 10:00 — a check-in at 10:01 counts, "
+                     "10:00 does not. Late coming within that time is still shown as late, it just does not count here."),
+    SettingSpec("att_late_count_after_time", "attendance", "Repeated late coming: clock time (HH:MM, 24-hour)", "text", "10:00",
+                help="Used when a day counts as late 'after the clock time'. 24-hour time, e.g. 10:00 or 09:45."),
+    SettingSpec("att_off_day_absent", "attendance", "Weekly off and holiday counted absent", "select", "off",
+                options=[("off", "Never"),
+                         ("both", "If absent on the working day before AND after"),
+                         ("either", "If absent on the working day before OR after"),
+                         ("prefix", "If absent on the working day before"),
+                         ("suffix", "If absent on the working day after")],
+                help="A weekly off or plant holiday is shown and counted as Absent when the employee was absent on the "
+                     "nearest working day before and / or after it. A past working day with no attendance at all "
+                     "counts as absent (from the joining date on); a day still to come does not. Leave days never count as absent (see the "
+                     "Sandwich rule under Leave for leave)."),
 ]
+
+def parse_clock(text) -> tuple[int, int] | None:
+    """'10:00' / '9:45' → (10, 0) / (9, 45); None when it is not a 24-hour HH:MM time."""
+    parts = str(text or "").strip().split(":")
+    if len(parts) != 2 or not all(p.isdigit() for p in parts):
+        return None
+    h, m = int(parts[0]), int(parts[1])
+    return (h, m) if 0 <= h <= 23 and 0 <= m <= 59 else None
+
+
+def _cross_validate(values: dict) -> None:
+    if parse_clock(values.get("att_late_count_after_time")) is None:
+        raise ValueError(f"Repeated late coming: clock time '{values.get('att_late_count_after_time')}' is not a time — "
+                         "enter it as HH:MM in 24-hour form, e.g. 10:00 or 09:45.")
+
 
 register_module_settings(ModuleSettingsDef(
     module_key="hr", label="HR & Administration",
-    specs={s.key: s for s in _SPECS}, groups=HR_SETTING_GROUPS,
+    specs={s.key: s for s in _SPECS}, groups=HR_SETTING_GROUPS, cross_validate=_cross_validate,
 ))
 
 
