@@ -317,7 +317,7 @@ def month_grid_template(year: int, month: int) -> str:
     days = monthrange(year, month)[1]
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\n")
-    head, sub = ["employee_code"], [""]
+    head, sub = ["Attendance ID"], [""]
     for d in range(1, days + 1):
         head += [str(d), ""]
         sub += ["check_in", "check_out"]
@@ -332,8 +332,16 @@ def is_month_grid(content: bytes) -> bool:
     rows = _csv_rows(content, limit=2)
     if len(rows) < 2 or not rows[0]:
         return False
-    sub = {c.strip().lower() for c in rows[1][1:]}
-    return rows[0][0].strip().lower() == "employee_code" and "check_in" in sub
+    sub = {c.strip().lower() for c in rows[1]}
+    return _norm_head(rows[0][0]) in GRID_ID_HEADERS and "check_in" in sub
+
+
+# Column A's heading: the Employee ID or the machine Attendance ID - both identify the person.
+GRID_ID_HEADERS = {"employee_code", "employee_id", "employee id", "attendance_id", "attendance id", "id"}
+
+
+def _norm_head(text: str) -> str:
+    return " ".join((text or "").strip().lower().split())
 
 
 def _csv_rows(content: bytes, limit: int | None = None) -> list[list[str]]:
@@ -357,6 +365,8 @@ def parse_month_grid(content: bytes, year: int, month: int) -> tuple[list[dict[s
     mname = date(year, month, 1).strftime("%b %Y")
     errors: list[dict] = []
     head, sub = rows[0], rows[1]
+    if sub and sub[0].strip().lower() == "check_in":
+        sub = [""] + sub  # row 2 typed from column A: shift it under the day numbers
     cols: dict[int, dict[str, int]] = {}  # day -> {"check_in": col, "check_out": col}
     day = 0
     for c in range(1, max(len(head), len(sub))):

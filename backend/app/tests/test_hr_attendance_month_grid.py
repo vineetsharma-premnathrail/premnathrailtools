@@ -6,7 +6,7 @@ from datetime import time
 import pytest
 
 from app.modules.hr.models.attendance import HrAttendance
-from app.modules.hr.services.attendance import month_grid_template, parse_month_grid
+from app.modules.hr.services.attendance import is_month_grid, month_grid_template, parse_month_grid
 from app.tests.test_cov_hr_support import *  # noqa: F401,F403
 from app.tests.test_hr_wave2_hcm import HR_ALL, _user
 
@@ -41,7 +41,7 @@ def _sheet(rows: list[list[str]], days: int = 30) -> str:
 def test_template_has_every_day_of_the_month_and_no_email():
     t = month_grid_template(2026, 2).splitlines()
     head, sub = t[0].split(","), t[1].split(",")
-    assert head[0] == "employee_code" and "email" not in t[0]
+    assert head[0] == "Attendance ID" and "email" not in t[0]
     assert head[1] == "1" and head[-2] == "28" and len(head) == 1 + 2 * 28
     assert sub[1:3] == ["check_in", "check_out"]
 
@@ -51,6 +51,16 @@ def test_parser_turns_filled_days_into_present_rows_and_skips_empty_days():
     assert errs == []
     assert [(r["date"], r["check_in"], r["check_out"], r["status"]) for r in rows] == [
         ("2026-09-01", "09:05", "17:45", "present"), ("2026-09-03", "09:00", "", "present")]
+
+
+def test_attendance_id_heading_and_row_two_typed_from_column_a():
+    # The owner's sheet (2026-12-11): 'Attendance ID' in A1 and row 2 starting at column A.
+    sheet = "Attendance ID,1,,2,\ncheck_in,check_out,check_in,check_out\nPW189,09:05,17:45,21:00,06:00\n"
+    assert is_month_grid(sheet.encode())
+    rows, errs = parse_month_grid(sheet.encode(), 2026, 12)
+    assert errs == []
+    assert [(r["employee_code"], r["date"], r["check_in"], r["check_out"]) for r in rows] == [
+        ("PW189", "2026-12-01", "09:05", "17:45"), ("PW189", "2026-12-02", "21:00", "06:00")]
 
 
 def test_day_that_is_not_in_the_month_is_reported():
