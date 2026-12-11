@@ -43,7 +43,7 @@ export default function AttendanceImportPanel() {
       <div style={sectionStyle}>
         <h3 style={h3}>Import a month of check-in / check-out</h3>
         <p style={hint}>
-          Pick the month, download its <b>Template</b> and fill one row per employee: the <b>Employee ID</b> (e.g. PW189) in column A, then the
+          Pick the month, download its <b>Template</b> and fill one row per employee: the <b>Employee ID</b> (e.g. PW189) or the machine <b>Attendance ID</b> (e.g. 1009) in column A, then the
           <b> check_in</b> and <b>check_out</b> time (24-hour HH:MM, e.g. 09:05 and 17:45) under each day. A day with a time is marked Present;
           leave a day empty to keep it as it is. A check-out earlier than the check-in counts as the next morning (e.g. in 19:45, out 04:25).
           Save the sheet as CSV (Comma delimited). Check the file first: nothing is saved and every wrong row is listed with its reason.

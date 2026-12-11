@@ -96,3 +96,38 @@ def test_old_day_wise_file_still_imports(client, setup):
     csv = "employee_code,date,status,check_in,check_out\nPW900,2026-09-07,present,09:00,17:30\n"
     r = client.post(URL, files={"file": ("d.csv", csv, "text/csv")}, headers=hdr(setup["hr"])).json()  # noqa: F405
     assert r["created"] == 1 and r["errors"] == []
+
+
+def test_import_matches_the_machine_attendance_id(client, db, setup):
+    """Owner 2026-12-11: column A may carry the User ID from the biometric machine; the Employee ID still wins,
+    and a machine code used by two people on different machines is refused."""
+    from app.modules.hr.models.biometric import HrBiometricCode, HrBiometricDevice
+    from app.modules.hr.models.employee_profile import HrEmployeeProfile
+
+    d1, d2 = HrBiometricDevice(serial_no="MG-A"), HrBiometricDevice(serial_no="MG-B")
+    db.add_all([d1, d2])
+    db.flush()
+    day = db.query(HrEmployeeProfile).filter_by(employee_code="PW900").one()
+    nite = db.query(HrEmployeeProfile).filter_by(employee_code="PW901").one()
+    db.add_all([HrBiometricCode(profile_id=day.id, device_id=d1.id, code="1009"),
+                HrBiometricCode(profile_id=day.id, device_id=d2.id, code="1009"),
+                HrBiometricCode(profile_id=nite.id, device_id=d2.id, code="1077")])
+    db.commit()
+    # 1077 on machine B is nite; 3333 nobody; 1009 is PW900 on both machines (same person, not ambiguous)
+    csv = _sheet([["1009", {1: ("09:05", "17:45")}], ["1077", {1: ("22:05", "06:10")}], ["3333", {2: ("09:00", "17:00")}]])
+    res = client.post(URL, params={"dry_run": True, "month": "2026-09"}, files={"file": ("m.csv", csv, "text/csv")},
+                      headers=hdr(setup["hr"])).json()  # noqa: F405
+    assert res["created"] == 2
+    assert len(res["errors"]) == 1 and "neither an Employee ID nor an Attendance ID" in res["errors"][0]["message"]
+
+    # same machine code for two different people on different machines -> refused with both names
+    d3 = HrBiometricDevice(serial_no="MG-C")
+    db.add(d3)
+    db.flush()
+    db.add(HrBiometricCode(profile_id=day.id, device_id=d3.id, code="1077"))
+    db.commit()
+    res = client.post(URL, params={"dry_run": True, "month": "2026-09"},
+                      files={"file": ("m.csv", _sheet([["1077", {1: ("09:00", "17:00")}]]), "text/csv")},
+                      headers=hdr(setup["hr"])).json()  # noqa: F405
+    assert res["created"] == 0 and "more than one employee" in res["errors"][0]["message"]
+    assert "PW900" in res["errors"][0]["message"] and "PW901" in res["errors"][0]["message"]

@@ -111,7 +111,7 @@ def test_ac32_hr_marks_and_imports_a_no_login_record(client, db, org):
     body = r.json()
     assert body["created"] == 1
     assert len(body["errors"]) == 1
-    assert body["errors"][0]["message"].startswith("Employee ID 'NOPE9' is not an HR record (row 3)")
+    assert body["errors"][0]["message"].startswith("'NOPE9' is neither an Employee ID nor an Attendance ID (row 3)")
     assert db.query(HrAttendance).filter_by(profile_id=w.id).count() == 2
 
 

@@ -24,6 +24,7 @@ from app.modules.main.routes.auth import get_current_user
 from app.modules.organization.models.branch import Branch
 from app.modules.organization.models.department import Department
 from app.modules.hr.models.attendance import HrAttendance, HrAttendanceRegularization, REGULARIZATION_STATUSES
+from app.modules.hr.models.biometric import HrBiometricCode
 from app.modules.hr.models.employee_profile import HrEmployeeProfile
 from app.modules.hr.schemas.attendance import (
     HrAttendanceBulkPayload,
@@ -635,6 +636,16 @@ async def import_attendance(
         acc = accounts.get(p.user_id) if p.user_id else None
         if acc is not None and acc.email:
             by_email[acc.email.strip().lower()] = p.id
+    # Attendance ID (User ID on the biometric machine) also identifies the person (owner, 2026-12-11), so a
+    # sheet exported from the machine imports as it is. The Employee ID wins when both match; a machine code
+    # that belongs to different people on different machines is refused as ambiguous.
+    by_att: dict[str, set[int]] = {}
+    for pid, code in db.query(HrBiometricCode.profile_id, HrBiometricCode.code).all():
+        if code and pid in profiles:
+            by_att.setdefault(code.strip().lower(), set()).add(pid)
+    for p in profiles.values():
+        if p.biometric_code:
+            by_att.setdefault(p.biometric_code.strip().lower(), set()).add(p.id)
     cache = CalendarCache(db)
     ctx_cache: dict[int, EmployeeContext] = {}
     today = today_ist()
@@ -654,9 +665,19 @@ async def import_attendance(
             errors.append({"row": idx, "identifier": ident, "message": msg})
         target: HrEmployeeProfile | None = None
         if r.get("employee_code"):
-            target = profiles.get(by_code.get(r["employee_code"].lower()) or 0)
+            key = r["employee_code"].strip().lower()
+            target = profiles.get(by_code.get(key) or 0)
             if not target:
-                err(f"Employee ID '{r['employee_code']}' is not an HR record (row {idx}). Check it against HR > Employees, or add the employee there first.")
+                matches = by_att.get(key) or set()
+                if len(matches) > 1:
+                    names = ", ".join(sorted(f"{person_name(profiles[i], accounts.get(profiles[i].user_id))} ({profiles[i].employee_code or '-'})" for i in matches))
+                    err(f"Attendance ID '{r['employee_code']}' belongs to more than one employee on different machines ({names}). "
+                        "Write that person's Employee ID in column A instead.")
+                    continue
+                target = profiles.get(next(iter(matches))) if matches else None
+            if not target:
+                err(f"'{r['employee_code']}' is neither an Employee ID nor an Attendance ID (row {idx}). Check it against HR > Employees "
+                    "(Employee ID) or HR > Attendance > Biometric punches (User ID on machine), or add the employee first.")
                 continue
         elif r.get("email"):
             target = profiles.get(by_email.get(r["email"].lower()) or 0)
