@@ -11110,7 +11110,7 @@ export interface ApprovalStageDef {
   sequence?: number
   name: string
   approver_rule: string
-  rule_config: { user_ids?: number[]; role_id?: number; permission?: string; flag?: string; field?: string; plus_permission?: string; same_plant?: boolean }
+  rule_config: { user_ids?: number[]; role_id?: number; permission?: string; flag?: string; field?: string; plus_permission?: string | string[]; same_plant?: boolean }
   approval_mode: 'any' | 'all'
   conditions: { field: string; op: string; value?: string | number | string[] | null }[]
   skip_if_no_approver: boolean

@@ -320,7 +320,10 @@ export default function WorkflowEditorPage() {
     return meta.approver_rules[s.approver_rule] || s.approver_rule
   }
   // Permission codes in words — "Procurement › Purchase Requisitions — Approve".
-  const permWords = (code?: string) => {
+  // `plus_permission` is one code or a list (HR's built-in stages carry two: HR › Approvals and the request's own tab).
+  const plusList = (v?: string | string[]): string[] => (!v ? [] : Array.isArray(v) ? v : [v])
+  const permWords = (code?: string | string[]): string => {
+    if (Array.isArray(code)) return code.map((c) => permWords(c)).join(' or ')
     const o = meta?.approval_permission_options?.find((x) => x.value === code)
     if (o) return `${o.module} › ${o.label}`
     // Not in the picker list: show the parts in words rather than the raw code.
@@ -378,7 +381,7 @@ export default function WorkflowEditorPage() {
             const lead = i === 0 ? 'it goes to' : 'it then goes to'
             const how = single ? '' : s.approval_mode === 'all' ? ' — every one of them must approve' : ' — any one of them approves'
             const plant = s.rule_config.same_plant ? ' (same plant only)' : ''
-            const extra = s.rule_config.plus_permission ? ` Holders of ${permWords(s.rule_config.plus_permission)} may also decide.` : ''
+            const extra = plusList(s.rule_config.plus_permission).length ? ` Holders of ${permWords(s.rule_config.plus_permission)} may also decide.` : ''
             const skip = s.skip_if_no_approver ? ' The stage is skipped if nobody matches.' : ''
             return `${i + 1}. ${when}${when ? lead : lead.charAt(0).toUpperCase() + lead.slice(1)} ${who}${plant}${how}.${extra}${escPlain(s)}${skip}`
           }),
@@ -598,12 +601,26 @@ export default function WorkflowEditorPage() {
                 )}
                 <div style={{ marginTop: 8 }}>
                   <Field label="Also allow holders of (optional)">
-                    <Select style={inputStyle} disabled={readOnly} value={s.rule_config.plus_permission || ''}
-                      onChange={(e) => setStage(i, { rule_config: { ...s.rule_config, plus_permission: e.target.value || undefined } })}>
+                    <Select style={inputStyle} disabled={readOnly} value={plusList(s.rule_config.plus_permission)[0] || ''}
+                      onChange={(e) => {
+                        // The picker sets the first permission; any further ones (built-in HR stages) are kept.
+                        const rest = plusList(s.rule_config.plus_permission).slice(1).filter((p) => p !== e.target.value)
+                        const next = e.target.value ? [e.target.value, ...rest] : rest
+                        setStage(i, { rule_config: { ...s.rule_config, plus_permission: next.length === 0 ? undefined : next.length === 1 ? next[0] : next } })
+                      }}>
                       <option value="">Nobody else</option>
                       {meta.approval_permission_options ? permGroups() : meta.approval_permissions.map((p) => <option key={p} value={p}>{permWords(p)}</option>)}
                     </Select>
                   </Field>
+                  {plusList(s.rule_config.plus_permission).length > 1 && (
+                    <p style={hint}>
+                      Also allowed: {permWords(plusList(s.rule_config.plus_permission).slice(1))}.{' '}
+                      {!readOnly && (
+                        <button type="button" style={linkBtn('#B91C1C')}
+                          onClick={() => setStage(i, { rule_config: { ...s.rule_config, plus_permission: plusList(s.rule_config.plus_permission)[0] } })}>Remove</button>
+                      )}
+                    </p>
+                  )}
                 </div>
                 <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: TEXT.heading, marginTop: 8 }}>
                   <Checkbox asSwitch checked={!!s.rule_config.same_plant} disabled={readOnly}
