@@ -159,6 +159,8 @@ export default function EmployeeProfileForm({ mode }: { mode: 'user' | 'worker' 
   const [docsTick, setDocsTick] = useState(0)
   // Attendance ID per biometric machine (machine id -> User ID on that machine), now / as loaded.
   const [attCodes, setAttCodes] = useState<Record<string, string>>({})
+  // One Attendance ID for every machine (owner, 2026-12-11); a box per machine only when they differ.
+  const [attPerMachine, setAttPerMachine] = useState(false)
   const [attInitial, setAttInitial] = useState<Record<string, string>>({})
 
   const viewHref = isNewWorker ? '/dashboard/hr/employees' : `/dashboard/hr/employees/${isWorker ? 'workers/' : ''}${params?.id}`
@@ -204,6 +206,7 @@ export default function EmployeeProfileForm({ mode }: { mode: 'user' | 'worker' 
         const ac = Object.fromEntries((p.attendance_codes || []).map((c) => [String(c.device_id), c.code]))
         setAttCodes(ac)
         setAttInitial(ac)
+        setAttPerMachine(new Set(Object.values(ac).filter(Boolean)).size > 1)
       })
       .catch((err) => setLoadError(extractErrorMessages(err, "Couldn't load this employee.")))
   }, [isAuthorized, id, isWorker, isNewWorker, allowedWorkerKey])
@@ -615,6 +618,25 @@ export default function EmployeeProfileForm({ mode }: { mode: 'user' | 'worker' 
                     <span title={ATT_ID_HELP} style={{ cursor: 'help', color: SHEET.MUTED, fontWeight: 400 }}>ⓘ</span>
                   </label>
                   <p style={{ ...sheetHint, marginTop: 8 }}>No biometric machine is approved yet. Once HR approves a machine (HR › Masters › Biometric Machines), a box for its User ID shows here.</p>
+                </div>
+              ) : !attPerMachine ? (
+                <div style={{ minWidth: 0 }}>
+                  <label style={{ ...sheetLabel, display: 'flex', alignItems: 'center', gap: 5 }}>
+                    <span>Attendance ID</span>
+                    <span title={ATT_ID_HELP} style={{ cursor: 'help', color: SHEET.MUTED, fontWeight: 400 }}>ⓘ</span>
+                    {machines.length > 1 && (
+                      <button type="button" onClick={() => setAttPerMachine(true)} title="Type a separate User ID for each machine"
+                        style={{ marginLeft: 'auto', fontSize: 11, fontWeight: 500, padding: '1px 8px', borderRadius: 999, border: `1px solid ${SHEET.LINE}`, background: 'transparent', color: SHEET.MUTED, cursor: 'pointer' }}>
+                        Per machine
+                      </button>
+                    )}
+                  </label>
+                  <input style={sheetInput} value={Object.values(attCodes).find(Boolean) || ''} maxLength={20} placeholder="User ID on the machines, e.g. 45"
+                    aria-label="Attendance ID on every biometric machine"
+                    onChange={(e) => { const v = e.target.value.toUpperCase(); setAttCodes(Object.fromEntries(machines.map((m) => [String(m.id), v]))) }} />
+                  <p style={sheetHint}>
+                    Applies to {machines.length === 1 ? `machine ${machines[0].name}` : `all ${machines.length} machines`} (and to any machine approved later).
+                  </p>
                 </div>
               ) : machines.map((m) => (
                 <div key={m.id} style={{ minWidth: 0 }}>

@@ -282,9 +282,13 @@ def approve_device(device_id: int, db: Session = Depends(get_db), user: User = D
         raise HTTPException(status_code=409, detail=f"Machine {d.name or d.serial_no} is already approved.")
     d.approved_at, d.approved_by_id = datetime.now(timezone.utc), user.id
     db.flush()
+    from app.modules.hr.services.biometric_codes import copy_codes_to_device
+
+    copied = copy_codes_to_device(db, d, user)  # employees' Attendance IDs apply to the new machine too
     res = bio.reprocess_all(db, serial_no=d.serial_no)
     record_audit(db, entity_type="hr_biometric_device", entity_id=d.id, action="approved", module_key="hr",
                  summary=(f"Biometric machine {d.serial_no} approved (last IP {d.last_ip or '-'}); "
+                          f"{copied} employee Attendance ID(s) applied to it; "
                           f"{res['added']} stored punch(es) moved into attendance"), user_id=user.id)
     db.commit()
     return {**_device_out(db, d, datetime.now(timezone.utc)), "reprocess": res}

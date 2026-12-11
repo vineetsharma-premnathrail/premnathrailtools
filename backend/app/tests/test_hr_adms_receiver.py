@@ -388,3 +388,30 @@ def test_attendance_ids_saved_from_the_employee_form(client, db, approved):
     # blank removes it
     r = client.patch(f"{WORKERS}/{pid}", json={"attendance_codes": [{"device_id": approved.id, "code": ""}]}, headers=hdr(hr))
     assert r.status_code == 200 and r.json()["attendance_codes"] == []
+
+
+def test_approving_a_new_machine_gives_it_every_employees_attendance_id(client, db, approved):
+    """Owner, 2026-12-11: the same Attendance ID applies on all machines, so a newly approved machine
+    gets each employee's ID automatically (only when the employee has one ID everywhere and it is free)."""
+    from app.modules.hr.models.biometric import HrBiometricCode
+    from app.modules.hr.models.employee_profile import HrEmployeeProfile
+
+    admin = _user(db, "hradmin9@example.com", role="admin")
+    second = HrBiometricDevice(serial_no="MB20TEST002")
+    db.add(second)
+    db.commit()
+    one = HrEmployeeProfile(full_name="Abhay", employee_code="PW204")
+    two = HrEmployeeProfile(full_name="Mixed", employee_code="PW205")
+    db.add_all([one, two])
+    db.commit()
+    _code(db, one.id, "45")
+    third = HrBiometricDevice(serial_no="MB20TEST003", approved_at=datetime.now(timezone.utc))
+    db.add(third)
+    db.commit()
+    _code(db, two.id, "46")
+    _code(db, two.id, "99", serial="MB20TEST003")  # different IDs on two machines -> not copied
+
+    r = client.post(f"/api/v1/hr/biometric/devices/{second.id}/approve", headers=_auth(admin))
+    assert r.status_code == 200, r.text
+    on_new = {c.profile_id: c.code for c in db.query(HrBiometricCode).filter_by(device_id=second.id).all()}
+    assert on_new == {one.id: "45"}

@@ -1141,8 +1141,12 @@ async def employee_record_history(profile_id: int, db: Session = Depends(get_db)
     """Every change to one employee record, newest first: record edits
     (incl. lifecycle completions and imports), lifecycle events and documents.
     Read from the audit trail; sections the viewer's role hides stay hidden."""
+    from app.core.permission_registry import is_admin_user
     from app.modules.hr.services.employee_history import employee_history
 
+    # Admin only (owner, 2026-12-11): the change log is not shown to HR users or anyone else.
+    if not is_admin_user(user):
+        raise HTTPException(status_code=403, detail="An employee record's History is shown to admins only. Ask an admin if you need to know who changed this record.")
     ensure_feature_action(user, "hr", "employees", "history", "view")
     profile = db.get(HrEmployeeProfile, profile_id)
     if profile is None:

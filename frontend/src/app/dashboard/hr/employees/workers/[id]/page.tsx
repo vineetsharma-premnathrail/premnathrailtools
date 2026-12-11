@@ -178,7 +178,7 @@ export default function HrWorkerDetailPage() {
         </div>
       )}
 
-      {emp && (tab === 'profile' || !tabAllowed(tab)) && <EmployeeHistorySection profileId={emp.profile_id ?? id} reloadKey={`${emp.updated_at || ''}|${emp.documents_received?.length ?? 0}`} />}
+      {emp && isAdmin && (tab === 'profile' || !tabAllowed(tab)) && <EmployeeHistorySection profileId={emp.profile_id ?? id} reloadKey={`${emp.updated_at || ''}|${emp.documents_received?.length ?? 0}`} />}
 
       <ReasonSheet
         open={adminDeleteOpen}

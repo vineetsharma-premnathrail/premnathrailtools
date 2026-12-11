@@ -161,6 +161,12 @@ export default function EmployeeProfileView({ p, audience, personalAction }: { p
         {audience === 'hr' && (
           <VisSection vis={vis} k="detail_attendance">
           <Group title="Attendance setup" tour="hr-profile-attendance" last={isLast('attendance')}>
+            {/* Attendance ID = the User ID on each biometric machine, shown with that machine's name (owner, 2026-12-11). */}
+            {(p.attendance_codes || []).length === 0
+              ? <DetailRow label="Attendance ID">Not set — add it with Edit Profile (one per biometric machine)</DetailRow>
+              : (p.attendance_codes || []).map((c) => (
+                <DetailRow key={c.device_id} label={`Attendance ID · ${c.device_name}`}>{c.code}</DetailRow>
+              ))}
             <DetailRow label="Weekly off">{p.weekly_off ? p.weekly_off.split(',').map((d) => d[0].toUpperCase() + d.slice(1)).join(', ') : 'As per plant calendar'}</DetailRow>
           </Group>
           </VisSection>

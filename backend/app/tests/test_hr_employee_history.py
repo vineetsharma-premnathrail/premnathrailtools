@@ -62,6 +62,14 @@ def test_history_needs_employee_access(client, db):
     assert r.status_code == 403
 
 
+def test_history_is_admin_only(client, db):
+    # Owner, 2026-12-11: even a full-HR user doesn't see an employee record's History.
+    p1, *_ = _setup(db)
+    hr = _user(db, "hr@x.com", perms=["hr:*:*"])
+    r = client.get(f"/api/v1/hr/employees/profiles/{p1.id}/history", headers=_auth(hr))
+    assert r.status_code == 403 and "admins only" in r.json()["detail"]
+
+
 def test_history_unknown_record(client, db):
     admin = _user(db, "admin@x.com", role="admin")
     r = client.get("/api/v1/hr/employees/profiles/999/history", headers=_auth(admin))

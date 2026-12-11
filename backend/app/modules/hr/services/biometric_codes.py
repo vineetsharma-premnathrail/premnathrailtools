@@ -130,6 +130,30 @@ def link_code(db: Session, device_id: int, code: str, profile_id: int, actor: Us
     return profile
 
 
+def copy_codes_to_device(db: Session, device: HrBiometricDevice, actor: User) -> int:
+    """A newly approved machine gets every employee's Attendance ID automatically (owner, 2026-12-11:
+    the same User ID is used on all machines). A record is copied only when all its codes on the other
+    machines are one value, it has no code on this machine yet and the code is free here. Returns the count."""
+    have: dict[int, set[str]] = {}
+    for pid, code in db.query(HrBiometricCode.profile_id, HrBiometricCode.code).filter(HrBiometricCode.device_id != device.id).all():
+        have.setdefault(pid, set()).add(code.upper())
+    taken = {c for (c,) in db.query(HrBiometricCode.code).filter(HrBiometricCode.device_id == device.id).all()}
+    already = {pid for (pid,) in db.query(HrBiometricCode.profile_id).filter(HrBiometricCode.device_id == device.id).all()}
+    added = 0
+    for pid, codes in have.items():
+        if pid in already or len(codes) != 1:
+            continue
+        code = next(iter(codes))
+        if code in taken:
+            continue
+        db.add(HrBiometricCode(profile_id=pid, device_id=device.id, code=code, created_by_id=actor.id))
+        taken.add(code)
+        added += 1
+    if added:
+        db.flush()
+    return added
+
+
 def reread(db: Session, serials: set[str]) -> dict:
     """Re-read the stored punches of the machines whose codes changed (approved machines only)."""
     from app.modules.hr.services.biometric import reprocess_all

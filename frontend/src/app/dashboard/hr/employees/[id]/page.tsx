@@ -166,7 +166,7 @@ export default function HrEmployeeDetailPage() {
                 </div>
               )}
               <EmployeeProfileView p={emp} audience="hr" />
-              {!vis.preview && <EmployeeHistorySection profileId={emp.profile_id} reloadKey={emp.updated_at} />}
+              {!vis.preview && me?.role === 'admin' && <EmployeeHistorySection profileId={emp.profile_id} reloadKey={emp.updated_at} />}
             </>
           )}
           {tab === 'assignment' && tabAllowed('assignment') && <EmployeeAssignmentTab userId={id} />}
