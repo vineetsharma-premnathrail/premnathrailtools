@@ -95,6 +95,27 @@ def late_minutes(check_in: datetime | None, shift: HrShift | None, grace: int | 
     return max(0, int(diff))
 
 
+def early_minutes(check_in: datetime | None, check_out: datetime | None, shift: HrShift | None,
+                  grace: int | None = None) -> tuple[int | None, int | None]:
+    """(early coming, early leaving) in minutes for one day. Early coming = check-in
+    before the shift start (no grace); early leaving = check-out before the shift end
+    minus `grace` (None = the shift's own grace). None when the time or the shift is missing."""
+    if not shift:
+        return None, None
+    anchor = (check_in or check_out)
+    if anchor is None:
+        return None, None
+    d = anchor.astimezone(IST).date()
+    start = datetime.combine(d, shift.start_time.replace(tzinfo=None)).replace(tzinfo=IST)
+    end = datetime.combine(d, shift.end_time.replace(tzinfo=None)).replace(tzinfo=IST)
+    if end <= start:  # night shift ends the next morning
+        end += timedelta(days=1)
+    came = max(0, int((start - check_in.astimezone(IST)).total_seconds() // 60)) if check_in else None
+    g = (shift.grace_minutes or 0) if grace is None else grace
+    left = max(0, int((end - check_out.astimezone(IST)).total_seconds() // 60) - g) if check_out else None
+    return came, left
+
+
 def fmt_time(dt: datetime | None) -> str | None:
     return dt.astimezone(IST).strftime("%H:%M") if dt else None
 
@@ -157,6 +178,8 @@ class DayView:
     day_kind: str = "working"
     late_minutes: int | None = None
     marked_by_id: int | None = None  # creator of the stored row (delete = own entries only)
+    early_in_minutes: int | None = None    # came before the shift start
+    early_out_minutes: int | None = None   # left before the shift end (after grace)
     # No attendance on a working day but a leave request still waiting for
     # approval: counted as absent, labelled "Absent (leave pending)".
     leave_pending: bool = False
@@ -167,6 +190,7 @@ class DayView:
             "check_in": self.check_in, "check_out": self.check_out, "check_in_time": fmt_time(self.check_in),
             "check_out_time": fmt_time(self.check_out), "remarks": self.remarks, "holiday_name": self.holiday_name,
             "day_kind": self.day_kind, "late_minutes": self.late_minutes, "marked_by_id": self.marked_by_id,
+            "early_in_minutes": self.early_in_minutes, "early_out_minutes": self.early_out_minutes,
             "leave_pending": self.leave_pending,
             "status_label": LEAVE_PENDING_LABEL if self.leave_pending else STATUS_LABELS.get(self.status or "", None),
         }
@@ -177,11 +201,14 @@ def day_view(cache: CalendarCache, ctx: EmployeeContext, d: date, row: HrAttenda
     kind, hol_name = cache.day_kind(ctx, d)
     if row is not None:
         shift = cache.shift(row.shift_id) or cache.shift_on(ctx, d)
+        timed = row.status in ("present", "half_day")
+        came, left = early_minutes(row.check_in, row.check_out, shift, cache.att_rules.early_grace_for(shift)) if timed else (None, None)
         return DayView(
             date=d, status=row.status, computed=False, source=row.source, id=row.id, check_in=row.check_in,
             check_out=row.check_out, remarks=row.remarks, holiday_name=hol_name, day_kind=kind, marked_by_id=row.marked_by_id,
             late_minutes=(late_minutes(row.check_in, shift, cache.att_rules.late_grace_for(shift))
-                          if row.status in ("present", "half_day") else None),
+                          if timed else None),
+            early_in_minutes=came, early_out_minutes=left,
         )
     if kind in ("holiday", "weekly_off") and off_day_absent(cache, ctx, d, today):
         what = "Holiday" if kind == "holiday" else "Weekly off"

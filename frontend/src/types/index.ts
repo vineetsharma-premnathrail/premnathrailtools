@@ -6768,6 +6768,10 @@ export interface HrAttendanceDay {
   holiday_name: string | null
   day_kind: 'working' | 'weekly_off' | 'holiday'
   late_minutes: number | null
+  /** Came this many minutes before the shift start (null = no shift / no check-in). */
+  early_in_minutes?: number | null
+  /** Left this many minutes before the shift end, after the grace time (null = no shift / no check-out). */
+  early_out_minutes?: number | null
   /** Who stored the row (HR marker / the employee / import) — delete is own entries only. */
   marked_by_id?: number | null
   /** No attendance on a working day but a leave request still pending: counted absent, shown "Absent (leave pending)". */

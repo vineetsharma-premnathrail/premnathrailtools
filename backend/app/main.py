@@ -12,6 +12,7 @@ from app.tasks.po_overdue_reminders import send_po_overdue_reminders
 from app.tasks.rfq_reminders import send_rfq_reminders
 from app.tasks.hr_reminders import send_hr_reminders
 from app.tasks.hr_attendance_close import close_attendance_days
+from app.tasks.hr_leave_auto_allot import auto_allot_leave_year
 from app.tasks.pm_reminders import send_pm_reminders
 from app.tasks.design_reminders import send_design_reminders
 from app.tasks.quality_reminders import send_quality_reminders
@@ -996,6 +997,12 @@ async def startup():
         close_attendance_days,
         CronTrigger(minute=20),  # hourly: a day is judged (Half day / Absent) once its window has ended
         id="hr_attendance_close_days",
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        auto_allot_leave_year,
+        CronTrigger(hour=0, minute=40),  # daily; allots only when the new year has no balances yet
+        id="hr_leave_auto_allot",
         replace_existing=True,
     )
     scheduler.add_job(

@@ -57,6 +57,11 @@ export default function EmployeeAttendanceTab({ userId, profileId }: { userId?: 
       ) : data ? (
         <>
           <div data-tour="hr-emp-att-legend" style={{ marginBottom: 12 }}><AttendanceLegend counts={data.counts} /></div>
+          {!data.shift_name && (
+            <div role="note" style={{ padding: '9px 14px', marginBottom: 12, borderRadius: 10, background: 'rgba(245,158,11,0.10)', border: '1px solid rgba(245,158,11,0.35)', color: '#92400e', fontSize: 12.5, lineHeight: 1.5 }}>
+              No shift is set for this employee, so late coming, early coming and early leaving can&apos;t be worked out. Next step: click <b>Edit Profile</b> and pick a <b>Shift</b> (shifts are created in HR › Masters › Shifts).
+            </div>
+          )}
           <AttendanceCalendar year={year} month={month} days={data.days} />
         </>
       ) : null}

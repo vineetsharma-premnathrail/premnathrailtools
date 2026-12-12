@@ -279,7 +279,10 @@ def notify_event(
                 reached.add(u.id)
         if emails and background_tasks is not None:
             from app.core.notify_rules import _send_emails
-            background_tasks.add_task(_send_emails, module, title, message, details or [], emails)
+            from app.utils.email import mail_from
+            sender = mail_from(module, db, why=title)  # decided inside the request: Service mailbox or the acting user's
+            if sender:
+                background_tasks.add_task(_send_emails, module, title, message, details or [], emails, sender)
         return reached
     except Exception:
         logger.exception("notify_event '%s' failed", key)

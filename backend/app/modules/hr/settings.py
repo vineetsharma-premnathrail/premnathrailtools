@@ -9,6 +9,12 @@ HR_SETTING_GROUPS = {
 }
 
 _SPECS = [
+    SettingSpec("leave_auto_allot", "leave", "Allot annual leave automatically on 1 January", "bool", True,
+                help="On: when a new year starts, every active employee gets each active leave type's annual quota "
+                     "(pro-rated for people who join during the year) and carry-forward balances are brought forward — "
+                     "the same as Leave › Balances › Allot year with all types ticked. It runs once, only if nothing "
+                     "has been allotted for that year yet; if the server was down on 1 January it runs the next day. "
+                     "Off: HR allots the year by hand with Allot year."),
     SettingSpec("leave_sandwich_rule", "leave", "Sandwich rule", "bool", False,
                 help="On: weekly offs and plant holidays that fall between two leave days are counted as leave — "
                      "inside one request, and also between two separate requests (Saturday leave + Sunday off + Monday "

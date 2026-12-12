@@ -28,7 +28,7 @@ from app.modules.hr.models.employee_profile import (
     ATTENDANCE_POLICIES, CLEARANCE_STATUSES, EMPLOYMENT_STATUSES, PROBATION_STATUSES,
     HrEmployeeProfile,
 )
-from app.modules.hr.models.masters import HrGrade, HrShift
+from app.modules.hr.models.masters import HrDesignation, HrGrade, HrShift
 from app.modules.hr.schemas.employee_profile import BLOOD_GROUPS, GENDERS, MARITAL_STATUSES, HrWorkerCreate
 from app.modules.hr.services import employees as svc
 from app.modules.hr.services import workforce_rules as rules
@@ -75,6 +75,7 @@ COLUMN_HINTS = {
     "probation_status": "Blank = Not applicable.",
     "branch_id": "Plant name or plant code.",
     "department_id": "Department name — must belong to the plant in the same row (or serve every plant).",
+    "designation_id": "Designation name or code, as in HR › Masters › Designations.",
     "grade_id": "Grade code or name.",
     "shift_id": "Shift code or name.",
     "reporting_manager_id": "The manager's employee code or work email. The manager must have a portal login.",
@@ -132,7 +133,7 @@ def header_map() -> dict[str, str]:
     for f in import_fields():
         out[_norm(f["label"])] = f["key"]
         out[_norm(f["key"])] = f["key"]
-    out.update({"plant": "branch_id", "department": "department_id", "grade": "grade_id", "shift": "shift_id",
+    out.update({"plant": "branch_id", "department": "department_id", "designation": "designation_id", "grade": "grade_id", "shift": "shift_id",
                 "reporting_manager": "reporting_manager_id", "manager": "reporting_manager_id", "name": "full_name",
                 "workforce_id": "employee_code", "employee_id": "employee_code", "employee_code": "employee_code",
                 "worker_category": "worker_type",
@@ -254,6 +255,7 @@ class Masters:
         self.branches = db.query(Branch).order_by(Branch.name).all()
         self.departments = db.query(Department).order_by(Department.name).all()
         self.grades = db.query(HrGrade).order_by(HrGrade.code).all()
+        self.designations = db.query(HrDesignation).order_by(HrDesignation.code).all()
         self.shifts = db.query(HrShift).order_by(HrShift.code).all()
         self.branch_name = {b.id: b.name for b in self.branches}
 
@@ -293,6 +295,9 @@ class Masters:
         if hits:
             raise ValueError(f"{what} '{raw}' matches several {what.lower()}s by name. Write the {what.lower()} code instead.")
         raise ValueError(f"{what} '{raw}' is not in {where}. Use a code from the Instructions sheet.")
+
+    def designation(self, raw: str) -> int:
+        return self._master(raw, self.designations, "Designation", "HR › Masters › Designations")
 
     def grade(self, raw: str) -> int:
         return self._master(raw, self.grades, "Grade", "HR › Masters › Grades")
@@ -375,6 +380,8 @@ def build_payload(cells: dict[str, Any], m: Masters) -> tuple[dict[str, Any], li
         try:
             if key == "department_id":
                 data[key] = m.department(s, plant_id)
+            elif key == "designation_id":
+                data[key] = m.designation(s)
             elif key == "grade_id":
                 data[key] = m.grade(s)
             elif key == "shift_id":
@@ -617,6 +624,11 @@ def build_template(db: Session) -> bytes:
     ins.append(["Department", "Plant", "Code"])
     for d in m.departments:
         ins.append([d.name, m.branch_name.get(d.branch_id, "Every plant") if d.branch_id else "Every plant", d.code])
+    head("Designations (write the name or the code)")
+    ins.append(["Name", "Code"])
+    for d in m.designations:
+        if d.is_active:
+            ins.append([d.name, d.code])
     head("Grades (write the code)")
     ins.append(["Code", "Name"])
     for g in m.grades:

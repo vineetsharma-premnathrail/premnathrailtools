@@ -109,8 +109,19 @@ def queue(db: Session, step: ApprovalRequestStep, user_ids) -> None:
     """Email these people about this (pending) step once the session commits."""
     if step.id is None:
         db.flush()
+    user_ids = [uid for uid in user_ids if uid]
+    if not user_ids:
+        return
+    # Which mailbox it goes out from is decided now, inside the request that moved the approval (owner,
+    # 2026-12-12): the service mailbox for the Service module, else the person who submitted / decided.
+    # A step reached by a scheduled job (escalation) has no such person: no email, the bell / Teams still go.
+    from app.utils.email import mail_from
+    sender = mail_from(step.request.module_key if step.request is not None else None, db,
+                       why=f"approval {step.request.reference if step.request is not None else step.id}")
+    if not sender:
+        return
     items = db.info.setdefault("_approval_mails", [])
-    items.extend((step.id, uid) for uid in user_ids if uid)
+    items.extend((step.id, uid, sender) for uid in user_ids)
     if not db.info.get("_approval_mail_hooked"):
         db.info["_approval_mail_hooked"] = True
         event.listen(db, "after_commit", _dispatch)
@@ -125,18 +136,15 @@ def _dispatch(session: Session) -> None:
     items = list(dict.fromkeys(session.info.pop("_approval_mails", None) or []))
     if not items:
         return
-    if not settings.SENDER_EMAIL:
-        logger.info("Approval emails not sent: SENDER_EMAIL is not configured (%d queued).", len(items))
-        return
-    for step_id, user_id in items:
-        _submit_job(step_id, user_id)
+    for step_id, user_id, sender in items:
+        _submit_job(step_id, user_id, sender)
 
 
-def _submit_job(step_id: int, user_id: int) -> None:
-    _executor.submit(send_now, step_id, user_id)
+def _submit_job(step_id: int, user_id: int, sender: tuple[str, str]) -> None:
+    _executor.submit(send_now, step_id, user_id, sender)
 
 
-def send_now(step_id: int, user_id: int) -> bool:
+def send_now(step_id: int, user_id: int, sender: tuple[str, str]) -> bool:
     """Build and send one approval email in its own session. Never raises."""
     from app.db.session import SessionLocal
     from app.utils.email import _send_graph_mail
@@ -149,7 +157,7 @@ def send_now(step_id: int, user_id: int) -> bool:
             return False
         subject, html = build_email(db, step, user)
         ok, err = asyncio.run(_send_graph_mail(
-            settings.SENDER_EMAIL, subject, html, user.email, user.name or user.email, sender_name="Premnathrail ERP",
+            sender[0], subject, html, user.email, user.name or user.email, sender_name=sender[1],
         ))
         if not ok:
             logger.warning("Approval email for step %s to user %s failed: %s", step_id, user_id, err)

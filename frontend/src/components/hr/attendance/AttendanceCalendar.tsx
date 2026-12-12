@@ -21,7 +21,14 @@ const OT_LABELS: Record<string, string> = { pending: 'pending', approved: 'appro
 const OT_HEX: Record<string, string> = { pending: '#F59E0B', approved: '#16A34A', rejected: '#DC2626' }
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 
-export const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+/** 25 → "25 min", 514 → "8 h 34 min". */
+function lateText(mins: number): string {
+  if (mins < 60) return `${mins} min`
+  const h = Math.floor(mins / 60), m = mins % 60
+  return m ? `${h} h ${m} min` : `${h} h`
+}
+
+export const MONTH_NAMES =['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 
 export function AttendanceLegend({ counts }: { counts?: HrAttendanceCounts | null }) {
   // On duty / WFH are not shown as standing chips; they appear only in a month
@@ -97,9 +104,6 @@ export default function AttendanceCalendar({
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span style={{ fontSize: 13, fontWeight: 700, color: TEXT.heading }}>{dayNum}</span>
-                {d.late_minutes != null && d.late_minutes > 0 && (
-                  <span style={{ fontSize: 9.5, fontWeight: 700, color: '#DC2626' }}>+{d.late_minutes}m</span>
-                )}
               </div>
               {status && (
                 <span style={{ fontSize: 10.5, fontWeight: 700, color: status === 'unmarked' ? TEXT.muted : hex, lineHeight: 1.2 }}>
@@ -109,6 +113,21 @@ export default function AttendanceCalendar({
               {d.holiday_name && <span style={{ fontSize: 10, color: TEXT.muted, lineHeight: 1.2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.holiday_name}</span>}
               {(d.check_in_time || d.check_out_time) && (
                 <span style={{ fontSize: 10, color: TEXT.secondary }}>{d.check_in_time || '--'} – {d.check_out_time || '--'}</span>
+              )}
+              {(d.early_in_minutes ?? 0) > 0 && (
+                <span title="Checked in before the shift start" style={{ fontSize: 10, fontWeight: 700, color: '#0D9488', lineHeight: 1.2 }}>
+                  Early coming {lateText(d.early_in_minutes as number)}
+                </span>
+              )}
+              {d.late_minutes != null && d.late_minutes > 0 && (
+                <span title="Checked in after the shift start plus grace time" style={{ fontSize: 10, fontWeight: 700, color: '#DC2626', lineHeight: 1.2 }}>
+                  Late by {lateText(d.late_minutes)}
+                </span>
+              )}
+              {(d.early_out_minutes ?? 0) > 0 && (
+                <span title="Checked out before the shift end (after grace time)" style={{ fontSize: 10, fontWeight: 700, color: '#D97706', lineHeight: 1.2 }}>
+                  Early by {lateText(d.early_out_minutes as number)}
+                </span>
               )}
               {(d.ot_minutes || d.ot_status) ? (() => {
                 const st = d.ot_status || ''

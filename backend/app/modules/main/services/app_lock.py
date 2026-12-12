@@ -282,13 +282,14 @@ def temp_password_email(user: User, temp: str) -> tuple[str, str]:
 async def send_temp_password(db: Session, user: User, request: Request | None, *, by: User | None = None) -> str:
     """Issue + email a temporary password. Returns the masked address; raises
     503 with the real reason when the mail can't go out (nothing is kept)."""
-    from app.core.config import settings
     from app.utils.email import _send_graph_mail
-    if not settings.SENDER_EMAIL:
-        raise HTTPException(status_code=503, detail="Email isn't set up on the server (SENDER_EMAIL is empty), so a temporary password can't be sent — ask an admin to set it.")
+    # From the person's OWN mailbox to themselves (owner, 2026-12-12: the service mailbox is for the Service
+    # module only). Never from the admin who asked for it, so the password never sits in someone else's Sent Items.
+    if not user.email:
+        raise HTTPException(status_code=400, detail="This account has no email address, so a temporary password can't be sent — ask an admin to add the work email.")
     temp = issue_temp_password(db, user, request, by=by)
     subject, html = temp_password_email(user, temp)
-    ok, err = await _send_graph_mail(settings.SENDER_EMAIL, subject, html, user.email, user.name or user.email, sender_name="Premnathrail ERP")
+    ok, err = await _send_graph_mail(user.email, subject, html, user.email, user.name or user.email, sender_name=user.name or user.email)
     if not ok:
         db.rollback()
         raise HTTPException(status_code=503, detail=f"The temporary password email couldn't be sent ({err[:160]}). Try again in a minute, or ask an admin.")

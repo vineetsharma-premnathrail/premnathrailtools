@@ -13,11 +13,10 @@ import re
 from fastapi import BackgroundTasks
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
 from app.core.settings_framework import SettingSpec, get_def, get_setting
 from app.modules.main.models.notification import Notification
 from app.modules.main.models.user import User
-from app.utils.email import _send_graph_mail, _wrap_email_html
+from app.utils.email import _send_graph_mail, _wrap_email_html, mail_from
 from app.utils.notifications import _notify_teams
 
 logger = logging.getLogger(__name__)
@@ -127,17 +126,27 @@ def fire_rule(
         emails.setdefault(str(addr).lower(), str(addr))
 
     if emails and background_tasks is not None:
-        background_tasks.add_task(_send_emails, module, title, message, details or [], emails)
+        # The mailbox is decided now, inside the request (Service: service mailbox; else the acting user's).
+        sender = mail_from(module, db, why=title)
+        if sender:
+            background_tasks.add_task(_send_emails, module, title, message, details or [], emails, sender)
 
 
 _SUBJECT_TAG = {"erp": "Service", "crm": "CRM"}
 
 
-async def _send_emails(module: str, title: str, message: str, details: list[tuple[str, str]], recipients: dict[str, str]) -> None:
-    sender = settings.SENDER_EMAIL
+_UNSET = object()
+
+
+async def _send_emails(module: str, title: str, message: str, details: list[tuple[str, str]], recipients: dict[str, str],
+                       sender=_UNSET) -> None:
+    """sender: (address, display name) from utils.email.mail_from, decided when the mail was queued; None = do not
+    email. Left out, it is decided here - right only when this still runs inside the request (or for Service)."""
+    if sender is _UNSET:
+        sender = mail_from(module, why=title)
     if not sender:
-        logger.warning("Notification '%s' not emailed: SENDER_EMAIL is not set in the backend .env.", title)
         return
+    sender_email, sender_name = sender
     rows = "".join(
         f'<tr><td style="padding:8px 12px;background:{"#f8fafc" if i % 2 == 0 else "#fff"};font-weight:600;'
         f'color:#475569;width:40%">{html.escape(k)}</td><td style="padding:8px 12px;color:#1e293b">{html.escape(v or "—")}</td></tr>'
@@ -151,6 +160,6 @@ async def _send_emails(module: str, title: str, message: str, details: list[tupl
     page = _wrap_email_html(body)
     tag = _SUBJECT_TAG.get(module, module.upper())
     for addr, name in recipients.items():
-        ok, err = await _send_graph_mail(sender, f"[{tag}] {title}", page, addr, name)
+        ok, err = await _send_graph_mail(sender_email, f"[{tag}] {title}", page, addr, name, sender_name=sender_name)
         if not ok:
             logger.warning("Notification '%s' to %s failed: %s", title, addr, err)

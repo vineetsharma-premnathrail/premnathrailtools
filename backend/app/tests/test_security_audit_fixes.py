@@ -104,7 +104,7 @@ def test_tor_email_escapes_reference_document_names(db, monkeypatch, sent):
     monkeypatch.setattr(email_mod.settings, "RND_EMAIL", "rnd@premnathrail.com")
     asyncio.run(email_mod.send_technical_offer_request_email(
         db, "inquiry", 1, "TOR-1", "INQ-1", "Org", "Project", "", None, "BD",
-        reference_documents=[{"url": 'https://x" onmouseover="alert(1)', "name": EVIL}]))
+        reference_documents=[{"url": 'https://x" onmouseover="alert(1)', "name": EVIL}], actor_email="bd@premnathrail.com"))
     assert EVIL not in sent[0] and 'x" onmouseover' not in sent[0]
 
 

@@ -275,6 +275,30 @@ async def add_department(payload: HrQuickAdd, db: Session = Depends(get_db), _us
     return HrLookupOption(id=hit.id, name=hit.name, code=hit.code, branch_id=hit.branch_id)
 
 
+
+@router.post("/designations/quick", response_model=HrLookupOption, status_code=201)
+async def quick_add_designation(payload: HrQuickAdd, db: Session = Depends(get_db), _user: User = Depends(require_employee_create)):
+    """Add a designation by name from the Add Employee form (owner, 2026-12-12): a name picked from the
+    standard list or typed with "+ Add designation". The same name again returns the existing one (a
+    deactivated one is switched back on). Grade, department and the rest are set later in HR > Masters."""
+    import re
+
+    hit = db.query(HrDesignation).filter(func.lower(HrDesignation.name) == payload.name.lower()).first()
+    if hit is None:
+        # Code (max 30, unique): the name in capitals without spaces / symbols, then -2, -3 … if taken.
+        base = re.sub(r"[^A-Z0-9]+", "-", payload.name.upper()).strip("-")[:24] or "DESIG"
+        code, n = base, 2
+        while db.query(HrDesignation.id).filter(func.upper(HrDesignation.code) == code).first():
+            code, n = f"{base}-{n}", n + 1
+        hit = HrDesignation(name=payload.name, code=code, is_active=True)
+        db.add(hit)
+        db.commit()
+        db.refresh(hit)
+    elif not hit.is_active:
+        hit.is_active = True
+        db.commit()
+    return HrLookupOption(id=hit.id, name=hit.name, code=hit.code, is_active=hit.is_active)
+
 # =================================================================== Grades
 
 def _grade_response(g: HrGrade, counts: dict[int, int] | None = None) -> HrGradeResponse:

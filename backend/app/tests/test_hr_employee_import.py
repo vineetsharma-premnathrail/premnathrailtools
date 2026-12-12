@@ -89,7 +89,8 @@ def test_template_has_the_form_columns_and_the_masters(client, db, org):
     headers = [c.value for c in wb["Employees"][1]]
     assert "Full Name *" in headers and "Worker Category *" in headers and "Date of Joining *" in headers
     assert "Father's Name" in headers and "Reporting Manager / Supervisor" in headers
-    for gone in ("Designation", "Work Location", "Portal Access", "Documents", "Last Working Day"):
+    assert "Designation" in headers  # asked again on the form (owner, 2026-12-12)
+    for gone in ("Work Location", "Portal Access", "Documents", "Last Working Day"):
         assert gone not in headers and f"{gone} *" not in headers
     assert "Work Email" in headers  # 2026-12-04
     # PF / ESIC Applicable not asked (owner, 2026-12-04): HR just fills UAN / ESIC number when it applies.

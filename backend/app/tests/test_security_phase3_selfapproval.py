@@ -214,7 +214,7 @@ def test_hr_exit_handover_to_self_refused(client, db, leaver_world):
 
 # ── AZA-12: own documents ───────────────────────────────────────────────────
 
-def test_hr_user_cannot_verify_upload_or_delete_own_documents(client, db):
+def test_hr_user_cannot_verify_own_documents_but_may_upload_and_delete(client, db):
     me = hr_user(db, "p3.hr@premnathrail.com")
     peer = hr_user(db, "p3.peer@premnathrail.com")
     docs = {}
@@ -230,14 +230,13 @@ def test_hr_user_cannot_verify_upload_or_delete_own_documents(client, db):
     base = f"{HR}/employees/{me.id}/documents"
     r = client.post(f"{base}/{docs['public'].id}/verify", json={"status": "verified"}, headers=hdr(me))
     assert r.status_code == 403 and "your own employee record" in r.json()["detail"]
+    # Owner, 2026-12-12: upload / delete on the own record are allowed (only verify stays four-eyes).
     r = client.post(base, files={"file": ("a.pdf", b"%PDF-1.4", "application/pdf")}, data={"document_type": "ID Proof", "document_name": "PAN"},
                     headers=hdr(me))
-    assert r.status_code == 403 and "your own employee record" in r.json()["detail"]
-    r = client.delete(f"{base}/{docs['public'].id}", headers=hdr(me))
-    assert r.status_code == 403 and "your own employee record" in r.json()["detail"]
+    assert "your own employee record" not in (r.json().get("detail") or "")
     # Own list / file hides the HR-Only paper.
     names = {d["document_name"] for d in client.get(base, headers=hdr(me)).json()}
-    assert names == {"PAN public"}
+    assert "PAN public" in names and "PAN hr" not in names
     assert client.get(f"{base}/{docs['hr'].id}/content", headers=hdr(me)).status_code == 404
     # Someone else's record is still reachable (HR maintains it) - the guard only closes the self path.
     other = client.post(f"{HR}/employees/{peer.id}/documents/{peer_doc.id}/verify", json={"status": "verified"}, headers=hdr(me))

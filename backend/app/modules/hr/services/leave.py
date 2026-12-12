@@ -608,12 +608,13 @@ def _prorated_quota(quota: Decimal, doj: date | None, year: int) -> Decimal | No
 def allot_year(
     db: Session,
     year: int,
-    actor: User,
+    actor: User | None,
     leave_type_ids: list[int] | None = None,
     prorate_joiners: bool = True,
 ) -> dict:
     """Idempotent: re-running sets the same opening/allotted values again;
-    `adjusted` and `used` are never touched."""
+    `adjusted` and `used` are never touched. actor None = the automatic
+    year-start run (tasks/hr_leave_auto_allot.py)."""
     q = db.query(HrLeaveType).filter(HrLeaveType.is_active.is_(True))
     if leave_type_ids:
         q = q.filter(HrLeaveType.id.in_(leave_type_ids))
@@ -655,7 +656,7 @@ def allot_year(
                     continue
                 bal = HrLeaveBalance(
                     user_id=profile.user_id, profile_id=profile.id, leave_type_id=lt.id, year=year,
-                    opening=carry or ZERO, allotted=quota, adjusted=ZERO, used=ZERO, updated_by_id=actor.id,
+                    opening=carry or ZERO, allotted=quota, adjusted=ZERO, used=ZERO, updated_by_id=actor.id if actor else None,
                 )
                 db.add(bal)
                 created += 1
@@ -668,7 +669,7 @@ def allot_year(
                 bal.opening = carry
                 changed = True
             if changed:
-                bal.updated_by_id = actor.id
+                bal.updated_by_id = actor.id if actor else None
                 updated += 1
             else:
                 unchanged += 1

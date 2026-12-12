@@ -92,11 +92,12 @@ def _is_suppressed(notification_type: str) -> bool:
     return notification_type.endswith(_SUPPRESSED_SUFFIXES)
 
 
-def _send_email_sync(module: str, title: str, message: str, email: str, name: str, user_id: int) -> None:
+def _send_email_sync(module: str, title: str, message: str, email: str, name: str, user_id: int,
+                     sender: tuple[str, str] | None = None) -> None:
     import asyncio
     from app.core.notify_rules import _send_emails
     try:
-        asyncio.run(_send_emails(module, title, message, [], {email.lower(): name}))
+        asyncio.run(_send_emails(module, title, message, [], {email.lower(): name}, sender))
     except Exception:
         logger.exception("Failed to email notification '%s' to user %s", title, user_id)
 
@@ -137,6 +138,8 @@ def _deliver(db: Session, users: list[User], title: str, message: str, notificat
     keeps the old rule: bell, plus Teams when the caller passed teams=True."""
     from app.core.notification_events import direct_spec, resolve_direct_channels
     hit = direct_spec(notification_type)
+    sender: tuple[str, str] | None = None
+    sender_known = False
     if hit:
         key, spec = hit
         module = key.partition(".")[0]
@@ -163,7 +166,11 @@ def _deliver(db: Session, users: list[User], title: str, message: str, notificat
         if "teams" in chans:
             _notify_teams(u, title, message)
         if "email" in chans and u.email:
-            _email_after_commit(db, (module, title, message, u.email, u.name or u.email, u.id))
+            if not sender_known:  # decided once, inside the request (a thread sends it after the commit)
+                from app.utils.email import mail_from
+                sender, sender_known = mail_from(module, db, why=title), True
+            if sender:
+                _email_after_commit(db, (module, title, message, u.email, u.name or u.email, u.id, sender))
 
 
 def broadcast_notification(

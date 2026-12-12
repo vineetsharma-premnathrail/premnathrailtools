@@ -6,6 +6,7 @@ import { Pill } from '@/components/shared/ui'
 import { useAuth } from '@/hooks/useAuth'
 import ModuleCard from '@/components/ModuleCard'
 import NotificationBell from '@/components/erp/NotificationBell'
+import HomeNotifications from '@/components/erp/HomeNotifications'
 import { approvalsApi, pmOngoingApi, poToSendApi } from '@/lib/api'
 import { recordPath } from '@/lib/recordRef'
 import { homeApi, HomeSummary } from '@/lib/homeApi'
@@ -382,7 +383,7 @@ export default function DashboardPage() {
         </p>
       )}
 
-      <div className="home-cols" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 16, marginBottom: 26 }}>
+      <div className="home-cols" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 3fr) minmax(0, 2fr)', gap: 16, marginBottom: 26 }}>
         <section style={{ ...panelStyle, display: 'flex', flexDirection: 'column' }} aria-labelledby="home-action-h">
           <h2 id="home-action-h" style={{ ...sectionLabel, marginBottom: 10 }}>NEEDS YOUR ACTION</h2>
           {allClear ? (
@@ -472,6 +473,8 @@ export default function DashboardPage() {
           </>}
         </section>
 
+        {/* Latest notifications; a click opens the whole notification (owner, 2026-12-11). */}
+        <HomeNotifications panelStyle={panelStyle} sectionLabel={sectionLabel} />
       </div>
 
       <style jsx>{`

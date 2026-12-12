@@ -168,9 +168,7 @@ async def change_assignment(user_id: int, payload: HrAssignmentChangePayload, db
     date today or earlier is applied now; a future date is applied by the
     daily job on that date."""
     ensure_feature_action(user, "hr", "employees", "assignment", "create")
-    target = _target(db, user_id, user)
-    if target.id == user.id:
-        raise HTTPException(status_code=403, detail="You can't change your own org assignment. Ask another HR user to do it.")
+    target = _target(db, user_id, user)  # own assignment allowed (owner, 2026-12-12)
     from app.modules.hr.models.employee_profile import HrEmployeeProfile
 
     profile = db.query(HrEmployeeProfile).filter(HrEmployeeProfile.user_id == target.id).first()
@@ -224,9 +222,7 @@ async def withdraw_future_change(slice_id: int, db: Session = Depends(get_db), u
     row = db.get(HrEmployeeAssignment, slice_id)
     if row is None:
         raise HTTPException(status_code=404, detail=f"Assignment slice #{slice_id} doesn't exist — it may already be withdrawn. Reload the history.")
-    target = _target(db, row.user_id, user)
-    if target.id == user.id:
-        raise HTTPException(status_code=403, detail="You can't withdraw a future change to your own org assignment. Ask another HR user to do it.")
+    target = _target(db, row.user_id, user)  # own assignment allowed (owner, 2026-12-12)
     asg.delete_future(db, row)
     record_audit(db, entity_type="hr_employee_assignment", entity_id=slice_id, action="deleted", module_key="hr",
                  summary=f"Withdrew the future org change of {target.name} from {row.valid_from:%d-%m-%Y}", user_id=user.id)

@@ -54,7 +54,8 @@ def setting_specs() -> list[SettingSpec]:
                     help="Where the block's bottom edge sits on the Tally PO pages, measured up from the bottom of the page. "
                          "An A4 page is 297 mm tall."),
         SettingSpec("po_sign_width_mm", GROUP, "Tally PO pages - block width (mm)", "decimal", 55, min=10, max=150,
-                    help="The height follows the picture's shape."),
+                    help="The height follows the picture's shape, up to 26 mm - the same size as on the terms pages, so the "
+                         "block looks the same on every page. A wider value only helps a wide, short stamp."),
     ]
 
 
@@ -171,7 +172,10 @@ def plan(db: Session, po: P2PPurchaseOrder, pdf: bytes, *, terms_pages: bool = F
         draw.update(terms_signoff_spot())
     else:
         draw.update(x_mm=float(get_setting(db, "p2p", "po_sign_x_mm") or 0), y_mm=float(get_setting(db, "p2p", "po_sign_y_mm") or 0),
-                    width_mm=float(get_setting(db, "p2p", "po_sign_width_mm") or 55), max_height_mm=None)
+                    width_mm=float(get_setting(db, "p2p", "po_sign_width_mm") or 55),
+                    # Same height cap as the terms pages, so the block is the same size on every page of the PO (owner, 2026-12-12:
+                    # with no cap the square stamp came out about twice as big on the Tally page as on the terms pages).
+                    max_height_mm=_TERMS_BLOCK_MAX_HEIGHT_MM)
     return draw, problem
 
 

@@ -104,10 +104,11 @@ def test_pt_hr_leaver_tokens_stop_at_once(client, db):
     assert client.get(f"{E}/me", headers=hdr(emp)).status_code == 401
 
 
-def test_pt_hr_hr_user_cannot_edit_own_record_or_verify_own_documents(client, db):
+def test_pt_hr_hr_user_can_edit_own_record_but_not_verify_own_documents(client, db):
     hr = make_user(db, "pt.own.hr@premnathrail.com", apps=("hr",))
     make_profile(db, hr, employee_code="PTO1")
-    r = client.patch(f"{E}/{hr.id}", json={"grade_id": None, "notes": "promote me"}, headers=hdr(hr))
-    assert r.status_code == 403 and "your own HR record" in r.json()["detail"]
+    # Owner, 2026-12-12: HR may edit any record, their own included.
+    r = client.patch(f"{E}/{hr.id}", json={"notes": "own record"}, headers=hdr(hr))
+    assert r.status_code == 200, r.text
     r = client.post(f"{E}/{hr.id}/documents/1/verify", json={"status": "verified"}, headers=hdr(hr))
     assert r.status_code == 403

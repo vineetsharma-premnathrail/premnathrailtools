@@ -41,6 +41,48 @@ def _logo_header() -> str:
     return f'<img src="cid:{_LOGO_CONTENT_ID}" alt="Premnathrail Rail" height="32" style="display:block;height:32px;width:auto">'
 
 
+# ── Which mailbox a mail goes out from (owner, 2026-12-12) ───────────────────
+# The shared service mailbox (SENDER_EMAIL) is for the Service module only. Every other mail goes out
+# from the mailbox of the person whose action caused it (it lands in their Sent Items). A mail nobody
+# caused (a scheduled reminder / escalation job) is not emailed outside the Service module: the bell and
+# Teams still carry it. A sender without a usable mailbox -> that mail is skipped and the log says why.
+SERVICE_MAIL_MODULES = frozenset({"erp"})  # "Service Module" (permission key erp)
+SERVICE_SENDER_NAME = "Premnathrail Service Team"
+
+
+def mail_from(module: str | None, db: Session | None = None, *, why: str = "") -> tuple[str, str] | None:
+    """(address, display name) to send a `module` mail from, or None = do not email.
+    Call it while the request that caused the mail is running (when the mail is queued): the acting
+    user is read from the request context, which a background thread or job does not have."""
+    if module in SERVICE_MAIL_MODULES:
+        if not settings.SENDER_EMAIL:
+            logger.warning("Service mail%s not sent: SENDER_EMAIL is not set in the backend .env.", f" ({why})" if why else "")
+            return None
+        return settings.SENDER_EMAIL, SERVICE_SENDER_NAME
+    from app.core.audit_context import get_current_user_id
+    from app.modules.main.models.user import User
+
+    uid = get_current_user_id()
+    if not uid:
+        logger.info("Mail%s not sent: no user caused it (scheduled job) and only the Service module uses the "
+                    "service mailbox; the bell / Teams notification still goes out.", f" ({why})" if why else "")
+        return None
+    own = db is None
+    if own:
+        from app.db.session import SessionLocal
+        db = SessionLocal()
+    try:
+        user = db.get(User, uid)
+        if user is None or not user.is_active or not user.email:
+            logger.warning("Mail%s not sent: the user who caused it (id %s) has no active account with an email address.",
+                           f" ({why})" if why else "", uid)
+            return None
+        return user.email, user.name or user.email
+    finally:
+        if own:
+            db.close()
+
+
 def _write_audit(db: Session, entity_id: int, action: str, performed_by_id: int | None, summary: str | None = None):
     db.add(AuditLog(entity_type="service_request", entity_id=entity_id, action=action, performed_by_id=performed_by_id, summary=summary))
 
@@ -376,15 +418,16 @@ def _p2p_email_shell(header_label: str, title: str, badge_label: str, badge_colo
 </body></html>"""
 
 
-async def send_p2p_pr_approval_email(db: Session, pr, approver, role_label: str) -> bool:
+async def send_p2p_pr_approval_email(db: Session, pr, approver, role_label: str, sender: tuple[str, str] | None = None) -> bool:
     """Emails a PR's assigned approver (Department/Project/Plant Head) that a
     P2P request is awaiting their sign-off, with the full PR + line-item
     detail inline so they can review without opening the portal. Called from
     a BackgroundTask right after the PR is created — best-effort, failure is
     logged to the PR's own audit trail but never raised."""
-    sender_email = settings.SENDER_EMAIL
-    if not sender_email or not approver or not approver.email:
+    # From the person who sent it for approval (utils.email.mail_from, decided in the request); None = no email.
+    if not sender or not approver or not approver.email:
         return False
+    sender_email, sender_name = sender
 
     from app.modules.main.models.user import User
     from app.modules.p2p.models.p2p_request import P2P_CATEGORIES
@@ -414,7 +457,7 @@ async def send_p2p_pr_approval_email(db: Session, pr, approver, role_label: str)
     <p style="margin:0;font-size:14px;color:#1e293b">Regards,<br><strong>Premnathrail ERP Portal</strong></p>"""
     html = _p2p_email_shell("Purchase Requisition — Approval Required", pr.p2p_number, "Pending Approval", "#f97316", body_content)
 
-    success, error = await _send_graph_mail(sender_email, subject, html, approver.email, approver.name or approver.email)
+    success, error = await _send_graph_mail(sender_email, subject, html, approver.email, approver.name or approver.email, sender_name=sender_name)
     summary = (
         f"PR approval email ({role_label}) sent to {approver.email}."
         if success else f"PR approval email ({role_label}) to {approver.email} failed. {error}"
@@ -428,15 +471,16 @@ async def send_p2p_pr_approval_email(db: Session, pr, approver, role_label: str)
     return success
 
 
-async def send_p2p_po_approval_email(db: Session, pr, po, approver, role_label: str) -> bool:
+async def send_p2p_po_approval_email(db: Session, pr, po, approver, role_label: str, sender: tuple[str, str] | None = None) -> bool:
     """Emails a PO approver (Purchase Head / Director / Partner) that a purchase
     order raised against a PR is awaiting their sign-off, with the full PO +
     line-item detail inline. Called from a BackgroundTask right after the PO
     is raised — best-effort, failure is logged to the PR's audit trail but
     never raised."""
-    sender_email = settings.SENDER_EMAIL
-    if not sender_email or not approver or not approver.email:
+    # From the person who sent it for approval (utils.email.mail_from, decided in the request); None = no email.
+    if not sender or not approver or not approver.email:
         return False
+    sender_email, sender_name = sender
 
     from app.modules.main.models.user import User
     creator = db.query(User).filter(User.id == po.created_by_id).first() if po.created_by_id else None
@@ -465,7 +509,7 @@ async def send_p2p_po_approval_email(db: Session, pr, po, approver, role_label: 
     <p style="margin:0;font-size:14px;color:#1e293b">Regards,<br><strong>Premnathrail ERP Portal</strong></p>"""
     html = _p2p_email_shell("Purchase Order — Approval Required", po_text, "Pending Approval", "#f97316", body_content)
 
-    success, error = await _send_graph_mail(sender_email, subject, html, approver.email, approver.name or approver.email)
+    success, error = await _send_graph_mail(sender_email, subject, html, approver.email, approver.name or approver.email, sender_name=sender_name)
     summary = (
         f"PO approval email ({role_label}) sent to {approver.email}."
         if success else f"PO approval email ({role_label}) to {approver.email} failed. {error}"
@@ -485,9 +529,12 @@ async def send_po_overdue_email(db: Session, po, buyer, days_overdue: int) -> bo
     passed with no goods receipt yet. Called daily by the scheduled
     po_overdue_reminders task (see app/tasks/po_overdue_reminders.py) — one
     email per PO per day for as long as it stays overdue."""
-    sender_email = settings.SENDER_EMAIL
-    if not sender_email or not buyer or not buyer.email:
+    # A scheduled job: nobody caused it, and the service mailbox is for the Service module only (owner,
+    # 2026-12-12) - mail_from returns None here, so the purchaser is told by bell / Teams only.
+    sender = mail_from("p2p", db, why=f"PO overdue reminder {getattr(po, 'po_number', '')}")
+    if not sender or not buyer or not buyer.email:
         return False
+    sender_email, sender_name = sender
 
     expected_delivery = po.expected_delivery.strftime("%d %b %Y") if po.expected_delivery else "—"
     against_pr = po.p2p_request.p2p_number if po.p2p_request_id and po.p2p_request else "Ad-hoc (no linked PR)"
@@ -510,7 +557,7 @@ async def send_po_overdue_email(db: Session, po, buyer, days_overdue: int) -> bo
     <p style="margin:0;font-size:14px;color:#1e293b">Regards,<br><strong>Premnathrail ERP Portal</strong></p>"""
     html = _p2p_email_shell("Purchase Order — Delivery Overdue", po_text, "Overdue", "#dc2626", body_content)
 
-    success, error = await _send_graph_mail(sender_email, subject, html, buyer.email, buyer.name or buyer.email)
+    success, error = await _send_graph_mail(sender_email, subject, html, buyer.email, buyer.name or buyer.email, sender_name=sender_name)
     summary = (
         f"PO overdue email sent to {buyer.email} ({days_overdue} {day_word} overdue)."
         if success else f"PO overdue email to {buyer.email} failed. {error}"
@@ -546,13 +593,15 @@ async def send_technical_offer_request_email(
     "tender"), which the Timeline tab picks up to show exactly when the request
     was sent.
 
-    Sent "from" the acting user's own mailbox (actor_email) rather than the fixed
-    SENDER_EMAIL, so R&D sees it came from whoever actually clicked Send — falls back
-    to SENDER_EMAIL only if the caller didn't have the user's email on hand."""
-    sender_email = actor_email or settings.SENDER_EMAIL
+    Sent "from" the acting user's own mailbox (actor_email), never the service mailbox
+    (that is for the Service module only, owner 2026-12-12)."""
+    # Always from the person who clicked Send (owner, 2026-12-12: the service mailbox is for the Service module only).
+    sender_email = actor_email
     rnd_email = settings.RND_EMAIL
-    if not sender_email or not rnd_email:
-        return False, "Sender or R&D email is not configured."
+    if not sender_email:
+        return False, "Your account has no email address, so the request can't be sent from your mailbox - ask an admin to add it."
+    if not rnd_email:
+        return False, "The R&D mailbox (RND_EMAIL) is not set on the server - ask an admin to add it to the backend .env."
 
     subject = f"New requirement {offer_number} for R&D — {universal_id}"
     ref_docs_html = ""
@@ -612,7 +661,7 @@ async def send_technical_offer_request_email(
     success, error = await _send_graph_mail(
         sender_email, subject, html, rnd_email, "R&D Team",
         extra_attachments=extra_attachments,
-        sender_name=actor_name if actor_email else "Premnathrail Service Team",
+        sender_name=actor_name or actor_email,
     )
     summary = (
         f"Technical Offer Request {offer_number} sent to {rnd_email} from {sender_email}."

@@ -68,7 +68,7 @@ from app.modules.store.service import generate_material_issue_number
 from app.modules.store.services.stock_ledger import post_stock_transaction
 from app.utils.sharepoint import upload_file_to_sharepoint, build_sharepoint_folder_path, download_file_content, get_preview_url
 from app.utils.notifications import notify_user
-from app.utils.email import send_p2p_pr_approval_email, send_p2p_po_approval_email
+from app.utils.email import mail_from, send_p2p_pr_approval_email, send_p2p_po_approval_email
 
 # Role-wise UI visibility entry of this screen (core/features/p2p.py register_visibility).
 PR_VISIBILITY_KEY = "p2p:purchase_requisitions"
@@ -77,7 +77,7 @@ router = APIRouter(prefix="/p2p/requests", tags=["P2P"])
 BUYER_RULE_KEY = "p2p:purchase_requisitions.buyer"  # core/assignee_rules.PICKERS
 
 
-async def _send_p2p_pr_approval_emails_background(pr_id: int) -> None:
+async def _send_p2p_pr_approval_emails_background(pr_id: int, sender: tuple[str, str] | None = None) -> None:
     """Best-effort email to each assigned PR approver, run after the PR has
     already been committed — mirrors the ERP module's
     `_send_purchase_requisition_email_background` pattern of opening its own
@@ -97,7 +97,7 @@ async def _send_p2p_pr_approval_emails_background(pr_id: int) -> None:
                 continue
             approver = db.query(User).filter(User.id == approver_id).first()
             if approver:
-                await send_p2p_pr_approval_email(db, pr, approver, role_label)
+                await send_p2p_pr_approval_email(db, pr, approver, role_label, sender)
         db.commit()
     except Exception:
         db.rollback()
@@ -105,7 +105,7 @@ async def _send_p2p_pr_approval_emails_background(pr_id: int) -> None:
         db.close()
 
 
-async def _send_p2p_po_approval_emails_background(pr_id: int, po_id: int | None = None) -> None:
+async def _send_p2p_po_approval_emails_background(pr_id: int, po_id: int | None = None, sender: tuple[str, str] | None = None) -> None:
     """Best-effort email to every approver of the PO's current approval stage
     (approval engine), run after the PO has already been
     committed. Opens its own DB session for the same reason as above.
@@ -126,7 +126,7 @@ async def _send_p2p_po_approval_emails_background(pr_id: int, po_id: int | None 
             return
         people = p2p_approvals.pending_approvers(db, engine.latest_request(db, p2p_approvals.PO_ENTITY, po.id))
         for approver, role in people:
-            await send_p2p_po_approval_email(db, pr, po, approver, role)
+            await send_p2p_po_approval_email(db, pr, po, approver, role, sender)
         db.commit()
     except Exception:
         db.rollback()
@@ -625,6 +625,11 @@ async def get_meta(db: Session = Depends(get_db), user: User = Depends(_requeste
                      for k, v in P2P_PURPOSES.items()],
         "statuses": list(P2P_REQUEST_STATUSES),
         "uoms": uom_options(db),
+        # Optional Purchaser on the form (owner, 2026-12-12): the purchasers (Purchase Desk + RFQ Create,
+        # po_split.is_purchaser) this user's role may assign (Role & Permissions › Assign buyer rule).
+        "purchasers": assignee_rules.filter_people(db, user, BUYER_RULE_KEY, [
+            {"id": u.id, "name": u.name or u.email, "department": u.department, "designation": u.designation}
+            for u in db.query(User).filter(User.is_active.is_(True)).order_by(User.name, User.id).all() if po_split.is_purchaser(u)]),
     }
 
 
@@ -673,6 +678,7 @@ async def create_p2p_request(
     _ensure_pr_options_allowed(user, payload)
     draft = payload.save_as_draft
     lines = _validate_pr_payload(db, payload, draft=draft)
+    picked_buyer = _picked_buyer(db, user, payload)
 
     # The PR form sends no category (2026-10-27): each line's item type picks
     # its buyer (_sync_pr_lines / _assign_line_buyers). A category sent by an
@@ -712,6 +718,7 @@ async def create_p2p_request(
         # A line refused (e.g. its Order Project vehicle) — nothing is saved.
         db.rollback()
         raise
+    _apply_picked_buyer(db, pr, payload, picked_buyer)
     _assign_line_buyers(pr)
     pr_notify_people.sync_notify_users(db, pr, payload.notify_user_ids, user)
 
@@ -737,7 +744,7 @@ async def create_p2p_request(
               _pr_details(pr, user))
     db.commit()
     db.refresh(pr)
-    background_tasks.add_task(_send_p2p_pr_approval_emails_background, pr.id)
+    background_tasks.add_task(_send_p2p_pr_approval_emails_background, pr.id, mail_from("p2p", db, why=f"PR approval {pr.p2p_number}"))
     return _to_response(db, pr, user=user)
 
 
@@ -810,6 +817,45 @@ def _assign_line_buyers(pr: P2PRequest) -> None:
         return
     pr.assigned_buyer_id = lead
     pr.assignment_date = date.today()
+
+
+def _picked_buyer(db: Session, user: User, payload) -> User | None:
+    """The purchaser the requester picked on the form (owner, 2026-12-12), checked before anything
+    is saved: an active user who works on the Purchase Desk, within the role's 'Assign buyer' rule.
+    None = nothing picked (the lines go by category)."""
+    buyer_id = getattr(payload, "buyer_id", None)
+    if not buyer_id:
+        return None
+    buyer = db.get(User, buyer_id)
+    if buyer is None:
+        raise HTTPException(status_code=404, detail="The purchaser you picked was not found — reload the form and pick the purchaser again.")
+    who = buyer.name or buyer.email
+    if not buyer.is_active:
+        raise HTTPException(status_code=409, detail=f"{who} is an inactive user and can't be the purchaser. Pick an active purchaser, or leave Purchaser empty so each line goes to its category's purchaser.")
+    if not po_split.is_purchaser(buyer):
+        raise HTTPException(status_code=422, detail=(
+            f"{who} is not a purchaser (no Purchase Desk access), so they can't buy this requisition. Pick someone from the "
+            "Purchaser list, or leave it empty so each line goes to its category's purchaser."))
+    assignee_rules.ensure_allowed(db, user, BUYER_RULE_KEY, buyer)
+    return buyer
+
+
+def _apply_picked_buyer(db: Session, pr: P2PRequest, payload, buyer: User | None) -> None:
+    """Purchaser picked on the form -> every line and the requisition go to them. Sent empty (the
+    requester cleared it) -> every line back to its category's purchaser. Not sent -> unchanged."""
+    if "buyer_id" not in payload.model_fields_set or pr.category_code != LINE_CATEGORY:
+        return
+    if buyer is not None:
+        for row in pr.items:
+            row.buyer_id = buyer.id
+        if pr.assigned_buyer_id != buyer.id:
+            pr.assigned_buyer_id = buyer.id
+            pr.assignment_date = date.today()
+        return
+    for row in pr.items:
+        row.buyer_id = resolve_line_buyer_id(db, None, row.category, item_id=row.store_item_id)
+    pr.assigned_buyer_id = None
+    pr.assignment_date = None
 
 
 def _validate_pr_payload(db: Session, payload: P2PRequestCreate, *, draft: bool, check_category: bool = True) -> list[tuple]:
@@ -1049,6 +1095,7 @@ async def edit_p2p_request(
         _ensure_pr_action(user, "create" if pr.status == "draft" else "submit")
     _ensure_pr_options_allowed(user, payload, pr)
     lines = _validate_pr_payload(db, payload, draft=draft, check_category=pr.status == "draft")
+    picked_buyer = _picked_buyer(db, user, payload)
 
     # The form no longer sends a category (2026-10-27): the requisition keeps
     # its own; only an internal caller that names a different one renumbers it.
@@ -1093,6 +1140,7 @@ async def edit_p2p_request(
     except HTTPException:
         db.rollback()
         raise
+    _apply_picked_buyer(db, pr, payload, picked_buyer)
     _assign_line_buyers(pr)
     pr_notify_people.sync_notify_users(db, pr, payload.notify_user_ids, user)
 
@@ -1122,7 +1170,7 @@ async def edit_p2p_request(
                   _pr_details(pr, user))
     db.commit()
     db.refresh(pr)
-    background_tasks.add_task(_send_p2p_pr_approval_emails_background, pr.id)
+    background_tasks.add_task(_send_p2p_pr_approval_emails_background, pr.id, mail_from("p2p", db, why=f"PR approval {pr.p2p_number}"))
     return _to_response(db, pr, user=user, with_approval=True)
 
 
@@ -2364,7 +2412,7 @@ async def resubmit_p2p_request(
                   _pr_details(pr, user))
     db.commit()
     db.refresh(pr)
-    background_tasks.add_task(_send_p2p_pr_approval_emails_background, pr.id)
+    background_tasks.add_task(_send_p2p_pr_approval_emails_background, pr.id, mail_from("p2p", db, why=f"PR approval {pr.p2p_number}"))
     return _to_response(db, pr, user=user)
 
 

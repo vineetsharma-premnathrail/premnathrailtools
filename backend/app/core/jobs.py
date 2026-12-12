@@ -30,6 +30,7 @@ JOB_INFO: dict[str, dict] = {
     "rfq_reminders": {"label": "RFQ quote reminders", "idempotent": True},
     "hr_reminders": {"label": "HR reminders", "idempotent": True},
     "hr_attendance_close_days": {"label": "Attendance: judge finished days", "idempotent": True},
+    "hr_leave_auto_allot": {"label": "Leave: allot the new year on 1 January", "idempotent": True},
     "pm_reminders": {"label": "Project task reminders", "idempotent": True},
     "design_reminders": {"label": "Design reminders", "idempotent": True},
     "store_jobwork_reminders": {"label": "Job work reminders", "idempotent": True},

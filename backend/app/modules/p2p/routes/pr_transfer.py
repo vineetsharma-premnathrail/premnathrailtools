@@ -193,3 +193,102 @@ def _rekey(rows: list[dict], columns: list[tuple[str, str]]) -> list[dict]:
         alias[norm_header(label)] = key
         alias[norm_header(key)] = key
     return [{alias.get(k, k): v for k, v in r.items()} for r in rows]
+
+
+# ── Item lines from Excel on the New / Edit Requisition form (owner, 2026-12-12) ──────────────
+# The file only fills the form's item table: nothing is saved until the requester submits the form,
+# which checks every line again. Item Code (optional) = an Item Master item, matched by its code only
+# (never by name); without it the line is typed by hand like the form's manual lines.
+
+LINE_IMPORT_COLUMNS = [
+    ("item_code", "Item Code"), ("category", "Category *"), ("item_name", "Item Name *"),
+    ("specification", "Technical Details"), ("make", "Make"), ("part_code", "Part Code"), ("unit", "UOM *"),
+    ("quantity", "Quantity *"), ("ship_to", "Ship To"),
+]
+MAX_IMPORT_LINES = 300
+
+
+def _line_importer(user: User = Depends(require_app_access("p2p"))) -> User:
+    from app.core.permission_registry import can_perform
+
+    if not (can_perform(user, "p2p", "purchase_requisitions", "create") or can_perform(user, "p2p", "purchase_requisitions", "edit")):
+        raise HTTPException(status_code=403, detail=(
+            "You need 'Create' (or 'Edit') on Procurement › Purchase Requisitions to fill a requisition from Excel. "
+            "Ask an admin to add it to your role in Organization › Role & Permissions."))
+    return user
+
+
+@router.get("/lines-import/template")
+def line_import_template(_user: User = Depends(_line_importer)):
+    from app.modules.erp.importing import xlsx_response
+
+    return xlsx_response("Items", [label for _, label in LINE_IMPORT_COLUMNS], [
+        ["", "Hydraulics", "Hydraulic hose", "1/2 inch, 2 wire, 350 bar", "Parker", "", "MTR", 25, "Main plant"],
+        ["", "Electrical", "MCB", "32 A, 4 pole, C curve", "Schneider", "", "NOS", 4, ""],
+        ["01", "", "", "", "", "", "", 10, ""],
+    ], "requisition_items_template.xlsx", widths=[12, 18, 30, 34, 14, 14, 9, 11, 26])
+
+
+@router.post("/lines-import")
+async def import_requisition_lines(file: UploadFile = File(...), db: Session = Depends(get_db),
+                                   user: User = Depends(_line_importer)):
+    """Read the item rows of an Excel / CSV file and return them as form lines. Every row is checked;
+    if any row is wrong nothing is returned and the reply lists each row with what to fix."""
+    rows = _rekey(read_rows(file.filename, await read_import_upload(file)), LINE_IMPORT_COLUMNS)
+    rows = [r for r in rows if any((text(r, k) or "") for k, _ in LINE_IMPORT_COLUMNS)]  # blank rows skipped
+    check_rows(rows, ["quantity"])
+    if len(rows) > MAX_IMPORT_LINES:
+        raise HTTPException(status_code=422, detail=(
+            f"The file has {len(rows)} item rows; one requisition takes at most {MAX_IMPORT_LINES}. "
+            "Split the items over more requisitions (or more files)."))
+    codes = {(text(r, "item_code") or "").strip().lower() for r in rows} - {""}
+    masters = {}
+    if codes:
+        masters = {(m.item_code or "").strip().lower(): m for m in db.query(StoreItem).filter(
+            func.lower(func.trim(StoreItem.item_code)).in_(codes)).all()}
+
+    lines, errors = [], []
+    for n, r in enumerate(rows, start=2):
+        try:
+            qty = parse_number(r, "quantity", f"Row {n} Quantity")
+            if not qty or qty <= 0:
+                raise ValueError(f"Row {n}: Quantity must be more than 0.")
+            ship_to = (text(r, "ship_to") or "").strip()[:255]
+            code = (text(r, "item_code") or "").strip()
+            if code:
+                m = masters.get(code.lower())
+                if m is None:
+                    raise ValueError(f"Row {n}: Item Code '{code}' isn't in the Item Master — check the code, or leave "
+                                     "Item Code empty and fill Category, Item Name and UOM instead.")
+                if (m.status or "active") != "active":
+                    raise ValueError(f"Row {n}: Item Code '{code}' ({m.item_name}) is {m.status} in the Item Master, so it "
+                                     "can't be requested. Ask Store to make it active, or use another item.")
+                lines.append({"store_item_id": m.id, "item_code": m.item_code, "item_name": m.item_name,
+                              "quantity": qty, "ship_to": ship_to})
+                continue
+            category = (text(r, "category") or "").strip()
+            name = (text(r, "item_name") or "").strip()
+            spec = (text(r, "specification") or "").strip()
+            unit = (text(r, "unit") or "").strip().upper()
+            missing = [label for label, v in (("Category", category), ("Item Name", name), ("UOM", unit)) if not v]
+            if missing:
+                raise ValueError(f"Row {n}: fill {', '.join(missing)} — or give the Item Code of an Item Master item.")
+            if len(category) > 100:
+                raise ValueError(f"Row {n}: Category is {len(category)} characters — keep it within 100.")
+            if len(unit) > 20:
+                raise ValueError(f"Row {n}: UOM '{unit}' is too long — keep it within 20 characters (e.g. NOS, KG, MTR).")
+            full = len(name) + (len(spec) + 3 if spec else 0)
+            if full > 255:
+                raise ValueError(f"Row {n} ({name[:40]}): Item Name and Technical Details together are {full} characters — "
+                                 "keep them within 255 and attach a specification file for the rest.")
+            lines.append({"store_item_id": None, "category": category, "item_name": name, "specification": spec,
+                          "make": (text(r, "make") or "").strip()[:100], "part_code": (text(r, "part_code") or "").strip()[:100],
+                          "unit": unit, "quantity": qty, "ship_to": ship_to})
+        except ValueError as e:
+            errors.append(str(e))
+    if errors:
+        shown = errors[:25]
+        more = f" …and {len(errors) - 25} more row(s)." if len(errors) > 25 else ""
+        raise HTTPException(status_code=422, detail=(
+            f"{len(errors)} row(s) of the file need fixing — nothing was added to the form: " + " ".join(shown) + more))
+    return {"lines": lines}

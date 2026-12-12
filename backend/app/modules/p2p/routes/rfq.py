@@ -1328,7 +1328,9 @@ def _clash_error(db: Session, ref: str) -> HTTPException:
 
 def _queue_po_emails(background_tasks: BackgroundTasks, pr: P2PRequest, po: P2PPurchaseOrder) -> None:
     """Approval e-mail for exactly this PO (never 'the latest PO of the requisition')."""
-    background_tasks.add_task(_send_p2p_po_approval_emails_background, pr.id, po.id)
+    from app.utils.email import mail_from
+    # The mailbox is decided now, inside the request: the purchaser who sent the PO for approval.
+    background_tasks.add_task(_send_p2p_po_approval_emails_background, pr.id, po.id, mail_from("p2p", why=f"PO approval {pr.p2p_number}"))
 
 
 def _award_remaining(db: Session, rfq: RFQ) -> list[tuple[VendorQuotation, VendorQuotationItem, float]]:

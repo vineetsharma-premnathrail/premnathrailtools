@@ -28,6 +28,7 @@ import JoiningDocumentsChecklist, { DocumentOwner, StagedDocument, uploadCheckli
 import EmployeePhotoSlot from '@/components/hr/employee/EmployeePhotoSlot'
 import { FamilyMembersEditor, FamilyRow, familyProblems, toFamilyPayload, toFamilyRows } from '@/components/hr/employee/FamilyMembers'
 import { chipBtnStyle, smallSecondaryBtnStyle } from '@/components/shared/ui'
+import { CONTACT_DESIGNATIONS } from '@/components/crm/constants'
 
 const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-']
 const MARITAL = [['single', 'Single'], ['married', 'Married'], ['divorced', 'Divorced'], ['widowed', 'Widowed'], ['other', 'Other']]
@@ -213,28 +214,31 @@ export default function EmployeeProfileForm({ mode }: { mode: 'user' | 'worker' 
 
   // "+ Add site" / "+ Add department" inside the dropdown opens a name box under it; Save stores the
   // name (site: on its own; department: under the chosen plant) and picks it, so it is listed next time.
-  const [adding, setAdding] = useState<'' | 'site' | 'department'>('')
+  const [adding, setAdding] = useState<'' | 'site' | 'department' | 'designation'>('')
   const [addText, setAddText] = useState('')
   const [addBusy, setAddBusy] = useState(false)
-  const startAdd = (what: 'site' | 'department') => (typed: string) => { setAdding(what); setAddText(typed) }
-  const saveAdd = async () => {
-    const what = adding
-    if (!what || !addText.trim()) return
+  const startAdd = (what: 'site' | 'department' | 'designation') => (typed: string) => { setAdding(what); setAddText(typed) }
+  const saveAdd = async (picked?: { what: 'designation'; name: string }) => {
+    const what = picked?.what || adding
+    const name = (picked?.name ?? addText).trim()
+    if (!what || !name) return
     setAddBusy(true)
     try {
-      const payload = { branch_id: form?.branch_id ? Number(form.branch_id) : null, name: addText.trim() }
-      const row = what === 'site' ? await hrApi.addWorkSite(payload) : await hrApi.addDepartment(payload)
+      const payload = { branch_id: form?.branch_id ? Number(form.branch_id) : null, name }
+      const row = what === 'site' ? await hrApi.addWorkSite(payload) : what === 'department' ? await hrApi.addDepartment(payload)
+        : await hrApi.addDesignation({ name })
       setLookups((lk) => {
         if (!lk) return lk
-        const key = what === 'site' ? 'work_sites' : 'departments'
+        const key = what === 'site' ? 'work_sites' : what === 'department' ? 'departments' : 'designations'
         const list = (lk[key] || []).filter((o) => o.id !== row.id)
         return { ...lk, [key]: [...list, row].sort((a, b) => a.name.localeCompare(b.name)) }
       })
-      setForm((f) => (f ? (what === 'site' ? { ...f, work_site_id: String(row.id), branch_id: '' } : { ...f, department_id: String(row.id) }) : f))
+      setForm((f) => (f ? (what === 'site' ? { ...f, work_site_id: String(row.id), branch_id: '' }
+        : what === 'department' ? { ...f, department_id: String(row.id) } : { ...f, designation_id: String(row.id) }) : f))
       setAdding('')
       setAddText('')
     } catch (err) {
-      setErrors(extractErrorMessages(err, what === 'site' ? "Couldn't add the site." : "Couldn't add the department."))
+      setErrors(extractErrorMessages(err, what === 'site' ? "Couldn't add the site." : what === 'department' ? "Couldn't add the department." : "Couldn't add the designation."))
       window.scrollTo({ top: 0, behavior: 'smooth' })
     } finally {
       setAddBusy(false)
@@ -307,6 +311,15 @@ export default function EmployeeProfileForm({ mode }: { mode: 'user' | 'worker' 
     (list || []).filter((o) => o.is_active || String(o.id) === current).map((o) => ({
       value: String(o.id), label: `${withCode && o.code ? `${o.code} · ` : ''}${o.name}${o.time_range ? ` (${o.time_range})` : ''}${o.is_active ? '' : ' (inactive)'}`,
     }))
+
+  // Designation: HR's own list, then the standard names (CRM contact list) not in it yet ('Other' = + Add).
+  const designationOptions = (() => {
+    const own = opts(lookups?.designations, form?.designation_id || '')
+    const have = new Set((lookups?.designations || []).map((d) => d.name.trim().toLowerCase()))
+    const std = CONTACT_DESIGNATIONS.filter((d) => d !== 'Other' && !have.has(d.toLowerCase()))
+      .map((d) => ({ value: `std:${d}`, label: d, group: 'Standard list' }))
+    return [{ value: '', label: '— None —' }, ...own.map((o) => ({ ...o, group: 'HR designations' })), ...std]
+  })()
 
   // Supervisor = one of HR's own employee records (not the Azure account list). A record without a
   // login keeps it as reporting_profile_id; an account holder's manager must have a login (approvals).
@@ -514,13 +527,13 @@ export default function EmployeeProfileForm({ mode }: { mode: 'user' | 'worker' 
     </div>
   )
   /** The name box under a dropdown after "+ Add …" was picked in it. */
-  const addBox = (what: 'site' | 'department') => adding === what && (
+  const addBox = (what: 'site' | 'department' | 'designation') => adding === what && (
     <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
       <input style={{ ...sheetInput, flex: 1, minWidth: 0 }} value={addText} maxLength={150} autoFocus
-        placeholder={what === 'site' ? 'Site name, e.g. Customer yard Nagpur' : 'Department name, e.g. Fabrication'}
+        placeholder={what === 'site' ? 'Site name, e.g. Customer yard Nagpur' : what === 'department' ? 'Department name, e.g. Fabrication' : 'Designation, e.g. Welder Grade 1'}
         onChange={(e) => setAddText(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); saveAdd() } if (e.key === 'Escape') setAdding('') }} />
-      <button type="button" style={{ ...smallSecondaryBtnStyle, height: 34, minHeight: 34 }} disabled={addBusy || !addText.trim()} onClick={saveAdd}>{addBusy ? 'Saving…' : 'Save'}</button>
+      <button type="button" style={{ ...smallSecondaryBtnStyle, height: 34, minHeight: 34 }} disabled={addBusy || !addText.trim()} onClick={() => saveAdd()}>{addBusy ? 'Saving…' : 'Save'}</button>
       <button type="button" style={{ ...smallSecondaryBtnStyle, height: 34, minHeight: 34 }} disabled={addBusy} onClick={() => setAdding('')}>Cancel</button>
     </div>
   )
@@ -716,6 +729,21 @@ export default function EmployeeProfileForm({ mode }: { mode: 'user' | 'worker' 
               ), med,
                 !form.branch_id && !form.work_site_id ? 'Pick the plant / site first.'
                   : !form.department_id && emp?.user_department ? `Account currently says "${emp.user_department}". Pick the matching department.` : undefined)}
+              {field('designation_id', (
+                <>
+                  {/* HR's designations + the standard list (same as CRM contacts); a standard name is added to
+                      HR › Masters › Designations when picked, a new one is typed with '+ Add designation'. */}
+                  <SearchableSelect typeIn value={form.designation_id} placeholder="— None —" disabled={addBusy}
+                    onChange={(v) => {
+                      if (v.startsWith('std:')) { saveAdd({ what: 'designation', name: v.slice(4) }); return }
+                      set('designation_id')(v)
+                    }}
+                    options={designationOptions}
+                    onAdd={vis.preview ? undefined : startAdd('designation')} addLabel="+ Add designation" />
+                  {addBox('designation')}
+                </>
+              ), med, adding === 'designation' ? 'Type the designation and Save — it is listed next time.'
+                : !form.designation_id && emp?.user_designation ? `Account currently says "${emp.user_designation}". Pick the matching designation.` : undefined)}
               {field('grade_id', choice('grade_id', Object.fromEntries(opts(lookups?.grades, form.grade_id).map((o) => [o.value, o.label])), '— None —'), short)}
               {field('shift_id', choice('shift_id', Object.fromEntries(opts(lookups?.shifts, form.shift_id, true).map((o) => [o.value, o.label])), '— None —'), short,
                 lookups && !lookups.shifts?.length ? 'No shifts yet — add them under HR > Masters > Shifts.' : undefined)}

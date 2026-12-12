@@ -23,7 +23,9 @@ L = f"{HR}/leave"
 def sent(monkeypatch):
     out: list[tuple[int, int]] = []
     monkeypatch.setattr(settings, "SENDER_EMAIL", "erp@example.com")
-    monkeypatch.setattr(mail, "_submit_job", lambda step_id, user_id: out.append((step_id, user_id)))
+    monkeypatch.setattr(mail, "_submit_job", lambda step_id, user_id, sender=None: out.append((step_id, user_id)))
+    import app.utils.email as email_mod
+    monkeypatch.setattr(email_mod, "mail_from", lambda module, db=None, why="": ("req@example.com", "Requester"))
     return out
 
 

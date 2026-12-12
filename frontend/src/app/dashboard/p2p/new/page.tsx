@@ -4,7 +4,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useRequireApp } from '@/hooks/useAuth'
 import { useCan } from '@/lib/permissions'
-import { apiClient, p2pApi, storeApi, usersApi, PrStockAvailability } from '@/lib/api'
+import { apiClient, p2pApi, storeApi, usersApi, P2PImportedLine, PrStockAvailability } from '@/lib/api'
+import { downloadBlob } from '@/lib/reports/download'
 import { DirectoryUser, P2PPurposeMeta, P2PRequest, P2PRequestLineItemInput, StoreItem, StoreItemCategory } from '@/types'
 import SearchableSelect from '@/components/erp/SearchableSelect'
 import { itemOptionDetail } from '@/lib/itemOptions'
@@ -273,6 +274,17 @@ export default function NewP2PRequestPage() {
       .catch((err) => setPeopleError(extractErrorMessages(err, 'The list of people could not be loaded.').join(' ')))
   }, [isAuthorized])
 
+  // Purchaser (optional, owner 2026-12-12): a requester who knows who buys it picks them; every line
+  // then goes to that purchaser. Empty = each line goes to its category's purchaser. buyerTouched: an
+  // edit sends the field only when it holds a purchaser or the requester cleared it.
+  const [purchasers, setPurchasers] = useState<{ id: number; name: string; department?: string | null; designation?: string | null }[]>([])
+  const [buyerId, setBuyerId] = useState('')
+  const [buyerTouched, setBuyerTouched] = useState(false)
+  // Item lines from Excel (owner, 2026-12-12): the file only fills the table; Submit checks every line.
+  const importRef = useRef<HTMLInputElement>(null)
+  const [importing, setImporting] = useState(false)
+  const [importDone, setImportDone] = useState('')
+
   const [submitting, setSubmitting] = useState<'' | 'draft' | 'submit'>('')
   const [error, setError] = useState<string | string[]>('')
   const [uploadWarning, setUploadWarning] = useState<{ prHref: string; message: string } | null>(null)
@@ -281,7 +293,7 @@ export default function NewP2PRequestPage() {
   // Off while editing and when the form is pre-filled from Store / Maintenance / MRP.
   const prefilled = !!searchParams.get('prefill') || !!searchParams.get('store_item_id')
   const draft = useFormDraft(editRef || prefilled || !metaLoaded || vis.preview ? null : 'p2p-pr-new',
-    { purpose, projectId, projectHeadId, acctKind, acctId, requiredDate, priority, remarks, items, lineFilters, notifyIds },
+    { purpose, projectId, projectHeadId, acctKind, acctId, requiredDate, priority, remarks, items, lineFilters, notifyIds, buyerId },
     (d) => {
       setPurpose(d.purpose || ''); setProjectId(d.projectId || ''); setProjectHeadId(d.projectHeadId || ''); setAcctKind(d.acctKind || ''); setAcctId(d.acctId || '')
       setRequiredDate(d.requiredDate || ''); setPriority(normalizePriority(d.priority)); setRemarks(d.remarks || '')
@@ -289,6 +301,7 @@ export default function NewP2PRequestPage() {
       setItems(d.items?.length ? d.items.map((it: typeof d.items[number]) => (it.store_item_id ? it : { ...it, manual: true })) : [emptyItem()])
       setLineFilters(d.lineFilters?.length ? d.lineFilters : [{ type: '', category: '' }])
       setNotifyIds(Array.isArray(d.notifyIds) ? d.notifyIds : [])
+      setBuyerId(d.buyerId || '')
     })
 
   // Pre-fill from Store's "Raise P2P Request" low-stock action — see
@@ -338,6 +351,7 @@ export default function NewP2PRequestPage() {
       try {
         const [meta, projectList] = await Promise.all([p2pApi.getMeta(), p2pApi.listProjects(undefined, true)])
         setPurposes(meta.purposes || [])
+        setPurchasers(meta.purchasers || [])
         setProjects(projectList)
         setMetaLoaded(true)
       } catch (err) {
@@ -380,6 +394,11 @@ export default function NewP2PRequestPage() {
         setPriority(normalizePriority(pr.priority))
         setRemarks(pr.remarks || '')
         setNotifyIds((pr.notify_people || []).map((p) => p.user_id))
+        // Every line with one purchaser: show them as the requisition's purchaser.
+        {
+          const lineBuyers = Array.from(new Set(pr.items.map((it) => it.buyer_id || 0)))
+          setBuyerId(pr.items.length && lineBuyers.length === 1 && lineBuyers[0] ? String(lineBuyers[0]) : '')
+        }
         setItems(pr.items.length ? pr.items.map((it) => {
           // A line with no item code is a manual (typed) one: name + details back into their own boxes.
           const manual = !it.store_item_id && !!it.item_name
@@ -491,6 +510,46 @@ export default function NewP2PRequestPage() {
     setLineFiles((prev) => prev.filter((_, i) => i !== idx))
   }
 
+  const downloadLinesTemplate = async () => {
+    try {
+      downloadBlob(await p2pApi.requisitionLinesTemplate(), 'requisition_items_template.xlsx')
+    } catch (err) {
+      setError(extractErrorMessages(err, 'The Excel template could not be downloaded.'))
+    }
+  }
+  // Rows of the file are added after the lines already filled (an empty line is replaced).
+  const importLines = async (file: File) => {
+    setImporting(true)
+    try {
+      const { lines } = await p2pApi.importRequisitionLines(file)
+      const shipTo = (raw: string) => {
+        const k = (raw || '').trim().toLowerCase()
+        if (!k) return { ship_to: '', custom: false }
+        const p = plants.find((b) => plantLabel(b).toLowerCase() === k || b.name.toLowerCase() === k || b.code.toLowerCase() === k)
+        return p ? { ship_to: plantLabel(p), custom: false } : { ship_to: raw.trim(), custom: true }
+      }
+      const added = lines.map((l: P2PImportedLine) => {
+        const s = shipTo(l.ship_to)
+        const item: P2PRequestLineItemInput = l.store_item_id
+          ? { ...emptyItem(), store_item_id: l.store_item_id, manual: false, quantity: l.quantity, ship_to: s.ship_to }
+          : { ...emptyItem(), item_name: l.item_name, specification: l.specification || '', unit: l.unit || '', make: l.make || '',
+              part_code: l.part_code || '', quantity: l.quantity, ship_to: s.ship_to }
+        return { item, filter: { type: '', category: l.store_item_id ? '' : l.category || '', custom: s.custom } as LineFilter }
+      })
+      const kept = items.map((it, i) => ({ it, f: lineFilters[i] || { type: '', category: '' }, files: lineFiles[i] || [] }))
+        .filter((x) => x.it.store_item_id || (x.it.item_name || '').trim() || x.files.length)
+      setItems([...kept.map((x) => x.it), ...added.map((a) => a.item)])
+      setLineFilters([...kept.map((x) => x.f), ...added.map((a) => a.filter)])
+      setLineFiles([...kept.map((x) => x.files), ...added.map(() => [])])
+      if (lines.some((l) => l.store_item_id && !masterById.has(l.store_item_id))) loadMasterItems()
+      setImportDone(`${lines.length} item line${lines.length === 1 ? '' : 's'} added from ${file.name}. Check them, attach any files, then submit.`)
+    } catch (err) {
+      setError(extractErrorMessages(err, `${file.name} could not be read.`))
+    } finally {
+      setImporting(false)
+    }
+  }
+
   // asDraft: keep it as a private draft — lines without an item picked yet
   // are left out. Submit checks everything.
   const fail = (msg: string | string[], focusId?: string) => { focusIdRef.current = focusId || null; setError(msg) }
@@ -562,6 +621,7 @@ export default function NewP2PRequestPage() {
         priority,
         remarks: remarks || undefined,
         notify_user_ids: notifyIds,
+        ...(buyerId ? { buyer_id: Number(buyerId) } : buyerTouched ? { buyer_id: null } : {}),
         items: items.map((it, idx) => ({ it, idx }))
           .filter(({ it }) => !asDraft || it.store_item_id || ((it.item_name || '').trim()))
           .map(({ it, idx }) => ({
@@ -666,6 +726,7 @@ export default function NewP2PRequestPage() {
       </>}>
       <MessageDialog open={!!error} variant="error" title="Cannot Save Request" message={error} onClose={closeError} />
       <MessageDialog open={!!fileNotice} variant="warning" title="Some Files Not Added" message={fileNotice} onClose={() => setFileNotice('')} />
+      <MessageDialog open={!!importDone} variant="success" title="Items Added" message={importDone} onClose={() => setImportDone('')} />
       {draft.restored && <div style={{ padding: '16px 24px 0' }}><DraftBanner draft={draft} style={{ marginBottom: 0 }} /></div>}
       <MessageDialog
         open={!!uploadWarning}
@@ -766,6 +827,26 @@ export default function NewP2PRequestPage() {
                 <VisOptionValues vis={vis} dropdown="priority" />
               </div>
             </div>
+            <div data-tour="pr-new-purchaser" style={{ marginTop: 12 }}>
+              <label style={labelStyle}>Purchaser <Optional /></label>
+              <div id="pr-field-purchaser">
+                <SearchableSelect
+                  value={buyerId}
+                  ariaLabel="Purchaser"
+                  onChange={(v) => { setBuyerId(v); setBuyerTouched(true) }}
+                  disabled={!metaLoaded}
+                  options={[
+                    ...(buyerId ? [{ value: '', label: 'No purchaser — go by category' }] : []),
+                    ...purchasers.map((u) => ({ value: String(u.id), label: u.name, description: [u.designation, u.department].filter(Boolean).join(' · ') || undefined })),
+                    // An edited requisition keeps its purchaser even if they are no longer in the list.
+                    ...(buyerId && !purchasers.some((u) => String(u.id) === buyerId)
+                      ? [{ value: buyerId, label: editing?.items.find((it) => String(it.buyer_id) === buyerId)?.buyer_name || `User ${buyerId}` }] : []),
+                  ]}
+                  placeholder={!metaLoaded ? 'Loading purchasers…' : purchasers.length ? 'Pick if you know who buys it' : 'No purchaser you can pick'}
+                />
+              </div>
+              <p style={sheetHint}>{buyerId ? 'Every item line goes to this purchaser.' : "Leave it empty and each line goes to its category's purchaser."}</p>
+            </div>
             <div data-tour="pr-new-notify" style={{ marginTop: 12 }}>
               <label style={labelStyle}>Notify <Optional /></label>
               <SearchableSelect
@@ -803,7 +884,16 @@ export default function NewP2PRequestPage() {
 
       <VisSection vis={vis} k="item_details" frame={{ padding: '20px 24px', borderTop: `1px solid ${SHEET.LINE}` }}>
         <SheetSection icon="box" title="Item Details" extra={
-          <button data-tour="pr-new-add-item" onClick={addItem} type="button" style={{ ...sheetBtn('secondary', SHEET.INK), marginLeft: 'auto' }}><SheetIcon name="plus" size={14} />Add Item</button>
+          <div style={{ display: 'flex', gap: 8, marginLeft: 'auto', flexWrap: 'wrap' }}>
+            <button data-tour="pr-new-items-template" onClick={downloadLinesTemplate} type="button" title="Excel sheet with the item columns to fill"
+              style={sheetBtn('secondary', SHEET.INK)}><SheetIcon name="doc" size={14} />Excel Template</button>
+            <button data-tour="pr-new-items-import" onClick={() => importRef.current?.click()} type="button" disabled={importing || previewBlock}
+              title="Add many item lines at once from a filled Excel template" style={sheetBtn('secondary', SHEET.INK, importing)}>
+              <SheetIcon name="upload" size={14} />{importing ? 'Reading…' : 'Import Excel'}</button>
+            <input ref={importRef} type="file" hidden accept=".xlsx,.xlsm,.csv"
+              onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) importLines(f) }} />
+            <button data-tour="pr-new-add-item" onClick={addItem} type="button" style={sheetBtn('secondary', SHEET.INK)}><SheetIcon name="plus" size={14} />Add Item</button>
+          </div>
         }>
           {typeMismatches.length > 0 && allowedTypes && (
             <div data-tour="pr-new-type-warning" style={{ padding: '10px 14px', marginBottom: 12, borderRadius: 10, background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.25)', color: '#92400e', fontSize: 13 }}>

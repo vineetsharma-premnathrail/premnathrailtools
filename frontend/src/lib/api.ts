@@ -1425,6 +1425,14 @@ export const p2pApi = {
     return data
   },
   requisitionImportTemplate: async (): Promise<Blob> => { const { data } = await apiClient.get('/p2p/requests/import/template', { responseType: 'blob' }); return data },
+  // PR form: item lines from Excel (fills the form only; nothing is saved until Submit).
+  requisitionLinesTemplate: async (): Promise<Blob> => { const { data } = await apiClient.get('/p2p/requests/lines-import/template', { responseType: 'blob' }); return data },
+  importRequisitionLines: async (file: File): Promise<{ lines: P2PImportedLine[] }> => {
+    const fd = new FormData()
+    fd.append('file', file)
+    const { data } = await apiClient.post('/p2p/requests/lines-import', fd, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 120000 })
+    return data
+  },
   importRequisitions: async (file: File): Promise<{ created: { ref: string; p2p_number: string }[]; errors: { ref: string; row: number; reason: string }[] }> => {
     const fd = new FormData()
     fd.append('file', file)
@@ -2017,6 +2025,11 @@ export const itemsApi = {
 }
 
 export interface PrStockAvailability { store_item_id: number; available_qty: number; locations: { plant: string | null; store: string; available_qty: number }[] }
+/** One item row read from the PR form's Excel file (store_item_id set = Item Master item by its code). */
+export interface P2PImportedLine {
+  store_item_id: number | null; item_code?: string; item_name: string; quantity: number; ship_to: string
+  category?: string; specification?: string; make?: string; part_code?: string; unit?: string
+}
 
 // PO terms pages (the 2 pages behind the Tally PO) + Send to vendor (owner, 2026-12-01).
 export interface PoTermsField { key: string; label: string; long?: boolean; value: string; /** Printed on page 2 or 3 of the PO. */ page?: number; /** Sections only: one clause per line, numbered 01., 02. on the page. */ numbered?: boolean }
@@ -4335,6 +4348,11 @@ export const hrApi = {
   /** Add a department to a plant by name (employee form); the same name again returns the existing one. */
   addDepartment: async (payload: { branch_id: number | null; name: string }): Promise<import('@/types').HrLookupOption> => {
     const { data } = await apiClient.post('/hr/masters/departments', payload)
+    return data
+  },
+  /** Add a designation by name (employee form: standard list or typed); the same name again returns the existing one. */
+  addDesignation: async (payload: { name: string }): Promise<import('@/types').HrLookupOption> => {
+    const { data } = await apiClient.post('/hr/masters/designations/quick', payload)
     return data
   },
   listGrades: async (params: Record<string, unknown> = {}): Promise<import('@/types').HrGrade[]> => {

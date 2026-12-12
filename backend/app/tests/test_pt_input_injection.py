@@ -192,7 +192,7 @@ def test_pt_po_approval_mail_escapes_vendor_and_items(db, sent):
     po = SimpleNamespace(po_number="PO-2026-0001", external_ref=None, created_by_id=None, po_date=None,
                          expected_delivery=None, vendor_name=EVIL_HTML, items=[item])
     approver = SimpleNamespace(email="partner@premnathrail.invalid", name="Partner")
-    asyncio.run(email_mod.send_p2p_po_approval_email(db, pr, po, approver, "Partner"))
+    asyncio.run(email_mod.send_p2p_po_approval_email(db, pr, po, approver, "Partner", ("buyer@premnathrail.invalid", "Buyer")))
     assert EVIL_HTML not in sent[0]["html"] and "<b>nos</b>" not in sent[0]["html"]
 
 

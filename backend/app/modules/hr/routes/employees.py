@@ -118,8 +118,8 @@ def _get_user_or_404(db: Session, user_id: int) -> User:
 
 
 def _ensure_not_own_record(actor: User, target: User, what: str) -> None:
-    """HR staff never verify, upload or delete documents on their own record (four-eyes): identity and
-    joining papers must be handled by another HR user or an admin (security review 2026-11-26, AZA-12)."""
+    """HR staff never verify documents on their own record (four-eyes, security review 2026-11-26, AZA-12).
+    Upload / replace / delete / edit details on the own record is allowed since 2026-12-12 (owner)."""
     from app.core.permission_registry import is_admin_user
 
     if target.id == actor.id and not is_admin_user(actor):
@@ -970,17 +970,7 @@ async def upsert_employee_profile(
         # A Microsoft account is never turned into an HR record (owner, 2026-12-04); older linked records stay editable.
         raise HTTPException(status_code=422, detail=svc.NO_ACCOUNT_LINK)
     ensure_tab_action(user, "hr", "employees", "edit")
-    from app.core.permission_registry import is_admin_user
-
-    # A portal admin may change everything, their own record included (owner, 2026-12-05).
-    if target.id == user.id and not is_admin_user(user):
-        raise HTTPException(
-            status_code=403,
-            detail=(
-                "You can't change your own HR record here (reporting manager, grade, status and the like). Ask another HR "
-                "user to do it. Your personal contact details can be edited under My HR > Profile."
-            ),
-        )
+    # Owner, 2026-12-12: an HR user with Edit on Employees may edit any record, their own included.
     from app.modules.hr.services import assignments as asg
 
     existing = svc.get_profile(db, user_id)
@@ -1048,7 +1038,6 @@ async def upload_employee_document(
     ensure_feature_action(user, "hr", "employees", "documents", "create")
     target = _get_user_or_404(db, user_id)
     ensure_employee_in_scope(db, user, target)
-    _ensure_not_own_record(user, target, "upload documents")
     return await _store_document(
         db, user, file, owner_name=target.name, user_id=user_id, profile_id=None, folder_owner=str(user_id),
         document_type=document_type, document_name=document_name, document_number=document_number, issue_date=issue_date,
@@ -1065,7 +1054,6 @@ async def replace_employee_document(user_id: int, document_id: int, file: Upload
     ensure_feature_action(user, "hr", "employees", "documents", "create")
     target = _get_user_or_404(db, user_id)
     ensure_employee_in_scope(db, user, target)
-    _ensure_not_own_record(user, target, "replace documents")
     old = db.query(UserDocument).filter(UserDocument.id == document_id, UserDocument.user_id == user_id).first()
     if not old:
         raise HTTPException(status_code=404, detail=f"Document #{document_id} isn't on this employee's record. It may have been deleted — refresh the page.")
@@ -1092,7 +1080,6 @@ async def delete_employee_document(user_id: int, document_id: int, db: Session =
     ensure_feature_action(user, "hr", "employees", "documents", "delete")
     target = _get_user_or_404(db, user_id)
     ensure_employee_in_scope(db, user, target)
-    _ensure_not_own_record(user, target, "delete documents")
     document = db.query(UserDocument).filter(UserDocument.id == document_id, UserDocument.user_id == user_id).first()
     if not document:
         raise HTTPException(status_code=404, detail=f"Document #{document_id} isn't on this employee's record. It may already have been deleted — refresh the Documents tab.")
@@ -1127,7 +1114,6 @@ async def update_employee_document(user_id: int, document_id: int, payload: Docu
     ensure_feature_action(user, "hr", "employees", "documents", "edit")
     target = _get_user_or_404(db, user_id)
     ensure_employee_in_scope(db, user, target)
-    _ensure_not_own_record(user, target, "change document details")
     document = db.query(UserDocument).filter(UserDocument.id == document_id, UserDocument.user_id == user_id).first()
     if not document:
         raise HTTPException(status_code=404, detail=f"Document #{document_id} isn't on this employee's record. It may have been deleted — refresh the Documents tab.")

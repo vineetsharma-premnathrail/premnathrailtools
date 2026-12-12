@@ -161,6 +161,10 @@ class P2PRequestCreate(BaseModel):
     # People of other departments to be told that the requisition was raised (2026-11-23) —
     # informed, not approvers. None = leave the saved list as it is (older clients).
     notify_user_ids: list[int] | None = Field(default=None, max_length=50)
+    # Purchaser picked on the form by a requester who knows who buys it (owner, 2026-12-12): every
+    # line goes to them instead of its category's purchaser. Left out = lines keep / get their
+    # category's purchaser; sent as null = back to the category rule for every line.
+    buyer_id: int | None = None
     items: list[P2PRequestItemPayload] = Field(default_factory=list)
     # True = keep as a private draft (no approval, light validation).
     save_as_draft: bool = False
