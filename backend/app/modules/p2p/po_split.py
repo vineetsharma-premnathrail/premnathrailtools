@@ -84,6 +84,19 @@ def is_purchaser(user) -> bool:
             and can_perform(user, "p2p", "rfq", "create"))
 
 
+def is_named_purchaser(user) -> bool:
+    """A purchaser by the ticks of their roles / extras: who may be PICKED as a requisition's purchaser
+    (PR form, owner 2026-12-12). Unlike is_purchaser, an admin is not one just by being admin (admin
+    passes every check) - same rule as approvals: admin needs the real Purchase Desk + RFQ Create grants."""
+    from app.core.permission_registry import _grants_of, is_admin_user, permission_id
+
+    if not is_admin_user(user):
+        return is_purchaser(user)
+    grants = _grants_of(user)
+    return (permission_id("p2p", "purchase_desk", "view") in grants
+            and permission_id("p2p", "rfq", "create") in grants)
+
+
 def can_see_all_lines(user) -> bool:
     """Who SEES every buyer's lines, RFQs (quotes, comparison, files) and POs' vendors like the
     Purchase head (owner, 2026-11-18: buyers get the head's full view). Working them - award,

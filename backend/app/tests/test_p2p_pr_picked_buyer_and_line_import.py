@@ -100,3 +100,14 @@ def test_line_import_template_downloads(client, db):
     r = client.get(f"{BASE}/lines-import/template", headers=auth_header(req))
     assert r.status_code == 200, r.text
     assert r.content[:2] == b"PK"
+
+
+def test_admin_is_not_a_purchaser_just_by_being_admin(client, db):
+    # Owner 2026-12-12: an admin showed in the Purchaser list only because admin passes every check.
+    from app.tests.test_p2p_requests import make_user
+    _a, _b, req, mat, _svc = _setup(db, "pk6")
+    admin = make_user(db, "pk6.admin@premnathrail.com", role="admin")
+    ids = {p["id"] for p in client.get(f"{BASE}/meta", headers=auth_header(req)).json()["purchasers"]}
+    assert admin.id not in ids
+    r = _create(client, req, [mat], buyer_id=admin.id)
+    assert r.status_code == 422, r.text

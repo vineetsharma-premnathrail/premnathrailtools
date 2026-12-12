@@ -625,11 +625,11 @@ async def get_meta(db: Session = Depends(get_db), user: User = Depends(_requeste
                      for k, v in P2P_PURPOSES.items()],
         "statuses": list(P2P_REQUEST_STATUSES),
         "uoms": uom_options(db),
-        # Optional Purchaser on the form (owner, 2026-12-12): the purchasers (Purchase Desk + RFQ Create,
-        # po_split.is_purchaser) this user's role may assign (Role & Permissions › Assign buyer rule).
+        # Optional Purchaser on the form (owner, 2026-12-12): the purchasers (Purchase Desk + RFQ Create by
+        # real grants - an admin only with them, po_split.is_named_purchaser) this user's role may assign (Role & Permissions › Assign buyer rule).
         "purchasers": assignee_rules.filter_people(db, user, BUYER_RULE_KEY, [
             {"id": u.id, "name": u.name or u.email, "department": u.department, "designation": u.designation}
-            for u in db.query(User).filter(User.is_active.is_(True)).order_by(User.name, User.id).all() if po_split.is_purchaser(u)]),
+            for u in db.query(User).filter(User.is_active.is_(True)).order_by(User.name, User.id).all() if po_split.is_named_purchaser(u)]),
     }
 
 
@@ -832,7 +832,7 @@ def _picked_buyer(db: Session, user: User, payload) -> User | None:
     who = buyer.name or buyer.email
     if not buyer.is_active:
         raise HTTPException(status_code=409, detail=f"{who} is an inactive user and can't be the purchaser. Pick an active purchaser, or leave Purchaser empty so each line goes to its category's purchaser.")
-    if not po_split.is_purchaser(buyer):
+    if not po_split.is_named_purchaser(buyer):
         raise HTTPException(status_code=422, detail=(
             f"{who} is not a purchaser (no Purchase Desk access), so they can't buy this requisition. Pick someone from the "
             "Purchaser list, or leave it empty so each line goes to its category's purchaser."))
