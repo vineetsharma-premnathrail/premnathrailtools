@@ -19,13 +19,18 @@ general terms - added behind the Tally PO that Accounts upload.
 from __future__ import annotations
 
 import base64
+import hashlib
 import io
+import threading
+import zipfile
+from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 from html import escape
 
 import httpx
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from app.modules.p2p.po_ref import file_safe, po_phrase
 from app.core.config import settings
@@ -507,7 +512,45 @@ async def _tally_pages(po: P2PPurchaseOrder) -> int:
         data, _ctype = await download_file_content(settings.SHAREPOINT_SITE_ID, po.document_sharepoint_path)
     except Exception:
         return 1
-    return _page_count(data) or 1
+    return (await run_in_threadpool(_page_count, data)) or 1
+
+
+# Terms PDFs SharePoint already rendered, keyed by the Word file's content. The same terms give the same PDF, so the preview,
+# the download and the vendor mail of one PO convert it once instead of every time (each conversion is an upload plus a
+# server-side render: several seconds). Kept in this process only, newest 64.
+_TERMS_PDF_CACHE: OrderedDict[str, bytes] = OrderedDict()
+_TERMS_PDF_CACHE_MAX = 64
+_TERMS_PDF_LOCK = threading.Lock()
+
+
+def _docx_key(data: bytes) -> str:
+    """Fingerprint of a Word file's content. docProps/ is left out: it carries the save time, which differs on every build."""
+    h = hashlib.sha256()
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        for name in sorted(z.namelist()):
+            if name.startswith("docProps/"):
+                continue
+            h.update(name.encode())
+            h.update(b"\0")
+            h.update(z.read(name))
+            h.update(b"\0")
+    return h.hexdigest()
+
+
+def _cached_terms_pdf(key: str) -> bytes | None:
+    with _TERMS_PDF_LOCK:
+        pdf = _TERMS_PDF_CACHE.get(key)
+        if pdf is not None:
+            _TERMS_PDF_CACHE.move_to_end(key)
+        return pdf
+
+
+def _remember_terms_pdf(key: str, pdf: bytes) -> None:
+    with _TERMS_PDF_LOCK:
+        _TERMS_PDF_CACHE[key] = pdf
+        _TERMS_PDF_CACHE.move_to_end(key)
+        while len(_TERMS_PDF_CACHE) > _TERMS_PDF_CACHE_MAX:
+            _TERMS_PDF_CACHE.popitem(last=False)
 
 
 async def terms_pdf(db: Session, po: P2PPurchaseOrder, user: User, tally_pages: int | None = None) -> bytes:
@@ -543,12 +586,19 @@ async def terms_pdf(db: Session, po: P2PPurchaseOrder, user: User, tally_pages: 
         fresh.terms_pages = stored
         db.commit()
 
-    await put(build_docx(po, terms, tally_pages, 2))
+    # Building the Word file and reading PDFs is CPU work: it runs in a worker thread so other users' requests are not held up.
+    docx = await run_in_threadpool(build_docx, po, terms, tally_pages, 2)
+    key = await run_in_threadpool(_docx_key, docx)
+    cached = _cached_terms_pdf(key)
+    if cached is not None:
+        return cached
+    await put(docx)
     pdf = await download_item(settings.SHAREPOINT_SITE_ID, item_id, as_pdf=True)
-    n = _page_count(pdf)
+    n = await run_in_threadpool(_page_count, pdf)
     if n and n != 2:
-        await put(build_docx(po, terms, tally_pages, n))
+        await put(await run_in_threadpool(build_docx, po, terms, tally_pages, n))
         pdf = await download_item(settings.SHAREPOINT_SITE_ID, item_id, as_pdf=True)
+    _remember_terms_pdf(key, pdf)
     return pdf
 
 
@@ -562,9 +612,8 @@ async def final_pdf(db: Session, po: P2PPurchaseOrder, user: User, with_terms: b
     The Tally file must be the one the approvers saw (SHA-256 frozen at submission): if it changed, nothing is stamped. `strict=True`
     (the vendor mail) refuses with 409 and the reason whenever an approved PO would go out without its complete sign-off - a changed
     Tally file, a missing stamp or Director signature, or a stamping failure. A plain download goes out with what could be drawn
-    (logged). The PDF work runs in a worker thread."""
-    from starlette.concurrency import run_in_threadpool
-
+    (logged). The sign-off (database read, stamp image, drawing) and the PDF work run in a worker thread, so other users' requests
+    are not held up while a PO file is built."""
     from app.modules.p2p import po_signature
     from app.utils.document_merge import merge_pdf
     from app.utils.sharepoint import download_file_content
@@ -577,13 +626,14 @@ async def final_pdf(db: Session, po: P2PPurchaseOrder, user: User, with_terms: b
     problems: list[str] = []
     marked = tally_bytes
     if is_pdf:
-        marked, problem = await po_signature.sign_checked_async(db, po, tally_bytes)
+        marked, problem = await run_in_threadpool(po_signature.sign_checked, db, po, tally_bytes)
         if problem:
             problems.append(problem)
     terms_part = None
     if with_terms and is_pdf:
-        pages = _page_count(tally_bytes) or 1
-        terms_part, problem = await po_signature.sign_checked_async(db, po, await terms_pdf(db, po, user, tally_pages=pages), terms_pages=True)
+        pages = (await run_in_threadpool(_page_count, tally_bytes)) or 1
+        terms_part, problem = await run_in_threadpool(
+            po_signature.sign_checked, db, po, await terms_pdf(db, po, user, tally_pages=pages), terms_pages=True)
         if problem and problem not in problems:
             problems.append(problem)
     if strict and problems:

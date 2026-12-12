@@ -113,7 +113,7 @@ def _finite_float(text: str) -> float:
 ALLOWED_METHODS = {"GET", "POST", "PATCH", "DELETE", "PUT", "OPTIONS", "HEAD"}
 
 # A09 — Slow request threshold
-SLOW_REQUEST_MS = 5000
+SLOW_REQUEST_MS = 1000
 
 # ─────────────────────────────────────────────────────────────────────────────
 # A03 — Injection detection patterns (URL/header check, no body read needed)

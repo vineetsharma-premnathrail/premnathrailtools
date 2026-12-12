@@ -889,3 +889,43 @@ def test_the_word_file_id_is_set_on_a_fresh_read_never_from_stale_terms(client, 
     asyncio.run(po_terms.terms_pdf(db, po, w["buyer"], tally_pages=1))
     po = _po(db, w)
     assert po.terms_pages["docx_item_id"] == "ITEM-1" and po.terms_pages["fields"]["freight"] == "Saved during the upload"
+
+
+def test_same_terms_render_once_and_changed_terms_render_again(client, db, monkeypatch):
+    """The terms PDF is converted by SharePoint once per content: a preview, a download and the vendor mail of one PO reuse it;
+    a change to the terms builds a new one. The Word file and the PDF work run off the request loop."""
+    import asyncio
+    from app.core.config import settings
+    from app.utils import sharepoint
+
+    w = _waiting(client, db, "cache1")
+    calls = {"upload": 0, "render": 0}
+
+    async def upload(_site, _folder, _name, _ctype, _data):
+        calls["upload"] += 1
+        return {"item_id": "ITEM-C"}
+
+    async def replace(_site, _item, _data, _ctype):
+        calls["upload"] += 1
+        return {}
+
+    async def render(_site, _item, as_pdf=False):
+        calls["render"] += 1
+        return _pdf(2, f"Terms {calls['render']}")
+
+    monkeypatch.setattr(sharepoint, "upload_bytes_to_sharepoint", upload)
+    monkeypatch.setattr(sharepoint, "replace_item_content", replace)
+    monkeypatch.setattr(sharepoint, "download_item", render)
+    monkeypatch.setattr(settings, "SHAREPOINT_SITE_ID", "site")
+    po_terms._TERMS_PDF_CACHE.clear()
+
+    first = asyncio.run(po_terms.terms_pdf(db, _po(db, w), w["buyer"], tally_pages=1))
+    again = asyncio.run(po_terms.terms_pdf(db, _po(db, w), w["buyer"], tally_pages=1))
+    assert again == first and calls == {"upload": 1, "render": 1}
+
+    client.put(f"{TERMS}/{w['po_id']}/terms", json={"fields": {"freight": "Changed after the first render"}}, headers=h(w["buyer"]))
+    changed = asyncio.run(po_terms.terms_pdf(db, _po(db, w), w["buyer"], tally_pages=1))
+    assert changed != first and calls == {"upload": 2, "render": 2}
+    # A different Tally page count changes the 'Page X of Y' line, so it is a different file too.
+    asyncio.run(po_terms.terms_pdf(db, _po(db, w), w["buyer"], tally_pages=3))
+    assert calls == {"upload": 3, "render": 3}

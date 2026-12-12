@@ -206,8 +206,9 @@ async def list_requirements(
             r["bd_owner"] = r["priority"] = None
         if not see_product:
             r["product"] = r["category"] = r["quantity"] = r["required_by"] = None
-    # Needs-my-review first, then the R&D ID ascending (requirements without one — legacy — last).
-    rows.sort(key=lambda r: (not r["needs_my_review"], r["rd_number"] is None, r["rd_number"] or "", r["universal_id"] or ""))
+    # Needs-my-review first, then the R&D ID newest first (max → min); requirements without one — legacy — last.
+    rows.sort(key=lambda r: (r["rd_number"] or "", r["universal_id"] or ""), reverse=True)
+    rows.sort(key=lambda r: (not r["needs_my_review"], r["rd_number"] is None))
     return rows
 
 

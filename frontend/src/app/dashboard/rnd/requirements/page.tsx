@@ -98,7 +98,7 @@ const matches = (r: RndRequirementRow, f: ColFilters) =>
 // Distinct values of the loaded rows, A→Z (numbers in order), each with how many rows have it.
 // A picked value no loaded row has any more (e.g. Source changed) stays listed with (0), so the
 // dropdown still shows why the list is empty instead of a blank box.
-function optionsOf(list: RndRequirementRow[], get: (r: RndRequirementRow) => string, picked: string, label: (v: string, r: RndRequirementRow) => string = (v) => v) {
+function optionsOf(list: RndRequirementRow[], get: (r: RndRequirementRow) => string, picked: string, label: (v: string, r: RndRequirementRow) => string = (v) => v, desc = false) {
   const seen = new Map<string, { label: string; n: number }>()
   for (const r of list) {
     const v = get(r)
@@ -108,7 +108,7 @@ function optionsOf(list: RndRequirementRow[], get: (r: RndRequirementRow) => str
     else seen.set(v, { label: label(v, r), n: 1 })
   }
   const out = [...seen.entries()]
-    .sort((a, b) => a[1].label.localeCompare(b[1].label, undefined, { numeric: true }))
+    .sort((a, b) => (desc ? -1 : 1) * a[1].label.localeCompare(b[1].label, undefined, { numeric: true }))
     .map(([value, e]) => ({ value, label: `${e.label} (${e.n})` }))
   return picked && !seen.has(picked) ? [{ value: picked, label: `${picked === '__team' ? 'Team (no one named)' : picked} (0)` }, ...out] : out
 }
@@ -136,9 +136,13 @@ const HIDEABLE: Record<string, string> = {
 
 // Inbox of CRM requirements sent to R&D via "Send Technical Requirement to R&D": every one has an R&D ID
 // (RDR-YYYY-NNNN), a revision per send, and a review state — R&D accepts it.
-// Needs-my-review first, then R&D ID ascending (the server sorts the same way).
+// Needs-my-review first, then R&D ID newest first (max → min); rows without an R&D ID last.
+// The server sorts the same way.
 function sortRows(list: RndRequirementRow[]): RndRequirementRow[] {
-  return [...list].sort((a, b) => Number(b.needs_my_review) - Number(a.needs_my_review) || (a.rd_number || '~').localeCompare(b.rd_number || '~', undefined, { numeric: true }))
+  return [...list].sort((a, b) =>
+    Number(b.needs_my_review) - Number(a.needs_my_review)
+    || Number(!a.rd_number) - Number(!b.rd_number)
+    || (b.rd_number || '').localeCompare(a.rd_number || '', undefined, { numeric: true }))
 }
 
 export default function RndRequirementsPage() {
@@ -227,7 +231,7 @@ export default function RndRequirementsPage() {
           tourId="rnd-req-filter-btn"
           fields={[
             { key: 'mine', label: 'Assigned', value: mine, allLabel: "Everyone's", options: [{ value: 'review', label: 'Waiting for my review' }, { value: 'respond', label: 'Awaiting my response' }] },
-            { key: 'rd', label: 'R&D ID', value: filters.rd, options: optionsOf(others('rd'), (r) => r.rd_number || '', filters.rd) },
+            { key: 'rd', label: 'R&D ID', value: filters.rd, options: optionsOf(others('rd'), (r) => r.rd_number || '', filters.rd, undefined, true) },
             { key: 'rev', label: 'Rev', value: filters.rev, options: optionsOf(others('rev'), revOf, filters.rev) },
             { key: 'status', label: 'Status', value: filters.status, options: optionsOf(others('status'), (r) => r.status || '', filters.status, statusLabel) },
             { key: 'source', label: 'Source', value: source, options: SOURCE_OPTIONS.map((o) => (source && source !== o.value ? o : { ...o, label: `${o.label} (${sourceCount(o.value)})` })) },
