@@ -38,6 +38,7 @@ export default function FilterMenu({ fields, onChange, onClear, tourId, extraAct
   const btnRef = useRef<HTMLButtonElement>(null)
   const boxRef = useRef<HTMLDivElement>(null)
   const active = fields.filter((f) => f.value !== (f.defaultValue ?? '')).length + extraActive
+  const wide = fields.length > 4
 
   useEffect(() => {
     if (!open) return
@@ -76,10 +77,17 @@ export default function FilterMenu({ fields, onChange, onClear, tourId, extraAct
           <span style={{ minWidth: 18, height: 18, padding: '0 5px', borderRadius: 9, background: '#ff7a45', color: '#fff', fontSize: 11, fontWeight: 700, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>{active}</span>
         )}
       </button>
-      <AnchoredPopover anchorRef={btnRef} open={open} align="right" minWidth={300} maxHeight={520} boxRef={boxRef}>
-        <div role="dialog" aria-label="Filters" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
-          {fields.map((f) => (
-            <label key={f.key} style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 600, color: '#57534e' }}>
+      <AnchoredPopover anchorRef={btnRef} open={open} align="right" minWidth={wide ? 560 : 300} maxHeight={560} boxRef={boxRef}>
+        <div role="dialog" aria-label="Filters" style={{ display: 'flex', flexDirection: 'column' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 14px 0' }}>
+            <span style={{ fontSize: 13, fontWeight: 700, color: '#1c1917' }}>Filters{active > 0 ? ` · ${active} on` : ''}</span>
+          </div>
+          {/* Many filters: a two-column grid (one column on a narrow screen), so the panel is not one long scroll (owner, 2026-12-11). */}
+          <div style={{ padding: '10px 14px 12px', display: 'grid', gridTemplateColumns: wide ? 'repeat(auto-fill, minmax(240px, 1fr))' : '1fr', gap: '10px 12px' }}>
+          {fields.map((f) => {
+            const on = f.value !== (f.defaultValue ?? '')
+            return (
+            <label key={f.key} style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 600, color: on ? '#c2410c' : '#57534e', minWidth: 0 }}>
               {f.label}
               <SearchableSelect
                 value={f.value}
@@ -88,9 +96,11 @@ export default function FilterMenu({ fields, onChange, onClear, tourId, extraAct
                 ariaLabel={f.label}
               />
             </label>
-          ))}
-          {children}
-          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginTop: 4 }}>
+            )
+          })}
+          {children && <div style={{ gridColumn: '1 / -1', display: 'flex', flexDirection: 'column', gap: 10 }}>{children}</div>}
+          </div>
+          <div style={{ position: 'sticky', bottom: 0, display: 'flex', justifyContent: 'space-between', gap: 8, padding: '10px 14px', borderTop: '1px solid rgba(0,0,0,0.08)', background: '#fff' }}>
             <button type="button" onClick={onClear} disabled={!active} style={{ ...secondaryBtnStyle, opacity: active ? 1 : 0.5 }}>Clear filters</button>
             <button type="button" onClick={() => setOpen(false)} style={secondaryBtnStyle}>Done</button>
           </div>

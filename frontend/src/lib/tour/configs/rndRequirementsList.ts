@@ -40,22 +40,15 @@ const config: TourConfig = {
       validExample: 'RDR-2026-0007 or Indian Railways',
     },
     {
-      target: 'rnd-req-source',
-      title: 'Source filter',
-      options: [
-        { value: 'Nothing picked', meaning: 'Show both inquiries and tenders. Click the picked button again to clear it.' },
-        { value: 'Inquiries only', meaning: 'Requests from customer inquiries (direct enquiries).' },
-        { value: 'Tenders only', meaning: 'Requests from government / railway tenders.' },
-      ],
-    },
-    {
       target: 'rnd-req-filter-btn',
       title: 'Filter',
-      purpose: 'Opens the Filter menu with Assigned: narrow the list to the requirements waiting on you. It applies as soon as you pick a value; Clear filters resets it.',
+      purpose: 'Opens the Filter menu: one filter for every column of the list (R&D ID, Rev, Status, Source, Customer, Product / Tender, R&D Response, R&D person (who holds the response), BD Owner) plus Priority and Assigned. Each choice shows how many requirements you get when you pick it (with the other filters applied). Filters apply at once, work together with the search box, and the Pending / Completed / Closed / All counts follow them; Clear filters resets them all.',
       options: [
-        { value: 'Everyone’s', meaning: 'All requirements sent to R&D.' },
-        { value: 'Waiting for my review', meaning: 'Revisions you may accept (R&D head or R&D › Requirements › Review) that are still awaiting review.' },
-        { value: 'Awaiting my response', meaning: 'Accepted requirements you may respond to (you are R&D head or hold the Respond right) plus older ones assigned to you by name.' },
+        { value: 'Assigned: Everyone’s', meaning: 'All requirements sent to R&D.' },
+        { value: 'Assigned: Waiting for my review', meaning: 'Revisions you may accept (R&D head or R&D › Requirements › Review) that are still awaiting review.' },
+        { value: 'Assigned: Awaiting my response', meaning: 'Accepted requirements you may respond to (you are R&D head or hold the Respond right) plus older ones assigned to you by name.' },
+        { value: 'Source', meaning: 'Inquiries (customer enquiries) or Tenders (government / railway tenders); All shows both.' },
+        { value: 'R&D Response', meaning: 'Late, Due today, On track, Waiting for BD, Done on time, Done late, With BD, Closed, Taken back, Re-sent or Not assigned — the same words as the R&D Response column, without the day numbers.' },
       ],
     },
     {

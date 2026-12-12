@@ -9,7 +9,7 @@ import { rndApi } from '@/lib/api'
 import { formatDateTime } from '@/lib/format'
 import { REVISION_STATUS_LABEL, type RndRequirementRow } from '@/types/rndIntake'
 import { priorityLabel } from '@/lib/priority'
-import { TEXT, GLASS, SHADOWS, BORDER, BRAND, CONTROL } from '@/lib/theme'
+import { TEXT, GLASS, SHADOWS, BORDER } from '@/lib/theme'
 import RndNav from '@/components/rnd/RndNav'
 import ScopeNote from '@/components/shared/ScopeNote'
 import type { RndRequest } from '@/types'
@@ -21,10 +21,9 @@ import { sampleRequirements } from '@/lib/rndPreviewSamples'
 import { useCan } from '@/lib/permissions'
 import { RecordLink, safeHref, useUserPath } from '@/components/crm/RecordLink'
 
-// Nothing picked = both. Clicking the picked one again clears it.
-const SOURCE_RADIOS = [
-  { value: 'inquiry', label: 'Inquiries only' },
-  { value: 'tender', label: 'Tenders only' },
+const SOURCE_OPTIONS = [
+  { value: 'inquiry', label: 'Inquiries' },
+  { value: 'tender', label: 'Tenders' },
 ]
 
 // Shared 34px control scale; list filters keep their own width.
@@ -60,6 +59,60 @@ function shortResponse(q: RndRequest, waitingBd = false): { text: string; color:
   if (left === 0) return { text: 'Due today', color: ORANGE }
   return { text: `${left}d left`, color: left <= 2 ? ORANGE : BLUE }
 }
+// R&D Response filter: the same buckets the column shows (shortResponse), without the day numbers.
+const RESPONSE_BUCKETS: { value: string; label: string }[] = [
+  { value: 'late', label: 'Late' }, { value: 'due_today', label: 'Due today' }, { value: 'on_track', label: 'On track (days left)' },
+  { value: 'waiting_bd', label: 'Waiting for BD' }, { value: 'done_on_time', label: 'Done on time' }, { value: 'done_late', label: 'Done late' },
+  { value: 'with_bd', label: 'With BD (returned)' }, { value: 'closed', label: 'Closed' }, { value: 'taken_back', label: 'Taken back' },
+  { value: 're_sent', label: 'Re-sent' }, { value: 'not_assigned', label: 'Not assigned' },
+]
+function responseBucket(r: RndRequirementRow): string {
+  const q = r.rnd_request
+  if (!q) return 'not_assigned'
+  if (q.status === 'superseded') return 're_sent'
+  if (q.status === 'closed') return 'closed'
+  if (q.status === 'withdrawn') return 'taken_back'
+  if (q.status === 'returned') return 'with_bd'
+  if (q.status === 'responded') return q.responded_at && dayNo(q.responded_at) > dayNo(q.due_date) ? 'done_late' : 'done_on_time'
+  if (r.waiting_on_bd || q.waiting_on === 'bd') return 'waiting_bd'
+  const left = dayNo(q.due_date) - todayNo()
+  return left < 0 ? 'late' : left === 0 ? 'due_today' : 'on_track'
+}
+const revOf = (r: RndRequirementRow) => (r.revision_code ? `R${r.revision_code.split('-R').pop()}` : '')
+// R&D person on the response: '__team' when nobody is named.
+const assigneeOf = (r: RndRequirementRow) => (r.rnd_request ? (r.rnd_request.assigned_to_id == null ? '__team' : String(r.rnd_request.assigned_to_id)) : '')
+
+// Column filters (Filter menu). Empty = all.
+type ColFilters = { rd: string; rev: string; status: string; customer: string; product: string; response: string; assignee: string; bdOwner: string; priority: string }
+const NO_FILTERS: ColFilters = { rd: '', rev: '', status: '', customer: '', product: '', response: '', assignee: '', bdOwner: '', priority: '' }
+const matches = (r: RndRequirementRow, f: ColFilters) =>
+  (!f.rd || r.rd_number === f.rd)
+  && (!f.rev || revOf(r) === f.rev)
+  && (!f.status || r.status === f.status)
+  && (!f.customer || (r.org_name || '') === f.customer)
+  && (!f.product || (r.product || '') === f.product)
+  && (!f.response || responseBucket(r) === f.response)
+  && (!f.assignee || assigneeOf(r) === f.assignee)
+  && (!f.bdOwner || (r.bd_owner || '') === f.bdOwner)
+  && (!f.priority || priorityLabel(r.priority) === f.priority)
+// Distinct values of the loaded rows, A→Z (numbers in order), each with how many rows have it.
+// A picked value no loaded row has any more (e.g. Source changed) stays listed with (0), so the
+// dropdown still shows why the list is empty instead of a blank box.
+function optionsOf(list: RndRequirementRow[], get: (r: RndRequirementRow) => string, picked: string, label: (v: string, r: RndRequirementRow) => string = (v) => v) {
+  const seen = new Map<string, { label: string; n: number }>()
+  for (const r of list) {
+    const v = get(r)
+    if (!v) continue
+    const e = seen.get(v)
+    if (e) e.n += 1
+    else seen.set(v, { label: label(v, r), n: 1 })
+  }
+  const out = [...seen.entries()]
+    .sort((a, b) => a[1].label.localeCompare(b[1].label, undefined, { numeric: true }))
+    .map(([value, e]) => ({ value, label: `${e.label} (${e.n})` }))
+  return picked && !seen.has(picked) ? [{ value: picked, label: `${picked === '__team' ? 'Team (no one named)' : picked} (0)` }, ...out] : out
+}
+
 const shortDate = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`
 
 // List tabs: open work stays on Pending; a responded requirement moves to Completed,
@@ -105,6 +158,7 @@ export default function RndRequirementsPage() {
   // '' = everyone's · 'review' = waiting for my accept / return · 'respond' = accepted, waiting for my response
   const [mine, setMine] = useState<'' | 'review' | 'respond'>('')
   const [tab, setTab] = useState<ListTab>('pending')
+  const [filters, setFilters] = useState<ColFilters>(NO_FILTERS)
 
   useEffect(() => {
     if (!isAuthorized) return
@@ -123,8 +177,17 @@ export default function RndRequirementsPage() {
   // The preview draws every column (hidden ones dimmed, with a toggle); normal use drops the hidden ones.
   const columns = COLUMNS.filter((h) => !HIDEABLE[h] || vis.preview || vis.showColumn('requirements', HIDEABLE[h]))
 
-  const tabCount = (k: ListTab) => (k === 'all' ? rows.length : rows.filter((r) => tabOf(r) === k).length)
-  const shownRows = tab === 'all' ? rows : rows.filter((r) => tabOf(r) === tab)
+  const filtered = rows.filter((r) => matches(r, filters))
+  const anyFilter = !!(search || source || mine) || Object.values(filters).some(Boolean)
+  const tabCount = (k: ListTab) => (k === 'all' ? filtered.length : filtered.filter((r) => tabOf(r) === k).length)
+  const shownRows = tab === 'all' ? filtered : filtered.filter((r) => tabOf(r) === tab)
+  const statusLabel = (v: string) => SHORT_STATUS[v] || REVISION_STATUS_LABEL[v as keyof typeof REVISION_STATUS_LABEL] || v
+  // Each dropdown counts the rows the OTHER filters leave, so "(5)" is what you get when you pick it.
+  const others = (k: keyof ColFilters) => rows.filter((r) => matches(r, { ...filters, [k]: '' }))
+  const respRows = others('response')
+  const bucketCount = (v: string) => respRows.filter((r) => responseBucket(r) === v).length
+  const allMatch = (r: RndRequirementRow) => matches(r, filters)
+  const sourceCount = (v: string) => rows.filter((r) => r.source === v && allMatch(r)).length
   const pendingResend = rows.filter((r) => r.edited_after_send).length
   const toReview = rows.filter((r) => r.needs_my_review).length
   const awaitingMe = rows.filter((r) => r.status === 'accepted' && r.rnd_request?.status === 'open' && (r.rnd_request.assigned_to_id == null ? r.can_respond : r.rnd_request.assigned_to_id === user?.id))
@@ -160,27 +223,27 @@ export default function RndRequirementsPage() {
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <div data-tour="rnd-req-source" role="radiogroup" aria-label="Source" style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap' }}>
-          {SOURCE_RADIOS.map((o) => {
-            const on = source === o.value
-            return (
-              <label key={o.value} style={{
-                display: 'inline-flex', alignItems: 'center', gap: 6, height: CONTROL.height, boxSizing: 'border-box', padding: '0 12px',
-                borderRadius: 999, fontSize: CONTROL.fontSize, fontWeight: 600, cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap',
-                border: `1.5px solid ${on ? BRAND.primaryHover : BORDER.normal}`, background: on ? BRAND.primarySoft : 'rgba(255,255,255,.7)', color: on ? BRAND.primaryActive : TEXT.body,
-              }}>
-                <input type="radio" name="rnd-req-source" value={o.value} checked={on} onChange={() => setSource(o.value)} onClick={() => { if (on) setSource('') }}
-                  style={{ margin: 0, accentColor: BRAND.primaryHover, cursor: 'inherit' }} />
-                {o.label}
-              </label>
-            )
-          })}
-        </div>
         <FilterMenu
           tourId="rnd-req-filter-btn"
-          fields={[{ key: 'mine', label: 'Assigned', value: mine, allLabel: "Everyone's", options: [{ value: 'review', label: 'Waiting for my review' }, { value: 'respond', label: 'Awaiting my response' }] }]}
-          onChange={(_k, v) => setMine(v as '' | 'review' | 'respond')}
-          onClear={() => setMine('')}
+          fields={[
+            { key: 'mine', label: 'Assigned', value: mine, allLabel: "Everyone's", options: [{ value: 'review', label: 'Waiting for my review' }, { value: 'respond', label: 'Awaiting my response' }] },
+            { key: 'rd', label: 'R&D ID', value: filters.rd, options: optionsOf(others('rd'), (r) => r.rd_number || '', filters.rd) },
+            { key: 'rev', label: 'Rev', value: filters.rev, options: optionsOf(others('rev'), revOf, filters.rev) },
+            { key: 'status', label: 'Status', value: filters.status, options: optionsOf(others('status'), (r) => r.status || '', filters.status, statusLabel) },
+            { key: 'source', label: 'Source', value: source, options: SOURCE_OPTIONS.map((o) => (source && source !== o.value ? o : { ...o, label: `${o.label} (${sourceCount(o.value)})` })) },
+            { key: 'customer', label: 'Customer', value: filters.customer, options: optionsOf(others('customer'), (r) => r.org_name || '', filters.customer) },
+            { key: 'product', label: 'Product / Tender', value: filters.product, options: optionsOf(others('product'), (r) => r.product || '', filters.product) },
+            { key: 'response', label: 'R&D Response', value: filters.response, options: RESPONSE_BUCKETS.filter((b) => bucketCount(b.value) > 0 || b.value === filters.response).map((b) => ({ value: b.value, label: `${b.label} (${bucketCount(b.value)})` })) },
+            { key: 'assignee', label: 'R&D person', value: filters.assignee, options: optionsOf(others('assignee'), assigneeOf, filters.assignee, (v, r) => (v === '__team' ? 'Team (no one named)' : r.rnd_request?.assigned_to_id === user?.id ? `${r.rnd_request?.assigned_to || 'You'} (you)` : r.rnd_request?.assigned_to || '—')) },
+            { key: 'bdOwner', label: 'BD Owner', value: filters.bdOwner, options: optionsOf(others('bdOwner'), (r) => r.bd_owner || '', filters.bdOwner) },
+            { key: 'priority', label: 'Priority', value: filters.priority, options: optionsOf(others('priority'), (r) => priorityLabel(r.priority) || '', filters.priority) },
+          ]}
+          onChange={(k, v) => {
+            if (k === 'mine') setMine(v as '' | 'review' | 'respond')
+            else if (k === 'source') setSource(v)
+            else setFilters((f) => ({ ...f, [k]: v }))
+          }}
+          onClear={() => { setMine(''); setSource(''); setFilters(NO_FILTERS) }}
         />
       </div>
 
@@ -211,7 +274,7 @@ export default function RndRequirementsPage() {
               <tr><td colSpan={columns.length} style={{ padding: 20, textAlign: 'center', fontSize: 13, color: TEXT.muted }}>Loading…</td></tr>
             ) : shownRows.length === 0 ? (
               <tr><td colSpan={columns.length} style={{ padding: 20, textAlign: 'center', fontSize: 13, color: TEXT.muted }}>
-                {rows.length > 0 ? `Nothing under ${LIST_TABS.find((t) => t.k === tab)?.label} — pick another tab above.` : search || source || mine ? 'No requirements match your filters.' : 'No requirements to show. Requirements arrive here when the business team sends a Technical Offer Request from CRM; you see the ones your data access covers (see the note above).'}
+                {filtered.length > 0 ? `Nothing under ${LIST_TABS.find((t) => t.k === tab)?.label} — pick another tab above.` : anyFilter ? 'No requirements match your search and filters — clear the filters (Filter › Clear filters) to see them all.' : 'No requirements to show. Requirements arrive here when the business team sends a Technical Offer Request from CRM; you see the ones your data access covers (see the note above).'}
               </td></tr>
             ) : (
               shownRows.map((r) => {
