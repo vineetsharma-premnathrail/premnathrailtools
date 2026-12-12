@@ -108,11 +108,11 @@ FIELDS: list[dict] = [
          why="Shop-floor and contract staff need a named internal supervisor who answers for their attendance and safety. "
              "Picked from HR's employee records by Employee ID or name.",
          used_by="Approvals (leave, overtime), HR data scope 'assigned'."),
-    dict(key="probation_status", label="Probation Status", section="organization", required=None,
+    dict(key="probation_status", label="Probation Status", section="classification", required=None,
          why="Probation is separate from employment type and status: a permanent employee can be on probation.",
          used_by="Probation reminders, HR > Lifecycle confirmation."),
     # One date (owner, 2026-12-04): probation ends on it and the person is confirmed from it.
-    dict(key="probation_end_date", label="Probation End Date", section="organization",
+    dict(key="probation_end_date", label="Probation End Date", section="classification",
          visible=[{"probation_status": ["on_probation", "confirmed"]}], required=[{"probation_status": ["on_probation", "confirmed"]}],
          why="Probation ends on this date and the person counts as confirmed from it (the confirmation date is the same date). "
              "HR is reminded before it ends.", used_by="Probation reminders, dashboard, service record."),
@@ -130,8 +130,9 @@ FIELDS: list[dict] = [
     dict(key="biometric_code", label="Biometric Code", section="organization", visible=NEVER,  # replaced 2026-12-08 by machine-wise Attendance IDs (hr_biometric_codes)
          why="This person's User ID on the eSSL biometric machines - the machine sends only this code with each punch.",
          used_by="Linking machine punches to the employee (Attendance › Biometric punches)."),
-    dict(key="work_email", label="Work Email", section="organization", visible=[NO_LOGIN],  # moved from Contact (owner, 2026-12-04)
-         why="Company email, if the person has one. Contact only - it does not create or link a portal login.",
+    dict(key="work_email", label="Work Email", section="classification", visible=[NO_LOGIN],  # Workforce section (owner, 2026-12-11)
+         why="Company email, if the person has one. The record connects to the portal account with this email - "
+             "on save if the account exists, else at the person's first portal sign-in. It never creates a Microsoft account.",
          used_by="Directory, org chart, letters."),
     dict(key="weekly_off", label="Weekly Off", section="organization",
          why="Staggered weekly offs (Factories Act s.52). Blank = the plant's working days.",

@@ -6,6 +6,7 @@ import { UserDocument } from '@/types'
 import { useCan } from '@/lib/permissions'
 import { extractErrorMessages } from '@/lib/validation'
 import { SHEET, sheetBtn, sheetHint } from '@/components/shared/FormSheet'
+import { looksLikeImage, photoToJpeg, PhotoFormatError } from '@/lib/photoToJpeg'
 import { DocumentOwner, StagedDocument, uploadChecklistFile } from '@/components/hr/employee/JoiningDocumentsChecklist'
 import { Avatar } from '@/components/hr/masters/masterUi'
 import ConfirmDialog from '@/components/erp/ConfirmDialog'
@@ -72,8 +73,10 @@ export default function EmployeePhotoSlot({ owner, name, staged, onStage, refres
     if (fileRef.current) fileRef.current.value = ''
     if (!file) return
     setError('')
-    if (!file.type.startsWith('image/')) { setError(`'${file.name}' is not a photo. Choose a JPG or PNG image.`); return }
-    if (file.size > MAX_BYTES) { setError(`'${file.name}' is ${(file.size / 1024 / 1024).toFixed(1)} MB; a photo can be at most 10 MB. Use a smaller image.`); return }
+    if (!looksLikeImage(file)) { setError(`'${file.name}' is not a photo. Choose a picture (JPG, PNG, WebP, GIF, BMP…).`); return }
+    if (file.size > MAX_BYTES) { setError(`'${file.name}' is ${(file.size / 1024 / 1024).toFixed(1)} MB; a photo can be at most ${MAX_BYTES / 1024 / 1024} MB. Use a smaller image.`); return }
+    // Any readable format is saved as one JPEG (owner, 2026-12-11).
+    try { file = await photoToJpeg(file) } catch (err) { setError(err instanceof PhotoFormatError ? err.message : `Couldn't read '${file.name}' as a picture. Save it as JPG and upload that.`); return }
     const doc: StagedDocument = { key: 'photo', file, document_number: '', issue_date: '', expiry_date: '', remarks: '' }
     if (!owner) { onStage([...staged.filter((s) => s.key !== 'photo'), doc]); return }
     setBusy(true)
@@ -121,7 +124,7 @@ export default function EmployeePhotoSlot({ owner, name, staged, onStage, refres
         <div style={{ fontSize: 13, fontWeight: 600, color: SHEET.INK, marginBottom: 6 }}>Employee Photo</div>
         {canUpload && (
           <>
-            <input ref={fileRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={(e) => pick(e.target.files?.[0])} />
+            <input ref={fileRef} type="file" accept="image/*,.heic,.heif,.jfif,.avif" style={{ display: 'none' }} onChange={(e) => pick(e.target.files?.[0])} />
             <button type="button" disabled={busy} onClick={() => fileRef.current?.click()} style={sheetBtn('secondary', SHEET.BLUE, busy)}>
               {busy ? 'Saving…' : hasPhoto ? 'Change Photo' : 'Upload Photo'}
             </button>
@@ -140,7 +143,7 @@ export default function EmployeePhotoSlot({ owner, name, staged, onStage, refres
             : photoDoc && !openFiles ? 'A photo is on the record; your role cannot open employee files.'
             : photoDoc && photoDoc.verification_status !== 'verified' ? 'Awaiting HR verification in Documents below.'
             : !seeDocs ? 'Your role does not include HR › Employees › Documents.'
-            : 'Passport size, plain background. JPG / PNG, up to 10 MB.'}
+            : 'Passport size, plain background. Any photo format (JPG, PNG, WebP, GIF, BMP…), up to 10 MB — saved as JPG.'}
         </p>
         {error && <p style={{ ...sheetHint, margin: '4px 0 0', color: '#DC2626' }}>{error}</p>}
       </div>

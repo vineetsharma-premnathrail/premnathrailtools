@@ -185,7 +185,7 @@ export default function HrEmployeesPage() {
       )}
 
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', marginBottom: 14 }}>
-        <input data-tour="hr-emp-search" style={searchInputStyle} value={searchText} onChange={(e) => setSearchText(e.target.value)} placeholder="Search name, email or employee code…" />
+        <input data-tour="hr-emp-search" style={searchInputStyle} value={searchText} onChange={(e) => setSearchText(e.target.value)} placeholder="Search name, email, employee code or attendance ID…" />
         <FilterMenu
           tourId="hr-emp-filter"
           fields={[

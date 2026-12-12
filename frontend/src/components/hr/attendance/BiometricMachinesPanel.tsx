@@ -142,7 +142,7 @@ export default function BiometricMachinesPanel({ mode }: { mode: 'connection' | 
   const openLink = async (c: Code) => {
     setLinking({ c, profileId: '' })
     if (people) return
-    try { setPeople(((await hrApi.getLookups({ include_inactive: false })).people || []) as Person[]) }
+    try { setPeople(((await hrApi.getLookups({ include_inactive: false })).people || []).filter((p) => p.profile_id != null) as Person[]) }
     catch (err) { setLinking(null); setError(extractErrorMessages(err, "Couldn't load the employee list.")) }
   }
   const saveLink = async () => {

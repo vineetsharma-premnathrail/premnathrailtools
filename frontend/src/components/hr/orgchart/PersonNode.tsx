@@ -69,11 +69,13 @@ function PersonNodeBase({ data }: NodeProps) {
   const photo = ctx.photoOverride ? (ctx.photoOverride.get(n.key) ?? null) : n.photo_url
   const directCount = ctx.direct.get(n.key) ?? 0
   const totalCount = ctx.total.get(n.key) ?? 0
-  const where = [n.department, n.branch].filter(Boolean).join(' · ')
+  // Department on top of the card, above the name (owner, 2026-12-11); the last line keeps ID · plant.
+  const where = [n.employee_code, n.branch].filter(Boolean).join(' · ')
   const pending = n.hr?.pending_change_no
   const flags: React.ReactNode[] = []
   if (n.hr?.manager_left) flags.push(<Pill key="ml" label="Manager left" hex="#B45309" />)
   if (n.hr?.manager_not_in_hr) flags.push(<Pill key="mn" label="Manager not in HR" hex="#64748B" />)
+  if (ctx.noManager.has(n.key) && !n.hr?.manager_left && !n.hr?.manager_not_in_hr) flags.push(<Pill key="nm" label="No manager set" hex="#B45309" title="Nobody is set as this person's manager, so they show on their own at the top. Set the manager on their employee record (HR › Employees › Edit)." />)
   if (n.hr?.structure_mismatch) flags.push(<Pill key="sm" label="Not in line with position" hex="#7C3AED" />)
   return (
     <div
@@ -98,9 +100,11 @@ function PersonNodeBase({ data }: NodeProps) {
       )}
       <PersonAvatar name={n.name} url={photo} seed={n.key} />
       <div style={{ minWidth: 0, flex: 1 }}>
+        <p style={line({ fontSize: 10.5, fontWeight: 700, letterSpacing: '.04em', textTransform: 'uppercase', color: n.department ? '#c2410c' : TEXT.muted, marginBottom: 1 })}
+          title={n.department || 'No department set on the employee record'}>{n.department || 'No department'}</p>
         <p style={line({ fontSize: 13.5, fontWeight: 650, color: TEXT.heading, letterSpacing: '-.005em' })} title={n.name}>{n.name}</p>
         <p style={line({ fontSize: 12, color: '#475569', marginTop: 1 })} title={n.designation || undefined}>{n.designation || 'No designation'}</p>
-        <p style={line({ fontSize: 11.5, color: TEXT.muted, marginTop: 1 })} title={where || undefined}>{n.employee_code ? `${n.employee_code}${where ? ' · ' : ''}` : ''}{where || (n.employee_code ? '' : '—')}</p>
+        <p style={line({ fontSize: 11.5, color: TEXT.muted, marginTop: 1 })} title={where || undefined}>{where || '—'}</p>
         {flags.length > 0 && <div style={{ display: 'flex', gap: 4, marginTop: 3 }}>{flags}</div>}
       </div>
       {d.hasKids && <TeamToggle nodeKey={n.key} count={directCount} expanded={d.expanded} />}

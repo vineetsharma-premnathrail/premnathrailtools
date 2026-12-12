@@ -12,6 +12,9 @@ export interface OrgChartCtx {
   total: Map<string, number>
   /** Photo to draw per key while exporting: url, or null = use initials. undefined map = draw photo_url as is. */
   photoOverride: Map<string, string | null> | null
+  /** People at the top of the chart other than the main head: nobody is set as their manager,
+   *  so they float on their own — the card says so. */
+  noManager: Set<string>
   onSelect: (key: string) => void
   onToggle: (key: string) => void
 }

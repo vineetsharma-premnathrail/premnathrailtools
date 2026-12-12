@@ -100,7 +100,11 @@ def list_employees(
 
     if search and search.strip():
         like = f"%{like_escape(search.strip())}%"
-        q = q.filter(or_(name_expr.ilike(like, escape="\\"), User.email.ilike(like, escape="\\"), P.employee_code.ilike(like, escape="\\"), P.contractor_name.ilike(like, escape="\\")))
+        # The machine Attendance ID finds the person too (owner, 2026-12-11); exact match, any machine.
+        from app.modules.hr.models.biometric import HrBiometricCode
+
+        by_att_id = P.id.in_(db.query(HrBiometricCode.profile_id).filter(HrBiometricCode.code == search.strip().upper()))
+        q = q.filter(or_(name_expr.ilike(like, escape="\\"), User.email.ilike(like, escape="\\"), P.employee_code.ilike(like, escape="\\"), P.contractor_name.ilike(like, escape="\\"), by_att_id))
     if department_id:
         dept = db.get(Department, department_id)
         cond = P.department_id == department_id
@@ -961,6 +965,10 @@ def upsert_worker(db: Session, profile: HrEmployeeProfile | None, payload, actor
     finalize_record(db, profile, profile.full_name, enforce=enforce, skip_required=skip_required)
     db.flush()
     _apply_attendance_codes(db, profile, attendance_codes, actor)
+    # Work Email connects the record to that portal account (owner, 2026-12-11).
+    from app.modules.hr.services.workforce_link import auto_link_by_work_email
+    if auto_link_by_work_email(db, profile, actor) is not None:
+        return profile
     # Portal provisioning: link to the account now if it exists, else at its first sign-in.
     if profile.portal_access and not profile.is_draft:
         from app.modules.hr.services.workforce_link import check_role, link, validate_work_email

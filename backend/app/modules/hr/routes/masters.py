@@ -117,6 +117,15 @@ def _people(db: Session, include_inactive: bool) -> list[HrLookupPerson]:
             continue
         active = p.employment_status != "exited" and (uactive is not False)
         out.append(HrLookupPerson(profile_id=p.id, user_id=p.user_id, employee_code=p.employee_code, name=name, is_active=active))
+    # Directors (Partners, set in Company Info) can be a reporting manager without an HR record or code.
+    with_record = {o.user_id for o in out if o.user_id}
+    for u in db.query(User).filter(User.is_partner.is_(True), User.is_active.is_(True)).all():
+        if u.id not in with_record and u.name:
+            out.append(HrLookupPerson(user_id=u.id, name=u.name, is_active=True, is_director=True))
+        elif u.id in with_record:
+            for o in out:
+                if o.user_id == u.id:
+                    o.is_director = True
     return sorted(out, key=lambda x: x.name.lower())
 
 

@@ -201,12 +201,14 @@ class HrLookupsResponse(BaseModel):
 
 
 class HrLookupPerson(BaseModel):
-    """One HR employee record, with or without a portal login."""
-    profile_id: int
+    """One HR employee record, with or without a portal login - or a director (Partner) who has no
+    HR record and no Employee ID (profile_id None, is_director True; owner, 2026-12-11)."""
+    profile_id: int | None = None
     user_id: int | None = None
     employee_code: str | None = None
     name: str
     is_active: bool = True
+    is_director: bool = False
 
 
 class HrQuickAdd(BaseModel):

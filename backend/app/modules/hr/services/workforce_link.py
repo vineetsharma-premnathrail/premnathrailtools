@@ -135,21 +135,57 @@ def link(db: Session, profile: HrEmployeeProfile, user: User, role=None, actor: 
     _give_role(db, user, role if role is not None else (db.get(Role, profile.portal_role_id) if profile.portal_role_id else None), actor)
 
 
-def link_pending_profile(db: Session, user: User) -> bool:
-    """Called when a User row is first created (sign-in, Azure sync): adopt
-    the HR record waiting for this email, if any. Does not commit.
+def auto_link_by_work_email(db: Session, profile: HrEmployeeProfile, actor: User | None) -> User | None:
+    """Owner, 2026-12-11: a Work Email on an HR record (no login yet) connects it to the portal account with
+    that email - now if the account exists, else at its first sign-in (link_pending_profile). Grants no
+    role (same as the admin attach). The account's older attendance / leave rows move onto the record.
+    Returns the account linked now, or None. Does not commit."""
+    from app.core.audit import record_audit
+    from app.modules.hr.services.employees import claim_account_rows
 
-    Switched off (owner, 2026-12-04): HR records are not linked to Microsoft accounts."""
-    return False
+    email = (profile.work_email or "").strip().lower()
+    if profile.user_id or not email or profile.employment_status == "exited" or profile.is_draft:
+        return None
+    account = db.query(User).filter(func.lower(User.email) == email).first()
+    if account is None:
+        return None
+    name = profile.full_name or "this person"
+    if not account.is_active:
+        raise HTTPException(status_code=409, detail=(
+            f"The portal account {email} ({account.name}) is deactivated, so {name}'s record can't connect to it. "
+            "Re-activate it in Organization > Users first, or clear the Work Email."))
+    other = db.query(HrEmployeeProfile).filter(HrEmployeeProfile.user_id == account.id).first()
+    if other is not None:
+        code = f" ({other.employee_code})" if other.employee_code else ""
+        raise HTTPException(status_code=409, detail=(
+            f"The portal account {email} already has its own HR record: {other.full_name or account.name}{code}. "
+            "One account belongs to one employee - use that record, or check the email."))
+    claimed = claim_account_rows(db, profile, account)  # 409 on clashing days, before anything changes
+    link(db, profile, account, role=None, actor=actor, give_role=False)
+    record_audit(db, entity_type="hr_employee_profile", entity_id=profile.id, action="account_attached", module_key="hr",
+                 summary=f"HR record {name} connected to portal account {email} by its Work Email"
+                         + (f" (saved by {actor.name})" if actor else ""),
+                 old_value={"user_id": None}, new_value={"user_id": account.id}, user_id=actor.id if actor else None)
+    if claimed:
+        record_audit(db, entity_type="hr_employee_profile", entity_id=profile.id, action="old_rows_claimed", module_key="hr",
+                     summary=f"Attendance and leave rows of {email} from before it had an HR record moved to {name}",
+                     new_value=claimed, user_id=actor.id if actor else None)
+    return account
+
+
+def link_pending_profile(db: Session, user: User) -> bool:
+    """Called when a User row is first created (sign-in, Azure sync): adopt the HR record whose
+    Work Email is this account's email (owner, 2026-12-11; was off since 2026-12-04). Grants no
+    role. Does not commit."""
     if not user.email or db.query(HrEmployeeProfile.id).filter(HrEmployeeProfile.user_id == user.id).first():
         return False
     profile = (
         db.query(HrEmployeeProfile)
-        .filter(HrEmployeeProfile.user_id.is_(None), HrEmployeeProfile.portal_access.is_(True),
+        .filter(HrEmployeeProfile.user_id.is_(None), HrEmployeeProfile.employment_status != "exited",
                 func.lower(HrEmployeeProfile.work_email) == user.email.lower())
         .first()
     )
     if profile is None:
         return False
-    link(db, profile, user)
+    link(db, profile, user, give_role=False)
     return True

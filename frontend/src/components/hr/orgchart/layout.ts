@@ -23,6 +23,12 @@ export interface PersonNodeData extends Record<string, unknown> {
 
 export interface LabelNodeData extends Record<string, unknown> { text: string }
 
+/** Department box between a manager and the people of another department under them (owner, 2026-12-11). */
+export interface DeptNodeData extends Record<string, unknown> { text: string; count: number }
+export const DEPT_W = 220
+export const DEPT_H = 40
+export const isDeptKey = (k: string) => k.startsWith('dept:')
+
 export interface HierarchyLayout {
   nodes: Node[]
   edges: Edge[]
@@ -40,17 +46,41 @@ export function layoutHierarchy(tree: OrgTree, visible: VisibleSet, expanded: Se
   const hasKids = (k: string) => (tree.children.get(k) || []).some((c) => !keep || keep.has(c))
 
   const inTree = new Set<string>()
-  const stacks = new Map<string, string[]>() // manager key -> stacked leaf keys
+  const stacks = new Map<string, string[]>() // parent box (manager or department) -> stacked leaf keys
   const stacked = new Set<string>()
-  const collect = (k: string) => {
-    inTree.add(k)
-    const kids = kidsOf(k)
+  // Where each card hangs in the drawing: its manager, or the department box under that manager.
+  const drawParent = new Map<string, string>()
+  const depts = new Map<string, { text: string; count: number }>()
+  const hang = (parentBox: string, kids: string[]) => {
+    kids.forEach((c) => drawParent.set(c, parentBox))
     if (kids.length >= STACK_MIN && kids.every((c) => !hasKids(c))) {
-      stacks.set(k, kids)
+      stacks.set(parentBox, kids)
       kids.forEach((c) => { stacked.add(c); inTree.add(c) })
       return
     }
     kids.forEach(collect)
+  }
+  const collect = (k: string) => {
+    inTree.add(k)
+    const kids = kidsOf(k)
+    if (!kids.length) return
+    // People of another department than the manager's are grouped under a department box;
+    // the manager's own department hangs straight under them.
+    const own = tree.byKey.get(k)?.department || ''
+    const direct: string[] = []
+    const groups = new Map<string, string[]>()
+    kids.forEach((c) => {
+      const d = tree.byKey.get(c)?.department || ''
+      if (!d || d === own) direct.push(c)
+      else groups.set(d, [...(groups.get(d) || []), c])
+    })
+    hang(k, direct)
+    ;[...groups.entries()].sort((a, b) => a[0].localeCompare(b[0])).forEach(([d, list]) => {
+      const id = `dept:${k}::${d}`
+      depts.set(id, { text: d, count: list.length })
+      drawParent.set(id, k)
+      hang(id, list)
+    })
   }
   visible.roots.forEach(collect)
 
@@ -59,14 +89,18 @@ export function layoutHierarchy(tree: OrgTree, visible: VisibleSet, expanded: Se
     if (stacked.has(k)) return
     g.setNode(k, { width: CARD_W, height: CARD_H })
   })
+  depts.forEach((_d, id) => {
+    g.setNode(id, { width: DEPT_W, height: DEPT_H })
+    g.setEdge(drawParent.get(id) as string, id)
+  })
   stacks.forEach((kids, m) => {
     g.setNode(`stack:${m}`, { width: CARD_W + STACK_PAD * 2, height: stackHeight(kids.length) })
     g.setEdge(m, `stack:${m}`)
   })
   inTree.forEach((k) => {
     if (stacked.has(k)) return
-    const p = tree.parent.get(k)
-    if (p && inTree.has(p) && !stacked.has(p) && !visible.roots.includes(k)) g.setEdge(p, k)
+    const p = drawParent.get(k)
+    if (p && (inTree.has(p) || depts.has(p)) && !stacked.has(p) && !visible.roots.includes(k)) g.setEdge(p, k)
   })
   // Directors on the top row: any other top-of-tree person is laid out one row below the first Director
   // (layout only — no line is drawn, they do not report to the Director).
@@ -88,6 +122,11 @@ export function layoutHierarchy(tree: OrgTree, visible: VisibleSet, expanded: Se
   const dataFor = (k: string): PersonNodeData => ({ key: k, hasKids: hasKids(k), expanded: open(k) })
   const typeOf = (k: string) => (tree.byKey.get(k)?.kind === 'vacant' ? 'vacant' : 'person')
 
+  depts.forEach((d, id) => {
+    const p = pos(id)
+    nodes.push({ id, type: 'dept', position: { x: p.x, y: p.y }, data: d satisfies DeptNodeData, width: DEPT_W, height: DEPT_H, draggable: false, selectable: false })
+    edges.push({ id: edgeId(drawParent.get(id) as string, id), source: drawParent.get(id) as string, target: id, type: 'smoothstep' })
+  })
   inTree.forEach((k) => {
     if (stacked.has(k)) return
     const p = pos(k)
@@ -103,8 +142,8 @@ export function layoutHierarchy(tree: OrgTree, visible: VisibleSet, expanded: Se
   })
   inTree.forEach((k) => {
     if (stacked.has(k)) return
-    const p = tree.parent.get(k)
-    if (p && inTree.has(p) && !stacked.has(p) && !visible.roots.includes(k)) edges.push({ id: edgeId(p, k), source: p, target: k, type: 'smoothstep' })
+    const p = drawParent.get(k)
+    if (p && (inTree.has(p) || depts.has(p)) && !stacked.has(p) && !visible.roots.includes(k)) edges.push({ id: edgeId(p, k), source: p, target: k, type: 'smoothstep' })
   })
 
   // People without a reporting line: a quiet grid under the chart.

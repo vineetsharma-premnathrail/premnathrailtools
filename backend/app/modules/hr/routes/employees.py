@@ -366,7 +366,7 @@ async def _store_document(
 
 @router.get("", response_model=HrEmployeeListResponse)
 async def list_employees(
-    search: str | None = Query(None, description="Name, email or employee code"),
+    search: str | None = Query(None, description="Name, email, employee code or machine Attendance ID"),
     department_id: int | None = Query(None),
     department_name: str | None = Query(None, max_length=120, description="Department name, matched in every plant"),
     branch_id: int | None = Query(None),

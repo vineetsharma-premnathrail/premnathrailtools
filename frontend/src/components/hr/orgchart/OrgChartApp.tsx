@@ -230,10 +230,15 @@ export default function OrgChartApp() {
     setAnchor({ key, tick: tick.current })
   }, [setExpanded])
 
+  // The biggest top-level tree is the company head; every other top-level person has no manager set.
+  const noManager = useMemo(() => {
+    const main = tree.roots.reduce<string | null>((best, k) => (best == null || (tree.total.get(k) ?? 0) > (tree.total.get(best) ?? 0) ? k : best), null)
+    return new Set(tree.roots.filter((k) => k !== main && !k.startsWith('v')))
+  }, [tree])
   const ctx: OrgChartCtx = useMemo(() => ({
-    nodes: tree.byKey, direct: tree.direct, total: tree.total, photoOverride,
+    nodes: tree.byKey, direct: tree.direct, total: tree.total, photoOverride, noManager,
     onSelect: (key) => select(key, false), onToggle: toggle,
-  }), [tree, photoOverride, select, toggle])
+  }), [tree, photoOverride, noManager, select, toggle])
 
   const expandAll = () => { setExpanded(withChildren(tree)); setBump((b) => b + 1) }
   const collapseAll = () => { setExpanded(initialExpanded(tree, 1)); setBump((b) => b + 1) }

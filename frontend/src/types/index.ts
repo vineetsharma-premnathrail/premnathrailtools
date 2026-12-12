@@ -6417,11 +6417,13 @@ export interface HrEmployeeHistoryEntry {
 }
 
 export interface HrLookupPerson {
-  profile_id: number
+  /** null for a director (Partner) who has no HR record and no Employee ID */
+  profile_id: number | null
   user_id: number | null
   employee_code: string | null
   name: string
   is_active: boolean
+  is_director?: boolean
 }
 // ── hr:lifecycle (B) ──
 export type HrLifecycleEventType = 'joining' | 'confirmation' | 'transfer' | 'promotion' | 'exit'

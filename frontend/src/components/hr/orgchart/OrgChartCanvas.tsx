@@ -3,19 +3,37 @@
 import '@xyflow/react/dist/style.css'
 import { useEffect, useMemo, useRef } from 'react'
 import {
-  Background, BackgroundVariant, BaseEdge, Controls, MarkerType, MiniMap, ReactFlow, ReactFlowProvider, useNodesState, useReactFlow,
+  Background, BackgroundVariant, BaseEdge, Controls, Handle, MarkerType, MiniMap, Position, ReactFlow, ReactFlowProvider, useNodesState, useReactFlow,
   type Edge, type EdgeProps, type Node, type NodeProps,
 } from '@xyflow/react'
 import { TEXT } from '@/lib/theme'
 import PersonNode from './PersonNode'
 import { useOrgChart } from './OrgChartContext'
-import { CARD_H, CARD_W, type LabelNodeData } from './layout'
+import { CARD_H, CARD_W, isDeptKey, type DeptNodeData, type LabelNodeData } from './layout'
 import { exportChart } from './exportChart'
 import type { CanvasApi, Highlight } from './canvasTypes'
 
 function LabelNode({ data }: NodeProps) {
   const d = data as LabelNodeData
   return <div style={{ fontSize: 13, fontWeight: 700, color: TEXT.secondary, letterSpacing: '.01em', whiteSpace: 'nowrap' }}>{d.text}</div>
+}
+
+/** Department box: the people under it belong to this department (owner, 2026-12-11). */
+function DeptNode({ data }: NodeProps) {
+  const d = data as DeptNodeData
+  return (
+    <div title={`${d.text} — ${d.count} ${d.count === 1 ? 'person' : 'people'}`} style={{
+      width: '100%', height: '100%', boxSizing: 'border-box', borderRadius: 10, padding: '0 12px',
+      display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
+      background: '#FFF7ED', border: '1px solid #FDBA74', color: '#9A3412',
+      fontSize: 12, fontWeight: 700, letterSpacing: '.04em', textTransform: 'uppercase',
+    }}>
+      <Handle type="target" position={Position.Top} isConnectable={false} style={{ opacity: 0, pointerEvents: 'none' }} />
+      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.text}</span>
+      <span style={{ fontWeight: 600, color: '#C2410C', flex: 'none' }}>{d.count}</span>
+      <Handle type="source" position={Position.Bottom} isConnectable={false} style={{ opacity: 0, pointerEvents: 'none' }} />
+    </div>
+  )
 }
 
 /** Trunk-and-branch connector for a stacked team: down from the manager, left of the column, then into each card. */
@@ -29,7 +47,7 @@ function StackEdge({ id, sourceX, sourceY, targetX, targetY, style, markerEnd }:
   return <BaseEdge id={id} path={path} style={style} markerEnd={markerEnd} />
 }
 
-const nodeTypes = { person: PersonNode, label: LabelNode }
+const nodeTypes = { person: PersonNode, label: LabelNode, dept: DeptNode }
 const edgeTypes = { stack: StackEdge }
 // Manager → employee: a clear grey line with a small arrowhead at the employee's card. The stroke keeps
 // its width at any zoom (non-scaling-stroke in BASE_CSS), so lines stay visible when the chart is zoomed out.
@@ -48,13 +66,19 @@ function highlightCss(h: Highlight, edges: Edge[]): string {
   const css: string[] = []
   const team = new Set<string>([...h.direct, ...h.indirect])
   const lit = new Set<string>([...team, ...h.chain])
+  // A department box is lit when the line runs through it: lit manager above, lit person below.
+  const throughDept = (on: Set<string>) => edges.forEach((e) => {
+    if (isDeptKey(e.target) && on.has(e.source) && edges.some((x) => x.source === e.target && on.has(x.target))) on.add(e.target)
+  })
   if (h.selected) {
     lit.add(h.selected)
+    throughDept(lit)
     css.push('.org-scope .react-flow__node{opacity:.34}', '.org-scope .react-flow__edge{opacity:.2}')
     css.push(`${nodeSel(ids(lit))}{opacity:1}`)
     const litEdges = edges.filter((e) => lit.has(e.source) && lit.has(e.target))
     if (litEdges.length) css.push(`${edgeSel(litEdges.map((e) => e.id))}{opacity:1}`)
     const upper = new Set<string>([...h.chain, h.selected])
+    throughDept(upper)
     const chainEdges = edges.filter((e) => upper.has(e.source) && upper.has(e.target))
     if (chainEdges.length) css.push(`${edgeSel(chainEdges.map((e) => e.id), ' path')}{stroke:#FF7A45!important;stroke-width:2!important}`)
     if (h.chain.size) css.push(`${nodeSel(ids(h.chain), ' .org-card')}{border-color:#FDBA74!important;background:#FFF7ED!important}`)

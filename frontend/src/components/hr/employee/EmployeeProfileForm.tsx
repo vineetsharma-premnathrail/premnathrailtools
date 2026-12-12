@@ -314,14 +314,16 @@ export default function EmployeeProfileForm({ mode }: { mode: 'user' | 'worker' 
   const supValue = form?.[supKey] ?? ''
   const selfProfileId = emp?.profile_id ?? null
   const supervisors = useMemo(() => (lookups?.people || [])
-    .filter((p) => (isWorker || p.user_id) && p.profile_id !== selfProfileId && (isWorker || p.user_id !== id))
+    .filter((p) => (isWorker ? p.profile_id != null : !!p.user_id) && (p.profile_id == null || p.profile_id !== selfProfileId) && (isWorker || p.user_id !== id))
     .map((p) => ({ ...p, value: String(isWorker ? p.profile_id : p.user_id) }))
     .filter((p) => p.is_active || p.value === supValue), [lookups, isWorker, selfProfileId, id, supValue])
-  const supByCode = [{ value: '', label: '— None —' }, ...supervisors.filter((p) => p.employee_code)
+  // A director has no Employee ID: the ID box shows "Director" for them (owner, 2026-12-11).
+  const supByCode = [{ value: '', label: '— None —' }, ...supervisors.filter((p) => p.employee_code && !(p.is_director && p.profile_id == null))
     .sort((a, b) => (a.employee_code || '').localeCompare(b.employee_code || '', undefined, { numeric: true }))
-    .map((p) => ({ value: p.value, label: `${p.employee_code}${p.is_active ? '' : ' (exited)'}` }))]
+    .map((p) => ({ value: p.value, label: `${p.employee_code}${p.is_active ? '' : ' (exited)'}` })),
+    ...supervisors.filter((p) => p.is_director && p.profile_id == null).map((p) => ({ value: p.value, label: "Director" }))]
   const supByName = [{ value: '', label: '— None —' }, ...supervisors
-    .map((p) => ({ value: p.value, label: `${p.name}${p.is_active ? '' : ' (exited)'}` }))]
+    .map((p) => ({ value: p.value, label: `${p.name}${p.is_director ? ' (Director)' : ''}${p.is_active ? '' : ' (exited)'}` }))]
 
   // Department is picked within the plant: only the chosen plant's departments (plus ones serving every plant).
   const deptPlant = (deptId: string) => (lookups?.departments || []).find((d) => String(d.id) === deptId)?.branch_id ?? null
@@ -666,6 +668,25 @@ export default function EmployeeProfileForm({ mode }: { mode: 'user' | 'worker' 
                 : 'To record an exit, raise an exit event in HR > Lifecycle.')}
               {field('date_of_joining', <DateField value={form.date_of_joining} onChange={set('date_of_joining')} />, short)}
             </div>
+            {/* Probation and work email sit with the workforce facts (owner, 2026-12-11). */}
+            <div className="hrp-row">
+              {field('probation_status', choice('probation_status', rules.probation_statuses, ''), short)}
+              {/* One date (owner, 2026-12-04): probation ends on it and the person is confirmed from it.
+                  Confirmed asks for the confirmation date by that name (owner, 2026-12-11). */}
+              {field('probation_end_date', <DateField value={form.probation_end_date} onChange={set('probation_end_date')} />, short,
+                form.probation_status === 'confirmed' ? 'The day the person was confirmed.' : undefined,
+                form.probation_status === 'confirmed' ? 'Confirmation Date' : undefined)}
+              {/* Work email connects the record to the portal account with that email (owner, 2026-12-11). */}
+              {isWorker && field('work_email', <input style={sheetInput} {...inp('work_email')} placeholder="name@premnathrail.com" />, { flex: '1 1 260px', maxWidth: 340 },
+                'If a portal account has this email, the record connects to it on save; otherwise at that person\'s first portal sign-in.')}
+              {!isWorker && emp?.email && (
+                <div style={cell({ flex: '1 1 260px', maxWidth: 340 })}>
+                  <label style={sheetLabel}>Work Email</label>
+                  <input style={{ ...sheetInput, background: 'rgba(15,23,42,.03)' }} value={emp.email} readOnly aria-label="Work email (portal account)" />
+                  <p style={sheetHint}>Connected to this portal account.</p>
+                </div>
+              )}
+            </div>
             <p style={{ ...sheetHint, margin: 0 }}>
               Worker category, employment type, employment status and probation status are separate on purpose — each answers one question.
             </p>
@@ -711,12 +732,7 @@ export default function EmployeeProfileForm({ mode }: { mode: 'user' | 'worker' 
                 </div>
               ), wide, isWorker
                 ? "Pick from HR's employee records by Employee ID or by name — either box fills the other."
-                : "Leave, attendance, travel and expense approvals go to this person, so only employees with a portal login are listed. Pick by Employee ID or name.")}
-              {field('probation_status', choice('probation_status', rules.probation_statuses, ''), short)}
-              {/* Company contact, not personal data (owner, 2026-12-04): asked with Employment & Organisation. */}
-              {isWorker && field('work_email', <input style={sheetInput} {...inp('work_email')} placeholder="name@premnathrail.com" />, short)}
-              {/* One date, one name (owner, 2026-12-04): Probation End Date = Confirmation Date. No separate Confirmation Date field. */}
-              {field('probation_end_date', <DateField value={form.probation_end_date} onChange={set('probation_end_date')} />, short)}
+                : "Leave, attendance, travel and expense approvals go to this person, so only employees with a portal login and the directors are listed. Pick by Employee ID or name (a director shows 'Director' in place of the ID).")}
               {field('contract_start_date', <DateField value={form.contract_start_date} onChange={set('contract_start_date')} />, short)}
               {field('contract_end_date', <DateField value={form.contract_end_date} onChange={set('contract_end_date')} />, short)}
               {field('weekly_off', (
