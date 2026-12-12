@@ -71,6 +71,14 @@ function measure(table: HTMLTableElement, avail: number): { pct: number[]; minPx
   const grid = readGrid(table)
   if (!grid) return null
   const { head, rows, ncols } = grid
+  // Full-width rows (one cell spanning every column: a row opened to show its lines, "No records")
+  // are not columns: readGrid skips them, and they must not size the columns either. In the measuring
+  // pass their content (a nested table forced onto one line) was laid out at max-content, which made
+  // the first column as wide as all those lines and pushed every other column out of view
+  // (Purchase Requisitions with a row opened, 2026-12-12). Hidden for the pass only, never painted.
+  const spanRows = Array.from(table.rows).filter((r) => r.cells.length === 1 && r.cells[0].colSpan > 1)
+  const spanDisplay = spanRows.map((r) => r.style.display)
+  spanRows.forEach((r) => { r.style.display = 'none' })
   table.classList.remove('table-fit')
   table.classList.add('table-fit-measure')
   const probe = head.length ? head : rows[0]
@@ -100,6 +108,7 @@ function measure(table: HTMLTableElement, avail: number): { pct: number[]; minPx
   }
   table.classList.remove('table-fit-measure')
   table.classList.add('table-fit')
+  spanRows.forEach((r, i) => { r.style.display = spanDisplay[i] })
   if (natural.length !== ncols || natural.some((w) => !(w > 0))) return null
 
   // A header marked data-fit-min="N" declares a column whose cells wrap onto more lines
